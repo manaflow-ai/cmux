@@ -106,6 +106,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pr_runner_pool  # noqa: E402  (its GitHub client reads the janitor snapshot)
+import runner_label_policy  # noqa: E402  (the nightly slot's label bound)
 import simple_pool_picker  # noqa: E402  (the one Blacksmith stall rule)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -148,6 +149,29 @@ RAW_HOME_KEY = "_raw_home"
 # The smallest size a RAW_LABEL_VARS variable may move to (memory_floor()): the cmux-tui tree build's fat-LTO legs
 # (cmux-tui-build-package.yml plan-build) were SIGKILLed out of memory on 4 and 2 vCPU on 2026-11-18.
 RAW_LABEL_MIN_VCPU = {"LINUX_BUILD_RUNNER": 8, "LINUX_RUNNER_DARWIN_CROSS": 8}
+# Size tiers use the same vCPU ladder as the Blacksmith labels. A tier identifies machine capacity.
+# EPHEMERAL separately identifies labels whose runners are destroyed after a job.
+TIER_LINUX = re.compile(r"^cmux-linux-(\d+)vcpu$")
+
+
+class TierAware:
+    """A label pattern that also matches the size-tier label of the Blacksmith label it describes."""
+
+    def __init__(self, pattern: str) -> None:
+        self.pattern = re.compile(pattern)
+
+    def match(self, label: object) -> "re.Match[str] | None":
+        if not isinstance(label, str):
+            return None
+        return self.pattern.match(TIER_LINUX.sub(r"blacksmith-\1vcpu-ubuntu-2404", label))
+
+    def search(self, label: object) -> "re.Match[str] | None":
+        return self.match(label)
+
+    def fullmatch(self, label: object) -> "re.Match[str] | None":
+        return self.match(label)
+
+
 BLACKSMITH_LINUX = re.compile(r"^blacksmith-(\d+)vcpu-(ubuntu-[a-z0-9.-]+)$")
 # While the overflow switch's record is set, the switch owns those variables (cloud_overflow_switch.py).
 OVERFLOW_RECORD = "CI_CLOUD_OVERFLOW_SAVED"
@@ -168,6 +192,24 @@ LINUX_SIZE = re.compile(r"^blacksmith-(\d+)vcpu-(ubuntu-\d+(?:-arm)?)$")
 # sweeps about as often, so a label that is still dead is marked again before its mark expires,
 # and one that recovered is used again within half an hour (or at once when it starts a job).
 DEAD_TTL = dt.timedelta(minutes=30)
+# Proof by kind (proof_problem()): a label is judged by what can show it alive. A persistent label (its runners stand
+# registered: the owned GCP pool, PERSISTENT_LINUX_POOL_LABELS) needs a runner online; a per-job label (one runner
+# registers per queued job and leaves after it: Freestyle, the owned Mac fleet Linux VMs) lists no idle runner, so
+# only a start shows it alive; a Blacksmith label has the vendor's signal (the probe, label_evidence()). A pool moves
+# onto a per-job label only after a start there within PER_JOB_PROOF, and after a full mark on it expires only after a
+# start later than the mark, waiting at most PROOF_WAIT_CAP before it tries the label again. At 13:27Z on 2026-11-26
+# the full mark on cmux-freestyle-linux-x64 from 12:51Z expired on schedule and linux, linux_2 and linux_8 moved
+# back onto it with nothing showing it had room: the coordinator's FIRE read RUNNER_POOLS.linux "set to
+# cmux-freestyle-linux-x64". Coordinator's decision, 2026-11-26: "Proof depends on the label's kind: online runners
+# for persistent labels, a start seen recently for per-job labels like Freestyle and the owned VMs, and the vendor's
+# signal for Blacksmith."
+PER_JOB_PROOF = dt.timedelta(minutes=30)
+PROOF_WAIT_CAP = dt.timedelta(hours=2)
+# Per-job owned label -> the newest start seen there (the janitor's `label_started`, kept across passes).
+LAST_START_KEY = "_last_start"
+# Per-job owned label -> the time a start must come after before a pool moves onto it (its expired mark, or when a
+# move onto it was first refused); dropped once a start comes or PROOF_WAIT_CAP passes.
+PROOF_WAIT_KEY = "_proof_wait"
 # A Blacksmith macOS label that starts jobs, but too slowly: label -> when its queue was first seen past
 # SLOW_SPILL_MINUTES (slow_waits(), reconcile()). label_evidence() never calls such a label dead, since it keeps
 # starting jobs, so before this a pool stayed on it however long its jobs waited: from 2026-11-27 18:17Z to 11-28
@@ -190,7 +232,20 @@ HEALTH_MAX_AGE = dt.timedelta(minutes=25)
 # pool picker reads it at (pr_runner_pool.MAX_SNAPSHOT_MINUTES).
 SNAPSHOT_MAX_AGE = dt.timedelta(minutes=pr_runner_pool.MAX_SNAPSHOT_MINUTES)
 UTC = dt.timezone.utc
-EPHEMERAL = re.compile(r"^blacksmith-\d+vcpu-[a-z0-9.-]+$")
+# Namespace's x64 Ubuntu labels (nscloud-ubuntu-24.04-amd64-<vCPU>x<GB>): a fresh VM per job, so ephemeral like
+# Blacksmith, probed like Blacksmith (cloud_overflow_switch.HEALTH_LABELS) and stalled-out like Blacksmith
+# (label_evidence()). A pool lists them after its Blacksmith members, so a pool whose Blacksmith sizes start nothing
+# moves to the other sponsor. Leo, 2026-12-06: "we should use more of these linux things we're sponsored now AND by
+# blacksmith so we need to use more of them if possible"; "linux is better used on those sponsors i think".
+NAMESPACE_LINUX = re.compile(r"^nscloud-ubuntu-\d+\.\d+-amd64-(\d+)x(\d+)$")
+EPHEMERAL = re.compile(r"^(?:blacksmith-\d+vcpu-[a-z0-9.-]+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
+
+
+def namespace(label: object) -> bool:
+    """A Namespace x64 Ubuntu label (NAMESPACE_LINUX)."""
+    return isinstance(label, str) and bool(NAMESPACE_LINUX.match(label))
+
+
 HOSTED = re.compile(r"^(?:ubuntu|macos|windows)(?:-[\w.-]+)?$")
 # The owned Mac fleet's Linux VM labels a pool may lead with (pr_runner_pool.OWNED_EPHEMERAL_LINUX): each runner
 # there is a just-in-time runner on a fresh VM clone that takes one job and is discarded, so the ephemeral property
@@ -237,6 +292,16 @@ def owned_freestyle(label: object) -> bool:
     return isinstance(label, str) and label in OWNED_FREESTYLE_LINUX
 
 
+def per_job(label: object) -> bool:
+    """An owned label whose runners register one per queued job (Freestyle, the owned Mac fleet Linux VMs)."""
+    return owned_ephemeral(label) or owned_freestyle(label)
+
+
+def persistent(label: object) -> bool:
+    """An owned label whose runners stand registered, so its online count shows whether it can take a job."""
+    return owned_gcp(label) or label in PERSISTENT_LINUX_POOL_LABELS
+
+
 def owned_lead(label: object) -> bool:
     """An owned Linux label a pool may lead with: the Mac fleet's VMs (owned_ephemeral()), the Freestyle rung
     (owned_freestyle()) or the GCP pool (owned_gcp()), the last two in either order. None has a size or is probed; a full one overflows."""
@@ -262,7 +327,7 @@ KEY = re.compile(r"^[a-z][a-z0-9_]*$")
 # it is set, so a stale one is red within the quarter hour. Outage capacity is an owned rung (GCP lane runners,
 # Freestyle, the Mac Linux VMs) declared as a pool member, never GitHub.
 HOSTED_OVERRIDE = "CI_LINUX_HOSTED_RUNNER"
-X64_UBUNTU = re.compile(r"^blacksmith-\d+vcpu-ubuntu-\d+$")
+X64_UBUNTU = TierAware(r"^(?:blacksmith-\d+vcpu-ubuntu-\d+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
 
 
 def iso(moment: dt.datetime) -> str:
@@ -280,18 +345,53 @@ def parse_time(value: object) -> dt.datetime | None:
     return moment if moment.tzinfo is not None else None
 
 
+# NEED CLASS MEMBERS (RFD 0185 section 5.3): a member may be a label array, e.g. ["cmux-mac", "cmux-s"], so a need
+# class's runs-on reads `fromJSON(vars.RUNNER_POOLS || '{}').mac_s || fromJSON('["cmux-mac","cmux-s"]')`. Inside the
+# writer it is one string, its words joined by WORD_JOIN (member_key()), so every per-label table works on it as
+# before; render() writes it back as the array a runs-on takes (hq's hq_runner_pools.py holds the same rule). Leo,
+# 2026-12-06: "Stop having the Glaeda labels; we're retiring them in favour of better easier ones".
+WORD_JOIN = "+"
+
+
+def member_key(member: object) -> str | None:
+    """A label as is, a label array as its words joined by WORD_JOIN, else None (empty, a non-string or repeated
+    word, a word holding WORD_JOIN)."""
+    if isinstance(member, str):
+        return member
+    if (isinstance(member, list) and member and len(set(member)) == len(member)
+            and all(isinstance(w, str) and w.strip() and WORD_JOIN not in w for w in member)):
+        return member[0] if len(member) == 1 else WORD_JOIN.join(member)
+    return None
+
+
+def composite(label: object) -> bool:
+    return isinstance(label, str) and WORD_JOIN in label
+
+
 def load_pools(path: Path = RUNNERS, env: Mapping[str, str] | None = None) -> dict[str, dict[str, Any]]:
     """The declared pools. `env` is accepted for older callers and changes nothing: no variable adds a member."""
     del env
     pools = json.loads(path.read_text(encoding="utf-8"))["pools"]
-    return {name: spec for name, spec in pools.items() if not name.startswith("$")}
+    pools = {name: spec for name, spec in pools.items() if not name.startswith("$")}
+    for name, spec in pools.items():
+        keys = [member_key(m) for m in spec.get("members") or ()]
+        if None in keys:
+            raise ValueError(f"pools.{name} lists a member that is neither a label nor an array of distinct labels")
+        spec["members"] = keys
+    return pools
 
 
 def members(spec: Mapping[str, Any]) -> list[str]:
-    return list(dict.fromkeys(spec["members"]))
+    return list(dict.fromkeys(key for key in map(member_key, spec["members"]) if key is not None))
 
 
-X64_SIZE = re.compile(r"^blacksmith-(\d+)vcpu-(ubuntu-\d+)$")
+X64_SIZE = TierAware(r"^blacksmith-(\d+)vcpu-(ubuntu-\d+)$")
+
+
+def x64_vcpu(label: str) -> int:
+    """An x64 sponsor label's vCPU (Blacksmith or Namespace), else 0."""
+    match = X64_SIZE.match(label) or NAMESPACE_LINUX.match(label)
+    return int(match.group(1)) if match else 0
 
 
 # A pool whose first member is this large runs memory-bound work (fat-LTO release compiles, large suites) and
@@ -360,6 +460,14 @@ def spec_problems(pools: Mapping[str, Mapping[str, Any]]) -> list[str]:
                 if spec.get("ephemeral_only"):
                     found.append(f"{where}: {member} is the Freestyle Linux label, whose VMs keep their disk between "
                                  "jobs; an ephemeral_only pool's jobs need a fresh machine (OWNED_FREESTYLE_LINUX)")
+            elif namespace(member):
+                if not any(X64_SIZE.match(other) for other in listed[:listed.index(member)]):
+                    found.append(f"{where}: {member} is a Namespace label; it follows the pool's Blacksmith members, "
+                                 "the overflow to the second sponsor (NAMESPACE_LINUX)")
+            elif TIER_LINUX.fullmatch(member):
+                if spec.get("ephemeral_only"):
+                    found.append(f"{where}: {member} identifies a size; an ephemeral_only pool's jobs "
+                                 "need a fresh machine")
             elif not EPHEMERAL.match(member):
                 found.append(f"{where}: {member} is not an ephemeral Blacksmith label; owned Macs come only "
                              "through a picker, never a pool")
@@ -371,14 +479,14 @@ def spec_problems(pools: Mapping[str, Mapping[str, Any]]) -> list[str]:
             found.append(f"{where}: a pool led by {first.group(1)} vCPU declares min_vcpu, the smallest size its jobs fit "
                          "in, so nothing sends them below it (memory_floor())")
         for member in listed:
-            size = X64_SIZE.match(member)
-            if least and size and int(size.group(1)) < least:
+            size = x64_vcpu(member)
+            if least and size and size < least:
                 found.append(f"{where}: {member} is below its min_vcpu ({least}); the pool's jobs do not fit there")
         if "ephemeral_only" in spec and not isinstance(spec["ephemeral_only"], bool):
             found.append(f"{where}: ephemeral_only is true or false")
         if spec.get("hosted") and not str(spec.get("hosted_why", "")).strip():
             found.append(f"{where}: a hosted pool names why it cannot run on the set (hosted_why)")
-        grows = grows_before_shrinking([member for member in listed if not owned_lead(member)])
+        grows = grows_before_shrinking([member for member in listed if not owned_lead(member) and not namespace(member)])
         if grows:
             found.append(f"{where}: lists {grows} after a larger failover or out of size order; Blacksmith caps the org on vCPUs at "
                          "once, so a stalled size moves down first (list smaller sizes, largest first, before larger)")
@@ -429,8 +537,8 @@ def parse_value(raw: str | None, pools: Mapping[str, Mapping[str, Any]]) -> tupl
     for name, spec in pools.items():
         if name not in value:
             continue
-        if isinstance(value[name], str) and value[name] in allowed(spec, pools):
-            clean[name] = value[name]
+        if member_key(value[name]) is not None and member_key(value[name]) in allowed(spec, pools):
+            clean[name] = member_key(value[name])
         else:
             dropped.append(f"{VARIABLE}.{name}={value[name]!r} is not a member of "
                            f"pools.{name}; reset")
@@ -454,6 +562,16 @@ def parse_value(raw: str | None, pools: Mapping[str, Mapping[str, Any]]) -> tupl
                            "dropped")
         if good:
             clean[SERVED_KEY] = dict(sorted(good.items()))
+    for key in (LAST_START_KEY, PROOF_WAIT_KEY):
+        record = value.get(key)
+        if record is None:
+            continue
+        good = {label: since for label, since in (record.items() if isinstance(record, dict) else ())
+                if per_job(label) and parse_time(since) is not None}
+        if not isinstance(record, dict) or len(good) != len(record):
+            dropped.append(f"{VARIABLE}.{key} holds entries that are not per-job owned label -> zoned time; dropped")
+        if good:
+            clean[key] = dict(sorted(good.items()))
     slow = value.get(SLOW_KEY)
     if slow is not None:
         good = {label: since for label, since in (slow.items() if isinstance(slow, dict) else ())
@@ -483,7 +601,7 @@ def value_problems(value: Mapping[str, Any], pools: Mapping[str, Mapping[str, An
     members (allowed())."""
     found = []
     for name, spec in sorted(pools.items()):
-        label = value.get(name)
+        label = member_key(value.get(name))
         if not isinstance(label, str) or not label:
             found.append(f"{VARIABLE} has no {name}: every job reading fromJSON(vars.{VARIABLE}).{name} fails")
         elif label not in allowed(spec, pools):
@@ -533,7 +651,7 @@ def mirror_writes(value: Mapping[str, Any], live: Mapping[str, str | None], *,
     """(variable, label) for each MIRRORS variable that does not hold its pool's live member.
 
     Not a variable the overflow switch's record changed (switch_owned()): the switch moved it and puts
-    it back. A variable is moved only when it is unset or holds a Blacksmith or GitHub-hosted label; any other value is
+    it back. A variable is moved only when it is unset or holds a Blacksmith, capacity-tier, or GitHub-hosted label; any other value is
     a deliberate choice, left alone here and named by --check (mirror_problems()).
     """
     owned = switch_owned(record)
@@ -548,8 +666,8 @@ def mirror_writes(value: Mapping[str, Any], live: Mapping[str, str | None], *,
         if not isinstance(want, str) or not want or current == want:
             continue
         # A GitHub-hosted label (the retired outage override's footprint, HOSTED_OVERRIDE) follows the pool back to
-        # Blacksmith; an owned runner someone set by hand stays.
-        if current and not EPHEMERAL.match(current) and not HOSTED.match(current):
+        # the managed pool; an owned runner someone set by hand stays.
+        if current and not (EPHEMERAL.match(current) or TIER_LINUX.fullmatch(current) or HOSTED.match(current)):
             continue
         writes.append((name, want))
     writes += [(name, target) for name, target, _current, _why in raw_writes(value, live, owned=owned)]
@@ -712,22 +830,25 @@ def started_nothing_while_queued(snapshot: Mapping[str, Any], label: str, load: 
 # not full (label_evidence()). A few idle runners are a reading's noise (one finishing its job, one about to take the
 # next); hundreds are room the queue is not using. Leo, 2026-11-19, on Blacksmith: "stop ... relying on it".
 OWNED_IDLE_HEADROOM = 4
-# How long a job may wait on the Freestyle rung before its pools move to the owned GCP label after it. The Blacksmith
-# cutoff (simple_pool_picker.BLACKSMITH_STALL_MINUTES, 10) held Freestyle-led pools on a rung that started nothing for
-# ten minutes or more, while the GCP pool behind it starts a job in seconds: 2026-11-26 19:40-20:30Z, 19 jobs started
-# on cmux-freestyle-linux-x64 at p50 3.9 min and p95 13.7 min, and 20 still waited at 20:35Z, the oldest 28 min, 16 of
-# them in this repository (cmux-next.yml fast tier (cargo) x7). Every Linux job should start within 2 min
-# (cmuxterm-hq goals/ci-linux-on-pool.md), the bound cmuxterm-hq's own Freestyle pool overflows at
+# How long a job may wait on an owned lead (owned_lead()) before its pools overflow to the members after it. First the
+# Freestyle rung's alone (it moved to the owned GCP label after it): the Blacksmith cutoff
+# (simple_pool_picker.BLACKSMITH_STALL_MINUTES, 10) held Freestyle-led pools on a rung that started nothing for ten
+# minutes or more, while the GCP pool behind it starts a job in seconds: 2026-11-26 19:40-20:30Z, 19 jobs started on
+# cmux-freestyle-linux-x64 at p50 3.9 min and p95 13.7 min, and 20 still waited at 20:35Z, the oldest 28 min, 16 of
+# them in this repository (cmux-next.yml fast tier (cargo) x7). Every Linux job should start within 2 min (cmuxterm-hq
+# goals/ci-linux-on-pool.md), the bound cmuxterm-hq's own Freestyle pool overflows at
 # (cmuxterm-hq#29236). Leo, 2026-11-19: "We still keep Blacksmith sometimes, but stop fucking relying on it."
-OWNED_FREESTYLE_STALL_MINUTES = 2
+# The owned GCP label and the Mac fleet's VMs kept the Blacksmith cutoff (10 min) until 2026-12-06, so a job past the
+# 2 min goal there could wait up to 10 min before its pool overflowed. Leo, 2026-12-06: "can blacksmith/namespace
+# help? can better utilization help. never accept these waits at face value, this goes for everybody". The fresh
+# CI_FLEET_GATES reading (gates_queues(), its "labels" rows) clears a mark the older snapshot set, so a wait the
+# snapshot saw that already drained does not hold a pool on Blacksmith.
+OWNED_STALL_MINUTES = 2
 
 
 def owned_stalled(label: str, queued: int, oldest: float) -> bool:
-    """Whether an owned lead's queue waited its cutoff: OWNED_FREESTYLE_STALL_MINUTES on the Freestyle rung, the
-    Blacksmith rule (simple_pool_picker.blacksmith_stalled()) on every other owned label."""
-    if owned_freestyle(label):
-        return queued > 0 and oldest >= OWNED_FREESTYLE_STALL_MINUTES
-    return simple_pool_picker.blacksmith_stalled(queued, oldest)
+    """Whether an owned lead's queue waited its cutoff, OWNED_STALL_MINUTES: the 2 min Linux start goal."""
+    return owned_lead(label) and queued > 0 and oldest >= OWNED_STALL_MINUTES
 
 
 # cmuxterm-hq's ci_dash writes cmux's CI_FLEET_GATES every 60-120 s from GitHub's live webhook queue, and since
@@ -742,8 +863,9 @@ FLEET_GATES_MAX_AGE = dt.timedelta(minutes=5)
 
 def gates_queues(gates: Mapping[str, Any] | None, *, now: dt.datetime
                  ) -> tuple[dt.datetime | None, dict[str, tuple[int, float]]]:
-    """(as_of, owned lead label -> (queued, oldest minutes)) from a fresh CI_FLEET_GATES reading's "queues", else
-    (None, {}). Only owned leads (owned_lead()) are kept: a Blacksmith size's wait means nothing without its starts."""
+    """(as_of, owned lead label -> (queued, oldest minutes)) from a fresh CI_FLEET_GATES reading's "labels" and
+    "queues", else (None, {}). Only owned leads (owned_lead()) are kept: a Blacksmith size's wait means nothing
+    without its starts."""
     if not isinstance(gates, Mapping):
         return None, {}
     as_of = parse_time(gates.get("as_of"))
@@ -752,13 +874,21 @@ def gates_queues(gates: Mapping[str, Any] | None, *, now: dt.datetime
             not (dt.timedelta(minutes=-1) <= now - as_of <= FLEET_GATES_MAX_AGE):
         return None, {}
     found: dict[str, tuple[int, float]] = {}
-    for label, row in queues.items():
-        if not (isinstance(label, str) and owned_lead(label) and isinstance(row, Mapping)):
-            continue
-        try:
-            found[label] = (int(row.get("queued") or 0), float(row.get("oldest_queued_s") or 0) / 60)
-        except (TypeError, ValueError):
-            continue
+    # "labels" carries the owned GCP label and the Mac fleet's VM labels from the same live queue; a "queues" row for
+    # the same label replaces it.
+    labels = gates.get("labels")
+    for rows in (labels if isinstance(labels, Mapping) else {}, queues):
+        for label, row in rows.items():
+            if not (isinstance(label, str) and owned_lead(label) and isinstance(row, Mapping)):
+                continue
+            try:
+                found[label] = (int(row.get("queued") or 0), float(row.get("oldest_queued_s") or 0) / 60)
+                # More idle runners than OWNED_IDLE_HEADROOM beside the wait: the waiting jobs are ones these
+                # runners do not take, so the label is not full (label_evidence()'s snapshot rule).
+                if int(row.get("listening") or 0) > OWNED_IDLE_HEADROOM:
+                    found[label] = (0, 0.0)
+            except (TypeError, ValueError):
+                continue
     return as_of, found
 
 
@@ -816,6 +946,61 @@ def _gates(switch: Any, env: Mapping[str, str]) -> Mapping[str, Any] | None:
     return value if isinstance(value, Mapping) else None
 
 
+# CI_NIGHTLY_NEXT_BUILD_RUNNER names one owned nightly slot label, glaeda-nightly-<class>-xcode-<version>
+# (runner_label_policy.nightly_slot_reason(); the nightly workflows' runs-on take it only with that prefix). The
+# RAW_LABEL_VARS moves above take only Blacksmith Linux labels, so nothing moved it off a label with no runner left:
+# on 2026-12-06 it named glaeda-nightly-std-xcode-27.2, whose one runner was offline, and 9 scheduled nightly canary
+# and launch-smoke jobs had waited up to 22 h. Each pass now moves it, once its label has had no runner listening or
+# busy while a job waited NIGHTLY_SLOT_DEAD_MINUTES (CI_FLEET_GATES "labels"), to the live nightly slot label of the
+# same class: the most idle runners, then the most live ones, then the newest Xcode. It does not move back (Leo: "get
+# rid of the old bad labels"). Any other value (unset, a hosted fallback) is left alone, as is one the overflow
+# switch's record names.
+NIGHTLY_SLOT_LABEL = re.compile(r"^glaeda-nightly-([a-z0-9-]+?)-xcode-(\d+(?:\.\d+)*)$")
+NIGHTLY_SLOT_DEAD_MINUTES = 30
+
+
+def nightly_slot_move(live: Mapping[str, str | None], gates: Mapping[str, Any] | None, *, now: dt.datetime,
+                      owned: frozenset[str]) -> tuple[str, str, str, str] | None:
+    """(variable, label, current, why) when CI_NIGHTLY_NEXT_BUILD_RUNNER should leave a dead nightly slot label for a
+    live one of its class (NIGHTLY_SLOT_LABEL), from a fresh CI_FLEET_GATES reading (gates_queues()'s freshness)."""
+    name = runner_label_policy.NIGHTLY_SLOT_VARIABLE
+    if name in owned or name not in live:
+        return None
+    current = (live.get(name) or "").strip()
+    shape = NIGHTLY_SLOT_LABEL.match(current)
+    if not shape or gates_queues(gates, now=now)[0] is None or not isinstance(gates.get("labels"), Mapping):
+        return None
+
+    def count(row: Mapping[str, Any], key: str) -> int:
+        try:
+            return int(row.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    row = gates["labels"].get(current)
+    if not isinstance(row, Mapping) or count(row, "listening") + count(row, "busy") or not count(row, "queued") \
+            or count(row, "oldest_queued_s") < NIGHTLY_SLOT_DEAD_MINUTES * 60:
+        return None
+    best: tuple[tuple[int, int, tuple[int, ...]], str] | None = None
+    for label, other in gates["labels"].items():
+        match = NIGHTLY_SLOT_LABEL.match(label) if isinstance(label, str) else None
+        if not match or label == current or match.group(1) != shape.group(1) or not isinstance(other, Mapping) \
+                or runner_label_policy.nightly_slot_reason(label) is not None:
+            continue
+        idle, running = count(other, "listening"), count(other, "busy")
+        if idle + running:
+            key = (idle, idle + running, tuple(int(part) for part in match.group(2).split(".")))
+            if best is None or key > best[0]:
+                best = (key, label)
+    waited = (f"no runner listening or busy, {count(row, 'queued')} jobs queued, the oldest "
+              f"{count(row, 'oldest_queued_s') // 60} min, in {FLEET_GATES_VARIABLE}")
+    if best is None:
+        print(f"::warning title=Runner pools::{name}={current}: {waited}, and no other {shape.group(1)} nightly slot "
+              "label has a live runner; it stays")
+        return None
+    return name, best[1], current, f"{current}: {waited}"
+
+
 def owned_idle(load: Mapping[str, Any]) -> int | None:
     """The idle runners the janitor's roster read (queue_janitor.attach_owned_idle()) shows on an owned label's
     pool entry, or None without a usable reading (an older janitor, no token, a failed read)."""
@@ -868,7 +1053,7 @@ def label_evidence(health: Mapping[str, Any] | None, snapshot: Mapping[str, Any]
         age = max(0.0, (now - generated).total_seconds() / 60)
         started |= recently_started(snapshot, now=now)
         for label, load in (snapshot.get("pools") or {}).items():
-            if not (isinstance(label, str) and (EPHEMERAL.match(label) or owned_lead(label))
+            if not (isinstance(label, str) and (EPHEMERAL.match(label) or TIER_LINUX.fullmatch(label) or owned_lead(label))
                     and isinstance(load, Mapping)):
                 continue
             try:
@@ -982,12 +1167,34 @@ def recently_started(snapshot: Mapping[str, Any], *, now: dt.datetime) -> set[st
     found = set()
     for label, when in starts.items():
         moment = parse_time(when)
-        if isinstance(label, str) and (EPHEMERAL.match(label) or owned_lead(label)) and moment is not None \
-                and dt.timedelta(minutes=-1) <= now - moment <= RECENT_START:
+        if (isinstance(label, str) and (EPHEMERAL.match(label) or TIER_LINUX.fullmatch(label) or owned_lead(label))
+                and moment is not None and dt.timedelta(minutes=-1) <= now - moment <= RECENT_START):
             found.add(label)
     return found
 
 
+def owned_readings(snapshot: Mapping[str, Any] | None, *, now: dt.datetime
+                   ) -> tuple[dict[str, dt.datetime] | None, dict[str, int] | None]:
+    """(starts, online) from a fresh janitor snapshot: the newest start on each per-job owned label, and the online
+    runners on each persistent label (queue_janitor.attach_owned_idle()). None for a reading the snapshot cannot
+    give (stale, undated, an older janitor, an unread roster): no evidence, so nothing is refused on it."""
+    generated = parse_time(snapshot.get("generated_at")) if isinstance(snapshot, Mapping) else None
+    if generated is None or not (dt.timedelta(minutes=-1) <= now - generated <= SNAPSHOT_MAX_AGE):
+        return None, None
+    starts: dict[str, dt.datetime] | None = None
+    raw = snapshot.get(LABEL_STARTED_KEY)
+    if isinstance(raw, Mapping):
+        starts = {}
+        for label, when in raw.items():
+            moment = parse_time(when)
+            if per_job(label) and moment is not None and moment <= now + dt.timedelta(minutes=1):
+                starts[str(label)] = moment
+    online: dict[str, int] | None = None
+    for label, load in (snapshot.get("pools") or {}).items():
+        count = load.get("online") if isinstance(load, Mapping) else None
+        if persistent(label) and isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+            online = {**(online or {}), str(label): count}
+    return starts, online
 def slow_waits(snapshot: Mapping[str, Any] | None, *, now: dt.datetime) -> dict[str, float] | None:
     """Blacksmith macOS label -> its oldest queued job's wait in minutes (0 with nothing queued, or not listed), from
     a fresh, complete janitor snapshot; None without one.
@@ -1026,16 +1233,35 @@ def unproven(label: str, served: Mapping[str, Any]) -> bool:
     return owned_ephemeral(label) and label not in served
 
 
+def proof_problem(label: str, *, last: Mapping[str, str], waits: Mapping[str, str], now: dt.datetime) -> str | None:
+    """Why per-job `label` has not shown it can take a job, "capped" once its wait reached PROOF_WAIT_CAP, else None.
+
+    Its proof is a start later than both PER_JOB_PROOF ago and its wait's time (an expired full mark: a full label
+    still starts jobs, so only a start after the mark shows room)."""
+    seen = parse_time(last.get(label))
+    since = parse_time(waits.get(label))
+    after = now - PER_JOB_PROOF if since is None else max(now - PER_JOB_PROOF, since)
+    if seen is not None and seen > after:
+        return None
+    if since is not None and now - since >= PROOF_WAIT_CAP:
+        return "capped"
+    return f"has started nothing since {iso(after)}"
+
+
 def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]], *,
               dead_now: Iterable[str], served_now: Iterable[str], now: dt.datetime,
-              covered: Iterable[str] | None = None,
+              covered: Iterable[str] | None = None, starts_now: Mapping[str, dt.datetime] | None = None,
+              online: Mapping[str, int] | None = None,
               waits: Mapping[str, float] | None = None) -> tuple[dict[str, Any], list[str]]:
     """The next RUNNER_POOLS value and a line per change. `current` is parse_value()'s output.
 
-    `covered` (evidence_covers()) names the labels whose marks may expire; None lets every mark expire. `waits`
+    `covered` (evidence_covers()) names the labels whose marks may expire; None lets every mark expire.
+    `starts_now` and `online` are owned_readings(): with them a pool's label must show proof of its kind
+    (PER_JOB_PROOF); None for either is no evidence of that kind, and nothing is refused on it. `waits`
     (slow_waits()) moves the slow marks; None keeps them and every pool's spill as they are."""
     lines: list[str] = []
     marks: dict[str, str] = {}
+    expired: dict[str, str] = {}
     known_now = None if covered is None else set(covered)
     for label, since in (current.get(DEAD_KEY) or {}).items():
         seen = parse_time(since)
@@ -1047,6 +1273,8 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
             lines.append(f"{label}: dead mark past {DEAD_TTL} kept; no fresh evidence about it this pass")
         else:
             lines.append(f"{label}: dead mark expired; it may take jobs again")
+            if seen is not None:
+                expired[label] = since
     for label in sorted(set(served_now)):
         if marks.pop(label, None):
             lines.append(f"{label}: started a job; it takes jobs again")
@@ -1061,7 +1289,25 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
         if owned_ephemeral(label) and label in known and label not in served:
             served[label] = iso(now)
             lines.append(f"{label}: an owned Linux VM runner took a job; the pools may lead with it")
-    skipped = set(marks) | {label for label in known if unproven(label, served)}
+    last = {label: since for label, since in (current.get(LAST_START_KEY) or {}).items()
+            if label in known and per_job(label)}
+    fresh_starts = dict(starts_now or {})
+    if starts_now is None:
+        # No snapshot reading: a start the probe evidence saw (served_now) is dated now.
+        fresh_starts = {label: now for label in served_now}
+    for label, moment in fresh_starts.items():
+        before = parse_time(last.get(label))
+        if label in known and per_job(label) and (before is None or moment > before):
+            last[label] = iso(moment)
+    proof_waits = {label: since for label, since in (current.get(PROOF_WAIT_KEY) or {}).items()
+             if label in known and per_job(label) and label not in marks}
+    if starts_now is not None:
+        for label, since in expired.items():
+            if per_job(label) and label in known:
+                proof_waits[label] = since
+    offline = {label for label in known if persistent(label) and online is not None and online.get(label) == 0
+               and label not in served_now}
+    skipped = set(marks) | offline | {label for label in known if unproven(label, served)}
     slow = {label: since for label, since in (current.get(SLOW_KEY) or {}).items()
             if label in known and SLOW_SPILL.match(label)}
     if waits is None:
@@ -1076,10 +1322,33 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
             elif wait < SLOW_SPILL_MINUTES / 2 and label in slow:
                 del slow[label]
                 lines.append(f"{label}: queue cleared (oldest queued {wait:g} min); it takes its pools back")
+    in_use = {current.get(name) for name in pools}
+    tried: set[str] = set()
+
+    def needs_proof(name: str, label: str) -> bool:
+        """Whether moving pools.<name> onto per-job `label` waits for a start (proof_problem())."""
+        if starts_now is None or not per_job(label) or current.get(name) == label or label in in_use:
+            return False
+        problem = proof_problem(label, last=last, waits=proof_waits, now=now)
+        if problem is None:
+            proof_waits.pop(label, None)
+            return False
+        if problem == "capped":
+            if label not in tried:
+                lines.append(f"{label}: no start seen since {proof_waits[label]}, {PROOF_WAIT_CAP} ago; trying it again")
+                tried.add(label)
+            return False
+        proof_waits.setdefault(label, iso(now))
+        lines.append(f"pools.{name}: {label} (runners register per job) {problem}; passed over")
+        return True
+
     value: dict[str, Any] = {}
     for name, spec in sorted(pools.items()):
         candidates = members(spec)
-        chosen = next((label for label in candidates if label not in skipped), None)
+        for label in candidates:
+            if label in offline and current.get(name) == label:
+                lines.append(f"pools.{name}: {label} has no runner online; passed over")
+        chosen = next((label for label in candidates if label not in skipped and not needs_proof(name, label)), None)
         if candidates and unproven(candidates[0], served) and current.get(name) == candidates[0]:
             lines.append(f"pools.{name}: no runner has ever taken a job on {candidates[0]}; passed over")
         if chosen is None:
@@ -1099,6 +1368,15 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
     value[DEAD_KEY] = dict(sorted(marks.items()))
     if served:
         value[SERVED_KEY] = dict(sorted(served.items()))
+    for label in tried:
+        proof_waits.pop(label, None)
+    if starts_now is not None:
+        proof_waits = {label: since for label, since in proof_waits.items()
+                       if proof_problem(label, last=last, waits=proof_waits, now=now) is not None}
+    if last:
+        value[LAST_START_KEY] = dict(sorted(last.items()))
+    if proof_waits:
+        value[PROOF_WAIT_KEY] = dict(sorted(proof_waits.items()))
     if slow:
         value[SLOW_KEY] = dict(sorted(slow.items()))
     comparable = {key: current.get(key) for key in value}
@@ -1131,7 +1409,9 @@ def spill_target(candidates: Sequence[str], slow_label: str, passed: set[str], c
 
 
 def render(value: Mapping[str, Any]) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+    out = {key: label.split(WORD_JOIN) if not str(key).startswith("_") and composite(label) else label
+           for key, label in value.items()}
+    return json.dumps(out, sort_keys=True, separators=(",", ":"))
 
 
 def _health(switch: Any, env: Mapping[str, str]) -> Mapping[str, Any] | None:
@@ -1350,9 +1630,10 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     dead, started, notes = label_evidence(health, snapshot, now=now, gates=gates)
     for note in notes:
         print(note)
+    starts_now, online = owned_readings(snapshot, now=now)
     value, lines = reconcile(current, pools, dead_now=dead, served_now=started, now=now,
                              covered=evidence_covers(health, snapshot, pools, now=now, gates=gates),
-                             waits=slow_waits(snapshot, now=now))
+                             starts_now=starts_now, online=online, waits=slow_waits(snapshot, now=now))
     # The mirrored and raw-label variables and the switch's record, read live: the switch step just before this
     # one may have moved them, so the job-start values could undo its failover.
     live, record, readable = _live(switch, env)
@@ -1386,6 +1667,11 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         for name, target, was, why in raw_writes(value, live, owned=owned):
             print(f"::warning title=Runner pools::{name}: {was or 'unset'} -> {target} ({why}; "
                   f"{VARIABLE}.{RAW_HOME_KEY} keeps its home)")
+        moved = nightly_slot_move(live, gates, now=now, owned=owned)
+        if moved:
+            name, target, was, why = moved
+            print(f"::warning title=Runner pools::{name}: {was} -> {target} ({why})")
+            writes.append((name, target))
     if not writes:
         return 0
     if args.dry_run:

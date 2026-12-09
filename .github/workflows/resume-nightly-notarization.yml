@@ -56,6 +56,7 @@ jobs:
     # Secrets and the job token are set only on the steps that use them, so the
     # steps that launch the recovered app do not inherit them.
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       SOURCE_RUN_ID: ${{ inputs.source_run_id }}
       ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
       RECOVERY_ARTIFACT: ${{ inputs.recovery_artifact }}

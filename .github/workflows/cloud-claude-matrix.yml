@@ -22,8 +22,8 @@ on:
   workflow_dispatch:
     inputs:
       auth:
-        description: comma-separated rows (sr2,subscription,api-key,team-key)
-        default: sr2,subscription,api-key,team-key
+        description: comma-separated rows (subscription,api-key,team-key; the SR2 row is not run in CI)
+        default: subscription,api-key,team-key
       models:
         description: comma-separated models (opus,sonnet,haiku)
         default: opus,sonnet,haiku
@@ -56,6 +56,9 @@ jobs:
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             tests/fixtures/model-stub
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        env:
+          # Why: a private HOME gives setup-bun its own ~/.bun/bin (tests/test_ci_setup_bun_private_home.py).
+          HOME: ${{ runner.temp }}/setup-bun-home
         with:
           bun-version: "1.4.4"
       - name: Cloud chat matrix (Claude, production)
@@ -63,7 +66,7 @@ jobs:
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          AUTH: ${{ inputs.auth || 'sr2,subscription,api-key,team-key' }}
+          AUTH: ${{ inputs.auth || 'subscription,api-key,team-key' }}
           MODELS: ${{ inputs.models || 'opus,sonnet,haiku' }}
         run: |
           set -uo pipefail

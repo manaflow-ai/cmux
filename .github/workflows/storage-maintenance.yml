@@ -3,11 +3,16 @@ name: Storage maintenance
 # One entry point for storage hygiene. Every job keeps its own credentials,
 # permissions and main-only guard. A dispatch selects one task; the weekly
 # schedule runs both the read-only census and the PR media cleanup.
+# The cache prune runs hourly. The superseded-build prune runs every 3 h: 07:53 is
+# its one cold pass (it writes and publishes the cold queue); the other seven
+# passes only delete what is already past its floor and never touch cold-queue/.
 on:
   schedule:
     - cron: "37 * * * *"
-    - cron: "23 5 * * *"
+    - cron: "17 */6 * * *"
+    - cron: "23 * * * *"
     - cron: "53 7 * * *"
+    - cron: "53 1,4,10,13,16,19,22 * * *"
     - cron: "41 6 * * 1"
   workflow_dispatch:
     inputs:
@@ -18,6 +23,7 @@ on:
         type: choice
         options:
           - actions-artifacts
+          - actions-scratch-artifacts
           - r2-cache
           - r2-binaries
           - r2-census
@@ -47,7 +53,7 @@ jobs:
     concurrency:
       group: actions-artifact-prune
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 50
     permissions:
       contents: read
@@ -69,10 +75,38 @@ jobs:
           if [ "$PRUNE_DELETE" = true ]; then args+=(--delete); fi
           python3 scripts/ci/actions_artifact_prune.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  actions-scratch-artifacts:
+    name: Prune CI scratch artifacts (>1d)
+    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '17 */6 * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'actions-scratch-artifacts')) }}
+    concurrency:
+      group: actions-scratch-artifact-prune
+      cancel-in-progress: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Prune >1d CI scratch artifacts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          # Scheduled 6h runs delete CI scratch (>1d) automatically; dispatches obey inputs.delete.
+          PRUNE_DELETE: ${{ ((github.event_name == 'workflow_dispatch' && inputs.delete) || github.event_name == 'schedule') && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$REPOSITORY")
+          if [ "$PRUNE_DELETE" = true ]; then args+=(--delete); fi
+          python3 scripts/ci/prune_ci_scratch_artifacts.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
   r2-cache:
     name: Prune expired cache archives
     # The bucket credentials only ever run main's copy of this script.
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '23 5 * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-cache')) }}
+    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '23 * * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-cache')) }}
     concurrency:
       group: r2-cache-prune
       cancel-in-progress: false
@@ -104,7 +138,7 @@ jobs:
   r2-binaries:
     name: Prune superseded branch builds
     # The bucket credentials only ever run main's copy of this script.
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '53 7 * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-binaries')) }}
+    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && (github.event.schedule == '53 7 * * *' || github.event.schedule == '53 1,4,10,13,16,19,22 * * *')) || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-binaries')) }}
     concurrency:
       group: r2-binaries-prune
       cancel-in-progress: false
@@ -117,6 +151,7 @@ jobs:
       actions: read
     env:
       # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh).
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "900"
     steps:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
@@ -174,7 +209,7 @@ jobs:
               done >> "$RUNNER_TEMP/nightly-heads.txt"
           done
           # The repository is public: the blobless fetch and lazy blob reads need no token.
-          git fetch --quiet --filter=blob:none origin \
+          git fetch --quiet --no-recurse-submodules --filter=blob:none origin \
             "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next" \
             "+refs/heads/nightly-next:refs/remotes/origin/nightly-next"
           git rev-list origin/main origin/feat-cmux-next origin/nightly-next > "$RUNNER_TEMP/trunk-commits.txt"
@@ -211,19 +246,23 @@ jobs:
           # A dispatch decides by its input alone; the variable governs scheduled runs.
           PRUNE_DELETE: ${{ ((github.event_name == 'workflow_dispatch' && inputs.delete) || (github.event_name == 'schedule' && vars.R2_BINARIES_PRUNE_DELETE == '1')) && 'true' || 'false' }}
           COLD_CERT: .github/cold-tier/cmux-lawrence-cold-recipient.crt
+          # Only the daily 07:53 pass and a dispatch queue cold copies: the 3-hourly passes leave
+          # the queue the cold host is working from alone.
+          COLD_PASS: ${{ github.event.schedule != '53 1,4,10,13,16,19,22 * * *' && 'true' || 'false' }}
         run: |
           set -euo pipefail
           args=(--endpoint-url "$R2_ENDPOINT" --trunk-commits "$RUNNER_TEMP/trunk-commits.txt"
                 --pin-file "$RUNNER_TEMP/pins.txt" --windows "$RUNNER_TEMP/windows.txt")
           if [ "$PRUNE_DELETE" = true ]; then args+=(--delete); fi
           # Cold copies need the host's certificate to encrypt the presigned deletes to.
-          if [ -f "$COLD_CERT" ]; then args+=(--cold-out "$RUNNER_TEMP/cold"); fi
+          if [ "$COLD_PASS" = true ] && [ -f "$COLD_CERT" ]; then args+=(--cold-out "$RUNNER_TEMP/cold"); fi
           python3 scripts/ci/cmux_binaries_prune.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Publish the cold queue
         # Always: a run that queues nothing (dry run, deletes switched off, a failure) must replace
         # the last queue, or the host keeps deleting from it for days.
-        if: ${{ always() && hashFiles('.github/cold-tier/cmux-lawrence-cold-recipient.crt') != '' }}
+        # The 3-hourly passes never publish: an empty queue from one would wipe the daily queue.
+        if: ${{ always() && github.event.schedule != '53 1,4,10,13,16,19,22 * * *' && hashFiles('.github/cold-tier/cmux-lawrence-cold-recipient.crt') != '' }}
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}

@@ -4,8 +4,7 @@
 A self-hosted runner on a fleet host (hetzner-N-M, gcp-agent-lane-N, fs-agent-lane-N) shares the host's tailscaled. The
 action's `tailscale up` re-registers the host as github-HOST under the job's tag (tag:ci) and its post step logs it out:
 hetzner-2 on 2026-11-28 showed tag:ci, got 401 from the build controller, then read NeedsLogin. Each step must either
-skip those runner names in its `if`, or follow a guard step (the claude-pool `fresh` check, or
-scripts/e2e/require-fresh-tailnet-host.sh) that sees the runner name, the tailscaled socket and `tailscale status`, not
+skip those runner names in its `if`, or follow a guard step (scripts/e2e/require-fresh-tailnet-host.sh) that sees the runner name, the tailscaled socket and `tailscale status`, not
 only `pgrep` (which a hidepid /proc or another PID namespace hides). cmuxterm-hq has the same detector for its
 workflows (tests/test_tailscale_action_skips_tailnet_hosts.py, handbook ci-tailscale-action-logs-out-host.md).
 """
@@ -24,7 +23,6 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 PREFIXES = ("gcp-agent-lane-", "hetzner-", "fs-agent-lane-")
 GUARD_SCRIPT = ROOT / "scripts/e2e/require-fresh-tailnet-host.sh"
-POOL_ACTION = ROOT / ".github/actions/claude-pool/action.yml"
 
 
 def step_lists():
@@ -75,18 +73,7 @@ def stub_bin(d: Path, name: str, code: int) -> None:
 
 
 class FreshChecks(unittest.TestCase):
-    """The claude-pool `fresh` step and the e2e guard both refuse a fleet runner name and a live backend that pgrep
-    cannot see."""
-
-    def pool_fresh(self, env: dict) -> str:
-        doc = yaml.safe_load(POOL_ACTION.read_text())
-        script = next(s for s in doc["runs"]["steps"] if s.get("id") == "fresh")["run"]
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "out"
-            out.write_text("")
-            subprocess.run(["bash", "-c", script], check=True, capture_output=True,
-                           env={**env, "GITHUB_OUTPUT": str(out), "CLIENT_ID": "client"})
-            return out.read_text()
+    """The e2e guard refuses a fleet runner name and a live backend that pgrep cannot see."""
 
     def guard(self, env: dict) -> int:
         return subprocess.run(["bash", str(GUARD_SCRIPT)], capture_output=True, env=env).returncode
@@ -101,13 +88,11 @@ class FreshChecks(unittest.TestCase):
         for prefix in PREFIXES:
             with tempfile.TemporaryDirectory() as tmp:
                 env = self.env(Path(tmp), 1, prefix + "2-1")
-                self.assertIn("join=false", self.pool_fresh(env), prefix)
                 self.assertEqual(self.guard(env), 1, prefix)
 
     def test_backend_pgrep_cannot_see_blocks_join(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = self.env(Path(tmp), 0, "cmux-gcp-secret-jit-x64-abc")
-            self.assertIn("join=false", self.pool_fresh(env))
             self.assertEqual(self.guard(env), 1)
 
     @unittest.skipIf(os.path.exists("/var/run/tailscale/tailscaled.sock") or os.path.exists("/run/tailscale/tailscaled.sock"),
@@ -115,7 +100,6 @@ class FreshChecks(unittest.TestCase):
     def test_fresh_ephemeral_runner_still_joins(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = self.env(Path(tmp), 1, "cmux-gcp-secret-jit-x64-abc")
-            self.assertIn("join=true", self.pool_fresh(env))
             self.assertEqual(self.guard(env), 0)
 
 

@@ -61,6 +61,7 @@ jobs:
       source_run_attempt: ${{ steps.check.outputs.source_run_attempt }}
       metadata_only: ${{ steps.check.outputs.metadata_only }}
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_TOKEN: ${{ github.token }}
       SOURCE_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.source_run_id || github.event.workflow_run.id }}
       SOURCE_RUN_ATTEMPT: ${{ github.event_name == 'workflow_dispatch' && inputs.source_run_attempt || github.event.workflow_run.run_attempt }}
@@ -93,31 +94,9 @@ jobs:
           t="$GITHUB_WORKSPACE/.preflight-tooling"
           rm -rf -- "$t" && mkdir -p "$t"
           git -c safe.directory="$m" --git-dir="$m" archive "$SHA" -- $PATHS | tar -x -C "$t"
-          p="$RUNNER_TEMP/continuation-tools-pack"
-          rm -rf -- "$p"
-          if git init -q "$p/repo" &&
-            git -C "$p/repo" -c safe.directory="$m" -c uploadpack.allowAnySHA1InWant=true fetch -q --depth 1 --no-tags "file://$m" "$SHA" &&
-            git -C "$p/repo" update-ref --no-deref HEAD "$SHA" &&
-            tar -C "$p/repo" -cf "$p/source.tar" .git; then
-            rm -rf -- "$p/repo"
-            echo "packed=true" >> "$GITHUB_OUTPUT"
-            echo "packed $SHA for the hosted runners: $(du -m "$p/source.tar" | cut -f1) MB"
-          fi
+          echo "mirror=$m" >> "$GITHUB_OUTPUT"
           echo "served=true" >> "$GITHUB_OUTPUT"
           echo "served $SHA:$PATHS from the host mirror (github.com git fetches this job: 0)"
-
-      - name: Upload the trusted tools pack for hosted runners
-        if: steps.mirror.outputs.packed == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: cmux-continuation-tools-${{ github.sha }}
-          path: ${{ runner.temp }}/continuation-tools-pack/source.tar
-          # Git's packs are already compressed.
-          compression-level: 0
-          if-no-files-found: ignore
-          retention-days: 1
 
       - name: Checkout the rate-limit wrapper
         if: steps.mirror.outputs.served != 'true'
@@ -263,6 +242,42 @@ jobs:
             echo "dmg_prefix=cmux-${channel}-macos"
           } >> "$GITHUB_OUTPUT"
 
+      # Only a ready source run has jobs that read the pack (poll, wait-and-staple). Preflight
+      # used to pack and upload it on every trigger, and most triggers stop at ready=false,
+      # so nothing read those uploads. It is packed and uploaded only when ready.
+      - name: Pack the trusted tools for hosted runners
+        id: pack
+        if: steps.mirror.outputs.served == 'true' && steps.check.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SHA: ${{ github.sha }}
+          MIRROR: ${{ steps.mirror.outputs.mirror }}
+        run: |
+          set -euo pipefail
+          m="$MIRROR" p="$RUNNER_TEMP/continuation-tools-pack"
+          rm -rf -- "$p"
+          git init -q "$p/repo"
+          git -C "$p/repo" -c safe.directory="$m" -c uploadpack.allowAnySHA1InWant=true fetch -q --depth 1 --no-tags "file://$m" "$SHA"
+          git -C "$p/repo" update-ref --no-deref HEAD "$SHA"
+          tar -C "$p/repo" -cf "$p/source.tar" .git
+          rm -rf -- "$p/repo"
+          echo "packed=true" >> "$GITHUB_OUTPUT"
+          echo "packed $SHA for the hosted runners: $(du -m "$p/source.tar" | cut -f1) MB"
+
+      - name: Upload the trusted tools pack for hosted runners
+        if: steps.pack.outputs.packed == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cmux-continuation-tools-${{ github.sha }}
+          path: ${{ runner.temp }}/continuation-tools-pack/source.tar
+          # Git's packs are already compressed.
+          compression-level: 0
+          if-no-files-found: ignore
+          retention-days: 1
+
   # Query Apple from an Ubuntu worker while the submission is in progress.
   # The macOS staple jobs are admitted only after every saved submission is
   # accepted, so Apple queue latency never reserves signing workers.
@@ -272,7 +287,7 @@ jobs:
     outputs:
       all_accepted: ${{ steps.poll.outputs.all_accepted }}
     environment: release
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 90
     concurrency:
       group: notarization-poll-${{ needs.preflight.outputs.channel }}-${{ needs.preflight.outputs.short_sha }}
@@ -281,6 +296,7 @@ jobs:
       actions: read
       contents: read
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_TOKEN: ${{ github.token }}
       SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id }}
       SOURCE_RUN_ATTEMPT: ${{ needs.preflight.outputs.source_run_attempt }}
@@ -503,6 +519,7 @@ jobs:
     # Secrets and the job token are set only on the steps that use them, so the
     # steps that launch the recovered app do not inherit them.
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id }}
       SOURCE_RUN_ATTEMPT: ${{ needs.preflight.outputs.source_run_attempt }}
       SOURCE_HEAD_SHA: ${{ needs.preflight.outputs.source_head_sha }}
@@ -827,7 +844,7 @@ jobs:
     outputs:
       decided: ${{ steps.poll.outputs.decided }}
       outer_variants: ${{ steps.poll.outputs.outer_variants }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     # A stapled-app DMG is polled until Accepted or its 6 h fallback.
     timeout-minutes: 360
     environment: release
@@ -835,6 +852,7 @@ jobs:
       actions: read
       contents: read
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_TOKEN: ${{ github.token }}
       SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id }}
       SOURCE_RUN_ATTEMPT: ${{ needs.preflight.outputs.source_run_attempt }}
@@ -986,6 +1004,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 150
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id }}
       SOURCE_RUN_ATTEMPT: ${{ needs.preflight.outputs.source_run_attempt }}
       SOURCE_HEAD_SHA: ${{ needs.preflight.outputs.source_head_sha }}
@@ -1287,7 +1306,7 @@ jobs:
     outputs:
       decided: ${{ steps.poll.outputs.decided }}
       outer_variants: ${{ steps.poll.outputs.outer_variants }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     # A stapled-app DMG is polled until Accepted or its 6 h fallback.
     timeout-minutes: 360
     environment: release
@@ -1295,6 +1314,7 @@ jobs:
       actions: read
       contents: read
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_TOKEN: ${{ github.token }}
       SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id }}
       SOURCE_RUN_ATTEMPT: ${{ needs.preflight.outputs.source_run_attempt }}
@@ -1446,6 +1466,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 90
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id }}
       SOURCE_RUN_ATTEMPT: ${{ needs.preflight.outputs.source_run_attempt }}
       SOURCE_HEAD_SHA: ${{ needs.preflight.outputs.source_head_sha }}
@@ -1779,12 +1800,13 @@ jobs:
       actions: read
       contents: write
       issues: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     env:
       # One writer at a time, newest first, without a concurrency group (a
       # group replaces a pending publisher): scripts/ci/classic_publish_lease.py.
       # Publish and republish-deltas of every run share one R2 lease, renewed
       # by a heartbeat while the holder lives; waiters queue by build.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       LEASE_KEY: ${{ needs.preflight.outputs.release_tag }}/locks/publish-lease.json
       CLAIM_KEY: ${{ needs.preflight.outputs.release_tag }}/locks/publish-claim.json
       LEASE_OWNER: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
@@ -2267,6 +2289,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 45
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_TOKEN: ${{ github.token }}
       CHANNEL: ${{ needs.preflight.outputs.channel }}
       RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
@@ -2419,13 +2442,14 @@ jobs:
     permissions:
       actions: read
       contents: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     environment: release
     env:
       # One writer at a time, newest first, without a concurrency group (a
       # group replaces a pending publisher): scripts/ci/classic_publish_lease.py.
       # Publish and republish-deltas of every run share one R2 lease, renewed
       # by a heartbeat while the holder lives; waiters queue by build.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       LEASE_KEY: ${{ needs.preflight.outputs.release_tag }}/locks/publish-lease.json
       CLAIM_KEY: ${{ needs.preflight.outputs.release_tag }}/locks/publish-claim.json
       LEASE_OWNER: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}

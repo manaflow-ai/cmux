@@ -159,7 +159,7 @@ jobs:
       group: ${{ github.event_name == 'schedule' && github.event.schedule != '17 */6 * * *' && 'nightly-main-tick-decide' || format('nightly-decide-main-{0}', github.run_id) }}
       cancel-in-progress: false
     # It holds the route App key, so it leads with the one-job secret JIT label (tests/test_ci_secret_jobs_secret_jit.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
     # A 15-minute tick's decide holds the one-running `nightly-main-tick-decide` group, so a long
     # wait here cancels every tick behind it. Run 46153075055 (2026-11-28) waited 2821s on one
     # rate-limited GET, two ticks were cancelled, and nightly-next sat still. That decide is seconds
@@ -190,6 +190,7 @@ jobs:
       entitlements: ${{ steps.decide.outputs.entitlements }}
       icon_name: ${{ steps.decide.outputs.icon_name }}
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "3900"
     steps:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
@@ -839,7 +840,9 @@ jobs:
             } else {
               decisionReason = 'The selected revision needs an app build and is not push-throttled.';
             }
-            core.notice(decisionReason);
+            // This workflow on main is the classic channel only. NIGHTLY NEXT builds and promotes from
+            // feat-cmux-next (nightly-next-tick.yml), so a skip here never means NIGHTLY NEXT skipped.
+            core.notice(`Classic main nightly (not NIGHTLY NEXT, which nightly-next-tick.yml on feat-cmux-next builds): ${decisionReason}`);
 
             const shouldPublish = !seedOnly && (isMainRef || isRcRef) && !buildOnly && !fastBuild;
             const appBuildSelected = shouldBuild && !pushThrottled && !scheduledCacheOnly;
@@ -905,10 +908,13 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.promote_nightly_next_sha != '' && github.ref == 'refs/heads/main' && github.repository == 'manaflow-ai/cmux' && (contains(inputs.promote_nightly_next_sha, 'tick:') || github.triggering_actor != 'github-actions[bot]')
     # Holds only the release App credentials (CMUX_RELEASE_APP_*).
     environment: nightly-next-promote
-    # A literal Blacksmith label that no variable can move: main's guards keep a job holding the release App key
-    # on an ephemeral Blacksmith VM (signing-keychain rule, fork runner routing, no self-hosted or GitHub-hosted
-    # runner). Moving it to the trusted signing Mac (#46978) needs those guards changed first.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
+    # The one-job secret JIT VM on every attempt, a literal no variable can move. It holds the release App key, so
+    # it never takes cmux-gcp-nightly-jit-x64, which hosts that never hold the release key also serve
+    # (tests/test_ci_secret_jobs_secret_jit.py test_release_jobs_take_only_the_secret_jit_label).
+    # The tick's route (nightly-next-tick.yml): a re-run takes Blacksmith (Leo, 2026-12-08: "why cant we just use
+    # more blacksmith and namepsace to unstuck these NOW"); on 2026-12-08 promote run 47985650619 queued here on the
+    # starved JIT label and held this group while the feed stood 2 hours behind.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}
     # One header-directed quota-reset wait (at most 65m), then the guard/move.
     timeout-minutes: 90
     permissions:
@@ -927,6 +933,7 @@ jobs:
     env:
       # A nightly delivery job waits through one whole hourly API reset (3600s + 300s) rather
       # than lose the night's build; then it fails loud (scripts/ci/gh_budget_wait.sh).
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "3900"
     steps:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
@@ -989,6 +996,7 @@ jobs:
             scripts/ci/promote-nightly-next.mjs
             scripts/ci/nightly_next_train.py
             scripts/ci/signing-runner-claim.sh
+            scripts/ci/app_spend_mark.py
             .github/release-surface.txt
             .github/actions/app-token-spread/
       - name: Checkout the promote guard from main
@@ -1001,6 +1009,7 @@ jobs:
             scripts/ci/promote-nightly-next.mjs
             scripts/ci/nightly_next_train.py
             scripts/ci/signing-runner-claim.sh
+            scripts/ci/app_spend_mark.py
             .github/release-surface.txt
             .github/actions/app-token-spread/
           sparse-checkout-cone-mode: false
@@ -1009,9 +1018,50 @@ jobs:
       - name: Claim the whole Mac for the release App key
         run: bash scripts/ci/signing-runner-claim.sh
 
-      # Reads in the promotion decision use the quota-isolated route App when
-      # available. The release App below still owns the protected branch move;
-      # this token has read-only permissions and cannot publish anything.
+
+      # No promote read runs on one token alone (tests/test_nightly_promote_token_pools.py).
+      # Each token below is its own installation pool, primary first; a read refused for the
+      # rate limit goes out again at once on the next one (promote-nightly-next.mjs
+      # budgetRequest), and only the last one refused waits (bounded) for a reset. The
+      # primary is the release App's own pool: it shares it only with the release path
+      # (nightly publish, the train, notarization resume, dev-daily's release job), not
+      # with the PR checks that spend the glaeda-route pool or the reconcilers that spend
+      # cmux-bot's (a spent shared pool stopped a promotion on 2026-11-17, 01:24Z). This
+      # token is Contents read only: this repository is public, so the guard's run, job,
+      # annotation and pull request reads need no other permission, and a read it is
+      # refused goes to the spare. The write token below is minted separately.
+      - name: Mint the release App read token for the decision
+        id: release-read-token
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
+          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+
+      # The spare: the cmux-bot App's pool (cmux#44171's GH_TOKEN_SPARE).
+      - name: Mint the cmux-bot spare read token
+        id: cmux-bot-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: read
+          permission-checks: read
+          permission-contents: read
+          permission-pull-requests: read
+
+      # The second spare: the quota-isolated route App, read-only. The release
+      # App below still owns the protected branch move; this token cannot
+      # publish anything. github.token is the last token in the chain.
       - name: Mint the quota-isolated read token
         id: read-token
         if: vars.GLAEDA_ROUTE_APP_ID != ''
@@ -1033,6 +1083,17 @@ jobs:
           # No skip-token-revoke: checks:read is outside the narrow read set that may stay
           # unrevoked (tests/test_glaeda_route_app_budget.py), so the post step revokes it.
 
+      # The cmux-bot installation's hour before this job spends any of it (GET /rate_limit is free), as an
+      # `app-spend-pool:` line HQ's spend publisher sums. No floor: cmux-bot is a spare here, and the chain
+      # already moves a refused read to the next pool (scripts/ci/app_spend_mark.py).
+      - name: Read the cmux-bot budget before this job
+        id: app-spend
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 scripts/ci/app_spend_mark.py start nightly/promote-nightly-next
+
       - name: Decide the promotion
         id: decide
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -1046,13 +1107,19 @@ jobs:
           MIN_INTERVAL_HOURS: ${{ vars.NIGHTLY_NEXT_MIN_INTERVAL_HOURS || '2' }}
           # The tick gap (guard.tickGapWait): the fast-pass cadence, the shorter of the rolling rule's two.
           TICK_GAP_MINUTES: ${{ vars.NIGHTLY_NEXT_TICK_GAP_MINUTES || '5' }}
+          GH_TOKEN_PRIMARY: ${{ steps.release-read-token.outputs.token }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_TOKEN_SPARE_ROUTE: ${{ steps.read-token.outputs.token }}
+          GH_TOKEN_FALLBACK: ${{ github.token }}
         with:
-          github-token: ${{ steps.read-token.outputs.token || github.token }}
+          github-token: ${{ steps.release-read-token.outputs.token || steps.cmux-bot-token.outputs.token || steps.read-token.outputs.token || github.token }}
           script: |
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined });
             const fs = require('fs');
             const guard = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/promote-nightly-next.mjs`);
-            github.hook.wrap('request', guard.quotaResetRetry({ core }));
+            // `github` is the chain's first token; a refused read moves to the next at once.
+            const spares = guard.readTokens(process.env).slice(1).map((token) => getOctokit(token));
+            github.hook.wrap('request', guard.budgetRequest({ core, spares }));
             const { owner, repo } = context.repo;
             // The dispatch already has its maximum of inputs, so a dry run is
             // the "dry-run:" prefix on the SHA, and the 30-minute tick's
@@ -1102,12 +1169,22 @@ jobs:
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
           DECISION: ${{ steps.decide.outputs.decision }}
+          GH_TOKEN_PRIMARY: ${{ steps.release-read-token.outputs.token }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_TOKEN_SPARE_ROUTE: ${{ steps.read-token.outputs.token }}
+          GH_TOKEN_FALLBACK: ${{ github.token }}
         with:
+          # The compare-and-swap read goes through the same token chain (never memoized: it
+          # must see nightly-next now). The write is the release App's alone: only it may
+          # move the protected branch, and its pool is the one the reads above spare.
+          github-token: ${{ steps.release-read-token.outputs.token || steps.cmux-bot-token.outputs.token || steps.read-token.outputs.token || github.token }}
           script: |
             // GITHUB_TOKEN reads here; the release App's own budget is the spare (run 45112291910 waited 737 s on one read).
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: getOctokit(process.env.APP_TOKEN) });
             const guard = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/promote-nightly-next.mjs`);
             const { owner, repo } = context.repo;
+            const spares = guard.readTokens(process.env).slice(1).map((token) => getOctokit(token));
+            github.hook.wrap('request', guard.budgetRequest({ core, spares, memo: false }));
             const writer = getOctokit(process.env.APP_TOKEN);
             // This token has its own client; the read client's hook does not cover it.
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github: writer, core });
@@ -1131,6 +1208,17 @@ jobs:
   # request's, or the waiter is already approved) never enters. When the guard
   # could not read the other requests, the job waited in its own group and
   # cancelled nothing. The guard no longer reads this job.
+
+      # This job's spend: the pool again and the difference from the reading above (an upper bound, since
+      # every job holding a cmux-bot token spends the same pool).
+      - name: Read the cmux-bot budget after this job
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 scripts/ci/app_spend_mark.py end nightly/promote-nightly-next
+
   await-release-surface-ack:
     name: nightly-next promotion ${{ needs.promote-nightly-next.outputs.sha }} from ${{ needs.promote-nightly-next.outputs.current || 'none' }}
     needs: promote-nightly-next
@@ -1139,7 +1227,7 @@ jobs:
     # if: (needs.promote-nightly-next.outputs.action == 'needs-ack' || needs.promote-nightly-next.outputs.action == 'promote') && needs.promote-nightly-next.outputs.dry_run != 'true'
     if: false
     environment: ${{ needs.promote-nightly-next.outputs.action == 'needs-ack' && 'release-surface-ack' || '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
     timeout-minutes: 5
     permissions: {}
     concurrency:
@@ -1166,7 +1254,7 @@ jobs:
     # Holds only the release App credentials (CMUX_RELEASE_APP_*). The approval
     # was given to release-surface-ack on this run; guard.approvedBy() reads it.
     environment: nightly-next-promote
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
     timeout-minutes: 70
     permissions:
       contents: read
@@ -1772,6 +1860,8 @@ jobs:
     outputs:
       trusted: ${{ steps.pick.outputs.trusted }}
       cloud: ${{ steps.pick.outputs.cloud }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. The host's cmux mirror holds this
       # commit, so the step below reads it with no network; no ready mirror, a missing commit or any failure
@@ -2330,8 +2420,25 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # The attest action calls the API with the job's token on its own, outside the gh budget wait above. A
+      # refusal for the installation's rate limit failed a whole NIGHTLY after its build was done
+      # ("Failed to persist attestation: API rate limit exceeded for installation"). One refusal now pauses
+      # 15 min, with no API call, and attests again; a second failure still fails the job.
       - name: Attest immutable SSH daemon assets
+        id: attest_daemon
         if: needs.decide.outputs.build_only != 'true'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with:
+          subject-path: remote-daemon-assets/cmuxd-remote-*
+
+      - name: Pause before attesting again
+        if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
+        timeout-minutes: 16
+        run: sleep 900
+
+      - name: Attest immutable SSH daemon assets (again)
+        if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
         with:
           subject-path: remote-daemon-assets/cmuxd-remote-*
@@ -3872,9 +3979,10 @@ jobs:
     # Apple accepts every exact DMG. This job remains only for private branch
     # artifacts, where no Apple ticket or release publication is involved.
     if: needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.should_publish != 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *')
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
     timeout-minutes: 30
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       NIGHTLY_LEGACY_VARIANT: ${{ needs.decide.outputs.legacy_variant }}
       NIGHTLY_BUILD: ${{ needs.build-nightly-app.outputs.daemon_build }}
       CHANNEL: ${{ needs.decide.outputs.channel }}

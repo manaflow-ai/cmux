@@ -145,10 +145,30 @@ jobs:
             // Reads go on the CI pool token when one was picked; a refused or rate-limited
             // pool read is sent again on the App token (then GITHUB_TOKEN, as below).
             const pool = process.env.POOL_READ_TOKEN ? getOctokit(process.env.POOL_READ_TOKEN) : null;
+            const retryTransient = async (request, label) => {
+              let delay = 10;
+              const jobEndEpoch = Number(process.env.JOB_END_EPOCH || 0);
+              for (let attempt = 1; ; attempt += 1) {
+                try {
+                  return await request();
+                } catch (error) {
+                  const status = Number(error.status);
+                  const message = String(error.message || error);
+                  const transient = status >= 500 || /timeout|timed out|socket hang up|ECONNRESET|server error/i.test(message);
+                  if (!transient || attempt >= 4) throw error;
+                  core.warning(`${label} got a transient GitHub error (${status || message}); retrying in ${delay}s (attempt ${attempt + 1} of 4)`);
+                  if (jobEndEpoch && Date.now() + delay * 1000 >= jobEndEpoch * 1000) {
+                    throw new Error(`${label} retry would pass JOB_END_EPOCH`);
+                  }
+                  await new Promise((resolve) => setTimeout(resolve, delay * 1000));
+                  delay *= 2;
+                }
+              }
+            };
             const read = async (request) => {
               if (pool) {
                 try {
-                  return await request(pool);
+                  return await retryTransient(() => request(pool), 'CI pool read');
                 } catch (error) {
                   if (![401, 403, 404, 429].includes(error.status)) throw error;
                   core.warning(`The CI pool token was refused (${error.status}); the App token reads instead`);
@@ -163,7 +183,7 @@ jobs:
             // rest of the tick to GITHUB_TOKEN; any other error still fails.
             const call = async (request) => {
               try {
-                return await request(api);
+                return await retryTransient(() => request(api), 'GitHub API read');
               } catch (error) {
                 const limited = [403, 429].includes(error.status) &&
                   (String(error.response?.headers?.['x-ratelimit-remaining']) === '0' ||

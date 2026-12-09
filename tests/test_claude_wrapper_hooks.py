@@ -35,6 +35,13 @@ def _cleanup_retained_settings_fixtures() -> None:
 atexit.register(_cleanup_retained_settings_fixtures)
 
 
+def short_socket_path() -> str:
+    """A socket path under 104 bytes: a runner's TMPDIR, HOME or work dir can overflow AF_UNIX."""
+    root = tempfile.mkdtemp(prefix="cw-", dir="/tmp")
+    _RETAINED_SETTINGS_FIXTURES.append(Path(root))
+    return os.path.join(root, "cmux.sock")
+
+
 def retain_settings_artifact_for_assertions(
     home: Path,
     real_argv: list[str],
@@ -308,7 +315,7 @@ def run_wrapper(
         real_launch_argv_b64_log = tmp / "real-launch-argv-b64.log"
         hook_cmux_bin_log = tmp / "hook-cmux-bin.log"
         cmux_log = tmp / "cmux.log"
-        socket_path = str(tmp / "cmux.sock")
+        socket_path = short_socket_path()
 
         make_executable(
             real_dir / "claude",
@@ -565,7 +572,7 @@ def run_wrapper_terminal_env_probe(
 
         env_log = tmp / "real-env.log"
         args_log = tmp / "real-args.log"
-        socket_path = str(tmp / "cmux.sock")
+        socket_path = short_socket_path()
         fingerprint_env = {
             "CMUX_BUNDLE_ID": "com.cmuxterm.app.debug.envprobe",
             "CMUX_BUNDLED_CLI_PATH": str(wrapper_dir / "cmux"),
@@ -697,7 +704,7 @@ def run_wrapper_auth_env(
 
         auth_env_log = tmp / "auth-env.log"
         args_log = tmp / "args.log"
-        socket_path = str(tmp / "cmux.sock")
+        socket_path = short_socket_path()
 
         make_executable(
             real_dir / "claude",

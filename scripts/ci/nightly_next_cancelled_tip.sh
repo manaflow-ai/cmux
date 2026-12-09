@@ -1,5 +1,6 @@
 #!/bin/bash
-# Re-run the nightly-next tip's nightly when its newest run ended cancelled.
+# Re-run the nightly-next tip's nightly when its newest run ended cancelled, or failed waiting for a
+# cmux-tui client that is published now.
 #
 # The tick requests a promotion only for a commit that is not on nightly-next yet,
 # so a tip whose run was cancelled was never built again: the owned-pool rescue
@@ -25,10 +26,18 @@
 # sent: it would repeat jobs whose fixed-name uploads then fail. Otherwise, or if a
 # read fails, the failed jobs are re-run as before.
 #
+# A tip whose newest run ended failure is re-run the same way in one case: a job failed at its
+# "Bundle the cmux-tui client" step (the build waited for the commit's cmux-tui client and the
+# wait ran out), and the commit's client manifest is published now. Run 46654549333 (f0fd1fc7,
+# 2026-12-01) failed after a 30 minute wait while the artifacts run lost a runner; the artifacts
+# re-run published the client 50 minutes later, and every tick then logged "newest run ended
+# failure" and built nothing. Any other failure, or a client still unpublished, is left alone.
+#
 # A run whose build-nightly-app failed on a compile error (scripts/ci/nightly_compile_red.py) is not re-run at
 # all: its commit cannot compile, and only a newer landing can fix that.
 #
 #   nightly_next_cancelled_tip.sh REPO
+# CMUX_TUI_PIN_BASE is where client manifests are published (default https://files.cmux.com/cmux-tui).
 # Needs gh (GH_TOKEN with actions: write) and git with an `origin` for REPO.
 set -euo pipefail
 
@@ -51,12 +60,12 @@ if grep -qv ' completed ' <<<"$runs"; then
   exit 0
 fi
 read -r id _ conclusion attempt <<<"$(head -n1 <<<"$runs")"
-if [[ "$conclusion" != cancelled ]]; then
+if [[ "$conclusion" != cancelled && "$conclusion" != failure ]]; then
   echo "nightly-next tip ${tip:0:12}: newest run $id ended $conclusion"
   exit 0
 fi
 if (( attempt >= max_attempts )); then
-  echo "::warning title=nightly-next tick::the tip ${tip:0:12}'s run $id was cancelled on attempt $attempt of $max_attempts; not re-run again"
+  echo "::warning title=nightly-next tick::the tip ${tip:0:12}'s run $id ended $conclusion on attempt $attempt of $max_attempts; not re-run again"
   exit 0
 fi
 
@@ -69,8 +78,27 @@ jobs_file=""
 if gh api --paginate "repos/$repo/actions/runs/$id/attempts/$attempt/jobs?per_page=100" --jq '.jobs[]' >"$scratch/jobs"; then
   unserved="$(jq -r "$unserved_filter" "$scratch/jobs")" || unserved=""
   jobs_file="$scratch/jobs"
-else
+elif [[ "$conclusion" == cancelled ]]; then
   echo "nightly-next tip ${tip:0:12}: could not read attempt $attempt's jobs; re-running its failed jobs"
+fi
+
+# A failed run is re-run only when it failed waiting for the commit's cmux-tui client and that client
+# is published now: the same commit then builds. A read that fails leaves the run for the next tick.
+if [[ "$conclusion" == failure ]]; then
+  waited=""
+  if [[ -n "$jobs_file" ]]; then
+    waited="$(jq -r 'select(.conclusion == "failure") | select(any(.steps[]?; .conclusion == "failure" and .name == "Bundle the cmux-tui client")) | .name' "$jobs_file" | head -n1)" || waited=""
+  fi
+  if [[ -z "$waited" ]]; then
+    echo "nightly-next tip ${tip:0:12}: newest run $id ended failure, not at the cmux-tui client step; not re-run"
+    exit 0
+  fi
+  manifest="$(curl -fsS --max-time 20 --retry 2 "${CMUX_TUI_PIN_BASE:-https://files.cmux.com/cmux-tui}/$tip/manifest.json" 2>/dev/null)" || manifest=""
+  if ! jq -e --arg commit "$tip" '.commit == $commit and ((.binaries["cmux-tui-aarch64-apple-darwin"] // "") | test("^[0-9a-f]{64}$"))' <<<"$manifest" >/dev/null 2>&1; then
+    echo "nightly-next tip ${tip:0:12}: newest run $id ended failure waiting for the cmux-tui client ($waited), and the client is not published yet; not re-run"
+    exit 0
+  fi
+  echo "nightly-next tip ${tip:0:12}: run $id failed waiting for the cmux-tui client ($waited), and the client is published now"
 fi
 
 # A run whose build failed to compile (a swiftc error, xcodebuild exit 65) is never re-run: the same commit
@@ -99,7 +127,7 @@ fi
 # retries (gh_budget_wait.sh), so a stale decision is never sent. A refused re-run fails
 # this step; the next tick decides again from fresh state.
 now="$(gh api "repos/$repo/actions/runs/$id" --jq '"\(.status) \(.conclusion // "-") \(.run_attempt)"')"
-if [[ "$now" != "completed cancelled $attempt" ]]; then
+if [[ "$now" != "completed $conclusion $attempt" ]]; then
   echo "nightly-next tip ${tip:0:12}: run $id changed to '$now' since it was read; not re-run"
   exit 0
 fi
@@ -107,7 +135,7 @@ if [[ -n "$unserved" ]]; then
   first="$(head -n1 <<<"$unserved")"
   if [[ -n "$picker" ]]; then
     if GH_BUDGET_WAIT_ATTEMPTS=1 gh api -X POST "repos/$repo/actions/jobs/$picker/rerun" >/dev/null; then
-      echo "::notice title=nightly-next tick::the tip ${tip:0:12}'s run $id ended cancelled (attempt $attempt) with ${first%%$'\t'*} never served on ${first#*$'\t'}; re-ran pick-nightly-build-runner and every job that needs it, so the runner picker chooses fresh"
+      echo "::notice title=nightly-next tick::the tip ${tip:0:12}'s run $id ended $conclusion (attempt $attempt) with ${first%%$'\t'*} never served on ${first#*$'\t'}; re-ran pick-nightly-build-runner and every job that needs it, so the runner picker chooses fresh"
       exit 0
     fi
     # Refused: the failed jobs below. If the job re-run did start, the run is no longer
@@ -118,4 +146,4 @@ if [[ -n "$unserved" ]]; then
   fi
 fi
 GH_BUDGET_WAIT_ATTEMPTS=1 gh run rerun "$id" --failed -R "$repo"
-echo "::notice title=nightly-next tick::the tip ${tip:0:12}'s run $id ended cancelled (attempt $attempt); re-ran its failed and cancelled jobs"
+echo "::notice title=nightly-next tick::the tip ${tip:0:12}'s run $id ended $conclusion (attempt $attempt); re-ran its failed and cancelled jobs"

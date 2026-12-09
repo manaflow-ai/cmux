@@ -70,7 +70,11 @@ export function isBlockingAccountDeletionTombstone(
   now: Date = new Date(),
 ): boolean {
   if (!isBlockingAccountDeletionStatus(tombstone.status)) return false;
-  if (tombstone.status === "completed" || tombstone.status === "cleanup_incomplete") return true;
+  if (
+    tombstone.status === "completed" ||
+    tombstone.status === "cleanup_incomplete" ||
+    tombstone.status === "analytics_delete_pending"
+  ) return true;
   return !isStaleAccountDeletionTombstone(tombstone.updatedAt, now);
 }
 

@@ -196,7 +196,8 @@ LogLevel ERROR
             before_requests = len(requests)
             result = push(payload, "renewed/payload.bin")
             assert result.returncode == 0, result.stderr
-            renewal = requests[before_requests:]
+            # `vm push` resolves its machine name with `vm.list` first (#59849); count only grants.
+            renewal = [r for r in requests[before_requests:] if r["method"] == "vm.scp_info"]
             assert len(renewal) == 2, "near-expiry grant was not renewed before finalization"
             assert renewal[0]["params"]["public_key"] == renewal[1]["params"]["public_key"]
             assert (guest / "renewed/payload.bin").read_bytes() == payload.read_bytes()

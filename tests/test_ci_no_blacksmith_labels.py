@@ -45,6 +45,12 @@ OVERFLOW_PROBE = {"ci-cloud-overflow-probe.yml"}
 # (tests/test_ci_self_hosted_guard.sh). They move when an owned warm ephemeral Linux label exists. (file, job)
 PR_GATES = {("ci.yml", "changes"), ("ci-macos.yml", "admission-placement"), ("ci-macos.yml", "late-placement"),
             ("fast-checks.yml", "admit")}
+# The nightly's advancer: the tick, the feed watch and main's promote keep the owned JIT VM on attempt 1 and re-run on
+# Blacksmith Linux, since the secret JIT VM starves with the nightly one (2026-12-08: no tick or promote started for
+# 20+ min and the feed stood 2 hours behind). Leo, 2026-12-08: "why cant we just use more blacksmith and namepsace to
+# unstuck these NOW". (file, job), runs-on only.
+NIGHTLY_ADVANCER = {("nightly-next-tick.yml", "request"), ("nightly-next-tick.yml", "unstick"),
+                    ("nightly-next-feed-watch.yml", "watch"), ("nightly.yml", "promote-nightly-next")}
 # No owned ARM or Windows runner exists and GitHub-hosted ones are banned outside fork branches, so the TUI and
 # coderouter release matrices keep Blacksmith ARM and Windows until one does. They may not spread to a new file.
 ARM_WINDOWS = re.compile(r"blacksmith-\d+vcpu-(?:ubuntu-\d+-arm|windows-)")
@@ -122,7 +128,7 @@ def literal_lines() -> list[tuple[str, str]]:
                 code = line.split(" #", 1)[0]
                 if code.lstrip().startswith("#"):
                     continue
-                if (path.name, job) in PR_GATES and code.lstrip().startswith("runs-on:"):
+                if (path.name, job) in PR_GATES | NIGHTLY_ADVANCER and code.lstrip().startswith("runs-on:"):
                     continue
                 for label in LABEL.findall(code):
                     found.append((path.name, label))

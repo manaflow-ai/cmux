@@ -72,7 +72,9 @@ CANDIDATES = (LARGE, SMALL)
 SIZES = {"12vcpu": LARGE, "6vcpu": SMALL}
 # The pinned mini's previous nightly usually ends inside this; past it a cold Blacksmith build
 # (about 60 min) starts sooner than the wait the 2026-10-27 runs saw.
-TRUSTED_POOL = re.compile(r"glaeda-(?:root-)?trusted-(?:xl|std|light)-xcode-[0-9]+(?:\.[0-9]+)*")
+# Or the trusted pool's version-free name (cmuxterm-hq RFD 0185; runner_label_policy.TRUSTED_MAC_LABEL).
+TRUSTED_POOL = re.compile(
+    r"glaeda-(?:root-)?trusted-(?:xl|std|light)-xcode-[0-9]+(?:\.[0-9]+)*|mac-trusted-(?:xl|std|light|gui)")
 TRUSTED_RUNNER = re.compile(r"glaeda-runner-[a-z0-9][a-z0-9-]*")
 # The nightly's own runs read for the pinned runner's backlog when the runner list is unread.
 NIGHTLY_WORKFLOW = "nightly.yml"

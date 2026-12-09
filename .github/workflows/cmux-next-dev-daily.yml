@@ -26,6 +26,13 @@ on:
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch' && inputs.pr_head_sha != '' && format('cmux NEXT DEV candidate · {0} · source {1}', inputs.pr_head_sha, inputs.source_run_id) || github.event_name == 'workflow_dispatch' && format('cmux NEXT DEV daily · publish {0}', inputs.source_run_id) || 'cmux NEXT DEV daily' }}
 
+# The source workflow and the backstop can both hand off one source run.
+# Serialize copies of that source while letting newer sources and candidates
+# proceed independently. If one copy fails, the pending copy can still retry.
+concurrency:
+  group: ${{ inputs.pr_head_sha == '' && format('cmux-next-dev-publish-source-{0}', inputs.source_run_id) || format('cmux-next-dev-publish-candidate-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 permissions: {}
 
 env:
@@ -38,7 +45,7 @@ jobs:
   sign:
     needs: rcodesign
     # The source run is checked again by id in the first step.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.rcodesign.outputs.sha256 != ''
     name: Sign cmux NEXT DEV
     # No concurrency group: a group keeps one pending run and replaces it with
     # each newer handoff, so while the signer waited for a runner every newer
@@ -66,6 +73,7 @@ jobs:
       # Candidate mode only: the open pull request whose head this run signs.
       pr: ${{ steps.resolve.outputs.pr }}
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       SOURCE_RUN_ID: ${{ inputs.source_run_id }}
       PR_HEAD_SHA: ${{ inputs.pr_head_sha }}
       RELEASE_TAG: cmux-next-dev
@@ -469,6 +477,8 @@ jobs:
       attempt: ${{ steps.cloud.outputs.attempt }}
       # 'true' when every Blacksmith macOS 26 label shows dead: `cloud` then starts nothing.
       cloud_dead: ${{ steps.cloud.outputs.dead }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Only main's own dispatch of this workflow (the sign job's condition)
       # is offered an owned Mac, and only on its first attempt.
@@ -481,7 +491,9 @@ jobs:
             scripts/ci/classic_nightly_build_runner.py
             scripts/ci/e2e_runner_pool.py
             scripts/ci/pr_runner_pool.py
+            scripts/ci/warm_distance.py
             scripts/ci/simple_pool_picker.py
+            scripts/ci/mac_grants.py
             .github/actions/app-token-spread/
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -579,16 +591,16 @@ jobs:
           # owned Mac, and tip-dmg-build takes Blacksmith macOS.
           # The owned pool the configuration names (no API read), for a dead Blacksmith macOS 26.
           owned="$(pick 1 --owned-fallback)" || owned=""
-          case "$owned" in glaeda-*) ;; *) owned="" ;; esac
+          case "$owned" in glaeda-*|mac-std|mac-light|mac-gui) ;; *) owned="" ;; esac
           label="$(pick 2 --wait-owned)" || label=""
           if [ "${CLOUD_DEAD:-}" = "true" ] && [ -n "$owned" ]; then
             case "$label" in
-              glaeda-*) ;;
+              glaeda-*|mac-std|mac-light|mac-gui) ;;
               *) echo "Every Blacksmith macOS 26 label is taking a breather (picker said '${label:-nothing}'); verify and tip-dmg-build wait on $owned."; label="$owned" ;;
             esac
           fi
           case "$label" in
-            glaeda-*) dmg_label="$label" ;;
+            glaeda-*|mac-std|mac-light|mac-gui) dmg_label="$label" ;;
             *)
               echo "No two owned Macs to take or wait on (picker said '${label:-nothing}'); Blacksmith macOS 26 takes tip-dmg-build."
               dmg_label=""
@@ -598,7 +610,7 @@ jobs:
               ;;
           esac
           case "$label" in
-            glaeda-*) ;;
+            glaeda-*|mac-std|mac-light|mac-gui) ;;
             *) echo "No owned Mac to wait on (picker said '${label:-nothing}'); Blacksmith macOS 26 takes verify."; label="" ;;
           esac
           # verify (1.5 min of work) takes an owned label with an idle runner that no queued job
@@ -608,7 +620,7 @@ jobs:
           # (the download-bound rule above) and Xcode pin; tip-dmg-build keeps its own pick.
           free="$(pick 1 --free-now)" || free=""
           case "$free" in
-            glaeda-*) echo "verify takes $free: an idle owned runner with no job queued on its labels."; label="$free" ;;
+            glaeda-*|mac-std|mac-light|mac-gui) echo "verify takes $free: an idle owned runner with no job queued on its labels."; label="$free" ;;
           esac
           echo "label=$label" >> "$GITHUB_OUTPUT"
           echo "dmg_label=$dmg_label" >> "$GITHUB_OUTPUT"
@@ -772,6 +784,7 @@ jobs:
     permissions:
       contents: write
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       RELEASE_TAG: cmux-next-dev
       APP_ARCHIVE_NAME: cmux-NEXT-DEV.zip
       SOURCE_SHA: ${{ needs.sign.outputs.source_sha }}
@@ -1208,9 +1221,10 @@ jobs:
     # after checking its sha256 against this job's output.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     name: Build the signer
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_m || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     permissions:
+      actions: read
       contents: read
     outputs:
       sha256: ${{ steps.digest.outputs.sha256 }}
@@ -1218,7 +1232,39 @@ jobs:
       # attempt, so the artifact name travels with them.
       artifact: rcodesign-${{ github.run_attempt }}
     steps:
+      - name: Check whether this source already published
+        id: publication
+        if: inputs.pr_head_sha == '' && github.run_attempt == 1
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        with:
+          script: |
+            const source = process.env.SOURCE_RUN_ID;
+            if (!/^[0-9]+$/.test(source)) return;
+            const title = `cmux NEXT DEV daily · publish ${source}`;
+            const { owner, repo } = context.repo;
+            const { data: { workflow_runs: runs } } = await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id: 'cmux-next-dev-daily.yml',
+              branch: 'main', event: 'workflow_dispatch', status: 'completed', per_page: 100,
+            });
+            for (const run of runs) {
+              if (run.id === context.runId || (run.display_title !== title && run.name !== title)) continue;
+              const { data: { jobs } } = await github.rest.actions.listJobsForWorkflowRun({
+                owner, repo, run_id: run.id, filter: 'latest', per_page: 100,
+              });
+              const succeeded = (name) => jobs.some((job) => job.name === name && job.conclusion === 'success');
+              if (succeeded('Publish cmux NEXT DEV') && succeeded('Publish the cmux NEXT DEV tip feed')) {
+                core.notice(`Source run ${source} already published both channels in run ${run.id}`);
+                core.setOutput('published', 'true');
+                return;
+              }
+            }
+
       - name: Checkout trusted build scripts
+        if: steps.publication.outputs.published != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
@@ -1227,6 +1273,7 @@ jobs:
 
       - name: Restore the signer
         id: cache
+        if: steps.publication.outputs.published != 'true'
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/rcodesign
@@ -1234,7 +1281,7 @@ jobs:
 
       # The runner image's rustup only; never a fetched installer script.
       - name: Set up Rust
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.publication.outputs.published != 'true' && steps.cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           export PATH="$HOME/.cargo/bin:$PATH"
@@ -1243,17 +1290,19 @@ jobs:
           dirname "$(rustup which --toolchain 1.95.0 cargo)" >> "$GITHUB_PATH"
 
       - name: Build rcodesign with our patch
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.publication.outputs.published != 'true' && steps.cache.outputs.cache-hit != 'true'
         run: ./scripts/ci/build-rcodesign.sh "$RUNNER_TEMP/rcodesign"
 
       - name: Digest the signer
         id: digest
+        if: steps.publication.outputs.published != 'true'
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/rcodesign/rcodesign" --version
           echo "sha256=$(sha256sum "$RUNNER_TEMP/rcodesign/rcodesign" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Upload the signer
+        if: steps.publication.outputs.published != 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: rcodesign-${{ github.run_attempt }}
@@ -1533,6 +1582,43 @@ jobs:
           text = text.replace("/" + dmg_from + '"', "/" + dmg_to + '"').replace("/" + delta_from, "/" + delta_to)
           open(out, "w", encoding="utf-8").write(text)
           EOF
+
+      # RFD 0217 parts 5-6, shadow ("NIGHTLY is a pointer"): this verified, notarized build of the source commit as
+      # a per-commit manifest. feat-cmux-next's app-pointer-shadow.yml keys it by app-input digest (the digest code
+      # lives there alone) and points its shadow feed at the newest landed commit with a notarized build. Here, in
+      # tip, after verify and before the feed write (tip-deltas needs tip to end on the feed's written=true). Write-once, under
+      # files.cmux.com/cmux-next-pointer-shadow/ only (no app reads it); it never fails or changes this job.
+      - name: Record this notarized build for the NIGHTLY pointer shadow
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "no source commit; nothing recorded"; exit 0; }
+          dmg="tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg"
+          python3 - "$dmg" "$SOURCE_SHA" > "$RUNNER_TEMP/pointer-build.json" <<'PY'
+          import datetime, hashlib, json, os, sys
+          dmg, commit = sys.argv[1], sys.argv[2]
+          h = hashlib.sha256()
+          with open(dmg, "rb") as f:
+              for chunk in iter(lambda: f.read(1 << 20), b""):
+                  h.update(chunk)
+          print(json.dumps({"schema": 1, "commit": commit, "bundle_sha256": h.hexdigest(),
+                            "bundle_name": os.path.basename(dmg), "identity": "cmux NEXT DEV", "notarized": True,
+                            "stapled": True, "notarization_submission_id": None,
+                            "run": f"{os.environ['GITHUB_RUN_ID']}/{os.environ['GITHUB_RUN_ATTEMPT']}",
+                            "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
+                           indent=2, sort_keys=True))
+          PY
+          python3 scripts/ci/upload-r2-object.py --write-once --file "$RUNNER_TEMP/pointer-build.json" \
+            --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
+            --key "cmux-next-pointer-shadow/builds/commit/$SOURCE_SHA/manifest.json" \
+            --content-type application/json --cache-control no-cache \
+            || echo "::warning::pointer shadow: could not record $SOURCE_SHA"
 
       # Archives and deltas first, the feed last: a feed never names a file
       # that is not there yet.

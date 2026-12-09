@@ -8,15 +8,12 @@ name: Cloud composer journey (nightly's source, tagged DEV app)
 # - registers the workflow, since GitHub dispatches only a workflow the default branch has:
 #     gh workflow run cloud-composer-journey.yml -R manaflow-ai/cmux --ref feat-cmux-next -f nightly_build=BUILD
 #   A dispatch runs the file at --ref, so feat-cmux-next's inputs and jobs win; these mirror them for the form.
-# - schedules it beside the hourly production journey (cloud-journey-prod.yml): every six hours it dispatches the
-#   feat-cmux-next run against the newest Nightly build, unless one is already queued or running. That run's red
-#   opens or updates the issue "Cloud composer journey (staging) is red" and its next green closes it, as the
-#   production journey's red issue does, so the coordinator sees both the same way.
+# - (removed 2026-12-03) it no longer schedules the feat-cmux-next run every six hours: that journey sent real chats
+#   to a model (CLAUDE_CODE_OAUTH_TOKEN), and Lawrence, 2026-12-03: "no LLM ever gets called (including evals etc)
+#   in CI/CD at ALL". feat-cmux-next deletes that journey (cmux#74239); a manual dispatch remains possible.
 #
 # It reads no secret: the dispatched run holds the agent test account in its own environment.
 on:
-  schedule:
-    - cron: "37 */6 * * *"
   workflow_dispatch:
     inputs:
       nightly_build:
@@ -63,6 +60,7 @@ jobs:
     timeout-minutes: 20
     env:
       # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh).
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "900"
     steps:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): the github-script step below

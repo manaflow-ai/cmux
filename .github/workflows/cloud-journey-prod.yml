@@ -67,6 +67,10 @@ on:
         description: "Run acpmux exec-router conformance on the journey's machine, every routed side on a run VM (dispatch only: it forks one run VM per case)"
         type: boolean
         default: false
+      idle_pause:
+        description: "Times the idle pause and the resume by a message (--idle-pause default): paused after idle, resume by a message, then a person's pause and resume, each its own row. Dispatch only; the hourly run skips them."
+        type: boolean
+        default: false
       mac_back:
         description: "Times the Mac side is cut mid-turn and the reconnect timed to the client catching up with the turn the VM finished (0-100; 0 skips it). p50/p95 land in summary.md under Time until useful work without your computer"
         type: string
@@ -79,7 +83,7 @@ permissions:
 # pending run per group and cancels the older one, so one shared 'dispatch' group let any newer dispatch (a different
 # journey_ref, model or preclaim) silently cancel another lane's queued measurement (run 46233985782).
 concurrency:
-  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref) }}
+  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause) }}
   cancel-in-progress: false
 
 env:
@@ -117,6 +121,7 @@ jobs:
       id-token: write
     env:
       # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh).
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "900"
       # Each row runs on the ticks its own crons list names (an exact element match, so the 15-minute Codex stub tick
       # never starts the hourly Claude row). A dispatch runs the row its inputs name.
@@ -218,20 +223,27 @@ jobs:
           esac
       # The shipped Linux cmux-tui, for the app's part on a warm spare (--preclaim-login: warm-spare, ready, installed
       # and the login receipt), built as the staging preclaim job below builds it.
+      # A failed build never fails the journey: every step to the binary goes on past a failure, and the step after the
+      # build takes a published build instead (Leo, 2026-12-01: "normal cloud working is the gate to launch"; 15 of a
+      # day's 33 red runs were this build, not Cloud).
       - name: Install Linux cmux-tui build dependencies
         if: env.SELECTED == 'true'
-        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev pkg-config
+        continue-on-error: true
+        run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
       - name: Set up cmux-tui Rust
         if: env.SELECTED == 'true'
+        continue-on-error: true
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Resolve Ghostty Zig version
         id: ghostty-zig-version
         if: env.SELECTED == 'true'
+        continue-on-error: true
         env:
           GHOSTTY_ZIG_SOURCE: ghostty-next
         run: echo "version=$(bash ./scripts/ghostty-zig-version.sh)" >> "$GITHUB_OUTPUT"
       - uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         if: env.SELECTED == 'true'
+        continue-on-error: true
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
           # Its own cache saved a ~260 MB `setup-zig-cache-journey-...-<run_id>` entry every hourly run, which kept
@@ -240,17 +252,31 @@ jobs:
           use-cache: false
       - name: Restore the Zig global cache
         if: env.SELECTED == 'true'
+        continue-on-error: true
         uses: ./.github/actions/zig-global-cache
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         if: env.SELECTED == 'true'
+        continue-on-error: true
         with:
           save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
           workspaces: cmux-tui
           # rust-cache deletes ~/.cargo/bin otherwise (tests/test_ci_rust_cache_keeps_runner_bin.py).
           cache-bin: false
+          # Keyed on the pinned toolchain and the lockfile, not rust-cache's environment hash: that hashes every
+          # toolchain the runner keeps, which differs per pool runner, so each run missed and saved a new 667 MB
+          # `v0-rust-journey-...` entry that nothing read (feat-cmux-next tests/test_ci_no_run_scoped_cache_keys.py).
+          shared-key: journey-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          add-rust-environment-hash-key: false
+      - name: Free cmux-tui target disk before build
+        if: env.SELECTED == 'true'
+        continue-on-error: true
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target
+        run: python3 scripts/ci/cargo-disk-room.py
       - name: Build the shipped Linux cmux-tui
         id: build-cmux-tui
         if: env.SELECTED == 'true'
+        continue-on-error: true
         working-directory: cmux-tui
         env:
           # The build identity comes from the checkout, not from git state a later fetch can disturb (run 46208847580:
@@ -259,6 +285,7 @@ jobs:
           CMUX_TUI_BUILD_COMMIT: ${{ steps.journey-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
+          CARGO_INCREMENTAL: "0"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |
@@ -268,20 +295,56 @@ jobs:
           cargo build -p cmux-tui --bin cmux-tui --locked
           test -x target/debug/cmux-tui
           echo "path=$PWD/target/debug/cmux-tui" >> "$GITHUB_OUTPUT"
+      # The binary the journey runs: this build, else the journey commit's published build, else the Cloud machine
+      # channel's (the last green; scripts/cmux-next/cloud-journey-prebuilt-tui.py checks each against its manifest's
+      # sha256). The summary names which. With none the journey is not run: never a red or a green.
+      - name: A published cmux-tui when the build failed
+        id: tui
+        if: env.SELECTED == 'true'
+        env:
+          BUILT: ${{ steps.build-cmux-tui.outcome == 'success' && steps.build-cmux-tui.outputs.path || '' }}
+          COMMIT: ${{ steps.journey-checkout.outputs.commit }}
+        run: |
+          set -uo pipefail
+          if [ -n "$BUILT" ]; then
+            { echo "path=$BUILT"; echo "source=built"; echo "commit=$COMMIT"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::warning title=cmux-tui build failed::the journey runs a published cmux-tui instead"
+          # The failed build's output goes first: a build that stopped on a full work disk left it full, so the
+          # published build's download, setup-bun and the red-journey report all failed ENOSPC after it (runs
+          # 48087048573, 48091245515, 48096232040). The journey runs the published binary, never this target.
+          df -h cmux-tui 2>/dev/null | tail -1 | sed 's/^/work disk before freeing the failed build: /'
+          rm -rf cmux-tui/target
+          if [ -f scripts/cmux-next/cloud-journey-prebuilt-tui.py ] \
+            && python3 -I scripts/cmux-next/cloud-journey-prebuilt-tui.py --commit "$COMMIT" --dest "$RUNNER_TEMP/cmux-tui-prebuilt" > "$RUNNER_TEMP/tui.out"; then
+            cat "$RUNNER_TEMP/tui.out" >> "$GITHUB_OUTPUT"
+            echo "cmux-tui: the build failed (steps.build-cmux-tui.outcome != 'success'); $(tr '\n' ' ' < "$RUNNER_TEMP/tui.out")" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning title=Journey not run::the cmux-tui build failed and no published build was available"
+          fi
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        env:
+          # Why: a private HOME gives setup-bun its own ~/.bun/bin (tests/test_ci_setup_bun_private_home.py).
+          HOME: ${{ runner.temp }}/setup-bun-home
         if: env.SELECTED == 'true'
         with:
           bun-version: "1.4.4"
       - name: Cloud journey (prod, ${{ matrix.agent == 'codex' && 'codex, ' || '' }}${{ matrix.model }} model)
         id: journey
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.tui.outputs.path != ''
         # Leaves the job time to upload the artifact and open the issue.
         timeout-minutes: 25
         env:
           AGENT: ${{ matrix.agent }}
           MODEL: ${{ matrix.model }}
-          CMUX_TUI: ${{ steps.build-cmux-tui.outputs.path }}
+          TUI_SOURCE: ${{ steps.tui.outputs.source }}
+          TUI_COMMIT: ${{ steps.tui.outputs.commit }}
+          CMUX_TUI: ${{ steps.tui.outputs.path }}
+          # The sweep reads whether an earlier run that named a machine (` gh<run>-<attempt>`) has finished.
+          GH_TOKEN: ${{ github.token }}
           MAC_BACK: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_back || '0' }}
+          IDLE_PAUSE: ${{ github.event_name == 'workflow_dispatch' && inputs.idle_pause && '1' || '' }}
           # The dedicated private sandbox repository (OWNER/REPO) the test team's GitHub connection lists: the live
           # GitHub cells. Unset (the repository variable is not set): skipped.
           CMUX_JOURNEY_GITHUB_REPO: ${{ vars.CMUX_JOURNEY_GITHUB_REPO }}
@@ -305,16 +368,39 @@ jobs:
           # the claude stub (hourly) still proves a cold create boots at the size it asked for.
           skip=sync,pause
           if [ "$AGENT" = codex ] && [ "$MODEL" = stub ]; then skip=sync,pause,cold; fi
+          # idle_pause (dispatch): the pause and resume rows run, the idle one at the deployment's default policy.
+          if [ "$IDLE_PAUSE" = 1 ]; then skip="${skip/pause,/}"; skip="${skip/,pause/}"; home_chat_args+=(--idle-pause default); fi
           # mac_back (dispatch): the Mac side cut mid-turn N times, the turn left to the VM, each reconnect timed.
           case "$MAC_BACK" in ''|*[!0-9]*) echo "::error::mac_back must be a whole number 0-100, got '$MAC_BACK'"; exit 2;; esac
           if [ "$MAC_BACK" -gt 0 ]; then home_chat_args+=(--mac-back "$MAC_BACK"); fi
+          # The Claude stub's first turn takes the provider's 429 and 529 answers first, so the agent's retry path runs as it
+          # does against the real API (Leo, 2026-12-01: "we can just mock anthopic tho"). It adds about 2 s to that turn.
+          if [ "$AGENT" = claude ] && [ "$MODEL" = stub ]; then home_chat_args+=(--stub-retries); fi
           # --cmux: execs and the carrier dial (the app's own connect over the machine's relay slot) go through the
           # cmux-tui this job built, so the hourly run times the connect the app makes, not only connect_info.
           bun scripts/cmux-next/cloud-journey.ts --backend prod --sign-in oidc --agent "$AGENT" --model "$MODEL" --out "$out" --probe-out "$out/probe.json" --probe "$probe" --skip "$skip" \
             --preclaim-login "$CMUX_TUI" --spare-wait 180 --cmux "$CMUX_TUI" ${home_chat_args[@]+"${home_chat_args[@]}"}
           code=$?
-          { echo "### Production, $AGENT, $MODEL model"; echo; cat "$out/summary.md" 2>/dev/null || echo "(no summary written)"; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### Production, $AGENT, $MODEL model"; echo; echo "cmux-tui: $TUI_SOURCE $TUI_COMMIT"; echo; cat "$out/summary.md" 2>/dev/null || echo "(no summary written)"; } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
+      - name: Journey not run
+        if: env.SELECTED == 'true' && steps.tui.outputs.path == ''
+        env:
+          AGENT: ${{ matrix.agent }}
+          MODEL: ${{ matrix.model }}
+        run: |
+          { echo "### Production, $AGENT, $MODEL model: not run"; echo; echo "The cmux-tui build failed and no published build was available, so no machine was made. Not a journey result."; } >> "$GITHUB_STEP_SUMMARY"
+      # Every machine this run named, whatever ended it (a timeout or cancel skips the journey's own delete): the tag
+      # journey.json records, signed in as the journey was. The next run's sweep also takes any a finished run left.
+      - name: Delete this run's machines
+        if: always() && env.SELECTED == 'true' && steps.journey.outcome != 'skipped'
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          tag="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["meta"]["tag"])' "$RUNNER_TEMP/cloud-journey/journey.json" 2>/dev/null || true)"
+          if [ -z "$tag" ]; then echo "no journey tag: the run made no machine"; exit 0; fi
+          bun scripts/cmux-next/cloud-journey.ts --backend prod --sign-in oidc --model stub --cleanup-tag "$tag"
       - name: Keep the step table and the probe row
         if: always() && env.SELECTED == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -352,11 +438,17 @@ jobs:
           bot-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
           route-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+      # A run that never started its journey (no cmux-tui) is not run: it neither opens nor closes the issue.
       - name: Open, update or close the red-journey issue
-        if: always() && env.SELECTED == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: always() && env.SELECTED == 'true' && steps.journey.outcome != 'skipped' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        # Bounded and never the run's verdict: run 46626935983 spent 35 of its 56 min here, one rate-limited `gh run view`
+        # per cmux VM deploy run, paced 120 s each, which kept the run in flight past the next ticks (their pending runs
+        # were cancelled) and within minutes of the job's 75. The journey step's outcome is the result.
+        timeout-minutes: 8
+        continue-on-error: true
         env:
           GH_SPARE_TOKENS: ${{ steps.spare.outputs.cmux-bot }} ${{ steps.spare.outputs.glaeda-route }}
-          GH_SPARE_WAIT_SECONDS: "600"  # after the journey, inside the job's 75 min
+          GH_SPARE_WAIT_SECONDS: "120"  # inside the step's 8 min
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           OUTCOME: ${{ steps.journey.outcome }}
@@ -439,7 +531,7 @@ jobs:
           ref: refs/heads/feat-cmux-next
           submodules: recursive
       - name: Install Linux cmux-tui build dependencies
-        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev pkg-config
+        run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
       - name: Set up cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Resolve Ghostty Zig version
@@ -453,6 +545,10 @@ jobs:
           use-cache: false
       - name: Restore the Zig global cache
         uses: ./.github/actions/zig-global-cache
+      - name: Free cmux-tui target disk before build
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target
+        run: python3 scripts/ci/cargo-disk-room.py
       - name: Build the shipped Linux cmux-tui
         id: build-cmux-tui
         working-directory: cmux-tui
@@ -460,6 +556,7 @@ jobs:
           CMUX_TUI_BUILD_COMMIT: ${{ steps.preclaim-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
+          CARGO_INCREMENTAL: "0"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |
@@ -469,6 +566,9 @@ jobs:
           test -x target/debug/cmux-tui
           echo "path=$PWD/target/debug/cmux-tui" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        env:
+          # Why: a private HOME gives setup-bun its own ~/.bun/bin (tests/test_ci_setup_bun_private_home.py).
+          HOME: ${{ runner.temp }}/setup-bun-home
         with:
           bun-version: "1.4.4"
       - name: Mint the private HQ preclaim store token
