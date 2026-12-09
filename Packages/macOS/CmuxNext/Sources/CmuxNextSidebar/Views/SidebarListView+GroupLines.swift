@@ -17,12 +17,16 @@ struct SidebarGroupLine: Equatable {
     /// and width, drawn as a view of its own (``blockRailLine``) in a neutral color (Lawrence 2026-11-17: the host-made "Chief's workspaces", a
     /// group with no color, had no left rail). Nil for a rail line (its `frame` is the rail) and a collapsed group.
     var rail: CGRect?
+    /// The stretch of the rail beside a held drag's slot in this group, as a y range of the list
+    /// (`SidebarListView.dropStretch`): the rail takes the drop's tint there, as the group's header takes its drop fill.
+    /// Nil with no held drag and for a slot that is not in the group.
+    var drop: ClosedRange<CGFloat>?
 
     /// A block's members' rail (`rail`) as a line of its own, in list coordinates: drawn as a colored group's rail is,
     /// over the rows (`SidebarGroupLineViews.place`), while the block goes under them. Nil for any other line.
     var blockRailLine: SidebarGroupLine? {
         guard isBlock, let rail else { return nil }
-        return SidebarGroupLine(group: group, frame: rail, color: color, background: background, level: level)
+        return SidebarGroupLine(group: group, frame: rail, color: color, background: background, level: level, drop: drop)
     }
 
     /// The line draws above the rows: a rail, in its lane beside them (`SidebarStyle.groupRailOffset`). A block or card
@@ -52,10 +56,12 @@ extension SidebarListViewComponents {
         let (rows, edge) = lineRows(layout, around: window)
         // `current` is where the lines are now: the slot's reach is only in the layout the lines move to.
         let enrolling = current ? nil : enrollment(layout)
-        return styled(SidebarGroupLine.lines(rows.filter { !suppressed.contains($0.key) }, colors: lineColors, nested: !legacyNestedRails,
-                                             style: model.groupHeaderDetails.background, enrolling: enrolling) { row in
+        let lines = styled(SidebarGroupLine.lines(rows.filter { !suppressed.contains($0.key) }, colors: lineColors, nested: !legacyNestedRails,
+                                                  style: model.groupHeaderDetails.background, enrolling: enrolling) { row in
             current ? rowViews[row.key]?.drawnFrame ?? frame(for: row) : frame(for: row)
         }.filter { $0.group != edge })
+        // The slot's stretch is of the layout the lines move to, as the slot's reach is.
+        return current ? lines : markingDropStretch(lines, in: layout)
     }
 
     /// The group a held drag's open slot joins and the slot's bottom (list coordinates): the group's rail reaches over
