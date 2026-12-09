@@ -70,8 +70,16 @@ struct NewTabSpareContextTests {
             let window = try #require(controller.window)
             window.orderFrontRegardless()
             // The 2 idle forms: the app's first New Tab page and its tab, read while its window still shows it.
+            // They ask the window for its made-ahead workspace first, while a pane still shows the first page, and no
+            // other is made until the row ends (`NewTabIdlePageBySelectionTests.afterOneKey` does the same). The window
+            // makes that workspace as idle work at a time that a row does not fix, with a page view for its New Tab tab.
+            // In two runs without this the first page had left its tab at the key in one form and not in the other.
             var first: AgentPaneView?, firstTab: String?
+            let store = services.daemon.store, pausedBefore = store.reservationPaused
+            defer { store.reservationPaused = pausedBefore }
             if !used {
+                try await NewTabHoldMovesItsPageTests.makesItsWorkspaceAhead(controller, services, row: "cn-spare-context, \(form)")
+                store.reservationPaused = true
                 let start = try await NewTabOpenFramesTests.focusedPane(services).1
                 first = try await NewTabHoldMovesItsPageTests.theIdlePage(of: start, services)
                 firstTab = start.currentTabKey
@@ -162,10 +170,18 @@ struct NewTabSpareContextTests {
                 let tabs = services.agentTabs, before = tabs.views.values.map { $0 }, openings = pool.openings.count, left = pane.currentTabKey
                 let idleOfAnotherScreen = first.isUntouchedNewTab && Self.screen(first.model.newTab) != Self.screen(keyPage)
                 try #require(idleOfAnotherScreen, "setup: the app's first New Tab page is not untouched before the key, or it has the context of the key already")
-                // The pool's page stands as the key's screen (the app's `AgentPaneView.standsAs`, written out here so the row
-                // also runs on a tree without it): it painted, it draws that screen, and it owes no frame of it.
-                let poolStands = spare.model.hasPainted && !spare.owesNewTabFrame && Self.screen(spare.model.newTab) == Self.screen(keyPage)
-                try #require(poolStands == stands, "setup: the pool's page stands as the key's screen: \(poolStands); the form wants \(stands)")
+                // The key's own rule finds that page as the idle one (`AgentTabStore.idlePage`): once the window's switch to the
+                // row's workspace settled, no pane draws its tab. A key that finds no idle page takes the pool's page by the
+                // rule that was there before, so without this wait neither idle form says anything of the pick.
+                try await PasswordManagerRouteTests.until({ tabs.idlePage(leaving: pane) === first }, within: .seconds(10),
+                                                          report: { "setup: the key's rule does not find the app's first New Tab page as the idle page" })
+                // A page of the pool stands as the key's screen (the app's `AgentPaneView.standsAs`, written out here so the row
+                // also runs on a tree without it): it painted, it draws that screen, and it owes no frame of it. The form's
+                // page is the only one of the pool that may.
+                let standing = pool.spares.filter { $0.model.hasPainted && !$0.owesNewTabFrame && Self.screen($0.model.newTab) == Self.screen(keyPage) }
+                let poolStands = standing.contains { $0 === spare }, othersStand = standing.count - (poolStands ? 1 : 0), inThePool = pool.spares.count
+                try #require(poolStands == stands && othersStand == 0,
+                             "setup: the pool's page stands as the key's screen: \(poolStands), and \(othersStand) other of its \(inThePool) pages do; the form wants \(stands) and 0")
                 // The counts are read from the app's journal; the row leaves the journal as it found it.
                 let journalWasOn = InputJournal.shared.isEnabled
                 if !journalWasOn { InputJournal.shared.configure(InputJournalPolicy(enabled: true, recordsCharacters: false)) }
@@ -193,7 +209,8 @@ struct NewTabSpareContextTests {
                     view at the return of the key's call: \(holdsAtTheReturn)); the page view has the context of the key: \
                     \(Self.screen(took?.model.newTab) == Self.screen(keyPage)) (folder \(took?.model.newTab?.cwd ?? "none"), the key gives \
                     \(keyPage.cwd ?? "none")); the pool kept its page: \(pool.spare?.view === spare); the first page's tab kept \
-                    its page view: \(firstStays); the first page had painted before the key: \(firstPainted)
+                    its page view: \(firstStays); the first page had painted before the key: \(firstPainted); the pool had \(inThePool) \
+                    pages at the key, \(standing.count) of them standing as the key's screen
                     """)
                 // Each expectation reads a Bool or a count made here: a failed one then prints that value, not a page view.
                 let record = inTheTurn.record, tookInTheCall = inTheTurn.took === spare, tookThePools = took === spare
