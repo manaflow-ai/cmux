@@ -1,0 +1,393 @@
+//! `list-workspaces-snapshot-v1`: pages from one copy of the tree join into the tree as it was
+//! at the first page whatever changes between them, a `since` catch-up brings them to the tree
+//! now, an expired snapshot says so, and a request without `snapshot` reads as before.
+
+use super::super::super::tests::captured_writer;
+use super::*;
+use crate::SurfaceOptions;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
+use crate::server::{Command, handle_command};
+use std::collections::BTreeMap;
+
+fn run_on(mux: &Arc<Mux>, writer: &MessageWriter, request: Value) -> Value {
+    let command: Command = serde_json::from_value(request).unwrap();
+    handle_command(mux, mux.local_test_client(0), command, writer).unwrap()
+}
+
+fn run(mux: &Arc<Mux>, request: Value) -> Value {
+    let (writer, _) = captured_writer();
+    run_on(mux, &writer, request)
+}
+
+fn session(name: &str, count: usize) -> (Arc<Mux>, Vec<WorkspaceId>) {
+    let mux = Mux::new_for_test(name, SurfaceOptions::default());
+    let mut ids = Vec::new();
+    for index in 0..count {
+        let created = mux.create_empty_workspace(Some(format!("w{index}")), None, None).unwrap();
+        ids.push(created.workspace);
+    }
+    (mux, ids)
+}
+
+fn rows(reply: &Value) -> Vec<Value> {
+    reply["workspaces"].as_array().cloned().unwrap_or_default()
+}
+
+fn row_id(row: &Value) -> u64 {
+    row["id"].as_u64().unwrap()
+}
+
+/// The Mac's list now, in sidebar order, read in one live page.
+fn mac_in_sidebar_order(mux: &Arc<Mux>) -> Vec<Value> {
+    let page = run(mux, json!({"cmd": "list-workspaces", "limit": 100_000}));
+    assert!(page.get("next").is_none(), "one page holds the test's list: {page}");
+    rows(&page)
+}
+
+/// Reads every page of a snapshot, running `between` after each page that is not the last.
+/// Returns the first page and the rows joined.
+fn read_snapshot(
+    mux: &Arc<Mux>,
+    writer: &MessageWriter,
+    limit: usize,
+    mut between: impl FnMut(usize),
+) -> (Value, Vec<Value>) {
+    let first =
+        run_on(mux, writer, json!({"cmd": "list-workspaces", "limit": limit, "snapshot": true}));
+    let id = first["snapshot"].as_str().unwrap().to_string();
+    let mut joined = rows(&first);
+    let mut last = first.clone();
+    let mut page = 0;
+    while let Some(next) = last.get("next").and_then(Value::as_u64) {
+        between(page);
+        page += 1;
+        last = run_on(
+            mux,
+            writer,
+            json!({"cmd": "list-workspaces", "limit": limit, "after": next, "snapshot": id}),
+        );
+        assert_eq!(last["snapshot"], json!(id), "{last}");
+        for field in ["workspace_revision", "registry_id", "generation", "page_tree_revision"] {
+            assert_eq!(last[field], first[field], "{field} moved between pages of one snapshot");
+        }
+        joined.extend(rows(&last));
+    }
+    (first, joined)
+}
+
+/// The phone's merge of a catch-up into the rows it joined: `changed` by id (new ones at the
+/// end), `removed` dropped, `order` applied.
+fn merge(joined: &mut Vec<Value>, catch_up: &Value) {
+    assert_eq!(catch_up["delta"], json!(true), "{catch_up}");
+    let removed = catch_up["removed"].as_array().unwrap().iter().filter_map(Value::as_u64);
+    let removed = removed.collect::<HashSet<_>>();
+    joined.retain(|row| !removed.contains(&row_id(row)));
+    for row in catch_up["changed"].as_array().unwrap() {
+        match joined.iter_mut().find(|held| row_id(held) == row_id(row)) {
+            Some(held) => *held = row.clone(),
+            None => joined.push(row.clone()),
+        }
+    }
+    if let Some(order) = catch_up.get("order").and_then(Value::as_array) {
+        let rank = order
+            .iter()
+            .enumerate()
+            .map(|(rank, id)| (id.as_u64().unwrap(), rank))
+            .collect::<HashMap<_, _>>();
+        joined.sort_by_key(|row| rank.get(&row_id(row)).copied().unwrap_or(usize::MAX));
+    }
+}
+
+fn by_id(rows: &[Value]) -> BTreeMap<u64, Value> {
+    rows.iter().map(|row| (row_id(row), row.clone())).collect()
+}
+
+/// Adds, closes and moves workspaces between the pages: the joined pages are the Mac's list at
+/// the first page, row for row with no gap and no repeat, and after the `since` catch-up they
+/// are the Mac's list now.
+#[test]
+fn changes_between_pages_neither_skip_nor_repeat_a_row_and_the_catch_up_ends_current() {
+    let (mux, ids) = session("snapshot-pages", 30);
+    let (writer, _) = captured_writer();
+    let at_snapshot = std::cell::RefCell::new(None);
+    let mut added = Vec::new();
+    let (first, joined) = read_snapshot(&mux, &writer, 4, |page| {
+        if page == 0 {
+            // The Mac at the snapshot, before anything below changes it.
+            *at_snapshot.borrow_mut() = Some(mac_in_sidebar_order(&mux));
+        }
+        match page % 3 {
+            0 => added.push(
+                mux.create_empty_workspace(Some(format!("added {page}")), None, None)
+                    .unwrap()
+                    .workspace,
+            ),
+            1 => assert!(mux.close_workspace(ids[page])),
+            _ => assert!(mux.move_workspace(ids[29 - page], 0)),
+        }
+        assert!(mux.rename_workspace(ids[20 + page % 5], format!("renamed {page}")));
+    });
+    let at_snapshot = at_snapshot.into_inner().unwrap();
+    assert!(!added.is_empty());
+    let joined_ids = joined.iter().map(row_id).collect::<Vec<_>>();
+    let unique = joined_ids.iter().collect::<HashSet<_>>();
+    assert_eq!(unique.len(), joined_ids.len(), "a row repeated: {joined_ids:?}");
+    assert_eq!(joined, at_snapshot, "the joined pages are the Mac's list at the snapshot");
+    assert_eq!(first["total"], json!(30));
+    // The snapshot went with its last page.
+    assert!(!writer.list_snapshots.holds());
+
+    // The catch-up from the first page's cursor, as the phone sends it (with `limit`).
+    let catch_up = run_on(
+        &mux,
+        &writer,
+        json!({"cmd": "list-workspaces", "limit": 100_000,
+               "since": {"epoch": first["epoch"], "seq": first["seq"]}}),
+    );
+    let mut caught_up = joined;
+    merge(&mut caught_up, &catch_up);
+    let now = run(&mux, json!({"cmd": "list-workspaces"}));
+    assert_eq!(by_id(&caught_up), by_id(&rows(&now)), "after the catch-up: the Mac now");
+    assert_eq!(
+        caught_up.iter().map(row_id).collect::<Vec<_>>(),
+        rows(&now).iter().map(row_id).collect::<Vec<_>>(),
+        "the order the catch-up gave is the tree's"
+    );
+    mux.shutdown();
+}
+
+/// A page that names a snapshot the connection does not hold, one past its age, one another
+/// read replaced, and one after its last page: `snapshot_expired`, and a new read works.
+#[test]
+fn an_expired_or_unknown_snapshot_says_so_and_a_new_read_starts_clean() {
+    let (mux, _) = session("snapshot-expired", 12);
+    let (writer, _) = captured_writer();
+    let page = |id: &Value| {
+        run_on(
+            &mux,
+            &writer,
+            json!({"cmd": "list-workspaces", "limit": 4, "after": 4, "snapshot": id}),
+        )
+    };
+    let expired = json!({"snapshot_expired": true, "workspaces": [], "total": 0});
+    let mut unknown = page(&json!("0123456789abcdef"));
+    unknown.as_object_mut().unwrap().remove("lines_written_before_read");
+    assert_eq!(unknown, expired);
+
+    let first =
+        run_on(&mux, &writer, json!({"cmd": "list-workspaces", "limit": 4, "snapshot": true}));
+    let old = first["snapshot"].clone();
+    // Past its age.
+    {
+        let mut held = writer.list_snapshots.held.lock().unwrap();
+        let held = held.as_mut().unwrap();
+        held.used_at = Instant::now().checked_sub(SNAPSHOT_IDLE).unwrap();
+    }
+    assert_eq!(page(&old)["snapshot_expired"], json!(true));
+    assert!(!writer.list_snapshots.holds(), "an expired snapshot is dropped");
+
+    // A new read replaces the one before it.
+    let replaced =
+        run_on(&mux, &writer, json!({"cmd": "list-workspaces", "limit": 4, "snapshot": true}));
+    let newer =
+        run_on(&mux, &writer, json!({"cmd": "list-workspaces", "limit": 4, "snapshot": true}));
+    assert_ne!(replaced["snapshot"], newer["snapshot"]);
+    assert_eq!(page(&replaced["snapshot"])["snapshot_expired"], json!(true));
+
+    // The phone starts again: every page, then the id is gone.
+    let (_, joined) = read_snapshot(&mux, &writer, 4, |_| {});
+    assert_eq!(joined, mac_in_sidebar_order(&mux));
+    let last_id = newer["snapshot"].clone();
+    assert_eq!(page(&last_id)["snapshot_expired"], json!(true));
+
+    // A closed connection holds none.
+    run_on(&mux, &writer, json!({"cmd": "list-workspaces", "limit": 4, "snapshot": true}));
+    assert!(writer.list_snapshots.holds());
+    writer.close();
+    assert!(!writer.list_snapshots.holds());
+    mux.shutdown();
+}
+
+/// A `since` with `limit` whose cursor the ring cannot answer is `since_stale`, never the
+/// whole tree; without `limit` it is the whole tree, as before.
+#[test]
+fn a_stale_catch_up_cursor_is_since_stale_and_never_the_whole_tree() {
+    let (mux, _) = session("snapshot-stale", 6);
+    let stale = run(
+        &mux,
+        json!({"cmd": "list-workspaces", "limit": 100_000, "since": {"epoch": "", "seq": 0}}),
+    );
+    assert_eq!(stale["since_stale"], json!(true), "{stale}");
+    assert_eq!(stale["workspaces"], json!([]));
+    let whole = run(&mux, json!({"cmd": "list-workspaces", "since": {"epoch": "", "seq": 0}}));
+    assert_eq!(rows(&whole).len(), 6);
+    let epoch = whole["epoch"].clone();
+    let future = run(
+        &mux,
+        json!({"cmd": "list-workspaces", "limit": 1, "since": {"epoch": epoch, "seq": 1_000_000}}),
+    );
+    assert_eq!(future["since_stale"], json!(true), "{future}");
+    mux.shutdown();
+}
+
+/// Every page of a large snapshot stays within 64 KiB of rows plus one row, and under the 4 MiB
+/// frame cap; the first page carries the cursor.
+#[test]
+fn snapshot_pages_stay_within_the_page_budget() {
+    let mux = Mux::new_for_test("snapshot-budget", SurfaceOptions::default());
+    for index in 0..240 {
+        mux.new_workspace(
+            Some(format!("Workspace {index}: a task an agent works on")),
+            Some((80, 24)),
+        )
+        .unwrap();
+    }
+    let (writer, _) = captured_writer();
+    let (first, joined) = read_snapshot(&mux, &writer, 100_000, |_| {});
+    assert!(first["epoch"].is_string() && first["seq"].is_u64(), "{first}");
+    assert_eq!(joined.len(), 240);
+    let biggest = joined.iter().map(|row| row.to_string().len() + 1).max().unwrap();
+    // Page by page again, measuring each reply.
+    let mut reply = run_on(
+        &mux,
+        &writer,
+        json!({"cmd": "list-workspaces", "limit": 100_000, "snapshot": true}),
+    );
+    let id = reply["snapshot"].clone();
+    let mut pages = 1;
+    loop {
+        let row_bytes: usize = rows(&reply).iter().map(|row| row.to_string().len() + 1).sum();
+        let line = json!({"id": 1, "ok": true, "data": &reply}).to_string().len();
+        assert!(row_bytes <= LIST_WORKSPACES_PAGE_BYTES + biggest, "{row_bytes} bytes of rows");
+        assert!(line < 4 * 1024 * 1024, "{line} bytes");
+        let Some(next) = reply.get("next").and_then(Value::as_u64) else { break };
+        reply = run_on(
+            &mux,
+            &writer,
+            json!({"cmd": "list-workspaces", "limit": 100_000, "after": next, "snapshot": id}),
+        );
+        pages += 1;
+    }
+    assert!(pages > 1, "the test's list takes more than one page");
+    mux.shutdown();
+}
+
+/// A request without `snapshot` (an older client), or with `snapshot: false` or null, reads
+/// exactly what it read before: no snapshot field, byte for byte the live page.
+#[test]
+fn a_request_without_snapshot_reads_byte_for_byte_as_before() {
+    let (mux, _) = session("snapshot-absent", 9);
+    let client = mux.local_test_client(0);
+    for request in [
+        json!({"cmd": "list-workspaces", "limit": 4}),
+        json!({"cmd": "list-workspaces", "limit": 4, "snapshot": null}),
+        json!({"cmd": "list-workspaces", "limit": 4, "snapshot": false}),
+    ] {
+        let listed = run(&mux, request.clone());
+        let mut expected =
+            list_workspaces_reply_first(&mux, 4, 0, None, tree_json::RowShape::Full).unwrap().0;
+        expected.set("lines_written_before_read", json!(0));
+        assert_eq!(listed.to_string(), expected.to_string(), "{request}");
+    }
+    let page = run(&mux, json!({"cmd": "list-workspaces", "limit": 4, "after": 4}));
+    let mut expected =
+        list_workspaces_reply_first(&mux, 4, 4, None, tree_json::RowShape::Full).unwrap().0;
+    expected.set("lines_written_before_read", json!(0));
+    assert_eq!(page.to_string(), expected.to_string());
+    let whole = run(&mux, json!({"cmd": "list-workspaces"}));
+    let mut expected = list_workspaces_reply(&mux).unwrap();
+    expected.set("lines_written_before_read", json!(0));
+    assert_eq!(whole.to_string(), expected.to_string());
+    let _ = client;
+    let identify = run(&mux, json!({"cmd": "identify"}));
+    assert!(
+        identify["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|capability| capability == LIST_WORKSPACES_SNAPSHOT_CAPABILITY),
+        "{identify}"
+    );
+    mux.shutdown();
+}
+
+/// What a held snapshot costs at 1,500 workspaces and 3,500 tabs (off unless
+/// CMUX_LIST_SNAPSHOT_MEMORY=1; Linux, from /proc/self/statm): the resident set before and
+/// after holding N snapshots on N connections. Prints LIST-SNAPSHOT-MEMORY.
+#[test]
+fn list_snapshot_memory() {
+    if std::env::var("CMUX_LIST_SNAPSHOT_MEMORY").ok().as_deref() != Some("1") {
+        return;
+    }
+    fn resident() -> usize {
+        let statm = std::fs::read_to_string("/proc/self/statm").unwrap();
+        let pages: usize = statm.split_whitespace().nth(1).unwrap().parse().unwrap();
+        pages * 4096
+    }
+    const HELD: usize = 20;
+    let mux = Mux::new_for_test("snapshot-memory", SurfaceOptions::default());
+    for index in 0..1_500 {
+        mux.new_workspace(
+            Some(format!("Workspace {index}: a task an agent works on")),
+            Some((80, 24)),
+        )
+        .unwrap();
+    }
+    let panes = mux.with_state(|state| {
+        state
+            .workspaces
+            .iter()
+            .filter_map(|ws| {
+                ws.screens.first().and_then(|screen| screen.root.pane_ids_vec().first().copied())
+            })
+            .collect::<Vec<_>>()
+    });
+    for index in 0..2_000 {
+        mux.new_tab_as(
+            &crate::Actor::Daemon,
+            Some(panes[index % panes.len()]),
+            None,
+            Some((80, 24)),
+        )
+        .unwrap();
+    }
+    let tabs = mux.with_state(|state| state.surfaces.len());
+    // Warm: the delta ring's first read and the allocator's arenas.
+    let warm = Arc::new(ListSnapshots::default());
+    list_workspaces_snapshot_page(
+        &mux,
+        &warm,
+        &SnapshotParam::Start(true),
+        100_000,
+        0,
+        tree_json::RowShape::OmitEmpty,
+    )
+    .unwrap();
+    warm.clear();
+    let writers = (0..HELD).map(|_| Arc::new(ListSnapshots::default())).collect::<Vec<_>>();
+    let before = resident();
+    for held in &writers {
+        list_workspaces_snapshot_page(
+            &mux,
+            held,
+            &SnapshotParam::Start(true),
+            100_000,
+            0,
+            tree_json::RowShape::OmitEmpty,
+        )
+        .unwrap();
+        assert!(held.holds());
+    }
+    let after = resident();
+    let each = after.saturating_sub(before) / HELD;
+    eprintln!(
+        "LIST-SNAPSHOT-MEMORY 1500 workspaces, {tabs} tabs: {HELD} held snapshots took {} bytes \
+         resident, {each} bytes ({:.2} MiB) each",
+        after.saturating_sub(before),
+        each as f64 / (1024.0 * 1024.0)
+    );
+    for held in &writers {
+        held.clear();
+    }
+    mux.shutdown();
+}

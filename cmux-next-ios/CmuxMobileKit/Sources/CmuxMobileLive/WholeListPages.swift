@@ -79,12 +79,19 @@ extension WorkspaceSync {
     /// when the first page asked now (or `first`) names the same registry and generation, and starts
     /// over otherwise. `saved` gets where the read is after each page (nil once it is whole), for the
     /// next read to go on from.
-    nonisolated static func wholeList(params: Data, pages: Bool, first held: Data? = nil,
+    ///
+    /// With `snapshots` (a daemon that lists ``WorkspaceSync/snapshotCapability``) the pages are read
+    /// from one copy of the Mac's tree instead (``snapshotList(params:first:saved:firstRows:request:)``),
+    /// and `resume` is not used.
+    nonisolated static func wholeList(params: Data, pages: Bool, snapshots: Bool = false, first held: Data? = nil,
                                       resume: WholeListResume? = nil, macID: String = "",
                                       saved: (@Sendable (WholeListResume?) async -> Void)? = nil,
                                       firstRows: (@Sendable (Data) async -> Void)? = nil,
                                       request: @Sendable (Data) async throws -> Data) async throws -> Data {
         guard pages else { return try await request(params) }
+        if snapshots {
+            return try await snapshotList(params: params, first: held, saved: saved, firstRows: firstRows, request: request)
+        }
         var resume = resume?.macID == macID ? resume : nil
         var shown = 0
         var fields = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any] ?? [:]
@@ -172,6 +179,176 @@ extension WorkspaceSync {
         }
     }
 
+    /// The whole tree read as the pages of one snapshot (`list-workspaces-snapshot-v1`): the first
+    /// page asks for `snapshot: true`, and each page after it names the snapshot the daemon made then.
+    /// Every page is cut from that one copy of the Mac's tree, so a workspace added, closed or moved
+    /// between two pages is neither skipped nor read twice, and no rows are read again around the
+    /// place two pages meet (`wholeListBridgeRows`) nor the read started over for a change.
+    ///
+    /// The changes made while the pages were read come after them, as one catch-up from the cursor
+    /// the first page gave (`since: {epoch, seq}`), merged into the joined tree (``mergeCatchUp(joined:catchUp:snapshotRevision:)``).
+    ///
+    /// A daemon keeps one snapshot per connection, for a short while: a page it no longer holds
+    /// (`snapshot_expired`) starts the read again from a new snapshot, at most `wholeListAttempts`
+    /// times in all. A snapshot belongs to the connection that made it, so a read is never gone on
+    /// from on a new channel: a kept `WholeListResume` is dropped (`saved(nil)`) and none is kept.
+    ///
+    /// `first` is used only when it is a snapshot's first page, a whole tree, `unchanged` or an error:
+    /// a page with `next` read without a snapshot (a setup sends its first page before the Mac says
+    /// what it serves) is not one this read can go on from, and the first page is asked again.
+    nonisolated static func snapshotList(params: Data, first held: Data?,
+                                         saved: (@Sendable (WholeListResume?) async -> Void)?,
+                                         firstRows: (@Sendable (Data) async -> Void)?,
+                                         request: @Sendable (Data) async throws -> Data) async throws -> Data {
+        await saved?(nil)
+        var usable: Data? = held
+        if let held, let heldPage = Page(held), heldPage.next != nil, heldPage.snapshot == nil { usable = nil }
+        var shown = 0
+        var fields = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any] ?? [:]
+        fields["limit"] = wholeListPageLimit
+        fields["snapshot"] = true
+        let first = try JSONSerialization.data(withJSONObject: fields)
+        var attempt = 0
+        while true {
+            attempt += 1
+            let reply: Data
+            if attempt == 1, let usable { reply = usable } else { reply = try await request(first) }
+            guard let start = Page(reply), start.next != nil else { return reply }
+            guard let snapshot = start.snapshot else {
+                // A daemon that listed snapshots but made none: its pages are read as before, from this one.
+                var plain = fields
+                plain.removeValue(forKey: "snapshot")
+                let plainParams: Data = try JSONSerialization.data(withJSONObject: plain)
+                return try await wholeList(params: plainParams, pages: true, first: reply, firstRows: firstRows, request: request)
+            }
+            var rows = start.workspaces
+            var last = start
+            var position = 0
+            var count = 1
+            var showAt = 1
+            var expired = false
+            if let firstRows, rows.count > shown {
+                shown = rows.count
+                showAt = 2
+                await firstRows(start.joined(rows))
+            }
+            while let next = last.next {
+                guard next > position, count < wholeListMaxPages else {
+                    throw DaemonReplyError(message: "list-workspaces pages did not advance", code: nil)
+                }
+                position = next
+                let asked: [String: Any] = ["limit": wholeListPageLimit, "after": next, "snapshot": snapshot]
+                let reply = try await request(JSONSerialization.data(withJSONObject: asked))
+                guard let page = Page(reply) else {
+                    // An error line throws as the daemon's; anything else is not a page.
+                    try check(reply)
+                    throw DaemonReplyError(message: "list-workspaces page is not a page", code: nil)
+                }
+                // A snapshot the daemon dropped (idle, or another read made a new one) has no more pages.
+                if page.snapshotExpired || (page.snapshot != nil && page.snapshot != snapshot) {
+                    expired = true
+                    break
+                }
+                rows += page.workspaces
+                last = page
+                count += 1
+                if let firstRows, page.next != nil, count >= showAt, rows.count > shown {
+                    shown = rows.count
+                    showAt = count * 2
+                    await firstRows(start.joined(rows))
+                }
+            }
+            if expired {
+                guard attempt < wholeListAttempts else {
+                    throw DaemonReplyError(message: "list-workspaces snapshot expired", code: nil)
+                }
+                continue
+            }
+            // The tree as it was when the snapshot was made: it holds no revision until the
+            // catch-up says nothing changed since.
+            let joined: Data = start.joined(rows)
+            guard let epoch = start.epoch, let seq = start.seq else { return joined }
+            let since: [String: Any] = ["epoch": epoch, "seq": seq]
+            let asked: [String: Any] = ["since": since, "limit": wholeListPageLimit]
+            let catchUpParams: Data = try JSONSerialization.data(withJSONObject: asked)
+            // A catch-up that fails leaves the joined tree as read, with no revision: the next list reads it again.
+            let catchUp: Data? = try? await request(catchUpParams)
+            guard let catchUp else { return joined }
+            return mergeCatchUp(joined: joined, catchUp: catchUp, snapshotRevision: start.pageTreeRevision)
+        }
+    }
+
+    /// `joined` (a whole tree read from one snapshot, with no `tree_revision`) with the catch-up
+    /// `list-workspaces {since}` answered after its last page.
+    ///
+    /// A `delta` reply replaces each `changed` row by its `id` where it is (a new one goes last),
+    /// drops the `removed` ids, orders the rows by `order` when it says one (rows it does not name
+    /// keep their order after it), takes its `groups` when it has them, and takes its revisions,
+    /// registry and generation. The tree holds the snapshot's revision (`snapshotRevision`) only
+    /// when the catch-up changed nothing: then the tree is the one the daemon holds at that revision.
+    /// Anything else (`since_stale`, an error, a reply that is not one) leaves `joined` as it is.
+    nonisolated static func mergeCatchUp(joined: Data, catchUp: Data, snapshotRevision: String?) -> Data {
+        guard var whole = (try? JSONSerialization.jsonObject(with: joined)) as? [String: Any] else { return joined }
+        guard let reply = (try? JSONSerialization.jsonObject(with: catchUp)) as? [String: Any],
+              reply["ok"] as? Bool != false else { return joined }
+        let delta: [String: Any] = reply["data"] as? [String: Any] ?? reply
+        guard delta["delta"] as? Bool == true else { return joined }
+        let wrapped: [String: Any]? = whole["data"] as? [String: Any]
+        var fields: [String: Any] = wrapped ?? whole
+        var rows: [[String: Any]] = fields["workspaces"] as? [[String: Any]] ?? []
+        let changed: [[String: Any]] = delta["changed"] as? [[String: Any]] ?? []
+        let removed: [Int] = delta["removed"] as? [Int] ?? []
+        let order: [Int]? = delta["order"] as? [Int]
+        var groups: Any? = delta["groups"]
+        if groups is NSNull { groups = nil }
+
+        var index: [Int: Int] = [:]
+        for (at, row) in rows.enumerated() {
+            if let id = row["id"] as? Int { index[id] = at }
+        }
+        for row in changed {
+            guard let id = row["id"] as? Int else { continue }
+            if let at = index[id] {
+                rows[at] = row
+            } else {
+                index[id] = rows.count
+                rows.append(row)
+            }
+        }
+        if !removed.isEmpty {
+            let gone: Set<Int> = Set(removed)
+            rows.removeAll { row in
+                guard let id = row["id"] as? Int else { return false }
+                return gone.contains(id)
+            }
+        }
+        if let order {
+            var place: [Int: Int] = [:]
+            for (at, id) in order.enumerated() where place[id] == nil { place[id] = at }
+            var ordered: [[String: Any]?] = Array(repeating: nil, count: order.count)
+            var rest: [[String: Any]] = []
+            for row in rows {
+                if let id = row["id"] as? Int, let at = place[id], ordered[at] == nil {
+                    ordered[at] = row
+                } else {
+                    rest.append(row)
+                }
+            }
+            let placed: [[String: Any]] = ordered.compactMap { $0 }
+            rows = placed + rest
+        }
+        fields["workspaces"] = rows
+        if let groups { fields["groups"] = groups }
+        for key in ["workspace_revision", "pane_revision", "terminal_revision", "registry_id", "generation"] {
+            if let value = delta[key], !(value is NSNull) { fields[key] = value }
+        }
+        let still: Bool = changed.isEmpty && removed.isEmpty && order == nil && groups == nil
+        fields.removeValue(forKey: "tree_revision")
+        if still, let snapshotRevision { fields["tree_revision"] = snapshotRevision }
+        if wrapped != nil { whole["data"] = fields } else { whole = fields }
+        return (try? JSONSerialization.data(withJSONObject: whole)) ?? joined
+    }
+
     /// One `list-workspaces` page's reply.
     struct Page {
         var object: [String: Any]
@@ -184,6 +361,13 @@ extension WorkspaceSync {
         var workspaceRevision: Int?
         /// The daemon's tree revision when it read this page (a daemon that says it).
         var pageTreeRevision: String?
+        /// The snapshot this page was cut from (`list-workspaces-snapshot-v1`).
+        var snapshot: String?
+        /// The daemon no longer holds the snapshot this page asked for: the read starts again.
+        var snapshotExpired: Bool
+        /// The delta cursor a snapshot's first page gives, for the catch-up after the last page.
+        var epoch: String?
+        var seq: Int?
 
         /// The reply as it came.
         var raw: Data
@@ -205,6 +389,10 @@ extension WorkspaceSync {
             generation = fields["generation"] as? String
             workspaceRevision = fields["workspace_revision"] as? Int
             pageTreeRevision = fields["page_tree_revision"] as? String
+            snapshot = fields["snapshot"] as? String
+            snapshotExpired = fields["snapshot_expired"] as? Bool == true
+            epoch = fields["epoch"] as? String
+            seq = fields["seq"] as? Int
         }
 
         /// This page's reply holding `rows`, each workspace once (by `key`, else `id`), as a whole
@@ -220,7 +408,7 @@ extension WorkspaceSync {
             }
             var fields = data
             fields["workspaces"] = unique
-            for key in ["next", "total", "tree_revision", "page_tree_revision"] { fields.removeValue(forKey: key) }
+            for key in ["next", "total", "tree_revision", "page_tree_revision", "snapshot", "epoch", "seq"] { fields.removeValue(forKey: key) }
             if let treeRevision { fields["tree_revision"] = treeRevision }
             var whole = object
             if wrapped { whole["data"] = fields } else { whole = fields }

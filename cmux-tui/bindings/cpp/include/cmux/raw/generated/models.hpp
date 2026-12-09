@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "275ce22ae7599b4946280ea15c3356751d4ca20d5a17d023df412fe1ba4d3750";
+inline constexpr std::string_view kProtocolIrSha256 = "4108f0e67cd99b72a3cfb0438a52910b363ac47f8003c73d846ebc5a162fd17b";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -126,6 +126,7 @@ struct ListAgentsResult;
 struct ListTerminalsResult;
 struct ListWorkspacesKnown;
 struct ListWorkspacesSince;
+struct ListWorkspacesSnapshot;
 struct LivePane;
 struct MachineListeningTcpResult;
 struct MachinePlatform;
@@ -4058,11 +4059,17 @@ struct ListWorkspacesSince {
     friend bool operator==(const ListWorkspacesSince&, const ListWorkspacesSince&) = default;
 };
 
+struct ListWorkspacesSnapshot {
+    Json value{};
+    friend bool operator==(const ListWorkspacesSnapshot&, const ListWorkspacesSnapshot&) = default;
+};
+
 struct ListWorkspacesRequest {
     Field<std::uint64_t> after{};
     Field<ListWorkspacesKnown> known{};
     Field<std::uint64_t> limit{};
     Field<ListWorkspacesSince> since{};
+    Field<ListWorkspacesSnapshot> snapshot{};
     friend bool operator==(const ListWorkspacesRequest&, const ListWorkspacesRequest&) = default;
 };
 
@@ -6813,10 +6820,14 @@ struct Tree {
     std::optional<std::uint64_t> lines_written_before_read{};
     std::optional<std::uint64_t> next{};
     std::optional<std::vector<Id>> order{};
+    std::optional<std::string> page_tree_revision{};
     std::optional<std::uint64_t> pane_revision{};
     std::optional<std::string> registry_id{};
     std::optional<std::vector<Id>> removed{};
     std::optional<std::uint64_t> seq{};
+    std::optional<bool> since_stale{};
+    std::optional<std::string> snapshot{};
+    std::optional<bool> snapshot_expired{};
     std::optional<std::uint64_t> terminal_revision{};
     std::optional<std::uint64_t> total{};
     std::optional<std::string> tree_revision{};
@@ -7817,6 +7828,12 @@ template <>
 struct Codec<ListWorkspacesSince> {
     static Result<Json> encode(const ListWorkspacesSince& value);
     static Result<ListWorkspacesSince> decode(const Json& value);
+};
+
+template <>
+struct Codec<ListWorkspacesSnapshot> {
+    static Result<Json> encode(const ListWorkspacesSnapshot& value);
+    static Result<ListWorkspacesSnapshot> decode(const Json& value);
 };
 
 template <>
