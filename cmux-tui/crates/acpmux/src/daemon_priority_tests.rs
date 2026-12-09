@@ -101,3 +101,13 @@ fn a_cli_call_joins_the_daemon_only_where_it_weighs_more() {
     assert!(!join_target(agent, Some("50"), "/", Some("1000")));
     assert!(!join_target(agent, Some("50"), "", Some("1000")));
 }
+
+#[test]
+fn a_cli_calls_join_trace_names_both_cgroups_the_kernel_reported() {
+    let agent = "/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux-s1.scope";
+    let unit = "/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux.service";
+    assert_eq!(join_trace_line(true, Some(agent), Some(unit)), format!("moved {agent} {unit}\n"));
+    assert_eq!(join_trace_line(false, Some(agent), Some(agent)), format!("stayed {agent} {agent}\n"));
+    // No unified cgroup (macOS, cgroup v1): a dash, so the line still has three fields.
+    assert_eq!(join_trace_line(false, None, None), "stayed - -\n");
+}
