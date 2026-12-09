@@ -2,7 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "settings.category.chief" : {
-      "comment" : "Settings sidebar: the category with every Chief setting (the Chiefs list, Chief Chat, Chief Pet). Chief is a product name, keep it untranslated.",
+      "comment" : "Settings sidebar: the category with every Chief setting (the Chiefs list, Chief Chat). Chief is a product name, keep it untranslated.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
