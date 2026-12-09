@@ -329,7 +329,7 @@ extension NewTabPage {
 
     /// Host actions for both the floating Swift overlay (`key == nil`) and in-tab native page (`key != nil`).
     private static func nativeActions(_ key: String?, cwd: String?, pane: PaneController, list: NativeNewTabList) -> NativeNewTabActions {
-        let cloud = key == nil ? CloudFrontedChats.cloudChat(shownBy: pane.selectedTab, services: pane.services) : nil
+        let cloud = key == nil ? CloudChatFocus.cloudChat(shownBy: pane.selectedTab, services: pane.services) : nil
         return NativeNewTabActions(
             submit: { [weak pane] text, kind, search, event in
                 guard let pane else { return }
