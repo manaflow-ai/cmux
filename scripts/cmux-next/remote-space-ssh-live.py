@@ -278,9 +278,19 @@ def capture_cli_env():
     before = set(workspaces())
     # This Mac's own machine, named: the tag keeps windows of earlier runs, and the most recent one can be in a
     # Remote Space, where a plain new workspace would start on the host.
-    home = next((x.get("machine") for x in (rpc("snapshot.get").get("topology") or {}).get("sessions") or [] if x.get("home")), None)
-    act("newTab", {"focus": False, **({"machine": home} if home else {})})
+    # The tag keeps windows of earlier runs, and the focused one can show a host workspace: a plain Cmd-N would start
+    # there. A new workspace of the Default Space (This Mac's) starts on This Mac's daemon; newTab takes no machine.
+    sessions = (rpc("snapshot.get").get("topology") or {}).get("sessions") or []
+    home = next((x.get("id") for x in sessions if x.get("home")), None)
+    act("space.newWorkspace", {"space": "default"}, focus=False)
     made = wait(lambda: sorted(set(workspaces()) - before), "a local workspace", 30) or []
+    if not made or (home and workspaces().get(made[0], {}).get("session") != home):
+        note("space.newWorkspace of the Default Space gave no workspace on This Mac; trying Cmd-N",
+             made={m: workspaces().get(m) for m in made}, home=home)
+        before = set(workspaces())
+        act("newTab", {"focus": False})
+        made = wait(lambda: sorted(set(workspaces()) - before), "a local workspace", 30) or []
+    note("This Mac's workspace for the CLI environment", home=home, made={m: workspaces().get(m) for m in made})
     term = next((t["id"] for t in tabs(workspaces().get(made[0] if made else None))
                  if t.get("kind") in ("terminal", "pty")), None)
     if term:
@@ -328,9 +338,10 @@ def chat(action, **params):
     return result
 
 
-def chat_pane_of(opened, ws, before):
+def chat_pane_of(opened, ws, before, exclude=()):
     """The pane key debug.agent_pane knows for the chat newAgentChat opened: the opened tab's pane when that pane shows
-    an agent view, else the one pane that does (debug.agent_pane names the panes that show one)."""
+    an agent view, else the one pane that does (debug.agent_pane names the panes that show one); never a pane of
+    `exclude` (an earlier chat's)."""
     made = (opened.get("result") or {}) if isinstance(opened.get("result"), dict) else {}
     tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] == made.get("tab") or (
         not made.get("tab") and t["id"] not in before and t.get("kind") not in ("terminal", "pty", "browser"))), None),
@@ -338,10 +349,11 @@ def chat_pane_of(opened, ws, before):
     def found():
         for pane in (tab.get("pane"), made.get("pane"), None):
             reply = chat("chat_state", pane=pane)
-            if "error" not in reply:
+            if "error" not in reply and (pane or reply.get("pane")) not in exclude:
                 return pane or reply.get("pane") or "focused"
-            if pane is None and len(reply.get("agent_panes") or []) == 1:
-                return reply["agent_panes"][0]
+            fresh = [p for p in reply.get("agent_panes") or [] if p not in exclude]
+            if pane is None and len(fresh) == 1:
+                return fresh[0]
         return None
     pane = wait(found, "a pane that shows the chat's agent view", 120)
     last = chat("chat_state")
@@ -597,7 +609,7 @@ def chat_lane():
     S["chat_sent"] = time.time()
     note("the host's harness list has the stand-in", list=[l for l in ssh("~/.local/bin/cmux-tui acp harnesses 2>&1").splitlines()
                                                           if HARNESS in l or "error" in l.lower()][:4])
-    sent = chat("send_prompt", pane=pane, text=f"rs-proof: {path} {word} {S['ticks']} 500 {S['chat_url']}")
+    sent = chat("send_prompt", pane=pane, text=f"rs-proof: {path} {word} {S['ticks']} 500 {PORT}")
     said = wait(lambda: (lambda s: s if "agent host=" in s else None)(((chat_state(pane).get("lastAssistant") or {}).get("text") or "")),
                 "the agent's first words", 60) or ""
     fields = dict(re.findall(r"(host|pid|cwd)=(\S+)", said))
@@ -608,16 +620,22 @@ def chat_lane():
     content = ssh(f"cat {path}")
     check("chat", "C2", content == word and not os.path.exists(path), host_file=content, word=word,
           exists_on_this_mac=os.path.exists(path))
+    # The pane as drawn (the body's text length, debug.agent_pane query) and as chat_state reports it: in run 10
+    # chat_state's rows stayed at tick-2 while the window drew tick-15, so the check reads the drawn text.
     samples = []
     for _ in range(8):
         last = chat_state(pane).get("lastAssistant") or {}
-        samples.append((last.get("streaming"), len(re.findall(r"tick-\d+", last.get("text") or ""))))
+        body = next(iter((chat("query", pane=pane, selector="body") or {}).get("elements") or []), {})
+        samples.append((last.get("streaming"), len(re.findall(r"tick-\d+", last.get("text") or "")),
+                        body.get("length") or len(body.get("text") or "")))
         time.sleep(0.4)  # sleep-ok: sampling the stream's progress, the check compares the samples
     shot = rpc("debug.window_snapshot", {"path": os.path.join(opts.out, "chat-streaming.png")})
     with open(os.path.join(opts.out, "chat-streaming.json"), "w") as f:
         json.dump(chat_state(pane), f, indent=1)
-    check("chat", "C3", any(s for s, _ in samples) and samples[-1][1] > samples[0][1] and not shot.get("error"),
-          samples=samples, snapshot=shot)
+    drawn = [n for _, _, n in samples]
+    check("chat", "C3", any(s for s, _, _ in samples) and drawn[-1] > drawn[0] and not shot.get("error"),
+          samples=samples, drawn_grew=drawn[-1] > drawn[0], chat_state_ticks_grew=samples[-1][1] > samples[0][1],
+          snapshot=shot)
 
 
 @owns("T5", "B8")
@@ -692,7 +710,7 @@ def mixed_chat():
                                     and str(t["id"]).startswith("tab_")), None), "the host's terminal tab here", 30) or {}
     before = {t["id"] for t in tabs(workspaces().get(ws))}
     opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "pane", "id": remote_tab.get("pane")})
-    cpane, shown = chat_pane_of(opened, ws, before)
+    cpane, shown = chat_pane_of(opened, ws, before, exclude={S.get("chat_pane")})
     chat_tab = {"pane": cpane, "shown": shown}
     if not shown:
         raise RuntimeError("no pane shows the mixed chat's agent view: debug.agent_pane cannot drive it")
@@ -701,7 +719,7 @@ def mixed_chat():
         note("mixed chat new_chat", reply=chat("new_chat", pane=cpane, harness=HARNESS, cwd=REMOTE_DIR))
     trust_then_session(cpane)
     path, word = f"{REMOTE_DIR}/mixed-edit.txt", f"mixed-{random.randint(10**5, 10**6)}"
-    sent = chat("send_prompt", pane=cpane, text=f"rs-proof: {path} {word} 3 100 {S['chat_url']}")
+    sent = chat("send_prompt", pane=cpane, text=f"rs-proof: {path} {word} 3 100 {PORT}")
     said = wait(lambda: (lambda t: t if "RSPROOF-DONE" in t else None)(((chat_state(cpane).get("lastAssistant") or {}).get("text") or "")),
                 "the mixed chat's turn", 60) or ((chat_state(cpane).get("lastAssistant") or {}).get("text") or "")
     fields = dict(re.findall(r"(host|pid|cwd)=(\S+)", said))

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Stand-in agent of remote-space-ssh-live.py's chat lane: acpmux's test agent (fake_agent.py) with one prompt more.
 
-  "rs-proof: PATH WORD TICKS MS URL"
+  "rs-proof: PATH WORD TICKS MS PORT"
       says where it runs ("agent host=<hostname> pid=<pid> cwd=<cwd>"), then edits PATH to hold WORD as one
       tool call (kind edit, with its diff), then streams "tick-1 " ... "tick-TICKS " one every MS ms, then says
-      "RSPROOF-DONE URL" and ends the turn; a session/cancel ends it at the next tick.
+      "RSPROOF-DONE http://localhost:PORT/chat-link" and ends the turn (the prompt names only the
+      port, so the one link in the chat is the agent's); a session/cancel ends it at the next tick.
 
 Every other prompt is fake_agent.py's. It runs no model and reads no credentials. fake_agent.py sits beside this
 file (the proof copies it from cmux-tui/crates/acpmux/tests/). Harness profile on the host
@@ -35,7 +36,8 @@ def handle_prompt(rid, params):
         original(rid, params)
         return
     sid = params["sessionId"]
-    path, word, ticks, ms, url = said.split("rs-proof:", 1)[1].split()[:5]
+    path, word, ticks, ms, port = said.split("rs-proof:", 1)[1].split()[:5]
+    url = f"http://localhost:{port}/chat-link"
     say(sid, f"agent host={socket.gethostname()} pid={os.getpid()} cwd={os.getcwd()}\n\n")
     call = {"toolCallId": "rs-edit-1", "title": f"Edit {path}", "kind": "edit", "status": "in_progress",
             "locations": [{"path": path}], "rawInput": {"file_path": path, "content": word}}
