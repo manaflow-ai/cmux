@@ -137,8 +137,9 @@ test("FormDialog without inputs focuses primary submit button instead of Cancel"
       />,
     ),
   );
+  await settleReact();
   const submitBtn = dom.window.document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-  expect(dom.window.document.activeElement).toBe(submitBtn);
+  expect(dom.window.document.activeElement === submitBtn).toBe(true);
   expect(closed).toBe(0);
   expect(submitted).toBe(0);
 });
