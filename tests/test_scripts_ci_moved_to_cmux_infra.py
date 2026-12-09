@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +50,22 @@ def git_paths(*args: str) -> set[str]:
     return {path for path in os.fsdecode(out.stdout).split("\0") if path}
 
 
+def changed_since(base: str) -> set[str] | None:
+    """The paths changed from BASE to HEAD, or None (check the whole copy) when this tree cannot diff against BASE.
+    A cmux-ci fleet job's src is HEAD's tree with no base history: `git diff BASE HEAD` exited 128 in setUpClass and
+    every test of the class errored (2026-12-09, cmux#75659 at its merge with feat-cmux-next, job f0371cdb). One
+    shallow fetch of BASE first; a tree that still lacks it falls back to the whole-list check, never an error."""
+    have = subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", f"{base}^{{commit}}"], capture_output=True)
+    if have.returncode != 0:
+        subprocess.run(["git", "-C", str(ROOT), "fetch", "--quiet", "--depth=1", "origin", base],
+                       capture_output=True, timeout=120)
+    out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"],
+                         capture_output=True)
+    if out.returncode != 0:
+        return None
+    return {path for path in os.fsdecode(out.stdout).split("\0") if path}
+
+
 class CopyOfCmuxInfra(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -62,7 +79,7 @@ class CopyOfCmuxInfra(unittest.TestCase):
             if len(merge) != 3:
                 raise RuntimeError("CI copy check needs the pull request merge commit and both parents")
             base = merge[1]
-        cls.changed = git_paths("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--") if base else None
+        cls.changed = changed_since(base) if base else None
         # The exporter can change which paths the manifest owns. Check its entire copy and pin together.
         if cls.changed and cls.changed & {".github/ci-infra.manifest", ".github/ci-infra.pin"}:
             cls.changed = None
@@ -99,6 +116,23 @@ class CopyOfCmuxInfra(unittest.TestCase):
     def test_manifest_accepts_owned_test_fixtures(self) -> None:
         self.listed = {"tests/test_ci_example.py": "0" * 64, "tests/fixtures/example.log": "0" * 64}
         self.test_manifest_lists_only_ci_paths()
+
+
+class ChangedSince(unittest.TestCase):
+    def test_a_base_this_tree_cannot_reach_checks_the_whole_copy(self) -> None:
+        with unittest.mock.patch.object(subprocess, "run", side_effect=self.fake):
+            self.assertIsNone(changed_since("0" * 40))
+
+    def test_a_base_it_reaches_gives_the_changed_paths(self) -> None:
+        self.diff_rc = 0
+        with unittest.mock.patch.object(subprocess, "run", side_effect=self.fake):
+            self.assertEqual(changed_since("0" * 40), {"scripts/ci/a.sh"})
+
+    diff_rc = 128
+
+    def fake(self, argv, **kw):
+        rc = self.diff_rc if "diff" in argv else 1
+        return subprocess.CompletedProcess(argv, rc, b"scripts/ci/a.sh\0" if rc == 0 else b"", b"")
 
 
 if __name__ == "__main__":
