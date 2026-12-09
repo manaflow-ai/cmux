@@ -331,10 +331,8 @@ pub(super) async fn route(
     }
     // Routing, moving and placing a chat belong to the request dispatcher, which checks the
     // caller's origin for each operation before running its handler.
-    let of_a_session = matches!(
-        m,
-        crate::rpc::method::MUX_CHAT_ROUTE_SET | crate::rpc::method::MUX_CHAT_MOVE
-    );
+    let of_a_session =
+        matches!(m, crate::rpc::method::MUX_CHAT_ROUTE_SET | crate::rpc::method::MUX_CHAT_MOVE);
     if !m.starts_with(PREFIX) || of_a_session {
         return heap(|| super::requests::handle_request(hub, conn, m, params, sender_token)).await;
     }
