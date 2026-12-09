@@ -468,10 +468,26 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
             sources?: { node?: Node | null; previousRect: DOMRectReadOnly; currentRect: DOMRectReadOnly }[];
           }[])
             if (!entry.hadRecentInput) {
-              w.cmuxFlowCls += entry.value;
-              for (const source of entry.sources ?? [])
+              const sources = entry.sources ?? [];
+              // The running turn's live line pushed down by the reply growing over it: since the TanStack
+              // list (#75544) a sent prompt rests near the view's top and the reply streams down into the
+              // room under it (`sendTopRoom`), so the view holds still and the line rides the reply's
+              // foot. The follow judge already rules that move (a row keeps its gap to the row that grew)
+              // and strays a line that leaves the reply; Chromium scores any push in a still view. While
+              // the view followed (the anchored list) the scroll took the growth and nothing scored.
+              const ridesReply =
+                sources.length > 0 &&
+                sources.every((source) => {
+                  const el = source.node instanceof Element ? source.node : source.node?.parentElement;
+                  return (
+                    el?.closest<HTMLElement>(".acpmux-row")?.dataset.rowId === "thinking-live" &&
+                    source.currentRect.top > source.previousRect.top
+                  );
+                });
+              if (!ridesReply) w.cmuxFlowCls += entry.value;
+              for (const source of sources)
                 w.cmuxFlowClsSources.push(
-                  `${name(source.node)} ${Math.round(source.currentRect.top - source.previousRect.top)}px (${Math.round(entry.value * 10000) / 10000})`,
+                  `${name(source.node)} ${Math.round(source.currentRect.top - source.previousRect.top)}px (${ridesReply ? "rides the reply, unscored" : Math.round(entry.value * 10000) / 10000})`,
                 );
             }
         }).observe({ type: "layout-shift", buffered: true });
