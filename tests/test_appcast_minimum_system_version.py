@@ -159,7 +159,7 @@ class CommandLineTests(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(SCRIPT), "enforce", str(path), "--archive", "cmux-macos.dmg", "--minimum", "26.0"],
                 capture_output=True,
-                text=True,
+                text=True, stdin=subprocess.DEVNULL
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("<sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>", path.read_text())
@@ -167,7 +167,7 @@ class CommandLineTests(unittest.TestCase):
     def test_floor_failure_exits_nonzero(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app = make_app(Path(tmp), None)
-            result = subprocess.run([sys.executable, str(SCRIPT), "floor", str(app)], capture_output=True, text=True)
+            result = subprocess.run([sys.executable, str(SCRIPT), "floor", str(app)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 1)
             self.assertIn("LSMinimumSystemVersion", result.stderr)
 

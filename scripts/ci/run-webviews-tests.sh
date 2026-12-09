@@ -616,7 +616,7 @@ if [ "$plain_jobs" -ge 1 ] && [ -s "$results/browser" ] && [ -s "$results/plain"
       sleep 1
       while kill -0 "$browser_xargs" 2> /dev/null && [ ! -e "$results/plain-pool-done" ]; do sleep 1; done
       if kill -0 "$browser_xargs" 2> /dev/null; then
-        echo "plain pool done: the browser files left run $browser_alone_jobs at a time"
+        ( trap '' PIPE; echo "plain pool done: the browser files left run $browser_alone_jobs at a time" ) || true
         # One signal per worker, apart: two pending at once are one signal, so one worker.
         for ((grow = browser_jobs; grow < browser_alone_jobs; grow++)); do kill -USR1 "$browser_xargs" 2> /dev/null || true; sleep 0.2; done
       fi

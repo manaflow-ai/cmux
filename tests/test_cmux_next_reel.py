@@ -301,7 +301,10 @@ class PublishTests(unittest.TestCase):
             ocr.chmod(0o755)
             env = dict(os.environ, PATH=f"{gh.parent}{os.pathsep}{os.environ.get('PATH', '')}", FAKE_GH_LOG=str(log),
                        GITHUB_ACTIONS="true", PR_MEDIA_PUBLISH_GATE="1", PR_MEDIA_PRIVACY_OCR=str(ocr),
-                       PR_MEDIA_PRIVATE_TERMS='["glow-box"]')
+                       PR_MEDIA_PRIVATE_TERMS='["glow-box"]',
+                       # Its own media clone: the user's ~/.cache/cmux-pr-media is shared, and two runs at once raced in
+                       # pr-media.py ensure_clone (OSError 39 Directory not empty, cmux#77695 Changed test files run).
+                       PR_MEDIA_CACHE_DIR=str(tmp / "media-cache"))
             done = subprocess.run([sys.executable, str(SCRIPT), "--build", "100",
                                    "--notes", str(write(tmp / "notes.json", notes)), "--allow-unsigned",
                                    "--clips", str(write(tmp / "clips.json", {"11": str(tmp / "a.mp4")})),
@@ -341,7 +344,7 @@ class SignatureTests(unittest.TestCase):
             key, public = keypair(tmp)
             notes = write(tmp / "100.json", NOTES)
             subprocess.run([sys.executable, str(RELEASE_NOTES), "sign", "--key", str(key), str(notes)],
-                           check=True, capture_output=True)
+                           check=True, capture_output=True, stdin=subprocess.DEVNULL)
             done = reel("--build", "100", "--notes", str(notes), "--public-key", public,
                         "--tree", str(write(tmp / "t.json", TREE)), "--out", str(tmp / "out"), "--dry-run")
             self.assertEqual(done.returncode, 0, done.stderr)
@@ -355,7 +358,7 @@ class SignatureTests(unittest.TestCase):
             key, _ = keypair(tmp)
             notes = write(tmp / "100.json", NOTES)
             subprocess.run([sys.executable, str(RELEASE_NOTES), "sign", "--key", str(key), str(notes)],
-                           check=True, capture_output=True)
+                           check=True, capture_output=True, stdin=subprocess.DEVNULL)
             done = reel("--build", "100", "--notes", str(notes), "--tree", str(write(tmp / "t.json", TREE)),
                         "--out", str(tmp / "out"), "--dry-run")
             self.assertEqual(done.returncode, 1)

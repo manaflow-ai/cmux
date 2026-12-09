@@ -375,7 +375,7 @@ class RestoreReceiptTests(unittest.TestCase):
                    "CMUX_PEER_PRODUCT_HIT": "true", "CMUX_PEER_PRODUCT_BYTES": "789"}
             for status in (0, 23):
                 result = subprocess.run(["bash", "-c", prefix + f"exit {status}\n"],
-                                        env=env, capture_output=True, text=True)
+                                        env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(result.returncode, status, result.stderr)
                 records = [json.loads(line.split(" ", 1)[1]) for line in result.stdout.splitlines()
                            if line.startswith("CMUX_TEST_PRODUCT_RESTORE ")]
