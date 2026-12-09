@@ -130,6 +130,16 @@ on:
         required: false
         default: ""
         type: string
+      # COLD_DARWIN_REROUTE, RFD 0021 (what a NEXT nightly waits on; Option 4 falls back on a tree miss): an owned
+      # aarch64 macOS-on-Linux leg with neither a kept warm tree nor an R2 cargo entry built cold for 57 min
+      # (cmux-tui-artifacts run 48157395094) against about 7 on the warm route. True: such a leg stops before its
+      # build, and the caller's fallback rebuilds it on the warm route (cmux-tui-artifacts.yml darwin-fallback-plan).
+      # Detector: tests/test_ci_tui_cold_darwin_reroute.py.
+      cold_darwin_reroute:
+        description: "Stop an owned aarch64 macOS-on-Linux leg with no warm tree and no R2 cargo entry before its build (attempt 1), so the caller's fallback rebuilds it on the warm route"
+        required: false
+        default: false
+        type: boolean
       windows_runner:
         description: "Optional Windows runner label override"
         required: false
@@ -369,25 +379,40 @@ jobs:
         env:
           FAT_LEG_MIN_GIB: "24"
           FAT_LEG_TARGET: ${{ matrix.target }}
+          # An owned elastic unit started from the warm pool has a small memory.max until its controller reads the job
+          # from the runner's Worker log and resizes the unit, one pass later (2026-12-08 20:48Z: an owned unit
+          # started with 8 GiB at 20:48:16 and this check failed at 20:48:27, before the resize; its aarch64 sibling
+          # was resized to 56 GiB 22 s after its start and built). While the smallest cap is such a unit's own
+          # (cmux-el-*.service), measure again for up to FAT_LEG_RESIZE_WAIT_S; any other small runner fails at once.
+          FAT_LEG_RESIZE_WAIT_S: "120"
           CGROUP_ROOT: /sys/fs/cgroup
           PROC_ROOT: /proc
         run: |
           set -euo pipefail
           # The least of MemTotal and every memory.max from this job's cgroup up to the root: what it can use.
-          limit=$(( $(awk '/^MemTotal:/ {print $2}' "$PROC_ROOT/meminfo") * 1024 ))
-          where="MemTotal"
-          rel="$(sed -n 's/^0::\(.*\)$/\1/p' "$PROC_ROOT/self/cgroup" | head -n 1)"
-          dir="$CGROUP_ROOT${rel%/}"
-          while :; do
-            if [[ -r "$dir/memory.max" ]]; then
-              value="$(<"$dir/memory.max")"
-              if [[ "$value" =~ ^[0-9]+$ ]] && (( value < limit )); then
-                limit=$value
-                where="memory.max of ${dir#"$CGROUP_ROOT"}"
+          measure() {
+            limit=$(( $(awk '/^MemTotal:/ {print $2}' "$PROC_ROOT/meminfo") * 1024 ))
+            where="MemTotal"
+            rel="$(sed -n 's/^0::\(.*\)$/\1/p' "$PROC_ROOT/self/cgroup" | head -n 1)"
+            dir="$CGROUP_ROOT${rel%/}"
+            while :; do
+              if [[ -r "$dir/memory.max" ]]; then
+                value="$(<"$dir/memory.max")"
+                if [[ "$value" =~ ^[0-9]+$ ]] && (( value < limit )); then
+                  limit=$value
+                  where="memory.max of ${dir#"$CGROUP_ROOT"}"
+                fi
               fi
-            fi
-            [[ "$dir" == "$CGROUP_ROOT" || "$dir" != "$CGROUP_ROOT"/* ]] && break
-            dir="${dir%/*}"
+              [[ "$dir" == "$CGROUP_ROOT" || "$dir" != "$CGROUP_ROOT"/* ]] && break
+              dir="${dir%/*}"
+            done
+          }
+          measure
+          deadline=$(( SECONDS + ${FAT_LEG_RESIZE_WAIT_S:-0} ))
+          while (( limit < FAT_LEG_MIN_GIB * 1073741824 )) && [[ "$where" == "memory.max of "*/cmux-el-*.service ]] \
+              && (( SECONDS < deadline )); do
+            sleep 5
+            measure
           done
           gib="$(awk -v b="$limit" 'BEGIN { printf "%.1f", b / 1073741824 }')"
           if (( limit < FAT_LEG_MIN_GIB * 1073741824 )); then
@@ -680,7 +705,9 @@ jobs:
       - name: Test the cargo groups runner
         if: ${{ (runner.os == 'Linux') && steps.stored.outputs.hit != 'true' }}
         shell: bash
-        run: bash tests/test_cargo_groups.sh
+        run: |
+          bash tests/test_cargo_groups.sh
+          python3 -m unittest tests/test_r2_cargo_key_cargo_home.py
 
       - name: Install cargo-zigbuild
         if: ${{ (matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
@@ -788,7 +815,9 @@ jobs:
 
       - name: Mount the warm shipped target (feat-cmux-next, fat, aarch64 macOS on Linux)
         id: fat-warm-darwin-aarch64
-        if: ${{ (inputs.lto != 'thin' && matrix.darwin_on_linux && runner.os == 'Linux' && startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
+        # Dispatched runs too (as the pool warm target below): the cold reroute (COLD_DARWIN_REROUTE) lands here from
+        # cmux-next's dispatched feat-cmux-next builds.
+        if: ${{ (inputs.lto != 'thin' && matrix.darwin_on_linux && runner.os == 'Linux' && startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
@@ -869,7 +898,10 @@ jobs:
           set -euo pipefail
           inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' 'first-party-apps/cloud/server/Cargo.lock' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; printf '%s\n' "$TOOLCHAIN"; } | sha256sum | cut -c1-16)"
-          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
+          # The checkout and CARGO_HOME: cargo's fingerprint of a third-party crate hashes its source's absolute
+          # path under $CARGO_HOME/registry/src, so an entry saved under another CARGO_HOME restored as an exact
+          # hit and then recompiled every dependency (tests/test_r2_cargo_key_cargo_home.py).
+          workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
           prefix="cmux-tui-cargo-v1-$LEG-$workspace-"
           {
             echo "target-prefix=$prefix"
@@ -1324,6 +1356,15 @@ jobs:
           shared-key: cmux-tui-darwin-on-linux-${{ matrix.target }}
           key: ${{ steps.darwin-cross.outputs.key }}-${{ hashFiles('scripts/ci/macos-cross.sh', 'scripts/ci/macos-stubs/**', 'first-party-apps/cloud/server/Cargo.lock', 'cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock', 'cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' }}
+
+      # COLD_DARWIN_REROUTE (the cold_darwin_reroute input): darwin-fallback-plan matches this step's name, so a
+      # rename changes both.
+      - name: Hand a cold owned macOS leg to the warm route
+        if: ${{ inputs.cold_darwin_reroute && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && github.run_attempt == 1 && steps.stored.outputs.hit != 'true' && steps.pool-warm-darwin.outputs.hit != 'true' && steps.r2-cargo-target.outputs.cache-matched-key == '' }}
+        shell: bash
+        run: |
+          echo "::error title=cold macOS leg sent to the warm route::no kept warm tree and no R2 cargo entry on this owned runner; a cold build here ran 57 min (run 48157395094). darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (RFD 0021)."
+          exit 1
 
       - name: Build the macOS binaries on Linux (no Apple SDK)
         # Every binary the macOS legs below build (cmux-tui, cmux-tui-hook, cmux-tui-host,

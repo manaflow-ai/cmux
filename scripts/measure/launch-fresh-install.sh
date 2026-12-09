@@ -349,7 +349,7 @@ r.update(row=sys.argv[1], rep=sys.argv[2] if sys.argv[2] == "T" else int(sys.arg
          prepare_checker_ms=int(sys.argv[13]))
 print(json.dumps(r, sort_keys=True))' "$name" "$rep" "$copied_by" "$cpu_before" "$cpu_after" "$before" "$after" "$fwq" "$(load1)" \
     "$mounted_by" "$mount_ms" "$prewarm_ms" "$prepare_checker_ms")"
-  echo "LF-RUN $json"
+  ( trap '' PIPE; echo "LF-RUN $json" ) || true
   # Every process this copy left (the app, its helpers, the daemons a quit keeps), from the copy or where it ran
   # translocated.
   local ran pids
