@@ -1,0 +1,12 @@
+name: probe build label
+on:
+  push:
+    branches: [lane/probe-build-label]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: cmux-owned-build-x64-64vcpu
+    timeout-minutes: 10
+    steps:
+      - run: echo "runner=$RUNNER_NAME cores=$(nproc) mem=$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)GiB"
