@@ -3725,6 +3725,7 @@ jobs:
             fi
           done
       - name: Give this job its own acpmux home
+        shell: bash
         run: *give-this-job-its-own-acpmux-home-run
 
       - name: Clear stale git locks (self-hosted reused workspace)
@@ -3751,6 +3752,7 @@ jobs:
 
       # Why: note-220
       - name: Discard the workspace repository after a failed checkout
+        shell: bash
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"
 
@@ -4248,6 +4250,7 @@ jobs:
           SHA: ${{ github.sha }}
         run: *pool-mirror-checkout-fetch
       - name: Give this job its own acpmux home
+        shell: bash
         run: *give-this-job-its-own-acpmux-home-run
 
       - name: Clear stale git locks (self-hosted reused workspace)
@@ -4278,6 +4281,7 @@ jobs:
 
       # Why: note-248
       - name: Discard the workspace repository after a failed checkout
+        shell: bash
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"
 
@@ -4930,6 +4934,7 @@ jobs:
           SHA: ${{ github.sha }}
         run: *pool-mirror-checkout-fetch
       - name: Give this job its own acpmux home
+        shell: bash
         run: *give-this-job-its-own-acpmux-home-run
 
       - name: Clear stale git locks (self-hosted reused workspace)
@@ -4956,6 +4961,7 @@ jobs:
 
       # Why: note-268
       - name: Discard the workspace repository after a failed checkout
+        shell: bash
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"
 

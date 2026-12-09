@@ -8,6 +8,12 @@ A reused workspace hides this, since the previous job's tree is still there, so 
 
 A step before checkout must be inline shell, or `uses:` an action. This test reads every workflow and refuses a `run:`
 before the first checkout that starts with or calls a repository path (scripts/, ./scripts/, tests/, tools/ ...).
+
+The step's shell counts too. On 2026-12-09 #78619 set `defaults.run.shell: python3 scripts/ci/overmac-shell.py {0}`
+on swift-test, daemon-test and generated-files; their "Give this job its own acpmux home" step ran before checkout
+under that shell and failed on a fresh workspace (`can't open file .../scripts/ci/overmac-shell.py`, exit 2), which
+held the cmux-next base tier red. A `run:` step before the job's last checkout (a step between the first and a retry
+checkout runs only when the tree is missing) must name a shell that is not a repository path.
 """
 from __future__ import annotations
 
@@ -29,6 +35,34 @@ REPO_PATH = re.compile(
 
 def is_checkout(step: dict) -> bool:
     return str(step.get("uses", "")).startswith("actions/checkout@")
+
+
+def checkout_span(steps: list) -> int:
+    """Index of the job's last actions/checkout step: every step before it can run without the tree."""
+    last = -1
+    for index, step in enumerate(steps):
+        if isinstance(step, dict) and is_checkout(step):
+            last = index
+    return last
+
+
+def shell_offenders() -> list[str]:
+    found: list[str] = []
+    for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        doc = yaml.safe_load(path.read_text()) or {}
+        workflow_shell = ((doc.get("defaults") or {}).get("run") or {}).get("shell")
+        for job_id, job in (doc.get("jobs") or {}).items():
+            job = job or {}
+            steps = job.get("steps") or []
+            job_shell = ((job.get("defaults") or {}).get("run") or {}).get("shell") or workflow_shell
+            for step in steps[: max(checkout_span(steps), 0)]:
+                if not isinstance(step, dict) or "run" not in step:
+                    continue
+                shell = str(step.get("shell") or job_shell or "")
+                if m := REPO_PATH.search(shell):
+                    name = step.get("name") or str(step["run"]).splitlines()[0]
+                    found.append(f"{path.name}: job {job_id}: step {name!r} runs under shell {m.group(0).strip()!r} before checkout")
+    return found
 
 
 def offenders() -> list[str]:
@@ -54,6 +88,13 @@ def offenders() -> list[str]:
 class NoRepoScriptBeforeCheckout(unittest.TestCase):
     def test_no_step_runs_a_repository_path_before_checkout(self) -> None:
         self.assertEqual(offenders(), [], "move these steps after actions/checkout, or inline them")
+
+    def test_no_step_before_checkout_runs_under_a_repository_shell(self) -> None:
+        self.assertEqual(shell_offenders(), [], "give these steps `shell: bash`")
+
+    def test_the_detector_finds_the_2026_12_09_case(self) -> None:
+        self.assertTrue(REPO_PATH.search("python3 scripts/ci/overmac-shell.py {0}"))
+        self.assertFalse(REPO_PATH.search("bash --noprofile --norc -eo pipefail {0}"))
 
     def test_the_detector_finds_the_2026_11_27_case(self) -> None:
         self.assertTrue(REPO_PATH.search("bash scripts/ci/cmux-next-steps/generated-files-linux.sh fallback"))
