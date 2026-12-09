@@ -362,7 +362,7 @@ export function computeDropZone(
   clientX: number,
   clientY: number,
   rect: DOMRect,
-  headerPx = 36,
+  headerPx = 42,
 ): DropZone {
   const relY = clientY - rect.top;
   if (relY <= headerPx) return "tabbar";

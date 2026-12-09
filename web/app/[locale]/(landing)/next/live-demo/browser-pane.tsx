@@ -3,16 +3,7 @@
 import { GitHubMark, XMark } from "./brand-marks";
 import { GitHubPrPage, GitHubPullsPage } from "./browser-pages-github";
 import { XHomePage } from "./browser-pages-x";
-import {
-  ExtensionsPuzzleIcon,
-  MoreVerticalIcon,
-  NavBackIcon,
-  NavForwardIcon,
-  NavReloadIcon,
-  OmniboxCuIcon,
-  OmniboxStarIcon,
-  OmniboxTuneIcon,
-} from "./browser-toolbar-icons";
+import { PackIcon, TOOLBAR_GLYPH } from "./browser-toolbar-icons";
 import { Globe, Plus } from "./icons";
 import type { BrowserTabKind } from "./interactive-data";
 
@@ -24,8 +15,8 @@ type Props = {
 };
 
 /**
- * Embedded Chromium browser pane matched pixel-for-pixel to cmux NEXT Chromium chrome
- * (6.37.29 PM toolbar icon proportions, hairline dividers, and authentic X / GitHub pages).
+ * Embedded Chromium browser pane: cmux NEXT's toolbar row (its icon pack, the tonal omnibar, no
+ * dividers; measured off a dark capture of the real app) over authentic X / GitHub pages.
  */
 export function BrowserPane({ embedded = false, activeTab, onSelectTab, onOpenNewTab }: Props) {
   const url =
@@ -79,44 +70,40 @@ export function BrowserPane({ embedded = false, activeTab, onSelectTab, onOpenNe
       <div className="cm-browser-bar">
         <div className="cm-browser-nav">
           <button type="button" className="cm-bar-btn dim" aria-label="Back">
-            <NavBackIcon size={14} />
+            <PackIcon name="back" size={TOOLBAR_GLYPH} />
           </button>
           <button type="button" className="cm-bar-btn dim" aria-label="Forward">
-            <NavForwardIcon size={14} />
+            <PackIcon name="forward" size={TOOLBAR_GLYPH} />
           </button>
           <button type="button" className="cm-bar-btn" aria-label="Reload">
-            <NavReloadIcon size={13.5} />
+            <PackIcon name="reload" size={TOOLBAR_GLYPH} />
           </button>
         </div>
 
-        <span className="cm-bar-sep" aria-hidden="true" />
-
         <div className="cm-omnibar">
-          <button type="button" className="cm-bar-btn cm-omni-btn" aria-label="Page info">
-            <OmniboxTuneIcon size={14} />
+          <button type="button" className="cm-bar-btn cm-omni-chip" aria-label="Page info">
+            <PackIcon name="pageInfo" size={16.5} />
           </button>
           <span className="cm-omni-url">{url}</span>
           <div className="cm-omni-right">
             <button type="button" className="cm-bar-btn cm-omni-btn" aria-label="Computer Use">
-              <OmniboxCuIcon size={14} />
+              <PackIcon name="annotate" size={19.5} />
             </button>
             <button type="button" className="cm-bar-btn cm-omni-btn" aria-label="Bookmark page">
-              <OmniboxStarIcon size={14} />
+              <PackIcon name="star" size={28} />
             </button>
           </div>
         </div>
 
-        <span className="cm-bar-sep" aria-hidden="true" />
-
         <div className="cm-browser-trail">
           <button type="button" className="cm-bar-btn" aria-label="Extensions">
-            <ExtensionsPuzzleIcon size={14.5} />
+            <PackIcon name="extensions" size={28} />
           </button>
           <button type="button" className="cm-bar-btn cm-profile-btn" aria-label="Browser profile">
             <span className="cm-profile-badge">D</span>
           </button>
           <button type="button" className="cm-bar-btn" aria-label="Browser menu">
-            <MoreVerticalIcon size={14.5} />
+            <PackIcon name="more" size={TOOLBAR_GLYPH} />
           </button>
         </div>
       </div>
