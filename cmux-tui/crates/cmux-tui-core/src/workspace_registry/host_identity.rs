@@ -276,11 +276,12 @@ fn immutable_tables(connection: &Connection) -> anyhow::Result<HashSet<String>> 
 /// and every reader that keys on the id (the session rows, the sidebar's
 /// `sec_m_<id>` sections, `itm_w_<id>_` items, `<id>/<key>` placements,
 /// `<id>:<workspace>` layout refs) would have to accept both.
-const JOURNAL_TABLES: [&str; 10] = [
+const JOURNAL_TABLES: [&str; 11] = [
     "journal_event_index",
     "legacy_journal_event_index",
     "journal_segment_kinds",
     "journal_segment_reducer_records",
+    "journal_segment_reducer_packs",
     "journal_pruned_ranges",
     "journal_ingress_receipts",
     "journal_operation_receipts",
