@@ -189,7 +189,7 @@ github_egress_probe >&2
 # BUILD_ROOT/.spm-cache/.package-cache, so SwiftPM reads that directory's artifacts/, never the account's default
 # cache. A CCmuxAppFFI compiled from the checkout (nightly-app-ffi-tip-pin.sh) is pinned to a release URL that does
 # not exist yet: seeded only into the default cache, the resolve downloaded it, got 404 and the nightly stopped
-# (run 47487073551, cmux30, 2026-12-05). The tip pin also files that zip in the host's checksum-keyed store, and this
+# (run 47487073551, a fleet mini, 2026-12-05). The tip pin also files that zip in the host's checksum-keyed store, and this
 # seed links every binary artifact of the graph (that one, WebRTC, GhosttyNextKit, ...) from the store into the
 # build root's cache: hard links, no download when the store has them. It never fails the step; the resolve below
 # fetches whatever it missed.
@@ -197,8 +197,9 @@ seed_build_root_package_cache() {
   local seed="$build_root/scripts/ci/swiftpm_prefetch_binary_artifacts.py"
   [[ "$(uname -s)" == Darwin && -f "$seed" && -d "$build_root/Packages/macOS/CmuxNext" ]] || return 0
   echo "==> Seeding the build root's SwiftPM cache ($build_root/.spm-cache/.package-cache/artifacts)"
-  python3 "$seed" --package-path "$build_root/Packages/macOS/CmuxNext" \
-    --cache "$build_root/.spm-cache/.package-cache/artifacts" || true
+  CMUX_SWIFTPM_PIN_CHECKOUTS="$build_root/.spm-cache/checkouts" \
+    python3 "$seed" --package-path "$build_root/Packages/macOS/CmuxNext" \
+      --cache "$build_root/.spm-cache/.package-cache/artifacts" || true
 }
 seed_build_root_package_cache >&2
 spm_preflight_log="$(mktemp "${RUNNER_TEMP:-/tmp}/spm-preflight.XXXXXX")"

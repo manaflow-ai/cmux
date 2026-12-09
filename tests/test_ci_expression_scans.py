@@ -47,10 +47,12 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("tests/test_ci_change_areas.py", r'^\s+bun-version:\s*"?(\$\{\{[^}]*\}\}|[^"\s#]*)"?'):
         "reads one setup-bun pin to compare with devEngines: a cut leaves `${{`, which is neither "
         "`${{ steps.X.outputs.version }}` nor the pin, so the test goes red",
-    ("tests/test_nightly_delivery_concurrency.py",
-     r"nightly-build-\$\{\{[^}]*\}\}-\$\{\{ github\.ref == 'refs/heads/nightly-next' && "):
-        "asserts the concurrency group is this exact text: a `}` inside the first expression makes it not match, "
-        "so the assertion fails rather than passes",
+    ("tests/test_ci_step_table.py", r"^\$\{\{ \(!startsWith\(github\.event_name, 'pull_request'\) \|\| \(.*?\)\)\) && \("):
+        "rewrites a fixed agent-gate wrapper before asserting the current workflow condition; the wrapper shape is exact",
+    ("tests/test_cmux_next_checks_workflow.py", r"\$\{\{.*?\}\}"):
+        "replaces expressions in a shell fixture whose current command has no brace-literal input; shape changes fail closed",
+    ("tests/test_seed_derived_data.py", r"\$\{\{(.*?)\}\}"):
+        "evaluates workflow templates with a legacy expression subset; brace literals are outside this fixture grammar",
 }
 
 
@@ -138,7 +140,7 @@ class GuardScripts(unittest.TestCase):
 
 
     def test_fork_routing_names_a_line_whose_expression_does_not_end(self) -> None:
-        routing = importlib.import_module("test_ci_fork_runner_routing")
+        routing = importlib.import_module("fork_runner_routing")
         line = "    runs-on: ${{ format('{0}}}', matrix.pr_runner) }}"
         self.assertIsNotNone(routing.fork_pull_request_gate_error(line))
         self.assertIsNotNone(routing.fork_pull_request_gate_error("    runs-on: ${{ matrix.pr_runner ||"))

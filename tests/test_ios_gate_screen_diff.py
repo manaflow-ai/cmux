@@ -24,11 +24,10 @@ MENTION = "@azooz2003-bit"
 
 
 def load():
-    spec = importlib.util.spec_from_file_location("ios_gate_screen_diff", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    # By name, fresh each test through reload: a path load made a second module object for a file scripts import.
+    if str(SCRIPT.parent) not in sys.path:
+        sys.path.insert(0, str(SCRIPT.parent))
+    return importlib.reload(importlib.import_module("ios_gate_screen_diff"))
 
 
 def _chunk(kind: bytes, body: bytes) -> bytes:

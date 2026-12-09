@@ -209,7 +209,7 @@ class SentryRead(unittest.TestCase):
 class Cli(unittest.TestCase):
     def run_script(self, *args, env=None):
         return subprocess.run([sys.executable, "-I", str(SCRIPT), *args], capture_output=True, text=True,
-                              env={**os.environ, **(env or {})})
+                              env={**os.environ, **(env or {})}, stdin=subprocess.DEVNULL)
 
     def test_drill_reading_fails_the_bad_canary_and_pulls_it(self):
         with tempfile.TemporaryDirectory() as d:
@@ -296,14 +296,14 @@ class Workflow(unittest.TestCase):
         env = {**os.environ, "NIGHTLY_NEXT_R2_BUCKET": "cmux-nightly-next", "NIGHTLY_NEXT_R2_PREFIX": "nightly-next/",
                "GITHUB_WORKFLOW_REF": "manaflow-ai/cmux/.github/workflows/nightly-next-health.yml@refs/heads/nightly-next"}
         ok = subprocess.run([sys.executable, str(GUARD), "r2-key", "cmux-nightly-next",
-                             "nightly-next/next/health/300.json"], env=env, capture_output=True)
+                             "nightly-next/next/health/300.json"], env=env, capture_output=True, stdin=subprocess.DEVNULL)
         self.assertEqual(ok.returncode, 0, ok.stderr)
         refused = subprocess.run([sys.executable, str(GUARD), "r2-key", "cmux-nightly-next",
-                                  "nightly-next/drill/health/300.json"], env=env, capture_output=True)
+                                  "nightly-next/drill/health/300.json"], env=env, capture_output=True, stdin=subprocess.DEVNULL)
         self.assertEqual(refused.returncode, 1)
         env["GITHUB_WORKFLOW_REF"] = "manaflow-ai/cmux/.github/workflows/nightly-next-rollback-drill.yml@refs/heads/nightly-next"
         drill = subprocess.run([sys.executable, str(GUARD), "r2-key", "cmux-nightly-next",
-                                "nightly-next/drill/health/300.json"], env=env, capture_output=True)
+                                "nightly-next/drill/health/300.json"], env=env, capture_output=True, stdin=subprocess.DEVNULL)
         self.assertEqual(drill.returncode, 0, drill.stderr)
 
 
