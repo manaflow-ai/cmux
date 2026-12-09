@@ -300,9 +300,10 @@ every resource operation, on any of the person's machines and sessions.
   hostd `lane_mark.rs` and `tests/remote_mark.rs` (the mark, the Chief lane's
   included: marked on the app's acpmux for every build; on another acpmux,
   none, no app's acpmux or an older owner, each agent verb judged by the
-  phone's record in the pairing store (no record, `device.pending`; a
-  record without the setting, no app's acpmux or a store silent for 3 s,
-  refused, not retryable:
+  phone's record in the pairing store (no record, `device.pending`; off,
+  `chief.separate_agent_service` or `chief.owner_outdated`; a record
+  without the setting, no app's acpmux or a store silent for 3 s,
+  `chief.access_unconfirmed`, not retryable:
   `a_store_that_never_answers_refuses_the_chief_lanes_agent_verbs`), a
   switch reaching the next verb; `lane_guard.rs`; a daemon older than the lane gets none of its agent
   verbs, `daemon.updating`), cmux-tui-core
@@ -545,11 +546,16 @@ checks only identity:
   the person. Removed (only revoked records): `device.revoked`. No record
   yet: `device.pending`, retryable, as acpmux answers the daemon lane of a
   phone still being paired; it is a refusal and grants nothing. Full access
-  off, a record without the setting, no app's acpmux, or a store that does
-  not answer within 3 s: refused, not retryable, `chief.separate_agent_service` (the owner is not
-  on the app's acpmux, or the app named none) or `chief.owner_outdated` (an
-  older owner, which may never be handed over: one another install
-  started, sharing the Chief home). A read is kept 1 s, so a switch reaches
+  off, as the store says: refused, not retryable,
+  `chief.separate_agent_service` (the owner is not on the app's acpmux) or
+  `chief.owner_outdated` (an older owner, which may never be handed over:
+  one another install started, sharing the Chief home); the phone says
+  Chief takes its chats only while Full access is on. Nothing the Mac can
+  confirm (a record without the setting, no app's acpmux, or a store that
+  does not answer within 3 s): refused, not retryable,
+  `chief.access_unconfirmed`, Full access on included; the phone says cmux
+  on the Mac couldn't confirm its access, never to turn Full access on. A
+  read is kept 1 s, so a switch reaches
   the next verb within a second. `daemon.updating` is the daemon lane's
   only. Other lines on the lane are unchanged. A machine peer's Chief lane
   is neither marked nor judged.
