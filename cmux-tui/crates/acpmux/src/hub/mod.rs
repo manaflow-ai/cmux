@@ -442,6 +442,7 @@ mod startup_wait_tests;
 mod steer_end;
 #[cfg(test)]
 mod steer_on_start_tests;
+pub(crate) mod stop_cause;
 pub(crate) mod stop_condition;
 pub(crate) mod stop_if_idle;
 #[cfg(test)]
@@ -463,7 +464,6 @@ mod subsession_send;
 pub mod subsessions;
 mod successors;
 mod surge_triage;
-mod urgent_steer;
 // A task's spend burn-rate warnings during its turn.
 mod spend_burn;
 // Mask old tool output instead of summarizing it.
@@ -1475,6 +1475,9 @@ pub struct Hub {
     pub(super) web_modes: StdMutex<web_control::WebModeCache>,
     /// Where the folder-trust gate reads (`server/trust_gate.rs`); None: no gate.
     pub(super) trust_gate: StdMutex<Option<crate::trust::Paths>>,
+    /// The home folder a remote trust answer is judged against, when a test names one
+    /// (`server/remote_guard/home_rule.rs`); None: this user's.
+    pub(crate) trust_home: StdMutex<Option<PathBuf>>,
     /// The `sandbox-exec` remote chains run Claude Code under (`remote_sandbox.rs`).
     pub(super) remote_sandbox_exec: StdMutex<PathBuf>,
     /// Fault injection for integration tests; never replaces the keeper's pinned bwrap.
@@ -2013,6 +2016,7 @@ impl Hub {
             pool: Arc::new(pool::PoolState::new()),
             web_modes: StdMutex::new(Default::default()),
             trust_gate: StdMutex::new(None),
+            trust_home: StdMutex::new(None),
             remote_sandbox_exec: StdMutex::new(PathBuf::from(remote_sandbox::SANDBOX_EXEC)),
             #[cfg(target_os = "linux")]
             linux_bwrap_probe: StdMutex::new(None),
@@ -2570,14 +2574,6 @@ impl Hub {
             away: StdMutex::new(Default::default()),
             queued: AtomicU64::new(0),
             queue: StdMutex::new(Vec::new()),
-            prepared: StdMutex::new(std::collections::VecDeque::new()),
-            prepared_done: StdMutex::new(std::collections::VecDeque::new()),
-            cloud_generation: AtomicU64::new(
-                std::env::var("CMUX_CLOUD_GENERATION")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0),
-            ),
             team_information: Default::default(),
             queue_moved: Notify::new(),
             moving: StdMutex::new(moving),
@@ -2650,6 +2646,7 @@ impl Hub {
             cancel_forced_result_turn: StdMutex::new(None),
             stopping: StdMutex::new(None),
             stop_restart: StdMutex::new(None),
+            stop_cause: StdMutex::new(None),
             stopped_agent: AtomicU64::new(0),
             stop_respawn: AtomicU64::new(0),
             taps: AtomicU64::new(0),

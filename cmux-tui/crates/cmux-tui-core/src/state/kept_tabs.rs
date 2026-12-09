@@ -28,7 +28,8 @@ impl Mux {
                 .collect::<Vec<_>>(),
             "nonce": crate::workspace_registry::new_uuid_v4(),
         });
-        self.commit_state(
+        let written = tabs.iter().map(|tab| tab.tab_id.clone()).collect::<Vec<_>>();
+        self.commit_state_refreshing(
             &WorkspaceMutation::daemon_local("cmux-tui-keep-layout"),
             "tab.kept_layout.record",
             &fingerprint,
@@ -36,12 +37,31 @@ impl Mux {
             // The raw tree shows a kept tab's record only once its terminal ended, and that end
             // sends the tab's `tab-changed` (terminal_exit.rs): no `tree-changed` that makes every
             // client read the whole tree for each parked workspace (#32408).
-            StateEffects::NOTES,
+            StateEffects::NOTES.tree,
             |transaction, _| {
                 store::write_kept_tabs(transaction, tabs)?;
                 let ids = tabs.iter().map(|tab| tab.tab_id.clone()).collect::<Vec<_>>();
                 let changes = fresh_upserts(transaction, &[], &[], &ids)?;
                 Ok(StateChanges::new(json!({"tabs": ids}), changes))
+            },
+            // The cache's rows of the tabs this commit wrote, read by id: a `park-tabs` of a few
+            // tabs does not read the presentation of the whole session
+            // (mux/tests/new_tab_presentation_cost.rs).
+            |registry| {
+                let records = registry.kept_tab_records_of(&written)?;
+                self.patch_presentation(|snapshot| {
+                    for tab_id in &written {
+                        match records.get(tab_id) {
+                            Some(record) => {
+                                snapshot.kept_tabs.insert(tab_id.clone(), record.clone());
+                            }
+                            None => {
+                                snapshot.kept_tabs.remove(tab_id);
+                            }
+                        }
+                    }
+                });
+                Ok(())
             },
         )?;
         Ok(())

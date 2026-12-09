@@ -12,8 +12,7 @@
 //! cut or a fork's history bumps it) it was read under, and answers the same ask while both are
 //! the same: no record was appended and no line read differently. An append makes the next ask
 //! read the log as before. Kept only:
-//! - for an ask with no caller (the app, a peer): a lane's own read also marks its reports read
-//!   (`Hub::lane_report_events_read`);
+//! - for a caller-independent ask: a `sinceSeen` page follows its reader's own cursor;
 //! - for a page of at most [`MAX_PAGE_BYTES`];
 //! - for a page with no ask in it: an ask reads as acpmux shows it now (`Hub::display_logged`),
 //!   which a decision on another chat's policy can change with no record in this log.
@@ -22,7 +21,8 @@
 //! [`MAX_PAGE_BYTES`] bounds the memory, whatever the number of chats.
 
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
@@ -37,13 +37,17 @@ pub(crate) const MAX_PAGE_BYTES: usize = 2 << 20;
 /// Total serialized-byte budget across all kept replies so raising `MAX_PAGE_BYTES` keeps memory bounded.
 pub(crate) const MAX_TOTAL_BYTES: usize = 16 << 20;
 
+/// The most event RPC reads that may enter blocking work at once. The same ask waits
+/// in the same slot and can use the first read's reply while the log is still unchanged.
+const READ_SLOTS: usize = 8;
+
 struct Entry {
     session: String,
     key: String,
     last_seq: u64,
     stamp: u64,
     bytes: usize,
-    reply: Value,
+    reply: Arc<Value>,
 }
 
 fn value_approx_bytes(v: &Value) -> usize {
@@ -62,6 +66,7 @@ fn value_approx_bytes(v: &Value) -> usize {
 #[derive(Default)]
 pub(crate) struct PageReplies {
     entries: Mutex<VecDeque<Entry>>,
+    reads: [tokio::sync::Mutex<()>; READ_SLOTS],
     /// Where each subagent's records start in its chat's log, once a read proved it
     /// (`subagent_starts.rs`): its later pages read from there.
     pub(crate) starts: super::paging::subagent_starts::SubagentStarts,
@@ -89,25 +94,34 @@ pub(crate) fn keepable(records: &[EventRecord]) -> bool {
 }
 
 impl PageReplies {
+    pub(crate) async fn read_slot(&self, key: &str) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        let mut hash = DefaultHasher::new();
+        key.hash(&mut hash);
+        let slot = (hash.finish() % READ_SLOTS as u64) as usize;
+        Some(self.reads.get(slot)?.lock().await)
+    }
+
     /// The reply kept for this ask of chat `session`, when its log is still at `last_seq` and
     /// `stamp`.
     pub(crate) fn get(&self, session: &str, key: &str, last_seq: u64, stamp: u64) -> Option<Value> {
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        let at = entries.iter().position(|e| e.session == session && e.key == key)?;
-        if entries.get(at).is_some_and(|e| e.last_seq == last_seq && e.stamp == stamp) {
+        let reply = {
+            let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+            let at = entries.iter().position(|e| e.session == session && e.key == key)?;
             let entry = entries.remove(at)?;
-            let reply = entry.reply.clone();
+            // Read under an older log: it never answers again.
+            if entry.last_seq != last_seq || entry.stamp != stamp {
+                return None;
+            }
+            let reply = Arc::clone(&entry.reply);
             entries.push_front(entry);
-            return Some(reply);
-        }
-        // Read under an older log: it never answers again.
-        entries.remove(at);
-        None
+            reply
+        };
+        Some((*reply).clone())
     }
 
     /// Keeps `reply` for this ask, read under `last_seq` and `stamp`.
     pub(crate) fn put(&self, session: &str, key: String, last_seq: u64, stamp: u64, reply: Value) {
-        let bytes = value_approx_bytes(&reply);
+        let bytes = value_approx_bytes(&reply).saturating_add(key.len());
         if bytes > MAX_TOTAL_BYTES / 2 {
             return;
         }
@@ -119,7 +133,7 @@ impl PageReplies {
             last_seq,
             stamp,
             bytes,
-            reply,
+            reply: Arc::new(reply),
         });
         entries.truncate(ENTRIES);
         let mut total: usize = entries.iter().map(|e| e.bytes).sum();

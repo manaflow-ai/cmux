@@ -259,6 +259,7 @@ pub mod launch_credential;
 pub mod launch_policy;
 pub mod left_on_mac;
 pub mod link_v2;
+pub(crate) mod machine_env_files;
 #[cfg(target_os = "linux")]
 pub(crate) use acpmux_sandbox::linux_sandbox;
 pub mod list_bytes;
@@ -352,6 +353,8 @@ pub(crate) mod peer_row_patch;
 pub mod peer_states;
 pub mod person_proof;
 pub mod person_tokens;
+// The model picker's one rule, served as `_acpmux/pick/next` (`hub/pick_view.rs`).
+pub mod pick_rule;
 pub mod place_move;
 // A new chat's place mode (Auto, Cloud, one machine) and where it starts with it.
 pub mod fleet_elastic;

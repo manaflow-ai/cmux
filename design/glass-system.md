@@ -282,7 +282,7 @@ shortcut recorder, `GlassMenu`, web popup host and declarative popups, native to
 chip, hover card panel and rows, native find pill, dialog card, toasts, agent cursor tag
 (`.hudWindow`), notifications panel, Downloads, Host Pressure, icon picker, native Session Info
 panel, agent-pane host glass under web popups, act-as-me card, permission panel, Quick Composer,
-Chief pet bubble, rail and reply, which-key overlay, dictation preview, browser prompt bar, page
+which-key overlay, dictation preview, browser prompt bar, page
 unresponsive, link status, cookie import, page info, Extensions menu, verification suggestion,
 bookmark edit, Home sheets and pills, Chief settings, update sheet, Share cmux, share invite, cookie
 consent, helper drag, add device, remote view surfaces, screen-share approval banner, sidebar
@@ -300,8 +300,7 @@ look people see daily:
 - Reply media glass, play glyphs, video tiles (bare `.ui-glass`): over media, where glass is the
   rule's exception (controls over rich media). No change.
 - Now `.ui-glass-content` (near-solid, no blur): permission ask card (`PermissionCard.tsx`), turn
-  error card arm (`TurnRows.tsx`), Settings Chief and Chief Pet cards (`ChiefsCard.tsx`,
-  `ChiefPetCard.tsx`), changelog media figures (`ReleaseParts.tsx`), cloud progress card
+  error card arm (`TurnRows.tsx`), Settings Chief card (`ChiefsCard.tsx`), changelog media figures (`ReleaseParts.tsx`), cloud progress card
   (`CloudProgressPage.tsx`).
 - Onboarding import list and options: the surface at a private 62% with the popover blur, now the
   chrome level (62% / 62%, its 20 px blur). It sits over the wallpaper, not over text, so it stays

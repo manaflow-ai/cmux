@@ -20,6 +20,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / ".github" / "ci-infra.manifest"
 PIN = ROOT / ".github" / "ci-infra.pin"
+# This guard judges only the change it is given (a pinned file edited against its digest, a new file under
+# scripts/ci/), so its red is the change's own whatever the base shows. Every failure message carries GUARD: the merge
+# judge reads it as a deterministic guard's red and never excuses it as a base red (cmux-infra's
+# tools/land_judge/rules/base_red.py DETERMINISTIC_GUARD_MARK). Printed only on a failure.
+GUARD = "[deterministic guard]"
 WHERE = ("edit it in manaflow-ai/cmux-infra (cmux/{path}) and land it there; its pin bump "
          "(cmux/sync_to_cmux.py) brings it here")
 
@@ -63,7 +68,8 @@ class CopyOfCmuxInfra(unittest.TestCase):
             cls.changed = None
 
     def test_pin_is_a_sha(self) -> None:
-        self.assertRegex(PIN.read_text().strip(), r"^[0-9a-f]{40}$", f"{PIN.relative_to(ROOT)}: one cmux-infra sha")
+        self.assertRegex(PIN.read_text().strip(), r"^[0-9a-f]{40}$",
+                         f"{GUARD} {PIN.relative_to(ROOT)}: one cmux-infra sha")
 
     def test_no_new_file_under_scripts_ci(self) -> None:
         if self.changed is None:
@@ -71,7 +77,8 @@ class CopyOfCmuxInfra(unittest.TestCase):
         else:
             paths = {path for path in self.changed if (ROOT / path).exists() or (ROOT / path).is_symlink()}
         new = sorted(p for p in paths if p.startswith("scripts/ci/") and p not in self.listed and "__pycache__" not in p)
-        self.assertEqual(new, [], "new files under scripts/ci/: " + "; ".join(WHERE.format(path=p) for p in new))
+        self.assertEqual(new, [], f"{GUARD} new files under scripts/ci/: "
+                         + "; ".join(WHERE.format(path=p) for p in new))
 
     def test_listed_files_match_their_digest(self) -> None:
         bad = []
@@ -80,14 +87,18 @@ class CopyOfCmuxInfra(unittest.TestCase):
             want = self.listed[path]
             p = ROOT / path
             if not (p.exists() or p.is_symlink()):
-                bad.append(f"{path} is deleted: {WHERE.format(path=path)}")
+                bad.append(f"{GUARD} {path} is deleted: {WHERE.format(path=path)}")
             elif digest(p) != want:
-                bad.append(f"{path} is edited: {WHERE.format(path=path)}")
+                bad.append(f"{GUARD} {path} is edited: {WHERE.format(path=path)}")
         self.assertEqual(bad, [], "\n".join(bad))
 
     def test_manifest_lists_only_ci_paths(self) -> None:
-        other = [p for p in self.listed if not re.match(r"^(scripts/ci/|tests/[^/]+$)", p)]
-        self.assertEqual(other, [], "the manifest owns scripts/ci/** and tests/ guard files only")
+        other = [p for p in self.listed if not re.match(r"^(scripts/ci/|tests/(?:[^/]+|fixtures/[^/]+)$)", p)]
+        self.assertEqual(other, [], f"{GUARD} the manifest owns scripts/ci/**, tests/ guards and their fixtures only")
+
+    def test_manifest_accepts_owned_test_fixtures(self) -> None:
+        self.listed = {"tests/test_ci_example.py": "0" * 64, "tests/fixtures/example.log": "0" * 64}
+        self.test_manifest_lists_only_ci_paths()
 
 
 if __name__ == "__main__":
