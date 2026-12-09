@@ -86,6 +86,8 @@ final class ChatScrollBench: NSObject {
         case jump(toTop: Bool)
         /// A tap on the status bar (the system's scroll to the top).
         case statusBar
+        /// Jump to top, and a finger that touches the list 0.12 s into the jump and holds it for 0.6 s.
+        case jumpTouched
         /// The stress Mac streams turns into the chat (or stops): waits for the first one.
         case stream(on: Bool)
         /// The stress Mac streams one long answer after another (`StressCodexMac.Stream.long`).
@@ -256,6 +258,8 @@ final class ChatScrollBench: NSObject {
     private var zigzagLegStart: CFTimeInterval = 0
     private var jumped = false
     private var jumpAt: CFTimeInterval = 0
+    /// `jumpTouched`: when the finger came down (nil: not yet).
+    private var touchAt: CFTimeInterval?
     /// Each row's place on screen last frame, and the rows' last move (`noteRowMotion`).
     private var drawnBefore: [String: CGFloat] = [:]
     private var lastRowMove: CGFloat = 0
@@ -438,6 +442,13 @@ final class ChatScrollBench: NSObject {
                 steps.append(Step(pass: name, name: "jumpToTop", drive: .jump(toTop: true), seconds: 12))
                 // The jump's own step ends when the list first comes to rest; the pages go on arriving.
                 steps.append(Step(pass: name, name: "throughPagesToFirstTurn", drive: .rest, seconds: edgeSeconds))
+                continue
+            }
+            if name == "jumptouch" {
+                // Jump to top, and a finger that touches the list in the middle of the jump: the list stays where
+                // the finger holds it, and nothing moves under it after.
+                steps.append(Step(pass: name, name: "jumpToTopTouched", drive: .jumpTouched, seconds: 4))
+                steps.append(Step(pass: name, name: "afterTouch", drive: .rest, seconds: 3))
                 continue
             }
             if name == "toptap" {
@@ -753,6 +764,25 @@ final class ChatScrollBench: NSObject {
                     done = true
                 }
             }
+        case .jumpTouched:
+            if !jumped {
+                checksAnchors = false
+                jumped = true
+                jumpAt = now
+                stats.topRoute = store.oldestOnDisk ? "disk" : store.firstPageHeld ? "kept" : store.hasEarlierHistory ? "wait" : "memory"
+                port.jump(true)
+                scrollView.benchTracking = false
+                scrollView.benchDecelerating = false
+            } else if touchAt == nil {
+                checksAnchors = false
+                noteRowMotion(rows, offset: offset, elapsedMs: (now - jumpAt) * 1000)
+                if now - jumpAt >= 0.12 {
+                    touchAt = now
+                    beginDrag(scrollView, list)
+                }
+            } else if let touchAt, now - touchAt >= 0.6, scrollView.benchTracking {
+                release(scrollView, list, decelerate: false)
+            }
         case .statusBar:
             checksAnchors = false
             if !jumped {
@@ -938,6 +968,7 @@ final class ChatScrollBench: NSObject {
         edgeFrames = 0
         edgeWaitRun = 0
         jumped = false
+        touchAt = nil
         lastDelta = 0
         drawnBefore = [:]
         lastRowMove = 0
@@ -1144,6 +1175,7 @@ final class ChatScrollBench: NSObject {
         var toTop: Bool?
         if case .jump(let top) = step.drive { toTop = top }
         if case .statusBar = step.drive { toTop = true }
+        if case .jumpTouched = step.drive { toTop = true }
         if let toTop {
             var jump: [String: Any] = ["landed": stats.landMs != nil, "reversals": stats.reversals, "turns": stats.turns,
                                        "moveFrames": stats.moveFrames, "movedPt": num(stats.movedPt, 0), "cuts": stats.cuts,

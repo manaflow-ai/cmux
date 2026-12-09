@@ -1063,7 +1063,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     static let firstPageDelay: Duration = .milliseconds(1500)
 
     private func readFirstPageAheadOnce() {
-        guard !firstPageAsked, steady != nil, source.pagesHistory, loaded, store.earlierOnMac else { return }
+        guard ChatJumpTop.swaps, !firstPageAsked, steady != nil, source.pagesHistory, loaded, store.earlierOnMac else { return }
         #if DEBUG
         // The bench's jump before the first page is read: `CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD=1`.
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD"] == "1" { return }

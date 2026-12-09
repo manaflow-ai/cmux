@@ -1437,6 +1437,22 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             surface.following = false
             endTopSwap()
             endTopWait()
+            guard ChatJumpTop.swaps else {
+                // `devswitch.chat.jumpTop` at `pages` (the default): the chat's first turns are on disk, and the
+                // list becomes its first page, already laid out, with the reader on it; otherwise the list
+                // goes to its top and on through each older page.
+                if list.showOldest({ [weak self] in self?.landAtTop() }) { return }
+                list.prepareTop()
+                view.layoutIfNeeded()
+                // The top of the rows held: with room kept above them for turns not held
+                // (`ChatListLength`), the jump still goes to the oldest row there is, not into the room.
+                scroll(to: CGPoint(x: 0, y: list.topRest - pinnedTop), animated: animated)
+                // Turns before the first one shown are still to come: the jump goes on to them.
+                topIntent = list.readOlderForTop()
+                topIntentOldest = list.oldestTurnShown
+                paceTopIntent()
+                return
+            }
             let cover = animated && !reducesMotion() && view.window != nil ? makeTopCover() : nil
             // The chat's first page is elsewhere on this phone (on disk, or read ahead from the
             // Mac and kept): the list becomes it, already laid out, and the reader is put on it
