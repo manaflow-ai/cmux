@@ -96,6 +96,8 @@ const DEFAULT_PROMPT: &str = "Reply with one short sentence that names the plane
 /// A client session lives this long; one older than [`SESSION_REUSE`] is minted again.
 const SESSION_TTL_S: u64 = 900;
 const SESSION_REUSE: Duration = Duration::from_secs(600);
+const SESSION_MINT_ATTEMPTS: usize = 3;
+const SESSION_MINT_RETRY_MAX: Duration = Duration::from_secs(20);
 /// The guest's own cmux-tui (cloud-journey.ts `GUEST`).
 const GUEST: &str = "export HOME=\"${HOME:-/home/cmux}\"; cd \"$HOME\" 2>/dev/null || cd /; c=cmux-tui; [ -x \"$HOME/.cmux/bin/cmux-tui\" ] && c=\"$HOME/.cmux/bin/cmux-tui\"; ";
 const STUB_FILE: &str = "/home/cmux/.cmux/journey-model-stub.py";
@@ -516,15 +518,38 @@ impl Exec<'_> {
     async fn run(&mut self, command: &str, timeout_ms: u64) -> Result<ExecAnswer, String> {
         if !self.direct && self.session.as_ref().is_none_or(|(_, at)| at.elapsed() > SESSION_REUSE)
         {
-            match mint_session(
-                self.client,
-                self.scope,
-                self.credential,
-                &self.machine,
-                Some(SESSION_TTL_S),
-            )
-            .await
-            {
+            let minted = {
+                let mut attempt = 0;
+                loop {
+                    match mint_session(
+                        self.client,
+                        self.scope,
+                        self.credential,
+                        &self.machine,
+                        Some(SESSION_TTL_S),
+                    )
+                    .await
+                    {
+                        Ok(session) => break Ok(session),
+                        Err(refusal)
+                            if refusal.status == 429
+                                && refusal.retryable
+                                && attempt + 1 < SESSION_MINT_ATTEMPTS =>
+                        {
+                            attempt += 1;
+                            tokio::time::sleep(
+                                refusal
+                                    .retry_after
+                                    .unwrap_or(Duration::from_secs(3))
+                                    .min(SESSION_MINT_RETRY_MAX),
+                            )
+                            .await;
+                        }
+                        Err(refusal) => break Err(refusal),
+                    }
+                }
+            };
+            match minted {
                 Ok(session) => self.session = Some((session, Instant::now())),
                 Err(refusal) if refusal.code == "cloud.provider.unsupported" => self.direct = true,
                 Err(refusal) => return Err(refusal.message),
