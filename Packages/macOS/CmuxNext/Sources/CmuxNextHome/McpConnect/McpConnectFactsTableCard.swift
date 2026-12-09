@@ -1,4 +1,5 @@
 import SwiftUI
+import CmuxNextCompat
 
 /// Styles 2 and 6: title and badge, the agent's reason, the facts table, the scope, the controls.
 /// `riskFirst` (style 6) puts the risk lines above the title.
@@ -9,6 +10,7 @@ struct McpConnectFactsTableCard: View {
     let riskFirst: Bool
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let card = flow.card
         VStack(alignment: .leading, spacing: 10) {
             if riskFirst { McpConnectRiskLines(card: card, colors: colors) }
@@ -38,6 +40,7 @@ struct McpConnectReason: View {
     let colors: McpConnectCardColors
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         if !card.reason.isEmpty {
             (Text(McpConnectStrings.asks(card.agent) + " ").foregroundStyle(colors.tertiary)
                 + Text("“" + card.reason + "”").foregroundStyle(colors.secondary))
