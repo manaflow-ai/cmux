@@ -6,6 +6,7 @@ import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextMacScreen
 import CmuxNextSettings
+import CmuxNextTabs
 import Foundation
 
 /// The machine a New Tab page opens on (cx-gaq9): folder, home, and project choices come from that machine's daemon.

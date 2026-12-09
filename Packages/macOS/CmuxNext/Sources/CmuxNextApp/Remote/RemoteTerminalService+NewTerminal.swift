@@ -2,9 +2,8 @@ import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextDaemon
 
-/// A new terminal opened from a tab that shows another machine's terminal (a mixed workspace, data-model.md 1.2b)
-/// runs on that machine in that terminal's folder (remote-spaces-DESIGN.md D3, S13; cx-2s5t). Only the app knows
-/// every session, so it picks the daemon; a machine that is not connected refuses, never This Mac instead.
+/// A new terminal from a remote-terminal tab runs on that tab's machine, in its folder (remote-spaces-DESIGN.md D3,
+/// S13; cx-2s5t); the app picks the daemon, and a machine that is not connected refuses, never This Mac instead.
 extension RemoteTerminalService {
     /// The connected machine whose terminal `tab` shows, when that is not `home` (the pane's own session).
     func machine(of tab: TabModel?, home: DaemonService) -> DaemonService? {
