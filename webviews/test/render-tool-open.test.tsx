@@ -65,7 +65,7 @@ const PAGE = "<title>Desk clamp</title><p>Jaw 3°</p>";
 
 /// The pane with one ended turn whose render tool call passed `input`; the app's bridge answers
 /// `ready` and then delivers the chat's snapshot, as the gallery's agent pane host does.
-async function pane(input: Record<string, unknown>) {
+async function pane(input: Record<string, unknown>, retry?: Record<string, unknown>) {
   const { activity, assistant, chat, summary, tool, user } = fixtures;
   const rows = [
     user("Draw the clamp", 3, { id: "u1" }),
@@ -76,6 +76,18 @@ async function pane(input: Record<string, unknown>) {
     ),
     assistant("Here is the clamp.", 2.8, { id: "r1" }),
     summary(2.8, { id: "s1", status: "completed", toolCount: 1 }),
+    ...(retry
+      ? [
+          user("It did not show, try again", 2, { id: "u2" }),
+          activity(
+            [tool("mcp__cmux__render", "other", "completed", { id: "toolu_2", inputSummary: JSON.stringify(retry) })],
+            1.9,
+            { id: "a2" },
+          ),
+          assistant("Here it is again.", 1.8, { id: "r2" }),
+          summary(1.8, { id: "s2", status: "completed", toolCount: 1 }),
+        ]
+      : []),
   ];
   const snapshot = chat(rows);
   (dom.window as unknown as { webkit: unknown }).webkit = {
@@ -151,6 +163,22 @@ test("a render tool card's row has no row Copy over the card's Open; a prompt's 
     // A prompt has no floating row Copy either (it sat alone at the row's top left; Leo 2026-10-21).
     expect(document.querySelector("article.acpmux-user .acpmux-row__copy")).toBeNull();
     expect(document.querySelector('article.acpmux-user .cv-user__actions button[aria-label="Copy"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("a retry that names the earlier page draws in the reply that retried it, and runs again", async () => {
+  const { renderId } = await import("../src/agent-session/acpmux/conversation/renderCall");
+  // The same page again, as an agent sends it when the first showed nothing.
+  const root = await pane({ html: PAGE, title: "Desk clamp" }, { html: PAGE, title: "Desk clamp", id: renderId(PAGE) });
+  try {
+    const document = dom.window.document;
+    const pages = [...document.querySelectorAll(".acpmux-render-inline")];
+    expect(pages).toHaveLength(1);
+    // It draws in the retry's row, under the retry's prompt, not back in the first reply.
+    expect(pages[0]!.closest(".acpmux-row")?.getAttribute("data-row-id")).toBe("render-toolu_2");
+    expect(pages[0]!.querySelector("iframe")).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
   }

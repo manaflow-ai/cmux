@@ -113,13 +113,15 @@ function RenderInline({ call, card }: { call: RenderCall; card?: string }) {
   );
 }
 
-/// A render tool call's inline page (renderCall.ts `renderPages`). A call that starts a page draws its
-/// latest version (cx-ncc.94); an update that joined an earlier call draws nothing of its own.
+/// A render tool call's inline page (renderCall.ts `renderPages`). A page draws once, at the newest
+/// call that showed it (`last`), with that call's version: an update (cx-ncc.94), such as an agent's
+/// retry after its page was blocked, draws in the reply that sent it and starts again there, even
+/// with the same HTML. The earlier calls draw nothing; their versions stay in the side panel.
 export function RenderInlineToolCall({ tool }: { tool: NonNullable<AcpmuxActivity["tool"]> }) {
   const pages = useContext(RenderPages);
   const { sessionId } = useContext(RenderActionContext);
   const page = pages?.get(tool.id);
-  if (page && page.first !== tool.id) return null;
+  if (page && page.last !== tool.id) return null;
   const shown = page?.calls.at(-1) ?? renderCall(tool);
   return shown ? <RenderInline key={`${sessionId ?? ""}:${shown.html}`} call={shown} card={page?.first} /> : null;
 }
