@@ -158,6 +158,16 @@ POST_PUBLISH_JOBS = ["published-build", "publish-nightly-next-github", "keep-pub
 runnable = post_publish_runnable()
 if sorted(runnable) != sorted(POST_PUBLISH_JOBS):
     failures.append(f"a nightly_next_post_publish run must start only {POST_PUBLISH_JOBS}, not {runnable}")
+
+reel = job("publish-nightly-reel")
+discovery = reel.index("name: Find the PRs with clips")
+if 'GH_BUDGET_WAIT_MAX_SECONDS: "0"' not in reel or "--dry-run" not in reel:
+    failures.append("reel discovery must be read-only and never wait for quota to reset")
+for name in ("Enable GitHub API retries for reel publication", "Install ffmpeg", "Build and publish the reel"):
+    step = re.search(rf"^      - name: {re.escape(name)}\n(.*)$", reel, re.MULTILINE)
+    if not step or step.start() <= discovery or step.group(1).strip() != "if: steps.clips.outputs.found == 'true'":
+        failures.append(f"the reel must skip {name!r} when discovery finds no clips")
+
 published_in = job("published-in")
 if "needs.published-build.outputs.comment == 'true'" not in published_in:
     failures.append("published-in must comment only on a new build of the run that published (comment)")

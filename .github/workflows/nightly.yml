@@ -4911,7 +4911,7 @@ jobs:
   macos-matrix-retry-route:
     name: macos-matrix-nightly retry route
     needs: [runner-preflight, macos-matrix-vm]
-    if: always() && !cancelled() && needs.macos-matrix-vm.result != 'skipped'
+    if: always() && !cancelled() && needs.runner-preflight.result == 'success' && needs.macos-matrix-vm.result != 'skipped'
     runs-on: *shared-runs-on-3
     timeout-minutes: 10
     permissions:
@@ -8551,8 +8551,6 @@ jobs:
           sparse-checkout: |
             scripts
             .github/actions/pr-media-publish
-      - *wait-through-github-api-rate-l
-
       - *download-artifact-step
       - name: Find the PRs with clips
         id: clips
@@ -8566,8 +8564,8 @@ jobs:
           # listing fails this step, so a GitHub error never turns into a zero-clip report.
           set -euo pipefail
           python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" --notes "notes/$NIGHTLY_BUILD.json" \
-            --out "$RUNNER_TEMP/reel" --dry-run > "$RUNNER_TEMP/reel-discovery.log"
-          python3 - "$RUNNER_TEMP/reel/reel.json" >> "$GITHUB_OUTPUT" <<'PY'
+            --out "$RUNNER_TEMP/reel" --dry-run > /dev/null
+          python3 - "$RUNNER_TEMP/reel/reel.json" <<'PY'
           import json
           import os
           import sys
@@ -8575,10 +8573,16 @@ jobs:
           with open(sys.argv[1], encoding="utf-8") as report:
               prs = json.load(report)["prs"]
           count = sum(pr["clip"] != "no clip" for pr in prs)
-          print(f"found={str(bool(count)).lower()}")
+          line = f"{len(prs)} pull requests, {count} with clips"
+          print(line)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"found={str(bool(count)).lower()}", file=output)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-              print(f"{len(prs)} pull requests, {count} with clips", file=summary)
+              print(line, file=summary)
           PY
+      - name: Enable GitHub API retries for reel publication
+        if: steps.clips.outputs.found == 'true'
+        run: bash scripts/ci/gh_budget_wait.sh --install
       - name: Install ffmpeg
         if: steps.clips.outputs.found == 'true'
         timeout-minutes: 10
