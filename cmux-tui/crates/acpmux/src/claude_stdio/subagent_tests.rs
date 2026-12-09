@@ -376,7 +376,7 @@ async fn a_spawn_names_its_model_and_the_chats_permission_mode() {
 /// helper runs again and says so, as a failed one's resume does, so the hub counts it as work below
 /// the chat and the idle pass leaves the harness up. Before, only a failed agent was kept to
 /// resume: a continued finished one was never counted, and the idle pass hibernated the harness
-/// 15 s after the turn ended, killing the helper (cosmic-gray's rfd-lead-forge, 2026-12-09).
+/// 15 s after the turn ended, killing the helper (a coordinator's helper, 2026-12-09).
 #[tokio::test]
 async fn a_finished_agent_continued_by_send_message_runs_again() {
     let t = Translator::new("acp-1".into(), "default", "haiku", "default");
@@ -405,7 +405,7 @@ async fn a_finished_agent_continued_by_send_message_runs_again() {
 /// After a restart the new harness never saw the helper's Agent call: a SendMessage that continues
 /// it names only the SendMessage call, and its first line names its Agent call. From that line it
 /// runs again under its own session and counts, and its end ends it. Before, nothing counted it
-/// and the idle pass hibernated the harness again 1-4 min after each restart (rfd-lead-forge,
+/// and the idle pass hibernated the harness again 1-4 min after each restart (the same helper,
 /// 2026-12-09 17:12Z, 18:24Z, 18:30Z).
 #[tokio::test]
 async fn a_helper_a_harness_before_ran_continued_after_a_restart_runs_again() {

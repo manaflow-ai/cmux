@@ -781,7 +781,7 @@ pub struct Translator {
     /// subagent running again. Not only failed ones: a coordinator continues a helper that
     /// finished ("Good work. Next, ...") as often as one that failed, and a continued helper
     /// nobody counted read as no work below the chat, so the idle pass hibernated the harness
-    /// 15 s after its turn ended and killed the helper (cosmic-gray's rfd-lead-forge, 2026-12-09:
+    /// 15 s after its turn ended and killed the helper (a coordinator's helper, 2026-12-09:
     /// 7 restarts in 8 h, each right after a SendMessage continue, `hub/idle.rs`).
     ended_agents: Mutex<std::collections::VecDeque<(String, String, String)>>,
     /// SendMessage resumes of agents this harness never started (one a harness before it ran,
