@@ -1908,7 +1908,7 @@ class ClaimScriptTests(unittest.TestCase):
             self.assertTrue(legacy.exists())
             # The shared legacy name is safe to clean only after every signing job using it has ended.
             os.utime(legacy, (1, 1))
-            stale = self.run_claim(tmp, RUNNER_NAME="cmux12-glaeda-3", GLAEDA_JOB_CLAIM="exclusive")
+            stale = self.run_claim(tmp, RUNNER_NAME=f"cmux12-{SIDE.split('-', 1)[0]}-3", GLAEDA_JOB_CLAIM="exclusive")
             self.assertEqual(stale.returncode, 0, stale.stdout + stale.stderr)
             self.assertIn("removed the signing keychain build.keychain", stale.stdout)
             self.assertFalse(legacy.exists())
