@@ -129,7 +129,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         view.stripView.hoverCards = services.hoverCards
         view.stripView.onHoverTab = { [weak self] id in self?.noteHover(id) }
 
-        view.keepsClosedPage = { [weak services] in services?.newTabSpares.keepInWindow($0) ?? false }; view.rowField.makeOwnRow = { [weak self] in self.map(NewTabPage.makeOwnOmnibarRow(in:)) }; view.rowField.onHideOwnRow = { [weak self] row in if let self { NewTabPage.hideOwnOmnibarRow(row, in: self) } } // the pane's own address field row, for a tab with none (`OmnibarPlacement.compact`)
+        view.keepsClosedPage = { [weak services] in services?.newTabSpares.keepInWindow($0, leaving: $1) ?? false }; view.rowField.makeOwnRow = { [weak self] in self.map(NewTabPage.makeOwnOmnibarRow(in:)) }; view.rowField.onHideOwnRow = { [weak self] row in if let self { NewTabPage.hideOwnOmnibarRow(row, in: self) } } // the pane's own address field row, for a tab with none (`OmnibarPlacement.compact`)
         view.onResize = { [weak services, weak paneView = view] in
             services?.surfaceInvariant.noteChange()
             services?.newTabSpares.paneLayoutDidChange(in: paneView?.window) // the parked New Tab spare draws the context Cmd-T gives
