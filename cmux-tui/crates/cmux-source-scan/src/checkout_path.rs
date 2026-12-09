@@ -12,8 +12,11 @@
 //! - a build script that writes an absolute path into generated source: `#[path = "{path}"]`,
 //!   `include_str!("{path}")`, `include!({path:?})`. The generated file, and with it the crate's
 //!   output and the key of every crate built on it, differs per checkout. [`build_script_findings`]
-//!   names each string literal in a build.rs that writes such an include or `#[path]`; there may be
-//!   none. Write the file's text as a literal, or declare the module in the crate's own source.
+//!   names each string literal in a build.rs that writes such an include or `#[path]`. Copy the
+//!   file into OUT_DIR and name it relative to the generated file, write its text as a literal, or
+//!   declare the module in a macro the crate's own source calls (a relative `#[path]` then
+//!   resolves from that source). checkout_path_known.txt rows ending in `build.rs` hold the ones
+//!   left, each with why; there may be no more.
 //!
 //! Both are read from tokens (`proc_macro2`'s lexer), so a comment or a doc string that quotes
 //! them is not a use.
@@ -132,9 +135,17 @@ pub fn ratchet(found: &[(String, usize)], known: &[Known]) -> Vec<String> {
     for (krate, count) in found {
         let allowed = known.iter().find(|k| &k.krate == krate).map_or(0, |k| k.count);
         if *count > allowed {
-            out.push(format!(
-                "{krate}: {count} compile-time CARGO_MANIFEST_DIR read(s), {allowed} known: read it at run time instead"
-            ));
+            out.push(if krate.ends_with("build.rs") {
+                format!(
+                    "{krate}: {count} literal(s) writing a path into generated source, {allowed} known: \
+                     copy the file into OUT_DIR and name it relative, or declare the module in source"
+                )
+            } else {
+                format!(
+                    "{krate}: {count} compile-time CARGO_MANIFEST_DIR read(s), {allowed} known: \
+                     read it at run time instead"
+                )
+            });
         }
     }
     for k in known {

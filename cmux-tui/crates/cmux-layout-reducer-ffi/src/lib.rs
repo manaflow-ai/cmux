@@ -26,6 +26,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 // Every module's `mod` line and the op modules' dispatch (`respond_op_module`), from the files
 // in src/: see build.rs.
 include!(concat!(env!("OUT_DIR"), "/dispatch.rs"));
+declare_modules!();
 
 /// How many sidebar drag geometries stay live (`sidebar_geometry`, an op module build.rs declares).
 pub use sidebar_geometry::KEEP as SIDEBAR_GEOMETRY_KEEP;

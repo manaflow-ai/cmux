@@ -38,8 +38,9 @@ fn main() {
                  cmux-tui/crates/cmux-tui/Cargo.toml (see tests/it/main.rs)"
             );
         }
-        writeln!(out, "        #[path = {:?}]\n        mod {name};", path.display().to_string())
-            .unwrap();
+        // Relative to tests/it/, where main.rs calls `modules!()`: an absolute path here would
+        // put the checkout's path in this crate's output and in the `it` binary's cache key.
+        writeln!(out, "        #[path = {:?}]\n        mod {name};", format!("../{name}.rs")).unwrap();
     }
     out.push_str("    };\n}\n");
 

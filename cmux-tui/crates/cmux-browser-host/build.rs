@@ -3,13 +3,14 @@
 //! fails the build: nothing is skipped.
 
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn main() {
     // Read at run time: a build script binary reused from another checkout
     // keeps that checkout's compile-time path, which may no longer exist.
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let dir = Path::new(&manifest_dir).join("js");
+    let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
     let manifest_path = dir.join("manifest.json");
     println!("cargo:rerun-if-changed={}", manifest_path.display());
     let manifest = std::fs::read_to_string(&manifest_path)
@@ -27,9 +28,9 @@ fn main() {
             let path = dir.join(file);
             assert!(path.is_file(), "js/manifest.json lists {file}, which does not exist");
             println!("cargo:rerun-if-changed={}", path.display());
-            // Forward slashes: packed_str! takes a plain literal, which a Windows path's
-            // escaped backslashes are not, and every platform reads `/`.
-            let source = path.display().to_string().replace('\\', "/");
+            // A copy in OUT_DIR, named relative to js_bundle.rs: the generated source holds no
+            // checkout path, so a second checkout's build reuses this crate from the cache.
+            let source = copy_to_out(&out_dir, &path, &format!("js/{file}"));
             let _ = writeln!(
                 out,
                 "static {constant}_{index}: PackedStr = packed_str!(include_str!({source:?}));"
@@ -41,10 +42,24 @@ fn main() {
     }
     let guide = dir.join("guide.md");
     println!("cargo:rerun-if-changed={}", guide.display());
-    let _ =
-        writeln!(out, "pub static GUIDE: &str = include_str!({:?});", guide.display().to_string());
-    let target = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("js_bundle.rs");
+    let guide = copy_to_out(&out_dir, &guide, "js/guide.md");
+    let _ = writeln!(out, "pub static GUIDE: &str = include_str!({guide:?});");
+    let target = out_dir.join("js_bundle.rs");
     std::fs::write(&target, out).expect("write js_bundle.rs");
+}
+
+/// Copies `from` to `$OUT_DIR/{name}` (only when it changed, so its mtime stays) and returns
+/// `name`, which an `include_str!` in a file written to OUT_DIR reads relative to itself.
+fn copy_to_out(out_dir: &Path, from: &Path, name: &str) -> String {
+    let to = out_dir.join(name);
+    let text = std::fs::read(from).unwrap_or_else(|e| panic!("{}: {e}", from.display()));
+    if std::fs::read(&to).ok().as_deref() != Some(text.as_slice()) {
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{}: {e}", parent.display()));
+        }
+        std::fs::write(&to, text).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
+    }
+    name.replace('\\', "/")
 }
 
 /// The string array under `"key": [...]` in a flat JSON manifest.

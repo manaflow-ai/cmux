@@ -1,5 +1,5 @@
 //! The checks' rows, then this checkout's own tree: no build.rs writes a path into generated
-//! source, and no crate reads CARGO_MANIFEST_DIR at compile time more often than
+//! source and no crate reads CARGO_MANIFEST_DIR at compile time more often than
 //! checkout_path_known.txt says.
 
 use std::collections::BTreeMap;
@@ -104,8 +104,10 @@ fn this_checkout_keeps_its_path_out_of_cache_keys() {
         if file.file_name().is_some_and(|n| n == "build.rs")
             && let Ok(lines) = build_script_findings(&source)
         {
-            for line in lines {
-                writers.push(format!("{}:{line}", rel_path(&root, file)));
+            if !lines.is_empty() {
+                let at: Vec<String> = lines.iter().map(usize::to_string).collect();
+                writers.push(format!("{}:{}", rel_path(&root, file), at.join(",")));
+                counts.insert(rel_path(&root, file), lines.len());
             }
         }
     }
@@ -114,17 +116,17 @@ fn this_checkout_keeps_its_path_out_of_cache_keys() {
     let table: Vec<String> = found.iter().map(|(k, n)| format!("{k} {n}")).collect();
     let drift = ratchet(&found, &known);
     assert!(
-        writers.is_empty() && drift.is_empty() && unlexed.is_empty(),
+        drift.is_empty() && unlexed.is_empty(),
         "the checkout's path reaches a compile cache key, so a second worktree rebuilds the unit \
          (src/checkout_path.rs says why and how to fix each):\n\
-         build.rs writing a path into generated source ({}):\n  {}\n\
-         compile-time CARGO_MANIFEST_DIR reads against checkout_path_known.txt ({}):\n  {}\n\
+         against checkout_path_known.txt ({}):\n  {}\n\
+         build.rs lines writing a path into generated source ({}):\n  {}\n\
          files that do not lex ({}):\n  {}\n\
          found now, per package:\n  {}",
-        writers.len(),
-        writers.join("\n  "),
         drift.len(),
         drift.join("\n  "),
+        writers.len(),
+        writers.join("\n  "),
         unlexed.len(),
         unlexed.join("\n  "),
         table.join("\n  "),
