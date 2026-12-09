@@ -10,6 +10,11 @@ path = "tests/test_accounts_nightly_transport.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_acpmux_overhead_one_target_dir.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_acpmux_overhead_one_target_dir.py"
+
+[[test]]
 path = "tests/test_acpmux_skew_matrix.py"
 lane = "linux-guard"
 
@@ -239,6 +244,11 @@ reason = "Shell-script unit test (no app, no network): run it with python3 -I be
 path = "tests/test_cef_sandbox_guard.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cef_sandbox_guard.py"
+
+[[test]]
+path = "tests/test_chat_renderer_placement.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_chat_renderer_placement.py"
 
 [[test]]
 path = "tests/test_checks_pr_gate.py"

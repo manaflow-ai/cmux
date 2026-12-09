@@ -212,8 +212,21 @@ if curl -fsSL --proto '=https' "$tree/cmux-tui-aarch64-apple-darwin" -o "$work/c
   [[ "$(shasum -a 256 "$work/cmux" | awk '{print $1}')" == "$sum" ]] || { echo "ACPMUX-OVERHEAD cmux sha256 mismatch ($key)" >&2; exit 1; }
 else
   need_tools "the cmux build (no published cmux-tui tree for $key)" cargo
-  (cd cmux-tui && CARGO_TARGET_DIR="$work/target" cargo build --release --locked -p cmux-tui)
-  cp "$work/target/release/cmux-tui" "$work/cmux"
+  # One target dir and one triple for this build and acpmux's: two cold release builds in two dirs
+  # (50 + 30 min on a loaded worker) ran the parity nightly past its 90 min step (run 48285313168,
+  # exit 124) before a harness ran. A managed worker's warm fleet dir when it has one; build-acpmux.sh
+  # then builds in that same dir (its own slot pick could land in another).
+  shared_target="$work/target"
+  if [[ "${CMUX_FLEET_WORKER_TRUSTED:-0}" == 1 && -r scripts/ci/fleet-rust-cache.sh ]]; then
+    # shellcheck disable=SC1091
+    . scripts/ci/fleet-rust-cache.sh
+    shared_target="$(fleet_rust_target_dir acpmux aarch64-apple-darwin "$root/cmux-tui")" || shared_target="$work/target"
+  fi
+  mkdir -p "$shared_target"
+  (cd cmux-tui && CARGO_TARGET_DIR="$shared_target" cargo build --release --locked -p cmux-tui --target aarch64-apple-darwin)
+  cp "$shared_target/aarch64-apple-darwin/release/cmux-tui" "$work/cmux"
+  export CMUX_NEXT_ACPMUX_TARGET_DIR="$shared_target"
+  export CMUX_FLEET_WORKER_TRUSTED=0
 fi
 chmod 755 "$work/cmux"
 cp "$work/cmux" "$work/after/cmux"
