@@ -323,8 +323,8 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   # vars.CI_NIGHTLY_MINI, set nowhere, out of it; #77113 sends rc/* to CI_NIGHTLY_ONLY_RUNNER).
   job == "helper" && index($0, helper_runner) { saw_helper_runner=1 }
   job == "helper" && /build-ghostty-cli-helper\.sh --universal/ { saw_build=1 }
-  # lipo -verify_arch checks one arch per call (cmux-infra helper-build.sh): accept the loop too.
-  job == "helper" && /lipo .* -verify_arch arm64 x86_64|for arch in arm64 x86_64; do lipo .* -verify_arch "\$arch"/ { saw_arch_assert=1 }
+  # cmux-infra helper-build.sh checks one arch per lipo -verify_arch call: accept that loop too.
+  job == "helper" && /lipo .* -verify_arch (arm64 x86_64|"\$arch")/ { saw_arch_assert=1 }
   job == "helper" && /name: cmux-nightly-ghostty-cli-helper/ { saw_helper_artifact=1 }
   job == "app" && /CMUX_CI_XCODE_APP_MACOS_26/ { saw_app_xcode=1 }
   job == "app" && /select-ci-xcode\.sh/ { saw_app_selection=1 }
