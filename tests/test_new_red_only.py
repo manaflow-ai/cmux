@@ -69,6 +69,12 @@ class WrapperTest(unittest.TestCase):
         head = "a/b.swift:42: forbidden call (took 3.4s)\n"
         self.assertEqual(self.run_pair(base, head)[0], 0)
 
+    def test_a_subtest_line_moved_by_the_change_is_not_new(self):
+        """cmux#76955: the change added two lines above a base red, so its subTest printed line=5847, not 5845."""
+        name = "FAIL: test_x (m.C.test_x) (workflow='cmux-next.yml', line=%d)\n"
+        self.assertEqual(self.run_pair(name % 5845, name % 5847)[0], 0)
+        self.assertNotEqual(self.run_pair(name % 5845, name % 5845 + name % 5900)[0], 0)  # a second one still is
+
     def test_temp_and_checkout_paths_are_not_new(self):
         base = "bad thing at /tmp/tmp.AbC123/x.txt 0x7fff1234\n"
         head = "bad thing at /tmp/tmp.ZzY987/x.txt 0x1111\n"
