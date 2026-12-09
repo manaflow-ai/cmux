@@ -135,16 +135,49 @@ pub(super) fn human_line(session: &str, status: &str, place: &str) -> String {
     }
 }
 
+/// The app's refusals of `auth.token` that only the person can clear in the app.
+const SIGNED_OUT: &[&str] = &["not_signed_in", "no_team"];
+/// Waits between tries of a mint that failed for a reason that passes (`unavailable`: cmux Cloud
+/// did not answer the app; `app.transport`; a timeout).
+const MINT_RETRY_WAITS: &[Duration] = &[Duration::from_secs(2), Duration::from_secs(5)];
+
+/// The app's Cloud API origin, from its `auth.token` answer. A move right after another one met
+/// `unavailable` from the app's mint (cmux Cloud did not answer it in time) and was refused as
+/// `move.cloud_signed_out`, not retryable, though the app was signed in (run 48251194150, move #2):
+/// a refusal that passes is tried again and, if it stays, named `move.cloud_unreachable`,
+/// retryable; only `not_signed_in` and `no_team` say signed out.
+fn app_origin(
+    mint: impl Fn(Option<&str>) -> Result<super::auth_token::AppToken, String>,
+    wait: impl Fn(Duration),
+) -> Result<String, Value> {
+    let mut waits = MINT_RETRY_WAITS.iter();
+    loop {
+        let why = match mint(None) {
+            Ok(token) => return Ok(token.api_origin),
+            Err(why) => why,
+        };
+        if SIGNED_OUT.contains(&why.as_str()) {
+            return Err(json!({"code": "move.cloud_signed_out",
+                "message": format!("Cloud v2 needs the cmux app signed in ({why}): sign in, then run this command again"),
+                "details": {"app_code": why}, "retryable": false}));
+        }
+        match waits.next() {
+            Some(pause) => wait(*pause),
+            None => {
+                return Err(json!({"code": "move.cloud_unreachable",
+                    "message": format!("the cmux app could not reach cmux Cloud ({why}, {} tries): run this command again in a moment", MINT_RETRY_WAITS.len() + 1),
+                    "details": {"app_code": why}, "retryable": true}));
+            }
+        }
+    }
+}
+
 /// The env the bridge runs with: Cloud v2 on the app's API, the app's token, the app's acpmux.
 fn bridge_env(global: &GlobalArgs, exe: &Path) -> Result<Vec<(String, String)>, Value> {
     let mut env = Vec::new();
     if std::env::var_os("CMUX_CLOUD_V2_URL").is_none() {
-        let origin = super::auth_token::app_token_in(None).map_err(|why| {
-            json!({"code": "move.cloud_signed_out",
-                   "message": format!("Cloud v2 needs the cmux app signed in ({why}): sign in, then run this command again"),
-                   "details": {}, "retryable": false})
-        })?;
-        env.push(("CMUX_CLOUD_V2_URL".into(), cloud_v2_url(&origin.api_origin)));
+        let origin = app_origin(super::auth_token::app_token_in, std::thread::sleep)?;
+        env.push(("CMUX_CLOUD_V2_URL".into(), cloud_v2_url(&origin)));
     }
     let token = json!([exe.to_string_lossy(), "--json", "auth", "token"]).to_string();
     env.push(("CMUX_CLOUD_V2_TOKEN_COMMAND".into(), token));
