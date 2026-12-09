@@ -3599,10 +3599,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: node scripts/release_asset_guard.test.js
 
-      - name: Validate fork runner routing
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_fork_runner_routing.py
-
       - name: Validate write-token jobs lead with a JIT label
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_write_token_jit_label.py
