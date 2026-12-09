@@ -15,11 +15,10 @@ final class ScreenSharingUnavailableUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
-                                "-cmux-mobile-screen-sharing-demo", "unavailable"]
+                                "-cmux-mobile-screen-sharing-demo", "unavailable", "-devswitch.features.screenSharing", "on"]
         app.launch()
 
-        let choose = app.scrollViews["setup.teams.choose"]
-        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
+        app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-cmux"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         row.tap()

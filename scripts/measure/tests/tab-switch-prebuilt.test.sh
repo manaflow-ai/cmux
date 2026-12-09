@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A downloaded tagged bundle skips app build and CEF credentials. Never launches an app.
+# A downloaded tagged bundle skips app build and CEF credentials in tab-switch and sidebar-stress. Never launches an app.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../../cmux-next/tests/lib/git-fixture.sh"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -8,11 +8,14 @@ git_fixture_trap_exit 'rm -rf -- "$tmp"'
 repo="$tmp/repo"
 app="$tmp/cmux DEV tab rerender.app"
 sha=0123456789abcdef0123456789abcdef01234567
-mkdir -p "$repo/scripts/measure" "$tmp/bin" "$tmp/home" "$app/Contents/MacOS"
+mkdir -p "$repo/scripts/measure" "$repo/scripts/cmux-next" "$tmp/bin" "$tmp/home" "$app/Contents/MacOS"
 cp "$here/../tab-switch.sh" "$repo/scripts/measure/tab-switch.sh"
+cp "$here/../sidebar-stress.sh" "$repo/scripts/measure/sidebar-stress.sh"
+cp "$here/../../cmux-next/bench_launch.py" "$repo/scripts/cmux-next/bench_launch.py"
 # tab-switch.sh sources it (#66919, measure_remove_scratch).
 cp "$here/../remove-scratch.sh" "$repo/scripts/measure/remove-scratch.sh"
 git_fixture_init "$repo"
+git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture --allow-empty
 python3 - "$app" "$sha" <<'PY'
 import pathlib, plistlib, sys
 app = pathlib.Path(sys.argv[1])
@@ -163,4 +166,47 @@ artifact_check two-apps 3 'exactly one app bundle' status,artifact,
 artifact_check dirty 3 'clean full CMUXCommit' status,artifact,
 artifact_check wrong-app-head 3 'does not match build=' status,artifact,
 artifact_check nightly 3 'dedicated tagged DEV bundle' status,artifact,
+
+# Exercise the sidebar wrapper with the same managed receipts and the real tag parser.
+cat > "$repo/scripts/cmux-next/sidebar-stress-profiles.py" <<'PY_PROFILES'
+import pathlib, sys
+assert sys.argv[1::2] == ['--tag', '--app', '--out', '--json', '--tickers']
+tag, app, out, report, tickers = sys.argv[2::2]
+assert tag == 'artifact'
+assert pathlib.Path(app) == pathlib.Path(out).resolve() / 'managed-app/cmux DEV artifact.app'
+assert pathlib.Path(report).name == 'sidebar-stress.json'
+assert tickers == '10'
+print('SIDEBAR_PROFILES')
+PY_PROFILES
+mkdir "$tmp/sidebar-scratch"
+sidebar_check() {
+  local mode="$1" want="$2" message="$3" expected_calls="$4" got rc
+  shift 4
+  : > "$tmp/artifact-calls"
+  set +e
+  got="$(
+    exec 2>&1
+    cd "$repo"
+    export PATH="$tmp/bin:$PATH" TMPDIR="$tmp/sidebar-scratch" ARTIFACT_CASE="$mode" ARTIFACT_SHA="$sha"
+    export ARTIFACT_CALLS="$tmp/artifact-calls" ARTIFACT_APP_FIXTURE="$app"
+    mktemp() { command /usr/bin/mktemp -d "$TMPDIR/owned.XXXXXX"; }
+    git() {
+      if [[ "$1" == submodule ]]; then echo UNEXPECTED_SUBMODULE_FETCH; exit 91; fi
+      command git "$@"
+    }
+    export -f mktemp git
+    bash scripts/measure/sidebar-stress.sh "$@"
+  )"
+  rc=$?
+  set -e
+  [[ "$rc" == "$want" && "$got" == *"$message"* ]] || { echo "FAIL sidebar $mode: $rc: $got"; exit 1; }
+  [[ "$(tr '\n' ',' < "$tmp/artifact-calls")" == "$expected_calls" ]] || { echo "FAIL sidebar artifact calls"; exit 1; }
+  [[ -z "$(ls -A "$tmp/sidebar-scratch")" ]] || { echo "FAIL sidebar temp leaked"; exit 1; }
+  echo "ok   sidebar artifact $mode; owned temp cleaned"
+}
+sidebar_check success 0 SIDEBAR_PROFILES status,artifact, "artifact-job=$job" "build=$sha" --tickers 10
+sidebar_check wrong-digest 3 'does not match the build receipt' status,artifact, "artifact-job=$job" "build=$sha"
+sidebar_check wrong-app-head 3 'does not match build=' status,artifact, "artifact-job=$job" "build=$sha"
+sidebar_check missing-build 2 'must be supplied together' '' "artifact-job=$job"
+sidebar_check override-app 2 '--app is set by the managed artifact run' '' "artifact-job=$job" "build=$sha" "--app=$app"
 echo 'tab-switch-prebuilt: passed'

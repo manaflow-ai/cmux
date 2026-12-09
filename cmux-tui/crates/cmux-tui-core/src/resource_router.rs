@@ -239,8 +239,8 @@ pub(crate) fn parse_resource_request(
 }
 
 /// The typed envelope of `message` (size limit, then one serde parse that
-/// refuses unknown and duplicate members). Nothing is validated beyond the
-/// types.
+/// refuses duplicate members and drops unknown ones unread, #49743). Nothing
+/// is validated beyond the types.
 fn parse_resource_envelope(message: &str) -> Result<RequestEnvelope, ResourceError> {
     if message.len() > crate::resource::MAX_MESSAGE_BYTES {
         return Err(validation_error(
@@ -470,11 +470,21 @@ fn get_terminal(mux: &Mux, selectors: &ResourceSelectors) -> Result<Value, Resou
     {
         surface.publish_pending_directory();
     }
-    mux.with_resource_projection(|registry, state| {
-        Ok(terminal_value_locked(mux, registry, state, &terminal_id)?.map(|(value, _)| value))
-    })
-    .map_err(operation_failed)?
-    .ok_or_else(|| ResourceError::not_found("terminal", terminal_id.as_str()))
+    let mut terminal = mux
+        .with_resource_projection(|registry, state| {
+            Ok(terminal_value_locked(mux, registry, state, &terminal_id)?.map(|(value, _)| value))
+        })
+        .map_err(operation_failed)?
+        .ok_or_else(|| ResourceError::not_found("terminal", terminal_id.as_str()))?;
+    // Only a get carries the output end: in lists and change events it would
+    // move with every byte of output. The output store's own lock only, after
+    // the projection's; absent when this daemon holds no stream for it.
+    if let Some((_, end)) = mux.output_store.stream_cursor(&terminal_id)
+        && let Some(fields) = terminal.as_object_mut()
+    {
+        fields.insert("output_end_offset".into(), Value::String(end.to_string()));
+    }
+    Ok(terminal)
 }
 
 /// The terminal's first tab in canonical order: (pane, position, tab).

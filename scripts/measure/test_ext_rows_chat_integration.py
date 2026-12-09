@@ -134,6 +134,23 @@ class ChatFixtureEvidenceTests(unittest.TestCase):
                     self.assertIsNone(got["workspace"])
                     self.assertIn("error", got["shown"])
 
+    def test_the_drawn_row_removes_its_harness_even_when_the_proof_raises(self):
+        base = SimpleNamespace(install_customize=Mock(return_value={"installed": True}),
+                               capture_marker=Mock(return_value={"drawn": False}))
+        for start in (Mock(return_value={"ok": False}), Mock(side_effect=RuntimeError("boom"))):
+            ctx = SimpleNamespace(token="tok-12345678", rpc=Mock(return_value={"ok": True}))
+            with self.subTest(start=start), \
+                    patch.object(fixture, "_read_running_copy", return_value={"ok": True}), \
+                    patch.object(fixture, "_start_transcript", start):
+                if start.side_effect:
+                    with self.assertRaises(RuntimeError):
+                        fixture.row_chat_widget_drawn(ctx, base)
+                else:
+                    self.assertEqual(fixture.row_chat_widget_drawn(ctx, base)["harness_removed"], {"ok": True})
+                removed = ctx.rpc.call_args_list[-1].args[1]
+                self.assertEqual(removed["action"], "agent.harness.remove")
+                self.assertEqual(removed["args"], {"id": fixture.HARNESS_ID})
+
     def test_config_check_never_writes_user_only_setting(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "cmux-next.json"

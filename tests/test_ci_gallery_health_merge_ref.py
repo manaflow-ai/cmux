@@ -658,11 +658,11 @@ class GalleryHealthPathRouting(unittest.TestCase):
         # A string catalog gen-strings.mjs compiles and an asset no import traces reach no entry, but they
         # change what pages show, so they render every entry; a placed asset renders only its entries.
         paths = routed_paths()
-        placed = "webviews/src/agent-session/acpmux/mascots/ChiefMascotFox.png"
+        placed = "webviews/src/agent-session/acpmux/art/Placed.png"
         touched = {"all": False, "entries": ["a"], "reasons": {"a": [placed]}}
         for path in ("webviews/src/agent-session/acpmux/Localizable.xcstrings",
                      "webviews/src/pages/import-history/Localizable.xcstrings",
-                     "webviews/src/agent-session/acpmux/mascots/ChiefMascotOwl.png"):
+                     "webviews/src/agent-session/acpmux/art/Untraced.png"):
             self.assertEqual(unplaced_tool.unplaced(paths, [path], touched), [path])
         self.assertEqual(unplaced_tool.unplaced(paths, [placed], touched), [])
 
@@ -836,7 +836,7 @@ class GalleryHealthTime(unittest.TestCase):
             self.assertEqual(shards(13002, all_="true", ids=""), list(range(17)))
             self.assertEqual(len(shards(10**6, all_="true")), int(size["env"]["MAX_SHARDS"]))
 
-            # A push's full render runs a rotating slice of the full split (Leo, 2026-11-21: "cut shit now and
+            # A push's full render runs a rotating slice of the full split (Leo, 2026-11-21: "cut stuff now and
             # revisit later"); consecutive runs cover every shard. `all` is the off switch.
             self.assertEqual(size["env"]["PUSH_FULL_SHARDS"], "${{ vars.GALLERY_HEALTH_PUSH_FULL_SHARDS || '2' }}")
             push = {"EVENT": "push", "PUSH_FULL_SHARDS": "2"}

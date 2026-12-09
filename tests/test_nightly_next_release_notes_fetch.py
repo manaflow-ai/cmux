@@ -166,7 +166,7 @@ class MergedBranchCutShortTests(unittest.TestCase):
     def test_the_host_mirror_serves_the_span_without_the_remote(self):
         # Nightly run 46207768934: the notes span made 2 github.com fetches on a Mac whose mirror had both ends.
         mirror = self.tmp / "mirror.git"
-        subprocess.run(["git", "clone", "-q", "--mirror", self.remote.as_uri(), str(mirror)], check=True)
+        git_fixture_env.clone_repo(self.remote.as_uri(), mirror, "--mirror")
         self.remote.rename(self.tmp / "gone")  # the remote answers nothing now
         env = {**os.environ, "RELEASE_NOTES_FETCH_DEPTH": "4", "RELEASE_NOTES_DEEPEN_STEP": "4",
                "CMUX_NOTES_GIT_MIRRORS": f"{self.tmp / 'no-such.git'}:{mirror}", "ORIGIN_NET_SLEEP_S": "0"}
@@ -180,7 +180,7 @@ class MergedBranchCutShortTests(unittest.TestCase):
 
     def test_a_mirror_missing_an_end_is_passed_over(self):
         mirror = self.tmp / "mirror.git"
-        subprocess.run(["git", "clone", "-q", "--mirror", "--no-local", self.remote.as_uri(), str(mirror)], check=True)
+        git_fixture_env.clone_repo(self.remote.as_uri(), mirror, "--mirror", "--no-local")
         git(str(self.remote), "commit", "-q", "--allow-empty", "-m", "after the mirror")
         head = git(str(self.remote), "rev-parse", "HEAD")
         env = {**os.environ, "RELEASE_NOTES_FETCH_DEPTH": "4", "CMUX_NOTES_GIT_MIRRORS": str(mirror)}

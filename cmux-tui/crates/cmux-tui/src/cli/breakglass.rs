@@ -677,10 +677,10 @@ pub(super) fn list(global: &GlobalArgs) -> Result<Vec<Machine>, i32> {
     let mut machines = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..LIST_PAGES {
-        let mut args = json!({"limit": 100});
-        if let Some(cursor) = &cursor {
-            args["cursor"] = json!(cursor);
-        }
+        let args = match &cursor {
+            Some(cursor) => json!({"limit": 100, "cursor": cursor}),
+            None => json!({"limit": 100}),
+        };
         let page = run_op(global, "cloud.machine.list", args, None)?;
         let rows = page.get("machines").and_then(Value::as_array).into_iter().flatten();
         machines.extend(rows.filter_map(machine_of));
@@ -768,8 +768,10 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         }
     } else {
         let mut out = describe(&plan, false);
-        out["results"] = json!(answers);
-        out["after"] = json!(after);
+        if let Some(fields) = out.as_object_mut() {
+            fields.insert("results".to_owned(), json!(answers));
+            fields.insert("after".to_owned(), json!(after));
+        }
         println!("{out}");
     }
     Some(if plan.verb == Verb::StopAll && answers.first().is_some_and(stop_all_partial) {

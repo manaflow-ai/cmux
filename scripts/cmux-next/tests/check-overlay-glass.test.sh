@@ -19,7 +19,7 @@ expect_fail() {
   if out="$(python3 -I "$CHECK" "$tmp")"; then
     echo "check-overlay-glass.test: $name passed, expected [$rule]"; echo "$out"; exit 1
   fi
-  grep -q "\[$rule\]" <<<"$out" || { echo "check-overlay-glass.test: $name did not name [$rule]"; echo "$out"; exit 1; }
+  grep -q "\[$rule\]" < <(printf '%s\n' "$out") || { echo "check-overlay-glass.test: $name did not name [$rule]"; echo "$out"; exit 1; }
 }
 
 expect_pass() {
@@ -294,7 +294,7 @@ printf '%s\n' '        layer?.backgroundColor = Palette.hoverFill.cgColor' > "$s
 if out="$(python3 -I "$CHECK" "$tmp")"; then
   echo "check-overlay-glass.test: a stale allowance passed"; echo "$out"; exit 1
 fi
-grep -q "stale allowance" <<<"$out" || { echo "check-overlay-glass.test: no stale allowance named"; echo "$out"; exit 1; }
+grep -q "stale allowance" < <(printf '%s\n' "$out") || { echo "check-overlay-glass.test: no stale allowance named"; echo "$out"; exit 1; }
 
 # A host whose glass GLASS_FROM puts in another file fails once that file stops building it.
 palette="$tmp/Packages/macOS/CmuxNext/Sources/CmuxNextPalette"
@@ -306,7 +306,7 @@ expect_palette_fail() {
   if out="$(python3 -I "$CHECK" "$tmp")"; then
     echo "check-overlay-glass.test: a palette without its glass passed ($2)"; echo "$out"; exit 1
   fi
-  grep -q "PalettePanel.swift:1: \[popup-host\]" <<<"$out" || { echo "check-overlay-glass.test: PalettePanel not named ($2)"; echo "$out"; exit 1; }
+  grep -q "PalettePanel.swift:1: \[popup-host\]" < <(printf '%s\n' "$out") || { echo "check-overlay-glass.test: PalettePanel not named ($2)"; echo "$out"; exit 1; }
 }
 expect_palette_fail 'final class PaletteContentView: NSView {
     let glass = NSVisualEffectView()
@@ -336,7 +336,7 @@ final class PaletteHelpTip {
 if out="$(python3 -I "$CHECK" "$tmp")"; then
   echo "check-overlay-glass.test: an unmapped host in a mapped file passed"; echo "$out"; exit 1
 fi
-grep -q "PalettePanel.swift:3: \[popup-host\]" <<<"$out" || { echo "check-overlay-glass.test: the unmapped host not named"; echo "$out"; exit 1; }
+grep -q "PalettePanel.swift:3: \[popup-host\]" < <(printf '%s\n' "$out") || { echo "check-overlay-glass.test: the unmapped host not named"; echo "$out"; exit 1; }
 
 # In the whole repo (a root holding this script), an entry whose file is gone is stale.
 printf '%s\n' 'final class PalettePanel: ActiveAppKeyPanel {}' > "$palette/PalettePanel.swift"
@@ -345,7 +345,7 @@ mkdir -p "$tmp/scripts/cmux-next"
 if out="$(python3 -I "$CHECK" "$tmp")"; then
   echo "check-overlay-glass.test: a deleted host's entry passed"; echo "$out"; exit 1
 fi
-grep -q "ServerPanelPopover.swift:1: \[popup-host\] stale allowance" <<<"$out" || { echo "check-overlay-glass.test: the deleted host's entry not named stale"; echo "$out"; exit 1; }
+grep -q "ServerPanelPopover.swift:1: \[popup-host\] stale allowance" < <(printf '%s\n' "$out") || { echo "check-overlay-glass.test: the deleted host's entry not named stale"; echo "$out"; exit 1; }
 rm -f "$tmp/scripts/cmux-next/check-overlay-glass.py"
 
 # A teammate's surfaces (Lawrence R48) are never flagged: an opaque fill there passes.
@@ -379,13 +379,13 @@ printf '%s\n' 'final class ServerHostView: NSView { let backdrop = NSView() }' >
 if out="$(python3 -I "$mapped" "$tmp")"; then
   echo "check-overlay-glass.test: a mapped card window with no glass passed"; echo "$out"; exit 1
 fi
-grep -q "AddServerCardPanel.swift:1: \[surface-window\]" <<<"$out" || { echo "check-overlay-glass.test: the mapped card window not named"; echo "$out"; exit 1; }
+grep -q "AddServerCardPanel.swift:1: \[surface-window\]" < <(printf '%s\n' "$out") || { echo "check-overlay-glass.test: the mapped card window not named"; echo "$out"; exit 1; }
 # A mapped file that declares no surface window any more is stale.
 printf '%s\n' 'public final class AddServerCardHost: NSView {}' > "$server/Views/AddServerCardPanel.swift"
 if out="$(python3 -I "$mapped" "$tmp")"; then
   echo "check-overlay-glass.test: a stale SURFACE_GLASS_FROM entry passed"; echo "$out"; exit 1
 fi
-grep -q "\[surface-window\] stale allowance" <<<"$out" || { echo "check-overlay-glass.test: the stale entry not named"; echo "$out"; exit 1; }
+grep -q "\[surface-window\] stale allowance" < <(printf '%s\n' "$out") || { echo "check-overlay-glass.test: the stale entry not named"; echo "$out"; exit 1; }
 rm -rf "$server"
 
 echo "check-overlay-glass.test: ok"

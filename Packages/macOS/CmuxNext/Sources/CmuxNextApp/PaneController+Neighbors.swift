@@ -8,6 +8,7 @@ extension PaneController {
     func noteNeighbors() {
         guard let hibernation = services.cache.hibernation else { return }
         hibernation.paneDidChange(ObjectIdentifier(self), order: orderedIDs.map(\.rawValue), selected: isVisible ? currentTabKey : nil)
+        if isVisible, !isSuspended, !isGuestView, let key = currentTabKey, pane.tabs.count > 1, let window = services.windows.controller(for: state?.id ?? ""), window.focus.state.pane == paneKey { window.prewarm.noteSelected(key, order: pane.tabs.map(\.id)) } // a tab step's neighbors attach ahead once it rests
     }
 
     /// The pointer moved onto tab `id` in this pane's strip (nil: off every tab): after the hover dwell
@@ -24,9 +25,7 @@ extension PaneController {
     func loadOnHover(_ key: String) {
         guard key != currentTabKey else { return }
         warmAhead(key)
-        services.windows.controller(for: state?.id ?? "")?.prewarm.stripRest(on: key, order: pane.tabs.map(\.id)) { [pane, daemon, cache = services.cache] neighbor in
-            pane.tabs.first { $0.id == neighbor }.map { cache.attachAhead($0, daemon: daemon, visible: false) } ?? false // the tabs beside it attach ahead
-        }
+        services.windows.controller(for: state?.id ?? "")?.prewarm.stripRest(on: key, order: pane.tabs.map(\.id)) // the tabs beside it attach ahead
     }
 
     /// Makes `key`'s content hidden when it has none yet, so its show presents it at once (a strip hover, a workspace

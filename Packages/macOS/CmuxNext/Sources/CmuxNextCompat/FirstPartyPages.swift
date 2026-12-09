@@ -14,15 +14,15 @@ public nonisolated struct FirstPartyPages {
     /// Keep this list in the compatibility module so native adapters agree without widening
     /// daemon permissions.
     public static let shippedIDs: Set<String> = [
-        "cmux.apps", "cmux.artifacts", "cmux.bookmarks", "cmux.changelog",
+        "cmux.add-device", "cmux.apps", "cmux.artifacts", "cmux.bookmarks", "cmux.changelog",
         "cmux.chief-inspector", "cmux.chief-usage", "cmux.chief-views", "cmux.cloud",
-        "cmux.cloud-progress", "cmux.debug-settings", "cmux.feed",
+        "cmux.cloud-pricing", "cmux.debug-settings", "cmux.feed",
         "cmux.files", "cmux.forum", "cmux.github", "cmux.glass-parity", "cmux.group-editor", "cmux.history",
         "cmux.home-channels", "cmux.icon-picker",
         "cmux.keybindings", "cmux.onboarding",
         "cmux.passwords", "cmux.server-cards", "cmux.settings", "cmux.setup-card",
         "cmux.stash", "cmux.stats", "cmux.task-manager", "cmux.tasks", "cmux.terminal-history",
-        "cmux.site-settings", "cmux.site-data", "cmux.certificate", "cmux.cookie-import",
+        "cmux.site-settings", "cmux.site-data", "cmux.certificate",
         "cmux.sidebar-chats",
     ]
 
@@ -35,7 +35,6 @@ public nonisolated struct FirstPartyPages {
         "cmux.diff", "cmux.markdown", "cmux.icon-picker", "cmux.passwords", "cmux.editor", "cmux.chief-inspector", "cmux.debug-settings",
         "cmux.home-channels", "cmux.changelog", "cmux.feed",
         "cmux.site-settings", "cmux.site-data", "cmux.certificate",
-        "cmux.cookie-import",
     ]
 
     /// The Origin of every first-party page (`cmux-page://cmux.history`, ...), sorted, so the

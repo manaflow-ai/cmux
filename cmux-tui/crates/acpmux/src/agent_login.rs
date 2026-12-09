@@ -90,12 +90,15 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
+#[path = "agent_login/antigravity.rs"]
+mod antigravity;
 mod cursor_keychain;
 mod device_flow;
 pub(crate) use device_flow::pending;
 use device_flow::{device_stop_error, output_text};
 pub mod github;
 mod hot;
+use antigravity::antigravity_token_paths;
 pub mod machine_sign_out;
 pub mod parse;
 #[cfg(all(test, acpmux_tests_rest))]
@@ -105,9 +108,12 @@ mod tests;
 /// `_acpmux/agent_login/*`.
 pub const FEATURE: &str = "agent_login";
 /// How long `start` reads the CLI's output for its link.
+/// Past it `start` answers "did not show a sign-in link" and the person starts again.
+// timeout: the CLI prints its link at once; past it the person is told and starts again.
 pub const URL_WAIT: Duration = Duration::from_secs(20);
 /// How long `start` waits, after Claude printed its link, for the page Claude
 /// asked its `BROWSER` to open (it asks right after printing).
+// timeout: an extra only: past it `start` answers with the printed link alone, which signs in too.
 pub const AUTO_URL_WAIT: Duration = Duration::from_secs(2);
 /// The file, in a sign-in's private folder, the `BROWSER` shim saves to.
 const AUTO_URL_FILE: &str = "auto-url";
@@ -126,6 +132,9 @@ pub const GITHUB_LOGIN_ARGS: [&str; 7] =
     ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"];
 /// How much of the CLI's output is kept.
 pub const OUTPUT_CAP: usize = 64 * 1024;
+/// How long `finish` waits, after the CLI exited, for its stdout and stderr to be read to their
+/// end (a child it left behind may hold them open).
+pub const OUTPUT_DRAIN_WAIT: Duration = Duration::from_secs(2);
 /// How long a sign-in lives (Codex's device code expires in 15 minutes).
 pub const EXPIRY: Duration = Duration::from_secs(15 * 60);
 /// How long Claude has to exit after it got the code.
@@ -501,7 +510,7 @@ impl Machine {
         let dir = self.home.join(".config/cmux/agent-auth");
         private_dir(&dir)?;
         write_private(&dir.join(agent.name()), b"team\n")?;
-        match std::fs::remove_file(self.home.join(".cache/cmux/agent-access")) {
+        match crate::home_fs::remove_file(self.home.join(".cache/cmux/agent-access")) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(true),
         }
@@ -934,6 +943,10 @@ struct Entry {
     /// What the CLI printed (at most [`OUTPUT_CAP`]): a device flow's failure names why
     /// ([`parse::device_stop`]).
     output: Arc<StdMutex<Vec<u8>>>,
+    /// The CLI's pipes read to their end, and the wake for each ([`pump`]): a CLI's exit can be
+    /// seen before its last words are read, so `finish` waits for these before it reads `output`.
+    pipes_ended: Arc<AtomicUsize>,
+    pipes_notify: Arc<Notify>,
 }
 
 /// A sign-in's place in the table: the agent and the store it signs in to.
@@ -1075,10 +1088,7 @@ pub(crate) fn google_oauth_status(
     let has_file =
         |path: PathBuf| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0);
     let signed_in = match agent {
-        Agent::Antigravity => {
-            has_file(store.join("antigravity-acp/acp_token.json"))
-                || has_file(cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token"))
-        }
+        Agent::Antigravity => antigravity_token_paths(cli, &store).into_iter().any(has_file),
         Agent::Gemini => has_file(store.join("oauth_creds.json")),
         _ => return Err(LoginError::new(reason::UNSUPPORTED, "unsupported machine login")),
     };
@@ -1305,6 +1315,8 @@ pub async fn start_in(
             _folder: folder,
         })),
         output,
+        pipes_ended: ended,
+        pipes_notify: notify,
     };
     if let Some(old) = lock_table().insert(slot, entry) {
         // A start that raced this one: the later one wins.
@@ -1352,6 +1364,7 @@ pub async fn finish(
                 e.code_sent.clone(),
                 e.running.clone(),
                 e.output.clone(),
+                (e.pipes_ended.clone(), e.pipes_notify.clone()),
             )
         })
     };
@@ -1366,6 +1379,7 @@ pub async fn finish(
         code_sent,
         running,
         output,
+        (pipes_ended, pipes_notify),
     )) = found
     else {
         return Err(LoginError::new(
@@ -1458,7 +1472,14 @@ pub async fn finish(
         Ok(Ok(status)) => status,
     };
     if !status.success() {
-        // A device flow says why it stopped: off for the account, declined, lapsed.
+        // A device flow says why it stopped: off for the account, declined, lapsed. Its exit can
+        // be seen before its last line is read: read the pipes to their end first.
+        let drained = Instant::now() + OUTPUT_DRAIN_WAIT;
+        while pipes_ended.load(Ordering::SeqCst) < 2 {
+            if tokio::time::timeout_at(drained, pipes_notify.notified()).await.is_err() {
+                break;
+            }
+        }
         if let Some(stop) = device_flow::device_stop(agent, &output_text(&output)) {
             return Err(device_stop_error(agent, stop));
         }

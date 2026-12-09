@@ -164,7 +164,6 @@ public struct ChiefAnswerFlow: Equatable, Sendable {
     /// The Mac answered the check: it still waits for an answer, so this
     /// one never reached it.
     public mutating func checkedStillPending() {
-        // retry-prompt-ok: answering Chief's question is the person's write; the sheet keeps their answer to send again
         if state == .checking { state = .failed(String(localized: "Not sent: your Mac doesn't have this answer. Try again.")) }
     }
 

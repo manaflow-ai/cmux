@@ -15,7 +15,7 @@ notarized() {
   local out
   out="$(spctl -a -vv -t exec "$1" 2>&1)" || { echo "$out" >&2; return 1; }
   echo "$out"
-  grep -qx 'source=Notarized Developer ID' <<<"$out" || { echo "$1 is not a Notarized Developer ID app" >&2; return 1; }
+  grep -qx 'source=Notarized Developer ID' < <(printf '%s\n' "$out") || { echo "$1 is not a Notarized Developer ID app" >&2; return 1; }
 }
 {
   echo "== codesign --verify --deep --strict"; /usr/bin/codesign --verify --deep --strict --verbose=2 "$app"

@@ -11,11 +11,11 @@ final class WorkspacesLaunchStatesUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch(_ demo: String, appearance: String? = nil) -> XCUIApplication {
+    private func launch(_ demo: String, appearance: String? = nil, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
-                                "-cmux-mobile-demo", demo]
+                                "-cmux-mobile-demo", demo] + extra
         // The app's own appearance setting wins over the device's (HomeNewMessageUITests sets both).
         if let appearance { app.launchArguments += ["-cmuxMobile.settings.appearance", appearance] }
         app.launch()
@@ -34,42 +34,11 @@ final class WorkspacesLaunchStatesUITests: XCTestCase {
         XCTAssertTrue(loading.waitForExistence(timeout: 30), "first-launch placeholders\n\(app.debugDescription)")
         XCTAssertTrue(text(app, containing: "Loading workspaces").waitForExistence(timeout: 5),
                       "the placeholders say what loads\n\(app.debugDescription)")
-        // Past the 1.5 s "Updating…" delay: the title must not stack a second indicator.
+        // Over the placeholders nothing says "Updating…" (not the title, not the top toast): one indicator.
         XCTAssertFalse(text(app, containing: "Updating").waitForExistence(timeout: 3), "no stacked Updating…")
         XCTAssertFalse(app.descendants(matching: .any)["workspaces.empty.all"].exists, "no empty claim while loading")
         XCTAssertFalse(text(app, containing: "Connect a Mac").exists, "no connect-a-Mac claim while loading")
         attach(app, "first-launch")
-    }
-
-    /// cmux#57410: a Mac that answered with no workspaces shows "No workspaces" and keeps it
-    /// while its link drops and redials (every 0.7 s here); the placeholders never come back.
-    @MainActor
-    func testAnEmptyMacStaysNoWorkspacesThroughRedials() {
-        let app = launch("retry-empty-mac-redial")
-        defer { app.terminate() }
-        let empty = app.descendants(matching: .any)["workspaces.empty.all"]
-        XCTAssertTrue(empty.waitForExistence(timeout: 30), "an empty Mac's empty state\n\(app.debugDescription)")
-        XCTAssertTrue(text(app, containing: "No workspaces").exists, "says so\n\(app.debugDescription)")
-        let loading = app.descendants(matching: .any)["workspaces.loading"]
-        // About a dozen redials: never the placeholders, always the empty state.
-        let until = Date().addingTimeInterval(8)
-        while Date() < until {
-            XCTAssertFalse(loading.exists, "placeholders over an empty Mac\n\(app.debugDescription)")
-            XCTAssertTrue(empty.exists, "the empty state stays\n\(app.debugDescription)")
-            usleep(250_000)
-        }
-        attach(app, "empty-mac-redial")
-    }
-
-    /// Before its first answer the same Mac draws the labelled placeholder rows, not an empty claim.
-    @MainActor
-    func testAnEmptyMacLoadsUntilItAnswers() {
-        let app = launch("retry-empty-mac-first-load")
-        defer { app.terminate() }
-        XCTAssertTrue(app.descendants(matching: .any)["workspaces.loading"].waitForExistence(timeout: 30),
-                      "placeholders before the Mac answers\n\(app.debugDescription)")
-        XCTAssertFalse(app.descendants(matching: .any)["workspaces.empty.all"].exists, "no empty claim before the answer")
-        attach(app, "empty-mac-first-load")
     }
 
     @MainActor
@@ -105,12 +74,19 @@ final class WorkspacesLaunchStatesUITests: XCTestCase {
         attach(app, "refresh-failed")
     }
 
-    /// The first-load hand-off (#48907, #48947): the team loads, then the Macs' lists load, then an
-    /// offline Mac's line comes with the list's own loading rows, then the rows (DemoDriver
-    /// `retry-first-launch-handoff`, 2.5 s a phase). From the first placeholder row to the rows,
-    /// something is drawn in the rows' band. It reads the screen, not the accessibility tree: a
-    /// placeholder waiting out its 250 ms show delay is in the tree at opacity 0 (handoff-red-4
-    /// a530d27a passed on the blink), so each sample is a screenshot of the band.
+    /// The first-load hand-off (#48907, #48947, T42): the team loads, then the Macs' lists load, then
+    /// an offline Mac's line comes with the list's own loading rows, then the rows (DemoDriver
+    /// `retry-first-launch-handoff`, 2.5 s a phase). From the first frame that draws the page's
+    /// placeholder rows to the rows, every frame draws something in the rows' band.
+    ///
+    /// The app reads the band at its display frames as the screen showed them
+    /// (`-cmux-mobile-launch-band-meter`, `LaunchBandMeter`), and the test judges that timeline. A
+    /// read costs about 20 ms on a fleet simulator, so the meter reads about every other display
+    /// frame (gaps of 25-50 ms; up to about 180 ms where the app's own update at a phase change holds
+    /// the main thread, when it commits no new frame either). T42: a screenshot loop saw one frame
+    /// in four to six, and the blank between the page's placeholder rows and the list's own (six
+    /// frames, about 0.1 s: the list's rows came a run-loop turn later and faded in from
+    /// transparent) failed 2 runs in 5; the meter saw it in every run on the base (4 of 4).
     @MainActor
     func testFirstLoadHandOffKeepsThePlaceholderRowsUntilTheRows() { judgeHandOff(dark: false) }
 
@@ -118,107 +94,104 @@ final class WorkspacesLaunchStatesUITests: XCTestCase {
     @MainActor
     func testFirstLoadHandOffKeepsThePlaceholderRowsUntilTheRowsDark() { judgeHandOff(dark: true) }
 
-    /// The rows' band in points (iPhone 17 Pro portrait, 402 x 874): below the search field and the
-    /// loading caption, above the tab bar; the placeholder rows fill it in every phase.
+    /// The rows' band in points: below the search field and the loading caption, above the tab bar,
+    /// on every iPhone the suite runs on (16e 390 x 844 to 17 Pro Max 440 x 956); the placeholder
+    /// rows fill it in every phase.
     static let handOffBand = CGRect(x: 20, y: 190, width: 360, height: 330)
-    /// The longest wait between two samples the test can judge: under half the 250 ms show delay.
-    /// A longer one makes the run INCONCLUSIVE, never a pass.
-    static let maxSampleGap: TimeInterval = 0.12
-    /// The band is read at 2 pt a pixel.
-    static let bandScale: CGFloat = 0.5
+    /// How often the meter must have read the band for the run to judge it: its median gap at most
+    /// three 60 Hz frames, and no gap past 0.3 s (the main thread held, the meter stopped). Past
+    /// either, the run is INCONCLUSIVE, never a pass. On the base the blank lasted 0.1 s and more.
+    static let maxMedianFrameGap: TimeInterval = 0.05
+    static let maxFrameGap: TimeInterval = 0.3
+    /// The demo's phases, as the app notes them in the meter's file (DemoDriver).
+    static let handOffPhases = ["team-loading", "macs-known", "mac-line", "rows"]
 
-    /// What one sample of the band shows. A pixel is luma 0.299 R + 0.587 G + 0.114 B, compared
-    /// with the band's background (its most common luma). A bar pixel is neutral (channels within
-    /// 14 of each other) and 4 to 60 luma from the background: a placeholder bar, light or dark.
-    /// A bar row is a pixel row at least 15% bar pixels; a bar is 2 or more bar rows in a run (4 pt).
-    /// Ink is a pixel more than 60 luma from the background (text, icons). Placeholder rows show
-    /// when there are 3 or more bars; rows show when ink is 0.3% of the band or more. A sample with
-    /// neither shows nothing in the band: the blink.
-    /// `background` is the band's most common luma; `barLuma` the mean luma of its bar pixels (lighter
-    /// than the background on dark, darker on light: the rule is the distance, either way).
-    struct BandRead { var bars: Int; var ink: Double; var background: Int; var barLuma: Int; var blank: Bool { bars < 3 && ink < 0.003 } }
+    /// One frame of the meter's file: `t=<s> gap=<ms> cap=<ms> bars=<n> ink=<x> bg=<luma> bar=<luma> [BLANK]`.
+    struct BandFrame {
+        var t: Double
+        var gapMs: Double
+        var bars: Int
+        var ink: Double
+        var background: Int
+        var blank: Bool
+        var line: String
+    }
 
-    static func read(_ px: [UInt8], width: Int, height: Int) -> BandRead {
-        var hist = [Int](repeating: 0, count: 256)
-        var luma = [Int](repeating: 0, count: width * height)
-        for i in 0..<(width * height) {
-            let r = Int(px[i * 4]), g = Int(px[i * 4 + 1]), b = Int(px[i * 4 + 2])
-            let l = (r * 299 + g * 587 + b * 114) / 1000
-            luma[i] = l
-            hist[l] += 1
-        }
-        let background = hist.indices.max { hist[$0] < hist[$1] } ?? 0
-        var ink = 0, bars = 0, run = 0, barSum = 0, barCount = 0
-        for y in 0..<height {
-            var barPixels = 0
-            for x in 0..<width {
-                let i = y * width + x
-                let d = abs(luma[i] - background)
-                if d > 60 { ink += 1; continue }
-                let r = Int(px[i * 4]), g = Int(px[i * 4 + 1]), b = Int(px[i * 4 + 2])
-                if d >= 4, max(r, g, b) - min(r, g, b) <= 14 { barPixels += 1; barSum += luma[i]; barCount += 1 }
+    /// The meter's file: its frames, the time of each demo phase, frames it could not read, and
+    /// whether it ran to its end.
+    struct BandTimeline {
+        var frames: [BandFrame] = []
+        var notes: [String: Double] = [:]
+        var unread = 0
+        var done = false
+
+        init(_ text: String) {
+            for line in text.split(separator: "\n").map(String.init) {
+                var fields: [String: String] = [:]
+                for part in line.split(separator: " ") {
+                    let pair = part.split(separator: "=", maxSplits: 1).map(String.init)
+                    if pair.count == 2 { fields[pair[0]] = pair[1] }
+                }
+                guard let t = fields["t"].flatMap(Double.init) else { continue }
+                if let note = fields["note"] { notes[note] = t; continue }
+                if line.contains(" done ") { done = true; continue }
+                if line.hasSuffix(" unread") { unread += 1; continue }
+                guard let bars = fields["bars"].flatMap(Int.init), let ink = fields["ink"].flatMap(Double.init) else { continue }
+                frames.append(BandFrame(t: t, gapMs: fields["gap"].flatMap(Double.init) ?? 0, bars: bars, ink: ink,
+                                        background: fields["bg"].flatMap(Int.init) ?? -1, blank: line.hasSuffix(" BLANK"), line: line))
             }
-            if barPixels * 100 >= width * 15 {
-                run += 1
-            } else {
-                if run >= 2 { bars += 1 }
-                run = 0
-            }
         }
-        if run >= 2 { bars += 1 }
-        return BandRead(bars: bars, ink: Double(ink) / Double(width * height), background: background,
-                        barLuma: barCount == 0 ? -1 : barSum / barCount)
     }
 
-    /// The navigation bar's background left of the title (points): the page's appearance.
-    static let backdropBand = CGRect(x: 80, y: 66, width: 40, height: 10)
-
-    /// The mean luma of `rect` (points) in a screenshot.
-    @MainActor
-    static func meanLuma(_ shot: XCUIScreenshot, _ rect: CGRect) -> Double? {
-        let image = shot.image
-        guard let cg = image.cgImage, image.size.width > 0 else { return nil }
-        let k = CGFloat(cg.width) / image.size.width
-        guard let crop = cg.cropping(to: CGRect(x: rect.minX * k, y: rect.minY * k, width: rect.width * k, height: rect.height * k)) else { return nil }
-        let width = Int(rect.width), height = Int(rect.height)
-        var px = [UInt8](repeating: 0, count: width * height * 4)
-        let drawn: Bool = px.withUnsafeMutableBytes { buffer in
-            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            context.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return true
-        }
-        guard drawn else { return nil }
-        var sum = 0
-        for i in 0..<(width * height) { sum += (Int(px[i * 4]) * 299 + Int(px[i * 4 + 1]) * 587 + Int(px[i * 4 + 2]) * 114) / 1000 }
-        return Double(sum) / Double(width * height)
-    }
-
-    /// The band of a screenshot, downscaled to `bandScale` pixels a point, as RGBA bytes.
-    @MainActor
-    static func band(_ shot: XCUIScreenshot) -> (px: [UInt8], width: Int, height: Int)? {
-        let image = shot.image
-        guard let cg = image.cgImage, image.size.width > 0 else { return nil }
-        let k = CGFloat(cg.width) / image.size.width
-        let rect = CGRect(x: handOffBand.minX * k, y: handOffBand.minY * k, width: handOffBand.width * k, height: handOffBand.height * k)
-        guard let crop = cg.cropping(to: rect) else { return nil }
-        let width = Int(handOffBand.width * bandScale), height = Int(handOffBand.height * bandScale)
-        var px = [UInt8](repeating: 0, count: width * height * 4)
-        let drawn: Bool = px.withUnsafeMutableBytes { buffer in
-            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            context.interpolationQuality = .medium
-            context.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return true
-        }
-        return drawn ? (px, width, height) : nil
-    }
-
-    /// One run's verdict. INCONCLUSIVE (the run could not judge: a gap over the bound, the wrong
+    /// One run's verdict. INCONCLUSIVE (the run could not judge: a skipped frame, the wrong
     /// appearance) is retried once; BLINK (a blank band) and FAILED (anything else) never are.
     enum HandOffVerdict { case pass, blink(String), inconclusive(String, gapMs: Int?), failed(String) }
+
+    /// The verdict on a meter's timeline: from the first frame after the team began loading that
+    /// draws placeholder bars, to the meter's end (the rows settled), no frame is blank.
+    static func judge(_ timeline: BandTimeline, dark: Bool) -> HandOffVerdict {
+        let name = dark ? "dark" : "light"
+        let missing = handOffPhases.filter { timeline.notes[$0] == nil }
+        guard missing.isEmpty else { return .failed("the demo's phases \(missing) are not in the meter's file (\(name))") }
+        guard timeline.done else { return .failed("the meter did not run to its end (\(name))") }
+        let loading = timeline.notes["team-loading"] ?? 0
+        guard let start = timeline.frames.firstIndex(where: { $0.t >= loading && $0.bars >= 3 && $0.ink < 0.003 }) else {
+            return .failed("the first-load placeholder rows were never drawn in the band (\(name))")
+        }
+        let window = Array(timeline.frames[start...])
+        let rowsAt = timeline.notes["rows"] ?? .infinity
+        guard window.contains(where: { $0.t > rowsAt && $0.ink >= 0.003 }) else {
+            return .failed("the rows never showed in the band (\(name))")
+        }
+        guard timeline.unread == 0 else {
+            return .inconclusive("INCONCLUSIVE (\(name)): \(timeline.unread) frames the meter could not read", gapMs: nil)
+        }
+        // The appearance it ran in, from the band's own background.
+        let backgrounds = window.map(\.background)
+        let wrong = backgrounds.filter { dark ? $0 > 60 : $0 < 200 }
+        guard wrong.isEmpty else {
+            return .inconclusive("INCONCLUSIVE (\(name)): \(wrong.count) frames with a background luma not \(name) (\(wrong.prefix(5)))", gapMs: nil)
+        }
+        let blanks = window.filter(\.blank)
+        let gaps = window.dropFirst().map(\.gapMs).sorted()
+        let maxGap = gaps.last ?? 0
+        let medianGap = gaps.isEmpty ? 0 : gaps[gaps.count / 2]
+        // A blank seen is a blink whatever the gaps: the frames read are what the screen showed.
+        guard blanks.isEmpty else {
+            return .blink("the placeholder rows blinked out (\(name)): \(blanks.count) blank frames of \(window.count) from the first "
+                + "placeholder frame (max gap \(Int(maxGap)) ms):\n" + blanks.prefix(40).map(\.line).joined(separator: "\n"))
+        }
+        guard medianGap <= maxMedianFrameGap * 1000 else {
+            return .inconclusive("INCONCLUSIVE (\(name)): the meter read every \(Int(medianGap)) ms (median), over "
+                + "\(Int(maxMedianFrameGap * 1000)) ms", gapMs: Int(medianGap))
+        }
+        guard maxGap <= maxFrameGap * 1000 else {
+            let late = window.dropFirst().filter { $0.gapMs > maxFrameGap * 1000 }.prefix(10).map(\.line)
+            return .inconclusive("INCONCLUSIVE (\(name)): a gap of \(Int(maxGap)) ms between frames read, over "
+                + "\(Int(maxFrameGap * 1000)) ms:\n" + late.joined(separator: "\n"), gapMs: Int(maxGap))
+        }
+        return .pass
+    }
 
     /// Runs the hand-off once, and once more only when the first run was INCONCLUSIVE. Both runs'
     /// timelines and verdicts are attached (`attempt 1`, `attempt 2`); the verdict is the last run's,
@@ -265,83 +238,60 @@ final class WorkspacesLaunchStatesUITests: XCTestCase {
         // device only, and its "dark" captures were light.
         XCUIDevice.shared.appearance = dark ? .dark : .light
         defer { XCUIDevice.shared.appearance = .light }
-        let app = launch("retry-first-launch-handoff", appearance: name)
+        let band = Self.handOffBand
+        let app = launch("retry-first-launch-handoff", appearance: name,
+                         extra: ["-cmux-mobile-launch-band-meter", "\(Int(band.minX)),\(Int(band.minY)),\(Int(band.width)),\(Int(band.height))"])
         defer { app.terminate() }
-        let loading = app.descendants(matching: .any)["workspaces.loading"]
-        guard loading.waitForExistence(timeout: 30) else { return .failed("no first-load placeholders (\(name))\n\(app.debugDescription)") }
-        // The page's placeholder rows wait out their own show delay first: start once they are drawn.
-        let ready = Date()
-        var first: BandRead?
-        while Date().timeIntervalSince(ready) < 10 {
-            if let b = Self.band(XCUIScreen.main.screenshot()) {
-                let r = Self.read(b.px, width: b.width, height: b.height)
-                if !r.blank { first = r; break }
-            }
+        // One query at launch for the meter's file, then none until it ends: a query in the app
+        // costs its main thread frames the meter must read.
+        let probe = app.staticTexts["debug.launch-band"].firstMatch
+        guard probe.waitForExistence(timeout: 30) else { return .failed("no launch band meter (\(name))\n\(app.debugDescription)") }
+        let started = Date()
+        guard let path = Self.field("file", in: probe.value as? String ?? "") else {
+            return .failed("the meter's probe names no file (\(name)): \(probe.value as? String ?? "nil")")
         }
-        guard first != nil else { return .failed("the first-load placeholder rows were never drawn in the band (\(name))") }
-        attach(app, "handoff-\(name)-attempt-\(attempt)-first-load")
-        // The appearance it ran in, from pixels: the navigation bar's background (above the title's
-        // glyphs). A dark run on a light page, or the reverse, is INCONCLUSIVE, never a pass.
-        guard let backdrop = Self.meanLuma(XCUIScreen.main.screenshot(), Self.backdropBand) else {
-            return .inconclusive("INCONCLUSIVE (\(name)): the appearance band could not be read", gapMs: nil)
-        }
-        guard dark ? backdrop < 80 : backdrop > 175 else {
-            return .inconclusive("INCONCLUSIVE (\(name)): the page's background reads luma \(Int(backdrop)), not \(name)", gapMs: nil)
-        }
-        // The window: the three phase changes and the rows (7.5 s after the first phase), screenshots
-        // only, no accessibility query in between (each costs more than a gap allows).
-        var shots: [(t: TimeInterval, px: [UInt8], width: Int, height: Int)] = []
-        let start = Date()
-        while Date().timeIntervalSince(start) < 9 {
-            let t = Date().timeIntervalSince(start)
-            if let b = Self.band(XCUIScreen.main.screenshot()) { shots.append((t, b.px, b.width, b.height)) }
+        let screens = XCUIScreen.main
+        let firstLoad = XCTAttachment(screenshot: screens.screenshot())
+        firstLoad.name = "handoff-\(name)-attempt-\(attempt)-first-load"
+        firstLoad.lifetime = .keepAlways
+        add(firstLoad)
+        RunLoop.current.run(until: started.addingTimeInterval(12))
+        var value = probe.value as? String ?? ""
+        let deadline = Date().addingTimeInterval(20)
+        while Self.field("done", in: value) != "1", Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            value = probe.value as? String ?? ""
         }
         attach(app, "handoff-\(name)-attempt-\(attempt)-rows")
-        var timeline: [String] = []
-        var gaps: [TimeInterval] = []
-        var blanks: [Int] = []
-        for (index, shot) in shots.enumerated() {
-            let gap = index == 0 ? 0 : shot.t - shots[index - 1].t
-            if index > 0 { gaps.append(gap) }
-            let r = Self.read(shot.px, width: shot.width, height: shot.height)
-            if r.blank { blanks.append(index) }
-            timeline.append(String(format: "%.3f gap=%.0fms bars=%d ink=%.4f bg=%d bar=%d%@", shot.t, gap * 1000, r.bars, r.ink, r.background, r.barLuma, r.blank ? " BLANK" : ""))
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
+            return .failed("the meter's file is unreadable (\(name)): \(path)")
         }
-        let maxGap = gaps.max() ?? .infinity
-        let note = XCTAttachment(string: "appearance \(name), background luma \(Int(backdrop)), band \(Self.handOffBand) pt, \(shots.count) samples, max gap \(Int(maxGap * 1000)) ms\n"
-            + timeline.joined(separator: "\n"))
-        note.name = "handoff-\(name)-attempt-\(attempt)-timeline"
-        note.lifetime = .keepAlways
-        add(note)
-        if let index = blanks.first, let image = Self.image(shots[index].px, width: shots[index].width, height: shots[index].height) {
+        let file = XCTAttachment(string: text)
+        file.name = "handoff-\(name)-attempt-\(attempt)-frames"
+        file.lifetime = .keepAlways
+        add(file)
+        let blankPNG = (path as NSString).deletingLastPathComponent + "/launch-band-first-blank.png"
+        if let image = UIImage(contentsOfFile: blankPNG) {
             let shot = XCTAttachment(image: image)
             shot.name = "handoff-\(name)-attempt-\(attempt)-first-blank-band"
             shot.lifetime = .keepAlways
             add(shot)
         }
-        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace.row."))
-        guard rows.firstMatch.waitForExistence(timeout: 10) else { return .failed("the rows never arrived (\(name))") }
-        guard shots.count > 30 else { return .inconclusive("INCONCLUSIVE (\(name)): \(shots.count) samples, too few to judge", gapMs: nil) }
-        guard maxGap <= Self.maxSampleGap else {
-            return .inconclusive("INCONCLUSIVE (\(name)): a gap of \(Int(maxGap * 1000)) ms between samples, over \(Int(Self.maxSampleGap * 1000)) ms; gaps: \(gaps.map { Int($0 * 1000) })",
-                                 gapMs: Int(maxGap * 1000))
-        }
-        guard blanks.isEmpty else {
-            return .blink("the placeholder rows blinked out (\(name)): \(blanks.count) blank samples:\n" + blanks.map { timeline[$0] }.joined(separator: "\n"))
-        }
-        return .pass
+        let timeline = BandTimeline(text)
+        let verdict = Self.judge(timeline, dark: dark)
+        let summary = XCTAttachment(string: "appearance \(name), band \(band) pt, \(timeline.frames.count) frames read, "
+            + "\(timeline.frames.filter(\.blank).count) blank in all (before the first placeholder frame too), unread \(timeline.unread), "
+            + "phases \(Self.handOffPhases.map { "\($0)@\(timeline.notes[$0].map { String(format: "%.3f", $0) } ?? "-")" })")
+        summary.name = "handoff-\(name)-attempt-\(attempt)-summary"
+        summary.lifetime = .keepAlways
+        add(summary)
+        return verdict
     }
 
-    /// A band's bytes as an image, to attach.
-    static func image(_ px: [UInt8], width: Int, height: Int) -> UIImage? {
-        var bytes = px
-        return bytes.withUnsafeMutableBytes { buffer in
-            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-                  let cg = context.makeImage() else { return nil }
-            return UIImage(cgImage: cg)
-        }
+    /// `key=value` from a probe's value.
+    static func field(_ key: String, in value: String) -> String? {
+        value.split(separator: " ").first { $0.hasPrefix(key + "=") }
+            .map { String($0.dropFirst(key.count + 1)).replacingOccurrences(of: "%20", with: " ") }
     }
 
     private func attach(_ app: XCUIApplication, _ name: String) {

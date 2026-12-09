@@ -55,3 +55,6 @@ extension WindowRootView {
         }
     }
 }
+
+/// The sidebar's border lies over half a point of the pane beside it (`PaneTabRowFieldRow`, `TabStripView`).
+extension WindowRootView: PaneLeadingLineHosting { func leadingLineCover(of row: CGRect) -> CGFloat { SidebarBorderCover.cover(of: sidebar, leadingEdgeOf: row) }; func trailingLineCover(of row: CGRect) -> CGFloat { SidebarBorderCover.trailingCover(of: sidebar, trailingEdgeOf: row) } }

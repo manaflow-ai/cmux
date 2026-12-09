@@ -95,7 +95,7 @@ cache="$TMP/probe-cache"
 resolve CMUX_TUI_TREE_PROBE_CACHE="$cache"
 [[ "$status" == 0 ]] || fail "first cached resolve failed (exit $status):" "$out" "$err"
 first="$out"
-grep -qx "commit=$published" <<<"$out" || fail "expected commit=$published, got:" "$out" "$err"
+grep -qx "commit=$published" < <(printf '%s\n' "$out") || fail "expected commit=$published, got:" "$out" "$err"
 cold=$(tree_reads)
 (( cold > 0 )) || fail "the first call must probe the CDN"
 
@@ -110,9 +110,9 @@ chmod +x "$TMP/bin/python3"
 : > "$TMP/keys.log"
 resolve CMUX_TUI_TREE_PROBE_CACHE="$cache"
 [[ "$status" == 0 ]] || fail "second cached resolve failed (exit $status):" "$out" "$err"
-grep -qx "commit=$published" <<<"$out" && grep -qx "key=$(key "$published")" <<<"$out" \
-  && grep -qx "source_commit=$published" <<<"$out" || fail "a cached good verdict must give the same commit and key:" "$out" "$err"
-[[ "$(grep -v '^behind_hours=' <<<"$out")" == "$(grep -v '^behind_hours=' <<<"$first")" ]] \
+grep -qx "commit=$published" < <(printf '%s\n' "$out") && grep -qx "key=$(key "$published")" < <(printf '%s\n' "$out") \
+  && grep -qx "source_commit=$published" < <(printf '%s\n' "$out") || fail "a cached good verdict must give the same commit and key:" "$out" "$err"
+[[ "$(grep -v '^behind_hours=' < <(printf '%s\n' "$out"))" == "$(grep -v '^behind_hours=' < <(printf '%s\n' "$first"))" ]] \
   || fail "the cached call's output differs:" "$first" "---" "$out"
 [[ "$(tree_reads)" == 0 ]] || fail "the cached call re-read $(tree_reads) tree URLs (cold call: $cold):" "$(cat "$TMP/curl.log")"
 grep -q "/tree/$(key "$mismatch")/" "$TMP/curl.log" || fail "an unverifiable tree must be probed again, not cached:" "$(cat "$TMP/curl.log")"
@@ -125,14 +125,14 @@ rm -f "$TMP/bin/python3"
 # an expired one (TTL 0) is re-probed and the newer tree wins.
 publish "$tip" ""
 resolve CMUX_TUI_TREE_PROBE_CACHE="$cache"
-grep -qx "commit=$published" <<<"$out" || fail "within the TTL the absent verdict holds, got:" "$out" "$err"
+grep -qx "commit=$published" < <(printf '%s\n' "$out") || fail "within the TTL the absent verdict holds, got:" "$out" "$err"
 resolve CMUX_TUI_TREE_PROBE_CACHE="$cache" CMUX_TUI_TREE_PROBE_CACHE_TTL=0
-[[ "$status" == 0 ]] && grep -qx "commit=$tip" <<<"$out" || fail "an expired absent verdict must be re-probed and find $tip (exit $status):" "$out" "$err"
+[[ "$status" == 0 ]] && grep -qx "commit=$tip" < <(printf '%s\n' "$out") || fail "an expired absent verdict must be re-probed and find $tip (exit $status):" "$out" "$err"
 
 # Off unless asked (the tick sets it through GITHUB_WORKFLOW_REF): nothing written.
 other="$TMP/unused-cache"
 resolve CMUX_TUI_TREE_PROBE_CACHE=""
-[[ "$status" == 0 ]] && grep -qx "commit=$tip" <<<"$out" || fail "uncached resolve must find $tip:" "$out" "$err"
+[[ "$status" == 0 ]] && grep -qx "commit=$tip" < <(printf '%s\n' "$out") || fail "uncached resolve must find $tip:" "$out" "$err"
 [[ ! -e "$other" ]] || fail "no cache dir may appear when unset"
 # The tick's workflow ref turns it on under RUNNER_TEMP.
 resolve RUNNER_TEMP="$TMP/rt" GITHUB_WORKFLOW_REF="manaflow-ai/cmux/.github/workflows/nightly-next-tick.yml@refs/heads/main"

@@ -83,7 +83,7 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.run_gate()[0], 1)
 
     def test_by_default_an_added_error_is_a_warning_and_passes(self):
-        # Leo, 2026-11-20: "WHY IS LINT EVEN STOPPING SHIT INSTEAD OF JUST BEING OOPS".
+        # Leo, 2026-11-20: "Why is lint even stopping stuff instead of just being oops".
         self.write("webviews", report())
         self.run_gate("--update-baseline")
         self.write("webviews", report(diag("src/b.tsx", "effect-needs-cleanup", line=7)))

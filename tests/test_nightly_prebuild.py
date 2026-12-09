@@ -1,10 +1,14 @@
 """nightly_prebuild.py: the gate, the bounded take wait and its fallbacks (no network, no real clock)."""
 
+import contextlib
+import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
 import nightly_prebuild as pb  # noqa: E402
@@ -77,6 +81,38 @@ class Take(unittest.TestCase):
     def test_wait_is_bounded(self):
         self.assertLessEqual(pb.RUN_WAIT_SECONDS, 30 * 60)
 
+    def test_download_timeout_compiles_and_discards_partial_archive(self):
+        for waited, expected_timeout in [(0, pb.DOWNLOAD_WAIT_SECONDS), (pb.RUN_WAIT_SECONDS - 10, 10)]:
+            with self.subTest(waited=waited), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                output, github_env = root / "output", root / "env"
+                workdir = root / "downloads"
+                stage = root / "staging"
+                log = io.StringIO()
+
+                def stall(command, *, check, timeout, env):
+                    self.assertEqual(timeout, expected_timeout)
+                    self.assertTrue(check)
+                    (Path(env["TMPDIR"]) / "partial.zip").write_bytes(b"incomplete")
+                    raise subprocess.TimeoutExpired(command, timeout)
+
+                with (
+                    patch.dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_ENV=str(github_env)),
+                    patch.object(pb, "STAGING", stage),
+                    patch.object(pb, "take_wait", return_value=("ready", "")),
+                    patch.object(pb.time, "monotonic", side_effect=[0, waited]),
+                    patch.object(pb.subprocess, "run", side_effect=stall) as run,
+                    contextlib.redirect_stdout(log),
+                ):
+                    self.assertEqual(pb.main(["take", "--workdir", str(workdir)]), 0)
+
+                run.assert_called_once()
+                self.assertIn(f"compiling here: downloading the archive timed out after {expected_timeout}s", log.getvalue())
+                self.assertEqual(output.read_text(), "hit=false\n")
+                self.assertFalse(github_env.exists())
+                self.assertFalse(stage.exists())
+                self.assertEqual(list(workdir.iterdir()), [])
+
 
 class Install(unittest.TestCase):
     def test_install_replaces_a_kept_build_tree_that_is_not_empty(self):
@@ -104,6 +140,16 @@ class StoreSigning(unittest.TestCase):
         script = (root / "scripts/ci/nightly-steps/prebuild-sign-store.sh").read_text()
         self.assertIn("store-package-sign.py", script)
         self.assertIn("AppPlatform/store", script)
+
+    def test_malformed_store_key_falls_back_to_keyless_publish(self):
+        root = Path(__file__).resolve().parents[1]
+        script = (root / "scripts/ci/store-signing-key.sh").read_text()
+        self.assertIn("not an approved Ed25519 private key", script)
+        self.assertIn("ship unsigned (Unverified)", script)
+        self.assertIn("store-keys.json", script)
+        self.assertIn("hashlib.sha256(raw).hexdigest()[:16]", script)
+        self.assertIn("base64.b64decode", script)
+        self.assertIn("rm -rf \"$dir\"", script)
 
 
 if __name__ == "__main__":

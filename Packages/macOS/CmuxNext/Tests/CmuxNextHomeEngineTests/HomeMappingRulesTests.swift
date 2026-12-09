@@ -7,12 +7,14 @@ import Testing
 /// The `mapping.*` ops through the FFI (smoke: the rules' cases live in cmux-home-rules'
 /// `tests/mapping_*.rs`).
 struct HomeMappingRulesTests {
+    /// The owner's wire as it comes: dates as JavaScript's `toISOString` writes them (milliseconds), a mention as a
+    /// text run's `mention` (`ConversationTextRun`).
     @Test func aCloudMessageMapsThroughTheRules() throws {
         let wire = try JSONDecoder().decode(ConversationMessage.self, from: Data("""
         {"id": "msg_1", "conversation": "conv_1", "seq": 7, "client_msg_id": "c1", "author": "user_worker",
-         "created_at": "2026-11-26T10:00:00Z",
+         "created_at": "2026-11-26T10:00:00.000Z",
          "parts": [
-           {"type": "text", "text": "hi @me", "mentions": [{"start": 3, "length": 3, "participant": "user_worker"}]},
+           {"type": "text", "text": "hi @me", "runs": [{"start": 3, "length": 3, "mention": "user_worker"}]},
            {"type": "question", "session": "s1", "items": [{"id": "q1", "prompt": "Ship?", "options": [{"id": "y", "label": "Yes"}]}]},
            {"type": "widget", "fallback": "PR #1: open", "url": "https://example.com/1"}
          ]}

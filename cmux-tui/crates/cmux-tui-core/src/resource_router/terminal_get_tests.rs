@@ -207,7 +207,10 @@ fn terminal_get_reads_an_ended_terminal_that_the_list_gives() {
         response["ok"], true,
         "terminal.get failed for a terminal that terminal.list gives ({cost:?}): {response}"
     );
-    assert_eq!(&response["result"], row, "terminal.get differs from the row of terminal.list");
+    // A get also carries output_end_offset (lists leave it out).
+    let mut got = response["result"].clone();
+    got.as_object_mut().unwrap().remove("output_end_offset");
+    assert_eq!(&got, row, "terminal.get differs from the row of terminal.list");
     assert_eq!(
         WorkspaceRegistry::full_topology_reads_for_test(),
         topology_reads,

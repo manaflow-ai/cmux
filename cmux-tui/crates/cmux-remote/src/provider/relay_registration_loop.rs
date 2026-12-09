@@ -264,6 +264,55 @@ impl RegisterLog {
     }
 }
 
+/// How long a registration told its VM pauses sends nothing when no pause follows (a hold the
+/// platform then refused): it pings again after this.
+pub(super) const PAUSE_HOLD: Duration = Duration::from_secs(120);
+
+type PausingAck = oneshot::Sender<()>;
+
+/// The live registration loops, for [`announce_registrations_pausing`].
+fn pausing_listeners() -> &'static std::sync::Mutex<Vec<mpsc::UnboundedSender<PausingAck>>> {
+    // test-hook-allow: not a test hook; the registrations this process runs, each added by its own loop
+    static LISTENERS: std::sync::OnceLock<
+        std::sync::Mutex<Vec<mpsc::UnboundedSender<PausingAck>>>,
+    > = std::sync::OnceLock::new();
+    LISTENERS.get_or_init(Default::default)
+}
+
+fn listen_for_pausing() -> mpsc::UnboundedReceiver<PausingAck> {
+    // A process other than acpmux hears the pause from the platform's mark (relay_pausing_mark.rs).
+    relay_pausing_mark::watch_once();
+    let (sender, receiver) = mpsc::unbounded_channel();
+    let mut listeners = pausing_listeners().lock().unwrap_or_else(|e| e.into_inner());
+    listeners.retain(|listener| !listener.is_closed());
+    listeners.push(sender);
+    receiver
+}
+
+/// Tell every relay registration this process runs that its VM is about to pause
+/// (`_acpmux/watchdog_hold`, just before the pause): each sends one last Ping that says so and
+/// waits for its Pong, then sends nothing until the VM runs again. The relay then keeps the
+/// registration open past its 45 s idle close. Before, the registration pinged every 10-15 s, and
+/// the relay closed it 45 s after the last ping; a Pong or that close resumed the paused VM
+/// (census `resume_to_echo.wake_sockets`, `established:443:cmux:relay`,
+/// `close_wait:443:cmux:relay`). Returns how many registrations the relay answered within `bound`.
+pub async fn announce_registrations_pausing(bound: Duration) -> usize {
+    let listeners: Vec<_> = {
+        let mut listeners = pausing_listeners().lock().unwrap_or_else(|e| e.into_inner());
+        listeners.retain(|listener| !listener.is_closed());
+        listeners.clone()
+    };
+    let answered = futures_util::future::join_all(listeners.iter().map(|listener| async move {
+        let (ack, answered) = oneshot::channel();
+        if listener.send(ack).is_err() {
+            return false;
+        }
+        tokio::time::timeout(bound, answered).await.is_ok_and(|answered| answered.is_ok())
+    }))
+    .await;
+    answered.into_iter().filter(|answered| *answered).count()
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_registration_once(
     daemon: Arc<dyn RelayIncoming>,
@@ -317,8 +366,21 @@ async fn run_registration_once(
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut nonce = 0_u64;
     let far = || Instant::now() + Duration::from_secs(86_400);
+    let mut pausing = listen_for_pausing();
+    // The pausing Ping's nonce and who waits for its Pong.
+    let mut pausing_ack: Option<(u64, PausingAck)> = None;
     loop {
         let message = tokio::select! {
+            Some(ack) = pausing.recv() => {
+                nonce = nonce.wrapping_add(1);
+                liveness.hold(Instant::now(), PAUSE_HOLD);
+                standbys.pause();
+                pausing_ack = Some((nonce, ack));
+                match send_control(&mut socket, &RelayControl::Ping { nonce, pausing: true }).await {
+                    Ok(()) => continue,
+                    Err(error) => Err(error),
+                }
+            }
             _ = circuits.join_next(), if !circuits.is_empty() => continue,
             ended = standbys.next(), if !standbys.is_empty() => {
                 let Some(end) = ended else { continue };
@@ -338,7 +400,7 @@ async fn run_registration_once(
                 continue;
             }
             _ = tokio::time::sleep_until(renew_at.unwrap_or_else(far)),
-                if renew_at.is_some() && renewal.is_none() =>
+                if renew_at.is_some() && renewal.is_none() && !liveness.is_held() =>
             {
                 renew_at = None;
                 renewal = Some(Box::pin(authenticate_daemon_control(config, credentials, tls)));
@@ -354,6 +416,7 @@ async fn run_registration_once(
                         retire_until = Instant::now() + config.control_timeout;
                         liveness = registration_liveness(control.lease_seconds);
                         renew_at = control.renew_at;
+                        standbys.resume(&ticket);
                     }
                     Err(error) => {
                         if let Some(label) = &log.label {
@@ -388,7 +451,14 @@ async fn run_registration_once(
                 continue;
             }
             _ = interval.tick() => {
-                match liveness.check(Instant::now(), wall_now()) {
+                let check = liveness.check(Instant::now(), wall_now());
+                if !liveness.is_held()
+                    && standbys.is_paused()
+                    && !matches!(check, Check::Resumed | Check::Dead)
+                {
+                    standbys.resume(&ticket);
+                }
+                match check {
                     Check::Idle => continue,
                     Check::Stalled(gap) => {
                         if let Some(label) = &log.label {
@@ -402,7 +472,9 @@ async fn run_registration_once(
                     }
                     Check::Ping => {
                         nonce = nonce.wrapping_add(1);
-                        match send_control(&mut socket, &RelayControl::Ping { nonce }).await {
+                        match send_control(&mut socket, &RelayControl::Ping { nonce, pausing: false })
+                            .await
+                        {
                             Ok(()) => continue,
                             Err(error) => Err(error),
                         }
@@ -427,6 +499,7 @@ async fn run_registration_once(
                 liveness.on_inbound();
                 match message {
                     RelayControl::Incoming { circuit, lane, generation, join_ticket } => {
+                        standbys.resume(&ticket);
                         spawn_incoming(
                             circuits,
                             &daemon,
@@ -441,8 +514,16 @@ async fn run_registration_once(
                         );
                         continue;
                     }
-                    RelayControl::Ping { nonce } => {
+                    RelayControl::Ping { nonce, .. } => {
                         send_control(&mut socket, &RelayControl::Pong { nonce }).await?;
+                        continue;
+                    }
+                    RelayControl::Pong { nonce: answered }
+                        if pausing_ack.as_ref().is_some_and(|(nonce, _)| *nonce == answered) =>
+                    {
+                        if let Some((_, ack)) = pausing_ack.take() {
+                            let _ = ack.send(());
+                        }
                         continue;
                     }
                     RelayControl::Error { code, retryable, .. } => relay_operation_rejection(
@@ -477,6 +558,7 @@ async fn run_registration_once(
         ticket = control.ticket;
         liveness = registration_liveness(control.lease_seconds);
         renew_at = control.renew_at;
+        standbys.resume(&ticket);
     }
 }
 

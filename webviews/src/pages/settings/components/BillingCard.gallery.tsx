@@ -19,7 +19,6 @@ async function load() {
           signedOut={state === "signedOut"}
           loading={state === "loading"}
           onRetry={noop}
-          onUpgrade={noop}
           onManageBilling={noop}
         />
       </section>
@@ -35,6 +34,7 @@ export default componentEntry<Props>({
   widths: { narrow: 520, normal: 760 },
   covers: [
     "pages/settings/components/BillingCard.tsx",
+    "pages/settings/components/BillingInference.tsx",
     "pages/settings/components/BillingUsageDetail.tsx",
     "pages/settings/mockBilling.ts",
   ],
@@ -42,14 +42,18 @@ export default componentEntry<Props>({
   load,
   styles: () => Promise.all([import("../page.css"), import("../tailwind.css")]),
   variants: {
-    "no-plan": { note: "No plan: Choose Plan button, no meters.", props: { state: "noPlan" } },
+    "no-plan": { note: "No plan: Choose Plan opens the billing page; no usage.", props: { state: "noPlan" } },
     "plan-no-card": {
-      note: "A plan the server reports with no card on file: usage shows with Manage Billing.",
+      note: "A plan the server reports with no card on file: machine time, the rest under Details, Manage subscription.",
       props: { state: "planNoCard" },
     },
     "mid-usage": {
-      note: "NEXT Pro mid-period: meters, How usage counts (time left on the standard machine), the period, and machine hours by day.",
+      note: "NEXT Pro mid-period: Cloud machine time as one bar, the other meters under Details, Manage subscription, How usage counts and machine hours by day.",
       props: { state: "midUsage" },
+    },
+    "included-models": {
+      note: "NEXT Pro with AI models included: this month's model use, in plan credits, of the plan's monthly amount.",
+      props: { state: "includedModels" },
     },
     "zero-usage": { note: "NEXT Plus new period: every meter at zero of its limit.", props: { state: "zeroUsage" } },
     "at-cap": {
@@ -63,6 +67,14 @@ export default componentEntry<Props>({
     "hidden-machines": {
       note: "A member who cannot see every machine: usage by day with the may-read-low note.",
       props: { state: "hiddenMachines" },
+    },
+    "inference-credits": {
+      note: "NEXT Plus with model usage: the window closest to its limit as one bar with its data tier, and the credits bought on top as a short value.",
+      props: { state: "inferenceCredits" },
+    },
+    "two-balances": {
+      note: "NEXT Pro with both balances: Model usage and Cloud machine time, each one bar, each with what was bought on top as a short value; one button, Manage subscription.",
+      props: { state: "twoBalances" },
     },
     "signed-out": { note: "No one is signed in: one plain line, no buttons.", props: { state: "signedOut" } },
     loading: { note: "The first read in flight.", props: { state: "loading" } },

@@ -31,10 +31,12 @@ struct ComposerTextView: UIViewRepresentable {
     /// A copied image or file pasted into the field (edit menu Paste or
     /// Command-V): it becomes an attachment. Nil: the composer takes none.
     var onPasteAttachments: (() -> Void)?
+    /// A finger on the field, at a point in its visible bounds, or nil when it lifted
+    /// (`ComposerPressObserver`): the drawn field surface lights under it.
+    var onPress: (@MainActor (CGPoint?) -> Void)?
 
     /// Classic cmux iOS's 14 lines (#41900 cut it to six; the iOS owner
-    /// kept the classic design, 2026-11-13, and asked to undo #55892's six,
-    /// 2026-11-28).
+    /// kept the classic design, 2026-11-13).
     static let maxLines = 14
     /// Read so a live text size change updates the view (Codex QA F10): the
     /// insets follow the new line height and SwiftUI measures it again.
@@ -73,16 +75,15 @@ struct ComposerTextView: UIViewRepresentable {
         view.accessibilityIdentifier = "terminal.composer.field"
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(.required, for: .vertical)
+        view.addGestureRecognizer(ComposerPressObserver { [weak coordinator = context.coordinator] point in
+            coordinator?.parent.onPress?(point)
+        })
         context.coordinator.lastFocusRequest = focusRequest
         view.focusWhenInWindow = focusOnAppear
         return view
     }
 
     func updateUIView(_ view: ComposerUITextView, context: Context) {
-        ComposerKeyStamp.viewUpdate(view) { update(view, context: context) }
-    }
-
-    private func update(_ view: ComposerUITextView, context: Context) {
         context.coordinator.parent = self
         if context.coordinator.lastTypeSize != dynamicTypeSize {
             context.coordinator.lastTypeSize = dynamicTypeSize
@@ -91,7 +92,7 @@ struct ComposerTextView: UIViewRepresentable {
             view.invalidateIntrinsicContentSize()
             view.setNeedsLayout()
         }
-        if view.differs(from: text) { view.takeDraft(text) }
+        if view.text != text { view.text = text }
         view.placeholder = placeholder
         view.onPasteAttachments = onPasteAttachments == nil ? nil : { [weak coordinator = context.coordinator] in
             coordinator?.parent.onPasteAttachments?()
@@ -113,6 +114,12 @@ struct ComposerTextView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
+    /// A finger still on the field when it goes (find takes its place) never lifts for it: end
+    /// the touch light here, so it is not held when the field comes back.
+    static func dismantleUIView(_ uiView: ComposerUITextView, coordinator: Coordinator) {
+        coordinator.parent.onPress?(nil)
+    }
+
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ComposerTextView
         var lastFocusRequest = 0
@@ -130,11 +137,9 @@ struct ComposerTextView: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            // A native copy, so a long draft compares as a buffer downstream (`draftText()`).
-            parent.text = (textView as? ComposerReturnTextView)?.draftText() ?? textView.text
+            parent.text = textView.text
             (textView as? ComposerUITextView)?.updatePlaceholder()
-            // The height is settled once per edit, and SwiftUI asked again only when it changed.
-            (textView as? ComposerReturnTextView)?.settleAfterEdit()
+            textView.invalidateIntrinsicContentSize()
             (textView as? ComposerUITextView)?.followCaret()
         }
 

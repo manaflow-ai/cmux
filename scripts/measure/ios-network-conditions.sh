@@ -356,7 +356,7 @@ bench() {
 
 : >"$work/lines.txt"
 status=0
-IFS=, read -r -a surface_list <<<"$surfaces"
+IFS=, read -r -a surface_list < <(printf '%s\n' "$surfaces")
 # Labels whose tree got this checkout's harness files, space-separated: a plain string, since macOS
 # runs /bin/bash 3.2, which has no associative arrays (declare -A).
 overlaid=" "

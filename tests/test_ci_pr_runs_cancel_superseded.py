@@ -91,10 +91,6 @@ ALLOWED = {
     # `superseded`); a cancel would read as a red run. The batch job is never
     # cancelled. See OWN_SUPERSESSION in test_ci_required_checks_are_bounded.py.
     "cmux-next-batch.yml": "debounce runs supersede themselves; the batch is never cancelled",
-    # Opt-in measurements (a marker line in the body): a new head runs beside the one running, never cancelled
-    # (cloud-resume-matrix.yml's header), so an hour of samples on staging machines is not thrown away mid-cell.
-    "cloud-resume-matrix.yml": "opt-in resume measurement; a new head runs beside the running one, never cancelled",
-    "cloud-wake-echo.yml": "opt-in wake measurement, as cloud-resume-matrix.yml: a new head runs beside the running one",
     # One image bake and boot per pull request (#65993): a newer push queues behind the running one, which is never
     # cancelled, so its always() cleanup deletes the staging VM and image it made.
     "cloud-vm-image-canary.yml": "a running bake is never cancelled, so its always() cleanup removes its staging VM and image",
@@ -103,9 +99,13 @@ ALLOWED = {
 
 # Workflows whose every job's `if:` rules out a push (synchronize) run with its repository variables unset, so a
 # superseded push run holds no runner: heavy-at-land, the job runs only on the land's labeled event, in a group of its
-# own per pull request. A job that starts on a push again fails here (jobs_on is no longer empty).
+# own per pull request; or the work moved to a dispatched run that supersedes its own. A job that starts on a push again
+# fails here (jobs_on is no longer empty).
 PUSH_STARTS_NO_JOB = {
     "cmux-next-ios-verify-auto.yml": "request runs only on the ready-to-land or full-ci labeled event (CI_IOS_VERIFY_AT_LAND)",
+    # #71075: pr-router.yml dispatches the advisory run on feat-cmux-next; the pull_request run skips its one job and
+    # takes a group of its own, and a newer push's dispatch cancels the older dispatch (group pr-checks-dispatch-PR-push).
+    "pr-checks.yml": "advisory runs only on workflow_dispatch (pr-router.yml's route job dispatches it)",
 }
 
 
@@ -771,12 +771,9 @@ RELEASE_NAME = re.compile(r"nightly|release|promot|stable|dev-daily|appcast|nota
 RELEASE_BRANCHES = ("nightly-next", "rc/", "stable-next", "release/")
 RELEASE_EVENTS = ("schedule", "workflow_dispatch", "workflow_run", "repository_dispatch")
 
-# Release-named workflows whose cancelled run publishes nothing, and why.
-RELEASE_CANCEL_ALLOWED = {
-    "release-rails.yml": "tests the release rails on fakes; it deploys and publishes nothing",
-    "cmux-browser-host-release.yml": "a feat-cmux-next push only builds and packages; its tag push publishes, and "
-    "keeps cancel-in-progress false (github.ref_type == 'tag')",
-}
+# Release-named workflows whose cancelled run publishes nothing, and why. Empty since #75068: release-rails.yml and
+# cmux-browser-host-release.yml no longer cancel a push run (`github.event_name != 'push'`), so neither needs it.
+RELEASE_CANCEL_ALLOWED: dict[str, str] = {}
 
 
 def release_context(workflow: dict, event: str, ref: str, run: int, inputs: dict[str, Any] | None = None) -> dict:
@@ -1117,6 +1114,9 @@ def same_head_problems(workflow: dict, router_callee: bool = False) -> list[str]
     for event, action, label in events:
         earlier = same_head_context(workflow, event, "opened", True)
         later = same_head_context(workflow, event, action, False, label)
+        # The later event starts a run of its own at the same head: a new run id, never the opened run's.
+        later["github"]["run_id"] += 1
+        later["github"]["run_number"] += 1
         if label is not None:
             earlier["github"]["event"]["pull_request"]["draft"] = False
             action = f"{action} {label}"
@@ -1176,6 +1176,8 @@ def same_head_self_check() -> list[str]:
                         "CALLER_GROUP_SUFFIX")
     if same_head_problems({"on": {"pull_request": None}, "concurrency": {"group": group, "cancel-in-progress": True}}):
         failures.append("self-check: a workflow with no ready_for_review type gets no ready run")
+    if same_head_problems({**on, "concurrency": {"group": "w-${{ github.run_id }}", "cancel-in-progress": True}}):
+        failures.append("self-check: a ready run is a new run: a group keyed by the run id is never the draft run's")
     return failures
 
 

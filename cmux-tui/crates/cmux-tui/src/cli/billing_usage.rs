@@ -11,6 +11,13 @@
 //! The reads go where `cmux vm usage` sends them ([`super::Reader`]): the signed-in
 //! app's Cloud ops, or the cmux API with `CMUX_CLOUD_ACCESS_TOKEN` and `CMUX_CLOUD_API_URL`.
 //!
+//! The AI models included with the plan (`ai_models`) come from the cmux platform's model router,
+//! `GET <platform>/v1/inference/included`, signed with the person's own cmux token the way the
+//! cmux models harness signs its calls ([`read_included`]). Austin, 2026-12-04: "bundle some
+//! inference for some of the models into the pro plans and max plans and plus plans ... it should
+//! come with it." The router decides every amount; a plan with no allowance, or a router where the
+//! allowance is off, answers no meter.
+//!
 //! Leo, 2026-12-01: "and billing in teh settings page. and usage meters. we can build this out if
 //! it isn't already there. because we know what numbers to show, we need to at least put that
 //! first pass in"
@@ -56,7 +63,8 @@ pub(super) enum MeterState {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(super) struct Meter {
-    /// `machine_hours`, `machines_running`, `memory`, `saved_machines` or `spend_past_plan`.
+    /// `machine_hours`, `machines_running`, `memory`, `saved_machines`, `spend_past_plan` or
+    /// `ai_models`.
     pub id: &'static str,
     /// `hours`, `machines`, `gib` or `usd`.
     pub unit: &'static str,
@@ -94,7 +102,7 @@ pub(super) struct Summary {
     pub payment: Option<Payment>,
     /// Payments run in Stripe's test mode.
     pub test_mode: bool,
-    /// Reads that failed, so their meters are missing: `usage`, `machines`, `board`.
+    /// Reads that failed, so their meters are missing: `usage`, `machines`, `models`, `board`.
     pub missing: Vec<&'static str>,
     /// How usage counts: the standard machine and the server's rates (None without `cloud.usage.current`).
     pub rates: Option<Rates>,
@@ -163,7 +171,7 @@ pub(super) fn summarize(plan: &Value, usage: Option<&Value>, awake: Option<&Awak
     let mut meters = Vec::new();
 
     // Machine hours: `pool` (cloud.plan.get) and `plan` (cloud.usage.current) report awake
-    // vCPU-minutes (90,000 / 225,000 / 900,000), converted to standard-machine hours (4 vCPU = 240
+    // vCPU-minutes (9,000 / 225,000 / 900,000), converted to standard-machine hours (4 vCPU = 240
     // vCPU-minutes/hr, matching PoolPanel.tsx); else plan.get's own hours.
     let pool_num = |key: &str| number(pool.and_then(|pool| pool.get(key)));
     let minute = |key: &str| number(minutes.and_then(|plan| plan.get(key)));
@@ -253,9 +261,7 @@ pub(super) fn summarize(plan: &Value, usage: Option<&Value>, awake: Option<&Awak
     }
     Summary {
         has_plan: !matches!(plan_id.as_str(), "free" | "none" | ""),
-        plan_name: super::super::billing::plan_name(
-            plan_id.strip_prefix("next_").unwrap_or(&plan_id),
-        ),
+        plan_name: super::super::billing::plan_name(&plan_id),
         plan_id,
         upgrade_plan: text(plan.get("upgrade_plan")),
         period_end_ms: millis(used.get("period_end"))
@@ -272,6 +278,91 @@ pub(super) fn summarize(plan: &Value, usage: Option<&Value>, awake: Option<&Awak
     }
 }
 
+/// The path of the model router's answer for the plan's included AI models (cmux-platform
+/// src/server/inference/PlanInclusion.ts).
+pub(super) const INCLUDED_PATH: &str = "/v1/inference/included";
+/// The included read is one meter of the page: it never holds the summary up for long.
+const INCLUDED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The `ai_models` meter of the router's `/v1/inference/included` answer: this month's use of the
+/// models the plan includes against the plan's monthly amount, in plan credits (`*_credits`) when
+/// the router answers them, else in USD (a router from before credits). None when the answer includes nothing (`state`
+/// `off` or `none`) or is not that answer's shape.
+pub(super) fn included_meter(included: &Value) -> Option<Meter> {
+    if included.get("state").and_then(Value::as_str) != Some("included") {
+        return None;
+    }
+    if let Some(limit) = number(included.get("monthly_credits")).filter(|limit| *limit > 0.0) {
+        let used = number(included.get("used_credits")).unwrap_or(0.0);
+        return Some(meter("ai_models", "credits", used, Some(limit)));
+    }
+    let limit = number(included.get("monthly_usd")).filter(|limit| *limit >= 0.0)?;
+    let used = number(included.get("used_usd")).unwrap_or(0.0);
+    Some(meter("ai_models", "usd", used, Some(limit)))
+}
+
+/// Adds the included models' meter to `summary`; `included` None means the read failed.
+pub(super) fn with_included(mut summary: Summary, included: Option<&Value>) -> Summary {
+    match included {
+        Some(included) => summary.meters.extend(included_meter(included)),
+        None => summary.missing.push("models"),
+    }
+    summary
+}
+
+/// The router's answer for the person's plan: signed with their own cmux token
+/// (`CMUX_CLOUD_ACCESS_TOKEN` when it holds one, else the signed-in app's `cmux auth token`), at
+/// the platform of the API that issued it (`CMUX_PLATFORM_URL` names another). None when no
+/// token, no answer, or a refusal: the meter is then reported missing, never zero.
+fn read_included() -> Option<Value> {
+    let env = |key: &str| std::env::var(key).ok();
+    let source = match crate::cli::api_tokens::signer(&env) {
+        crate::cli::api_tokens::Signer::Env => crate::cli::inference_gateway::TokenSource::Env,
+        crate::cli::api_tokens::Signer::App => crate::cli::inference_gateway::TokenSource::App,
+    };
+    read_included_with(&source, &env)
+}
+
+/// [`read_included`] with its token source and environment given (the seeded-secret test).
+fn read_included_with(
+    source: &crate::cli::inference_gateway::TokenSource,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<Value> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+    let (token, issued_by) =
+        runtime.block_on(crate::cli::inference_gateway::backend_credential(source, None)).ok()?;
+    let token = zeroize::Zeroizing::new(token);
+    let named = env("CMUX_PLATFORM_URL")
+        .or_else(|| env("CMUX_PLATFORM_ORIGIN"))
+        .map(|p| p.trim().to_owned())
+        .filter(|p| !p.is_empty())
+        .map(|p| crate::cli::cloud_client_session::secure_origin(&p))
+        .transpose()
+        .ok()?;
+    let platform = crate::cli::hub::platform_for(named.as_deref(), issued_by.as_deref()).ok()?;
+    let space = cmux_build_space::headers().ok()?;
+    let http = cmux_egress::client_builder("cmux_tui::cli::billing_usage")
+        .default_headers(space)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION"), " billing-usage"))
+        .build()
+        .ok()?;
+    runtime.block_on(async {
+        let response = http
+            .get(format!("{platform}{INCLUDED_PATH}"))
+            .bearer_auth(token.as_str())
+            .header(reqwest::header::ACCEPT, "application/json")
+            .timeout(INCLUDED_TIMEOUT)
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        response.json::<Value>().await.ok().filter(Value::is_object)
+    })
+}
+
 fn shown(value: f64) -> String {
     if value.fract() == 0.0 { format!("{value:.0}") } else { format!("{value:.1}") }
 }
@@ -281,6 +372,7 @@ fn quantity(unit: &str, value: f64) -> String {
         "usd" => format!("${value:.2}"),
         "hours" => format!("{} h", shown(value)),
         "gib" => format!("{} GiB", shown(value)),
+        "credits" => format!("{} credits", shown(value)),
         _ => shown(value),
     }
 }
@@ -291,6 +383,7 @@ fn label(id: &str) -> &'static str {
         "machines_running" => "Machines running",
         "memory" => "Memory in use",
         "saved_machines" => "Saved machines",
+        "ai_models" => "AI models",
         _ => "Spend past plan",
     }
 }
@@ -356,7 +449,8 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let usage = reader.read("cloud.usage.current", json!({}), true).ok();
     let awake = read_awake(&reader);
-    let mut summary = summarize(&plan, usage.as_ref(), awake.as_ref());
+    let mut summary =
+        with_included(summarize(&plan, usage.as_ref(), awake.as_ref()), read_included().as_ref());
     summary.by_day = reader
         .read("cloud.machine.board", json!({}), true)
         .ok()

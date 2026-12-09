@@ -39,6 +39,20 @@ import Testing
         #expect(cache.value(Self.op, CountedMask(mask: 0x8001, encodes: encodes), else: UInt.max) == tiled)
         #expect(encodes.value == 2)
     }
+
+    /// An optional reply (`wallpaper.accentHue` answers a color or null) is asked of the core on a miss: the miss's
+    /// `nil` lookup cast to an Optional Reply succeeded as `.some(nil)`, so every first read answered nil without the
+    /// core and Art Color lost every work's hue (ArtAccentTests on the feat tip, since #72683).
+    @Test func anOptionalReplyIsAskedOfTheCoreOnAMiss() throws {
+        let cache = DesignCore.Cache()
+        let blue: [String: UInt8] = ["r": 40, "g": 40, "b": 200], gray: [String: UInt8] = ["r": 128, "g": 128, "b": 128]
+        let request = ["palette": [gray, blue]]
+        let keyed = cache.value("wallpaper.accentHue", request, as: [String: UInt8]?.self, else: nil)
+        #expect(keyed == blue, "the core's hue, not a cached nil from the miss")
+        #expect(cache.value("wallpaper.accentHue", request, as: [String: UInt8]?.self, else: nil) == blue, "and kept")
+        let none = cache.value("wallpaper.accentHue", ["palette": [gray]], as: [String: UInt8]?.self, else: blue)
+        #expect(none == nil, "a null reply is the core's answer too")
+    }
 }
 
 /// How many times the requests sharing it were encoded.

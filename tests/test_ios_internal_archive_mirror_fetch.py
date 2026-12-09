@@ -225,8 +225,8 @@ class ResolveGoesDirectWhenTheGitProxyIsDownTest(unittest.TestCase):
         xcodebuild.chmod(0o755)
         script = ("set -euo pipefail\nlog() { echo \"==> $*\"; }\ndie() { echo \"error: $*\" >&2; exit 1; }\n"
                   "sleep() { echo \"slept $1\" >> \"$CALLS\"; }\n" + block + "\necho resolved\n")
-        env = {"PATH": f"{temp / 'bin'}:/usr/bin:/bin", "CALLS": str(temp / "calls"), "out": str(temp),
-               "spm_cache": str(temp / "spm"), "HOME": str(temp)}
+        env = git_fixture_env.fixture_env({"PATH": f"{temp / 'bin'}:/usr/bin:/bin", "CALLS": str(temp / "calls"),
+                                           "out": str(temp), "spm_cache": str(temp / "spm"), "HOME": str(temp)})
         result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
         return result, temp / "calls"
 

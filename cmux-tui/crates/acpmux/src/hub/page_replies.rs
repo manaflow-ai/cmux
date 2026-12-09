@@ -28,18 +28,34 @@ use serde_json::Value;
 
 use crate::store::EventRecord;
 
-/// How many replies are kept: the chats an app keeps asking for at once.
-pub(crate) const ENTRIES: usize = 16;
+/// How many replies are kept: recent open/older/prompt-index pages across active chats.
+pub(crate) const ENTRIES: usize = 32;
 
-/// The largest page kept (the app's pages are 128 KiB).
-pub(crate) const MAX_PAGE_BYTES: usize = 256 << 10;
+/// The largest single page kept (covers 1–2 MiB older scroll pages and full prompt skeletons).
+pub(crate) const MAX_PAGE_BYTES: usize = 2 << 20;
+
+/// Total serialized-byte budget across all kept replies so raising `MAX_PAGE_BYTES` keeps memory bounded.
+pub(crate) const MAX_TOTAL_BYTES: usize = 16 << 20;
 
 struct Entry {
     session: String,
     key: String,
     last_seq: u64,
     stamp: u64,
+    bytes: usize,
     reply: Value,
+}
+
+fn value_approx_bytes(v: &Value) -> usize {
+    match v {
+        Value::Null | Value::Bool(_) => 8,
+        Value::Number(_) => 16,
+        Value::String(s) => s.len() + 24,
+        Value::Array(items) => 24 + items.iter().map(value_approx_bytes).sum::<usize>(),
+        Value::Object(map) => {
+            24 + map.iter().map(|(k, v)| k.len() + 24 + value_approx_bytes(v)).sum::<usize>()
+        }
+    }
 }
 
 /// The kept replies, newest asked first.
@@ -91,10 +107,29 @@ impl PageReplies {
 
     /// Keeps `reply` for this ask, read under `last_seq` and `stamp`.
     pub(crate) fn put(&self, session: &str, key: String, last_seq: u64, stamp: u64, reply: Value) {
+        let bytes = value_approx_bytes(&reply);
+        if bytes > MAX_TOTAL_BYTES / 2 {
+            return;
+        }
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         entries.retain(|e| !(e.session == session && e.key == key));
-        entries.push_front(Entry { session: session.to_owned(), key, last_seq, stamp, reply });
+        entries.push_front(Entry {
+            session: session.to_owned(),
+            key,
+            last_seq,
+            stamp,
+            bytes,
+            reply,
+        });
         entries.truncate(ENTRIES);
+        let mut total: usize = entries.iter().map(|e| e.bytes).sum();
+        while entries.len() > 1 && total > MAX_TOTAL_BYTES {
+            if let Some(dropped) = entries.pop_back() {
+                total = total.saturating_sub(dropped.bytes);
+            } else {
+                break;
+            }
+        }
     }
 
     #[cfg(test)]

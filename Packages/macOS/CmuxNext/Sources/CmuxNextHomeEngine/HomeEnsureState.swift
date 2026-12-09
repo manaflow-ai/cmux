@@ -36,12 +36,14 @@ public final class HomeEnsureState {
     /// The launch rule's facts before the restore places the saved windows. Home is not ensured yet while an
     /// `ensure_home` is in flight (each has the connection's timeout), or while the launch ensures Home, none
     /// answered, and the local daemon can ensure it (`canEnsure`: connected, `workspace-kind-v1`); that ends when one
-    /// answers or the daemon no longer can. `ensureInFlight` is the fallback's input for a pinned FFI without the op.
-    public func freshFacts(emptyTree: Bool, classicHome: Bool, homeEnsured: Bool,
+    /// answers or the daemon no longer can. `homeListed`: the tree lists Home although no `ensure_home` named it (a
+    /// relaunch whose `ensure_home` failed or could not be sent), which the rule counts as Home too.
+    /// `ensureInFlight` is the fallback's input for a pinned FFI without the op.
+    public func freshFacts(emptyTree: Bool, classicHome: Bool, homeEnsured: Bool, homeListed: Bool,
                            canEnsure: Bool) -> (WindowRules.FreshFacts, ensureInFlight: Bool) {
         let notEnsuredYet = inFlight || (ensuresAtLaunch && !answered && canEnsure)
         let facts = WindowRules.FreshFacts(emptyTree: emptyTree, noSavedWindowOpen: false, classicHome: classicHome,
-                                           homeEnsured: homeEnsured, homeNotEnsuredYet: notEnsuredYet)
+                                           homeEnsured: homeEnsured, homeListed: homeListed, homeNotEnsuredYet: notEnsuredYet)
         return (facts, inFlight)
     }
 }

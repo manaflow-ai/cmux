@@ -36,6 +36,9 @@ struct CardInteraction: UIViewRepresentable {
     /// under its lifted preview meanwhile (Safari; the system does not hide
     /// a card whose preview is drawn separately).
     var onMenu: (Bool) -> Void = { _ in }
+    /// A finger came down on the card, or the card lifted into its menu: the
+    /// tab's content can start now (`TabsDataSource.warmAhead`).
+    var onTouchDown: () -> Void = {}
     var onTap: () -> Void
     var onPan: (CardSwipePhase) -> Void
     var onDragStart: () -> Void
@@ -94,7 +97,10 @@ struct CardInteraction: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            if g === panRecognizer { touchDown = touch.location(in: nil) }
+            if g === panRecognizer {
+                touchDown = touch.location(in: nil)
+                owner?.onTouchDown()
+            }
             return true
         }
 
@@ -166,6 +172,7 @@ struct CardInteraction: UIViewRepresentable {
                                     animator: (any UIContextMenuInteractionAnimating)?) {
             menuActive = true
             owner?.onMenu(true)
+            owner?.onTouchDown()
             // The card's own recognizers let go of the touch that opened the
             // menu (a swipe that began meanwhile never acts on it, and a
             // pending tap must not hold the touch the menu now tracks).
@@ -205,15 +212,15 @@ struct CardInteraction: UIViewRepresentable {
 
         /// The dragged card: the card drawn into an image. A hosting view that
         /// is in no window has drawn nothing yet when UIKit lifts it, so the
-        /// card turned into a blank rectangle under the finger.
+        /// card turned into a blank rectangle under the finger. Drawn as the
+        /// card shows (`TabsKitStill`), not by `ImageRenderer`, which drew a
+        /// chat's menu button as a yellow prohibited sign.
         func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem,
                              session: any UIDragSession) -> UITargetedDragPreview? {
-            guard let owner, let v = view, let window = v.window else { return nil }
+            guard let owner, let v = view, v.window != nil else { return nil }
             let r = cardRect(in: v)
-            let renderer = ImageRenderer(content: owner.preview(1).frame(width: r.width, height: r.height))
-            renderer.scale = window.screen.scale
-            renderer.isOpaque = false
-            guard let image = renderer.uiImage else {
+            guard let image = TabsKitStill.image(owner.preview(1), layout: r.size, scale: v.traitCollection.displayScale,
+                                                 opaque: false, style: v.traitCollection.userInterfaceStyle) else {
                 guard let t = targeted() else { return nil }
                 return UITargetedDragPreview(view: t.view, parameters: UIDragPreviewParameters(), target: t.target)
             }

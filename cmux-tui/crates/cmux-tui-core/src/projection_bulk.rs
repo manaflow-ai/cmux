@@ -86,6 +86,8 @@ pub(super) fn bulk_copy_line(
         "complete"
     } else if report.away {
         "stopped: the Mac went away"
+    } else if report.capped {
+        "stopped: the copy's share of the disk is full; the rest is read on demand"
     } else if report.full {
         "stopped: the rest does not fit the cache"
     } else {

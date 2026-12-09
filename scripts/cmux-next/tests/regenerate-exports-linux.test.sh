@@ -94,7 +94,7 @@ for f in action-surfaces.json action-catalog.json actions.md links.json; do echo
 git add -A && git commit -qm actions
 marker="$tmp/action-marker" && : > "$marker" && sleep 1 # sleep-ok: an mtime-granularity tick before the export
 out="$(PATH="$tmp/bin:$PATH" scripts/cmux-next/regenerate-action-exports-linux.sh "$tmp/o8")" || fail "the action export failed"
-grep -qx 'regenerated: plans/cmux-next/action-surfaces.json' <<<"$out" || fail "the action export printed: $out"
+grep -qx 'regenerated: plans/cmux-next/action-surfaces.json' < <(printf '%s\n' "$out") || fail "the action export printed: $out"
 for f in action-surfaces.json action-catalog.json actions.md links.json; do
   [[ "plans/cmux-next/$f" -nt "$marker" ]] || fail "an unchanged action export kept its old mtime: $f"
 done

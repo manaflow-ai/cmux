@@ -1,6 +1,6 @@
 """cmux ios verify (auto)'s request step, run against a fake `gh`: a spent pool on one token tries the next
 token's at once; every pool spent waits for a reset within 120 s and dispatches once more, and parks the head for
-cmux-next-ios-verify-requeue.yml past that, so the runner goes back instead of sleeping up to an hour; a dispatch
+cmux-next-ios-verify-auto.yml#requeue past that, so the runner goes back instead of sleeping up to an hour; a dispatch
 refused for any other reason fails the job, so
 cmux/ios-fast never waits on a proof no run will post behind a green request (#65473 at f875e016)."""
 
@@ -214,7 +214,7 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
         self.assertGreaterEqual(JOB["timeout-minutes"] * 60, int(STEP["env"]["IOS_VERIFY_RESET_WAIT_S"]) + 120)
 
     def test_the_parked_key_is_saved_under_the_name_requeue_lists(self):
-        save = next(step for step in JOB["steps"] if step.get("name") == "Park the head for cmux-next-ios-verify-requeue.yml")
+        save = next(step for step in JOB["steps"] if step.get("name") == "Park the head for cmux-next-ios-verify-auto.yml#requeue")
         self.assertEqual(save["with"]["key"], "${{ steps.dispatch.outputs.parked }}")
         self.assertEqual(STEP["id"], "dispatch")
 

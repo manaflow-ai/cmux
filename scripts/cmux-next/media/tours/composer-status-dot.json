@@ -1,5 +1,6 @@
 {
   "title": "Composer status dot: a quiet footer dot opens its status rundown without covering the transcript",
+  "env": {"CMUX_IN_TREE_PAGES": "0"},
   "launch_args": ["--showcase"],
   "steps": [
     {

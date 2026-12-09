@@ -2,12 +2,12 @@
 // The composer hat's `tally` header (trayFoldHead.experiment.ts, trayHeadKinds.ts `trayHeadParts`,
 // SubagentTray.tsx `HeadKinds`). Leo, 2026-11-23: "my subagents idea displaying like that clearly
 // didn't really work. because this is unusable at low widths. which is common. ... likewise, the timer.
-// still hard line bullshit. ... hunch: just listing the # of each type of ongoing thing would be better.
+// still hard line nonsense. ... hunch: just listing the # of each type of ongoing thing would be better.
 // symbol for subagents, potentially per harness, then whatever other commands with their own symbols, a
 // sort of count of states of affairs. animations that are unobtrisive. just like how the "running a
-// command" is inherently bullshit, and the swap-in animation for it is even more additional bullshit.
-// the fuck are these cutting off into ellipses so soon anyways?"; ""running" doesn't need text. it can
-// usually just be. you can put symbols for state. and state can fucking only be relevant when you may
+// command" is inherently nonsense, and the swap-in animation for it is even more additional nonsense.
+// what are these cutting off into ellipses so soon anyways?"; ""running" doesn't need text. it can
+// usually just be. you can put symbols for state. and state can only be relevant when you may
 // need to investigate/take action."
 //
 // Each kind is its mark and its number: subagents one kind per harness (its logo), then each command

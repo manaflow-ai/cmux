@@ -2,7 +2,7 @@
 //
 // Leo, 2026-10-30, on Claude Code desktop's status rows beside ours: "see how claude code has those
 // centered tool calls / id like more alignment too"; and on Codex's and Claude's action rows beside
-// ours: "1 CODEX 2 US 3 US 4 CODEX 5 CLAUDDE WE NEED TO LINE OUR SHIT UP LIKE THEIRS".
+// ours: "1 CODEX 2 US 3 US 4 CODEX 5 claudde we need to line our stuff up like theirs".
 //
 // In gallery entry agent-pane.transcript-row-alignment (a reply, a tool call, a reply, a subagent
 // that started, a reply, the subagent finished, a reply, a background command that ended, a reply; after the live turn

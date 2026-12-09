@@ -10,10 +10,13 @@ struct CEFInTreeCalls {
         static let setInTreeHosting = "cmux_shim_browser_set_in_tree_hosting"
         static let contentView = "cmux_shim_browser_in_tree_content_view"
         static let widgetDrawing = "cmux_shim_browser_in_tree_widget_drawing"
+        static let drawNow = "cmux_shim_browser_in_tree_draw_now"
     }
 
     /// The first fork API with the in-tree calls.
     nonisolated static let forkAPI: Int32 = 39
+    /// The first fork API with ``drawNow``.
+    nonisolated static let drawNowForkAPI: Int32 = 40
 
     /// Puts the page into `container` (its `WebContentsViewCocoa` as the container's bottom subview) and returns the
     /// page's view; nil when the fork refused. A nil container ends it.
@@ -25,16 +28,22 @@ struct CEFInTreeCalls {
     /// The window resize fence (``CEFLayerHosting/Fork/resizeFence``), nil when the engine lacks it.
     let resizeFence: ((_ browser: Int32, _ port: mach_port_t, _ timeoutMs: Int32,
                        _ done: @escaping @MainActor (Bool) -> Void) -> Bool)?
+    /// Fork API 40 (``drawNowForkAPI``, `cmux_browser_in_tree_draw_now`): after a layout gave the page a new size, its
+    /// compositor's frame at that size starts now instead of at its next BeginFrame. Never waits: 1 it began one, 0 it
+    /// declined (a frame unacked, nothing to commit), -1 not in tree. Nil below fork API 40.
+    let drawNow: ((_ browser: Int32) -> Int32)?
 
     init(setInTreeHosting: @escaping (_ browser: Int32, _ container: NSView?) -> NSView?,
          contentView: @escaping (_ browser: Int32) -> NSView?,
          widgetDrawing: @escaping (_ browser: Int32) -> Int32 = { _ in 0 },
          resizeFence: ((_ browser: Int32, _ port: mach_port_t, _ timeoutMs: Int32,
-                        _ done: @escaping @MainActor (Bool) -> Void) -> Bool)? = nil) {
+                        _ done: @escaping @MainActor (Bool) -> Void) -> Bool)? = nil,
+         drawNow: ((_ browser: Int32) -> Int32)? = nil) {
         self.setInTreeHosting = setInTreeHosting
         self.contentView = contentView
         self.widgetDrawing = widgetDrawing
         self.resizeFence = resizeFence
+        self.drawNow = drawNow
     }
 
     /// The shim's calls; nil without a shim, below fork API 39, or when a symbol is missing.
@@ -49,6 +58,7 @@ struct CEFInTreeCalls {
         contentView = { browser in view(browser).map { Unmanaged<NSView>.fromOpaque($0).takeUnretainedValue() } }
         widgetDrawing = { browser in drawing?(browser) ?? -1 }
         resizeFence = CEFLayerHosting.Fork(shim: shim, apiVersion: apiVersion)?.resizeFence
+        drawNow = apiVersion >= Self.drawNowForkAPI ? shim.browserInTreeDrawNow.map { call in { call($0) } } : nil
     }
 
     /// Whether an engine can host pages in the tree, and why not.
@@ -59,99 +69,6 @@ struct CEFInTreeCalls {
             return .unsupported("shim lacks \(Symbol.setInTreeHosting)")
         }
         return .supported
-    }
-}
-
-/// The view in a ``CEFHostView`` that holds the in-tree page (the fork adds the page's `WebContentsViewCocoa` as its
-/// bottom subview). The window's focus gate knows a page view by this container (``InTreePageContainer``), never by a
-/// Chromium class name.
-///
-/// It clips the page to the pane's page area, and pins its content to the top-left corner: when a page's frame at a new
-/// size misses the resize fence, its last frame shows clipped at the top-left until the new one comes, never stretched.
-///
-/// Its frame is whole points, pinned to the host's top-left corner (``wholePointFrame(in:flipped:)``): Chromium sizes a
-/// page in whole points (a `RenderWidgetHostViewCocoa` reports its bounds as an integer `gfx::Rect`, its frames are
-/// floored DIP sizes), and panes take half-point sizes, so a half-point page view and Chromium's size could differ by up
-/// to a point (the viewport a point off its pane). With a whole-point container they are equal by construction; at most
-/// the host's last point on the right and bottom shows its backdrop.
-final class CEFInTreePageView: NSView, InTreePageContainer {
-    /// The page's census, from its hosting (set by ``CEFInTreeHosting``).
-    var census: () -> (contentInWindow: Bool, widgetDrawing: Int) = { (false, -1) }
-    var inTreeCensus: InTreePageCensus {
-        let now = census()
-        return InTreePageCensus(contentInWindow: now.contentInWindow, widgetDrawing: now.widgetDrawing)
-    }
-
-    /// Where the page shows none of its pixels (the New Tab page's hole, ``CEFPageHole``): the window backdrop shows
-    /// there, and a press there goes to the host view (``hitTest(_:)``).
-    var hole: CEFPageHole = .none {
-        didSet { if hole != oldValue { applyHole() } }
-    }
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        autoresizingMask = [.width, .height]
-        clipsToBounds = true
-        layer?.masksToBounds = true
-        layer?.contentsGravity = .topLeft
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isFlipped: Bool { false }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let local = convert(point, from: superview)
-        switch hole {
-        case .whole: return nil
-        case .rect(let rect) where rect.contains(local): return nil
-        default: return super.hitTest(point)
-        }
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        if case .rect = hole { applyHole() }
-    }
-
-    /// The host resized: the page takes its whole-point frame (never AppKit's autoresized half points).
-    override func resize(withOldSuperviewSize oldSize: NSSize) {
-        guard let superview else { return super.resize(withOldSuperviewSize: oldSize) }
-        let fitted = Self.wholePointFrame(in: superview.bounds, flipped: superview.isFlipped)
-        if frame != fitted { frame = fitted }
-    }
-
-    /// The container's frame in a host with `bounds`: whole-point width and height (rounded down, so the page never
-    /// overhangs its pane), its top-left corner on the host's.
-    nonisolated static func wholePointFrame(in bounds: NSRect, flipped: Bool) -> NSRect {
-        let width = max(0, bounds.width.rounded(.down))
-        let height = max(0, bounds.height.rounded(.down))
-        let y = flipped ? bounds.minY : bounds.maxY - height
-        return NSRect(x: bounds.minX, y: y, width: width, height: height)
-    }
-
-    private func applyHole() {
-        guard let layer else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-        switch hole {
-        case .none:
-            layer.mask = nil
-        case .whole:
-            layer.mask = CALayer()
-        case .rect(let rect):
-            let mask = layer.mask as? CAShapeLayer ?? CAShapeLayer()
-            mask.frame = layer.bounds
-            let path = CGMutablePath()
-            path.addRect(layer.bounds)
-            path.addRect(rect)
-            mask.path = path
-            mask.fillRule = .evenOdd
-            layer.mask = mask
-        }
     }
 }
 
@@ -166,31 +83,47 @@ final class CEFInTreePageView: NSView, InTreePageContainer {
 ///
 /// Tests drive it through ``CEFInTreeCalls`` and the `schedule` seam, without Chromium.
 final class CEFInTreeHosting {
+    /// Explicit hosting lifecycle state (replaces the implicit bool/optional cluster).
+    enum Phase: CustomStringConvertible {
+        case disabled, idle
+        case scheduled(browser: Int32, calls: CEFInTreeCalls)
+        case retryArmed(browser: Int32, calls: CEFInTreeCalls)
+        case attached(browser: Int32, calls: CEFInTreeCalls, page: NSView)
+        case fellBack(browser: Int32)
+        nonisolated var description: String {
+            switch self {
+            case .disabled: "disabled"
+            case .idle: "idle"
+            case .scheduled: "scheduled"
+            case .retryArmed: "retryArmed"
+            case .attached: "attached"
+            case .fellBack: "fellBack"
+            }
+        }
+    }
+
     weak var view: CEFHostView?
     /// The page container, made on the first request and kept for the host's life.
     private(set) var container: CEFInTreePageView?
-    /// The page's view as the fork returned it (its `WebContentsViewCocoa`); nil while not in tree.
-    private(set) var page: NSView?
-    private(set) var browser: Int32?
-    private var calls: CEFInTreeCalls?
-    private var retryArmed = false
-    private var scheduled = false
-    /// The fork refused this host's page twice: the page went back to its own window (layer hosting).
-    private(set) var fellBack = false
+    private(set) var phase: Phase = .idle { didSet { if page == nil { container?.cover(nil) } } }
+    /// Accessibility / diagnostic label for the current lifecycle phase.
+    var phaseLabel: String { phase.description }
     /// Requests the fork refused (`debug.cef` `tracker.in_tree_refused`).
     private(set) var refusals = 0
-    /// Runs a block at the end of this run-loop turn (`CEFLayerHosting.atEndOfTurn`); a test sets its own on a host
-    /// view's hosting (`CEFHostView.inTree`) before the page window is created, and runs the blocks when it chooses.
+    /// Runs a block at the end of this run-loop turn (`CEFLayerHosting.atEndOfTurn`); tests override it.
     var schedule: CEFLayerHosting.Scheduler
     private let resizeFences: CEFResizeFences
     /// The page goes back to layer hosting after a second refusal.
     var fallBack: (() -> Void)?
-    /// Whether this host's pages may go in the tree; a host that sets it false keeps layer hosting. Every host is
-    /// allowed: docked DevTools and `window.open` popups go in tree too since the fork draws a page that enters the
-    /// tree at full size (cef#48 `cmux_in_tree_display`, dist 36g; before it they drew nothing).
-    var isAllowed = true
-    /// The page came into the tree: a focus ask kept while it was not in tree is granted now.
+    /// Whether this host's pages may go in the tree; setting false transitions to `.disabled` (keeps layer hosting).
+    var isAllowed: Bool {
+        get { if case .disabled = phase { false } else { true } }
+        set { if !newValue { end(to: .disabled) } else if case .disabled = phase { phase = .idle } }
+    }
+    /// The page's view entered or uncovered in the container: retries `visibleTab?.grantPendingFocusIfShown()`.
     var onAttached: (() -> Void)?
+    /// Suppresses `didAddSubview` callbacks while `setInTreeHosting` is updating `phase`.
+    var isUpdatingPage = false
 
     init(schedule: @escaping CEFLayerHosting.Scheduler = { CEFLayerHosting.atEndOfTurn($0) },
          resizeFences: CEFResizeFences? = nil) {
@@ -198,100 +131,110 @@ final class CEFInTreeHosting {
         self.resizeFences = resizeFences ?? CEFRuntime.shared.resizeFences
     }
 
-    /// Whether the page is in the tree now.
-    var isInTree: Bool { page != nil }
-
     /// A new page window over the view; `calls` nil: the engine has no in-tree calls.
     /// - Returns: Whether in-tree hosting owns this page window (the caller then gives layer hosting no fork).
     @discardableResult
     func pageWindowCreated(browser: Int32, calls: CEFInTreeCalls?) -> Bool {
         end()
         guard let calls, isAllowed, InTreePages.shared.isActive else { return false }
-        fellBack = false
-        self.browser = browser
-        self.calls = calls
-        retryArmed = false
-        request()
+        phase = .scheduled(browser: browser, calls: calls)
+        schedule { [weak self] in
+            guard let self, case .scheduled(let browser, let calls) = self.phase else { return }
+            self.attach(browser: browser, calls: calls, retry: false)
+        }
         return true
     }
 
-    /// A tab of the page window shows: an armed retry runs; a page whose content view left the container (a tab
-    /// activation moved Chromium's contents view) is put back.
+    /// A tab of the page window shows: an armed retry runs; a page whose content view left the container is put back.
     func pageShown(browser: Int32) { // perf-hot: 10ms tab-switch (every Chromium tab show)
-        guard let calls else { return }
-        let shownBefore = self.browser
-        self.browser = browser
-        if retryArmed {
-            retryArmed = false
-            return attach(retry: true)
+        let wasCovered = container?.isHidden == true
+        container?.cover(nil)
+        switch phase {
+        case .disabled, .idle, .fellBack:
+            if wasCovered { onAttached?() }
+        case .scheduled(_, let calls):
+            phase = .scheduled(browser: browser, calls: calls)
+        case .retryArmed(_, let calls):
+            attach(browser: browser, calls: calls, retry: true)
+        case .attached(let shownBefore, let calls, var page):
+            guard let container else { phase = .attached(browser: browser, calls: calls, page: page); return }
+            var pageChanged = false
+            if browser != shownBefore, !page.isDescendant(of: container), let shown = callSetInTree(calls, browser: browser, container: container) {
+                page = shown; pageChanged = true
+            }
+            phase = .attached(browser: browser, calls: calls, page: page)
+            let content = calls.contentView(browser)
+            if let content { CEFInTreePageView.quietPageLayers(of: content) }
+            if let content, !content.isDescendant(of: container) { return attach(browser: browser, calls: calls, retry: true) }
+            if wasCovered || pageChanged || content?.isDescendant(of: container) == true { onAttached?() }
         }
-        guard let container, let page else { return }
-        // Another tab of the window shows (a tab that joined it, a tab switch): Chromium's activation put its
-        // WebContentsViewCocoa in the container in place of the one held here. It is read again, so a grant before the
-        // tab's first navigation has its page view to go to (`grantFocus(browser:_:)`).
-        if browser != shownBefore, !page.isDescendant(of: container), let shown = calls.setInTreeHosting(browser, container) {
-            self.page = shown
-        }
-        let content = calls.contentView(browser)
-        if let content, !content.isDescendant(of: container) { return attach(retry: true) }
     }
 
     /// The page window's tabs changed; a live one names the window from now on.
     func windowBrowsersChanged(_ browsers: [Int32]) {
-        guard let browser, !browsers.contains(browser) else { return }
-        self.browser = browsers.first
+        guard let current = browser, !browsers.contains(current) else { return }
+        guard let next = browsers.first else { phase = isAllowed ? .idle : .disabled; return } // tab may have moved windows; never tear down destination
+        switch phase {
+        case .scheduled(_, let c): phase = .scheduled(browser: next, calls: c)
+        case .retryArmed(_, let c): phase = .retryArmed(browser: next, calls: c)
+        case .attached(_, let c, let p): phase = .attached(browser: next, calls: c, page: p)
+        case .fellBack: phase = .fellBack(browser: next)
+        case .disabled, .idle: break
+        }
     }
 
     /// The host view goes away or its page window closed: the page leaves the tree.
-    func stop() {
-        end()
-    }
+    func stop() { end() }
 
-    private func end() {
-        scheduled = false
-        retryArmed = false
-        if page != nil, let browser, let calls { _ = calls.setInTreeHosting(browser, nil) }
-        page = nil
-        browser = nil
-        calls = nil
-    }
-
-    private func request() {
-        scheduled = true
-        schedule { [weak self] in
-            guard let self, self.scheduled else { return }
-            self.scheduled = false
-            self.attach(retry: false)
+    private func end(to target: Phase? = nil) {
+        if case .attached(let browser, let calls, _) = phase {
+            _ = callSetInTree(calls, browser: browser, container: nil)
         }
+        phase = target ?? (isAllowed ? .idle : .disabled)
     }
 
-    private func attach(retry: Bool) {
-        guard let view, let browser, let calls else { return }
+    /// Runs `body` with Core Animation's implicit actions off in this thread's current transaction, then puts the
+    /// setting back. No transaction of its own, so nothing commits before the run-loop turn's own commit. For this
+    /// hosting's fork calls that move the page's views (``CEFInTreePageView/quietActionKeys``) and, with `active`,
+    /// ``movingPage(_:)``.
+    @discardableResult
+    static func withoutImplicitActions<T>(if active: Bool = true, _ body: () throws -> T) rethrows -> T {
+        guard active else { return try body() }
+        let was = CATransaction.disableActions()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.setDisableActions(was) }
+        return try body()
+    }
+
+    /// Runs `body`, a call that makes one of this host's tabs Chromium's active tab (`tab_activate`, each of
+    /// `CEFPaneHost`'s), with implicit actions off while the page is in tree: Chromium's activation runs the fork's
+    /// adoption inside it (`-inTreeAdopt` moves the incoming page's views into this host), and an implicit action faded
+    /// the page in at every tab show. A tab that joins with activate (`tab_add`) or moves in (`tab_move_to_window`) is
+    /// adopted inside that call, unwrapped (cmux's own attach runs inside `tab_add`): the container's insertion and the
+    /// page's actions map cover it. In tree off, `body` runs as before.
+    @discardableResult
+    func movingPage<T>(_ body: () throws -> T) rethrows -> T {
+        try Self.withoutImplicitActions(if: isInTree, body)
+    }
+
+    private func attach(browser: Int32, calls: CEFInTreeCalls, retry: Bool) {
+        guard let view else { phase = isAllowed ? .idle : .disabled; return }
         let container = self.container ?? makeContainer(in: view)
-        if let page = calls.setInTreeHosting(browser, container) {
-            let was = self.page
-            self.page = page
+        if let page = callSetInTree(calls, browser: browser, container: container) {
+            phase = .attached(browser: browser, calls: calls, page: page)
             CEFHostView.trackerStats.inTreeAttaches += 1
-            if was == nil { onAttached?() }
+            onAttached?()
             return
         }
-        refusals += 1
-        CEFHostView.trackerStats.inTreeRefused += 1
-        page = nil
+        refusals += 1; CEFHostView.trackerStats.inTreeRefused += 1
         if retry {
-            // Refused twice: the page keeps its own window, hosted in the layer tree as before.
-            self.calls = nil
-            fellBack = true
+            phase = .fellBack(browser: browser)
             fallBack?()
         } else {
-            // The retry comes at the next show, or at the end of the next run-loop turn when no show comes first: a
-            // host Chromium never shows again (a docked DevTools' own host view) waited for a show forever, its page
-            // blank, never falling back (live step 0c505ae5: DevTools drew 3 colours, hosted 0 pages, in tree).
-            retryArmed = true
+            phase = .retryArmed(browser: browser, calls: calls)
             schedule { [weak self] in
-                guard let self, self.retryArmed else { return }
-                self.retryArmed = false
-                self.attach(retry: true)
+                guard let self, case .retryArmed(let browser, let calls) = self.phase else { return }
+                self.attach(browser: browser, calls: calls, retry: true)
             }
         }
     }
@@ -304,6 +247,8 @@ final class CEFInTreeHosting {
             return (content != nil && content?.window === made.window, Int(self.widgetDrawing ?? -1))
         }
         made.hole = view.layerHosting.pageHole
+        made.onSubviewShown = { [weak self] in self?.handleSubviewShown() }
+        made.onUncoveredByRemoval = { [weak self] in self?.scheduleFocusRetry() }
         // Below every other subview of the host (the tracker's probe), as the hosted page was.
         view.addSubview(made, positioned: .below, relativeTo: nil)
         container = made
@@ -338,9 +283,18 @@ final class CEFInTreeHosting {
     /// last frame until it comes. Before this every resize joined: each divider drag frame held the window's commit for
     /// every page's frame (the user's recording: the window at about 28 of 60 frames a second, defects.md 8), and the
     /// full screen transitions held theirs (defects.md 5, 6).
+    ///
+    /// Then the page's frame at the new size starts in this step (``drawNow(browser:)``), after any fence join, so the
+    /// frame a fence waits for is the one the call starts.
     func pageViewResized() { // perf-hot: 0.05ms cef-geometry (each in-tree page, each motion frame)
         // The page's drawing layer follows its view exactly in the fork (cef#48 one window, `cmux_in_tree_display`).
         guard page != nil, let browser else { return }
+        joinResizeFence(browser: browser)
+        drawNow(browser: browser)
+    }
+
+    /// The window resize fence's join for this page's resize (``pageViewResized()``); off unless `CMUX_CEF_RESIZE_FENCE=1`.
+    private func joinResizeFence(browser: Int32) {
         guard let fence = calls?.resizeFence, let view, let window = view.window,
               let layer = view.layer else { return }
         let windowSize = window.frame.size
@@ -354,6 +308,21 @@ final class CEFInTreeHosting {
         resizeFences.join(window: window, layer: layer, timeoutMs: timeout, refreshMs: refreshMs) { port, done in
             fence(browser, port, timeout, done)
         }
+    }
+
+    /// Page catch-up lever 1 (fork API 40, ``CEFInTreeCalls/drawNow``): the step that gave the page its new size asks
+    /// its compositor for the frame at that size now, in the step, instead of at the compositor's next BeginFrame,
+    /// which waited behind the rest of a window step (the page 46 ms behind its pane at p50, 169 ms at p95, on the
+    /// other Mac's window-edge drags). The fork's call never waits: its compositor is single-threaded on this thread
+    /// (it declines any other), sends its frame to viz asynchronously, and declines (0) while a frame is unacked, so
+    /// with the GPU process stopped one frame at most is in flight and every later step goes on at once. Nothing
+    /// retries a declined call. The resize log's `draw_now` line has the call's time and result per page.
+    private func drawNow(browser: Int32) { // perf-hot: 0.05ms cef-geometry (each in-tree page, each resize step)
+        guard let draw = calls?.drawNow else { return }
+        let start = DispatchTime.now().uptimeNanoseconds
+        let result = draw(browser)
+        let ms = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000
+        ResizeStepTimes.note("draw_now", ms: ms, detail: " acted=\(result) browser=\(browser)")
     }
 
     /// How long a page resize holds the window's commit for the page's frame (``pageViewResized()``), in ms; nil holds
@@ -381,12 +350,29 @@ final class CEFInTreeHosting {
         return InTreePageFocus.holdsTheKeyboard(container, in: window)
     }
 
+    /// cmux took the page's focus away (`CEFTab.setFocused(false)`, Chromium's `SetFocus(false)`): the page's view gives
+    /// up its window's first responder too (CMUX-1256). In tree Chromium's focus follows that responder, and a page that
+    /// kept it with its focus gone never got it back: a grant finds the view holding the keyboard and skips
+    /// (``viewHasTheKeyboard(_:)``), the focus model sees the responder in the page and asks nothing, and a press in it
+    /// changes no responder, so `becomeFirstResponder` never focuses it. The page's own Chromium window did this before
+    /// in-tree pages: it lost the key, and the next press made it key again.
+    /// Only `browser`'s own view gives it up: the pane's other tabs share the container, and a blur of a hidden tab
+    /// never takes the keyboard from the shown one.
+    func resignKeyboard(browser: Int32) {
+        guard let container, let window = container.window, let responder = window.firstResponder as? NSView,
+              let view = calls?.contentView(browser) ?? (browser == self.browser ? page : nil),
+              view.isDescendant(of: container),
+              responder === view || responder.isDescendant(of: view) else { return }
+        _ = FocusRoute(.system, "cmux took an in-tree page's focus").moveKeyboard(in: window, to: nil)
+    }
+
     /// Whether `browser`'s main-frame view (its `RenderWidgetHostViewCocoa`) is in the container and has its window's
     /// keyboard.
     func viewHasTheKeyboard(_ browser: Int32) -> Bool {
         guard page != nil, let container, let window = container.window,
+              let responder = window.firstResponder as? NSView,
               let view = calls?.contentView(browser), view.isDescendant(of: container) else { return false }
-        return window.firstResponder === view
+        return responder.isDescendant(of: view)
     }
 
     /// Gives `browser`'s page the keyboard on cmux's behalf (`CEFTab.grantFocus`): Chromium's focus call and the move of
@@ -402,14 +388,18 @@ final class CEFInTreeHosting {
     ///   no view there yet (no navigation made one, or Chromium shows another tab in the container): the caller keeps
     ///   the ask.
     func grantFocus(browser: Int32, _ focus: () -> Void) -> Bool {
-        guard let container, let window = container.window, let page, let calls else { return false }
+        guard let container, !container.isHidden, let window = container.window, let page, let calls else { return false }
         return InTreePages.shared.focus.granting(container) {
             focus()
             let route = FocusRoute(.person, "cmux grants an in-tree page the keyboard")
             if let view = calls.contentView(browser), view.isDescendant(of: container) {
-                return window.firstResponder === view || route.moveKeyboard(in: window, to: view)
+                // The move's own answer is not the outcome: a move made while AppKit adds the page's view (an attach's
+                // retry, inside `didAddSubview`) answers true and leaves the window its own first responder. Counted as a
+                // grant, it dropped the ask, and a popup's grant after its move found none (CEFInTreePopupFocusTests).
+                if !Self.keyboard(of: window, isIn: view) { _ = route.moveKeyboard(in: window, to: view) }
+                return Self.keyboard(of: window, isIn: view)
             }
-            if browser == self.browser, page.isDescendant(of: container), window.firstResponder !== page {
+            if browser == self.browser, page.isDescendant(of: container), !Self.keyboard(of: window, isIn: page) {
                 _ = route.moveKeyboard(in: window, to: page)
             }
             return false
@@ -425,13 +415,25 @@ final class CEFInTreeHosting {
         return InTreePages.shared.focus.granting(container) {
             focus()
             guard let target = contentView ?? page else { return false }
-            if window.firstResponder === target { return true }
-            return FocusRoute(.person, "cmux grants an in-tree page the keyboard").moveKeyboard(in: window, to: target)
+            if !Self.keyboard(of: window, isIn: target) {
+                _ = FocusRoute(.person, "cmux grants an in-tree page the keyboard").moveKeyboard(in: window, to: target)
+            }
+            return Self.keyboard(of: window, isIn: target)
         }
+    }
+
+    /// Whether `window`'s first responder is `view` or a view inside it.
+    private static func keyboard(of window: NSWindow, isIn view: NSView) -> Bool {
+        (window.firstResponder as? NSView)?.isDescendant(of: view) == true
     }
 }
 
 extension CEFHostView {
+    /// Read by the fork (`-cmuxHoldsPageWindow`, cef#82) on each window-path update: never order the page window in
+    /// while in-tree hosting holds it (an empty page window showed for a frame at each page creation, as the request
+    /// runs at the end of that turn, and when in-tree hosting ended). An engine without cef#82 never asks.
+    @objc func cmuxHoldsPageWindow() -> Bool { inTree.holdsPageWindow }
+
     /// A new page window over this view (a pane's Chromium window, a docked DevTools): in the tree when in-tree pages
     /// are on and the engine has the calls (no layer hosting, detached hosting or resize sync for it), else hosted in
     /// the window's layers as before. A page the fork refuses twice goes back to layer hosting.
@@ -444,6 +446,8 @@ extension CEFHostView {
         inTree.fallBack = { [weak self] in
             guard let self else { return }
             self.layerHosting.pageWindowCreated(browser: self.inTree.browser ?? browser, fork: fork)
+            // The fork kept the page window out while in-tree hosting held it (`cmuxHoldsPageWindow`): it shows now.
+            self.postGeometryChange()
         }
     }
 }

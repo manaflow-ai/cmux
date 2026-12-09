@@ -103,7 +103,10 @@ chmod +x "$BIN_DIR/curl"
 run_install() {
   local mode="$1"
   local output_file="$2"
-  PATH="$BIN_DIR:$PATH" \
+  # Off the host's machine cache (#56272): on an owned runner with /run/cmux/git-cache/base the script tries it
+  # first, an extra curl call the fake fails, and the fallback's two-call count no longer holds.
+  CMUX_TRANSPORT_REWRITE=0 \
+    PATH="$BIN_DIR:$PATH" \
     ACTIONLINT_VERSION="$EXPECTED_VERSION" \
     ACTIONLINT_SHA256="$EXPECTED_SHA256" \
     ACTIONLINT_ASSET_ID="$EXPECTED_ASSET_ID" \

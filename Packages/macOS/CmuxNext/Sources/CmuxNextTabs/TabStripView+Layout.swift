@@ -94,7 +94,7 @@ extension TabStripView {
         scrollOffset = TabScrollMath.clamp(scrollOffset, contentWidth: result.contentWidth, viewportWidth: viewportWidth)
         if keepsSelectedInView, drag == nil, let slot = model.selectedID.flatMap({ result.slot($0) }) {
             scrollOffset = TabScrollMath.offset(revealing: slot, current: scrollOffset, contentWidth: result.contentWidth, viewportWidth: viewportWidth,
-                                                margin: metrics.scrollFadeWidth, fixedLeading: scrollMapping.band)
+                                                margin: metrics.scrollFadeWidth, leadingMargin: edgeFade.leadingMargin, fixedLeading: scrollMapping.band)
         }
         // No motion (not animated, a tab there at once, a window with no screen): a closing tab's room is
         // already given away, so it goes now too, one consistent frame.
@@ -172,6 +172,7 @@ extension TabStripView {
         for cell in cells.values where (cell.innerPath?.end ?? .infinity) <= now + 0.02 { cell.layoutLayers() }
         // Masks whose path ended come off (or stay, exact, for what still moves).
         if occlusionEnds.values.contains(where: { $0 <= now + 0.02 }) { updateOcclusion(settle: 0.02) }
+        if movesInFlight.isEmpty { reportCornerLead() }
     }
 
     /// Masks the tabs the selected pill covers now and along every move in flight (`TabOcclusion`).
@@ -197,7 +198,7 @@ extension TabStripView {
             current: scrollOffset,
             contentWidth: result.contentWidth,
             viewportWidth: viewportWidth,
-            margin: metrics.scrollFadeWidth,
+            margin: metrics.scrollFadeWidth, leadingMargin: edgeFade.leadingMargin,
             fixedLeading: scrollMapping.band
         )
         // Already in view (a switch between shown tabs): the strip does not move.
@@ -403,7 +404,7 @@ extension TabStripView {
         geometryDidChange()
         // A drag, a group drag or a torn-out tab over the strip autoscrolls at an edge; `debug.motion`
         // samples a move's travel while it records.
-        if drag != nil || groups.drag != nil || phantomPoint != nil || (move != nil && MotionTrace.isEnabled) { startAnimating() }
+        if drag != nil || groups.drag != nil || phantomPoint != nil || ConnectedSheetDragMotion.isTracking(self) || (move != nil && MotionTrace.isEnabled) { startAnimating() }
     }
 
     // MARK: - Drag autoscroll
@@ -425,7 +426,7 @@ extension TabStripView: MotionAnimating {
 
     /// One autoscroll frame; false when no drag sits in an edge fade and no recorded move travels.
     public func motionStep(_ dt: Double) -> Bool {
-        let scrolling = autoscrollDuringDrag(CGFloat(dt))
+        let scrolling = autoscrollDuringDrag(CGFloat(dt)) || ConnectedSheetDragMotion.step(self)
         guard MotionTrace.isEnabled else { return scrolling }
         // `debug.motion` (motion proofs): the points the strip's moves have left to travel (x and width),
         // read off the presentation layers; reading them changes nothing that draws.

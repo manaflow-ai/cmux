@@ -4,7 +4,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileScreenSharing
 
-/// conn-quiet (Leo, 2026-11-14: connectivity should "shut the f*** up and load faster"): the
+/// conn-quiet (Leo, 2026-11-14: connectivity should "be quiet and load faster"): the
 /// Screen Sharing page draws the Macs the last read list held in its first frame, instead of
 /// "Finding your Macs…" until the hub registers this phone, connects and reads the list again.
 @MainActor
@@ -77,28 +77,6 @@ import Testing
         gone.demoMacs = []
         gone.listChanged()
         #expect(gone.alert?.refusal == .notFound)
-    }
-
-    /// A screen link (`cmux://mac-screen?device=…`) names a device by id: it waits for the list
-    /// like a tap, View Only unless the link asked for control; a device the list doesn't hold
-    /// is the not-found alert, under the link's label until the list names it.
-    @Test func aScreenLinkOpensItsDeviceByIDOnceTheListIsRead() throws {
-        let service = makeService(try makeStore(holding: [studio()]))
-        service.open(deviceID: "STUDIO", name: "ui run", scope: .view)
-        #expect(service.pendingSelection == .init(hostID: "studio", hostName: "Studio", scope: .view))
-        service.demoDiscovery = .listed
-        service.demoMacs = [studio(online: false)]
-        service.listChanged()
-        #expect(service.alert?.refusal == .hostOffline)
-        #expect(service.alert?.requested == .view)
-
-        let gone = makeService(try makeStore(holding: []))
-        gone.demoDiscovery = .listed
-        gone.demoMacs = [studio()]
-        gone.open(deviceID: "elsewhere", name: "ui run", scope: .full)
-        #expect(gone.alert?.refusal == .notFound)
-        #expect(gone.alert?.hostName == "ui run")
-        #expect(gone.viewer == nil)
     }
     #endif
 

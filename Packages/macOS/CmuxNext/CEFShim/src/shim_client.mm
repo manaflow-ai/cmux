@@ -336,7 +336,11 @@ class Client : public CefClient,
     if (RestrictedArtifactFrame(frame) ||
         ArtifactNavigationRefused(frame->IsMain(), frame->GetURL().ToString(),
                                   parent ? parent->GetURL().ToString() : "", request->GetURL().ToString())) return true;
-    if (!frame->IsMain()) return false;
+    if (!frame->IsMain()) {
+      CefRefPtr<CefFrame> main = browser->GetMainFrame();
+      if (main && AgentSubframeNavigationRefused(main->GetURL().ToString(), request->GetURL().ToString())) return true;
+      return false;
+    }
     int id = browser->GetIdentifier();
     std::string url = request->GetURL().ToString();
     // A sign-in tab's callback never loads: the session ends with its URL.
@@ -432,6 +436,7 @@ class Client : public CefClient,
     // A crash cancels dialogs without OnResetDialogState: the question goes too.
     if (DropBeforeUnload(id)) Emit(CMUX_SHIM_BEFORE_UNLOAD_DISMISSED, id);
     CancelFileDialogs(id);
+    DropDisplayCaptures(id);
     Emit(CMUX_SHIM_RENDER_TERMINATED, id, 0, status, error_code, error_string.ToString());
   }
 
@@ -499,6 +504,7 @@ class Client : public CefClient,
     info->SetString("link_url", params->GetLinkUrl());
     info->SetString("source_url", params->GetSourceUrl());
     info->SetString("page_url", params->GetPageUrl());
+    info->SetString("frame_url", params->GetFrameUrl());
     info->SetString("selection", params->GetSelectionText());
     info->SetBool("editable", params->IsEditable());
     info->SetInt("media_type", params->GetMediaType());
@@ -548,6 +554,9 @@ class Client : public CefClient,
     std::string features;
     std::string popup_url;
     int64_t popup = request == 0 ? TakePopup(browser, &features, &popup_url) : 0;
+    // A tab with no URL yet took no popup (a Command-click's, with or without an opener): its popup or link open
+    // goes with its insertion (ForkObserver).
+    if (request == 0 && (popup & 0xffff) == 0) NoteUnmatchedTab(id);
     Emit(CMUX_SHIM_AFTER_CREATED, id, request, window, popup, features, popup_url);
   }
 
@@ -570,6 +579,22 @@ class Client : public CefClient,
     settings.chrome_status_bubble = STATE_DISABLED;
     RememberPopup(browser->GetIdentifier(), popup_id, target_url.ToString(), disposition, user_gesture, features);
     Emit(CMUX_SHIM_POPUP, browser->GetIdentifier(), 0, disposition, user_gesture ? 1 : 0, target_url.ToString());
+    return false;
+  }
+
+  // A Command-click or middle click on a link (NEW_BACKGROUND_TAB), or a
+  // Shift-Command-click (NEW_FOREGROUND_TAB), comes here, not to
+  // OnBeforePopup: Chromium makes the tab itself, with no opener and no URL
+  // yet. Its insertion into a window takes this record by URL
+  // (TakeInsertedCreatedBy; AFTER_CREATED, TakePopup, when it has a URL
+  // already), so the App opens it as the click asked, a background tab for a
+  // Command-click as in Chrome.
+  // Chromium goes on as it decides.
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>, const CefString& target_url,
+                        WindowOpenDisposition target_disposition, bool user_gesture) override {
+    if (target_disposition == CEF_WOD_NEW_BACKGROUND_TAB || target_disposition == CEF_WOD_NEW_FOREGROUND_TAB) {
+      RememberLinkOpen(browser->GetIdentifier(), target_url.ToString(), target_disposition, user_gesture);
+    }
     return false;
   }
 
@@ -601,6 +626,7 @@ class Client : public CefClient,
     TakeUnresponsiveCallback(id);
     DropBeforeUnload(id);
     CancelFileDialogs(id);
+    DropDisplayCaptures(id);
     ForgetFileDialogRoute(id);
     TakeHostClose(id);
     ForgetNavigationGuard(id);
@@ -611,6 +637,7 @@ class Client : public CefClient,
     ForgetOwnBackground(id);
     ForgetDevTools(id);
     ForgetPopups(id);
+    ForgetPageLocation(id);
     Emit(CMUX_SHIM_BEFORE_CLOSE, id);
   }
 
@@ -618,6 +645,8 @@ class Client : public CefClient,
 
   void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& url) override {
     if (frame->IsMain()) {
+      // A site's location session lasts while a tab shows it, as Chromium's one-time grant does.
+      PageLocationNavigated(browser->GetIdentifier(), url.ToString());
       Emit(CMUX_SHIM_ADDRESS, browser->GetIdentifier(), 0, 0, 0, DisplayAddress(browser, url.ToString()));
     }
   }
@@ -673,11 +702,18 @@ class Client : public CefClient,
   void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, TransitionType) override {
     if (frame->IsMain()) {
       ForgetCertificateState(browser->GetIdentifier());
+      // A screen share the old page asked for (and may still wait on the helper's grant) goes with it.
+      DropDisplayCaptures(browser->GetIdentifier());
       // a = 1 when the committed entry came from a POST (a form; a 303 after
       // it is a GET entry): such a page never hibernates (BR-R1).
       CefRefPtr<CefNavigationEntry> entry = browser->GetHost()->GetVisibleNavigationEntry();
       int64_t from_post = entry && entry->IsValid() && entry->HasPostData() ? 1 : 0;
-      Emit(CMUX_SHIM_LOAD_START, browser->GetIdentifier(), 0, from_post, 0, frame->GetURL().ToString());
+      std::string url = frame->GetURL().ToString();
+      if (entry && entry->IsValid()) {
+        const std::string display = entry->GetDisplayURL().ToString();
+        if (display.rfind("view-source:", 0) == 0) url = display;
+      }
+      Emit(CMUX_SHIM_LOAD_START, browser->GetIdentifier(), 0, from_post, 0, url);
     }
   }
 

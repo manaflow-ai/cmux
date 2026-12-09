@@ -864,7 +864,12 @@ class Daemon:
         rd, wr = os.pipe()
         os.write(wr, (self.key + "\n").encode())
         os.close(wr)
-        self.p = subprocess.Popen([binary, "daemon", "run", "--person-key-fd", str(rd)], env=denv,
+        # `--daemon-env ACPMUX_BENCH_DAEMON_LOG=FILTER` (acpmux-overhead.sh daemon_env=): the daemon's
+        # --log filter, e.g. info,acpmux::hub::pool=debug, so its pool lines say why a start was cold.
+        argv = [binary, "daemon", "run", "--person-key-fd", str(rd)]
+        if denv.get("ACPMUX_BENCH_DAEMON_LOG"):
+            argv += ["--log", denv["ACPMUX_BENCH_DAEMON_LOG"]]
+        self.p = subprocess.Popen(argv, env=denv,
                                   stdout=self.log, stderr=self.log, stdin=subprocess.DEVNULL, pass_fds=(rd,))
         os.close(rd)
         deadline = time.monotonic() + 30
@@ -916,7 +921,10 @@ def via_acpmux(daemon: Daemon, harness, cwd):
     # it took (a spare, a hint), `startPoolWhy` the pool rule a cold start failed. The parity
     # gate's cold-start delta reads differently with and without the spare, so each row says.
     marks = ((r.get("_meta") or {}).get("acpmux") or {}) if isinstance(r, dict) else {}
-    out["start_pool"] = marks.get("startPool") or "cold:" + str(marks.get("startPoolWhy") or "-")
+    # acpmux answers `startPool: "cold"` (or `unshaped`) with its why beside it, so the why is
+    # read whenever the start was not warm, never only when `startPool` is missing.
+    pool = marks.get("startPool") or "cold"
+    out["start_pool"] = f"{pool}:{marks.get('startPoolWhy') or '-'}" if pool in ("cold", "unshaped") else pool
     io = daemon.io
     try:
         daemon.next += 1
@@ -1484,6 +1492,7 @@ def main():
     try:
         for h in args.harness.split(","):
             rows = {"raw": [], "acpmux": [], "errors": []}
+            prev_side = None
             for k in range(args.warmup + args.n):
                 # Alternate the order so neither side always runs second.
                 order = [("raw", lambda: RAW[h](env, cwd)), ("acpmux", lambda: via_acpmux(daemon, h, cwd))]
@@ -1518,6 +1527,10 @@ def main():
                         rows["errors"].append(f"{side} run {k}: {e}")
                         print(f"{h} {side} run {k}: {e}", file=sys.stderr)
                         continue
+                    # Which side ran just before this one: an acpmux start right after an acpmux run
+                    # (odd k) is a quick second chat, so the spare its predecessor took may still refill.
+                    r["after"] = prev_side
+                    prev_side = side
                     if k >= args.warmup:
                         rows[side].append(r)
                 print(f"{h} run {k + 1}/{args.warmup + args.n}", file=sys.stderr, flush=True)
@@ -1535,9 +1548,32 @@ def main():
             pools = collections.Counter(r.get("start_pool") or "?" for r in rows["acpmux"])
             summary["start_pool"] = dict(pools)
             print(f"ACPMUX-START-POOL {h} " + " ".join(f"{k}={v}" for k, v in sorted(pools.items())), flush=True)
+            # Ready p50 per way session/new got its agent, beside raw's: whether the gap is the
+            # cold path itself or how often the spare is missed (a quick second chat).
+            by = collections.defaultdict(list)
+            for r in rows["acpmux"]:
+                if r.get("ready") is not None:
+                    by[r.get("start_pool") or "?"].append(r["ready"])
+            raw_ready = [r["ready"] for r in rows["raw"] if r.get("ready") is not None]
+            print(f"ACPMUX-START-POOL-READY {h} raw p50={pct(raw_ready, 0.5)} n={len(raw_ready)} "
+                  + " ".join(f"{k} p50={pct(v, 0.5)} n={len(v)}" for k, v in sorted(by.items())), flush=True)
+            # Each acpmux start's pool answer by the side that ran before it: a cold start that only
+            # follows an acpmux run is the spare's refill, one after a raw run is the cold path itself.
+            seq = collections.Counter(f"{r.get('start_pool') or '?'}@after-{r.get('after') or 'none'}"
+                                      for r in rows["acpmux"])
+            print(f"ACPMUX-START-POOL-AFTER {h} " + " ".join(f"{k}={v}" for k, v in sorted(seq.items())), flush=True)
             results[h] = summary
     finally:
         daemon.close()
+        # The daemon's pool, spare and claim lines (the cold starts' why), in the step log itself.
+        try:
+            with open(os.path.join(home, "daemon.log"), "rb") as f:
+                lines = [ln.decode("utf-8", "replace").rstrip() for ln in f]
+            pool = [ln for ln in lines if re.search(r"spare|pool|claim|warming", ln, re.I)]
+            for ln in pool[-120:]:
+                print(f"ACPMUX-POOLLOG {ln[:400]}", flush=True)
+        except OSError:
+            pass
         if os.environ.get("BENCH_KEEP_LOG"):
             shutil.copy(os.path.join(home, "daemon.log"), os.environ["BENCH_KEEP_LOG"])
     results["_stand_in_hits"] = stand.hits
