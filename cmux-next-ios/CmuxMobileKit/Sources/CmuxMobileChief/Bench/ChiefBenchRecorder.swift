@@ -188,6 +188,8 @@ final class ChiefBenchRecorder {
         var openSeen = false
         /// The bar by kind in the last frame: its top and its length.
         var knob: [String: (top: CGFloat, length: CGFloat)] = [:]
+        /// Nothing but a scroll changed the indicator in the frame being judged.
+        var knobQuiet = false
     }
 
     var isRecording: Bool { open != nil }
@@ -298,6 +300,7 @@ final class ChiefBenchRecorder {
         // A frame in which anything changed the rows or the conversation is judged by its
         // events alone.
         let quiet = taken.events.isEmpty && taken.changes.isEmpty && !open.updatedThisFrame
+        open.knobQuiet = quiet
         var now: [String: (top: CGFloat, length: CGFloat)] = [:]
         for reading in readings {
             now[reading.kind] = (reading.top, reading.length)
@@ -473,7 +476,7 @@ final class ChiefBenchRecorder {
                 + "\"first\":\"\(first?.id ?? "")\",\"firstTop\":\(f(first?.top ?? 0)),\"last\":\"\(last?.id ?? "")\","
                 + "\"lastTop\":\(f(last?.top ?? 0)),\"lastBottom\":\(f(last?.bottom ?? 0)),"
                 + "\"vis\":\(f(frame.visibleFraction)),\"liveTop\":\(live.map { f($0.minY) } ?? "null"),\"liveBottom\":\(live.map { f($0.maxY) } ?? "null"),"
-                + "\"common\":\(common.map { f($0) } ?? "null")}")
+                + "\"common\":\(common.map { f($0) } ?? "null"),\"quiet\":\(open.knobQuiet),\"knob\":\(controller.benchKnobTrace())}")
         }
         open.updatedThisFrame = false
     }

@@ -74,6 +74,8 @@ public final class ChiefBenchRunner {
         func flag(_ key: String) -> Bool { command[key] as? Bool ?? false }
         switch command["op"] as? String ?? "" {
         case "begin":
+            // What changed the scroll indicator before the phase is not the phase's.
+            _ = controller?.benchKnobTakeEvents()
             recorder.begin(command["name"] as? String ?? "phase", still: flag("still"), traced: flag("trace"))
         case "end":
             await drain()
@@ -226,6 +228,7 @@ public final class ChiefBenchRunner {
             if let own = bars.own { state["knobOwn"] = rect(own, bars.ownAlpha) }
             if let system = bars.system { state["knobSystem"] = rect(system, bars.systemAlpha) }
             if let track = controller.benchKnobTrack() { state["knobTrack"] = [Double(track.top), Double(track.length)] }
+            state["knobScroll"] = controller.benchKnobScroll.map { Double($0) }
             if let known = controller.benchKnobKnown {
                 state["knownOldest"] = known.oldest
                 state["knownNewest"] = known.newest

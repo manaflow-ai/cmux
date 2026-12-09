@@ -268,11 +268,10 @@ public struct ConversationSeqWeights: Sendable, Equatable {
 /// rows held), `mean` (the Workspaces list's way: the messages outside the window at the mean
 /// height of the ones held), `heights` (every measured height remembered as it is now, the rest
 /// at the running mean), `extent` (what the system's indicator shows over content padded above
-/// and below the window, the padding changed by exactly what leaves and comes back) and `rank`
-/// (every message the same weight).
+/// and below the window, the padding changed by exactly what leaves and comes back).
 public struct ConversationScrollKnobModel: Sendable {
     public enum Kind: String, Sendable, CaseIterable {
-        case anchored, held, mean, heights, extent, rank
+        case anchored, held, mean, heights, extent
     }
 
     public let kind: Kind
@@ -297,7 +296,7 @@ public struct ConversationScrollKnobModel: Sendable {
     /// Messages known above and below the window.
     private var above = 0
     private var below = 0
-    /// `anchored`, `rank`: the weight up to the end of each block.
+    /// `anchored`: the weight up to the end of each block.
     private var marks: [CGFloat] = []
     /// `extent`: the padding above and below the window.
     private var padAbove: CGFloat = 0
@@ -315,7 +314,7 @@ public struct ConversationScrollKnobModel: Sendable {
         self.kind = kind
     }
 
-    private var weighsBlocks: Bool { kind == .anchored || kind == .rank }
+    private var weighsBlocks: Bool { kind == .anchored }
 
     /// The whole conversation, in the model's measure.
     public var all: CGFloat {
@@ -415,7 +414,7 @@ public struct ConversationScrollKnobModel: Sendable {
         case .heights:
             for index in next.seqs.indices { weights[next.seqs[index]] = next.height(index..<index + 1) }
         case .extent: pad(from: previous, to: next, known: old)
-        case .held, .mean, .rank: break
+        case .held, .mean: break
         }
         var lower = min(old?.lowerBound ?? first, first), upper = max(old?.upperBound ?? last, last)
         if next.holdsStart { lower = first }
@@ -532,11 +531,6 @@ public struct ConversationScrollKnobModel: Sendable {
         case .extent:
             lead = padAbove
             trail = padBelow
-        case .rank:
-            lead = CGFloat(above)
-            trail = CGFloat(below)
-            marks.reserveCapacity(window.seqs.count)
-            for seq in window.seqs { marks.append(CGFloat(seq - known.lowerBound + 1)) }
         case .anchored:
             let over = weights.tally(known.lowerBound..<first), under = weights.tally((last + 1)..<(known.upperBound + 1))
             let inside = weights.tally(first..<(last + 1))
@@ -564,14 +558,14 @@ public struct ConversationScrollKnobModel: Sendable {
         }
     }
 
-    /// `anchored`, `rank`: the weight above the content's `y`.
+    /// `anchored`: the weight above the content's `y`.
     private func weight(above y: CGFloat) -> CGFloat {
         let count = window.seqs.count
         if y <= window.start { return lead }
         let bottom = window.ends[count - 1]
         if y >= bottom {
             // Under the newest message the content counts point for point.
-            return marks[count - 1] + (kind == .anchored && below == 0 ? min(y - bottom, tail) : 0)
+            return marks[count - 1] + (below == 0 ? min(y - bottom, tail) : 0)
         }
         var low = 0, high = count - 1
         while low < high {
@@ -594,13 +588,7 @@ public struct ConversationScrollKnobModel: Sendable {
             geometry.before = weight(above: top)
             geometry.after = max(0, all - weight(above: bottom))
             geometry.all = all
-            if kind == .rank {
-                // The screen in messages, at the mean height of the ones held.
-                let row = window.held / CGFloat(window.seqs.count)
-                geometry.visible = row > 0 ? (bottom - top) / row : 0
-            } else {
-                geometry.visible = bottom - top
-            }
+            geometry.visible = bottom - top
             if top < 0, above == 0 { geometry.over = top }
             if bottom > content, below == 0 { geometry.over = bottom - content }
         } else {
@@ -612,6 +600,20 @@ public struct ConversationScrollKnobModel: Sendable {
             if trail + content - bottom < 0 { geometry.over = bottom - content - trail }
         }
         return geometry
+    }
+
+    /// The block the content's `y` is in, for the bench's trace: its message, what it weighs and
+    /// how tall it is now.
+    public func block(at y: CGFloat) -> (seq: Int, weight: CGFloat, height: CGFloat)? {
+        let count = window.seqs.count
+        guard weighsBlocks, window.isUsable, marks.count == count, y > window.start, y < window.ends[count - 1] else { return nil }
+        var low = 0, high = count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if window.ends[mid] <= y { low = mid + 1 } else { high = mid }
+        }
+        let from = low == 0 ? window.start : window.ends[low - 1]
+        return (window.seqs[low], marks[low] - (low == 0 ? lead : marks[low - 1]), window.ends[low] - from)
     }
 
     /// Where in the content the screen's top edge is when `before` of the conversation lies above

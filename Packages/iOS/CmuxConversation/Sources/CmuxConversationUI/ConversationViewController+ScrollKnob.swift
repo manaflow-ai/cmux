@@ -281,7 +281,7 @@ extension ConversationViewController {
 #if DEBUG
 /// Where one way of placing the indicator puts the bar, for the bench.
 public struct ConversationScrollKnobReading: Sendable {
-    /// `anchored` (the one shipped), `held` (the system's), `mean`, `heights`, `extent`, `rank`.
+    /// `anchored` (the one shipped), `held` (the system's), `mean`, `heights`, `extent`.
     public var kind: String
     /// The bar's top from the top of its track, and its length.
     public var top: CGFloat
@@ -399,6 +399,36 @@ extension ConversationViewController {
     /// Shows the indicator for a moment, as `flashScrollIndicators` does.
     public func benchKnobFlash() {
         collectionView.flashScrollIndicators()
+    }
+
+    /// One frame of the bench's trace: each way's bar, what lies above and below the screen in
+    /// the model drawn, and the block under the screen's top edge (its message, weight, height).
+    public func benchKnobTrace() -> String {
+        func f(_ value: CGFloat) -> String { String(format: "%.3f", Double(value)) }
+        var parts = benchKnobReadings().map { "\"\($0.kind)\":[\(f($0.top)),\(f($0.length))]" }
+        let model = scrollKnob.model
+        if let geometry = scrollKnobGeometry(of: model) {
+            parts.append("\"measure\":[\(f(geometry.before)),\(f(geometry.after)),\(f(geometry.all))]")
+        }
+        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        if let block = model.block(at: top) {
+            parts.append("\"block\":[\(block.seq),\(f(block.weight)),\(f(block.height))]")
+        }
+        // The bar on screen, the app's and UIKit's: its top, its length and how opaque it is.
+        let bars = benchKnobBars()
+        if let own = bars.own { parts.append("\"own\":[\(f(own.minY)),\(f(own.height)),\(f(bars.ownAlpha)),\(f(own.width))]") }
+        if let system = bars.system { parts.append("\"system\":[\(f(system.minY)),\(f(system.height)),\(f(bars.systemAlpha)),\(f(system.width))]") }
+        return "{" + parts.joined(separator: ",") + "}"
+    }
+
+    /// What UIKit places its own indicator by: the offset, the content's and the list's height,
+    /// the adjusted insets (top, bottom), the indicator's insets (top, bottom) and the safe
+    /// area (top, bottom).
+    public var benchKnobScroll: [CGFloat] {
+        let inset = collectionView.adjustedContentInset, own = collectionView.verticalScrollIndicatorInsets
+        let safe = collectionView.safeAreaInsets
+        return [collectionView.contentOffset.y, collectionView.contentSize.height, collectionView.bounds.height,
+                inset.top, inset.bottom, own.top, own.bottom, safe.top, safe.bottom]
     }
 
     /// The indicator's model: the stretch of the conversation known, and its whole length.

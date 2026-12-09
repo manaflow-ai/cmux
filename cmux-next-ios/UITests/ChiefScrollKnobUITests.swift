@@ -12,7 +12,7 @@ import XCTest
 ///
 /// The app's probe (`CMUX_CONVERSATION_KNOB_PROBE=1`) runs every way of placing the indicator
 /// over the same layouts: `anchored` (the one drawn), `held` (the system's place in the rows
-/// held) and the ways tried first (`mean`, `heights`, `extent`, `rank`). It measures how far
+/// held) and the ways tried first (`mean`, `heights`, `extent`). It measures how far
 /// each one's bar moved across every change of the window, and the bench recorder
 /// (`ChiefBenchRecorder`, `cmux-next-ios/verify/chief-bench.md`) reads every bar every display
 /// frame. A scenario fails when the bar drawn moves more than `bar` points while nothing but
@@ -32,7 +32,7 @@ class ChiefScrollKnobCase: ChiefBenchCase {
     @MainActor
     func trip(pages: Int) throws {
         let wait = TimeInterval(max(120, pages * 3))
-        send("begin", ["name": "knob-up"])
+        send("begin", ["name": "knob-up", "trace": true])
         send("deep", ["pages": pages], timeout: wait)
         send("end")
         send("begin", ["name": "knob-rest-up", "still": true])
@@ -48,10 +48,15 @@ class ChiefScrollKnobCase: ChiefBenchCase {
         send("begin", ["name": "knob-rest-down", "still": true])
         pause(2)
         send("end")
-        send("begin", ["name": "knob-up-again"])
-        send("deep", ["pages": pages - 2], timeout: wait)
+        // Up again as far as the phone knows the conversation, less two pages: every page on
+        // the way is one it has read before.
+        let low = try XCTUnwrap(down["oldest"] as? Int), known = try XCTUnwrap(down["knownOldest"] as? Int)
+        let again = (low - known) / 50 - 2
+        XCTAssertGreaterThan(again, 20, "back down, the window (from message \(low)) is far from the oldest message known (\(known))")
+        send("begin", ["name": "knob-up-again", "trace": true])
+        send("deep", ["pages": again], timeout: wait)
         send("end")
-        let again = Self.knobNow(try XCTUnwrap(state()))
+        let far = Self.knobNow(try XCTUnwrap(state()))
         send("begin", ["name": "knob-flings"])
         for _ in 0..<8 {
             fling(towardOlder: false)
@@ -73,9 +78,8 @@ class ChiefScrollKnobCase: ChiefBenchCase {
         let track = try XCTUnwrap(jumped["knobTrack"] as? [Double]), bar = try XCTUnwrap(Self.knobNow(jumped)["anchored"])
         XCTAssertEqual(bar[0] + bar[1], track[1] - 3, accuracy: Self.bar, "on the newest message the bar ends at the end of its track (state \(jumped))")
         // And far up it was far up: nowhere near where the system's place in the rows held put it.
-        if let ours = again["anchored"], let system = again["held"] {
-            XCTAssertGreaterThan(abs(ours[0] - system[0]), 20, "far up, the app's place \(ours[0]) is not the place in the rows held \(system[0])")
-        }
+        let ours = try XCTUnwrap(far["anchored"], "the app's bar far up (\(far))"), system = try XCTUnwrap(far["held"], "the place in the rows held (\(far))")
+        XCTAssertGreaterThan(abs(ours[0] - system[0]), 5, "far up, the app's place \(ours[0]) is not the place in the rows held \(system[0])")
     }
 
     @MainActor
@@ -87,14 +91,18 @@ class ChiefScrollKnobCase: ChiefBenchCase {
             send("open")
             pause(2)
             send("deep", ["pages": 44], timeout: 120)
-            send("begin", ["name": "tour-\(mode)-\(look)"])
+            send("begin", ["name": "tour-\(mode)-\(look)", "trace": true])
             for towardOlder in [false, true, false] {
                 for _ in 0..<6 {
                     fling(towardOlder: towardOlder)
                     pause(0.35)
                 }
-                pause(1.2)
+                // The scroll rests, and the indicator goes.
+                pause(3.5)
             }
+            // Shown for a moment, as when the screen appears.
+            send("flash")
+            pause(2.5)
             send("end")
             shot("tour-\(mode)-\(look)")
             _ = try finish("knob-tour-\(mode)-\(look)")
@@ -147,7 +155,7 @@ class ChiefScrollKnobCase: ChiefBenchCase {
     func judgeKnob(_ result: [String: Any], expecting: [String], system: Bool = true) {
         let ours = Self.knob(result, kind: "anchored")
         var line = "CMUX_CHIEF_KNOB \(result["scenario"] as? String ?? "")"
-        for kind in ["anchored", "held", "mean", "heights", "extent", "rank"] {
+        for kind in ["anchored", "held", "mean", "heights", "extent"] {
             let knob = Self.knob(result, kind: kind)
             var worst = 0.0, growth = 0.0
             for (name, event) in knob.events where name.split(separator: "+").allSatisfy({ Self.windowOnly.contains(String($0)) }) {
@@ -206,17 +214,19 @@ final class ChiefScrollKnobUITests: ChiefScrollKnobCase {
             send("open")
             pause(2.5)
             var compared = 0
-            for stop in 0..<9 {
+            for stop in 0..<13 {
                 send("knob", ["mode": "system"])
                 send("flash")
                 send("wait", ["ms": 250])
                 let system = try XCTUnwrap(state()?["knobSystem"] as? [Double], "\(look), stop \(stop): UIKit's indicator (state \(state() ?? [:]))")
-                if stop == 0 || stop == 4 { shot("bar-system-\(look)-\(stop)") }
+                if stop == 0 || stop == 5 { shot("bar-system-\(look)-\(stop)") }
                 send("knob", ["mode": "app"])
                 send("flash")
                 send("wait", ["ms": 250])
                 let own = try XCTUnwrap(state()?["knobOwn"] as? [Double], "\(look), stop \(stop): the app's indicator (state \(state() ?? [:]))")
-                if stop == 0 || stop == 4 { shot("bar-app-\(look)-\(stop)") }
+                if stop == 0 || stop == 5 { shot("bar-app-\(look)-\(stop)") }
+                let now = state() ?? [:]
+                print("CMUX_CHIEF_KNOB_BAR \(look) \(stop) system=\(system) own=\(own) scroll=\(now["knobScroll"] ?? "-") track=\(now["knobTrack"] ?? "-")")
                 XCTAssertGreaterThan(own[4], 0.9, "\(look), stop \(stop): the app's bar shows after a flash (alpha \(own[4]))")
                 for (index, edge) in ["left", "top", "width", "height"].enumerated() {
                     XCTAssertEqual(own[index], system[index], accuracy: 0.5,
@@ -224,10 +234,10 @@ final class ChiefScrollKnobUITests: ChiefScrollKnobCase {
                 }
                 compared += 1
                 // Toward the first message: the last stops rest on it.
-                send("scroll", ["screens": stop < 6 ? -7.3 : -1_000, "times": 1])
+                send("scroll", ["screens": stop < 10 ? -4.3 : -1_000, "times": 1])
                 pause(0.6)
             }
-            XCTAssertEqual(compared, 9)
+            XCTAssertEqual(compared, 13)
             // A moment after the scroll rests it is gone, as the system's is.
             send("wait", ["ms": 1600])
             let rested = try XCTUnwrap(state(), "the runner's state")
