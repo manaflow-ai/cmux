@@ -194,8 +194,9 @@ def top_level_and_terms(condition: str) -> list[str]:
 
 
 PUSH_OR_DISPATCH_ONLY = re.compile(r"github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'")
-# A top-level `github.event_name == 'push'` (or 'workflow_dispatch', 'schedule') term: never true on a pull request.
-NON_PR_EVENT = re.compile(r"github\.event_name == '(push|workflow_dispatch|schedule)'")
+# A top-level `github.event_name == 'push'` (or dispatch, schedule, check_run, check_suite, workflow_run) term: never
+# true on a pull request (cmux-next-ios-verify-auto.yml resume runs on check_run only).
+NON_PR_EVENT = re.compile(r"github\.event_name == '(push|workflow_dispatch|schedule|check_run|check_suite|workflow_run)'")
 # `needs.X.result == 'failure'` or `needs.X.outputs.Y == 'value'`: false while X skipped.
 NEEDS_RESULT = re.compile(r"^needs\.([A-Za-z0-9_-]+)\.(result == '(failure|success)'|outputs\.[A-Za-z0-9_-]+ == '[^']+')$")
 
@@ -273,7 +274,8 @@ def label_cancel_failures(name: str, doc: dict) -> list[str]:
             continue
         text = str(cancel).strip()
         inner = text[3:-2].strip() if text.startswith("${{") and text.endswith("}}") else text
-        if NO_LABEL_CANCEL not in top_level_and_terms(" ".join(inner.split())) and inner != NO_LABEL_CANCEL:
+        terms = top_level_and_terms(" ".join(inner.split()))
+        if not all(term.strip() in terms for term in NO_LABEL_CANCEL.split("&&")):
             failures.append(f"{name} {where}: a label event may cancel a run at the same head; end its "
                             f"cancel-in-progress with `&& {NO_LABEL_CANCEL}`")
             continue
