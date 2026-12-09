@@ -14,19 +14,16 @@ enum HomeChiefMeetWiring {
     static func chief(services: AppServices, control: HomeChiefControl, conversation id: ConversationID) -> HomeChiefOnboardingChief {
         let harnesses = services.agentHarnesses
         let service = services.home
-        let toDaemonJSON: (any Encodable) -> CmuxNextDaemon.JSONValue? = { value in
-            try? JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: JSONEncoder().encode(value))
-        }
         return HomeChiefOnboardingChief(
             source: control.engineSource(),
             catalog: { [weak harnesses] () async -> CmuxNextDaemon.JSONValue? in
                 guard let harnesses, let models = try? await harnesses.models() else { return nil }
-                return toDaemonJSON(models)
+                return await daemonJSON(models)
             },
             // `_acpmux/harness/health`: the daemon's last check, from files; no Keychain prompt.
             health: { [weak harnesses] () async -> CmuxNextDaemon.JSONValue? in
                 guard let harnesses, let rows = try? await harnesses.health() else { return nil }
-                return toDaemonJSON(rows)
+                return await daemonJSON(rows)
             },
             signIn: { [weak services] id in _ = await services?.onboarding.signInHarnesses.signInAgent(id) },
             // Claude Code and Codex: their vendors' installers (acpmux); Antigravity: its sign-in installs agy.
@@ -42,6 +39,12 @@ enum HomeChiefMeetWiring {
                 guard let service else { return .noConnection }
                 return await service.renameChief(conversation: id.rawValue, to: name)
             })
+    }
+
+    /// The settings-side JSON as the daemon's `JSONValue`, re-coded on the global executor, never the main actor.
+    @concurrent
+    nonisolated static func daemonJSON<Value: Encodable & Sendable>(_ value: Value) async -> CmuxNextDaemon.JSONValue? {
+        try? JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: JSONEncoder().encode(value))
     }
 
     /// Stores Meet Chief's opening lines as Chief's first messages and marks the old welcome shown; nil for a cloud

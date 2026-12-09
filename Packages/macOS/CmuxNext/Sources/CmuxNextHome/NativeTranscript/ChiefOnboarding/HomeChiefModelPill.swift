@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 
 /// The one control for Chief's engine in Meet Chief: a Liquid Glass capsule with the harness's mark, the model
@@ -23,6 +24,7 @@ final class HomeChiefModelPill: NSView {
     /// The picker is open from this pill: it shows pressed-in.
     var isOpen = false { didSet { if isOpen != oldValue { paint() } } }
     var onClick: () -> Void = {}
+    private var transparencyObserver: MainActorObservation?
 
     static let height: CGFloat = 30
     static let padLeading: CGFloat = 10
@@ -45,16 +47,15 @@ final class HomeChiefModelPill: NSView {
         focusRingType = .none
         setAccessibilityElement(true)
         setAccessibilityRole(.popUpButton)
-        NotificationCenter.default.addObserver(self, selector: #selector(accessibilityChanged),
-                                               name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        // Reduce Transparency (the system's and the app's override) posts on the workspace's center, not `.default`.
+        transparencyObserver = MainActorObservation(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                                    center: NSWorkspace.shared.notificationCenter) { [weak self] in self?.paint() }
         applyScale(1)
     }
 
     required init?(coder: NSCoder) { nil }
 
     nonisolated override var isFlipped: Bool { true }
-
-    @objc private func accessibilityChanged() { paint() }
 
     private var reducesTransparency: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
 

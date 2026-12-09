@@ -9,14 +9,14 @@ enum HomeChiefOnboardingStrings {
     /// Chief's opening line.
     static var greeting: String {
         String(localized: "home.chiefOnboarding.greeting",
-               defaultValue: "I’m Chief, your ongoing chat in cmux. I remember everything across days and weeks, and you can shape how I work just by talking to me.",
+               defaultValue: "I’m Chief, your ongoing chat in cmux. I remember everything across days and weeks, and you can shape how I work by talking to me.",
                bundle: .localizedModule)
     }
 
     /// What Chief does, in one message.
     static var capabilities: String {
         String(localized: "home.chiefOnboarding.capabilities",
-               defaultValue: "I start coding agents like Claude Code, Codex, Antigravity, OpenCode, or pi in their own workspaces, and they report back here. I also organize, rename, and group your workspaces, and I change cmux settings when you ask.",
+               defaultValue: "I run coding agents like Claude Code, Codex, or Antigravity in their workspaces, and they report back here. I organize workspaces and change cmux settings.",
                bundle: .localizedModule)
     }
 
@@ -41,7 +41,7 @@ enum HomeChiefOnboardingStrings {
     /// The line on a Mac with none of Claude, Antigravity or Codex signed in.
     static var noneSignedIn: String {
         String(localized: "home.chiefOnboarding.noneSignedIn",
-               defaultValue: "I didn’t find Claude Code, Antigravity, or Codex signed in on this Mac, so I’m running on Particle-1 for now. It’s free, non-ZDR, and shared for training. Connect one of your own agents below whenever you like.",
+               defaultValue: "No agent signed in, so I run on Particle-1.",
                bundle: .localizedModule)
     }
 

@@ -82,10 +82,10 @@ public final class HomeChiefOnboardingChief {
     ///   - install: Installs harness `id` on this Mac.
     ///   - rename: Renames the Chief; nil when the name was saved, else why not.
     ///   - defaults: Where the once-per-install auto-apply flag lives.
-    public init(source: any HomeChiefEngineSource, catalog: @escaping @MainActor () async -> JSONValue? = { nil },
-                health: @escaping @MainActor () async -> JSONValue? = { nil },
-                signIn: @escaping @MainActor (String) async -> Void = { _ in },
-                install: @escaping @MainActor (String) async -> Void = { _ in },
+    public init(source: any HomeChiefEngineSource, catalog: @escaping @MainActor () async -> JSONValue? = HomeChiefOnboardingChief.noRead,
+                health: @escaping @MainActor () async -> JSONValue? = HomeChiefOnboardingChief.noRead,
+                signIn: @escaping @MainActor (String) async -> Void = HomeChiefOnboardingChief.noAction,
+                install: @escaping @MainActor (String) async -> Void = HomeChiefOnboardingChief.noAction,
                 rename: @escaping @MainActor (String) async -> HomeChiefRenameFailure?, defaults: UserDefaults = .standard) {
         self.source = source
         catalogs = catalog
@@ -95,6 +95,12 @@ public final class HomeChiefOnboardingChief {
         renames = rename
         self.defaults = defaults
     }
+
+    /// The defaults of ``init(source:catalog:health:signIn:install:rename:defaults:)``: named functions, not async
+    /// closure literals, which Swift 6.3.3 can link with the wrong async context size (crash_ratchet's
+    /// async_closure_default_arg, cx-bsue).
+    nonisolated public static func noRead() async -> JSONValue? { nil }
+    nonisolated public static func noAction(_ id: String) async {}
 
     /// Reads the engine and the model catalog again and shows them.
     @discardableResult
@@ -347,7 +353,8 @@ public final class HomeChiefOnboardingChief {
     /// `harness`'s models in the catalog (`_acpmux/models` `harnesses[].models`), in the catalog's top order first,
     /// without the ones this account cannot run. `keepDefault` keeps acpmux's "default" row, whose
     /// `resolvedModel` says which model the harness's default runs.
-    static func catalogModels(_ harness: String, catalog: JSONValue?, keepDefault: Bool = false) -> [ChiefEngineReport.Model] {
+    /// Pure (no state of this type): `nonisolated`, so a caller off the main actor can decode a catalog too.
+    nonisolated static func catalogModels(_ harness: String, catalog: JSONValue?, keepDefault: Bool = false) -> [ChiefEngineReport.Model] {
         guard let entries = catalog?["harnesses"]?.arrayValue,
               let entry = entries.first(where: { $0["harness"]?.stringValue == harness }),
               let rows = entry["models"]?.arrayValue else { return [] }

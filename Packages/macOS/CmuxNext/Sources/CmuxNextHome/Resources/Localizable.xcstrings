@@ -30207,127 +30207,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "I start coding agents like Claude Code, Codex, Antigravity, OpenCode, or pi in their own workspaces, and they report back here. I also organize, rename, and group your workspaces, and I change cmux settings when you ask."
+            "value": "I run coding agents like Claude Code, Codex, or Antigravity in their workspaces, and they report back here. I organize workspaces and change cmux settings."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "أبدأ وكلاء البرمجة مثل Claude Code أو Codex أو Antigravity أو OpenCode أو pi في مساحات عمل خاصة بهم، ويعودون إليّ هنا بالنتائج. كما أنظّم مساحات عملك وأعيد تسميتها وأجمعها في مجموعات، وأغيّر إعدادات cmux عندما تطلب ذلك."
+            "value": "أشغّل وكلاء البرمجة مثل Claude Code أو Codex أو Antigravity في مساحات عملهم، ويعودون إليّ هنا بالنتائج. وأنظّم مساحات العمل وأغيّر إعدادات cmux."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pokrećem agente za kodiranje kao što su Claude Code, Codex, Antigravity, OpenCode ili pi u njihovim vlastitim radnim prostorima, a oni se javljaju ovdje. Također organizujem, preimenujem i grupišem tvoje radne prostore, i mijenjam postavke cmuxa kada zatražiš."
+            "value": "Pokrećem agente za kodiranje kao što su Claude Code, Codex ili Antigravity u njihovim radnim prostorima, a oni se javljaju ovdje. Organizujem radne prostore i mijenjam postavke cmuxa."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jeg starter kodeagenter som Claude Code, Codex, Antigravity, OpenCode eller pi i deres egne arbejdsområder, og de rapporterer tilbage her. Jeg organiserer, omdøber og grupperer også dine arbejdsområder, og jeg ændrer cmux-indstillinger, når du beder om det."
+            "value": "Jeg kører kodeagenter som Claude Code, Codex eller Antigravity i deres arbejdsområder, og de rapporterer tilbage her. Jeg organiserer arbejdsområder og ændrer cmux-indstillinger."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ich starte Coding-Agents wie Claude Code, Codex, Antigravity, OpenCode oder pi in eigenen Arbeitsbereichen, und sie berichten hier an mich zurück. Außerdem organisiere, benenne und gruppiere ich deine Arbeitsbereiche, und ich ändere cmux-Einstellungen, wenn du mich darum bittest."
+            "value": "Ich starte Coding-Agents wie Claude Code, Codex oder Antigravity in ihren Arbeitsbereichen, und sie berichten hier an mich zurück. Ich organisiere Arbeitsbereiche und ändere cmux-Einstellungen."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Inicio agentes de programación como Claude Code, Codex, Antigravity, OpenCode o pi en sus propios espacios de trabajo, y me informan aquí. También organizo, renombro y agrupo tus espacios de trabajo, y cambio los ajustes de cmux cuando me lo pides."
+            "value": "Ejecuto agentes de programación como Claude Code, Codex o Antigravity en sus espacios de trabajo, y me informan aquí. Organizo los espacios de trabajo y cambio los ajustes de cmux."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Je lance des agents de code comme Claude Code, Codex, Antigravity, OpenCode ou pi dans leurs propres espaces de travail, et ils me rendent compte ici. J’organise, renomme et regroupe aussi vos espaces de travail, et je modifie les réglages de cmux quand vous le demandez."
+            "value": "J’exécute des agents de code comme Claude Code, Codex ou Antigravity dans leurs espaces de travail, et ils me rendent compte ici. J’organise les espaces de travail et je modifie les réglages de cmux."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Avvio agenti di programmazione come Claude Code, Codex, Antigravity, OpenCode o pi nei loro spazi di lavoro, e loro riferiscono qui. Organizzo, rinomino e raggruppo anche i tuoi spazi di lavoro, e cambio le impostazioni di cmux quando me lo chiedi."
+            "value": "Eseguo agenti di programmazione come Claude Code, Codex o Antigravity nei loro spazi di lavoro, e loro riferiscono qui. Organizzo gli spazi di lavoro e cambio le impostazioni di cmux."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude Code、Codex、Antigravity、OpenCode、pi などのコーディングエージェントをそれぞれのワークスペースで起動し、結果はここに報告されます。ワークスペースの整理、名前の変更、グループ分けも行い、頼まれれば cmux の設定も変更します。"
+            "value": "Claude Code、Codex、Antigravity などのコーディングエージェントをそれぞれのワークスペースで実行し、結果はここに報告されます。ワークスペースの整理や cmux の設定変更も行います。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ខ្ញុំចាប់ផ្ដើមភ្នាក់ងារសរសេរកូដដូចជា Claude Code, Codex, Antigravity, OpenCode ឬ pi នៅក្នុងកន្លែងធ្វើការផ្ទាល់ខ្លួនរបស់ពួកវា ហើយពួកវារាយការណ៍មកវិញនៅទីនេះ។ ខ្ញុំក៏រៀបចំ ប្ដូរឈ្មោះ និងដាក់ជាក្រុមកន្លែងធ្វើការរបស់អ្នក ហើយផ្លាស់ប្ដូរការកំណត់ cmux នៅពេលអ្នកស្នើ។"
+            "value": "ខ្ញុំដំណើរការភ្នាក់ងារសរសេរកូដដូចជា Claude Code, Codex ឬ Antigravity នៅក្នុងកន្លែងធ្វើការរបស់ពួកវា ហើយពួកវារាយការណ៍មកវិញនៅទីនេះ។ ខ្ញុំរៀបចំកន្លែងធ្វើការ និងផ្លាស់ប្ដូរការកំណត់ cmux។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude Code, Codex, Antigravity, OpenCode, pi 같은 코딩 에이전트를 각자의 워크스페이스에서 시작하고, 에이전트는 여기로 결과를 보고해요. 워크스페이스를 정리하고 이름을 바꾸고 그룹으로 묶는 일도 하고, 요청하시면 cmux 설정도 바꿔요."
+            "value": "Claude Code, Codex, Antigravity 같은 코딩 에이전트를 각자의 워크스페이스에서 실행하고, 에이전트는 여기로 결과를 보고해요. 워크스페이스를 정리하고 cmux 설정도 바꿔요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jeg starter kodeagenter som Claude Code, Codex, Antigravity, OpenCode eller pi i egne arbeidsområder, og de rapporterer tilbake hit. Jeg organiserer, gir nytt navn til og grupperer også arbeidsområdene dine, og jeg endrer cmux-innstillinger når du ber om det."
+            "value": "Jeg kjører kodeagenter som Claude Code, Codex eller Antigravity i arbeidsområdene deres, og de rapporterer tilbake hit. Jeg organiserer arbeidsområder og endrer cmux-innstillinger."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uruchamiam agentów kodujących, takich jak Claude Code, Codex, Antigravity, OpenCode czy pi, w ich własnych obszarach roboczych, a oni zdają tu relację. Porządkuję też, zmieniam nazwy i grupuję Twoje obszary robocze oraz zmieniam ustawienia cmux, gdy o to poprosisz."
+            "value": "Uruchamiam agentów kodujących, takich jak Claude Code, Codex czy Antigravity, w ich obszarach roboczych, a oni zdają tu relację. Porządkuję obszary robocze i zmieniam ustawienia cmux."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Eu inicio agentes de programação como Claude Code, Codex, Antigravity, OpenCode ou pi em espaços de trabalho próprios, e eles reportam de volta aqui. Também organizo, renomeio e agrupo seus espaços de trabalho, e altero as configurações do cmux quando você pede."
+            "value": "Eu executo agentes de programação como Claude Code, Codex ou Antigravity nos espaços de trabalho deles, e eles reportam de volta aqui. Organizo espaços de trabalho e altero as configurações do cmux."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Я запускаю агентов для написания кода, таких как Claude Code, Codex, Antigravity, OpenCode или pi, в их собственных рабочих пространствах, и они отчитываются здесь. Ещё я упорядочиваю, переименовываю и группирую ваши рабочие пространства и меняю настройки cmux по вашей просьбе."
+            "value": "Я запускаю агентов для написания кода, таких как Claude Code, Codex или Antigravity, в их рабочих пространствах, и они отчитываются здесь. Я упорядочиваю рабочие пространства и меняю настройки cmux."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ฉันเริ่มเอเจนต์เขียนโค้ดอย่าง Claude Code, Codex, Antigravity, OpenCode หรือ pi ในเวิร์กสเปซของแต่ละตัว แล้วพวกมันจะรายงานกลับมาที่นี่ ฉันยังจัดระเบียบ เปลี่ยนชื่อ และจัดกลุ่มเวิร์กสเปซของคุณ และเปลี่ยนการตั้งค่า cmux เมื่อคุณขอ"
+            "value": "ฉันรันเอเจนต์เขียนโค้ดอย่าง Claude Code, Codex หรือ Antigravity ในเวิร์กสเปซของแต่ละตัว แล้วพวกมันจะรายงานกลับมาที่นี่ ฉันจัดระเบียบเวิร์กสเปซและเปลี่ยนการตั้งค่า cmux"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude Code, Codex, Antigravity, OpenCode veya pi gibi kodlama ajanlarını kendi çalışma alanlarında başlatırım; onlar da buraya rapor verir. Ayrıca çalışma alanlarını düzenler, yeniden adlandırır ve gruplarım; istediğinde cmux ayarlarını da değiştiririm."
+            "value": "Claude Code, Codex veya Antigravity gibi kodlama ajanlarını kendi çalışma alanlarında çalıştırırım; onlar da buraya rapor verir. Çalışma alanlarını düzenler ve cmux ayarlarını değiştiririm."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Я запускаю агентів для програмування, як-от Claude Code, Codex, Antigravity, OpenCode чи pi, у їхніх власних робочих просторах, і вони звітують сюди. Також я впорядковую, перейменовую та групую ваші робочі простори й змінюю налаштування cmux, коли ви попросите."
+            "value": "Я запускаю агентів для програмування, як-от Claude Code, Codex чи Antigravity, у їхніх робочих просторах, і вони звітують сюди. Я впорядковую робочі простори й змінюю налаштування cmux."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tôi khởi chạy các tác tử lập trình như Claude Code, Codex, Antigravity, OpenCode hoặc pi trong không gian làm việc riêng của chúng, và chúng báo cáo lại tại đây. Tôi cũng sắp xếp, đổi tên và nhóm các không gian làm việc của bạn, và thay đổi cài đặt cmux khi bạn yêu cầu."
+            "value": "Tôi chạy các tác tử lập trình như Claude Code, Codex hoặc Antigravity trong không gian làm việc của chúng, và chúng báo cáo lại tại đây. Tôi sắp xếp không gian làm việc và thay đổi cài đặt cmux."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "我会在各自的工作区中启动 Claude Code、Codex、Antigravity、OpenCode 或 pi 等编程智能体，它们会在这里向我汇报。我还会整理、重命名和分组你的工作区，并在你需要时更改 cmux 设置。"
+            "value": "我会在各自的工作区中运行 Claude Code、Codex 或 Antigravity 等编程智能体，它们会在这里向我汇报。我还会整理工作区并更改 cmux 设置。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "我會在各自的工作區中啟動 Claude Code、Codex、Antigravity、OpenCode 或 pi 等程式設計代理程式，它們會在這裡向我回報。我也會整理、重新命名和分組你的工作區，並在你需要時更改 cmux 設定。"
+            "value": "我會在各自的工作區中執行 Claude Code、Codex 或 Antigravity 等程式設計代理程式，它們會在這裡向我回報。我也會整理工作區並更改 cmux 設定。"
           }
         }
       }
@@ -30993,7 +30993,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "I’m Chief, your ongoing chat in cmux. I remember everything across days and weeks, and you can shape how I work just by talking to me."
+            "value": "I’m Chief, your ongoing chat in cmux. I remember everything across days and weeks, and you can shape how I work by talking to me."
           }
         },
         "ar": {
@@ -31517,127 +31517,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "I didn’t find Claude Code, Antigravity, or Codex signed in on this Mac, so I’m running on Particle-1 for now. It’s free, non-ZDR, and shared for training. Connect one of your own agents below whenever you like."
+            "value": "No agent signed in, so I run on Particle-1."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لم أجد Claude Code أو Antigravity أو Codex مسجَّل الدخول على جهاز Mac هذا، لذا أعمل على Particle-1 في الوقت الحالي. إنه مجاني وNon-ZDR، ويُشارَك للتدريب. اربط أحد وكلائك الخاصين أدناه متى شئت."
+            "value": "لا يوجد وكيل مسجَّل الدخول، لذا أعمل على Particle-1."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Na ovom Macu nisam pronašao prijavljen Claude Code, Antigravity ni Codex, pa za sada radim na Particle-1. Besplatan je, Non-ZDR i dijeli se za treniranje. Poveži nekog od svojih agenata ispod kad god želiš."
+            "value": "Nijedan agent nije prijavljen, pa radim na Particle-1."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jeg fandt ikke Claude Code, Antigravity eller Codex logget ind på denne Mac, så jeg kører på Particle-1 indtil videre. Den er gratis, Non-ZDR og deles til træning. Forbind en af dine egne agenter nedenfor, når du vil."
+            "value": "Ingen agent er logget ind, så jeg kører på Particle-1."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ich habe auf diesem Mac weder Claude Code noch Antigravity oder Codex mit Anmeldung gefunden, deshalb laufe ich vorerst auf Particle-1. Es ist kostenlos, Non-ZDR und wird fürs Training geteilt. Verbinde unten jederzeit einen deiner eigenen Agents."
+            "value": "Kein Agent angemeldet, deshalb laufe ich auf Particle-1."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No encontré Claude Code, Antigravity ni Codex con sesión iniciada en este Mac, así que por ahora funciono con Particle-1. Es gratis, Non-ZDR y se comparte para entrenamiento. Conecta uno de tus propios agentes abajo cuando quieras."
+            "value": "No hay ningún agente con sesión iniciada, así que funciono con Particle-1."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Je n’ai trouvé ni Claude Code, ni Antigravity, ni Codex connecté sur ce Mac, donc je fonctionne avec Particle-1 pour l’instant. Il est gratuit, Non-ZDR et partagé pour l’entraînement. Connectez l’un de vos propres agents ci-dessous quand vous voulez."
+            "value": "Aucun agent n’est connecté, donc je fonctionne avec Particle-1."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Non ho trovato Claude Code, Antigravity o Codex con accesso eseguito su questo Mac, quindi per ora uso Particle-1. È gratuito, Non-ZDR e condiviso per l’addestramento. Collega uno dei tuoi agenti qui sotto quando vuoi."
+            "value": "Nessun agente ha eseguito l’accesso, quindi uso Particle-1."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この Mac では Claude Code、Antigravity、Codex のいずれにもサインインしていなかったので、いまは Particle-1 で動いています。無料で、Non-ZDR、学習用に共有されます。いつでも下からご自分のエージェントを接続してください。"
+            "value": "サインイン済みのエージェントがないため、Particle-1 で動いています。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ខ្ញុំមិនបានរកឃើញ Claude Code, Antigravity ឬ Codex ដែលបានចូលគណនីនៅលើ Mac នេះទេ ដូច្នេះខ្ញុំកំពុងដំណើរការលើ Particle-1 សម្រាប់ពេលនេះ។ វាឥតគិតថ្លៃ Non-ZDR ហើយចែករំលែកសម្រាប់ការបណ្ដុះបណ្ដាល។ ភ្ជាប់ភ្នាក់ងារផ្ទាល់ខ្លួនរបស់អ្នកមួយខាងក្រោមនៅពេលណាក៏បាន។"
+            "value": "មិនមានភ្នាក់ងារណាបានចូលគណនីទេ ដូច្នេះខ្ញុំដំណើរការលើ Particle-1។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 Mac에서 로그인된 Claude Code, Antigravity, Codex를 찾지 못해서 지금은 Particle-1에서 실행 중이에요. 무료이고 Non-ZDR이며 학습에 공유돼요. 원할 때 언제든 아래에서 내 에이전트를 연결하세요."
+            "value": "로그인된 에이전트가 없어서 Particle-1에서 실행 중이에요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jeg fant ikke Claude Code, Antigravity eller Codex pålogget på denne Macen, så jeg kjører på Particle-1 inntil videre. Den er gratis, Non-ZDR og deles for trening. Koble til en av dine egne agenter nedenfor når du vil."
+            "value": "Ingen agent er pålogget, så jeg kjører på Particle-1."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie znalazłem na tym Macu zalogowanego Claude Code, Antigravity ani Codex, więc na razie działam na Particle-1. Jest bezpłatny, Non-ZDR i udostępniany do trenowania. Połącz poniżej jednego ze swoich agentów, kiedy tylko chcesz."
+            "value": "Żaden agent nie jest zalogowany, więc działam na Particle-1."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não encontrei Claude Code, Antigravity nem Codex conectados neste Mac, então por enquanto estou rodando no Particle-1. Ele é grátis, Non-ZDR e compartilhado para treinamento. Conecte um dos seus próprios agentes abaixo quando quiser."
+            "value": "Nenhum agente conectado, então estou rodando no Particle-1."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Я не нашёл на этом Mac Claude Code, Antigravity или Codex с выполненным входом, поэтому пока работаю на Particle-1. Он бесплатный, Non-ZDR, и данные используются для обучения. Подключите одного из своих агентов ниже, когда захотите."
+            "value": "Ни один агент не авторизован, поэтому я работаю на Particle-1."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ฉันไม่พบ Claude Code, Antigravity หรือ Codex ที่ลงชื่อเข้าใช้ไว้บน Mac เครื่องนี้ จึงทำงานบน Particle-1 ไปก่อน ซึ่งใช้ฟรี เป็น Non-ZDR และแชร์เพื่อการฝึก เชื่อมต่อเอเจนต์ของคุณเองด้านล่างได้ทุกเมื่อ"
+            "value": "ไม่มีเอเจนต์ที่ลงชื่อเข้าใช้ ฉันจึงทำงานบน Particle-1"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu Mac’te oturum açılmış Claude Code, Antigravity veya Codex bulamadım, bu yüzden şimdilik Particle-1 ile çalışıyorum. Ücretsizdir, Non-ZDR’dir ve eğitim için paylaşılır. İstediğin zaman aşağıdan kendi ajanlarından birini bağla."
+            "value": "Oturum açmış ajan yok, bu yüzden Particle-1 ile çalışıyorum."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Я не знайшов на цьому Mac Claude Code, Antigravity чи Codex із виконаним входом, тож поки працюю на Particle-1. Він безкоштовний, Non-ZDR, і дані використовуються для навчання. Підключіть одного зі своїх агентів нижче, коли захочете."
+            "value": "Жоден агент не ввійшов, тож я працюю на Particle-1."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tôi không thấy Claude Code, Antigravity hay Codex nào đã đăng nhập trên máy Mac này, nên tạm thời tôi chạy trên Particle-1. Mô hình này miễn phí, Non-ZDR và được chia sẻ để huấn luyện. Hãy kết nối một tác tử của riêng bạn bên dưới bất cứ lúc nào."
+            "value": "Không có tác tử nào đã đăng nhập, nên tôi chạy trên Particle-1."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "我没有在这台 Mac 上找到已登录的 Claude Code、Antigravity 或 Codex，所以暂时运行在 Particle-1 上。它免费、Non-ZDR，并会共享用于训练。你随时可以在下方连接自己的智能体。"
+            "value": "没有已登录的智能体，所以我运行在 Particle-1 上。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "我沒有在這台 Mac 上找到已登入的 Claude Code、Antigravity 或 Codex，所以暫時在 Particle-1 上執行。它免費、Non-ZDR，並會共享用於訓練。你隨時可以在下方連接自己的代理程式。"
+            "value": "沒有已登入的代理程式，所以我在 Particle-1 上執行。"
           }
         }
       }
