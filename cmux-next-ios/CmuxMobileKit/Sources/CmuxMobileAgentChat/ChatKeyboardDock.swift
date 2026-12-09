@@ -1358,11 +1358,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// `CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP=1`: the status bar's tap is UIKit's own scroll again, as
     /// before 2026-12-05 (the scroll bench's `toptap` pass, to show what it catches).
     static let benchUIKitTop = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP"] == "1"
-    #if DEBUG
     /// `CMUX_MOBILE_CHAT_BENCH_STALE_BOTTOM=1`: the distance from the bottom against this controller's
     /// own `contentHeight`, as before 2026-12-08 (the scroll bench's `topwait` pass, to show what it catches).
     static let benchStaleBottom = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_STALE_BOTTOM"] == "1"
-    #endif
     #endif
 
     #if DEBUG
