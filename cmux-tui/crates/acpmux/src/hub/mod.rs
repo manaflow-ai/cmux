@@ -562,6 +562,7 @@ pub mod vm_host;
 #[cfg(test)]
 mod wait_reason_tests;
 pub(crate) mod wake_place;
+mod take_over_wait;
 mod warm;
 mod watch;
 pub(crate) mod watch_events;

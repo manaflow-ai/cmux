@@ -851,6 +851,20 @@ impl Hub {
             .map_err(|e| RpcError::internal(e.to_string()))
     }
 
+    /// `_acpmux/watch_take_over {waitWhileLive: true}`: [`Self::watch_take_over`] refusing a live
+    /// conversation, tried again while another app runs it (`take_over_wait.rs`): a reply to a
+    /// chat another app runs waits for that app instead of making the person choose.
+    pub async fn watch_take_over_when_free(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        ends_terminal: Option<crate::adopt::EndsTerminal>,
+    ) -> Result<Value, RpcError> {
+        super::take_over_wait::while_live(super::take_over_wait::WAIT_LIVE_MAX, || {
+            self.watch_take_over(session, IfLive::Refuse, ends_terminal)
+        })
+        .await
+    }
+
     /// `_acpmux/watch_take_over`: ends the watch so the chat runs the conversation itself.
     /// Refused with `adopt.live` while the original app still runs it, unless `if_live` forks it
     /// (Claude Code) or opens it anyway.
