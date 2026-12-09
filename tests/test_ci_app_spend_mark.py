@@ -133,6 +133,8 @@ def named(all_steps: list[dict], name: str) -> dict:
 class Workflows(unittest.TestCase):
     # (workflow, job, script path in the job, floor argument or None)
     MARKED = [
+        ("cmux-next-chromium-currency.yml", "start", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
+        ("cmux-next-chromium-staleness.yml", "start", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("cloud-vm-image-roll-tick-dispatch.yml", "dispatch", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("ci-cloud-overflow-probe.yml", "watch", "scripts/ci/app_spend_mark.py", "pass"),
         ("ci-hosted-backlog-rescue.yml", "backlog", "scripts/ci/app_spend_mark.py", "pass"),
@@ -149,6 +151,7 @@ class Workflows(unittest.TestCase):
         ("cmux-next-pair-e2e-reconnect-nightly.yml", "reconnect", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("cmux-next-ios-verify-auto.yml", "resume", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("nightly.yml", "promote-nightly-next", "scripts/ci/app_spend_mark.py", None),
+        ("cmux-next-tip-swift-suite-dispatch.yml", "dispatch", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
     ]
 
     # Jobs that mint cmux-bot and do not yet print their spend. This list only shrinks: a new minting job is marked
@@ -205,6 +208,7 @@ class Workflows(unittest.TestCase):
         ("screen-stream-eval-dispatch.yml", "dispatch"),
         ("stable-next.yml", "tick"),
         ("triage-radar.yml", "refresh"),
+        ("stale-agent-prs.yml", "stale-agent-prs"),  # mints a cmux-ci read token only; no spend mark yet
     ]
     UNMARKED_CEILING = 50
 

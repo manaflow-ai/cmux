@@ -61,7 +61,7 @@ jobs:
     # temporary directory). The Mac jobs check its output: verify runs codesign
     # on the archive publish ships, and tip runs it before building the DMG.
     # 4 vCPU: packing the app with deflate is CPU-bound.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 30
     permissions:
       actions: read
@@ -453,7 +453,7 @@ jobs:
     needs: sign
     if: needs.sign.outputs.signed == 'true'
     environment: release
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 7
     # Reads the queue janitor's pool snapshot (e2e_runner_pool.py's budget)
     # and the owned runners through the routing App's own budget.
@@ -775,7 +775,7 @@ jobs:
     # lease outlives the publish step's own timeout on R2's clock, so it is
     # never taken from a run that is still writing.
     environment: release
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     # Room for one wait of up to an hour for the API budget's reset (below).
     timeout-minutes: 75
     permissions:
@@ -1217,7 +1217,7 @@ jobs:
     # after checking its sha256 against this job's output.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     name: Build the signer
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_m || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     permissions:
       actions: read
@@ -1322,7 +1322,7 @@ jobs:
     # one Ed25519 signature (scripts/ci/tip_appcast_linux.py), so the notary
     # wait never holds a Mac and no signing secret reaches one. tip-deltas
     # checks the published DMG with Apple's stapler and spctl.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -1500,7 +1500,7 @@ jobs:
     # so an older build can never overwrite a newer one.
     environment: release
     # Linux: only R2 writes are left here.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1578,6 +1578,43 @@ jobs:
           text = text.replace("/" + dmg_from + '"', "/" + dmg_to + '"').replace("/" + delta_from, "/" + delta_to)
           open(out, "w", encoding="utf-8").write(text)
           EOF
+
+      # RFD 0217 parts 5-6, shadow ("NIGHTLY is a pointer"): this verified, notarized build of the source commit as
+      # a per-commit manifest. feat-cmux-next's app-pointer-shadow.yml keys it by app-input digest (the digest code
+      # lives there alone) and points its shadow feed at the newest landed commit with a notarized build. Here, in
+      # tip, after verify and before the feed write (tip-deltas needs tip to end on the feed's written=true). Write-once, under
+      # files.cmux.com/cmux-next-pointer-shadow/ only (no app reads it); it never fails or changes this job.
+      - name: Record this notarized build for the NIGHTLY pointer shadow
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "no source commit; nothing recorded"; exit 0; }
+          dmg="tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg"
+          python3 - "$dmg" "$SOURCE_SHA" > "$RUNNER_TEMP/pointer-build.json" <<'PY'
+          import datetime, hashlib, json, os, sys
+          dmg, commit = sys.argv[1], sys.argv[2]
+          h = hashlib.sha256()
+          with open(dmg, "rb") as f:
+              for chunk in iter(lambda: f.read(1 << 20), b""):
+                  h.update(chunk)
+          print(json.dumps({"schema": 1, "commit": commit, "bundle_sha256": h.hexdigest(),
+                            "bundle_name": os.path.basename(dmg), "identity": "cmux NEXT DEV", "notarized": True,
+                            "stapled": True, "notarization_submission_id": None,
+                            "run": f"{os.environ['GITHUB_RUN_ID']}/{os.environ['GITHUB_RUN_ATTEMPT']}",
+                            "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
+                           indent=2, sort_keys=True))
+          PY
+          python3 scripts/ci/upload-r2-object.py --write-once --file "$RUNNER_TEMP/pointer-build.json" \
+            --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
+            --key "cmux-next-pointer-shadow/builds/commit/$SOURCE_SHA/manifest.json" \
+            --content-type application/json --cache-control no-cache \
+            || echo "::warning::pointer shadow: could not record $SOURCE_SHA"
 
       # Archives and deltas first, the feed last: a feed never names a file
       # that is not there yet.

@@ -4,7 +4,7 @@ name: CI shed superseded runs
 # the [...] queue by any [...] means." At 20:12Z 28,318 jobs were queued, 12,848 of them for commits a newer
 # push on the same branch had already replaced. The other janitors run on Blacksmith labels, so they queue
 # behind the backlog they would cancel. This one runs on an owned runner (CI_CONTROL_RUNNER, else the
-# reserved cmux-gcp-nightly-x64 label), never Blacksmith or GitHub-hosted, and reads the whole queue:
+# reserved cmux-need-xl label), never Blacksmith or GitHub-hosted, and reads the whole queue:
 # scripts/ci/shed_superseded_runs.py has the policy: attempt-1 runs whose commit is no longer its branch tip, or
 # whose branch is gone, that are queued or have nothing running (only jobs that never started are stopped). Lane
 # branches: push, pull_request and workflow_run runs. main and feat-cmux-next: push runs only, never a nightly,
@@ -45,7 +45,7 @@ jobs:
     permissions:
       actions: write
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-queue-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate-queue' }}
     timeout-minutes: 9 # under the */10 tick, so the next sweep rarely cancels a running one
     steps:
       - name: Check out the shed script

@@ -441,8 +441,8 @@ jobs:
   web-db-migrations:
     needs: web-subarea-scope
     if: ${{ inputs.web == 'true' && needs.web-subarea-scope.outputs.db == 'true' }}
-    # Why: needs Docker (services); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}
+    # Why: needs Docker (services); cmux-has-netem keeps it on a fleet pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }}
     # Matches web-production-build and diff-sidecar-check, the other 15s here.
     timeout-minutes: 15
     defaults:
@@ -456,7 +456,7 @@ jobs:
           POSTGRES_PASSWORD: cmux
           POSTGRES_USER: cmux
         ports:
-          - 5432:5432
+          - 127.0.0.1::5432
         options: >-
           --health-cmd "pg_isready -U cmux -d cmux_test"
           --health-interval 1s
@@ -494,21 +494,21 @@ jobs:
 
       - name: Apply migrations
         env:
-          DATABASE_URL: postgres://cmux:cmux@localhost:5432/cmux_test
-          DIRECT_DATABASE_URL: postgres://cmux:cmux@localhost:5432/cmux_test
+          DATABASE_URL: postgres://cmux:cmux@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/cmux_test
+          DIRECT_DATABASE_URL: postgres://cmux:cmux@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/cmux_test
         run: bun scripts/db-migrate.mjs
 
       - name: Re-apply migrations
         env:
-          DATABASE_URL: postgres://cmux:cmux@localhost:5432/cmux_test
-          DIRECT_DATABASE_URL: postgres://cmux:cmux@localhost:5432/cmux_test
+          DATABASE_URL: postgres://cmux:cmux@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/cmux_test
+          DIRECT_DATABASE_URL: postgres://cmux:cmux@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/cmux_test
         run: bun scripts/db-migrate.mjs
 
       - name: Database behavior tests
         env:
           CMUX_DB_TEST: "1"
-          DATABASE_URL: postgres://cmux:cmux@localhost:5432/cmux_test
-          DIRECT_DATABASE_URL: postgres://cmux:cmux@localhost:5432/cmux_test
+          DATABASE_URL: postgres://cmux:cmux@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/cmux_test
+          DIRECT_DATABASE_URL: postgres://cmux:cmux@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/cmux_test
         run: bun run test:db:behavior
 
   agent-session-web-resources:

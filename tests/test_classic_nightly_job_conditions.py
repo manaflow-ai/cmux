@@ -340,8 +340,6 @@ class ClassicNightlyJobConditions(unittest.TestCase):
                 }
                 off = Run({**context, "vars.CI_CLASSIC_NIGHTLY_MINI": ""}, jobs)
                 on = Run({**context, "vars.CI_CLASSIC_NIGHTLY_MINI": MINI}, jobs)
-                # The warmers need a decided run: decide's or decide-main's.
-                off.results["decide"] = on.results["decide"] = "success"
                 self.assertEqual(truthy(off.evaluate(tree, job)), truthy(off.evaluate(main, job)), (job, context))
                 self.assertFalse(truthy(on.evaluate(tree, job)), (job, context))
 

@@ -57,12 +57,12 @@ jobs:
   gate:
     name: Could a tour apply
     # Plan holds the App keys, so it runs on a one-job secret JIT VM, and on 2026-11-30 it did 5,750 times in 24 h
-    # (a quarter of cmux-gcp-secret-jit-x64's jobs, queued p50 78 s, p90 314 s) to dispatch no tour. This asks git
+    # (a quarter of cmux-need-secret's jobs, queued p50 78 s, p90 314 s) to dispatch no tour. This asks git
     # alone, on the warm pool (no secret, no REST call: git transport is not the REST hour), whether the pull
     # request changes the app and a tour surface (pr_media.py gate); plan runs only then, or when this could not
     # tell (any output but `false`). vars.PR_MEDIA_LINUX_GATE=0 turns it off: plan runs for every CI completion.
     if: ${{ github.repository_owner == 'manaflow-ai' && (vars.PR_MEDIA_LINUX_GATE || '1') != '0' && github.event_name == 'workflow_run' && vars.CI_QUOTA_HOLD != '1' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.pull_requests[0].base.ref != 'feat-cmux-next' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -115,7 +115,7 @@ jobs:
     # plan held a one-job secret JIT VM for about 2.8 runner-min (851 runner-min over 307 plans, none toured).
     needs: gate
     if: ${{ !cancelled() && github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || vars.CI_QUOTA_HOLD != '1' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.pull_requests[0].base.ref != 'feat-cmux-next' && needs.gate.outputs.need != 'false' && !endsWith(github.event.workflow_run.display_title, ';trigger=label')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: reads the pull request and mostly waits; keeps CI's Linux pool free
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: reads the pull request and mostly waits; keeps CI's Linux pool free
     # CI has completed, so its reads return at once: over the 24 h to 09Z 2026-11-29, 6753 green plans took p50 19 s,
     # p95 25 s, max 358 s. The 19 that never ended were a one-job runner that went silent (each at its timeout plus
     # GitHub's 5 min cancel wait: 900 s with timeout-minutes 10, 4.7 runner-h of nothing). 7 min keeps the slowest
@@ -238,7 +238,7 @@ jobs:
     name: Tour ${{ matrix.tour }}
     needs: plan
     if: ${{ needs.plan.outputs.run != '' && needs.plan.outputs.run != '[]' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds actions write and mostly waits for the tour run
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds actions write and mostly waits for the tour run
     # CI's build is done, so a tour waits only for its run
     # (pr_media.RUN_WAIT_SECONDS, 90 minutes, most of it queueing).
     timeout-minutes: 120
@@ -409,7 +409,7 @@ jobs:
     name: Post media
     needs: [plan, tour]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tours != '' && needs.plan.outputs.tours != '[]' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted contents and pull-request write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: trusted contents and pull-request write token
     # Room for the OCR install and a tesseract read of every shot and gif.
     timeout-minutes: 30
     # The private-terms list lives in this environment, which admits only the

@@ -116,8 +116,14 @@ PROBE_LABELS = ("blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404")
 # CI_CLOUD_LABEL_HEALTH only and never decide overflow: on 2026-11-18 linux_16 and linux_32 sat on
 # blacksmith-32vcpu-ubuntu-2404 from about 23:12Z with nothing starting there, because no probe asked for it
 # and the janitor's snapshot (truncated at 2,500 queued runs) said nothing either.
+# The Namespace sizes after them are the second sponsor's (runner_pools.NAMESPACE_LINUX): pools list them after their
+# Blacksmith members, so their health is what lets a pool whose Blacksmith sizes start nothing move there.
 HEALTH_LABELS = (*PROBE_LABELS, "blacksmith-2vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404",
-                 "blacksmith-32vcpu-ubuntu-2404")
+                 "blacksmith-32vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-2x8", "nscloud-ubuntu-24.04-amd64-4x8",
+                 "nscloud-ubuntu-24.04-amd64-4x16", "nscloud-ubuntu-24.04-amd64-8x32", "nscloud-ubuntu-24.04-amd64-16x64",
+                 # The size-class overflow pools' Namespace shapes (.github/runner-vocabulary.json).
+                 "nscloud-ubuntu-24.04-amd64-2x4", "nscloud-ubuntu-24.04-amd64-16x32",
+                 "nscloud-ubuntu-24.04-amd64-32x64")
 # Where Linux overflow goes while the probed label stalls: another Blacksmith
 # Linux size, never GitHub-hosted Ubuntu. Every CI_TRUSTED_RUNNER reader
 # accepts ubuntu-24.04 and the 2 and 4 vCPU labels (docs/ci-runners.md), so it
@@ -140,7 +146,7 @@ TRUSTED_BLACKSMITH_LABELS = frozenset({"blacksmith-2vcpu-ubuntu-2404", "blacksmi
 # and Blacksmith VMs, so for them it falls back to Blacksmith 4 vCPU. No probe asks for it and Blacksmith being
 # down does not stall it, so the switch never moves CI_TRUSTED_RUNNER off it (plan_off: it is not a blacksmith-*
 # label) and keeps it where an override or a recorded value puts it (toward_started, plan_on, plan_resume).
-TRUSTED_JIT_LABELS = frozenset({"cmux-gcp-secret-jit-x64"})
+TRUSTED_JIT_LABELS = frozenset({"cmux-need-secret"})
 TRUSTED_ACCEPTED_LABELS = TRUSTED_BLACKSMITH_LABELS | TRUSTED_JIT_LABELS
 HOSTED_LINUX_LABEL = re.compile(r"^ubuntu-")
 LINUX_VARIABLE = "LINUX_RUNNER"
@@ -328,7 +334,7 @@ def failover_values(xcode_app_pr: str | None, overrides: str | None) -> tuple[di
                                     "ignored")
                 elif not signing_safe(name, value):
                     problems.append(f"{OVERRIDES_VARIABLE} points {name} at {value.strip()}; signing jobs run on "
-                                    f"{name}, so it may only name blacksmith-* or ubuntu-*; ignored")
+                                    f"{name}, so it may only name blacksmith-*, nscloud-ubuntu-*, or ubuntu-*; ignored")
                 else:
                     values[name] = value.strip()
     for name in [name for name, value in values.items() if not signing_safe(name, value)]:
@@ -349,7 +355,7 @@ def plan_off(current: Mapping[str, str | None], failover: Mapping[str, str]) -> 
     CI_PAID_MACOS_OVERFLOW changes when it is not already 1. A variable
     already at its failover is not recorded, so turning overflow back on
     never "restores" a value this switch did not set. A variable signing jobs
-    read never gets a label other than blacksmith-* or ubuntu-*.
+    read never gets a label other than blacksmith-*, nscloud-ubuntu-*, or ubuntu-*.
     """
     changed: dict[str, dict[str, str | None]] = {}
     for name, after in failover.items():

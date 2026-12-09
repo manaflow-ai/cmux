@@ -302,6 +302,21 @@ class Tests(unittest.TestCase):
         self.sweep(fake)
         self.assertEqual(fake.posts, [])
 
+    def test_a_head_re_run_too_often_in_ten_minutes_waits_for_the_window(self):
+        # A loop re-runs one head again and again. At HEAD_RERUN_CAP runs re-run inside the window
+        # the head's failure waits, and a warning names it; runs re-run outside the window do not count.
+        head = "a" * 40
+
+        def stamp(minutes):
+            return (NOW - dt.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        for ages, due in (([1, 1], True), ([1, 1, 1], False), ([12, 12, 12], True)):
+            reruns = [run(i + 1, head, attempt=2, updated=stamp(age)) for i, age in enumerate(ages)]
+            fake = FakeGitHub([run(20, head)] + reruns, [], {20: LIMITED_LOG})
+            out = self.sweep(fake)
+            self.assertEqual(fake.posts, [rerun_path(20)] if due else [], ages)
+            self.assertEqual("capped per head" in out, not due, ages)
+
     def test_genuine_failures_cannot_hold_the_read_budget(self):
         genuine = [run(100 + i, f"{i:040x}") for i in range(rerun.MAX_LOG_READS)]
         limited = run(99, "f" * 40)

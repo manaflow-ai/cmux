@@ -94,6 +94,10 @@ jobs:
         if: ${{ matrix.group == 'preflight' }}
         run: ./tests/test_ci_self_hosted_guard.sh
 
+      - name: Shell scripts parse under macOS bash 3.2
+        if: ${{ matrix.group == 'preflight' }}
+        run: python3 tests/test_ci_shell_parses_on_macos_bash.py
+
       - name: Validate Swift incremental diagnostics tooling
         if: ${{ matrix.group == 'preflight' }}
         run: python3 tests/test_swift_incremental_diagnostics.py
@@ -101,6 +105,10 @@ jobs:
       - name: Validate build graph health tooling
         if: ${{ matrix.group == 'preflight' }}
         run: python3 tests/test_build_graph_health.py
+
+      - name: Validate the Swift type-check guard
+        if: ${{ matrix.group == 'preflight' }}
+        run: python3 -m unittest tests/test_swift_typecheck_guard.py
 
       - name: Stopping the fuzz app ends the shells it left in its sandbox
         if: ${{ matrix.group == 'preflight' }}
@@ -135,6 +143,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_cache_runner_cargo_home.py
 
+      - name: Validate every cache save waits for a good build when a failed build or a delete could empty it
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_cache_saves_only_built_output.py
+
       # Fleet rules as a shrink-only ratchet: no fleet sudo keychain reads, no
       # new kill by process name or pattern, nothing depends on the personal
       # Linux workstation (tests/fleet-rule-allowlist.json).
@@ -167,6 +179,12 @@ jobs:
       - name: Validate fix-cause labels start no jobs
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_fix_cause_labels_start_no_jobs.py
+
+      # cmux-need-secret-nightly (the scaler's critical band) carries only
+      # nightly and release workflows (RFD 0185).
+      - name: Validate the nightly secret label is nightly and release only
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_nightly_label_nightly_only.py
 
       - name: Validate machine-failure detection for focused reruns
         if: ${{ matrix.group == 'ci' }}
@@ -269,6 +287,10 @@ jobs:
       - name: Validate no Linux runs-on starts reading a variable
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_linux_runs_on_no_variable.py
+
+      - name: Validate the runner vocabulary and its derived overflow pools
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_runner_vocabulary.py
 
       - name: Validate every artifact download fails a stalled download
         if: ${{ matrix.group == 'ci' }}
@@ -694,6 +716,10 @@ jobs:
         if: ${{ matrix.group == 'preflight' }}
         run: python3 tests/test_cloud_probe_team_grant.py
 
+      - name: Test the phone-sim rig account grant
+        if: ${{ matrix.group == 'preflight' }}
+        run: python3 tests/test_phone_sim_rig_grant.py
+
       - name: Test XCStrings catalog lint
         if: ${{ matrix.group == 'preflight' }}
         run: python3 tests/test_lint_xcstrings.py
@@ -919,6 +945,10 @@ jobs:
       - name: Validate the CLA quota re-run janitor
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cla_quota_rerun.py
+
+      - name: Validate the CLA guard admits exactly the lander-bot successor pin
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_cla_guard_lander_successor.py
 
       - name: Validate shallow complexity comparison fetching
         if: ${{ matrix.group == 'ci' }}
@@ -1235,6 +1265,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_guards_are_wired.py
 
+      - name: Validate apt package installation helper
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_apt_ensure.py
+
       - name: Validate CLA metadata routing
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cla_guard_metadata_routing.py
@@ -1381,9 +1415,16 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v tesseract >/dev/null && [ "${GITHUB_ACTIONS:-}" = true ] && command -v apt-get >/dev/null; then
-            sudo apt-get -o DPkg::Lock::Timeout=120 update -qq
-            sudo apt-get -o DPkg::Lock::Timeout=120 install -y -qq --no-install-recommends \
-              tesseract-ocr tesseract-ocr-eng >/dev/null
+            # Bounded fetches: apt-get sets no network timeout of its own, so one stalled mirror
+            # read held this step, and CI fast guards with it, to the 10-minute job timeout
+            # (run 48247644543; the tests themselves take about 2 s once tesseract is there).
+            apt=(sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::http::Timeout=30
+                 -o Acquire::https::Timeout=30 -o Acquire::Retries=3)
+            timeout 150 "${apt[@]}" update -qq \
+              || { echo "::error::apt-get update for tesseract did not finish in 150 s"; exit 1; }
+            timeout 150 "${apt[@]}" install -y -qq --no-install-recommends \
+              tesseract-ocr tesseract-ocr-eng >/dev/null \
+              || { echo "::error::apt-get install of tesseract did not finish in 150 s"; exit 1; }
           fi
           python3 tests/test_ci_pr_media_privacy.py -v SeededTermEndToEndTests
 
@@ -1924,8 +1965,6 @@ jobs:
           python3 tests/test_nightly_next_precheck_scan.py
           python3 tests/test_nightly_fast_pass.py
           python3 tests/test_ci_nightly_push_throttle.py
-          python3 tests/test_ci_nightly_decide_main.py
-          python3 tests/test_nightly_decide_bounded.py
           python3 tests/test_ci_nightly_off_blacksmith.py
           python3 tests/test_classic_nightly_build_runner.py
           python3 tests/test_classic_nightly_one_mini.py
@@ -1996,9 +2035,17 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_write_token_jit_label.py
 
+      - name: Refuse provider-named runner labels
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_no_provider_named_runs_on.py
+
       - name: Validate secret-bearing jobs lead with the secret JIT label
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_secret_jobs_secret_jit.py
+
+      - name: Validate one-job owned Linux labels spill to Namespace on a re-run
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_owned_linux_spill.py
 
       - name: Validate the CEF publish checksum check
         if: ${{ matrix.group == 'ci' }}
@@ -2089,8 +2136,7 @@ jobs:
         if: ${{ matrix.group == 'quality-determinism' }}
         run: |
           if ! command -v zsh >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y zsh
+            bash scripts/ci/apt-retry.sh -y zsh
           fi
           python3 tests/test_issue_15067_bash_watcher_churn.py
           python3 tests/test_issue_1138_sidebar_pr_polling.py
@@ -2106,6 +2152,11 @@ jobs:
       - name: Validate bash prompt bootstrap composes with user PROMPT_COMMAND (starship)
         if: ${{ matrix.group == 'quality-determinism' }}
         run: python3 tests/test_issue_5164_starship_prompt_composition.py
+
+      - name: Validate workflow service ports bind to localhost
+        if: ${{ matrix.group == 'quality-determinism' }}
+        # A service container published on 0.0.0.0 was taken over on an owned host (2026-12-06 security fire).
+        run: python3 -I scripts/lint-workflow-service-ports.py
 
       - name: Validate errno is captured before Swift test assertions
         if: ${{ matrix.group == 'quality-determinism' }}
@@ -2187,6 +2238,11 @@ jobs:
           python-version: "3.9"
 
       - name: Install workflow guard Python dependencies
+        # A runner whose toolcache Python carries an EXTERNALLY-MANAGED marker
+        # refuses a plain install (PEP 668); this job's Python is its own, so
+        # allow it. Older pips ignore the variable.
+        env:
+          PIP_BREAK_SYSTEM_PACKAGES: "1"
         run: python3 -m pip install --disable-pip-version-check --no-input PyYAML==6.0.3 bashlex==0.18
 
       - name: Validate SwiftPM lockfile policy
@@ -2223,6 +2279,11 @@ jobs:
           python-version: "3.9"
 
       - name: Install workflow guard Python dependencies
+        # A runner whose toolcache Python carries an EXTERNALLY-MANAGED marker
+        # refuses a plain install (PEP 668); this job's Python is its own, so
+        # allow it. Older pips ignore the variable.
+        env:
+          PIP_BREAK_SYSTEM_PACKAGES: "1"
         run: python3 -m pip install --disable-pip-version-check --no-input PyYAML==6.0.3 bashlex==0.18
 
       - name: Validate cmux-tui client commit resolution
@@ -2259,6 +2320,11 @@ jobs:
           python-version: "3.9"
 
       - name: Install workflow guard Python dependencies
+        # A runner whose toolcache Python carries an EXTERNALLY-MANAGED marker
+        # refuses a plain install (PEP 668); this job's Python is its own, so
+        # allow it. Older pips ignore the variable.
+        env:
+          PIP_BREAK_SYSTEM_PACKAGES: "1"
         run: python3 -m pip install --disable-pip-version-check --no-input PyYAML==6.0.3 bashlex==0.18
 
       - name: Validate source-lint guard structure

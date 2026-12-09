@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Leo's checkout-429 order: a nightly makes 0 github.com git fetches.
 
-A job on an owned runner label (the cmux-gcp-nightly Linux runners and the glaeda Macs) has the host's cmux mirror.
+A job on an owned runner label (the cmux-need-xl and cmux-need-secret-nightly Linux runners and the glaeda Macs) has the host's cmux mirror.
 Each actions/checkout of this repo in such a job must come after a ./.github/actions/mirror-checkout step and be
 gated on that step's `served` output, so the checkout from github.com runs only as the fallback. The job must also
 bring the action from the mirror first and drop any borrowed .git at its end.
@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-LABEL = re.compile(r"cmux-gcp-nightly-(jit-)?x64|glaeda-")
+LABEL = re.compile(r"cmux-need-(?:secret-nightly|xl)|glaeda-")
 # Not converted yet: name each with its reason. An entry here is a known github.com fetch on an owned label.
 PENDING = {
     "cmux-next-ios-kit.yml": "iOS workflow, held by the iOS merge pause",
@@ -27,6 +27,9 @@ PENDING = {
     "nightly-next-tick.yml": "its own mirror steps land in #68012; convert to the action after",
     "nightly-sign.yml:admit": "a shadow job: its test allows only a pinned actions/checkout and main's admit tool",
 }
+# Jobs on other labels that some of their runners serve from an owned host with the mirror: held to the same rule.
+# ci.yml:changes (blacksmith-4vcpu-ubuntu-2404, also taken by the owned Linux hosts) is the most-cloned job.
+ALSO = {"ci.yml:changes"}
 ACTION = "./.github/actions/mirror-checkout"
 
 
@@ -36,12 +39,17 @@ def main() -> int:
     for needle in ("cmux-ready", "glaeda-verified", "glaeda-repair-pending", "objects/info/alternates", "served=true", "extraheader"):
         assert needle in text, f"mirror-checkout action lost {needle!r}"
     failures = []
+    for where in sorted(ALSO):
+        wf_name, job_name = where.split(":", 1)
+        doc = yaml.load((ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        if not any(s.get("uses") == ACTION for s in ((doc.get("jobs") or {}).get(job_name) or {}).get("steps") or []):
+            failures.append(f"{where}: listed in ALSO but has no mirror-checkout step")
     for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
         if wf.name in PENDING:
             continue
         doc = yaml.load(wf.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         for name, job in (doc.get("jobs") or {}).items():
-            if not isinstance(job, dict) or not LABEL.search(str(job.get("runs-on", ""))):
+            if not isinstance(job, dict) or not (LABEL.search(str(job.get("runs-on", ""))) or f"{wf.name}:{name}" in ALSO):
                 continue
             steps = job.get("steps") or []
             checkouts = [k for k, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/checkout@")

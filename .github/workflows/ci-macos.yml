@@ -4475,6 +4475,11 @@ jobs:
     if: ${{ !cancelled() && needs.swift-package-tests.result == 'success' && needs.macos-compile-admission.result == 'success' && inputs.release_build == 'true' && inputs.full_suite == 'true' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
+    # The wait step reads this run's jobs API; the workflow-level contents: read
+    # alone answers it 403 (run 47810096466), so the job names actions: read.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Wait for routed Linux preflight
         env:
@@ -4505,12 +4510,61 @@ jobs:
               "X-GitHub-Api-Version": "2022-11-28",
           }
 
+          # Every workflow shares one GITHUB_TOKEN budget an hour, so this reads
+          # the jobs once every POLL_SECONDS (not every 5 s), and a 403/429 is
+          # waited out by what GitHub says (Retry-After, else the reset time):
+          # at most RATE_LIMIT_TRIES waits and RATE_LIMIT_BUDGET_SECONDS in all,
+          # each announced. When they run out the step fails with the reason;
+          # it never reports a verdict it did not read.
+          POLL_SECONDS = 20
+          RATE_LIMIT_TRIES = 3
+          RATE_LIMIT_BUDGET_SECONDS = 300
+          rate_limit_waits = 0
+          rate_limit_spent = 0.0
+          # The job's own end (timeout-minutes: 20, this is its first step): a wait
+          # that would run past it, less 90 s, fails here with the reason instead
+          # of sleeping into the runner's kill (JOB_END_EPOCH, scripts/ci/job_deadline.py).
+          job_end = int(os.environ.get("JOB_END_EPOCH") or time.time() + 20 * 60)
+
+          def rate_limit_delay(headers):
+              retry_after = headers.get("Retry-After")
+              if retry_after and retry_after.isdigit():
+                  return float(retry_after), f"Retry-After {retry_after} s"
+              remaining = headers.get("x-ratelimit-remaining")
+              reset = headers.get("x-ratelimit-reset")
+              if remaining == "0" and reset and reset.isdigit():
+                  return max(float(reset) - time.time(), 1.0) + 1, f"x-ratelimit-reset in {int(float(reset) - time.time())} s"
+              return 60.0, "no Retry-After or x-ratelimit-reset header (assuming a secondary limit)"
+
           last_state = "job has not appeared yet"
-          for attempt in range(210):
+          for attempt in range(55):
               request = urllib.request.Request(url, headers=headers)
               try:
                   with urllib.request.urlopen(request, timeout=30) as response:
                       jobs = json.load(response).get("jobs", [])
+              except urllib.error.HTTPError as exc:
+                  last_state = f"GitHub API error: {exc}"
+                  if exc.code in (403, 429):
+                      delay, why = rate_limit_delay(exc.headers)
+                      if (
+                          rate_limit_waits >= RATE_LIMIT_TRIES
+                          or rate_limit_spent + delay > RATE_LIMIT_BUDGET_SECONDS
+                          or time.time() + delay + 90 > job_end
+                      ):
+                          print(
+                              f"Rate limited reading {target_job}: HTTP {exc.code}, {why}; "
+                              f"gave up after {rate_limit_waits} waits and {int(rate_limit_spent)} s",
+                              file=sys.stderr,
+                          )
+                          sys.exit(1)
+                      rate_limit_waits += 1
+                      rate_limit_spent += delay
+                      print(
+                          f"Rate limited (HTTP {exc.code}, {why}); wait {int(delay)} s, "
+                          f"try {rate_limit_waits} of {RATE_LIMIT_TRIES}"
+                      )
+                      time.sleep(delay)
+                      continue
               except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
                   last_state = f"GitHub API error: {exc}"
               else:
@@ -4531,9 +4585,9 @@ jobs:
                           )
                           sys.exit(1)
 
-              if attempt % 12 == 0:
+              if attempt % 3 == 0:
                   print(f"Waiting for {target_job}: {last_state}")
-              time.sleep(5)
+              time.sleep(POLL_SECONDS)
 
           print(f"Timed out waiting for {target_job}: {last_state}", file=sys.stderr)
           sys.exit(1)

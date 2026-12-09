@@ -6228,8 +6228,10 @@ def test_web_workflow_call_preserves_routes_and_starts_beside_static_checks() ->
     assert "    uses: ./.github/workflows/ci-web.yml" in block
     for route in ("web", "macos", "agent_session_web"):
         assert f"      {route}: ${{{{ needs.changes.outputs.{route} }}}}" in block
-    for route in ("web", "agent_session_web"):
-        assert f"needs.changes.outputs.{route} != 'false'" in block
+    # The call has no `if:`: it runs on every pull request so `web / Web
+    # status` always reports and can be a required check. ci-web.yml skips
+    # each job by these routes, and Web status passes when all of them skip.
+    assert "    if:" not in block
 
 
 def test_web_workflow_parallelizes_typecheck_tests_and_browser_checks() -> None:
