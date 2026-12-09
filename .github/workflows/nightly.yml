@@ -2518,6 +2518,7 @@ jobs:
           SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
           FORCE_BUILD: ${{ needs.decide.outputs.force }}
           NIGHTLY_FEEDS: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.one_job == 'true' && needs.decide.outputs.feeds || '' }}
+          GH_TOKEN: ${{ github.token }}  # compare: is the build commit an ancestor of the published source
         run: bash scripts/ci/nightly-steps/resolve-choose-build-commit.sh
       # Why: a one-job nightly (nightly-next-one) checks out build_sha itself; only the non-gating shelf check
       # would read this pack, and it checks out on a miss. Skipping it takes 18-52 s off the path to the compile.
@@ -6395,6 +6396,36 @@ jobs:
       - *wipe-owned-credentials
 
   # Pushes and retry dispatches can resolve the same source while different signers are free.
+  # Newest wins (Leo, 2026-12-09: "we can always do it if it's proven useless builds"): this nightly-next build
+  # cancels each older nightly-next push run or loop retry that is still queued (no job started, so no runner held and
+  # nothing signed) and whose commit this run's commit contains (GitHub compare). Proof per cancel in the log;
+  # scripts/ci/nightly_next_supersede_queued.py. vars.NIGHTLY_NEXT_SUPERSEDE_QUEUED: off or dry.
+  supersede-queued-nightly-next:
+    needs: [runner-preflight, decide]
+    if: >-
+      !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' &&
+      (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && inputs.nightly_next_unsigned_run == '' &&
+      needs.runner-preflight.result == 'success' && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' &&
+      needs.decide.outputs.should_publish == 'true' && vars.NIGHTLY_NEXT_SUPERSEDE_QUEUED != 'off'
+    runs-on: *nightly-jit-runs-on
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write # cancel a superseded queued run
+    steps:
+      - uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/ci
+      - name: Cancel older queued nightly-next runs this commit contains
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_NEXT_SUPERSEDE_QUEUED: ${{ vars.NIGHTLY_NEXT_SUPERSEDE_QUEUED || 'on' }}
+        run: |
+          s=scripts/ci/nightly_next_supersede_queued.py
+          if [ -f "$s" ]; then python3 "$s"; else echo "$s arrives with the cmux-infra pin; nothing cancelled"; fi
+
   admit-nightly-next-source:
     needs: [decide, resolve-nightly-cmux-tui-client]
     if: >-
@@ -6832,6 +6863,10 @@ jobs:
         id: nightly-product
         env:
           GH_TOKEN: ${{ github.token }}
+          # The handoff reads go out on the CI pool App tokens first (each its own hour) and github.token last: the
+          # repository's one github.token bucket is every run's, and spent it compiled run 48218940652 on the signer.
+          # A spent hour waits for its reset within the take's bound. scripts/ci/nightly_prebuild.py Tokens.
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           # nightly-next-build (on unless vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER is off) or the compile guest made the app: take it.
           NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
@@ -7395,6 +7430,7 @@ jobs:
       - name: Skip when nightly-next-one compiles this run itself
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
         run: bash scripts/ci/nightly-steps/prebuild-gate.sh
       - *one-paths
       - *x55
