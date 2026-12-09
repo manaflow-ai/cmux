@@ -274,7 +274,7 @@ jobs:
           # runner: 4 files at a time, 2 dev server files) hit the 90 min job limit three times on a gallery-only pull
           # request while still progressing. 12 shards cut each shard's closure by a third (690 s of tests a shard at
           # 12 against about 1000 s at 8, runs 43338660731 to 43342364793); the split is timing-based, so the count is
-          # the only knob. scripts/ci/react-apps-check-fleet.sh --count and tests/test_web_validation.py move with it.
+          # the only knob. scripts/ci/react-apps-check-fleet.sh --count (a cmux-infra copy: 24 in manaflow-ai/cmux-infra#2939, here with the next pin bump) and tests/test_web_validation.py move with it.
           REACT_APPS_SHARDS: "24"
           FULL_CI: ${{ (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
           # Into feat-cmux-next a FULL path runs the sampled pick; its post-merge batch runs every shard
