@@ -13,8 +13,9 @@ import CmuxNextWakeups
 /// key. It costs one page made while terminals print.
 ///
 /// - The pool's ready spare is claimed ahead (``PageHostPool/claimingAhead(_:dropped:)``); with none ready the pool
-///   builds one now (``PageHostPool/buildAhead()``) and it is claimed at the next rest. The page reads its values
-///   then, and the subscriptions every open page has bring it each later change.
+///   builds one now (``PageHostPool/buildAhead()``) and it is claimed when it is ready, if input stayed quiet, else
+///   at the next rest (``spareReady()``). The page reads its values then, and the subscriptions every open page has
+///   bring it each later change.
 /// - The page the next open takes waits in the target window, out of sight (``PageOffscreenParking``, where the New
 ///   Tab spare waits), at the size of the pane content that open fills, and draws there. The open moves it into its
 ///   pane in the key's turn: WebKit sees it stay in a window, and the frame it holds was laid out for that size. At
@@ -91,6 +92,17 @@ public final class KeptPage {
     private func rested() {
         guard let pool else { return }
         guard !pool.isTrackingMenu(), quiet(pool.policy.idleInput) else { return warm() }
+        settle()
+    }
+
+    /// The pool's spare is ready (``PageHostPool/onSpareReady``: a turn of the build's own, never a key's nor the
+    /// launch's). When the person's input has rested for the idle interval by then, as it has when nothing was
+    /// pressed through a build that a rest asked for, this is the rest: the page is made here, not one interval
+    /// later, so the time after a launch in which Cmd-, still makes its page is that much shorter. Otherwise it is
+    /// a want like any other (``warm()``).
+    public func spareReady() {
+        guard let pool, !pool.isTrackingMenu(), quiet(pool.policy.idleInput) else { return warm() }
+        timer.cancel()
         settle()
     }
 

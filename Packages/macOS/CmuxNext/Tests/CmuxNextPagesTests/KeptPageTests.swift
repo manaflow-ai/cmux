@@ -74,7 +74,7 @@ import Testing
                 if let page { hands.cold.append(page) }
                 return page
             }
-            pool.onSpareReady = { [weak kept] _ in kept?.warm() } // as the app wires it
+            pool.onSpareReady = { [weak kept] _ in kept?.spareReady() } // as the app wires it
             self.hands = hands
             self.window = window
             self.memory = memory
@@ -93,11 +93,14 @@ import Testing
             }
         }
 
-        /// The pool's spare is ready, as some time after launch in the app. Its readiness asks for the kept page
-        /// (``KeptPage/warm()``), which waits for rest.
+        /// The pool's spare is ready, as some time after launch in the app, with the person acting while it was
+        /// built: its readiness then only asks for the kept page (``KeptPage/spareReady()``), which waits for rest.
         func spareIsReady() async throws {
+            let quiet = hands.inputQuiet
+            hands.inputQuiet = false
             pool.noteLikely()
             await until { pool.isSpareReady }
+            hands.inputQuiet = quiet
             try #require(pool.isSpareReady, "no Settings spare is ready")
         }
 
@@ -200,7 +203,7 @@ import Testing
         defer { rig.close() }
         try await rig.spareIsReady()
         let spare = try #require(rig.pool.spare)
-        #expect(rig.hands.makes == 0 && rig.kept.page == nil, "the spare's readiness made the page in its own turn")
+        #expect(rig.hands.makes == 0 && rig.kept.page == nil, "the spare's readiness made the page while the person was acting")
 
         let page = try await rig.rested()
         #expect(page === spare, "the page made at rest is not the pool's spare: a page was made cold, or a second host")
@@ -215,7 +218,8 @@ import Testing
         #expect(reread, "a page that waits for its key was not told of a change: it would show the old value at the key")
         await rig.settle(page)
 
-        // The key.
+        // The key. The person is acting from here on: the pool's next spare is not made into a page meanwhile.
+        rig.hands.inputQuiet = false
         let before = (makes: rig.hands.makes, claims: rig.pool.claims.count, reads: rig.valueReads,
                       streams: rig.provider.streams.count)
         let shown = rig.open("tab")
@@ -250,12 +254,14 @@ import Testing
         let first = try await rig.rested()
         #expect(rig.hands.makes == 1 && rig.kept.counts.madeAhead == 1)
 
-        // Taken: the next one is wanted, and made once the pool has its next spare and the app rests again.
+        // Taken: the next one is wanted, and made once the pool has its next spare and the person rests again.
+        rig.hands.inputQuiet = false // the key
         #expect(rig.open("first") === first)
         #expect(rig.hands.makes == 1 && rig.kept.page == nil, "the next page was made in the key's turn")
         await rig.until { rig.pool.isSpareReady }
         try #require(rig.pool.isSpareReady, "the pool made no spare after the page that waited was shown")
-        #expect(rig.hands.makes == 1 && rig.kept.page == nil, "the next spare's readiness made the page in its own turn")
+        #expect(rig.hands.makes == 1 && rig.kept.page == nil, "the next spare's readiness made the page while the person was acting")
+        rig.hands.inputQuiet = true
         let second = try await rig.rested()
         #expect(second !== first && rig.hands.makes == 2 && rig.kept.counts.madeAhead == 2)
 
@@ -311,12 +317,14 @@ import Testing
         try #require(page.hasPainted && page.drawn.has(pane), "the page that waits holds no frame at its pane's size")
 
         let frames = rig.hands.frames.count
+        rig.hands.inputQuiet = false // the key: the pool's next spare is not made into a page meanwhile
         #expect(rig.open("tab") === page)
         page.drawn.cameOnScreen(in: content)
         #expect(page.hasPainted && rig.hands.frames.count == frames, "taken at the size it drew at, the page was made to wait for a frame")
 
         // Its tab closes, it waits again, and the next open asks for a section.
         rig.closeTab("tab", showing: page)
+        rig.hands.inputQuiet = true
         try await rig.intervalPasses()
         await rig.answerFrames { page.superview === rig.kept.parking && page.hasPainted }
         try #require(page.superview === rig.kept.parking && page.hasPainted, "the kept page does not wait drawn in the window")
@@ -333,8 +341,8 @@ import Testing
         try await rig.spareIsReady()
         let first = try await rig.rested()
         #expect(rig.open("first") === first)
-        await rig.until { rig.pool.isSpareReady }
-        let second = try await rig.rested()
+        await rig.until { rig.kept.page != nil } // the pool's next spare, made into the next page when it is ready
+        let second = try #require(rig.kept.page, "no page was made at the next spare's readiness")
         #expect(rig.open("second") === second)
 
         rig.closeTab("second", showing: second)
@@ -364,8 +372,9 @@ import Testing
 
     /// "Always" (2026-12-08): a session whose terminals print without a pause never rests by the pool's own rule,
     /// which counts terminal output and frames, so the pool made no spare and Settings was made at the key every
-    /// time. The kept page's rest is quiet input alone: at it the spare is built, and at the next it is claimed, while
-    /// the terminals print. It costs one page made while they do. A key or a click inside the interval still holds it.
+    /// time. The kept page's rest is quiet input alone: at it the spare is built, and it is claimed when it is ready,
+    /// while the terminals print. It costs one page made while they do. A key or a click inside the interval still
+    /// holds it.
     @Test func terminalsThatPrintAllTheTimeDoNotHoldThePageAndInputDoes() async throws {
         let rig = Rig()
         defer { rig.close() }
@@ -381,15 +390,34 @@ import Testing
 
         rig.hands.inputQuiet = true
         try await rig.intervalPasses() // at rest by quiet input: no spare is ready, so it is built now
-        await rig.until { rig.pool.isSpareReady }
-        try #require(rig.pool.isSpareReady, "no spare was built while the terminals print: the pool's own rule held it")
-        #expect(rig.hands.makes == 0 && rig.kept.page == nil, "the spare's readiness made the page in its own turn")
-
-        let page = try await rig.rested() // claimed at the next rest
+        await rig.until { rig.kept.page != nil } // and claimed when it is ready: input stayed quiet through the build
+        let page = try #require(rig.kept.page, "no page was made while the terminals print: the pool's own rule held it")
+        #expect(rig.clock.sleeperCount == 0, "the page made at the spare's readiness left a deadline armed")
         #expect(rig.pool.claims.last?.page == PageDescriptor.settings.id && rig.pool.claims.last?.spare == true,
                 "no Settings claim is listed while the terminals print: \(rig.pool.claims)")
         #expect(rig.hands.makes == 1 && rig.kept.counts.madeAhead == 1 && rig.pool.holdsAhead)
         #expect(rig.open("tab") === page && rig.kept.counts.madeAtKey == 0, "the key made its page in a session that prints")
+    }
+
+    /// The time after a launch in which Cmd-, still makes its page: the spare's readiness is the rest when the
+    /// person's input stayed quiet through its build, so the page is made there and not one idle interval later.
+    /// With a key or a click during the build it waits for the next rest, as before.
+    @Test func theSparesReadinessMakesThePageWhenInputStayedQuietAndWaitsWhenItDidNot() async throws {
+        let quiet = Rig()
+        defer { quiet.close() }
+        quiet.pool.noteLikely() // the pool builds its spare at its own rest; nobody acts meanwhile
+        await quiet.until { quiet.kept.page != nil }
+        let page = try #require(quiet.kept.page, "the spare's readiness made no page though input stayed quiet")
+        #expect(quiet.hands.makes == 1 && quiet.kept.counts.madeAhead == 1 && quiet.pool.holdsAhead)
+        #expect(quiet.clock.sleeperCount == 0, "the page waited for an idle interval after the spare's readiness")
+        #expect(quiet.open("tab") === page && quiet.kept.counts.madeAtKey == 0)
+
+        let acting = Rig()
+        defer { acting.close() }
+        try await acting.spareIsReady() // a key or a click while the spare was built
+        #expect(acting.hands.makes == 0 && acting.kept.page == nil, "the spare's readiness made the page while the person was acting")
+        let later = try await acting.rested() // the next rest
+        #expect(acting.hands.makes == 1 && later === acting.pool.claimedHosts.first)
     }
 
     /// What a page made ahead costs: it is the pool's one host (the spare it was), and no other is built until it
