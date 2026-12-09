@@ -19,6 +19,9 @@ passes when
      covers Home, the tab has no selection: the mark
      first_run.history_import_shown stands in, so this path proves the frame
      and that the page opened, not Home's first-run view behind it.
+     A fresh launch now opens the first agent chat in its own workspace
+     (#48416) and writes no such mark: an agent chat tab selected on a
+     visible window's stage passes with the frame mark too.
 
 The app keeps its defaults in the account's preferences whatever HOME says
 (cfprefsd), so the run holds a per-bundle lock, sets the domain aside
@@ -797,11 +800,34 @@ def first_run_home_tab(snap: dict | None) -> dict | None:
     return None
 
 
+def first_chat_tab(snap: dict | None) -> dict | None:
+    """An agent chat tab selected on a visible window's stage; None otherwise.
+
+    A fresh launch opens the first agent chat in its own workspace (OnboardingService.openFirstChat, #48416), so
+    the window shows that chat, not Home, and the app writes no first-run mark: hq's live apply agent loop failed
+    as "Home did not render ... first_run.history_import_shown missing" with the chat up (run 48425663152).
+    """
+    topology = (snap or {}).get("topology") or {}
+    staged = {window.get("workspace") for window in topology.get("windows") or []
+              if isinstance(window, dict) and window.get("visible")} - {None}
+    for workspace in topology.get("workspaces") or []:
+        if not isinstance(workspace, dict) or not {workspace.get("id"), workspace.get("key")} & staged:
+            continue
+        for screen in workspace.get("screens") or []:
+            for pane in (screen or {}).get("panes") or []:
+                for tab in (pane or {}).get("tabs") or []:
+                    if isinstance(tab, dict) and tab.get("kind") == "agent" and tab.get("id") == pane.get("selected_tab"):
+                        return tab
+    return None
+
+
 def home_rendered(snap: dict | None, marks: dict[str, float]) -> bool:
-    """A visible window committed a frame showing Home, or the first-run page the app opened over Home."""
+    """A visible window committed a frame showing Home, the first-run page the app opened over Home, or the first
+    agent chat the app opens on a fresh launch."""
     if RENDER_MARK not in marks:
         return False
-    return bool(home_tab(snap)) or (FIRST_RUN_MARK in marks and bool(first_run_home_tab(snap)))
+    return (bool(home_tab(snap)) or (FIRST_RUN_MARK in marks and bool(first_run_home_tab(snap)))
+            or bool(first_chat_tab(snap)))
 
 
 def host_load() -> float | None:
