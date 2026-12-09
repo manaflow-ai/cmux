@@ -42,6 +42,7 @@ parser.add_argument("--tag", required=True, help="the app's build tag (its socke
 parser.add_argument("--host", required=True, help="ssh destination reached with key-only ssh")
 parser.add_argument("--app", required=True, help="the tagged DEBUG .app")
 parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.mkdtemp(prefix="remote-space-"))
+parser.add_argument("--keep-host-files", action="store_true", help="leave the host's test folder (for a look after)")
 parser.add_argument("--port", type=int, default=0, help="dev server port (default: random 41000-48999)")
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
@@ -324,6 +325,28 @@ def chat(action, **params):
     return result
 
 
+def chat_pane_of(opened, ws, before):
+    """The pane key debug.agent_pane knows for the chat newAgentChat opened: the opened tab's pane when that pane shows
+    an agent view, else the one pane that does (debug.agent_pane names the panes that show one)."""
+    made = (opened.get("result") or {}) if isinstance(opened.get("result"), dict) else {}
+    tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] == made.get("tab") or (
+        not made.get("tab") and t["id"] not in before and t.get("kind") not in ("terminal", "pty", "browser"))), None),
+        "the chat tab", 30) or {}
+    def found():
+        for pane in (tab.get("pane"), made.get("pane"), None):
+            reply = chat("chat_state", pane=pane)
+            if "error" not in reply:
+                return pane or reply.get("pane") or "focused"
+            if pane is None and len(reply.get("agent_panes") or []) == 1:
+                return reply["agent_panes"][0]
+        return None
+    pane = wait(found, "a pane that shows the chat's agent view", 60)
+    last = chat("chat_state")
+    note("the chat tab and its pane", opened_result=made, tab={k: tab.get(k) for k in ("id", "kind", "pane", "agent", "agent_session")},
+         pane=pane, without_pane=(last.get("error"), last.get("agent_panes")))
+    return None if pane == "focused" else pane, pane is not None
+
+
 def chat_state(pane):
     reply = chat("chat_state", pane=pane)
     state = reply.get("result") if isinstance(reply.get("result"), dict) else reply
@@ -377,6 +400,9 @@ def setup_and_terminal():
     if not wait(lambda: rpc("debug.focus").get("windows"), "a window", 20):
         act("newWindow")
     wait(lambda: rpc("debug.focus").get("windows"), "a window", 60)
+    # The tag keeps its state between runs: a window left in an earlier run's Remote Space would put this Mac's
+    # terminal on the host. The Default Space is This Mac's.
+    act("space.switch", {"space": "default"})
     S["local_ws"], S["local_term"] = capture_cli_env()
     note("a local terminal gives the daemon environment for the bundled CLI", keys=len(CLI_ENV), workspace=S["local_ws"])
     act("remote.connect", {"destination": opts.host})
@@ -384,6 +410,7 @@ def setup_and_terminal():
     if row and not row.get("session_id") and wait(lambda: (machine() or {}).get("session_id"), "connected", 45) is None:
         act("remote.install", {"confirm": True}, target={"kind": "machine", "id": row["id"]})
     session = (wait(linked, "the host's daemon linked (installed or updated first when needed)", 600) or {}).get("session_id")
+    wait(lambda: str((machine() or {}).get("status")) not in ("connecting", "installing"), "the host's status settles", 60)
     if str((machine() or {}).get("status")) == "updateAvailable":
         # The host runs an older cmux-tui: this build's daemon is what the lanes test (its first connect installed the old one).
         note("the host's daemon is older than this build: remote.install updates it", before=(machine() or {}).get("daemon_version"),
@@ -404,11 +431,12 @@ def setup_and_terminal():
     act("space.new", {"name": name}, focus=False)
     space = S["space"] = wait(lambda: find_space(name), "the new space", 20)
     provisional = sorted(set(workspaces()) - before - remote_workspace_ids())
-    closed = [act("closeWorkspace", {"confirm": True}, target={"kind": "workspace", "id": w}, focus=False) for w in provisional]
-    note("space.new's provisional workspace on this Mac, closed as the Create a Space page closes it", made=provisional,
-         closed=[c.get("ran") or c.get("error") for c in closed])
     bound = cli(["room", space, "update", "--default-session", session])
     followed = cli(["room", space, "follow", "--sessions", session])
+    # After the bind, as the Create a Space page does: close the provisional workspace space.new made on this Mac.
+    closed = [act("closeWorkspace", {"confirm": True}, target={"kind": "workspace", "id": w}, focus=False) for w in provisional]
+    note("space.new's provisional workspace on this Mac, closed after the bind", made=provisional,
+         closed=[c.get("ran") or c.get("error") for c in closed], space_still_listed=find_space(name) == space)
     check("terminal", "T1", bool(space) and bound[0] == 0 and followed[0] == 0, space=space, update=bound[:2],
           follow=followed[:2], surface="bundled cmux CLI (room update/follow); no action binds a Space to a computer")
     act("space.switch", {"space": space})
@@ -527,10 +555,10 @@ def chat_lane():
     new_pane = wait(lambda: next((t["pane"] for t in tabs(workspaces().get(S["ws"])) if t["pane"] not in panes_before), None),
                     "the split's new pane", 30)
     opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "pane", "id": new_pane})
-    agent_tab = wait(lambda: next((t for t in tabs(workspaces().get(S["ws"])) if t.get("kind") not in
-                                   ("terminal", "pty", "browser")), None), "the chat tab in the Space's workspace", 30)
-    pane = S["chat_pane"] = (agent_tab or {}).get("pane")
-    note("the chat tab", split=split.get("created"), opened=opened, tab=agent_tab)
+    pane, shown = chat_pane_of(opened, S["ws"], set())
+    S["chat_pane"] = pane
+    if not shown:
+        raise RuntimeError("no pane shows the chat's agent view: debug.agent_pane cannot drive it")
     state = wait(lambda: (lambda s: s if s.get("connection") else None)(chat_state(pane)), "the chat page", 60) or {}
     made = chat("new_chat", pane=pane, harness=HARNESS, cwd=REMOTE_DIR) if not state.get("sessionId") else {}
     trust_shown = lambda: bool((chat("query", pane=pane, selector=".acpmux-trust-ask-action").get("elements")))  # noqa: E731
@@ -637,9 +665,10 @@ def mixed_chat():
                                     and str(t["id"]).startswith("tab_")), None), "the host's terminal tab here", 30) or {}
     before = {t["id"] for t in tabs(workspaces().get(ws))}
     opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "pane", "id": remote_tab.get("pane")})
-    chat_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
-                                  and t.get("kind") not in ("terminal", "pty", "browser")), None), "the chat tab here", 30) or {}
-    cpane = chat_tab.get("pane")
+    cpane, shown = chat_pane_of(opened, ws, before)
+    chat_tab = {"pane": cpane, "shown": shown}
+    if not shown:
+        raise RuntimeError("no pane shows the mixed chat's agent view: debug.agent_pane cannot drive it")
     wait(lambda: chat_state(cpane).get("connection"), "the chat page", 60)
     if not chat_state(cpane).get("sessionId"):
         note("mixed chat new_chat", reply=chat("new_chat", pane=cpane, harness=HARNESS, cwd=REMOTE_DIR))
@@ -702,7 +731,8 @@ finally:
         f.write(ssh(f"cat {REMOTE_DIR}/hop.jsonl 2>/dev/null || true") + "\n")
     if S.get("harness_written"):
         ssh(f"rm -f {HARNESS_FILE}")
-    ssh(f"rm -rf {REMOTE_DIR}")
+    if not opts.keep_host_files:
+        ssh(f"rm -rf {REMOTE_DIR}")
     rpc("action.run", {"action": "quitEndSessions"})
     try:
         app.wait(timeout=30)
