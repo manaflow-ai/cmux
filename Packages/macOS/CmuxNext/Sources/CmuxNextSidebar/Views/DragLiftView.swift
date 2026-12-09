@@ -226,18 +226,28 @@ final class DragLiftView: NSView {
 
     private var morphs = 0
 
-    /// Cuts the card to `height` (a tall group's header and first rows) on the move spring: the card's bottom
-    /// moves up and the rows past the cut fade under a `fade` tall bottom edge (`SidebarLiftCap`). A later
-    /// `morph` to the whole group's height (a landing) shows every row again. Does nothing for a card already
-    /// that short.
+    /// Cuts the card to `height` (a tall group's header and first rows), at once: the card is its cut in the frame
+    /// it lifts in, and the rows past the cut fade under a `fade` tall bottom edge (`SidebarLiftCap`). A later
+    /// `morph` to the whole group's height (a landing) shows every row again, on the move spring. Does nothing for
+    /// a card already that short.
+    ///
+    /// The cut used to run on the move spring from the whole group's size (user 2026-12-08: "there is still a
+    /// considerable delay before the drag follows my cursor for the first time", spelling corrected). The card was
+    /// made as tall as the group, a thousand rows' height of surface for a thousand members, and for the spring's
+    /// time it was not the group under the pointer: an empty surface that grew, a shadow as tall as the list under
+    /// it, and member rows from the group's far end passing through it. No layer of the card springs at the lift
+    /// now and none is ever taller than the cut while the card is held: the card is laid out for the first time
+    /// here, at its cut.
     func cap(to height: CGFloat, fade: CGFloat) {
         guard height < bounds.height - 0.5, liftCap == nil else { return }
         let cap = SidebarLiftCap(full: bounds.height, fade: fade)
         content.wantsLayer = true
-        cap.place(height: bounds.height, width: bounds.width, animated: false)
         content.layer?.mask = cap.mask
         liftCap = cap
-        morph(to: NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: height))
+        Motion.withoutAnimation {
+            setFrameSize(NSSize(width: frame.width, height: height))
+            layoutSubtreeIfNeeded() // `layout` puts the fading edge at the card's bottom and the shadow on its shape
+        }
     }
 
     /// Dims the card when the current hover position cannot accept the drop.
