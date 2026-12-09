@@ -113,9 +113,7 @@ fn main() {
         return;
     }
     let number = |index: usize, default: usize| {
-        args.get(index)
-            .map(|v| v.parse::<usize>().expect(usage))
-            .unwrap_or(default)
+        args.get(index).map(|v| v.parse::<usize>().expect(usage)).unwrap_or(default)
     };
     let (chats, turns, catalogs) = (number(1, 10_789), number(2, 1), number(3, 4));
     let started = std::time::Instant::now();

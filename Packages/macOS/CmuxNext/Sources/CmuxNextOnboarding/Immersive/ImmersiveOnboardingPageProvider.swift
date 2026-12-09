@@ -20,6 +20,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
     private let surface: Surface
     private var encodedIcons: [String: String] = [:]
     private let importImages = OnboardingPageImages()
+    private let qrCode = ImmersiveOnboardingQRCode()
 
     init(state: ImmersiveOnboardingState, surface: Surface) {
         self.state = state
@@ -144,6 +145,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             importer: importerPayload,
             importerCanStart: importerModel.canStart,
             importerFlowProgress: importerModel.explainerProgress,
+            classicImport: .init(state.classicImport),
             workStyle: state.model.makeItYours.choices.workStyle.rawValue,
             density: state.model.makeItYours.choices.density,
             densities: state.model.makeItYours.densities.map { .init(id: $0.id, name: $0.name) },
@@ -152,25 +154,27 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             backgrounds: backdropPayloads,
             cues: OnboardingSoundEngine.Cue.allCases.map { .init(id: $0.rawValue, label: $0.label) },
             completedShortcuts: Array(state.completedShortcuts).sorted(),
-            featureFlags: state.featureFlags
+            featureFlags: state.featureFlags,
+            activeStages: state.activeStages.map { .init(stageIndex: $0.rawValue, label: $0.shortLabel) },
+            mobileQRDataURI: surface == .overlay && state.stage == .mobileQR ? qrCode.dataURI(for: ImmersiveOnboardingQRCode.mobileTestFlightURL) : nil,
+            mobileQRURL: ImmersiveOnboardingQRCode.mobileTestFlightURL,
+            isSignedInToCmux: state.isSignedInToCmux,
+            handoffWait: state.model.handoff.wait
         )
     }
 
     func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
-        if op == "cmux.onboarding.state" {
-            return try Self.json(payload())
-        }
+        if op == "cmux.onboarding.state" { return try Self.json(payload()) }
         if op == "cmux.onboarding.focused" {
             state.model.agents.refresh(recheck: true)
             state.loadAgentIcons()
+            state.onRefreshFeatureFlags?()
             if state.stage == .importData, state.model.importer.needsFullDiskAccess {
                 state.model.importer.redetect()
             }
             return [:]
         }
-        guard op == "cmux.onboarding.immersive" else {
-            throw PageError.unknownOp(op)
-        }
+        guard op == "cmux.onboarding.immersive" else { throw PageError.unknownOp(op) }
         let action = params["action"]?.stringValue ?? ""
         switch action {
         case "splashIntroMounted":
@@ -211,6 +215,10 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         case "advance":
             let force = params["force"]?.boolValue == true
             state.advance(respectGate: !force)
+        case "nextStage": state.goToNextStage()
+        case "refreshFeatureFlags": state.onRefreshFeatureFlags?()
+        case "openBilling": state.sound.play(.interact); state.onOpenBilling?(params["plan"]?.stringValue)
+        case "cmuxSignIn": state.sound.play(.interact); state.onSignInToCmux?()
         case "nudgeContinue":
             state.triggerContinueNudge()
         case "goBack":
@@ -225,9 +233,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             state.resetDemoState()
         case "toggleMute":
             state.toggleMute()
-        case "toggleDevBar":
-            state.showDevBar.toggle()
-            state.sound.play(.interact)
+        case "toggleDevBar": state.showDevBar.toggle(); state.sound.play(.interact)
         case "toggleAuto":
             state.tourAutoAdvanceEnabled.toggle()
         case "toggleLaunchAtLogin":
@@ -252,6 +258,10 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             if !state.model.computerUse.personAllowsNext() {
                 state.model.computerUse.personAllows(.accessibility)
             }
+        case "handoffReturn": state.model.handoff.returnToStage()
+        case "cmuxSignIn" where context.userGesture: state.sound.play(.interact); state.model.account.signInToCmux() // a click only
+        case "openBilling" where context.userGesture && [nil, "next_plus", "next_pro", "next_max"].contains(params["plan"]?.stringValue):
+            state.sound.play(.interact); state.model.account.openBilling(plan: params["plan"]?.stringValue)
         case "simGrant":
             state.simulatePermissionGrant()
         case "importDetect":
@@ -318,6 +328,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         case "importPasswordsCSV":
             state.sound.play(.interact)
             state.model.importer.importPasswordsFromCSV()
+        case "importClassic": state.startClassicImport()
         case "setWorkStyle":
             if let raw = params["value"]?.stringValue, let style = WorkStyle(rawValue: raw) {
                 state.model.makeItYours.setWorkStyle(style)
@@ -410,97 +421,4 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
     private nonisolated static func json(_ value: ImmersivePagePayload) throws -> JSONValue {
         try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(value))
     }
-}
-
-nonisolated struct ImmersivePagePayload: Encodable, Equatable {
-    nonisolated struct SafeInsets: Encodable, Equatable, Sendable {
-        var top: Double
-        var bottom: Double
-        var left: Double
-        var right: Double
-    }
-
-    nonisolated struct RectBox: Encodable, Equatable, Sendable {
-        var x: Double
-        var y: Double
-        var width: Double
-        var height: Double
-    }
-
-    nonisolated struct AgentItem: Encodable, Equatable, Sendable {
-        var id: String
-        var name: String
-        var installed: Bool
-        var signedIn: Bool
-        var installState: String?
-        var icon: String?
-    }
-
-    nonisolated struct DensityItem: Encodable, Equatable, Sendable {
-        var id: String
-        var name: String
-    }
-
-    nonisolated struct BackdropItem: Encodable, Equatable, Sendable {
-        var id: String?
-        var name: String
-        var preview: String?
-    }
-
-    nonisolated struct CueItem: Encodable, Equatable, Sendable {
-        var id: String
-        var label: String
-    }
-
-    var immersive: Bool
-    var surface: String
-    var stage: String
-    var stageIndex: Int
-    var isExpandingFromSplash: Bool
-    var splashRealWindowReady: Bool
-    var splashAudioReady: Bool
-    var beat: Int
-    var tourCounter: String
-    var tourTitle: String
-    var tourSubtitle: String
-    var tourStatusHint: String?
-    var tourInteractiveComplete: Bool
-    var tourAutoAdvance: Bool
-    var isCurrentBeatGated: Bool
-    var nextRequiredShortcutID: String?
-    var missingRequirementHint: String?
-    var nudgeToken: Int
-    var nudgeMessage: String?
-    var isMuted: Bool
-    var showDevBar: Bool
-    var safeInsets: SafeInsets
-    var showcaseRect: RectBox
-    var splashWindowRect: RectBox
-    var splashSidebarWidth: Double
-    var splashSidebarMetrics: SplashSidebarMetrics?
-    var splashTabBarHeight: Double
-    var windowSurfaceColor: String
-    var memberName: String
-    var detectedAgentCount: Int
-    var appIcon: String?
-    var computerUseIcon: String?
-    var splashReplayNonce: Int
-    var agentsLoaded: Bool
-    var agents: [AgentItem]
-    var launchAtLogin: Bool
-    var accessibilityGranted: Bool
-    var screenRecordingGranted: Bool
-    var allPermissionsGranted: Bool
-    var importer: OnboardingPageState.Importer?
-    var importerCanStart: Bool
-    var importerFlowProgress: Double?
-    var workStyle: String
-    var density: String
-    var densities: [DensityItem]
-    var textSize: Double?
-    var background: String?
-    var backgrounds: [BackdropItem]
-    var cues: [CueItem]
-    var completedShortcuts: [String]
-    var featureFlags: OnboardingFeatureFlags
 }

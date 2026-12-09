@@ -15,6 +15,7 @@ import {
 } from "./categories";
 import { hasIcon } from "./icons";
 import strings from "./generated/strings.json";
+import { PHASE1_LAYOUT } from "./phase1Overhaul";
 import { parseLocation } from "./router";
 import { schema, sections } from "./schema";
 
@@ -23,6 +24,43 @@ test("every page row has exactly one home", () => {
   expect(placed.length).toBe(new Set(placed).size);
   expect([...new Set(placed)].sort()).toEqual(schema.rows.map((row) => row.key).sort());
   expect(homes.size).toBe(schema.rows.length);
+});
+
+// Two layouts place each row: the schema's (page-layout.json, which deep links, the CLI, the docs and
+// the GPUI client follow) and the web page's (phase1Layout.json, what the page draws). When they named
+// different pages for Borders, a link to it opened Appearance while the page drew it on Tabs and Panes.
+// Every row the web page draws is on the page the schema layout homes it on, but for the DEV-only
+// Developer page, which also draws two rows the schema keeps on Advanced and Development.
+const KNOWN_DRIFT = new Set(["developerTools.appPages", "app.internalDeveloperMode"]);
+test("the web page draws every row on the page the schema layout homes it on", () => {
+  const drift: string[] = [];
+  for (const [page, layout] of Object.entries(PHASE1_LAYOUT.pages)) {
+    for (const section of layout.sections) {
+      for (const row of section.rows) {
+        const home = homes.get(row.key);
+        if (home && home.category !== page && !KNOWN_DRIFT.has(row.key))
+          drift.push(`${row.key}: drawn on ${page}, homed on ${home.category}`);
+      }
+    }
+  }
+  expect(drift).toEqual([]);
+});
+
+// User 2026-12-08: "move Borders to the Panes and Splits area at the bottom".
+test("Borders is the last row of Panes and Splits on Tabs and Panes", () => {
+  expect(homes.get("appearance.borders")?.category).toBe("tabs");
+  const panes = PHASE1_LAYOUT.pages.tabs?.sections.find((section) => section.id === "panes-splits");
+  expect(panes?.rows.at(-1)?.key).toBe("appearance.borders");
+  const appearance = PHASE1_LAYOUT.pages.appearance?.sections.flatMap((section) => section.rows.map((row) => row.key));
+  expect(appearance).not.toContain("appearance.borders");
+});
+
+test("Window style is above New panes in Panes and Splits on Tabs and Panes", () => {
+  expect(homes.get("appearance.chromeStyle")?.category).toBe("tabs");
+  const panes = PHASE1_LAYOUT.pages.tabs?.sections.find((section) => section.id === "panes-splits");
+  expect(panes?.rows.slice(0, 2).map((row) => row.key)).toEqual(["appearance.chromeStyle", "layout.newPanePlacement"]);
+  const appearance = PHASE1_LAYOUT.pages.appearance?.sections.flatMap((section) => section.rows.map((row) => row.key));
+  expect(appearance).not.toContain("appearance.chromeStyle");
 });
 
 // In sidebar-section order (user 2026-10-30, "sections"): General, Customize (every customization

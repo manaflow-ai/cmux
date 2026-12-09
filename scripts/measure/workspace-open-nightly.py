@@ -16,6 +16,7 @@ import sys
 import tempfile
 from threading import Event, Thread
 import time
+import traceback
 from urllib.request import Request, urlopen
 import uuid
 
@@ -183,6 +184,25 @@ def select_workspace(app, events, session, workspace, timeout, app_process=None,
     return sample
 
 
+def prime_stream_workspace(app, events, session, workspace, index, timeout):
+    # The workspace may restore its terminal as the active tab. Focus the actual chat before pinning it.
+    tab = bm.chat_tab_of(app, workspace)
+    if not tab:
+        raise RuntimeError(f"streaming fixture {index} has no chat tab in its workspace")
+    started, begin = time.monotonic(), time.time()
+    action(app, "goToWorkspace", workspace=workspace, focus=True, wait=False)
+    focused = app.call("action.run", {"action": "palette.goToTab", "target": {"kind": "tab", "id": tab},
+                                     "focus": True}, timeout=30)
+    if focused.get("error") or focused.get("code"):
+        raise RuntimeError(f"could not focus streaming fixture {index}: {str(focused)[:300]}")
+    opened = wait_for_paint(events, session, begin, started + timeout)
+    if opened["status"] != "painted":
+        raise RuntimeError(f"streaming fixture {index} had no visible chat paint: {opened.get('mark')}")
+    if not load.pin_chat(app, workspace):
+        raise RuntimeError(f"could not pin streaming fixture {index}")
+    print(f"workspace-open primed streaming fixture {index}", flush=True)
+
+
 def streaming_control(pid, bundle, window_ms):
     before = cpu_sample(pid, bundle)
     started = time.monotonic()
@@ -220,8 +240,23 @@ def open_chat_workspace(app, session, name):
     made = action(app, "agent.openSessionWorkspace", session=session, key=str(uuid.uuid4()), name=name)
     workspace = next((item for item in made.get("created", []) if item.startswith("ws_")), None)
     if not workspace:
-        raise RuntimeError("app returned no workspace for an answered fixture")
+        raise RuntimeError(f"app returned no workspace for {name}: {str(made)[:300]}")
     return workspace
+
+
+def fill_registry(app, count, source):
+    """Seed inactive workspaces without starting a shell or an agent in each one."""
+    existing = bm.workspace_ids(app)
+    command = [app.cli_path, "--app-socket", app.socket]
+    env = {key: value for key, value in os.environ.items() if not key.startswith("CMUX_")}
+    for index in range(1, count + 1):
+        fixture_cli(command, env, source, "workspace", "create", "--empty", "--name", f"Registry workspace {index}")
+    deadline = time.monotonic() + 45
+    while len(current := bm.workspace_ids(app) - existing) < count:
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"the app published only {len(current)} of {count} inactive workspaces")
+        time.sleep(0.25)
+    print(f"workspace-open seeded {count} inactive workspaces", flush=True)
 
 
 def connect_peer(socket, entry):
@@ -280,7 +315,7 @@ def send_streams(command, env, source, sessions, seconds):
 
 
 def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming=0, *,
-            expected_source=None, artifact_digest=None, relaunch_app=None, cold_peer=False):
+            expected_source=None, artifact_digest=None, relaunch_app=None, cold_peer=False, registry_fill=0):
     bundle, socket, pid, info = running_side_copy(side, expected_source)
     app = bm.App(str(bundle), str(socket))
     fixture = str(NEXT_SCRIPTS / "chat_open_agent.py")
@@ -344,13 +379,18 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                     workspace = open_chat_workspace(app, session, name) if precreate else None
                     samples.append((index, route, session, name, workspace))
 
+            if registry_fill:
+                fill_registry(app, registry_fill, source)
             topology = app.call("snapshot.get")
             shown = len(((topology.get("topology") or topology).get("workspaces")) or [])
-            target_workspaces = 0 if cold_peer else 2 * pairs
-            if workspace_fill and shown < workspace_fill + target_workspaces:
-                raise RuntimeError(f"only {shown} workspaces appear in the app's topology")
+            target_workspaces = 2 * pairs if workspace_fill and not cold_peer else 0
+            expected_workspaces = registry_fill + workspace_fill + target_workspaces
+            if shown < expected_workspaces:
+                raise RuntimeError(f"only {shown} of at least {expected_workspaces} workspaces appear in the app's topology")
             report["load"] = {"extra_workspaces": workspace_fill, "workspaces_seen": shown,
                               "streaming_chats": streaming, "chunks_per_second_per_chat": STREAM_CHUNKS_PER_SECOND}
+            if registry_fill:
+                report["load"]["inactive_registry_workspaces"] = registry_fill
             executable = bundle / "Contents/MacOS" / info["CFBundleExecutable"]
             predicate = ('subsystem == "com.cmuxterm.app.next" AND '
                          '(category == "chat-open" OR (category == "agent-pane.webview" AND '
@@ -365,10 +405,8 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                         raise RuntimeError("the app's chat-open log stream did not become ready")
                     live_sessions = background[:streaming]
                     if live_sessions:
-                        for session, workspace in zip(live_sessions, background_workspaces):
-                            opened = select_workspace(app, events, session, workspace, timeout)
-                            if opened["status"] != "painted" or not load.pin_chat(app, workspace):
-                                raise RuntimeError("a foregrounded streaming fixture could not be pinned")
+                        for index, (session, workspace) in enumerate(zip(live_sessions, background_workspaces), 1):
+                            prime_stream_workspace(app, events, session, workspace, index, timeout)
                         before_send = stream_latest(local_socket, live_sessions)
                         stream_seconds = 4 * pairs * timeout + (150 if relaunch_app else 60)
                         stream_deadline = time.monotonic() + stream_seconds
@@ -518,6 +556,22 @@ def download_build(digest, destination):
         shutil.copyfileobj(response, out)
 
 
+def preserve_failure_artifacts(side, name, root, report_path):
+    destination = Path(f"{report_path}.failure")
+    destination.mkdir(parents=True, exist_ok=True)
+    details = subprocess.run([side, "logs", name], env={**os.environ, "CMUX_SIDE_ROOT": str(root / "side")},
+                             text=True, capture_output=True, check=False)
+    (destination / "side-instance-logs.txt").write_text(
+        details.stdout + ("\n" + details.stderr if details.stderr else ""))
+    (destination / "exception.txt").write_text(traceback.format_exc())
+    side_root = root / "side" / name
+    for filename in ("app.stdout.log", "app.stderr.log", "app-health.json", ".side-instance", "pid"):
+        source = side_root / filename
+        if source.is_file():
+            shutil.copy2(source, destination / filename)
+    print(f"workspace-open failure artifacts: {destination}", flush=True)
+
+
 def measure_copy(args):
     side = NEXT_SCRIPTS / "side-instance.sh"
     name = "wsopen-" + uuid.uuid4().hex[:8]
@@ -574,8 +628,11 @@ def measure_copy(args):
             subprocess.run([side, "agents-ready", name, "--timeout", "120"], env=env, check=True)
             measure(Path(env["CMUX_SIDE_ROOT"]) / name, args.report, args.pairs, args.rows, args.timeout,
                     args.workspace_fill, args.streaming, expected_source=args.source, artifact_digest=args.sha256,
-                    relaunch_app=launch if args.relaunch else None, cold_peer=args.cold_peer)
+                    relaunch_app=launch if args.relaunch else None, cold_peer=args.cold_peer,
+                    registry_fill=args.registry_fill)
         finally:
+            if sys.exc_info()[0] is not None:
+                preserve_failure_artifacts(side, name, root, args.report)
             command = [side, "remove", name]
             # A shutdown helper can leave a final client.log while remove clears the copy's state.
             if subprocess.run(command, env=env).returncode:
@@ -597,11 +654,13 @@ if __name__ == "__main__":
     parser.add_argument("--rows", type=int, default=0, help="fixture size; 0 uses one answered turn with tool calls")
     parser.add_argument("--timeout", type=int, default=45, help="seconds allowed for paint per selection")
     parser.add_argument("--workspace-fill", type=int, default=0, help="additional chat workspaces")
+    parser.add_argument("--registry-fill", type=int, default=0, help="additional inactive workspaces without chats")
     parser.add_argument("--streaming", type=int, default=0, help="filled chat workspaces streaming during the samples")
     args = parser.parse_args()
     if not (1 <= args.pairs <= 100 and 0 <= args.rows <= 100000 and args.rows % 2 == 0
-            and 1 <= args.timeout <= 120 and 0 <= args.streaming <= min(args.workspace_fill, 16)
-            and 0 <= args.workspace_fill <= 1500):
+            and 1 <= args.timeout <= 120 and 0 <= args.registry_fill
+            and 0 <= args.streaming <= min(args.workspace_fill, 16)
+            and 0 <= args.workspace_fill and args.workspace_fill + args.registry_fill <= 1500):
         parser.error("expected 1–100 pairs, 0–100000 even rows, 1–120 seconds, 0–1500 additional workspaces, up to 16 streams")
     if args.relaunch and (args.side or not args.streaming):
         parser.error("--relaunch requires a disposable app bundle and at least one verified live stream")
@@ -623,6 +682,6 @@ if __name__ == "__main__":
     args.report.parent.mkdir(parents=True, exist_ok=True)
     if args.side:
         measure(args.side, args.report, args.pairs, args.rows, args.timeout, args.workspace_fill, args.streaming,
-                cold_peer=args.cold_peer)
+                cold_peer=args.cold_peer, registry_fill=args.registry_fill)
     else:
         measure_copy(args)

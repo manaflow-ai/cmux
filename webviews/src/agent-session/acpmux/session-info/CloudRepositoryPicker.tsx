@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type RefObject, memo, useId, useLayoutEffect, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
+import { Button } from "../../../ui/Button";
 import { focusRoute } from "../../../ui/focusRoute";
 import { Popover, type UiAnchor } from "../../../ui/Popover";
 import { VirtualList } from "../../../ui/VirtualList";
 import { postNative } from "../native";
 import { NativeError } from "../nativeError";
 import { useT, type Translate } from "../i18n";
-import { GitHubCloudSetupCard } from "../GitHubCloudSetupCard";
 import {
   applyGitHubCloudSetupChoice,
   persistGitHubCloudSetupChoice,
@@ -377,91 +377,101 @@ export function CloudRepositoryPicker({
         className="acpmux-cloud-repository-picker"
         style={rowWidth > 0 ? ({ "--acpmux-cloud-repository-width": `${rowWidth}px` } as CSSProperties) : undefined}
       >
-        {showOnboarding ? (
-          <GitHubCloudSetupCard
-            compact
-            {...(replySetup.localAccount ? { localAccount: replySetup.localAccount } : {})}
-            {...(error ? { error } : {})}
-            onChooseApp={() => chooseSetup("app")}
-            onChooseLocal={() => chooseSetup("local")}
-            onSkip={() => chooseSetup("none")}
+        <input
+          ref={search}
+          className="acpmux-cloud-repository-search"
+          value={query}
+          placeholder={t("cloudRepository.search")}
+          aria-label={t("cloudRepository.search")}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") onOpenChange(false);
+            if (event.key === "Enter") {
+              const first = repos[0];
+              if (first) {
+                event.preventDefault();
+                attach(first.fullName);
+              }
+            }
+          }}
+        />
+        {loading && <div className="acpmux-cloud-repository-progress">{t("cloudRepository.searching")}</div>}
+        {!loading && repos.length > 0 && (
+          <VirtualList
+            // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the windowed list renders its rows as divs.
+            role="list"
+            id={listId}
+            className="acpmux-cloud-repository-list"
+            fade
+            count={repos.length}
+            estimateSize={rowHeight}
+            measureRows
+            activeIndex={focusedIndex}
+            renderRow={(index, style, measure) => {
+              const repo = repos[index]!;
+              return (
+                <CloudRepositoryOption
+                  key={repo.fullName}
+                  fullName={repo.fullName}
+                  detail={attaching === repo.fullName ? t("cloudRepository.attaching") : sourceLabel(repo.source, t)}
+                  disabled={Boolean(attaching)}
+                  index={index}
+                  setSize={repos.length}
+                  style={style}
+                  measure={measure}
+                  onAttach={attach}
+                  onFocusIndex={setFocusedIndex}
+                  onTabFrom={tabFrom}
+                  onWidth={onRowWidth}
+                />
+              );
+            }}
           />
+        )}
+        {!loading && repos.length === 0 && !error && (
+          <div className="acpmux-cloud-repository-empty">{t("cloudRepository.empty")}</div>
+        )}
+        {error && (
+          <div className="acpmux-cloud-repository-error" role="alert">
+            {error}
+          </div>
+        )}
+        {showOnboarding ? (
+          <div className="acpmux-cloud-repository-actions" data-github-cloud-actions="">
+            <Button
+              bare
+              type="button"
+              className="acpmux-cloud-repository-connect"
+              data-action="connect-github"
+              data-choice="app"
+              onClick={() => chooseSetup("app")}
+            >
+              {t("cloudRepository.connect")}
+            </Button>
+            <Button
+              bare
+              type="button"
+              className="acpmux-cloud-repository-connect"
+              data-action="use-local-github"
+              data-choice="local"
+              onClick={() => chooseSetup("local")}
+            >
+              {t("githubCloudSetup.local.title")}
+            </Button>
+          </div>
         ) : (
-          <>
-            <input
-              ref={search}
-              className="acpmux-cloud-repository-search"
-              value={query}
-              placeholder={t("cloudRepository.search")}
-              aria-label={t("cloudRepository.search")}
-              onChange={(event) => setQuery(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") onOpenChange(false);
-                if (event.key === "Enter") {
-                  const first = repos[0];
-                  if (first) {
-                    event.preventDefault();
-                    attach(first.fullName);
-                  }
-                }
-              }}
-            />
-            {loading && <div className="acpmux-cloud-repository-progress">{t("cloudRepository.searching")}</div>}
-            {!loading && repos.length > 0 && (
-              <VirtualList
-                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the windowed list renders its rows as divs.
-                role="list"
-                id={listId}
-                className="acpmux-cloud-repository-list"
-                fade
-                count={repos.length}
-                estimateSize={rowHeight}
-                measureRows
-                activeIndex={focusedIndex}
-                renderRow={(index, style, measure) => {
-                  const repo = repos[index]!;
-                  return (
-                    <CloudRepositoryOption
-                      key={repo.fullName}
-                      fullName={repo.fullName}
-                      detail={
-                        attaching === repo.fullName ? t("cloudRepository.attaching") : sourceLabel(repo.source, t)
-                      }
-                      disabled={Boolean(attaching)}
-                      index={index}
-                      setSize={repos.length}
-                      style={style}
-                      measure={measure}
-                      onAttach={attach}
-                      onFocusIndex={setFocusedIndex}
-                      onTabFrom={tabFrom}
-                      onWidth={onRowWidth}
-                    />
-                  );
-                }}
-              />
-            )}
-            {!loading && repos.length === 0 && !error && (
-              <div className="acpmux-cloud-repository-empty">{t("cloudRepository.empty")}</div>
-            )}
-            {error && (
-              <div className="acpmux-cloud-repository-error" role="alert">
-                {error}
-              </div>
-            )}
-            {connectUrl && (
-              // The folder menu's own Connect GitHub (`github.connect`): the install comes back to cmux, which finishes
-              // it and lists the repositories, instead of a web link that ends on the console (#46018).
-              <button
-                type="button"
-                className="acpmux-cloud-repository-connect"
-                data-action="connect-github"
-                onClick={() => void request("github.connect", {}).catch(() => undefined)}
-              >
-                {t("cloudRepository.connect")}
-              </button>
-            )}
-          </>
+          connectUrl && (
+            // The folder menu's own Connect GitHub (`github.connect`): the install comes back to cmux, which finishes
+            // it and lists the repositories, instead of a web link that ends on the console (#46018).
+            <button
+              type="button"
+              className="acpmux-cloud-repository-connect"
+              data-action="connect-github"
+              onClick={() => void request("github.connect", {}).catch(() => undefined)}
+            >
+              {t("cloudRepository.connect")}
+            </button>
+          )
         )}
       </div>
     </Popover>
