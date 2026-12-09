@@ -149,7 +149,10 @@ test("the ask carries acpmux's own catalog and verdicts, and a refused ask is no
   );
   expect(answer?.pick.model).toBe("opus-5");
   expect(sent).toEqual([
-    { method: "_acpmux/pick/next", params: { current: { harness: "claude" }, change: { kind: "model", model: "opus-5" }, offers } },
+    {
+      method: "_acpmux/pick/next",
+      params: { current: { harness: "claude" }, change: { kind: "model", model: "opus-5" }, offers },
+    },
   ]);
   const refused = await askNextPick(
     async () => {
@@ -183,9 +186,40 @@ test("the Harnesses rows and the picker read acpmux's one verdict", () => {
   expect(status).toEqual({ claude: "ready", codex: "signIn", gemini: "notInstalled" });
   // The picker's entries say the same: only the missing one offers Install.
   const entries = composerPickerEntries(raw, catalog, true, health);
-  const notInstalled = entries.filter((entry) => "notInstalled" in entry && entry.notInstalled).map((entry) => entry.id);
+  const notInstalled = entries
+    .filter((entry) => "notInstalled" in entry && entry.notInstalled)
+    .map((entry) => entry.id);
   expect(notInstalled).toEqual(["gemini"]);
   // Without a verdict each keeps the catalog's word, as before.
   const before = composerPickerEntries(raw, catalog, true);
   expect(before.filter((entry) => "notInstalled" in entry && entry.notInstalled)).toHaveLength(3);
+});
+
+test("an acpmux lost while it answers the rule is asked again on the next client, and its model starts", async () => {
+  const asked: Asked[] = [];
+  const started: (string | undefined)[] = [];
+  const harnessSwitch = new HarnessSwitch();
+  // The first acpmux dies mid-pick: its ask never answers, and the pane drops that client.
+  let release: (value: RuleOutcome | undefined) => void = () => undefined;
+  const dying = port(undefined, asked, started);
+  dying.nextPick = (current, change) => {
+    asked.push({ current, change });
+    return new Promise((resolve) => (release = resolve));
+  };
+  harnessSwitch.connect(dying);
+  void harnessSwitch.switchTo("claude-sr2", "/work");
+  await settle();
+  harnessSwitch.disconnect(dying);
+  release(undefined);
+  await settle();
+  expect(started).toEqual([]);
+  // The restarted acpmux answers: the chat starts on the rule's model, not acpmux's default.
+  harnessSwitch.connect(port({ pick: { harness: "claude-sr2", model: "opus-5", reasoning: "high" } }, asked, started));
+  await settle();
+  expect(asked.map((a) => a.change)).toEqual([
+    { kind: "harness", harness: "claude-sr2" },
+    { kind: "harness", harness: "claude-sr2" },
+  ]);
+  expect(started).toEqual(["opus-5"]);
+  expect(harnessSwitch.view().intent?.config.model).toBe("opus-5");
 });

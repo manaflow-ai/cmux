@@ -934,12 +934,14 @@ export class HarnessSwitch {
     intent.running = port;
     if (!sessionId && intent.ruled) {
       const ruled = intent.ruled;
-      intent.ruled = undefined;
       const answer = port.nextPick
         ? await port.nextPick(ruled.current, ruled.change).catch(() => undefined)
         : undefined;
-      // Replaced, cancelled or moved to another client while acpmux answered: that run goes on.
+      // Replaced, cancelled or moved to another client while acpmux answered: that run goes on, and
+      // asks the rule again on the next client (an acpmux restarted mid-pick answers it there; dropping
+      // the ask started the chat on acpmux's own default model instead of the rule's).
       if (this.intent !== intent || intent.running !== port) return;
+      intent.ruled = undefined;
       this.takeRule(intent, answer);
     }
     if (!sessionId) {

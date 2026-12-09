@@ -313,3 +313,19 @@ fn the_wire_shapes_are_what_the_pane_sends() {
         serde_json::from_value(serde_json::json!({"kind": "place", "place": "cloud"})).unwrap();
     assert_eq!(cloud, Change::Place { place: Place::Cloud });
 }
+
+#[test]
+fn the_memory_survives_a_daemon_restart() {
+    let mut memory = Memory::default();
+    let on_work = step(&mut memory, &claude_opus_high(), account(Some("work"))).pick;
+    let codex = step(&mut memory, &on_work, harness("codex")).pick;
+    let cloud = step(&mut memory, &codex, Change::Place { place: Place::Cloud }).pick;
+    let mac = step(&mut memory, &cloud, Change::Place { place: Place::ThisMac }).pick;
+    // What the hub writes to pick-memory.json, read back by the next daemon.
+    let json = serde_json::to_string(&memory.to_saved()).unwrap();
+    let mut restarted = Memory::from_saved(serde_json::from_str(&json).unwrap());
+    let back = step(&mut restarted, &mac, harness("claude"));
+    assert_eq!(back.pick, pick("claude", Some("work"), "claude", "sonnet-5", Some("high")));
+    let cloud_again = step(&mut restarted, &back.pick, Change::Place { place: Place::Cloud });
+    assert_eq!(cloud_again.pick, cloud);
+}

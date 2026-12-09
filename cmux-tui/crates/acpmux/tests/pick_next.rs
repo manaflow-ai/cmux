@@ -161,3 +161,25 @@ async fn a_malformed_ask_is_refused_not_guessed() {
     assert_eq!(r["error"]["code"], -32602, "{r}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn a_restarted_daemon_still_brings_each_harness_back_on_its_last_pick() {
+    let dir = home("restart");
+    let before = hub(&dir);
+    let mut app = Client::app(&before).await;
+    let start =
+        json!({"harness": "claude", "family": "claude", "model": "opus-5", "reasoning": "high"});
+    let work = app.next(&start, json!({"kind": "account", "account": "work"})).await;
+    let codex = app.next(&work["pick"], json!({"kind": "harness", "harness": "codex"})).await;
+    assert!(dir.join("pick-memory.json").is_file(), "the memory is saved beside the config");
+
+    // A new daemon on the same home (a restart or an update): Claude Code comes back as last used.
+    let after = hub(&dir);
+    let mut app = Client::app(&after).await;
+    let back = app.next(&codex["pick"], json!({"kind": "harness", "harness": "claude"})).await;
+    assert_eq!(back["pick"]["account"], "work");
+    assert_eq!(back["pick"]["model"], "sonnet-5");
+    assert_eq!(back["pick"]["reasoning"], "high");
+    drop(before);
+    let _ = std::fs::remove_dir_all(&dir);
+}

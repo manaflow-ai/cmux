@@ -23,7 +23,8 @@
 //! is the reason), so a first run with nothing installed and an installed-but-signed-out harness
 //! draw exactly what will run once it is set up.
 //!
-//! Served as `_acpmux/pick/next` (`hub/pick_view.rs`); the hub keeps the [`Memory`].
+//! Served as `_acpmux/pick/next` (`hub/pick_view.rs`); the hub keeps the [`Memory`], saved beside
+//! its config so a daemon restart forgets nothing.
 
 use crate::harness_health::verdict::Verdict;
 use serde::{Deserialize, Serialize};
@@ -189,6 +190,52 @@ impl Memory {
     pub fn account_of(&self, place: Place, harness: &str) -> Option<String> {
         self.last_account.get(&(place, harness.to_owned())).cloned().flatten()
     }
+
+    /// The memory as the hub saves it (`hub/pick_view.rs`): a restarted daemon still brings each
+    /// harness back on its last account, model and level, and each tab and place on its own pick.
+    pub fn to_saved(&self) -> Saved {
+        Saved {
+            accounts: self
+                .last_account
+                .iter()
+                .map(|((p, h), a)| (*p, h.clone(), a.clone()))
+                .collect(),
+            models: self
+                .last_model
+                .iter()
+                .map(|((p, h), (m, r))| (*p, h.clone(), m.clone(), r.clone()))
+                .collect(),
+            harnesses: self
+                .last_harness
+                .iter()
+                .map(|((p, f), h)| (*p, f.clone(), h.clone()))
+                .collect(),
+            places: self.by_place.values().cloned().collect(),
+        }
+    }
+
+    /// The memory a [`Saved`] holds.
+    pub fn from_saved(saved: Saved) -> Self {
+        Self {
+            last_account: saved.accounts.into_iter().map(|(p, h, a)| ((p, h), a)).collect(),
+            last_model: saved.models.into_iter().map(|(p, h, m, r)| ((p, h), (m, r))).collect(),
+            last_harness: saved.harnesses.into_iter().map(|(p, f, h)| ((p, f), h)).collect(),
+            by_place: saved.places.into_iter().map(|pick| (pick.place, pick)).collect(),
+        }
+    }
+}
+
+/// [`Memory`] as JSON: its maps as rows, since a JSON object's keys are strings, not pairs.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Saved {
+    #[serde(default)]
+    pub accounts: Vec<(Place, String, Option<String>)>,
+    #[serde(default)]
+    pub models: Vec<(Place, String, String, Option<String>)>,
+    #[serde(default)]
+    pub harnesses: Vec<(Place, String, String)>,
+    #[serde(default)]
+    pub places: Vec<Pick>,
 }
 
 /// The next pick for `change` from `current`, given what each harness and account offers.
