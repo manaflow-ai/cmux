@@ -480,6 +480,44 @@ describe("cloud journey", () => {
     await expect(oidcSignIn("https://cloud-api.cmux.dev", env, [], ghOk(404) as never)).rejects.toThrow("has no POST /v1/auth/github-actions yet");
     await expect(oidcSignIn("https://cloud-api.cmux.dev", env, [], ghOk(401) as never)).rejects.toThrow("no valid CI_SESSION_TRUST row matches it");
   });
+  test("--sign-in oidc retries a transient GitHub OIDC token gateway failure, but stays bounded", async () => {
+    const calls: string[] = [];
+    const pauses: number[] = [];
+    let tokenGets = 0;
+    const fake = async (method: string, url: string) => {
+      calls.push(method);
+      if (url.startsWith("https://gh.example/")) {
+        tokenGets++;
+        if (tokenGets === 1) return { status: 504, body: {} };
+        return { status: 200, body: { value: "gh-oidc-jwt-value" } };
+      }
+      return { status: 200, body: { access_token: "stack-access-value" } };
+    };
+    const session = await oidcSignIn(
+      "https://cloud-api.cmux.dev",
+      { ACTIONS_ID_TOKEN_REQUEST_URL: "https://gh.example/token", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "rb" },
+      [],
+      fake as never,
+      async (ms) => { pauses.push(ms); },
+    );
+    expect(session.token).toBe("stack-access-value");
+    expect(calls).toEqual(["GET", "GET", "POST"]);
+    expect(pauses).toEqual([500]);
+
+    let attempts = 0;
+    const always504 = async (method: string) => {
+      if (method === "GET") attempts++;
+      return { status: 504, body: {} };
+    };
+    await expect(oidcSignIn(
+      "https://cloud-api.cmux.dev",
+      { ACTIONS_ID_TOKEN_REQUEST_URL: "https://gh.example/token", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "rb" },
+      [],
+      always504 as never,
+      async () => undefined,
+    )).rejects.toThrow("GitHub OIDC token HTTP 504");
+    expect(attempts).toBe(3);
+  });
   test("backend names map to the cmux API Worker of each environment", () => {
     expect(resolveBackend("staging").api).toBe("https://cloud-api-staging.cmux.dev");
     expect(resolveBackend("prod")).toEqual({ name: "prod", api: "https://cloud-api.cmux.dev", stack: "prod" });

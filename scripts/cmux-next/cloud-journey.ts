@@ -739,13 +739,28 @@ const short = (v: unknown) => JSON.stringify(v ?? null).slice(0, 300);
  * POST /v1/auth/github-actions for a short Stack session of the one test account the API trusts that job
  * with (backend/apps/api/src/ci-session.ts). Both tokens are pushed to `secrets` before anything can print.
  */
-export async function oidcSignIn(apiOrigin: string, env: Record<string, string | undefined>, secrets: string[], fetchJson: typeof http = http): Promise<{ token: string; user: string; expiresAt: string }> {
+const OIDC_TOKEN_GET_ATTEMPTS = 3;
+const OIDC_TOKEN_GET_RETRY_MS = [500, 1_000] as const;
+
+export async function oidcSignIn(
+  apiOrigin: string,
+  env: Record<string, string | undefined>,
+  secrets: string[],
+  fetchJson: typeof http = http,
+  pause: (ms: number) => Promise<unknown> = sleep,
+): Promise<{ token: string; user: string; expiresAt: string }> {
   const url = env.ACTIONS_ID_TOKEN_REQUEST_URL;
   const bearer = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
   if (!url || !bearer) throw new Error("no GitHub Actions OIDC token: the job needs `permissions: id-token: write`");
   secrets.push(bearer);
   const sep = url.includes("?") ? "&" : "?";
-  const gh = await fetchJson("GET", `${url}${sep}audience=${encodeURIComponent(apiOrigin)}`, undefined, { authorization: `bearer ${bearer}` });
+  const tokenUrl = `${url}${sep}audience=${encodeURIComponent(apiOrigin)}`;
+  let gh;
+  for (let attempt = 0; ; attempt++) {
+    gh = await fetchJson("GET", tokenUrl, undefined, { authorization: `bearer ${bearer}` });
+    if (gh.status < 500 || gh.status > 599 || attempt >= OIDC_TOKEN_GET_ATTEMPTS - 1) break;
+    await pause(OIDC_TOKEN_GET_RETRY_MS[attempt] ?? OIDC_TOKEN_GET_RETRY_MS[OIDC_TOKEN_GET_RETRY_MS.length - 1]);
+  }
   if (gh.status !== 200 || typeof gh.body.value !== "string") throw new Error(`GitHub OIDC token HTTP ${gh.status}`);
   secrets.push(gh.body.value);
   const r = await fetchJson("POST", `${apiOrigin}/v1/auth/github-actions`, undefined, { authorization: `Bearer ${gh.body.value}` });
