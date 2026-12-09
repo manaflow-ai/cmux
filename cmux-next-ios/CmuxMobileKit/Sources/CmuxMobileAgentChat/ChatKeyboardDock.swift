@@ -1593,6 +1593,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         cover.isUserInteractionEnabled = false
         host.insertSubview(cover, aboveSubview: scrollView)
         topCover = cover
+        // The first page lands within a frame or two (it is on this phone); a picture that is
+        // still standing after a second covers rows the reader could be reading.
+        Task { @MainActor [weak self, weak cover] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, let cover, self.topCover === cover, cover.layer.animation(forKey: Self.topSwapKey) == nil else { return }
+            self.runTopSwap(cover: cover, listArrives: false)
+        }
         return cover
     }
 
