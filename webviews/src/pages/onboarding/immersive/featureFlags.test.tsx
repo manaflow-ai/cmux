@@ -40,7 +40,8 @@ function makePayload(overrides: Partial<ImmersivePayload>): ImmersivePayload {
     showcaseRect: { x: 0, y: 0, width: 1000, height: 600 },
     memberName: "EXPLORER",
     detectedAgentCount: 1,
-    agents: { rows: [], loaded: true, signingIn: null, signInFailed: false },
+    agentsLoaded: true,
+    agents: [],
     launchAtLogin: false,
     accessibilityGranted: true,
     screenRecordingGranted: true,
@@ -87,7 +88,7 @@ test("StepDots dynamically toggles gated onboarding stages on and off via featur
     featureFlags: { pricingWall: false, mobileQR: false, cloud: false },
   });
   const { root, push } = await mount(offPayload);
-  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(7);
+  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(4);
 
   await push(
     makePayload({
@@ -95,16 +96,16 @@ test("StepDots dynamically toggles gated onboarding stages on and off via featur
     }),
   );
   const labels = Array.from(root.querySelectorAll(".imm-dot-btn")).map((b) => b.getAttribute("aria-label"));
-  expect(labels.length).toBe(10);
-  expect(labels[4]).toContain("iPhone");
-  expect(labels[7]).toContain("Plans");
-  expect(labels[8]).toContain("Cloud");
+  expect(labels.length).toBe(6);
+  expect(labels[1]).toContain("iPhone");
+  expect(labels[4]).toContain("Plans");
+  expect(labels.some((l) => l?.includes("Cloud"))).toBe(false);
 
   await push(offPayload);
-  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(7);
+  expect(root.querySelectorAll(".imm-dot-btn").length).toBe(4);
 });
 
-test("renders MobileQR, PricingWall, and Cloud stages and sends expected actions", async () => {
+test("renders MobileQR and upgraded PricingWall stages and sends expected actions", async () => {
   const qr = await mount(
     makePayload({
       stage: "iPhone",
@@ -124,11 +125,17 @@ test("renders MobileQR, PricingWall, and Cloud stages and sends expected actions
       stage: "Plans",
       stageIndex: 8,
       featureFlags: { pricingWall: true, mobileQR: false, cloud: false },
+      isSignedInToCmux: false,
     }),
   );
   expect(pricing.root.querySelector(".imm-card-title")?.textContent).toBe("Choose Your Plan");
-  const subBtn = pricing.root.querySelector<HTMLButtonElement>(".imm-subtle-capsule");
-  await act(async () => subBtn?.click());
+  const tiers = pricing.root.querySelectorAll<HTMLElement>(".imm-plan-tier");
+  expect(tiers.length).toBe(3);
+  expect(pricing.root.querySelector('.imm-plan-tier[data-plan="next_pro"]')?.getAttribute("data-featured")).toBe(
+    "true",
+  );
+  const plusBtn = pricing.root.querySelector<HTMLButtonElement>('[data-action="subscribe"][data-plan="next_plus"]');
+  await act(async () => plusBtn?.click());
   expect(
     pricing.calls.some(
       (c) =>
@@ -137,15 +144,11 @@ test("renders MobileQR, PricingWall, and Cloud stages and sends expected actions
     ),
   ).toBe(true);
 
-  const cloud = await mount(
-    makePayload({
-      stage: "Cloud",
-      stageIndex: 9,
-      featureFlags: { pricingWall: false, mobileQR: false, cloud: true },
-      isSignedInToCmux: false,
-    }),
-  );
-  expect(cloud.root.querySelector(".imm-card-title")?.textContent).toBe("cmux Cloud");
-  await act(async () => cloud.root.querySelector<HTMLButtonElement>(".imm-primary-full")?.click());
-  expect(cloud.calls.some((c) => (c.params as { action?: string })?.action === "cmuxSignIn")).toBe(true);
+  const signInBtn = pricing.root.querySelector<HTMLButtonElement>(".imm-plans-signin-link");
+  await act(async () => signInBtn?.click());
+  expect(pricing.calls.some((c) => (c.params as { action?: string })?.action === "cmuxSignIn")).toBe(true);
+
+  const freeBtn = pricing.root.querySelector<HTMLButtonElement>(".imm-plans-free-btn");
+  await act(async () => freeBtn?.click());
+  expect(pricing.calls.some((c) => (c.params as { action?: string })?.action === "nextStage")).toBe(true);
 });

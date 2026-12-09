@@ -117,6 +117,10 @@ export type NewTabHost = {
   start?: NewTabStart;
   /// The chat a split left (Cmd+D, Cmd+Shift+D; AgentPaneNewTab `startAs`, chatStartPick.ts): the page starts on its agent, model and place.
   startAs?: ChatStartPick;
+  /// true: parked New Tab spare (`NewTabSparePool`); stays hidden until adopted.
+  parked?: boolean;
+  /// true: one-time post-onboarding inline agent setup rows below the composer.
+  postOnboardingAgents?: boolean;
 };
 
 /// A new chat's start: its folder, or none with Choose Folder… offered.
@@ -204,6 +208,8 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
     ...(order ? { suggestionOrder: order } : {}),
     ...(start ? { start } : {}),
     ...(startAs ? { startAs } : {}),
+    ...(object.parked === true ? { parked: true } : {}),
+    ...(object.postOnboardingAgents === true ? { postOnboardingAgents: true } : {}),
   };
 }
 

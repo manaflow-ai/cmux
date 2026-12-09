@@ -33,19 +33,13 @@ public struct OnboardingAgent: Sendable, Equatable {
     /// one with a problem, whose sign-in the failed check cannot vouch for.
     public var offersSignIn: Bool { installed && (auth != .signedIn || problem != nil) }
 
-    /// The vendor's own install page for an agent cmux can install (`acpmux harness install`: Claude Code, Codex,
-    /// Antigravity, OpenCode, Pi), shown beside Install for a person who would rather install it by hand; nil for any
-    /// other. One cmux can install that acpmux did not find is offered under "More agents" (Leo: "should the thing
-    /// show other ones like gemini ? to install/connect"). Gemini CLI has no `acpmux harness install`, so it shows
-    /// only once found.
+    /// The vendor's own install page for an agent cmux can install (`acpmux harness install`: Claude Code, Codex),
+    /// shown beside Install for a person who would rather install it by hand; nil for any other.
     public var installPage: URL? { Self.installPages[id] }
 
     public static let installPages: [String: URL] = [
         "claude": "https://docs.anthropic.com/en/docs/claude-code/setup",
         "codex": "https://developers.openai.com/codex/cli",
-        "antigravity": "https://antigravity.google",
-        "opencode": "https://opencode.ai/docs",
-        "pi": "https://github.com/earendil-works/pi",
     ].compactMapValues(URL.init(string:))
 
     /// The harnesses cmux runs itself (Chief, UniiChat, the Cloud bridge): no coding agent a person sets up, so

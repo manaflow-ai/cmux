@@ -64,7 +64,8 @@ export function UsageBillingPage({
           {layout === "tabs" && (
             <fieldset className="cu-segmented" aria-label={strings.t("usage.page.title")}>
               {(["plan", "models", "cloud"] as const).map((option) => (
-                <button
+                <Button
+                  bare
                   key={option}
                   type="button"
                   aria-pressed={option === tab}
@@ -72,7 +73,7 @@ export function UsageBillingPage({
                   onClick={() => setTab(option)}
                 >
                   {strings.t(`usage.${option}.title`)}
-                </button>
+                </Button>
               ))}
             </fieldset>
           )}

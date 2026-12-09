@@ -11,24 +11,63 @@ enum ImmersiveDemoContent {
         "New Workspace", "checkout-api", "docs-site", "playground",
     ]
 
-    /// User settings temporarily neutralized to clean factory defaults during the Live Tour demo
-    /// and atomically restored when leaving the Tour.
+    /// User settings temporarily neutralized to clean factory defaults during Splash & the Live Tour
+    /// and atomically restored before `Make cmux yours` or on onboarding exit.
     static let tourDemoResetPaths: [[String]] = [
+        ChromeStyleSetting.configPath,
         BackdropSelectionSetting.configPath,
         ["appearance", "backdropArt"],
         ["appearance", "displayBackgrounds"],
+        ["appearance", "backgroundDark"],
+        ["appearance", "backgroundLight"],
+        ["appearance", "backgroundDynamic"],
+        ["appearance", "backgroundPlacement"],
+        ["appearance", "paneBackgrounds"],
+        ["appearance", "paneArt", "dark"],
+        ["appearance", "paneArt", "light"],
+        ["appearance", "wallpaperTint"],
+        ["appearance", "wallpaperLighting"],
         WindowBackgroundSetting.opacityPath,
         WindowBackgroundSetting.materialPath,
+        ["appearance", "mode"],
+        ["appearance", "theme"],
+        ["appearance", "appTheme"],
+        ["appearance", "themeFile"],
+        ["appearance", "themeEdits"],
+        ["appearance", "accent"],
+        ["appearance", "hue"],
+        ["appearance", "saturation"],
+        ["appearance", "borders"],
+        ["appearance", "sidebarSurface"],
+        ["appearance", "cornerFlush"],
+        ["appearance", "glassControls"],
+        ["appearance", "glassTransparency"],
+        ["appearance", "liquidGlass"],
+        ["appearance", "tabShape"],
+        ["appearance", "tabBarBackground"],
+        ["appearance", "titleAreaTone"],
+        ["appearance", "titleAreaContrast"],
+        ["appearance", "toolbarButtonStyle"],
         ["appearance", "twoTone"],
+        ["appearance", "customDensity"],
         NewTabTemplate.configPath,
         DensitySetting.configPath,
         InterfaceSizeSetting.configPath,
         ["tabs", "barPosition"],
+        ["tabs", "verticalTabs"],
+        ["tabs", "terminalFirst"],
+        ["tabs", "newTabKind"],
         ["sidebar", "style"],
         ["sidebar", "density"],
+        ["sidebar", "side"],
+        ["sidebar", "workspacesAsTabs"],
         ["layout", "mainPane"],
         ["layout", "newPanePlacement"],
         ["layout", "splitSizing"],
+        ["layout", "paneSeparation"],
+        ["layout", "panePadding"],
+        ["layout", "paneBorder"],
+        ["layout", "paneCornerRadius"],
         ["agentPane", "display", "presentation"],
         ["agentPane", "display", "transcriptView"],
         ["agentPane", "composerLook"],
@@ -805,6 +844,7 @@ enum ImmersiveDemoContent {
             const itemHeader = document.getElementById('itemHeader');
             const rowHeader = document.getElementById('rowHeader');
             const rowFocus = document.getElementById('rowFocus');
+            const rowMotion = document.getElementById('rowMotion');
             const boxFocus = document.getElementById('boxFocus');
             const boxMotion = document.getElementById('boxMotion');
             const checkCount = document.getElementById('checkCount');
@@ -844,6 +884,7 @@ enum ImmersiveDemoContent {
               itemHeader.classList.remove('open');
               rowHeader.classList.remove('hit');
               rowFocus.classList.remove('hit');
+              rowMotion.classList.remove('hit');
               boxFocus.classList.remove('done');
               boxMotion.classList.remove('done');
               checkCount.textContent = '1 / 3 verified';
@@ -903,6 +944,12 @@ enum ImmersiveDemoContent {
               rowFocus.classList.add('hit');
               setTimeout(() => rowFocus.classList.remove('hit'), 140);
               boxFocus.classList.add('done');
+              checkCount.textContent = '2 / 3 verified';
+            };
+
+            window.__cuToggleMotion = () => {
+              rowMotion.classList.add('hit');
+              setTimeout(() => rowMotion.classList.remove('hit'), 140);
               boxMotion.classList.add('done');
               checkCount.textContent = '3 / 3 verified';
             };

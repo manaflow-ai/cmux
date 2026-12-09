@@ -58,10 +58,25 @@ public final class AgentCursorKite {
         public var textColor: NSColor { self == .paused ? NSColor(white: 0.1, alpha: 1) : .white }
     }
 
-    /// #0A84FF: the name tag, ripples, trails and brackets.
+    /// #0A84FF: ripples, trails, indicators and brackets.
     public static let blue = NSColor(srgbRed: 0x0A / 255, green: 0x84 / 255, blue: 0xFF / 255, alpha: 1)
-    /// The pointer's deeper tone (the bottom of its gradient, the highlighted tag).
+    /// The pointer's deeper tone.
     public static let deepBlue = NSColor(srgbRed: 0x00 / 255, green: 0x5E / 255, blue: 0xE0 / 255, alpha: 1)
+    /// Kite brand gradient stops shared with the pointer itself (`#62D8FB -> #2691FC -> #3060F6`),
+    /// balanced slightly richer on the tag so white text stays crisp on every backdrop.
+    static let tagSurface = NSColor(srgbRed: 0x26 / 255, green: 0x91 / 255, blue: 0xFC / 255, alpha: 1) // colour-allow: approved agent cursor kite brand palette
+    static let tagHighlightedSurface = NSColor(srgbRed: 0x20 / 255, green: 0x58 / 255, blue: 0xE2 / 255, alpha: 1) // colour-allow: approved agent cursor kite brand palette
+    static let tagBorder = NSColor.white.withAlphaComponent(0.28) // colour-allow: approved agent cursor kite brand palette
+    static let tagGradientColors: [CGColor] = [
+        NSColor(srgbRed: 0x3A / 255, green: 0xC1 / 255, blue: 0xFA / 255, alpha: 1).cgColor, // colour-allow: approved agent cursor kite brand palette
+        NSColor(srgbRed: 0x26 / 255, green: 0x91 / 255, blue: 0xFC / 255, alpha: 1).cgColor, // colour-allow: approved agent cursor kite brand palette
+        NSColor(srgbRed: 0x30 / 255, green: 0x60 / 255, blue: 0xF6 / 255, alpha: 1).cgColor, // colour-allow: approved agent cursor kite brand palette
+    ]
+    static let tagHighlightedGradientColors: [CGColor] = [
+        NSColor(srgbRed: 0x26 / 255, green: 0x9E / 255, blue: 0xF2 / 255, alpha: 1).cgColor, // colour-allow: approved agent cursor kite brand palette
+        NSColor(srgbRed: 0x1E / 255, green: 0x76 / 255, blue: 0xEB / 255, alpha: 1).cgColor, // colour-allow: approved agent cursor kite brand palette
+        NSColor(srgbRed: 0x24 / 255, green: 0x4D / 255, blue: 0xDA / 255, alpha: 1).cgColor, // colour-allow: approved agent cursor kite brand palette
+    ]
     /// The figure's scale over its design grid (a pointer about 30 pt tall: bigger than the
     /// person's own, so it reads as the agent's).
     public static let k: CGFloat = 1.3
@@ -71,8 +86,8 @@ public final class AgentCursorKite {
     /// The widest the agent's name gets (points).
     public static let maxNameWidth: CGFloat = 200
     /// The name tag's resting top-left corner from the tip, y down: below and right of the
-    /// pointer, clear of its body.
-    public static let tagOffset = CGPoint(x: 30, y: 30)
+    /// pointer, tucked close while staying clear of its body.
+    public static let tagOffset = CGPoint(x: 24, y: 24)
     /// The gap between the name tag and the chip under it.
     public static let chipGap: CGFloat = 5
     public static var captionSize: CGFloat { NSFont.preferredFont(forTextStyle: .caption1).pointSize }
@@ -90,6 +105,7 @@ public final class AgentCursorKite {
     let brandFill = CAGradientLayer()
     let brandMask = CAShapeLayer()
     public let nameTag = CALayer()
+    let tagBrandFill = CAGradientLayer()
     let dot = CALayer()
     let name = CATextLayer()
     public let chipLayer = CALayer()
@@ -173,18 +189,22 @@ public final class AgentCursorKite {
         brandFill.mask = brandMask
         pointer.addSublayer(brandFill)
 
-        nameTag.borderColor = NSColor.white.withAlphaComponent(0.85).cgColor
-        nameTag.borderWidth = 1
-        nameTag.shadowColor = NSColor.black.cgColor
-        nameTag.shadowOpacity = 0.25
-        nameTag.shadowRadius = 4
-        nameTag.shadowOffset = CGSize(width: 0, height: -1)
+        nameTag.borderColor = Self.tagBorder.cgColor
+        nameTag.borderWidth = 0.75
+        nameTag.shadowColor = NSColor(srgbRed: 0, green: 0.06, blue: 0.24, alpha: 1).cgColor // colour-allow: approved agent cursor kite brand palette
+        nameTag.shadowOpacity = 0.36
+        nameTag.shadowRadius = 6
+        nameTag.shadowOffset = CGSize(width: 0, height: -1.5)
         nameTag.anchorPoint = .zero
         nameTag.isHidden = true
-        dot.bounds = CGRect(x: 0, y: 0, width: 6, height: 6)
-        dot.cornerRadius = 3
+        tagBrandFill.colors = Self.tagGradientColors
+        tagBrandFill.locations = [0, 0.48, 1]
+        tagBrandFill.startPoint = CGPoint(x: 0, y: 1)
+        tagBrandFill.endPoint = CGPoint(x: 1, y: 0)
+        tagBrandFill.masksToBounds = true
+        dot.isHidden = true
         Self.style(name, size: Self.captionSize, weight: .semibold, color: .white)
-        nameTag.addSublayer(dot)
+        nameTag.addSublayer(tagBrandFill)
         nameTag.addSublayer(name)
 
         chipLayer.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
@@ -465,10 +485,14 @@ public final class AgentCursorKite {
         pointer.fillColor = (alert?.color ?? .clear).cgColor
         brandFill.isHidden = alert != nil
         chipLayer.backgroundColor = alert?.color.cgColor ?? NSColor(white: 0.08, alpha: 0.86).cgColor
-        let tag = alert?.color ?? (isTagHighlighted ? Self.deepBlue : Self.blue)
+        let tag = alert?.color ?? (isTagHighlighted ? Self.tagHighlightedSurface : Self.tagSurface)
         nameTag.backgroundColor = tag.cgColor
+        tagBrandFill.isHidden = alert != nil
+        tagBrandFill.colors = isTagHighlighted ? Self.tagHighlightedGradientColors : Self.tagGradientColors
+        nameTag.borderColor = alert != nil
+            ? NSColor.white.withAlphaComponent(0.35).cgColor
+            : Self.tagBorder.cgColor
         name.foregroundColor = (alert?.textColor ?? .white).cgColor
-        dot.backgroundColor = (alert?.textColor ?? .white).cgColor
         CATransaction.commit()
     }
 
@@ -481,13 +505,13 @@ public final class AgentCursorKite {
         var size = Self.size(of: label, size: Self.captionSize, weight: .semibold)
         // A long name ends in an ellipsis instead of running off the screen.
         size.width = min(size.width, Self.maxNameWidth)
-        let padX: CGFloat = 8, padY: CGFloat = 3
-        let dotSpace: CGFloat = 12
-        let tagSize = CGSize(width: size.width + padX * 2 + dotSpace, height: size.height + padY * 2)
+        let padX: CGFloat = 9, padY: CGFloat = 3.5
+        let tagSize = CGSize(width: size.width + padX * 2, height: size.height + padY * 2)
         nameTag.bounds = CGRect(origin: .zero, size: tagSize)
         nameTag.cornerRadius = tagSize.height / 2
-        dot.position = CGPoint(x: padX + 3, y: tagSize.height / 2)
-        name.frame = CGRect(x: padX + dotSpace, y: padY, width: size.width, height: size.height)
+        tagBrandFill.frame = nameTag.bounds
+        tagBrandFill.cornerRadius = tagSize.height / 2
+        name.frame = CGRect(x: padX, y: padY, width: size.width, height: size.height)
         // Inside the body the design is y up: a top-left corner `o` from the tip (y down) is the
         // bottom-left corner (x, -o.y - height).
         let tag = tagOrigin ?? Self.tagOffset

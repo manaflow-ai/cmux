@@ -8,6 +8,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { installDom } from "../../settings/testDom";
+import { createStrings } from "../../shared/i18n";
+import table from "../generated/strings.json";
 
 const restore = installDom();
 afterAll(restore);
@@ -78,7 +80,9 @@ async function mount(state: ImmersivePayload) {
   const root = document.createElement("div");
   document.body.append(root);
   const page = createRoot(root);
-  await act(async () => page.render(<ImmersiveOnboardingRoot client={client} initial={state} />));
+  await act(async () =>
+    page.render(<ImmersiveOnboardingRoot client={client} initial={state} strings={createStrings(table, ["en"])} />),
+  );
   const done = async () => {
     await act(async () => page.unmount());
     root.remove();
@@ -150,7 +154,7 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
   });
 
   test("top chrome: Back, mute, Skip and Dev", async () => {
-    const { root, sent, done } = await mount(payload());
+    const { root, sent, done } = await mount(payload({ stageIndex: 4 }));
     const back = button(root, "imm-skip-btn imm-back-btn", "Back");
     expectKeyboardActivation(back);
     await expectSends(sent, back, "goBack");
@@ -160,6 +164,14 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     await expectSends(sent, button(root, "imm-skip-btn", "Skip"), "finish", { completed: false });
     await expectSends(sent, button(root, "imm-skip-btn", "Dev"), "toggleDevBar");
     await done();
+
+    // No Back button on Live Tour or Permissions (cannot go back into the interactive demo)
+    const tour = await mount(payload({ surface: "tourTop", stageIndex: 1, beat: 2 }));
+    expect(tour.root.querySelector(".imm-back-btn")).toBeNull();
+    await tour.done();
+    const perms = await mount(payload({ stageIndex: 3 }));
+    expect(perms.root.querySelector(".imm-back-btn")).toBeNull();
+    await perms.done();
   });
 
   test("dev bar chips and actions", async () => {
@@ -168,29 +180,35 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     expect(splash.getAttribute("data-active")).toBe("false");
     await expectSends(sent, splash, "goTo", { stageIndex: 0 });
     await expectSends(sent, button(root, "imm-dev-chip", "2c"), "setBeat", { beat: 3 });
-    const perms = button(root, "imm-dev-chip", "4 Permissions");
+    const perms = button(root, "imm-dev-chip", "3 Permissions");
     expect(perms.getAttribute("data-active")).toBe("true");
     await expectSends(sent, perms, "goTo", { stageIndex: 3 });
-    await expectSends(sent, button(root, "imm-dev-chip", "7 Card"), "goTo", { stageIndex: 6 });
+    await expectSends(sent, button(root, "imm-dev-chip", "6 Card"), "goTo", { stageIndex: 6 });
     await expectSends(sent, button(root, "imm-dev-action", "Sim Grant"), "simGrant");
     await done();
   });
 
   test("step dots", async () => {
-    const { root, sent, done } = await mount(payload());
+    // Hidden on Splash and Live Tour; shown starting from Permissions / Computer Use
+    const splash = await mount(payload({ stageIndex: 0 }));
+    expect(splash.root.querySelectorAll("button.imm-dot-btn").length).toBe(0);
+    await splash.done();
+
+    const tour = await mount(payload({ surface: "tourBottom", stageIndex: 1, beat: 2 }));
+    expect(tour.root.querySelectorAll("button.imm-dot-btn").length).toBe(0);
+    await tour.done();
+
+    const { root, sent, done } = await mount(payload({ stageIndex: 3 }));
     const dots = [...root.querySelectorAll<HTMLButtonElement>("button.imm-dot-btn")];
     expect(dots.map((dot) => dot.getAttribute("aria-label"))).toEqual([
-      "Step 1: Splash",
-      "Step 2: Live Tour",
-      "Step 3: Agents",
-      "Step 4: Permissions",
-      "Step 5: Import",
-      "Step 6: Make Yours",
-      "Step 7: Card",
+      "Step 1: Permissions",
+      "Step 2: Import",
+      "Step 3: Make Yours",
+      "Step 4: Card",
     ]);
-    expect(dots.map((dot) => dot.getAttribute("aria-current"))).toEqual([null, null, "step", null, null, null, null]);
-    expectKeyboardActivation(dots[4]!);
-    await expectSends(sent, dots[4]!, "goTo", { stageIndex: 4 });
+    expect(dots.map((dot) => dot.getAttribute("aria-current"))).toEqual(["step", null, null, null]);
+    expectKeyboardActivation(dots[1]!);
+    await expectSends(sent, dots[1]!, "goTo", { stageIndex: 4 });
     await done();
   });
 
@@ -201,7 +219,7 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
         stageIndex: 1,
         beat: 2,
         isCurrentBeatGated: true,
-        nextRequiredShortcutID: "openBrowser",
+        nextRequiredShortcutID: "focusLocation",
         completedShortcuts: ["splitRight"],
       }),
     );
@@ -210,11 +228,11 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     sent.length = 0;
     await click(doneShortcut);
     expect(sent).toEqual([]);
-    const next = button(root, "imm-keycap-pill", "2⇧ ⌘ LOpen Browser");
+    const next = button(root, "imm-keycap-pill", "2⌘ LFocus Search");
     expect(next.disabled).toBe(false);
     expect(next.getAttribute("data-next")).toBe("true");
     expectKeyboardActivation(next);
-    await expectSends(sent, next, "triggerShortcut", { id: "openBrowser" });
+    await expectSends(sent, next, "triggerShortcut", { id: "focusLocation" });
     const advance = button(root, "imm-continue-pill", "Continue");
     expect(advance.getAttribute("data-gated")).toBe("true");
     await expectSends(sent, advance, "advance");

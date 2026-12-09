@@ -22,7 +22,8 @@ export function basePayload(classicImport?: ImmersiveClassicImportPayload | null
     showcaseRect: { x: 0, y: 0, width: 1000, height: 600 },
     memberName: "EXPLORER",
     detectedAgentCount: 1,
-    agents: { rows: [], loaded: true, signingIn: null, signInFailed: false },
+    agentsLoaded: true,
+    agents: [],
     launchAtLogin: false,
     accessibilityGranted: true,
     screenRecordingGranted: true,
@@ -41,9 +42,22 @@ export function basePayload(classicImport?: ImmersiveClassicImportPayload | null
     importerCanStart: false,
     classicImport,
     workStyle: "gui",
+    chromeStyle: "flat",
+    chromeStyles: [
+      { id: "flat", name: "Flat" },
+      { id: "shell", name: "Shell" },
+      { id: "connected-tab-sheet", name: "Tab sheet" },
+    ],
     density: "default",
     densities: [],
     backgrounds: [],
     cues: [],
+    language: "system",
+    languageLabel: "English",
+    languages: [
+      { id: "system", name: "System" },
+      { id: "en", name: "English" },
+      { id: "ja", name: "日本語" },
+    ],
   };
 }

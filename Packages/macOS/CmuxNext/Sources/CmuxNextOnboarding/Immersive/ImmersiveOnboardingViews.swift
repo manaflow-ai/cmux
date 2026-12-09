@@ -114,39 +114,8 @@ private final class SplashOpeningTerminalContentView: NSView {
         ctx.addLine(to: CGPoint(x: plusCenterX + plusArm, y: plusCenterY))
         ctx.strokePath()
 
-        // Prompt `~ %` + cursor `▌`: WebKit `<canvas>` draws with CoreGraphics `shouldSmoothFonts = true`
-        // and `ui-monospace` (`SF Mono Regular`) centered per character cell at `promptY = barH + 20`.
-        let fontSize = round(max(10.5, min(13.5, h / 32.0)) * 2.0) / 2.0
-        let promptFont = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
-        let measuredCharW = ("M" as NSString).size(withAttributes: [.font: promptFont]).width
-        let charW = measuredCharW > 4 ? measuredCharW : fontSize * 0.602
-        let padLeft: CGFloat = 24
-        let promptY: CGFloat = barH + 20
-        let promptColor = NSColor(srgbRed: 176.0 / 255.0, green: 180.0 / 255.0, blue: 188.0 / 255.0, alpha: 1) // colour-allow: approved immersive onboarding studio palette
-
-        ctx.saveGState()
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSmoothing(ProcessFontSmoothing.chrome.smoothsStems)
-        ctx.setShouldSmoothFonts(ProcessFontSmoothing.chrome.smoothsStems)
-        let promptChars: [(Int, String)] = [(0, "~"), (2, "%")]
-        for (idx, ch) in promptChars {
-            let attr = NSAttributedString(string: ch, attributes: [.font: promptFont, .foregroundColor: promptColor])
-            let sz = attr.size()
-            let cx = padLeft + CGFloat(idx) * charW + charW * 0.5
-            // Match HTML5 Canvas `textBaseline = "middle"` using exact font typographic bounds.
-            let lineTopY = promptY - (promptFont.ascender - promptFont.descender) * 0.5
-            attr.draw(at: NSPoint(x: cx - sz.width * 0.5, y: lineTopY))
-        }
-        ctx.restoreGState()
-
-        // Steady `0.88` block cursor matching `SplashBezelBounceStage.tsx` at `t = 0`.
-        let curH = round(fontSize * 1.18)
-        let curW = round(charW)
-        let curX = floor(padLeft + 4 * charW + 0.5)
-        let curY = floor(promptY - curH * 0.5 + 0.5)
-        ctx.setFillColor(NSColor(srgbRed: 216.0 / 255.0, green: 222.0 / 255.0, blue: 234.0 / 255.0, alpha: 0.88).cgColor) // colour-allow: approved immersive onboarding studio palette
-        ctx.fill(CGRect(x: curX, y: curY, width: curW, height: curH))
+        // Keep the terminal canvas clean while `WKWebView` boots (no frozen static prompt/cursor).
+        // The live `~ % ▌` prompt wakes up seamlessly on frame 0 once `SplashBezelBounceStage` takes over.
 
         // Inner 0.5px rim matching `.imm-bb-window-rim` (`inset 0 0 0 0.5px rgba(255,255,255,0.11)`).
         let rimRect = bounds.insetBy(dx: 0.25, dy: 0.25)
@@ -350,7 +319,7 @@ public final class ImmersiveLaunchCurtain {
     public private(set) var savedPresentationOptions: NSApplication.PresentationOptions?
     private var window: NSWindow?
     private var shownAt: CFTimeInterval = 0
-    public let fadeDuration: Double = 0.24
+    public let fadeDuration: Double = 0.18
 
     public init() {}
 
@@ -489,16 +458,7 @@ final class ImmersiveBackdropContainerView: NSView {
         auroraView.layer?.contentsGravity = .resize
         auroraView.layer?.opacity = Float(auroraOpacityValue)
         addSubview(auroraView)
-        if deferAuroraRender {
-            // Defer aurora rasterization until after `overlayWindow` (`WKWebView`) starts booting
-            // so zero MainActor CPU is spent on hidden Tour aurora pixels during cold Splash launch.
-            Task { [weak self] in
-                await OnboardingClock.pause(milliseconds: 450)
-                guard let self, self.deferAuroraRender else { return }
-                self.deferAuroraRender = false
-                self.renderStaticAuroraIfNeeded()
-            }
-        } else {
+        if !deferAuroraRender {
             renderStaticAuroraIfNeeded()
         }
     }
@@ -578,6 +538,12 @@ final class ImmersiveBackdropContainerView: NSView {
         if openingTerminalView.frame != terminalRectAppKit {
             openingTerminalView.frame = terminalRectAppKit
         }
+    }
+
+    func warmStaticAuroraIfNeeded() {
+        guard deferAuroraRender else { return }
+        deferAuroraRender = false
+        renderStaticAuroraIfNeeded()
     }
 
     func setAuroraOpacity(_ value: CGFloat) {
