@@ -979,9 +979,9 @@ pub struct TurnInfo {
     /// second copy of the prompt hear this turn (`turns.rs` `pending_turn`).
     pub accepted: bool,
     /// The paired device that sent this Web turn while every Web prompt and steer in it came from
-    /// it (`Hub::owner_phone_full_access` reads it again), or the app-pane phone that started this
-    /// Local turn (`Hub::turn_device`); None for another Local turn, one another client touched and
-    /// one recovered after a restart. Narrowed beside `control`, under the turn lock (P1-F1).
+    /// it (`Hub::owner_phone_full_access` reads it again), or the phone served as the app that
+    /// sent this Local turn (`Hub::turn_device`), after a restart too; None for the Mac app's own
+    /// and one another client touched. Narrowed beside `control`, under the turn lock (P1-F1).
     pub device: Option<String>,
 }
 

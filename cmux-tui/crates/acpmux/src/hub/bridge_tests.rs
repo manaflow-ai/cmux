@@ -59,7 +59,7 @@ async fn a_resend_of_a_delivery_that_failed_fails_too() {
     assert!(err.message.contains("bridge.undelivered: refused"), "{}", err.message);
 }
 
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("acpmux-bridge-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("sessions")).unwrap();
@@ -84,7 +84,7 @@ fn fake_claude(
 /// [`fake_claude`] whose answer to its `n`th message (from 0) is `answer(n)`, keeping each
 /// message's text as its inbox got it.
 #[cfg(unix)]
-fn fake_claude_answering(
+pub(super) fn fake_claude_answering(
     config: &std::path::Path,
     sid: &str,
     transcript: PathBuf,
@@ -1284,7 +1284,7 @@ async fn a_codex_chat_its_terminal_drives_takes_prompts_into_that_terminals_queu
 /// What Claude Code writes when the provider refuses a turn on the account's rate limit
 /// (a lane's transcript, 2026-11-10).
 #[cfg(unix)]
-fn rate_limited_line() -> Value {
+pub(super) fn rate_limited_line() -> Value {
     json!({"type": "assistant", "isSidechain": false, "isApiErrorMessage": true,
         "error": "rate_limit", "apiErrorStatus": 429, "apiErrorIsTransient": false,
         "message": {"model": "<synthetic>", "role": "assistant", "stop_reason": "stop_sequence",

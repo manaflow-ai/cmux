@@ -15,6 +15,9 @@ mod daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
 
+#[path = "owner_phone_is_the_app/owner_phone_deferred.rs"]
+mod owner_phone_deferred;
+
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
 use acpmux::rpc::{Message, method};
@@ -33,7 +36,7 @@ const FAKE_APP_SERVER: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_codex_app_server.py");
 const PERSON_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-fn dir(tag: &str) -> PathBuf {
+pub(crate) fn dir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("aopa-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     for sub in ["work", "outside", "out"] {
@@ -75,7 +78,7 @@ fn hub(d: &Path) -> Arc<Hub> {
 }
 
 /// A connection; replies that came in while another was awaited wait for their own `reply`.
-struct Client(mpsc::Sender<String>, mpsc::Receiver<String>, i64, HashMap<i64, Value>);
+pub(crate) struct Client(mpsc::Sender<String>, mpsc::Receiver<String>, i64, HashMap<i64, Value>);
 
 impl Client {
     fn new(hub: &Arc<Hub>, origin: Origin, auth: ConnAuth) -> Self {
@@ -87,7 +90,7 @@ impl Client {
 
     /// A connection that presented the paired credential `token`, as the Mac's mobile host
     /// connects for a phone: served as its Full-access setting says now (`pairing.rs` `origin_of`).
-    fn device(hub: &Arc<Hub>, token: &str) -> Self {
+    pub(crate) fn device(hub: &Arc<Hub>, token: &str) -> Self {
         let proof = hub.pairing.device_for(token).expect("a live credential");
         let (in_tx, in_rx) = mpsc::channel(64);
         let (out_tx, out_rx) = mpsc::channel(4096);
@@ -96,7 +99,7 @@ impl Client {
     }
 
     /// The unix socket, proven as the person at this machine's app (`hub/person.rs`).
-    async fn person(hub: &Arc<Hub>) -> Self {
+    pub(crate) async fn person(hub: &Arc<Hub>) -> Self {
         let _ = hub.person.install_spawn_key(PERSON_KEY);
         let mut c = Client::new(hub, Origin::Local, ConnAuth::LocalSocket);
         let init = c.call("initialize", json!({"protocolVersion": 1})).await;
@@ -113,13 +116,13 @@ impl Client {
         c
     }
 
-    async fn send(&mut self, m: &str, params: Value) -> i64 {
+    pub(crate) async fn send(&mut self, m: &str, params: Value) -> i64 {
         self.2 += 1;
         self.0.send(Message::request(self.2, m, params).to_line()).await.unwrap();
         self.2
     }
 
-    async fn reply(&mut self, id: i64) -> Value {
+    pub(crate) async fn reply(&mut self, id: i64) -> Value {
         if let Some(v) = self.3.remove(&id) {
             return v;
         }
@@ -139,18 +142,18 @@ impl Client {
         }
     }
 
-    async fn call(&mut self, m: &str, params: Value) -> Value {
+    pub(crate) async fn call(&mut self, m: &str, params: Value) -> Value {
         let id = self.send(m, params).await;
         self.reply(id).await
     }
 
     /// A new chat on `harness` in the Web root; its id.
-    async fn started(&mut self, d: &Path, harness: &str) -> String {
+    pub(crate) async fn started(&mut self, d: &Path, harness: &str) -> String {
         let r = self.call(method::SESSION_NEW, start(d, harness)).await;
         r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{harness}: {r}")).to_owned()
     }
 
-    async fn prompt(&mut self, s: &str, text: &str) -> Value {
+    pub(crate) async fn prompt(&mut self, s: &str, text: &str) -> Value {
         self.call(method::SESSION_PROMPT, prompt(s, text)).await
     }
 }
@@ -159,11 +162,11 @@ fn start(d: &Path, harness: &str) -> Value {
     json!({"cwd": d.join("work"), "mcpServers": [], "_meta": {"acpmux": {"harness": harness}}})
 }
 
-fn prompt(s: &str, text: &str) -> Value {
+pub(crate) fn prompt(s: &str, text: &str) -> Value {
     json!({"sessionId": s, "prompt": [{"type": "text", "text": text}]})
 }
 
-fn reason(v: &Value) -> &str {
+pub(crate) fn reason(v: &Value) -> &str {
     v["error"]["data"]["reason"].as_str().unwrap_or_default()
 }
 
@@ -177,19 +180,19 @@ fn mode_now(hub: &Hub, s: &str) -> Value {
 
 /// The person; their phone (Full access on, the default); the shared dashboard token; a phone
 /// whose Full access the person turned off.
-struct Fixture {
-    d: PathBuf,
-    hub: Arc<Hub>,
-    person: Client,
-    phone: Client,
-    phone_id: String,
-    phone_token: String,
-    web: Client,
-    off: Client,
-    off_id: String,
+pub(crate) struct Fixture {
+    pub(crate) d: PathBuf,
+    pub(crate) hub: Arc<Hub>,
+    pub(crate) person: Client,
+    pub(crate) phone: Client,
+    pub(crate) phone_id: String,
+    pub(crate) phone_token: String,
+    pub(crate) web: Client,
+    pub(crate) off: Client,
+    pub(crate) off_id: String,
 }
 
-async fn fixture(tag: &str) -> Fixture {
+pub(crate) async fn fixture(tag: &str) -> Fixture {
     let d = dir(tag);
     let hub = hub(&d);
     let person = Client::person(&hub).await;
@@ -537,7 +540,7 @@ async fn pending_ask(c: &mut Client, s: &str, after: usize) -> (String, String, 
     panic!("no permission request {after} in the events of {s}");
 }
 
-async fn wait_events(c: &mut Client, s: &str, needle: &str) {
+pub(crate) async fn wait_events(c: &mut Client, s: &str, needle: &str) {
     for _ in 0..500 {
         let r = c.call("_acpmux/events", json!({"sessionId": s, "limit": 500})).await;
         if r.to_string().contains(needle) {

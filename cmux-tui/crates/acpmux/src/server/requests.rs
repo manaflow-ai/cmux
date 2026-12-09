@@ -14,6 +14,7 @@ mod composer;
 mod context;
 mod create_marks;
 mod events;
+mod handoff_start;
 mod info;
 mod initialize;
 pub(super) use initialize::note_initialize;
@@ -4252,13 +4253,7 @@ async fn dispatch_method(
         }
         method::MUX_HANDOFF_GET => hub.handoff_get(&params),
         method::MUX_HANDOFF_DRAFT => hub.handoff_draft(&params).await,
-        method::MUX_HANDOFF_START => {
-            let control = super::remote_guard::control_of(conn.origin, conn.auth, &params);
-            // Its first prompt is the person's only by the same proof as a prompt's.
-            let sender = (!person_admitted(conn, &params))
-                .then(|| crate::prompt_provenance::HandoffSender { transport: transport_of(conn) });
-            hub.handoff_start(&params, control, sender).await
-        }
+        method::MUX_HANDOFF_START => handoff_start::handle(hub, conn, &params).await,
         method::MUX_HANDOFF_DISCARD => heap(|| hub.handoff_discard(&params)).await,
         // A session move's wait handoff (`bg_rearm.rs`): the person's, here or from a peer.
         method::MUX_BG_REARM => super::bg_rearm::handle(hub, conn, &params).await,
