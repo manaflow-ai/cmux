@@ -338,6 +338,9 @@ extension AgentPaneModel {
                 return AgentPaneReply.failure(code: "unavailable", message: "No toolbar menu")
             }
             return AgentPaneReply.success()
+        case .tabRowToolsPopupClosed(let id, let reason):
+            tabRowPopups.closed?(id, reason)
+            return AgentPaneReply.success()
         case .tabRowToolsOpenMenu(let id, let menuItemID):
             guard tabRow.nativeToolsEnabled else { return AgentPaneReply.success() }
             onTabRowToolMenuRequested?(id, menuItemID)
