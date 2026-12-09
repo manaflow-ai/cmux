@@ -441,11 +441,15 @@ def cmd_lease(args) -> int:
         side = out.get("side") or f"warm-{slot}"
         seat = f"~/Projects/cmux-warm/slot-{slot}/scripts/cmux-next/side-instance.sh"
         window = out.get("window") or f"cmux warm {slot}"
+        scratch = 'dir=$(mktemp -d "${TMPDIR:-/tmp}/cmux-loop.XXXXXX")'
+        shot_cmd = shlex.join([here, "shot", "--host", host, "--slot", slot])
+        capture = f"{seat} cli {shlex.quote(side)} -- computer-use"
+        screenshot = f'{scratch} && {capture} screenshot --out "$dir/shot.png" --window {shlex.quote(window)}'
+        recording = f'{scratch} && {capture} record --out "$dir/record.mp4" --seconds 10'
         out["view"] = {
-            "shot": f"{here} shot --host {host} --slot {slot} --out /tmp/{side}.png",
-            "screenshot_on_host": f"ssh {host} '{seat} cli {side} -- computer-use screenshot --out /tmp/{side}.png "
-                                  f"--window \"{window}\"'",
-            "record_on_host": f"ssh {host} '{seat} cli {side} -- computer-use record --out /tmp/{side}.mp4 --seconds 10'",
+            "shot": f'({scratch} && {shot_cmd} --out "$dir/shot.png")',
+            "screenshot_on_host": shlex.join(["ssh", host, screenshot]),
+            "record_on_host": shlex.join(["ssh", host, recording]),
             "drive": f"ssh {host} '{seat} cli {side} -- <cmux command>'",
         }
         out["renew"] = f"{here} renew --lease {lease_id}"
@@ -474,16 +478,22 @@ def cmd_refresh(args) -> int:
 
 def cmd_shot(args) -> int:
     host, slot = resolve_slot(args)
-    remote_png = f"/tmp/loop-shot-{slot}-{os.getpid()}.png"
-    res = remote(host, ["shot", "--slot", slot, "--out", remote_png, "--json"], check=False, timeout=120)
+    res = remote(host, ["shot", "--slot", slot, "--json"], check=False, timeout=120)
     try:
         out = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         out = {"ok": False, "error": (res.stderr or "").strip()[-400:]}
     if out.get("ok"):
-        subprocess.run(["scp", "-q", *SSH_OPTS, f"{host}:{remote_png}", args.out], check=False)
-        subprocess.run(["ssh", *SSH_OPTS, host, f"rm -f {shlex.quote(remote_png)}"], check=False)
-        out["path"] = str(Path(args.out).resolve())
+        remote_png = out["path"]
+        try:
+            copied = subprocess.run(["scp", "-q", *SSH_OPTS, f"{host}:{remote_png}", args.out], check=False)
+        finally:
+            cleanup = f"rm -f {shlex.quote(remote_png)} && rmdir {shlex.quote(str(Path(remote_png).parent))}"
+            subprocess.run(["ssh", *SSH_OPTS, host, cleanup], check=False)
+        if copied.returncode == 0:
+            out["path"] = str(Path(args.out).resolve())
+        else:
+            out.update(ok=False, error=f"scp exited {copied.returncode}")
     print(json.dumps(out))
     return 0 if out.get("ok") and Path(args.out).is_file() else 1
 
@@ -1741,10 +1751,18 @@ def app_commit(p, slot: str) -> str | None:
 
 def remote_shot(args) -> int:
     p = slot_paths(args.slot)
-    out = shot(p, args.slot, args.out)
-    out["app_commit"] = app_commit(p, args.slot)
-    print(json.dumps(out))
-    return 0 if out["ok"] else 1
+    # With no explicit output, keep a private staging directory until the client copies the shot.
+    scratch = tempfile.mkdtemp(prefix="cmux-loop-shot.") if args.out is None else None
+    keep = False
+    try:
+        out = shot(p, args.slot, str(Path(scratch) / "shot.png") if scratch else args.out)
+        out["app_commit"] = app_commit(p, args.slot)
+        print(json.dumps(out), flush=True)
+        keep = out["ok"]
+        return 0 if keep else 1
+    finally:
+        if scratch and not keep:
+            shutil.rmtree(scratch, ignore_errors=True)
 
 
 def fetch_target(p, args) -> tuple[str, str]:
@@ -2115,7 +2133,7 @@ def main() -> int:
     s.set_defaults(fn=remote_web)
     s = rsub.add_parser("shot")
     s.add_argument("--slot", default="a")
-    s.add_argument("--out", required=True)
+    s.add_argument("--out")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_shot)
 
