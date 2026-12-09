@@ -8,6 +8,8 @@ import { JSDOM } from "jsdom";
 import { criticalNewTabCss, prerenderNewTabHtml } from "../scripts/agent-pane/prerenderNewTab.mjs";
 import { splitStrings } from "../scripts/pages/split-strings.mjs";
 import { initNewTabBoot } from "../src/agent-session/acpmux/newtab/boot";
+import type { FolderTrust } from "../src/agent-session/acpmux/folderTrust";
+import { keptTrustText } from "../src/agent-session/acpmux/useFolderTrustAsk";
 import {
   activeNewTabBoot,
   dismissNewTabBoot,
@@ -31,6 +33,8 @@ function makeBootDom(options: {
   parked?: boolean;
   bridge?: "cmuxPage" | "agentSession" | "none";
   hasFocus?: boolean;
+  /** The page's kept trust answers, as its storage holds them when the boot script runs. */
+  keptTrust?: string;
 }) {
   const html = `<!doctype html><html><head><style id="cmux-nt-critical">${criticalNewTabCss()}</style></head><body>${prerenderNewTabHtml()}<main id="root"></main></body></html>`;
   const dom = new JSDOM(html, { url: "http://localhost/" });
@@ -39,6 +43,7 @@ function makeBootDom(options: {
   const posted: unknown[] = [];
 
   if (options.context !== undefined) win.__cmuxNewTabContext = options.context;
+  if (options.keptTrust !== undefined) win.localStorage.setItem("cmux.agentPane.folderTrust.v1", options.keptTrust);
   if (options.parked) win.__cmuxPageParked = true;
   const rawWin = win as Record<string, unknown>;
   if (options.bridge === "cmuxPage") {
@@ -213,6 +218,85 @@ describe("nt-boot.js instant-typing activation & chat-tab isolation", () => {
       expect.objectContaining({ t: "call", op: "cmux.agent.newTab.inputReady", params: { token: "tok-42" } }),
       expect.objectContaining({ t: "call", op: "cmux.agent.pane.painted", params: { newTabDrawn: true, boot: true } }),
     ]);
+  });
+
+  // The boot frame's box stands where a page with no trust card has its composer. A page whose kept answer draws
+  // the card puts its composer lower by the card's height: a box drawn first jumped by that much when the page came.
+  test("a folder whose kept answer draws the trust card gets no box and no boot paint, and its field still takes the keys", () => {
+    // As the page writes them: each under the spelling the chat asked with (acpmux answers for the resolved path).
+    const keptTrust = keptTrustText(
+      new Map<string, FolderTrust>([
+        ["/tmp/asked", { cwd: "/private/tmp/asked", level: "unknown" }],
+        ["/tmp/refused", { cwd: "/tmp/refused", level: "untrusted", decided: true }],
+        [
+          "/tmp/own",
+          { cwd: "/tmp/own", level: "trusted", decided: false, harnesses: { claude: "trusted", codex: "unknown" } },
+        ],
+      ]),
+    );
+    for (const cwd of ["/tmp/asked", "/tmp/refused", "/tmp/own"]) {
+      const { win, doc, posted, flushRaf } = makeBootDom({
+        context: { template: "minimal", inputToken: "tok-7", cwd: "/tmp/trusted", start: { cwd } },
+        bridge: "cmuxPage",
+        hasFocus: true,
+        keptTrust,
+      });
+      const handle = initNewTabBoot(doc, win)!;
+      expect(handle).toBeDefined();
+      const section = doc.getElementById("nt-boot")!;
+      expect(section.hidden).toBe(false);
+      expect(section.dataset.bare).toBe("1");
+      expect(doc.activeElement).toBe(handle.input);
+      expect(handle.inputReadyToken).toBe("tok-7");
+
+      flushRaf();
+      expect(handle.bootPainted).toBe(false);
+      expect(posted).toEqual([
+        expect.objectContaining({ t: "call", op: "cmux.agent.newTab.inputReady", params: { token: "tok-7" } }),
+      ]);
+
+      handle.input.value = "ls";
+      handle.input.dispatchEvent(new win.Event("input"));
+      expect(handle.consume()).toMatchObject({ value: "ls", touched: true, focused: true });
+    }
+    expect(criticalNewTabCss()).toContain("#nt-boot[data-bare] .nt-box{opacity:0}");
+  });
+
+  test("a trusted folder, a folder with no kept answer, and a page with no start folder keep the box and the boot paint", () => {
+    const keptTrust = keptTrustText(
+      new Map<string, FolderTrust>([
+        ["/tmp/trusted", { cwd: "/tmp/trusted", level: "trusted", decided: true }],
+        ["/tmp/asked", { cwd: "/tmp/asked", level: "unknown" }],
+      ]),
+    );
+    // The folder asked about is the one the page's new chat starts in (`start.cwd`), not the tab's own (`cwd`).
+    for (const context of [
+      { template: "minimal", start: { cwd: "/tmp/trusted" } },
+      { template: "minimal", start: { cwd: "/tmp/never-read" } },
+      { template: "minimal", cwd: "/tmp/asked", start: { chooseFolder: true } },
+      { template: "minimal", cwd: "/tmp/asked" },
+    ]) {
+      const { win, doc, posted, flushRaf } = makeBootDom({ context, bridge: "cmuxPage", hasFocus: true, keptTrust });
+      const handle = initNewTabBoot(doc, win)!;
+      expect(doc.getElementById("nt-boot")!.dataset.bare).toBeUndefined();
+      flushRaf();
+      expect(handle.bootPainted).toBe(true);
+      expect(posted).toEqual([
+        expect.objectContaining({
+          t: "call",
+          op: "cmux.agent.pane.painted",
+          params: { newTabDrawn: true, boot: true },
+        }),
+      ]);
+    }
+    // Kept answers that cannot be read ask for nothing: the frame is as it was.
+    const { win, doc } = makeBootDom({
+      context: { template: "minimal", start: { cwd: "/tmp/asked" } },
+      bridge: "cmuxPage",
+      keptTrust: "{not json",
+    });
+    initNewTabBoot(doc, win);
+    expect(doc.getElementById("nt-boot")!.dataset.bare).toBeUndefined();
   });
 
   test("legacy agentSession bridge receives early inputReady + boot paint", () => {
