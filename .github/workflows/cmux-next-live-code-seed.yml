@@ -83,7 +83,7 @@ jobs:
           export CMUX_LIVE_CODE_SEED_DERIVED_DATA="$RUNNER_TEMP_DIR/live-seed-dd"
           export CMUX_LIVE_CODE_SEED_OUT="$RUNNER_TEMP_DIR/live-seed-out"
           export CMUX_SEED_LOCAL_CACHE="$RUNNER_TEMP_DIR/live-seed-cache"
-          scripts/live-code/seed.sh build HEAD | tee "$RUNNER_TEMP_DIR/seed.log"
+          bash scripts/live-code/seed.sh build HEAD | tee "$RUNNER_TEMP_DIR/seed.log"
           # seed.sh falls back to a Mac-local seed without credentials: here that is a failure.
           if grep -q "not saved to R2" "$RUNNER_TEMP_DIR/seed.log"; then
             echo "::error::the live code seed was not saved to R2"; exit 1
@@ -91,5 +91,5 @@ jobs:
           rev="$(git rev-parse HEAD)"
           # Read it back the way any Mac does (public URL, no key): this proves the upload.
           rm -rf "$RUNNER_TEMP_DIR/live-seed-readback" "$CMUX_SEED_LOCAL_CACHE"
-          env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY scripts/live-code/seed.sh restore "$RUNNER_TEMP_DIR/live-seed-readback" "$rev"
+          env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY bash scripts/live-code/seed.sh restore "$RUNNER_TEMP_DIR/live-seed-readback" "$rev"
           rm -rf "$RUNNER_TEMP_DIR/live-seed-readback" "$CMUX_LIVE_CODE_SEED_DERIVED_DATA" "$CMUX_LIVE_CODE_SEED_OUT"
