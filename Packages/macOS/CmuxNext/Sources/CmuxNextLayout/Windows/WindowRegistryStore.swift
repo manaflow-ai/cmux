@@ -1,4 +1,5 @@
 public import CmuxNextCompat
+import Foundation
 public import Observation
 
 /// Observable holder of the app's `WindowRegistry`, so each window's sidebar
@@ -129,10 +130,16 @@ public final class WindowRegistryStore {
         return build()
     }
 
+    /// Off (`CMUX_NEXT_MEMBERSHIP_ORDER_ONCE=0`), the order pass runs after every transition's step, as before.
+    public static let ordersOnce = ProcessInfo.processInfo.environment["CMUX_NEXT_MEMBERSHIP_ORDER_ONCE"] != "0"
+
     /// Orders every window of `registry` like `live` after a transition's own step, the ids sent through the order rule
     /// counted in `membershipWork`. The rule carries every window's list and every live id to the reducer and reads
-    /// every list back.
-    public func order(_ registry: inout WindowRegistry, like live: [String]) {
+    /// every list back, so the pass is left out where it changes nothing: the step ordered every list like `live`
+    /// itself (`ordered`, as a reconcile with that order does) and no window lists a guest. A list takes its guests at
+    /// its end, out of the daemons' order (`WindowRegistry.setGuests`); a list that loses them keeps its order.
+    public func order(_ registry: inout WindowRegistry, like live: [String], after ordered: Bool = false) {
+        if ordered, Self.ordersOnce, registry.windows.allSatisfy(\.guests.isEmpty) { return }
         membershipWork.orderedIDs += live.count
         registry.order(like: live)
     }
