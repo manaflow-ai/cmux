@@ -1,0 +1,192 @@
+/* The /next demo carousel (demo-chapters.tsx): a segmented bar, one card for
+   the feature on screen, and arrows. */
+
+.next-carousel-bar {
+  display: flex;
+  gap: 4px;
+}
+
+.next-carousel-seg {
+  position: relative;
+  flex: 1;
+  height: 14px;
+  padding: 5px 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+/* The track; the span inside fills it as the recording plays. */
+.next-carousel-seg::before {
+  content: "";
+  position: absolute;
+  inset: 5px 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 14%, transparent);
+}
+
+.next-carousel-seg > span {
+  position: relative;
+  display: block;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--foreground);
+  transition: width 260ms linear;
+}
+
+.next-carousel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.next-carousel-count {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+
+.next-carousel-count > span {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.next-carousel-slides {
+  display: grid;
+  margin-top: 18px;
+}
+
+.next-carousel-slide {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  visibility: hidden;
+  opacity: 0;
+}
+
+.next-carousel-slide.is-active {
+  visibility: visible;
+  opacity: 1;
+  animation: next-carousel-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes next-carousel-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.next-carousel-title {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: var(--foreground);
+}
+
+.next-carousel-body {
+  margin-top: 8px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+.next-carousel-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.next-carousel-nav {
+  display: flex;
+  gap: 4px;
+}
+
+.next-carousel-nav button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+
+.next-carousel-nav button:hover {
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  color: var(--foreground);
+}
+
+.next-carousel-seg:focus,
+.next-carousel-nav button:focus {
+  outline: none;
+}
+
+.next-carousel-seg:focus-visible,
+.next-carousel-nav button:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+/* Keycaps like the recording's own key display (dark, rounded, the key's
+   name under its symbol). */
+.next-keys {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.next-keycap {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  min-width: 38px;
+  height: 38px;
+  padding: 0 7px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #2c2c30, #1f1f22);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.09),
+    0 2px 0 rgba(0, 0, 0, 0.5),
+    0 6px 14px -6px rgba(0, 0, 0, 0.6);
+  color: #f4f4f5;
+}
+
+.next-keycap.has-name {
+  align-items: flex-start;
+  justify-content: space-between;
+  min-width: 52px;
+  padding: 5px 7px 4px;
+}
+
+.next-keycap-symbol {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.next-keycap-name {
+  font-size: 9.5px;
+  line-height: 1;
+  color: rgba(244, 244, 245, 0.75);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .next-carousel-slide {
+    animation: none;
+  }
+  .next-carousel-seg > span {
+    transition: none;
+  }
+}
