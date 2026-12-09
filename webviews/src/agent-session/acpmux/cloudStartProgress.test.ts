@@ -1,10 +1,9 @@
 // l10n-allow-file: test fixture prompts and host words, not shipped UI.
 import { expect, test } from "bun:test";
-import type { CloudStartAsk, CloudStartProgress } from "./cloudStartProgress";
+import type { CloudStartProgress } from "./cloudStartProgress";
 import { translate } from "./i18n";
 import {
   cloudRefusalText,
-  cloudStartAsk,
   cloudStartBegun,
   cloudStartEnded,
   cloudStartPushed,
@@ -25,13 +24,16 @@ test("a start shows the message and the folder by its name", () => {
     cwd: "/Users/me/src/paint",
   });
   expect(cloudStartBegun("k", "t", undefined)).toEqual({ key: "k", task: "t", state: "starting" });
+  expect(
+    cloudStartBegun("k", "t", undefined, undefined, undefined, undefined, undefined, undefined, "env_1").environment,
+  ).toBe("env_1");
 });
 
 test("a start waiting on its browser sign-in is marked until it signs in or ends", () => {
   const waiting = cloudStartBegun("k-1", "fix the build", "/Users/me/src/paint/", undefined, undefined, true);
   expect(waiting).toEqual({ ...begun(), signingIn: true });
   // Signed in: the same start goes on, no longer waiting.
-  expect(cloudStartSignedIn(waiting, "k-1")).toEqual(begun());
+  expect(cloudStartSignedIn(waiting, "k-1", 5_000)).toEqual({ ...begun(), startedAt: 5_000, machineStartedAt: 5_000 });
   // Another start's sign-in, or a start that never waited, is unchanged.
   expect(cloudStartSignedIn(waiting, "k-2")).toBe(waiting);
   expect(cloudStartSignedIn(begun(), "k-1")).toEqual(begun());
@@ -55,6 +57,8 @@ test("the host's push fills the card, field by field, each checked", () => {
   });
   expect(pushed).toEqual({
     advancedAt: expect.any(Number),
+    // The step moved past the machine: the page stamps when it saw the machine done.
+    machineFinishedAt: expect.any(Number),
     key: "k-1",
     task: "fix the build",
     state: "starting",
@@ -288,55 +292,8 @@ test("the host's not-now refusal says a chat is starting in this tab and how to 
   expect(text).not.toContain("isn't available");
 });
 
-const question: CloudStartAsk = {
-  id: "ask-1",
-  kind: "codexDevice",
-  title: "Sign in to Codex",
-  lines: ["Enter this one-time code: WXYZ-1234"],
-  buttons: [
-    { id: "cancel", title: "Cancel", role: "cancel" },
-    { id: "signedIn", title: "I signed in", role: "default" },
-  ],
-  code: "WXYZ-1234",
-  link: { url: "https://auth.openai.com/codex/device", title: "Open sign-in" },
-};
-
-test("the host's question shows in the card and leaves it when the host takes it away", () => {
-  const asked = cloudStartPushed(begun(), { key: "k-1", ask: question });
-  expect(asked?.ask).toEqual(question);
-  expect(cloudStartPushed(asked, { key: "k-1", step: "folder" })?.ask).toEqual(question);
-  expect(cloudStartPushed(asked, { key: "k-1", ask: null })).toEqual({ ...begun(), advancedAt: expect.any(Number) });
-  // Another start's question, or one after the start failed, shows nothing.
-  expect(cloudStartPushed(begun(), { key: "k-2", ask: question })).toEqual(begun());
-  const failed = cloudStartEnded(begun(), "k-1", { ok: false, code: "cloud_start_failed", message: "x" });
-  expect(cloudStartPushed(failed, { key: "k-1", ask: question })?.ask).toBeUndefined();
-});
-
-test("a malformed question changes nothing, and a field it can't trust is left out", () => {
-  const asked = cloudStartPushed(begun(), { key: "k-1", ask: question });
-  for (const bad of [
-    { ...question, kind: "password" },
-    { ...question, id: "" },
-    { ...question, title: "" },
-    { ...question, buttons: [] },
-    { ...question, buttons: [{ id: "", title: "X", role: "default" }] },
-    "ask",
-  ]) {
-    expect(cloudStartAsk(bad)).toBeUndefined();
-    expect(cloudStartPushed(asked, { key: "k-1", ask: bad })?.ask).toEqual(question);
-  }
-  // A page that is not https is never linked; an unknown role draws as a plain button; at most four.
-  expect(cloudStartAsk({ ...question, link: { url: "javascript:alert(1)", title: "Open" } })?.link).toBeUndefined();
-  expect(cloudStartAsk({ ...question, buttons: [{ id: "x", title: "X", role: "danger" }] })?.buttons).toEqual([
-    { id: "x", title: "X", role: "normal" },
-  ]);
-  const many = Array.from({ length: 6 }, (_, i) => ({ id: `b${i}`, title: "B", role: "normal" }));
-  expect(cloudStartAsk({ ...question, buttons: many })?.buttons).toHaveLength(4);
-});
-
-test("a failed start drops its question and says whether Retry can help", () => {
-  const asked = cloudStartPushed(begun(), { key: "k-1", ask: question });
-  const retry = cloudStartEnded(asked, "k-1", {
+test("a failed start says whether Retry can help", () => {
+  const retry = cloudStartEnded(begun(), "k-1", {
     ok: false,
     code: "cloud_start_failed",
     message: "Slow",
@@ -344,15 +301,13 @@ test("a failed start drops its question and says whether Retry can help", () => 
   });
   expect(retry).toEqual({
     ...begun(),
-    advancedAt: expect.any(Number),
     state: "failed",
     code: "cloud_start_failed",
     message: "Slow",
     retryable: true,
   });
-  const final = cloudStartEnded(asked, "k-1", { ok: false, code: "cloud_start_failed", message: "No" });
+  const final = cloudStartEnded(begun(), "k-1", { ok: false, code: "cloud_start_failed", message: "No" });
   expect(final?.retryable).toBeUndefined();
-  expect(final?.ask).toBeUndefined();
 });
 
 test("a start the team's spending cap or the member's budget refused is worded by the pane, with no Retry", () => {
@@ -416,7 +371,7 @@ test("a folder too big to copy says why with its size, offers no Retry and marks
     more: false,
   });
   expect(ended?.message).toBe(
-    "~/Projects is too big to copy to a Cloud machine (at least 20.1 GB in 323,831 files). It holds repositories of its own: pick one to start in, or start without a folder.",
+    "~/Projects is too big to copy (at least 20.1 GB in 323,831 files). Pick one of its repositories, or start without a folder.",
   );
   // No repository inside: the limit is named, and another folder is the way on.
   const plain = cloudStartEnded(begun(), "k-1", {
@@ -425,7 +380,7 @@ test("a folder too big to copy says why with its size, offers no Retry and marks
     details: { ...details, folder: "~/Downloads", repos: [] },
   });
   expect(plain?.message).toBe(
-    "~/Downloads is too big to copy to a Cloud machine (at least 20.1 GB in 323,831 files; a copy sends at most 20 GB or 500,000 files). Pick a smaller folder, or start without a folder.",
+    "~/Downloads is too big to copy (at least 20.1 GB in 323,831 files; the limit is 20 GB or 500,000 files). Pick a smaller folder, or start without one.",
   );
 });
 
@@ -481,4 +436,125 @@ test("a failed start's way on: the folder, a new Cloud chat, Retry, or This Mac;
     expect(cloudStartWayOn(failed(code)), code).toEqual([]);
   expect(cloudStartWayOn(failed("cloud_start_failed", { retryable: true }))).toEqual([]);
   expect(cloudStartWayOn({ key: "k", task: "t", state: "starting" })).toEqual([]);
+});
+
+test("each step's clock starts when the page saw it begin, and a running copy keeps its start", () => {
+  let start: CloudStartProgress | undefined = cloudStartBegun("k", "fix the build", "/Users/me/paint");
+  start = cloudStartPushed(start, { key: "k", step: "machine" }, 1_000);
+  expect(start?.machineStartedAt).toBe(1_000);
+  // A repeat of the step stamps nothing new.
+  start = cloudStartPushed(start, { key: "k", step: "machine", machine: "paint-dev" }, 4_000);
+  expect(start?.machineStartedAt).toBe(1_000);
+  start = cloudStartPushed(start, { key: "k", step: "folder", clone: { state: "running", startedAt: 9_000 } }, 9_500);
+  expect(start?.machineFinishedAt).toBe(9_500);
+  // The copy's later lines carry no start time: it keeps the first one.
+  start = cloudStartPushed(start, { key: "k", step: "folder", clone: { state: "running", phase: "copy" } }, 12_000);
+  expect(start?.clone?.startedAt).toBe(9_000);
+  start = cloudStartPushed(start, { key: "k", step: "opening" }, 20_000);
+  expect(start?.harnessStartedAt).toBe(20_000);
+  // The host's own times win over the page's.
+  const hosted = cloudStartPushed(
+    cloudStartBegun("h", "hi", undefined),
+    { key: "h", step: "machine", machineStartedAt: 500 },
+    2_000,
+  );
+  expect(hosted?.machineStartedAt).toBe(500);
+});
+
+test("the host's waking push says Waking machine on the machine step until it ends, keeping the step", () => {
+  const machine = cloudStartPushed(begun(), { key: "k-1", step: "machine" });
+  const waking = cloudStartPushed(machine, { key: "k-1", waking: true });
+  expect(waking?.waking).toBe(true);
+  expect(waking?.step).toBe("machine");
+  expect(cloudStartPushed(waking, { key: "k-2", waking: false })?.waking).toBe(true);
+  expect(cloudStartPushed(waking, { key: "k-1", waking: false })?.waking).toBeUndefined();
+  expect(cloudStartPushed(machine, { key: "k-1", waking: "yes" })?.waking).toBeUndefined();
+});
+
+// ask-17e4ae3662 (Austin): "surfacing right errors (ie cloud machine did not start, repo did not clone, claude
+// has no more usage etc) as well as the sign ins": the host's `details.surface` (cmux-cloud-start-core
+// `surface::surface`) names what failed and its next step on the card, beside the host's words.
+test("a failure the host names keeps what failed and its next step for the card", () => {
+  const clone = cloudStartEnded(begun(), "k-1", {
+    ok: false,
+    code: "cloud.clone_failed",
+    message: "The repository did not clone on the Cloud machine, so /w/r is not there: fatal: repository not found",
+    details: { surface: { what: "repoDidNotClone", next: "repoAccess" } },
+  });
+  expect(clone?.surface).toEqual({ what: "repoDidNotClone", next: "repoAccess" });
+  expect(clone?.message).toContain("fatal: repository not found");
+  for (const [what, next] of [
+    ["machineDidNotStart", "retry"],
+    ["agentOutOfUsage", "waitForUsage"],
+    ["agentNotSignedIn", "agentSignIn"],
+    ["cloudSignedOut", "cloudSignIn"],
+  ] as [string, string][]) {
+    const ended = cloudStartEnded(begun(), "k-1", { ok: false, code: "x", details: { surface: { what, next } } });
+    expect(ended?.surface as unknown).toEqual({ what, next });
+  }
+  // A surface the card has no words for, or none, shows the host's words alone, as before.
+  for (const details of [undefined, {}, { surface: { what: "nope", next: "retry" } }, { surface: "repoDidNotClone" }]) {
+    expect(cloudStartEnded(begun(), "k-1", { ok: false, code: "x", details })?.surface).toBeUndefined();
+  }
+  // A later failure without one drops the earlier's.
+  expect(cloudStartEnded({ ...clone!, state: "starting" }, "k-1", { ok: false, code: "x" })?.surface).toBeUndefined();
+});
+
+test("one clock from the Send: the host's machine push and each later stage never reset it (cmux#66059)", () => {
+  // The host's preflight and readiness reads run before its `machine` push: the clock counted 6s, then the push
+  // restarted it at 0s ("starting cloud machine - 6s and then goes back to starting cloud machine - 0s").
+  const sent = cloudStartBegun(
+    "k",
+    "fix",
+    "/Users/me/paint",
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    1_000,
+  );
+  expect(sent).toMatchObject({ startedAt: 1_000, machineStartedAt: 1_000 });
+  let start = cloudStartPushed(sent, { key: "k", step: "machine" }, 7_000);
+  expect(start).toMatchObject({ startedAt: 1_000, machineStartedAt: 1_000 });
+  start = cloudStartPushed(start, { key: "k", step: "folder" }, 12_000);
+  start = cloudStartPushed(start, { key: "k", step: "opening" }, 20_000);
+  expect(start?.startedAt).toBe(1_000);
+  // A start that waits on a browser sign-in counts from when it came back, not from the wait.
+  const held = cloudStartBegun(
+    "s",
+    "fix",
+    undefined,
+    undefined,
+    undefined,
+    true,
+    undefined,
+    undefined,
+    undefined,
+    1_000,
+  );
+  expect(held.startedAt).toBeUndefined();
+  expect(cloudStartSignedIn(held, "s", 30_000)).toMatchObject({ startedAt: 30_000, machineStartedAt: 30_000 });
+});
+
+test("a Cloud start says why it failed: the agent out of usage, or the machine not started", () => {
+  const begun = cloudStartBegun("k", "fix the build", "/Users/me/paint");
+  const usage = cloudStartEnded(begun, "k", {
+    ok: false,
+    code: "cloud_start_failed",
+    message: "Claude AI usage limit reached|1795900000",
+  });
+  expect(usage?.message).toBe(translate("cloudStart.agentOutOfUsage"));
+  expect(
+    cloudStartEnded(begun, "k", { ok: false, code: "agent_error", message: "429 rate_limit_error" })?.message,
+  ).toBe(translate("cloudStart.agentOutOfUsage"));
+  expect(cloudStartEnded(begun, "k", { ok: false, code: "cloud_start_failed" })?.message).toBe(
+    translate("cloudStart.machineNotStarted"),
+  );
+  // The host's own sentence (a repository that didn't clone) stays as it is.
+  expect(
+    cloudStartEnded(begun, "k", { ok: false, code: "cloud_start_failed", message: "Couldn't clone acme/paint." })
+      ?.message,
+  ).toBe("Couldn't clone acme/paint.");
 });

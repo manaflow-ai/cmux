@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextBrowser
 public import CmuxNextBrowserAutomation
+import CmuxNextCompat
 public import CmuxNextWakeups
 import Foundation
 public import Observation
@@ -63,7 +64,11 @@ public final class BrowserHostProvider {
     @ObservationIgnored weak var opener: (any ProviderTabOpening)?
     @ObservationIgnored let driver: (any DriverCallHandler)?
     @ObservationIgnored let clock: any Clock<Duration>
-    @ObservationIgnored let dial: @Sendable (ProviderCredentials) async throws -> ProviderConnection
+    /// Connects to the host. `@concurrent` in the type: the dial never runs on the main actor, and the cycle
+    /// (`run(_:)`) hops back to it after the await itself, whatever the closure does. A plain function type is
+    /// `nonisolated(nonsending)` here, whose caller trusts the callee to come back on the caller's actor; the
+    /// default dial did not (see `init`), so the cycle went on off the main actor (#76652).
+    @ObservationIgnored let dial: @concurrent @Sendable (ProviderCredentials) async throws -> ProviderConnection
     /// How long `cdp.attach` may take to make a page ready (the host waits 10 s).
     @ObservationIgnored let prepareDeadline: Duration
     @ObservationIgnored let logger = Logger(subsystem: "com.cmuxterm.next", category: "browser-host-provider")
@@ -78,16 +83,24 @@ public final class BrowserHostProvider {
     @ObservationIgnored var currentCredentials: ProviderCredentials?
     @ObservationIgnored var started = false
 
-    // Tab and access state sent on the current connection (`+Tabs`).
-    @ObservationIgnored var latestTabs: [ProviderTab] = []
-    /// Where each tab of `latestTabs` is, by id (`readTabs(_:)` reads one tab with no walk of the list).
-    @ObservationIgnored var latestIndex: [String: Int] = [:]
+    // Tab and access state of the current connection (`+Tabs`), kept while the source is followed (a host linked).
+    /// The listed tabs by id, as the source reported them last.
+    @ObservationIgnored var latest: [String: ProviderTab] = [:]
+    /// Each listed tab's place in list order: `readTabs(_:)` sends in it and hello lists in it.
+    @ObservationIgnored var latestOrder: [String: Int] = [:]
+    @ObservationIgnored var nextOrder = 0
     @ObservationIgnored var latestAccess: [String: ProviderTabAccess] = [:]
+    /// The source reports its tab changes to this provider (`followTabs()`): from a link's start to its drop.
+    @ObservationIgnored var following = false
     @ObservationIgnored var announced: [String: ProviderTab] = [:]
     @ObservationIgnored var accessSent: [String: AccessKey] = [:]
     /// Popups reported before the child's announce left, in report order (`reportTabCreated`).
     @ObservationIgnored var createdWaiting: [(child: String, opener: String)] = []
+    /// Passes over the whole tab list (a new link, `refreshTabs()`): tests count them.
     @ObservationIgnored var observation = 0
+    /// The armed tracking of the newest pass (`observeTabs`): a newer pass cancels the one before it, which otherwise
+    /// stayed on every tab it read until one of them changed; cancelled when the provider is released.
+    @ObservationIgnored var tabsTracking: CancellableTracking.Held?
     @ObservationIgnored var calledTargets: Set<String> = []
     // CDP relays of the current connection (`+Relay`).
     @ObservationIgnored var relays: [String: RelaySession] = [:]
@@ -110,7 +123,7 @@ public final class BrowserHostProvider {
                 clock: any Clock<Duration> = ContinuousClock(),
                 backoff: Backoff = Backoff(initial: .milliseconds(250), maximum: .seconds(30)),
                 prepareDeadline: Duration = .seconds(8),
-                dial: @escaping @Sendable (ProviderCredentials) async throws -> ProviderConnection = { try await ProviderConnection.dial(path: $0.socketPath) }) {
+                dial: (@concurrent @Sendable (ProviderCredentials) async throws -> ProviderConnection)? = nil) {
         self.identity = identity
         self.credentials = credentials
         self.tabSource = tabs
@@ -123,7 +136,12 @@ public final class BrowserHostProvider {
         self.backoff = backoff
         retryTimer = DemandTimer(owner: "browser-host.provider-retry", clock: clock)
         self.prepareDeadline = prepareDeadline
-        self.dial = dial
+        // The default dial is made here, never as a closure in the default argument. The compiler copies a public
+        // function's default argument into each module that calls it (CmuxNextApp), and that copy of an async
+        // closure loses its hop back to the caller's actor (Swift 6.3.3 and 6.4.2, Debug and Release): after
+        // `await dial(...)` the app's provider went on on a cooperative thread, and cmux NIGHTLY trapped at the first
+        // main-actor check there (#76652). BrowserHostProviderDialIsolationTests links through this dial.
+        self.dial = dial ?? { try await ProviderConnection.dial(path: $0.socketPath) }
     }
 
     // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
@@ -136,7 +154,7 @@ public final class BrowserHostProvider {
         connection?.close()
     }
 
-    /// Starts watching tabs and driver events and connects when credentials exist.
+    /// Starts watching driver events and connects when credentials exist. The tabs are followed from a link's start.
     public func start() {
         guard !started else { return }
         started = true
@@ -146,7 +164,6 @@ public final class BrowserHostProvider {
                 for await event in events { self?.send(.event(name: event.name, payload: event.payload)) }
             }
         }
-        observeTabs()
         connect()
     }
 
@@ -181,7 +198,7 @@ public final class BrowserHostProvider {
     }
 
     /// Re-reads the whole tab list: for a change that names no tab. A change that names its tabs uses `refreshTabs(_:)`.
-    public func refreshTabs() { observeTabs() }
+    public func refreshTabs() { readAllTabs() }
 
     /// Re-reads the listed tabs `targetIDs` only (their state that is not observable: shown or hidden, the page
     /// under the tab, an agent's extension grant). O(changed tabs): the push of every tab show and hide.
@@ -195,6 +212,18 @@ public final class BrowserHostProvider {
     public func reportUserInput(event: NSEvent, synthetic: Bool = false, targetID: String) -> Bool {
         guard ProviderUserInput.pausesLease(event, synthetic: synthetic), leases[targetID] != nil, connection != nil else { return false }
         send(.userInput(targetID: targetID))
+        return true
+    }
+
+    /// A person's Take over, Hand back or Stop on tab `targetID` (the
+    /// shared lease action path: badge button, palette, menu). Sends
+    /// `lease.user`; the host applies it and answers with a `lease` frame.
+    /// False when the tab has no lease, the action does not apply to its
+    /// state, or the link is down. Never call it for agent input.
+    @discardableResult
+    public func requestLeaseAction(_ action: ProviderLeaseAction, targetID: String) -> Bool {
+        guard let lease = leases[targetID], action.applies(toWireState: lease.state), connection != nil else { return false }
+        send(.leaseUser(op: action.rawValue, targetID: targetID, actor: nil))
         return true
     }
 
@@ -241,6 +270,7 @@ public final class BrowserHostProvider {
         currentCredentials = credentials
         connection = link
         link.start()
+        followTabs()
         sendHello(link, secret: credentials.secret)
         status = .connected
         var frames = link.frames.makeAsyncIterator()
@@ -278,6 +308,7 @@ public final class BrowserHostProvider {
         guard let link = connection else { return }
         connection = nil
         link.close(reason: reason)
+        stopFollowingTabs()
         for targetID in Array(relays.keys) { endRelay(targetID) }
         announced = [:]
         accessSent = [:]
@@ -286,6 +317,8 @@ public final class BrowserHostProvider {
         let ended = leases.keys
         leases = [:]
         for targetID in ended { notifyLease(targetID, nil) }
+        // The host's sessions ended with its link: their own incognito stores go too.
+        if let opener = opener { Task { await opener.endIncognitoSessions() } }
     }
 
     /// Queues a frame on the current link; dropped when there is none. Encoded on the link's

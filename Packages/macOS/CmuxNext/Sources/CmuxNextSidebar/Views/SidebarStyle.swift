@@ -91,7 +91,11 @@ enum SidebarStyle {
     /// The leading icon column's box (grid.md 3: 16 compact, 20 comfortable, wider when the text size grows the
     /// glyph). Leading icon frames take this box and draw their glyph, at its own `iconBox` size, centered in it,
     /// so the text column is one 8 pt gap after the frame at both densities.
-    static var iconColumnBox: CGFloat { columns(rowWidth: 0).iconBox }
+    static var iconColumnBox: CGFloat {
+        // `columns(rowWidth:)`'s icon box, read without the grid's trailing insets (they read the row inset, which reads
+        // the glyph size, which reads this).
+        SidebarColumns.iconBox(comfortable: SidebarDensityTokens.isComfortable, minIconBox: iconBox, override: iconColumnOverride)
+    }
     /// A workspace row's leading glyph: the size an icon takes beside the
     /// row title (cap height and stroke matched to the text).
     static var kindGlyphSize: CGFloat { .iconRowSize(forLabelPointSize: titleFont.pointSize) }
@@ -128,6 +132,18 @@ enum SidebarStyle {
             : Metrics.densityToken("sidebarIconColumn").map { _ in iconColumnBox }
         return SidebarOpticalGlyph(target: rowGlyphOpticalSide, box: tabBox)
     }
+    /// The width Home's house draws at the rows' optical glyph size (``rowGlyphOptics``): its ink is fitted by its height,
+    /// so it is wider than the square. The rows sit so this house centers under the red traffic light
+    /// (``SidebarRowTuning/outerInset``), which every row frame reads, so it is one multiply.
+    @MainActor static var homeGlyphInkWidth: CGFloat { rowGlyphOpticalSide * homeGlyphWidthRatio }
+    /// The house's ink width over the extent the optical fit holds to the glyph size, measured once: the house's drawing
+    /// does not change while the app runs (the icon pack's overlay is fixed at launch, `IconPack.overlaid`).
+    @MainActor private static let homeGlyphWidthRatio: CGFloat = {
+        let probe = NSImage.icon(IconName.home, size: 32)  // Home's house (SidebarBuiltIn.home.icon)
+        guard let ink = SidebarGlyphInk.shared.box(of: probe, glyph: "sidebar.homeProbe"),
+              SidebarOpticalGlyph.fittedExtent(ink.size) > 0 else { return 1 }
+        return ink.width / SidebarOpticalGlyph.fittedExtent(ink.size)
+    }()
     /// Reserve the icon column only when a visible icon precedes the title.
     static func titleTextX(leading: CGFloat, iconSide: CGFloat, swatch: Bool = false) -> CGFloat {
         columns(rowWidth: 0, leadingOffset: leading - titleLeading).text(hasLeadingMark: iconSide > 0)
@@ -135,8 +151,9 @@ enum SidebarStyle {
     /// Workspace title geometry shared by realized rows and virtualized parents of tab rows. A left-rail row with no
     /// symbol, emoji or favicon takes no slot: its bar sits in the leading inset, so its title starts on the one left
     /// edge (Lawrence 2026-11-09, "red dot on left feels weird"; it kept the swatch's slot after #25705).
-    static func workspaceTitleX(icon: WorkspaceIcon?, treeDepth: Int) -> CGFloat {
-        columns(rowWidth: 0, depth: treeDepth).text(hasLeadingMark: icon != nil || textOnlyKeepsIconSlot)
+    /// `reservesIconSlot`: a leading status mark (`sidebar.workspaceRow.statusPlacement` `leading`) keeps the slot.
+    static func workspaceTitleX(icon: WorkspaceIcon?, treeDepth: Int, reservesIconSlot: Bool = false) -> CGFloat {
+        columns(rowWidth: 0, depth: treeDepth).text(hasLeadingMark: icon != nil || reservesIconSlot || textOnlyKeepsIconSlot)
             - WorkspaceRowView.labelInset
     }
     static func titleXAfterLeadingMark(_ x: CGFloat) -> CGFloat {
@@ -265,19 +282,34 @@ enum SidebarStyle {
     /// The header's name: its rows' own face, size and regular weight (`titleFont`, which follows `sidebar.textSize`);
     /// the bar's color sets the group apart, not a heavier face (Lawrence 2026-11-05: "group fonts should not be bold").
     /// It was 11 pt medium in the bare system face on the compact bar, smaller than the rows under it (Leo 2026-11-05:
-    /// "this strange f***ing font of the group on the side ... it just looks sad").
+    /// "this strange font of the group on the side ... it just looks sad").
     /// `barHeight` is kept for callers; the name no longer scales with the bar.
     static func groupHeaderFont(barHeight _: CGFloat) -> NSFont {
         Typography.system(.default, size: titleFont.pointSize, weight: TypeScale.regular)
     }
     /// The opt-in member count after a group's name (Lawrence 2026-10-20): a detail, not a title,
-    /// so smaller than `name`, at the regular weight, in ``groupHeaderCountInkAlpha`` of the ink.
+    /// so smaller than `name`, at the regular weight, in the tertiary ink (``TextInk``).
     static func groupHeaderCountFont(name: NSFont) -> NSFont {
         Typography.system(.default, size: max(TypeScale.caption, name.pointSize - 2), weight: TypeScale.regular)
     }
-    /// How much of the header's ink the member count takes: lighter than the name.
-    static let groupHeaderCountInkAlpha: CGFloat = 0.7
-    /// An archived row's ink, icon and group bar (plans/cmux-next/archiving-DESIGN.md): dimmed, still legible.
+    /// The sidebar's text inks on its own background (Leo 2026-10-27, "5 different font colors in sidebar (opacity?)"):
+    /// three steps and no per-label opacity. `title` is a row's name (workspace, item, folder group), `secondary` a
+    /// header or a control's words, `tertiary` every detail, count and archived name. Text on a group's colored fill
+    /// takes that fill's readable ink instead (`GroupHeaderRowView.paintBand`). Call inside the view's theme scope.
+    enum TextInk: CaseIterable {
+        case title, secondary, tertiary
+
+        var color: NSColor {
+            switch self {
+            case .title: SidebarStyle.titleInk
+            case .secondary: Palette.textSecondary
+            case .tertiary: Palette.textTertiary
+            }
+        }
+    }
+    /// A name's ink: an archived one drops to the tertiary step, or its own ink dimmed (``archivedNameInk(own:tertiary:)``).
+    static func nameInk(_ ink: TextInk, archived: Bool) -> NSColor { archived ? archivedNameInk(own: ink.color, tertiary: TextInk.tertiary.color) : ink.color }
+    /// An archived row's icon and group bar (its text takes ``TextInk/tertiary``) (plans/cmux-next/archiving-DESIGN.md): dimmed, still legible.
     static let archivedAlpha: CGFloat = 0.45
     /// The connected-shape prototype applies only to band headers; quiet looks keep their geometry.
     static var groupChromeShape: Bool { SidebarTunables.groupChromeShapeOn && SidebarGroupHeaderStyle.tunable.value == .band }
@@ -286,41 +318,42 @@ enum SidebarStyle {
     static var groupBarX: CGFloat { (Metrics.sidebarRowHeight * 0.12).rounded() }
     /// One nesting step: a nested group's rows move in this far per level below the top.
     static var groupGutter: CGFloat { Metrics.densityToken("sidebarGroupIndent") ?? groupBarX + 2 * Metrics.space1 }
+    /// One nesting step in the plain-folder look (`SidebarGroupBackgroundStyle.indentsMembers`): an iconless member's
+    /// title starts on its folder name's column, as in a file list (Chief 2026-11-21, "align members under the name").
+    /// The folder's name starts on the text column after its glyph (`SidebarColumns.text`); an iconless workspace title
+    /// starts on the row's lead (`workspaceTitleX` less `labelInset`, which the title's frame adds back), so the step
+    /// is the icon column and its gap.
+    static var folderMemberStep: CGFloat {
+        let columns = columns(rowWidth: 0)
+        return columns.text - columns.lead
+    }
     /// How far a row at group level `depth` (`SidebarRow.depth`) moves in from the list's inset.
     /// A top-level group's header and members line up with ungrouped rows: same leading x, same
     /// pill width (Leo 2026-10-21: "THE STUPID INDENT, IS THAT CHROME???? WHY IS THERE INDENT ON
     /// THIS INDENT"). Only a nested group's rows step in, one gutter per level below the first.
     static func groupOffset(depth: Int) -> CGFloat { SidebarIndent(step: groupGutter).offset(level: depth, width: .greatestFiniteMagnitude) }
-    /// The members' line sits just left of their rows, in the list's leading inset for a
-    /// top-level group, so no hover or selection fill covers it (cx-q5jw) and the rows keep
-    /// the ungrouped rows' left edge.
-    static func groupLineX(membersMinX: CGFloat) -> CGFloat { max(0, membersMinX - groupRailReach) }
-    /// A group header bar's left edge over members at `membersMinX`: the rail's x less the line layout's overhang,
-    /// never past the list's edge padding nor right of the members (`SidebarListView.railReach(for:)`). `inside` uses
-    /// Chrome's corner geometry all the way to the list edge: the general header padding would clamp that overhang and
-    /// put the line back under a member row.
-    static func groupBarX(membersMinX: CGFloat) -> CGFloat {
-        let edgePadding = groupLineLayout == .inside ? 0 : groupEdgePadding
-        return min(membersMinX, max(max(0, groupLineX(membersMinX: membersMinX) - groupHeaderOverhang), edgePadding))
+    /// Where a group's members' rail starts, from the pill edge its header and members share (`SidebarListView.frame(for:)`,
+    /// Lawrence 2026-12-06: "76203 is not left aligned with priority"). Negative under the band: the rail has a lane
+    /// of its own left of that edge, in the list's inset (``groupRailReach``), centred in it (``groupRailInset``), so it
+    /// runs beside its rows and no hover, selection or drop fill is ever under it (Leo 2026-10-03: "a thin colored
+    /// vertical line ties members together, with no extra indent"; cx-q5jw). Inside the edge (#76284) it crossed every
+    /// lit member's rounded left corners (Aziz 2026-12-07: "fix the corner overlap ... align the highlight after the
+    /// group area on the left"). So the rail's left edge is no longer the bar's (Lawrence 2026-10-23): that, the shared
+    /// pill edge and a fill clear of the rail cannot all hold. The Debug prototypes keep theirs: a quiet look's rail on
+    /// its leading dot, `inside` under the bar's corner (``groupLineCornerInset``, Chrome's), `joined` on the edge.
+    static func groupRailOffset(_ layout: SidebarGroupLineLayout = groupLineLayout) -> CGFloat {
+        switch layout {
+        case .edge: SidebarGroupHeaderStyle.tunable.value == .band ? groupRailInset - groupRailReach : 0
+        case .inside: groupLineCornerInset
+        case .joined: 0
+        }
     }
-    /// How far left of its members' x a group's rail starts: its width and the gap to the rows. A group
-    /// header's bar reaches left by the same amount, so the rail's left edge is the bar's left edge at
-    /// every level and density (Lawrence 2026-10-23: "the bar, left side, should be aligned with the
-    /// header part left side"), while the header's name keeps the rows' text column.
+    /// A group's rail lane: its width and a gap, left of its rows' pill edge. A card
+    /// (`SidebarGroupBackgroundStyle.drawsCard`) wraps its rows with this margin.
     static var groupRailReach: CGFloat { Metrics.space1 + groupBarWidth }
-    /// How far right of its header bar's left edge an `edge` rail sits: half the gap between the rail and its members,
-    /// so the rail is centred in its lane, with the same room on each side (Lawrence 2026-11-17: "have slight padding
-    /// on left as well"). The other half stays between the rail and its members' fills. Only under the band, whose
-    /// header is a pane with its own left edge; the quieter looks keep the rail on their leading dot.
-    static var groupRailInset: CGFloat {
-        SidebarGroupHeaderStyle.tunable.value == .band ? (groupRailReach - groupBarWidth) / 2 : 0
-    }
-    /// The least room a group header's bar and rail keep from the list's left edge (Lawrence 2026-10-25: "groups
-    /// headers and rails need more left padding"): they sat flush at 0 and 2 pt. The rows' inset less the rail and
-    /// its gap (`groupRailReach`; 2 pt compact, 4 pt comfortable), so the padding never eats the rail's gap: at
-    /// `horizontalInset - groupBarWidth` the rail sat flush against its members' fills (Lawrence 2026-10-30, "alignment
-    /// here is bad").
-    static var groupEdgePadding: CGFloat { max(0, horizontalInset - groupRailReach) }
+    /// The room on each side of a rail in its lane: half the lane's gap, so the rail is centred, clear of its rows'
+    /// fills and of the sidebar's edge (Lawrence 2026-11-17: "have slight padding on left as well").
+    static var groupRailInset: CGFloat { (groupRailReach - groupBarWidth) / 2 }
     /// The cut between a header's bar and its members' line: Chrome's (Leo 2026-10-19: "chrome has a neat little
     /// cut line"). A `joined` line has none.
     static var groupLineCut: CGFloat { Metrics.space3 }
@@ -329,9 +362,6 @@ enum SidebarStyle {
     /// How far inside a header's left edge Chrome sets its line (Leo 2026-10-19: about 4 to 5 pt): the line's right
     /// edge meets the end of the app's item corner arc (the row fill's own corner is rounder since 2026-11-02).
     static var groupLineCornerInset: CGFloat { max(0, Metrics.itemCornerRadius - groupBarWidth) }
-    /// How much further left than its rail a group header's bar reaches: `inside`, the corner inset, so the line sits
-    /// under the bar's rounded corner (never past the list's edge, `SidebarListView.railReach(for:)`).
-    static var groupHeaderOverhang: CGFloat { groupLineLayout == .inside ? groupLineCornerInset : 0 }
     /// The quiet group headers' color dot, in the header's leading corner (cx-25az).
     static var groupDotSize: CGFloat { max(6, (Metrics.sidebarRowHeight * 0.28).rounded()) }
     /// A section or list header ("Pinned", "Projects", "Recents", a computer's name): the Codex sidebar's quiet

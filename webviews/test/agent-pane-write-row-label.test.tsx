@@ -8,8 +8,10 @@
 // Before: Claude Code names a Write as its block starts, before any input, and the row read the
 // bare "Write" until the call finished; then it read "Edited x.ts" with no counts.
 import { afterEach, expect, test } from "bun:test";
-import { FOLDER, setupText, toolCall, useDom } from "./support/unknownWrite";
 import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
+import { importWithDom } from "./support/importWithDom";
+
+const { FOLDER, setupText, toolCall, useDom } = await importWithDom(() => import("./support/unknownWrite"));
 
 const dom = useDom();
 const PATH = `${FOLDER}/x.ts`;
@@ -107,8 +109,8 @@ test("a failed Write reads Writing x.ts failed, with no counts", async () => {
   expect(dom.text(".cv-tool__failed")?.trim()).toBe("failed");
 });
 
-test("a Write that failed before its input came reads Writing a file failed", async () => {
-  expect(await row(await toolCall("w6", [announced, { status: "failed" }]))).toBe("Writing a file failed");
+test("a Write that failed before its input came reads Writing a file Failed", async () => {
+  expect(await row(await toolCall("w6", [announced, { status: "failed" }]))).toBe("Writing a file Failed");
 });
 
 test("a Write with a path but no text names the file without counts", async () => {

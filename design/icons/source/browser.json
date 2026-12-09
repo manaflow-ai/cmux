@@ -700,48 +700,48 @@
   {
    "name": "media.play",
    "meaning": "Play media",
-   "line": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M8 5.5v13l10.5-6.5Z'/></svg>",
-   "solid": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><g fill='currentColor' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M8 5.5v13l10.5-6.5Z'/></g></svg>",
+   "line": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='currentColor' stroke='none'><path d='M7.65 5.85a1.35 1.35 0 0 1 2.04-1.155l9.375 6.15a1.35 1.35 0 0 1 0 2.31l-9.375 6.15a1.35 1.35 0 0 1-2.04-1.155V5.85Z'/></svg>",
+   "solid": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='currentColor' stroke='none'><path d='M7.65 5.85a1.35 1.35 0 0 1 2.04-1.155l9.375 6.15a1.35 1.35 0 0 1 0 2.31l-9.375 6.15a1.35 1.35 0 0 1-2.04-1.155V5.85Z'/></svg>",
    "replaces": [
     "play.fill"
    ],
-   "note": "cx-6qwm.2 media hub"
+   "note": "Balanced solid transport glyph"
   },
   {
    "name": "media.pause",
    "meaning": "Pause media",
-   "line": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><rect x='6.5' y='5' width='4' height='14' rx='1'/><rect x='13.5' y='5' width='4' height='14' rx='1'/></svg>",
-   "solid": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><g fill='currentColor' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><rect x='6.5' y='5' width='4' height='14' rx='1'/><rect x='13.5' y='5' width='4' height='14' rx='1'/></g></svg>",
+   "line": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='currentColor' stroke='none'><rect x='6.9' y='5.25' width='3.6' height='13.5' rx='1.5'/><rect x='13.5' y='5.25' width='3.6' height='13.5' rx='1.5'/></svg>",
+   "solid": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='currentColor' stroke='none'><rect x='6.9' y='5.25' width='3.6' height='13.5' rx='1.5'/><rect x='13.5' y='5.25' width='3.6' height='13.5' rx='1.5'/></svg>",
    "replaces": [
     "pause.fill"
    ],
-   "note": "cx-6qwm.2 media hub"
+   "note": "Balanced solid transport glyph"
   },
   {
    "name": "media.next",
    "meaning": "Next track",
-   "line": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M5.5 6.5v11l8.5-5.5Z'/><path d='M18 6.5v11'/></svg>",
-   "solid": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><g fill='currentColor' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M5.5 6.5v11l8.5-5.5Z'/></g><g fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round'><path d='M18 6.5v11'/></g></svg>",
+   "line": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='currentColor' stroke='none'><rect x='16.725' y='5.7' width='2.4' height='12.6' rx='1.2'/><path d='M4.875 6.675a1.2 1.2 0 0 1 1.83-1.02l7.92 5.325a1.2 1.2 0 0 1 0 2.04l-7.92 5.325a1.2 1.2 0 0 1-1.83-1.02V6.675Z'/></svg>",
+   "solid": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='currentColor' stroke='none'><rect x='16.725' y='5.7' width='2.4' height='12.6' rx='1.2'/><path d='M4.875 6.675a1.2 1.2 0 0 1 1.83-1.02l7.92 5.325a1.2 1.2 0 0 1 0 2.04l-7.92 5.325a1.2 1.2 0 0 1-1.83-1.02V6.675Z'/></svg>",
    "replaces": [
     "forward.end.fill"
    ],
-   "note": "cx-6qwm.2 media hub"
+   "note": "Balanced solid transport glyph"
   },
   {
    "name": "media.previous",
    "meaning": "Previous track",
-   "line": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M18.5 6.5v11L10 12Z'/><path d='M6 6.5v11'/></svg>",
-   "solid": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><g fill='currentColor' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M18.5 6.5v11L10 12Z'/></g><g fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round'><path d='M6 6.5v11'/></g></svg>",
+   "line": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='currentColor' stroke='none'><rect x='4.875' y='5.7' width='2.4' height='12.6' rx='1.2'/><path d='M19.125 6.675a1.2 1.2 0 0 0-1.83-1.02l-7.92 5.325a1.2 1.2 0 0 0 0 2.04l7.92 5.325a1.2 1.2 0 0 0 1.83-1.02V6.675Z'/></svg>",
+   "solid": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='currentColor' stroke='none'><rect x='4.875' y='5.7' width='2.4' height='12.6' rx='1.2'/><path d='M19.125 6.675a1.2 1.2 0 0 0-1.83-1.02l-7.92 5.325a1.2 1.2 0 0 0 0 2.04l7.92 5.325a1.2 1.2 0 0 0 1.83-1.02V6.675Z'/></svg>",
    "replaces": [
     "backward.end.fill"
    ],
-   "note": "cx-6qwm.2 media hub"
+   "note": "Balanced solid transport glyph"
   },
   {
    "name": "media.hub",
    "meaning": "Media playing in the browser (media hub)",
-   "line": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><circle cx='9' cy='17' r='2.75'/><path d='M11.75 17V5l7 2v3.5l-7-2'/></svg>",
-   "solid": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><g fill='currentColor' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><circle cx='9' cy='17' r='2.75'/><path d='M11.75 5l7 2v3.5l-7-2Z'/></g><g fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round'><path d='M11.75 17V5'/></g></svg>",
+   "line": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><circle cx='8.5' cy='17' r='2.75'/><path d='M11.25 17V5l7 2v3.5l-7 -2'/></svg>",
+   "solid": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><g fill='currentColor' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><circle cx='8.5' cy='17' r='2.75'/><path d='M11.25 5l7 2v3.5l-7 -2Z'/></g><g fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round'><path d='M11.25 17V5'/></g></svg>",
    "replaces": [
     "music.note"
    ],

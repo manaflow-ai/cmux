@@ -14,6 +14,8 @@
 //! | `gemini` | `gemini-cli`, `gemini_cli` |
 //! | `amp` | `ampcode`, `amp-code` |
 //! | `antigravity` | `agy` |
+//! | `cursor` | `cursor-agent`, `cursor_agent`, `cursor-cli`, `Cursor CLI` |
+//! | `kiro` | `kiro-cli`, `kiro_cli`, `kiro-code`, `Kiro Code` |
 //!
 //! Sources: `hook`, `plugin` (alias `detected`), `socket` and
 //! `program_status` (OSC 7501; alias `status`, `osc7501`).
@@ -29,6 +31,8 @@ pub(in crate::cli) fn harness_name(raw: &str) -> String {
         "gemini" | "gemini-cli" | "gemini_cli" => "gemini",
         "amp" | "ampcode" | "amp-code" => "amp",
         "antigravity" | "agy" => "antigravity",
+        "cursor" | "cursor-agent" | "cursor_agent" | "cursor-cli" | "cursor cli" => "cursor",
+        "kiro" | "kiro-cli" | "kiro_cli" | "kiro-code" | "kiro code" => "kiro",
         _ => return lower,
     };
     canonical.to_owned()

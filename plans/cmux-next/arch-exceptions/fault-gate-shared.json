@@ -1,0 +1,11 @@
+{
+  "date": "2026-11-30",
+  "row": "stateful_singletons",
+  "allow": 1,
+  "why": "OpenDescriptors.FaultGate.shared rate-limits the over-budget descriptors fault, which flooded Leo's NIGHTLY unified log until macOS quarantined it (2026-11-29 23:20:32Z; ask-1de2ece0ed). The state is process-wide by nature (one descriptor table, one log stream). noteBudget is called fire-and-forget from 15 static noteBudgetSoon() sites in 13 modules plus two reporters, with no composition root to inject through. Tests inject their own gate (init(interval:now:)). Precedent: KillSwitches.shared in the same module.",
+  "author": "lane/descriptors-fault-rate-limit (claude opus)",
+  "owner": "lane/descriptors-fault-rate-limit",
+  "receipt": "Review (independent opus subagent, not the author): SHIP at 00c495e001129eb27f177fcf47177d22b5988fe0",
+  "expiry": "2027-05-30",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
+}

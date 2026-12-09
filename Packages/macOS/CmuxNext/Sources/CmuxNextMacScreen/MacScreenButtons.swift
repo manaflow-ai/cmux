@@ -63,12 +63,32 @@ final class MacScreenButton: NSButton, MacScreenInked {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    @objc private func pressed() {
-        onPress()
-    }
+    @objc private func pressed() { onPress() }
 
     /// The first click in an inactive window (the approval panel over another app) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// A state card's button: it takes the keyboard without Full Keyboard Access and draws the focus
+    /// ring, so Tab reaches it and Space presses it (the card is all there is to act on in the pane).
+    var takesKeyFocus = false {
+        didSet { focusRingType = takesKeyFocus ? .exterior : .none }
+    }
+
+    override var acceptsFirstResponder: Bool { isEnabled && (takesKeyFocus || NSApp.isFullKeyboardAccessEnabled) }
+    override var canBecomeKeyView: Bool { acceptsFirstResponder }
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        let radius = layer?.cornerRadius ?? 0
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    }
+
+    /// An accessibility press (VoiceOver, an automation client) runs the button's action directly.
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled else { return false }
+        onPress()
+        return true
+    }
 
     override var isEnabled: Bool { didSet { refresh() } }
     override var isHighlighted: Bool { didSet { refresh() } }
@@ -101,9 +121,9 @@ final class MacScreenButton: NSButton, MacScreenInked {
     /// Draws the title at the type scale's size now (a button made once, in the toolbar).
     func reloadType() { refresh() }
 
-    private var labelFont: NSFont { role == .primary ? MacScreenType.emphasized : MacScreenType.body }
+    private var labelFont: NSFont { role == .icon ? MacScreenType.body : MacScreenType.emphasized }
     private var horizontalPadding: CGFloat { role == .icon ? Metrics.space1 : (compact ? Metrics.space3 : Metrics.space4) }
-    private var minHeight: CGFloat { compact || role == .icon ? 22 : 26 }
+    private var minHeight: CGFloat { role == .icon ? 24 : (compact ? 26 : 30) }
 
     override var intrinsicContentSize: NSSize {
         let content: NSSize
@@ -154,6 +174,8 @@ final class MacScreenButton: NSButton, MacScreenInked {
     private func refresh() {
         layer?.backgroundColor = fill.cgColor
         layer?.cornerRadius = Metrics.buttonCornerRadius
+        layer?.borderWidth = (role == .plain || role == .destructive) && colors.borders ? 1 : 0
+        layer?.borderColor = colors.separator.cgColor
         alphaValue = isEnabled ? 1 : 0.45
         let color = foreground
         if symbol != nil {
@@ -239,6 +261,9 @@ final class MacScreenMenuButton: NSButton, MacScreenInked {
     /// Draws the glyph and title at the type scale's size now.
     func reloadType() { refresh() }
 
+    /// The button shows a word beside its glyph.
+    var hasTitle: Bool { !(label ?? "").isEmpty }
+
     func retitle(_ title: String) {
         guard label != nil, title != label else { return }
         label = title
@@ -262,7 +287,8 @@ final class MacScreenMenuButton: NSButton, MacScreenInked {
         let menu = makeMenu()
         menu.appearance = effectiveAppearance
         menu.font = MacScreenType.body
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: isFlipped ? bounds.height + 4 : -4), in: self)
+        let gap = PopupPlacement.defaultGap
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: isFlipped ? bounds.height + gap : -gap), in: self)
     }
 }
 

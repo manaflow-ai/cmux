@@ -308,13 +308,59 @@ pub fn validate_mirror_view(view: Option<ListView>) -> Result<(), FrameError> {
     Ok(())
 }
 
+/// The newest v2 wire protocol this build speaks.
+pub const PROTOCOL: u16 = 2;
+/// The oldest v2 wire protocol this build still speaks.
+pub const MIN_PROTOCOL: u16 = 2;
+/// The optional v2 features this build serves or uses. A name the other side does not know is
+/// ignored, never refused, so either side can add one without a lockstep release.
+pub const CAPABILITIES: &[&str] = &[];
+
+/// The protocol both sides speak: the newest one in both `[min, max]` ranges, or `None` when the
+/// ranges do not meet. A peer from before ranges sent only `protocol`, which is then both ends.
+pub fn negotiate_protocol(peer_min: Option<u16>, peer_max: u16) -> Option<u16> {
+    let peer_min = peer_min.unwrap_or(peer_max).min(peer_max);
+    let chosen = peer_max.min(PROTOCOL);
+    (chosen >= peer_min.max(MIN_PROTOCOL)).then_some(chosen)
+}
+
+/// The capabilities in `theirs` that this build also has, in this build's order.
+pub fn shared_capabilities(theirs: &[String]) -> Vec<String> {
+    CAPABILITIES
+        .iter()
+        .filter(|ours| theirs.iter().any(|t| t == *ours))
+        .map(|ours| (*ours).to_owned())
+        .collect()
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hello {
     pub client_kind: String,
+    /// The newest protocol the client speaks.
     pub protocol: u16,
+    /// The oldest protocol the client speaks; absent from clients built before ranges, which
+    /// speak only `protocol`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_protocol: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
+    /// Optional features the client can use; unknown names are ignored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+}
+
+impl Hello {
+    /// This build's hello: its whole protocol range and capabilities.
+    pub fn ours(client_kind: impl Into<String>, identity: Option<String>) -> Self {
+        Self {
+            client_kind: client_kind.into(),
+            protocol: PROTOCOL,
+            min_protocol: Some(MIN_PROTOCOL),
+            identity,
+            capabilities: CAPABILITIES.iter().map(|c| (*c).to_owned()).collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -344,6 +390,25 @@ impl Default for Limits {
 pub struct HelloReply {
     pub daemon_id: String,
     pub limits: Limits,
+    /// The protocol the daemon chose from the client's range; a daemon from before ranges sends
+    /// none, and speaks only 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<u16>,
+    /// The capabilities both sides have; unknown names are ignored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+}
+
+impl HelloReply {
+    /// A reply that names no protocol or capability, as a daemon from before ranges sent.
+    pub fn new(daemon_id: impl Into<String>, limits: Limits) -> Self {
+        Self { daemon_id: daemon_id.into(), limits, protocol: None, capabilities: Vec::new() }
+    }
+
+    /// The protocol the connection speaks: the one named, else 2.
+    pub fn protocol(&self) -> u16 {
+        self.protocol.unwrap_or(2)
+    }
 }
 
 /// A request to perform one idempotent action on a chat.
@@ -765,6 +830,18 @@ pub struct ChatPageResult {
     pub turns: bool,
 }
 
+/// One person in a chat presence replacement. Presence is a latest-value state op and carries
+/// no chat id or sequence: the containing chat stream supplies its identity.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresencePerson {
+    pub id: String,
+    pub name: String,
+    pub devices: u32,
+    pub viewing: bool,
+    pub typing: bool,
+}
+
 /// One op of a chat's delta. A settled row and a patch carry a seq of their own; a row that
 /// begins, a `text` and a `queue` op carry the last record's seq and move no cursor. Separate
 /// from the list's `DeltaOp<T>`, in the same frame kind.
@@ -795,17 +872,36 @@ pub enum ChatOp {
         #[serde(skip_serializing_if = "Option::is_none")]
         head: Option<QueueHead>,
     },
+    /// The complete latest presence set for this chat. `trimmed` reports people omitted to fit
+    /// the bounded state frame; there is deliberately no `chatId` or `seq`.
+    Presence {
+        participants: Vec<PresencePerson>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        trimmed: usize,
+    },
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 // Read from the JSON map directly, as `DeltaOp` is: an internally tagged enum buffers its
 // fields, which a `RawJson` cannot come through.
 impl<'de> Deserialize<'de> for ChatOp {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Known::<ChatOp>::deserialize(deserializer)?
+            .into_op::<D::Error>(&["row", "text", "patch", "queue", "presence"])
+    }
+}
+
+impl<'de> Deserialize<'de> for Known<ChatOp> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        type Op = ChatOp;
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Fields {
             op: String,
-            seq: u64,
+            seq: Option<u64>,
             row: Option<RawJson>,
             body_len: Option<u64>,
             row_id: Option<u64>,
@@ -814,33 +910,41 @@ impl<'de> Deserialize<'de> for ChatOp {
             removed: Option<String>,
             count: Option<u32>,
             head: Option<QueueHead>,
+            participants: Option<Vec<PresencePerson>>,
+            trimmed: Option<usize>,
         }
         let fields = Fields::deserialize(deserializer)?;
         let seq = fields.seq;
-        match fields.op.as_str() {
-            "row" => Ok(Self::Row {
-                seq,
+        Ok(Known(match fields.op.as_str() {
+            "row" => Ok(Op::Row {
+                seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
                 row: fields.row.ok_or_else(|| D::Error::missing_field("row"))?,
                 body_len: fields.body_len,
             }),
-            "text" => Ok(Self::Text {
-                seq,
+            "text" => Ok(Op::Text {
+                seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
                 row_id: fields.row_id.ok_or_else(|| D::Error::missing_field("rowId"))?,
                 text: fields.text.ok_or_else(|| D::Error::missing_field("text"))?,
             }),
-            "patch" => Ok(Self::Patch {
-                seq,
+            "patch" => Ok(Op::Patch {
+                seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
                 row: fields.row.ok_or_else(|| D::Error::missing_field("row"))?,
             }),
-            "queue" => Ok(Self::Queue {
-                seq,
+            "queue" => Ok(Op::Queue {
+                seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
                 entry: fields.entry,
                 removed: fields.removed,
                 count: fields.count.ok_or_else(|| D::Error::missing_field("count"))?,
                 head: fields.head,
             }),
-            other => Err(D::Error::unknown_variant(other, &["row", "text", "patch", "queue"])),
-        }
+            "presence" => Ok(Op::Presence {
+                participants: fields
+                    .participants
+                    .ok_or_else(|| D::Error::missing_field("participants"))?,
+                trimmed: fields.trimmed.unwrap_or_default(),
+            }),
+            _ => Err(fields.op),
+        }))
     }
 }
 
@@ -852,6 +956,9 @@ pub struct ChatDelta {
     pub sid: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay: Option<ReplayMark>,
+    /// Ops of a kind this client does not know, from a newer daemon, are skipped
+    /// ([`known_ops`]): the frame's other ops still apply.
+    #[serde(deserialize_with = "known_ops")]
     pub ops: Vec<ChatOp>,
 }
 
@@ -924,6 +1031,9 @@ pub struct DeltaFrame<T> {
     pub sid: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay: Option<ReplayMark>,
+    /// Ops of a kind this client does not know, from a newer daemon, are skipped
+    /// ([`known_ops`]): the frame's other ops still apply.
+    #[serde(deserialize_with = "known_ops", bound(deserialize = "T: Deserialize<'de>"))]
     pub ops: Vec<DeltaOp<T>>,
 }
 
@@ -966,6 +1076,20 @@ pub enum DeltaOp<T> {
 // RawValue. This keeps opaque extension bytes on the original JSON decoder.
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for DeltaOp<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Known::<DeltaOp<T>>::deserialize(deserializer)?.into_op::<D::Error>(&[
+            "summary",
+            "gone",
+            "queue",
+            "origin",
+            "folder",
+            "folderGone",
+        ])
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Known<DeltaOp<T>> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        type Op<T> = DeltaOp<T>;
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase", bound(deserialize = "T: Deserialize<'de>"))]
         struct Fields<T> {
@@ -983,21 +1107,21 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for DeltaOp<T> {
             folder: Option<String>,
         }
         let fields = Fields::<T>::deserialize(deserializer)?;
-        match fields.op.as_str() {
-            "summary" => Ok(Self::Summary {
+        Ok(Known(match fields.op.as_str() {
+            "summary" => Ok(Op::Summary {
                 seq: fields.seq,
                 summary: fields.summary.ok_or_else(|| D::Error::missing_field("summary"))?,
             }),
-            "gone" => Ok(Self::Gone {
+            "gone" => Ok(Op::Gone {
                 seq: fields.seq,
                 origin: fields.origin.ok_or_else(|| D::Error::missing_field("origin"))?,
                 chat_id: fields.chat_id.ok_or_else(|| D::Error::missing_field("chatId"))?,
             }),
-            "queue" => Ok(Self::Queue {
+            "queue" => Ok(Op::Queue {
                 seq: fields.seq,
                 bytes: fields.bytes.ok_or_else(|| D::Error::missing_field("bytes"))?,
             }),
-            "origin" => Ok(Self::Origin {
+            "origin" => Ok(Op::Origin {
                 seq: fields.seq,
                 origin: Origin {
                     id: fields.id.ok_or_else(|| D::Error::missing_field("id"))?,
@@ -1006,20 +1130,72 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for DeltaOp<T> {
                     extra: fields.extra,
                 },
             }),
-            "folder" => Ok(Self::Folder {
+            "folder" => Ok(Op::Folder {
                 seq: fields.seq,
                 row: fields.row.ok_or_else(|| D::Error::missing_field("row"))?,
             }),
-            "folderGone" => Ok(Self::FolderGone {
+            "folderGone" => Ok(Op::FolderGone {
                 seq: fields.seq,
                 origin: fields.origin.ok_or_else(|| D::Error::missing_field("origin"))?,
                 folder: fields.folder.ok_or_else(|| D::Error::missing_field("folder"))?,
             }),
-            other => Err(D::Error::unknown_variant(
-                other,
-                &["summary", "gone", "queue", "origin", "folder", "folderGone"],
-            )),
+            _ => Err(fields.op),
+        }))
+    }
+}
+
+/// One decoded op, or the name of an op kind this client does not know.
+///
+/// Leo: "ok well we need to add better gracefulness for all our various version changes".
+/// A daemon one release ahead may send an op kind this client was built before. Inside a frame's
+/// `ops` that op is skipped and logged ([`known_ops`]); a malformed op of a known kind still fails.
+struct Known<Op>(Result<Op, String>);
+
+impl<Op> Known<Op> {
+    fn into_op<E: serde::de::Error>(self, expected: &'static [&'static str]) -> Result<Op, E> {
+        self.0.map_err(|op| E::unknown_variant(&op, expected))
+    }
+}
+
+/// Decodes a frame's `ops`, skipping op kinds this client does not know.
+fn known_ops<'de, D, Op>(deserializer: D) -> Result<Vec<Op>, D::Error>
+where
+    D: Deserializer<'de>,
+    Known<Op>: Deserialize<'de>,
+{
+    struct Ops<Op>(std::marker::PhantomData<Op>);
+    impl<'de, Op> serde::de::Visitor<'de> for Ops<Op>
+    where
+        Known<Op>: Deserialize<'de>,
+    {
+        type Value = Vec<Op>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a list of ops")
         }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<Op>, A::Error> {
+            let mut ops = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(1024));
+            while let Some(Known(op)) = seq.next_element::<Known<Op>>()? {
+                match op {
+                    Ok(op) => ops.push(op),
+                    Err(kind) => note_skipped_op(&kind),
+                }
+            }
+            Ok(ops)
+        }
+    }
+    deserializer.deserialize_seq(Ops(std::marker::PhantomData))
+}
+
+/// Logs each skipped op kind once per process, by name only.
+fn note_skipped_op(kind: &str) {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let Ok(mut seen) = SEEN.get_or_init(Default::default).lock() else { return };
+    if seen.len() < 64 && seen.insert(kind.chars().take(64).collect()) {
+        eprintln!(
+            "acpmux-client: skipped op {kind:?}: this client does not know it (daemon newer than client?)"
+        );
     }
 }
 
@@ -1119,15 +1295,26 @@ impl Frame {
     }
 
     pub fn from_encoded(encoded: &[u8]) -> Result<Self, FrameError> {
+        // One whole frame, the client core's every read: its payload is copied once, straight
+        // out of `encoded`. Anything else (short, or more after it) takes the decoder, which
+        // names the same errors it always did.
+        if let Some((header, rest)) = encoded.split_first_chunk::<HEADER_BYTES>() {
+            let len = u32::from_be_bytes(*header) as usize;
+            if (KIND_BYTES..=MAX_FRAME_BYTES - HEADER_BYTES).contains(&len) && rest.len() == len {
+                let (kind, payload) = rest.split_first().ok_or(FrameError::Truncated)?;
+                return Self::new(FrameKind::try_from(*kind)?, payload.to_vec());
+            }
+        }
         let mut decoder = FrameDecoder::default();
         let frames = decoder.push(encoded)?;
         if !decoder.is_empty() {
             return Err(FrameError::Truncated);
         }
-        match frames.as_slice() {
-            [frame] => Ok(frame.clone()),
-            [] => Err(FrameError::Truncated),
-            _ => Err(FrameError::TrailingBytes),
+        let mut frames = frames.into_iter();
+        match (frames.next(), frames.next()) {
+            (Some(frame), None) => Ok(frame),
+            (None, _) => Err(FrameError::Truncated),
+            (Some(_), Some(_)) => Err(FrameError::TrailingBytes),
         }
     }
 }
@@ -1173,13 +1360,11 @@ impl FrameDecoder {
             if self.bytes.len().saturating_sub(self.head) < expected {
                 break;
             }
-            let body = self
-                .bytes
-                .get(self.head..self.head + expected)
-                .ok_or(FrameError::Truncated)?
-                .to_vec();
+            let start = self.head;
             self.head += expected;
             self.expected = None;
+            // The payload is copied once, from the read buffer into its frame.
+            let body = self.bytes.get(start..self.head).ok_or(FrameError::Truncated)?;
             let (kind, payload) = body.split_first().ok_or(FrameError::Truncated)?;
             frames.push(Frame::new(FrameKind::try_from(*kind)?, payload.to_vec())?);
         }
@@ -1234,306 +1419,17 @@ impl fmt::Display for FrameError {
 impl std::error::Error for FrameError {}
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sub_and_page_are_shared_shapes() {
-        let sub = Sub::new("s1", "list").from_cursor(42);
-        let text = serde_json::to_string(&sub).unwrap();
-        assert_eq!(text, r#"{"sid":"s1","stream":"list","cursor":42,"window":100}"#);
-        let anchored = Sub::new("s1", "list").around(Anchor::End, 100);
-        assert_eq!(
-            serde_json::to_value(anchored).unwrap().get("anchor"),
-            Some(&serde_json::json!("end"))
-        );
-        let anchored = Sub::new("s1", "list")
-            .around(Anchor::Row { row_id: 11, side: AnchorSide::Around }, 100);
-        assert_eq!(
-            serde_json::to_value(anchored).unwrap().get("anchor"),
-            Some(&serde_json::json!({"rowId": 11, "side": "around"}))
-        );
-        let page = Page::new("s1", "list", PageSide::After, 11);
-        assert_eq!(serde_json::to_value(&page).unwrap().get("after"), Some(&serde_json::json!(11)));
-        assert_eq!(
-            serde_json::to_value(page).unwrap().get("maxBytes"),
-            Some(&serde_json::json!(262_144))
-        );
-    }
-
-    #[test]
-    fn act_wire_round_trips_without_changing_v1_shapes() {
-        let act =
-            Act::new("chat:demo", "append", "a-1", serde_json::json!({"text":"hello"})).since(7);
-        let value = serde_json::to_value(Request::Act(act.clone())).unwrap();
-        assert_eq!(value["method"], "act");
-        assert_eq!(value["params"]["chat"], "chat:demo");
-        assert_eq!(value["params"]["since"], 7);
-        assert!(
-            matches!(serde_json::from_value::<Request>(value), Ok(Request::Act(decoded)) if decoded == act)
-        );
-    }
-
-    #[test]
-    fn act_validation_bounds_id_op_and_body() {
-        let valid = Act::new("chat:demo", "append", "a", serde_json::json!({"text":"ok"}));
-        assert!(valid.validate().is_ok());
-        assert!(Act::new("chat:demo", "append", "", serde_json::Value::Null).validate().is_err());
-        assert!(
-            Act::new(
-                "chat:demo",
-                "append",
-                "x".repeat(MAX_ACT_ID_BYTES + 1),
-                serde_json::Value::Null
-            )
-            .validate()
-            .is_err()
-        );
-        assert!(
-            Act::new("chat:demo", "x".repeat(MAX_ACT_OP_BYTES + 1), "x", serde_json::Value::Null)
-                .validate()
-                .is_err()
-        );
-        assert!(
-            Act::new(
-                "chat:demo",
-                "append",
-                "x",
-                serde_json::Value::String("x".repeat(MAX_DAEMON_LINE_BYTES))
-            )
-            .validate()
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn ack_and_error_use_compact_camel_case_fields() {
-        assert_eq!(
-            serde_json::to_string(&Ack { id: "a".into(), seq: 9 }).unwrap(),
-            r#"{"id":"a","seq":9}"#
-        );
-        assert_eq!(
-            serde_json::to_string(&Error {
-                id: Some("a".into()),
-                code: "id_reuse".into(),
-                message: "different body".into(),
-            })
-            .unwrap(),
-            r#"{"id":"a","code":"id_reuse","message":"different body"}"#
-        );
-    }
-
-    #[test]
-    fn a_page_of_turns_round_trips_and_is_left_out_when_false() {
-        let mut page = Page::new("s1", "chat:c", PageSide::Before, 11);
-        assert!(serde_json::to_value(&page).unwrap().get("turns").is_none());
-        page.turns = true;
-        page.edition = Some(3);
-        let text = serde_json::to_string(&page).unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap()["turns"], true);
-        let back: Page = serde_json::from_str(&text).unwrap();
-        assert!(back.turns && back.fold.is_none());
-        assert_eq!(serde_json::to_string(&back).unwrap(), text);
-        let old: Page =
-            serde_json::from_str(r#"{"sid":"s1","stream":"chat:c","before":11}"#).unwrap();
-        assert!(!old.turns);
-    }
-
-    #[test]
-    fn old_page_results_default_cold_unread_and_false_stays_off_wire() {
-        let old = serde_json::json!({"sid":"s","rows":[],"hasBefore":false,"hasAfter":false});
-        let page: PageResult<serde_json::Value> = serde_json::from_value(old).unwrap();
-        assert!(!page.cold_unread);
-        assert!(serde_json::to_value(page).unwrap().get("coldUnread").is_none());
-    }
-
-    #[test]
-    fn decoder_handles_chunks_and_rejects_oversized_frames() {
-        let frame = Frame::json(FrameKind::Window, &serde_json::json!({"seq": 7})).unwrap();
-        let encoded = frame.encode();
-        let mut decoder = FrameDecoder::default();
-        assert!(decoder.push(encoded.get(..2).unwrap()).unwrap().is_empty());
-        assert_eq!(decoder.push(encoded.get(2..).unwrap()).unwrap(), vec![frame]);
-        assert!(matches!(
-            Frame::new(FrameKind::Delta, vec![0; MAX_FRAME_BYTES]),
-            Err(FrameError::TooLarge { .. })
-        ));
-    }
-}
+#[path = "wire_tests.rs"]
+mod tests;
 
 #[cfg(test)]
-mod raw_delta_tests {
-    use super::*;
-    use acpmux_list_types::Summary;
-
-    #[test]
-    fn summary_delta_preserves_opaque_json_bytes() {
-        let raw = r#"{ "opaque" : [1,  2], "text": "\u0061" }"#;
-        let mut summary = Summary::new("raw");
-        summary.extra = serde_json::value::RawValue::from_string(raw.into()).unwrap();
-        let frame = delta_frame(&DeltaFrame {
-            sid: "s".into(),
-            replay: Some(ReplayMark::End),
-            ops: vec![DeltaOp::Summary { seq: 1, summary }],
-        })
-        .unwrap();
-        let decoded: DeltaFrame<Summary> = frame.decode_json().unwrap();
-        let Some(DeltaOp::Summary { summary, .. }) = decoded.ops.first() else {
-            panic!("missing summary")
-        };
-        assert_eq!(summary.extra.get(), raw);
-    }
-}
+#[path = "wire_raw_delta_tests.rs"]
+mod raw_delta_tests;
 
 #[cfg(test)]
-mod other_delta_tests {
-    use super::*;
-    use acpmux_list_types::RowKey;
-    use acpmux_list_types::folders::FolderRow;
+#[path = "wire_other_delta_tests.rs"]
+mod other_delta_tests;
 
-    #[test]
-    fn every_delta_op_has_one_round_tripping_shape() {
-        let ops = vec![
-            DeltaOp::<serde_json::Value>::Gone {
-                seq: 1,
-                origin: "local".into(),
-                chat_id: "gone".into(),
-            },
-            DeltaOp::Queue { seq: 2, bytes: 3 },
-            DeltaOp::Origin {
-                seq: 3,
-                origin: Origin {
-                    id: "peer".into(),
-                    state: OriginState::Down,
-                    since: 4,
-                    extra: None,
-                },
-            },
-        ];
-        let frame = delta_frame(&DeltaFrame {
-            sid: "s".into(),
-            replay: Some(ReplayMark::End),
-            ops: ops.clone(),
-        })
-        .unwrap();
-        let decoded: DeltaFrame<serde_json::Value> = frame.decode_json().unwrap();
-        assert_eq!(decoded.ops, ops);
-    }
-
-    #[test]
-    fn folders_view_and_deltas_round_trip() {
-        let row = FolderRow {
-            origin: "local".into(),
-            folder: "/work".into(),
-            newest: RowKey::new("local", "chat-7"),
-            at: 19,
-            count: 3,
-        };
-        let request = Sub { view: Some(ListView::Folders), ..Sub::new("s", "list") };
-        let value = serde_json::to_value(&request).unwrap();
-        assert_eq!(value.get("view"), Some(&serde_json::json!("folders")));
-        assert!(validate_mirror_view(Some(ListView::Folders)).is_err());
-
-        let ops = vec![
-            DeltaOp::<serde_json::Value>::Folder { seq: 4, row },
-            DeltaOp::FolderGone { seq: 5, origin: "local".into(), folder: "/work".into() },
-        ];
-        let frame = delta_frame(&DeltaFrame {
-            sid: "s".into(),
-            replay: Some(ReplayMark::End),
-            ops: ops.clone(),
-        })
-        .unwrap();
-        let decoded: DeltaFrame<serde_json::Value> = frame.decode_json().unwrap();
-        assert_eq!(decoded.ops, ops);
-    }
-
-    #[test]
-    fn chat_ops_round_trip_in_their_own_delta() {
-        let row = RawJson::from_bytes(br#"{"id":7,"rev":1,"body":{"text":"a\"b"}}"#).unwrap();
-        let item = QueueItem { id: "p".into(), text: "hi".into(), len: 2, held: false, at: 9 };
-        let ops = vec![
-            ChatOp::Row { seq: 3, row: row.clone(), body_len: Some(9) },
-            ChatOp::Text {
-                seq: 3,
-                row_id: 7,
-                text: RawJson::from_bytes(br#""\n\u0001""#).unwrap(),
-            },
-            ChatOp::Patch { seq: 4, row },
-            ChatOp::Queue {
-                seq: 4,
-                entry: Some(item.clone()),
-                removed: None,
-                count: 1,
-                head: None,
-            },
-            ChatOp::Queue { seq: 4, entry: None, removed: Some("q".into()), count: 0, head: None },
-            ChatOp::Queue {
-                seq: 4,
-                entry: None,
-                removed: None,
-                count: 1,
-                head: Some(QueueHead { entries: vec![item], count: 1 }),
-            },
-        ];
-        let delta = ChatDelta { sid: "s".into(), replay: Some(ReplayMark::End), ops };
-        let frame = Frame::json(FrameKind::Delta, &delta).unwrap();
-        // Stored bytes go out as they are: the escape is not decoded and escaped again.
-        assert!(std::str::from_utf8(frame.payload()).unwrap().contains(r#""a\"b""#));
-        let decoded: ChatDelta = frame.decode_json().unwrap();
-        assert_eq!(decoded, delta);
-    }
-
-    #[test]
-    fn a_blob_reply_is_a_head_a_newline_and_the_stored_bytes() {
-        let head = BlobHead {
-            id: "b".into(),
-            start: 4,
-            len: 3,
-            total: 10,
-            next: None,
-            open: true,
-            generation: Some("0123456789abcdef".into()),
-            fixed: Some(8),
-        };
-        let frame = blob_frame(&head, b"\\\"\n").unwrap();
-        assert_eq!(frame.kind, FrameKind::Blob);
-        let (decoded, bytes) = decode_blob(&frame).unwrap();
-        assert_eq!(decoded, head);
-        assert_eq!(bytes, b"\\\"\n");
-        let request: Request = serde_json::from_value(serde_json::json!({
-            "method": "blob",
-            "params": {"id": "b", "stream": "chat:c", "edition": 2, "rowId": 7, "len": 10}
-        }))
-        .unwrap();
-        assert!(matches!(request, Request::Blob(Blob { row_id: Some(7), .. })));
-    }
-
-    #[test]
-    fn folder_position_keeps_a_full_bound_sized_name() {
-        let key = FolderPosition { at: 7, origin: "o".into(), folder: "x".repeat(1024) };
-        let value = serde_json::to_value(&key).unwrap();
-        let decoded: FolderPosition = serde_json::from_value(value).unwrap();
-        assert_eq!(decoded, key);
-    }
-
-    #[test]
-    fn keyed_summary_pages_keep_the_old_json_shape() {
-        let page = serde_json::json!({
-            "sid":"s", "stream":"list", "keys":[{"lastActivity":4,"chatId":"c","origin":"local"}]
-        });
-        let decoded: Page = serde_json::from_value(page).unwrap();
-        assert!(matches!(decoded.keys.as_deref(), Some([PageKey::Summary(_)])));
-        let legacy = vec![ListKey {
-            last_activity: 4,
-            chat_id: "c".into(),
-            origin: "local".into(),
-            past: false,
-        }];
-        assert_eq!(
-            serde_json::to_vec(decoded.keys.as_ref().unwrap()).unwrap(),
-            serde_json::to_vec(&legacy).unwrap(),
-            "summary keys retain their pre-folders wire bytes"
-        );
-    }
-}
+#[cfg(test)]
+#[path = "wire_skew_tests.rs"]
+mod skew_tests;

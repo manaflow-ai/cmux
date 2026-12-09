@@ -1,3 +1,4 @@
+import CmuxNextDaemon
 import Foundation
 
 /// The layout templates of this Mac, in one JSON file of this build's support folder

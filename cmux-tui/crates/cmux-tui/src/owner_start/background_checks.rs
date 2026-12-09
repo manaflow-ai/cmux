@@ -27,14 +27,24 @@ fn flags() -> String {
         .unwrap_or_else(|| feature_flags::FLAGS_URL.to_string());
     #[cfg(not(debug_assertions))]
     let url = feature_flags::FLAGS_URL.to_string();
+    let key = feature_flags::public_key();
+    let envelope_url = feature_flags::envelope_url(&url);
+    match get_optional(&envelope_url) {
+        Ok(Some(envelope)) => {
+            return match feature_flags::store_envelope(&root, &envelope, &key) {
+                Ok(()) => "updated (envelope)".into(),
+                Err(why) => format!("rejected ({why})"),
+            };
+        }
+        Err(error) => return format!("kept cache ({error})"),
+        Ok(None) => {}
+    }
     let fetched = get(&url).and_then(|data| get(&format!("{url}.sig")).map(|sig| (data, sig)));
     match fetched {
-        Ok((data, signature)) => {
-            match feature_flags::store(&root, &data, &signature, &feature_flags::public_key()) {
-                Ok(()) => "updated".into(),
-                Err(why) => format!("rejected ({why})"),
-            }
-        }
+        Ok((data, signature)) => match feature_flags::store(&root, &data, &signature, &key) {
+            Ok(()) => "updated".into(),
+            Err(why) => format!("rejected ({why})"),
+        },
         Err(error) => format!("kept cache ({error})"),
     }
 }
@@ -55,7 +65,7 @@ fn update_check() -> String {
     let Some(url) = update_notice::registry_url(channel) else {
         return "off (no registry for this install)".into();
     };
-    let latest = match get(&url) {
+    let latest = match get_registry(&url) {
         Ok(body) => match update_notice::parse_latest(&body) {
             Some(latest) => latest,
             None => return "failed (no version in the registry answer)".into(),
@@ -64,7 +74,7 @@ fn update_check() -> String {
     };
     // npm's next tag (tester rollout #8): a missing tag is no next, not a failure.
     let next = update_notice::next_url(channel, &url)
-        .and_then(|next_url| get(&next_url).ok())
+        .and_then(|next_url| get_registry(&next_url).ok())
         .and_then(|body| update_notice::parse_latest(&body));
     let summary = match &next {
         Some(next) => format!("latest={latest} next={next}"),
@@ -82,30 +92,80 @@ fn update_check() -> String {
     }
 }
 
-/// One small GET with a 10 second timeout.
+/// Maximum bytes accepted for signed feature-flags fetches.
+const MAX_FLAGS_BODY_BYTES: usize = 256 * 1024;
+/// Maximum bytes accepted for PyPI/npm update-notice registry metadata JSON.
+const MAX_REGISTRY_BODY_BYTES: usize = 4 * 1024 * 1024;
+
+/// One bounded GET with a 10 second timeout; returns `Ok(None)` on 404/410
+/// and `Err` on transport/5xx errors so callers never treat an outage as absence.
 #[cfg(unix)]
-fn get(url: &str) -> Result<Vec<u8>, String> {
+fn get_bounded(url: &str, max_bytes: usize, follow_redirects: bool) -> Result<Option<Vec<u8>>, String> {
     // reqwest's rustls-no-provider build needs the workspace's ring provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| format!("runtime: {error}"))?;
-    let client = reqwest::Client::builder()
+    let mut builder = cmux_egress::client_builder("cmux_tui::owner_start::background_checks")
         .timeout(std::time::Duration::from_secs(10))
-        .user_agent(concat!("cmux-tui/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|error| format!("http client: {error}"))?;
+        .user_agent(concat!("cmux-tui/", env!("CARGO_PKG_VERSION")));
+    if !follow_redirects {
+        builder = builder.redirect(reqwest::redirect::Policy::none());
+    }
+    let client = builder.build().map_err(|error| format!("http client: {error}"))?;
     runtime.block_on(async {
-        let response = client.get(url).send().await.map_err(|error| error.to_string())?;
-        if !response.status().is_success() {
-            return Err(format!("HTTP {}", response.status()));
+        let mut response = client.get(url).send().await.map_err(|error| error.to_string())?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::GONE {
+            return Ok(None);
         }
-        response.bytes().await.map(|bytes| bytes.to_vec()).map_err(|error| error.to_string())
+        if !status.is_success() {
+            return Err(format!("HTTP {status}"));
+        }
+        if response.content_length().is_some_and(|len| len > max_bytes as u64) {
+            return Err(format!("response larger than {max_bytes} bytes"));
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+            if body.len().saturating_add(chunk.len()) > max_bytes {
+                return Err(format!("response larger than {max_bytes} bytes"));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(Some(body))
     })
+}
+
+/// One small GET with a 10 second timeout, no redirects, and 256 KiB cap (for signed flags).
+#[cfg(unix)]
+fn get_optional(url: &str) -> Result<Option<Vec<u8>>, String> {
+    get_bounded(url, MAX_FLAGS_BODY_BYTES, false)
+}
+
+/// One small GET with a 10 second timeout and 256 KiB cap (for signed flags).
+#[cfg(unix)]
+fn get(url: &str) -> Result<Vec<u8>, String> {
+    get_optional(url)?.ok_or_else(|| "HTTP 404 Not Found".into())
+}
+
+/// Registry metadata GET for PyPI/npm update checks (up to 4 MiB, follows redirects).
+#[cfg(unix)]
+fn get_registry(url: &str) -> Result<Vec<u8>, String> {
+    get_bounded(url, MAX_REGISTRY_BODY_BYTES, true)?.ok_or_else(|| "HTTP 404 Not Found".into())
+}
+
+#[cfg(not(unix))]
+fn get_optional(_url: &str) -> Result<Option<Vec<u8>>, String> {
+    Err("unsupported platform".into())
 }
 
 #[cfg(not(unix))]
 fn get(_url: &str) -> Result<Vec<u8>, String> {
+    Err("unsupported platform".into())
+}
+
+#[cfg(not(unix))]
+fn get_registry(_url: &str) -> Result<Vec<u8>, String> {
     Err("unsupported platform".into())
 }

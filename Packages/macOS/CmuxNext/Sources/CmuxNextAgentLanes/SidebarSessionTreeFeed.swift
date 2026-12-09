@@ -33,12 +33,16 @@ public final class SidebarSessionTreeFeed {
     private var listTask: Task<Void, Never>?
     /// One observation per workspace of its agent chats (main-thread-scheduling.md section 3, O2): a tab change
     /// re-reads that workspace's tabs only, never every workspace's.
-    private var observed: ObservedItems<WorkspaceModel, WorkspaceChats>?
+    var observed: ObservedItems<WorkspaceModel, WorkspaceChats>?
     /// The workspaces `start` lists now, in order.
     private var listed: [WorkspaceModel] = []
     /// Each listed workspace's agent chats, joined: what the pass and ``workspaces(showing:)`` read.
-    private let joined = JoinedChats()
+    let joined = JoinedChats()
     private var localHost: String?
+    /// The workspace that shows each session of this Mac and each workspace's sessions, as of the pass published
+    /// last: what a lane's state change needs to set its one workspace's state (``laneStateChanged(_:lanes:tree:)``).
+    var sessionOwners: [String: SidebarWorkspaceID] = [:]
+    var ownedSessions: [SidebarWorkspaceID: [String]] = [:]
     /// Also read by ``checksFailing(_:)``, the Priority view's Red CI.
     let pullRequests = SidebarPullRequestStore()
 
@@ -46,10 +50,21 @@ public final class SidebarSessionTreeFeed {
     nonisolated struct Pass: Equatable, Sendable {
         var state: SidebarSessionTreeState
         var asks: Set<String>
-        /// The session tree is on (`sidebar.sessionTree`): the pass writes `SidebarSessionTree.state`.
-        /// Off, the pass runs only for the pull request badges and the Priority view's Red CI.
+        /// The session tree (`sidebar.sessionTree`) is on, or some session has a parent (an agent started it: it
+        /// nests or hides, `sidebar.showAgentSessions`): the pass writes `SidebarSessionTree.state`.
         var showsTree = true
+        /// The pull request reads run (the tree, the Priority view or a row's badge wants them). Nesting alone asks
+        /// GitHub nothing.
+        var readsPullRequests = true
+        /// acpmux's lanes were live (`AgentLaneStore.live`): the parents are this run's own, not the saved ones held.
+        var lanesLive = true
+        /// Each workspace's sessions on this Mac, in tab order: the lanes whose strongest state is the workspace's
+        /// (`state.states`). The feed keeps them to set one workspace's state when one of its lanes' state changes.
+        var localSessions: [SidebarWorkspaceID: [String]] = [:]
     }
+
+    /// No acpmux here (no lanes will come to replace the lineage the last run saved): the tree draws none of it.
+    public func dropSavedLineage(tree: SidebarSessionTree = .shared) { tree.dropSavedLineage() }
 
     /// One workspace's agent chat tabs, in model order (its name only for the DEBUG pull request fixture).
     nonisolated struct WorkspaceChats: Equatable, Sendable {
@@ -77,12 +92,18 @@ public final class SidebarSessionTreeFeed {
         let fixture = SidebarPullRequestFixture.enabled
         let joined = joined
         observed = ObservedItems(item: { workspace in Self.chats(of: workspace, named: fixture) }, same: { $0 == $1 },
-                                 changed: { [weak self] in self?.settle() })
+                                 changedItem: { [weak self] change in self?.itemChanged(change) })
+        // A lane's state (a turn starts or ends, many a second with many agents) sets its one workspace's state in the
+        // tree; the pass below does not read the states under tracking, so it does not walk the session for one.
+        _ = lanes.watchStates { [weak self, weak lanes, weak tree] session in
+            guard let self, let lanes, let tree else { return }
+            laneStateChanged(session, lanes: lanes, tree: tree)
+        }
         // task-owner: the app (one feed for the app's life); event-driven (Observation)
         listTask = Task { [weak self] in
             for await trigger in ObservationStream({ () -> ObservationTrigger<[WorkspaceModel]?> in
-                let sections = DesignSettings.shared.sidebarSections
-                return ObservationTrigger(Self.readsPullRequests(sections) || Self.readsBadges(sections) ? workspaces() : nil)
+                // The lineage always runs: it nests agent-started sessions (`sidebar.showAgentSessions` on) or hides them.
+                ObservationTrigger(workspaces())
             }) {
                 guard let self else { return }
                 guard let models = trigger.value else {
@@ -96,38 +117,92 @@ public final class SidebarSessionTreeFeed {
             }
         }
         // task-owner: the app (one feed for the app's life); event-driven (Observation)
-        task = Task {
-            for await pass in ObservationStream({ () -> Pass? in
+        task = Task { [weak self] in
+            for await evaluated in ObservationStream({ () -> Pass? in
                 let sections = DesignSettings.shared.sidebarSections
-                guard Self.readsPullRequests(sections) || Self.readsBadges(sections), let listed = joined.chats else { return nil }
-                // Each local session's links only (`AgentLaneStore.links(_:)`): an agent's new step or state passes nothing
-                // again; with the badges on this pass ran over every workspace on every agent event.
+                // Lineage always: agent-started sessions nest (`sidebar.showAgentSessions` on) or hide (off, the default).
+                let reads = Self.readsPullRequests(sections) || Self.readsBadges(sections), nests = true
+                // Until acpmux's watch delivers its page (a launch, a gap) the lanes hold no `spawnedBy`: the lineage
+                // drawn last stands in, so no row un-nests now and nests again when the lanes land.
+                let lanesLive = lanes.live, held = lanesLive || !nests ? [:] : tree.savedParents
+                guard let listed = joined.chats else {
+                    guard !held.isEmpty else { return nil }
+                    var pass = Self.shaped(Pass(state: SidebarSessionTreeState(parents: held), asks: []),
+                                           sessionTree: sections.sessionTree, nests: nests, reads: false)
+                    pass.lanesLive = false
+                    return pass
+                }
+                // Every listed workspace is walked below (``ObservationWork`` counts them for a test).
+                ObservationWork.visited(listed.count, "SidebarSessionTree.pass")
+                // Each local session's links without its state (`AgentLaneStore.ties(_:)`): an agent's new step or state
+                // passes nothing again (with 200 working agents in 1,451 workspaces this pass ran over every workspace
+                // 223 times a minute, once per turn that started or ended). The states are read as they are now, not
+                // tracked: `laneStateChanged` follows them, one workspace at a time.
                 let chats = listed.map { ($0.id, $0.refs) }
                 var links: [String: AgentLaneLinks] = [:]
                 for (_, refs) in chats {
                     for ref in refs where ref.host == localHost {
-                        if let session = ref.session, let link = lanes.links(session) { links[session] = link }
+                        guard let session = ref.session, var link = lanes.ties(session) else { continue }
+                        link.state = lanes.state(of: session) ?? .idle
+                        links[session] = link
                     }
                 }
                 var pass = Self.pass(chats, links: links, remoteParentsByHost: remote.parentsByHost,
                                      hostAliases: remote.hostAliases, recordedParents: storedParents.parents,
-                                     localHost: localHost, pullRequests: pullRequests.answers)
-                pass.showsTree = sections.sessionTree
+                                     localHost: localHost, pullRequests: reads ? pullRequests.answers : [:])
+                pass.state.parents = Self.holding(pass.state.parents, saved: held)
+                pass.lanesLive = lanesLive
+                pass = Self.shaped(pass, sessionTree: sections.sessionTree, nests: nests, reads: reads)
                 // Captures: sample pull requests on every row, and no GitHub reads.
-                if fixture {
+                if fixture, pass.readsPullRequests {
                     (pass.state.pullRequests, pass.asks) = (SidebarPullRequestFixture.badges(listed.map { (id: $0.id, name: $0.name ?? "") }), [])
                 }
                 return pass
             }) {
+                // The states as they are now: a lane's state can have changed since the pass was evaluated, and
+                // `laneStateChanged` set it in the tree the pass replaces.
+                var pass = evaluated
+                if let sessions = pass?.localSessions, !sessions.isEmpty {
+                    pass?.state.states = Self.states(of: sessions) { lanes.state(of: $0) }
+                }
+                self?.keep(pass?.localSessions ?? [:])
                 Self.publish(pass, to: tree)
-                if let pass, !fixture { pullRequests.refresh(pass.asks) } else { pullRequests.stop() }
+                // The lanes' own lineage is the one to keep: a later launch or gap holds it.
+                if let pass, pass.lanesLive { tree.savedParents = pass.state.parents }
+                if let pass, pass.readsPullRequests, !fixture { pullRequests.refresh(pass.asks) } else { pullRequests.stop() }
             }
         }
     }
 
+    /// `parents` while acpmux's lanes are not live: the `saved` lineage (the one drawn last while they were) wins, and a
+    /// parent the pass found for a row the saved lineage leaves loose (a parent recorded since) is added where it
+    /// closes no loop. With nothing saved, `parents` as they are.
+    static func holding(_ parents: [SidebarWorkspaceID: SidebarWorkspaceID],
+                        saved: [SidebarWorkspaceID: SidebarWorkspaceID]) -> [SidebarWorkspaceID: SidebarWorkspaceID] {
+        guard !saved.isEmpty else { return parents }
+        var held: [SidebarWorkspaceID: SidebarWorkspaceID] = [:]
+        for (child, parent) in saved.sorted(by: { $0.key.rawValue < $1.key.rawValue })
+            where child != parent && !reaches(from: parent, to: child, in: held) { held[child] = parent }
+        for (child, parent) in parents.sorted(by: { $0.key.rawValue < $1.key.rawValue })
+            where held[child] == nil && child != parent && !reaches(from: parent, to: child, in: held) { held[child] = parent }
+        return held
+    }
+
+    /// `pass` as the settings shape it: the tree shows while `sidebar.sessionTree` is on, or while lineage nesting is
+    /// on and some workspace has a parent; it nests only while nesting is on (off, every workspace is top level), and
+    /// GitHub is asked only when `reads`. Nesting with no lineage shows no tree, so the list lays out exactly as with
+    /// nesting off: the layouts that stand aside for the tree (Projects and Recents, the Settled fold, the one-row
+    /// insert) keep working until an agent starts a session.
+    static func shaped(_ pass: Pass, sessionTree: Bool, nests: Bool, reads: Bool) -> Pass {
+        var pass = pass
+        (pass.showsTree, pass.readsPullRequests) = (sessionTree || (nests && !pass.state.parents.isEmpty), reads)
+        if !nests { pass.state.parents = [:] }
+        return pass
+    }
+
     /// The listed workspaces' chats now: only workspaces new to the list are read (their own observations
     /// keep the rest); the joined list is written only when it changed.
-    private func settle() {
+    func settle() {
         guard let observed else { return }
         let chats = observed.items(for: listed, id: { "\(ObjectIdentifier($0))" })
         if joined.chats != chats { joined.chats = chats }
@@ -157,7 +232,7 @@ public final class SidebarSessionTreeFeed {
 
     /// `pass` into `tree`: the badges whenever the feed runs, the tree itself only while it shows.
     static func publish(_ pass: Pass?, to tree: SidebarSessionTree) {
-        let state = pass?.showsTree == true ? pass?.state : nil
+        let state = tree.pinningFixture(pass?.showsTree == true ? pass?.state : nil)
         if tree.state != state { tree.state = state }
         let badges = pass?.state.pullRequests ?? [:]
         if tree.pullRequests != badges { tree.pullRequests = badges }
@@ -234,6 +309,7 @@ public final class SidebarSessionTreeFeed {
         }
         var state = SidebarSessionTreeState()
         var agentStates: [SidebarWorkspaceID: SidebarAgentState] = [:]
+        var localSessions: [SidebarWorkspaceID: [String]] = [:]
         var asks: Set<String> = []
         // Even daemon-provided lineage can be cyclic after a corrupted replay or two peers
         // reporting each other as parent. Keep the same cycle guard as recorded fallbacks:
@@ -257,6 +333,7 @@ public final class SidebarSessionTreeFeed {
             }
             // The strongest of its agents' states: one waiting on you outranks one still running.
             if let state = shown.map({ Self.state($0.state) }).max() { agentStates[id] = state }
+            localSessions[id] = refs.compactMap(\.session)
             let wanted = Self.asks(links: shown)
             asks.formUnion(wanted)
             state.pullRequests[id] = Self.badge(wanted, answers: pullRequests)
@@ -277,7 +354,9 @@ public final class SidebarSessionTreeFeed {
                 state.parents[id] = parent
             }
         }
-        return Pass(state: state, asks: asks)
+        var pass = Pass(state: state, asks: asks)
+        pass.localSessions = localSessions
+        return pass
     }
 
     /// True when following `parents` up from `start` reaches `target` (a new edge target -> start would loop).
@@ -340,140 +419,5 @@ public final class SidebarSessionTreeFeed {
                                       number: pullRequest.number, title: pullRequest.title, state: state,
                                       additions: pullRequest.additions, deletions: pullRequest.deletions,
                                       createdAt: pullRequest.createdAt)
-    }
-}
-
-/// The pull request of each session folder's branch and of each pull request URL a session opened,
-/// for the sidebar's session tree: read with the chat header's reader (two gh calls at a time, never
-/// prompting), at most once every five minutes per folder or URL: when the tree passes again (a
-/// lane or a workspace changed), and once every five minutes on its own while the tree shows
-/// open pull requests (an idle session's CI can still fail). A folder is one `gh pr view` there; every stale github.com URL
-/// goes in one batched GraphQL read (`read(urls:)`), never one call per pull request; a failed read
-/// keeps the last answers. The
-/// chat header's chip shares those two calls, so the sidebar asks seldom and never stalls it.
-@MainActor @Observable
-final class SidebarPullRequestStore {
-    /// By folder or URL; a folder whose branch has no pull request has none.
-    private(set) var answers: [String: AgentPanePullRequest] = [:]
-    @ObservationIgnored private var asked: [String: ContinuousClock.Instant] = [:]
-    @ObservationIgnored private var asking: Set<String> = []
-    /// Failed reads in a row, by URL: each doubles its wait, up to ``maximumBackoff``.
-    @ObservationIgnored private var failures: [String: Int] = [:]
-    /// The most doublings of `freshness` a failing URL waits (5 minutes become 80).
-    static let maximumBackoff = 4
-    @ObservationIgnored private let reader: AgentChatPullRequestReader
-    /// What the tree showed last, read again by ``recheck``.
-    @ObservationIgnored private var shown: Set<String> = []
-    /// Reads `shown` again once `freshness` passes, though nothing in the tree changed.
-    @ObservationIgnored private let recheck = DemandTimer(owner: "sidebar.pullRequests.recheck")
-    @ObservationIgnored private let freshness: Duration
-
-    init(reader: AgentChatPullRequestReader = AgentChatPullRequestReader(), freshness: Duration = .seconds(300)) {
-        self.reader = reader
-        self.freshness = freshness
-    }
-
-    /// Asks again for each of `asks` (a folder, or a pull request's `https://` URL) whose answer is
-    /// missing or older than `freshness`.
-    func refresh(_ asks: Set<String>) {
-        refresh(asks, onlyInFlight: false)
-    }
-
-    /// `onlyInFlight` is the recheck: it reads again only the open or draft pull requests, since a
-    /// folder without one or a merged or closed one changes only with a lane or a workspace.
-    private func refresh(_ asks: Set<String>, onlyInFlight: Bool) {
-        shown = asks
-        // Drop what the tree no longer shows (closed workspaces, ended sessions).
-        let kept = asks.union(asking)
-        let pruned = answers.filter { kept.contains($0.key) }
-        if pruned.count != answers.count { answers = pruned } // a set always notifies the tree's observation
-        asked = asked.filter { kept.contains($0.key) }
-        failures = failures.filter { kept.contains($0.key) }
-        scheduleRecheck()
-        let stale = asks.filter { key in
-            !asking.contains(key) && !isSettled(key) && (!onlyInFlight || inFlight(key)) && asked[key].map { ContinuousClock.now - $0 >= wait(key) } ?? true
-        }
-        let urls = stale.filter { $0.hasPrefix("https://") }.sorted()
-        for folder in stale.subtracting(urls).sorted() { ask(folder) }
-        if !urls.isEmpty { ask(urls: urls) }
-    }
-
-    private func ask(_ folder: String) {
-        asking.insert(folder)
-        asked[folder] = .now
-        let reader = reader
-        // task-owner: one gh read per stale folder; its answer lands in `answers`.
-        Task { [weak self] in
-            let answer = await reader.read(in: folder)
-            guard let self else { return }
-            asking.remove(folder)
-            if answers[folder] != answer { answers[folder] = answer }
-            scheduleRecheck()
-        }
-    }
-
-    private func ask(urls: [String]) {
-        asking.formUnion(urls)
-        for url in urls { asked[url] = .now }
-        let reader = reader
-        // task-owner: one batched gh read for every stale URL; the answers land in `answers`.
-        Task { [weak self] in
-            let read = await reader.read(urls: urls)
-            guard let self else { return }
-            asking.subtract(urls)
-            // A URL whose read failed keeps its last answer and waits longer; one GitHub has no pull
-            // request for clears.
-            for url in urls {
-                guard let answer = read[url] else {
-                    failures[url, default: 0] += 1
-                    continue
-                }
-                failures[url] = nil
-                if answers[url] != answer { answers[url] = answer }
-            }
-            scheduleRecheck()
-        }
-    }
-
-    /// Keeps the recheck pending while the tree shows an open or draft pull request, else stops it.
-    /// It runs on every refresh and again when an answer lands: the first answer is what makes a
-    /// shown pull request open, and the store reads it again then without waiting for the tree.
-    private func scheduleRecheck() {
-        if freshness > .zero, shown.contains(where: inFlight) {
-            recheck.scheduleIfIdle(after: freshness) { @MainActor [weak self] in
-                guard let self else { return }
-                refresh(shown, onlyInFlight: true)
-            }
-        } else {
-            recheck.cancel()
-        }
-    }
-
-    /// Whether the five-minute recheck is pending.
-    var rechecks: Bool { recheck.isScheduled }
-
-    /// Stops the recheck: the tree is off.
-    func stop() {
-        shown = []
-        recheck.cancel()
-    }
-
-    /// A merged pull request's URL: it never changes again, so it is not asked again. (A closed one
-    /// can be reopened; a folder's branch can get a new pull request after one merges, so both are.)
-    func isSettled(_ key: String) -> Bool {
-        key.hasPrefix("https://") && answers[key]?.state == "merged"
-    }
-
-    /// A shown pull request whose CI or review can still change on its own (open or draft): what
-    /// keeps the five-minute recheck. A folder without one, or a merged or closed one, changes only
-    /// with a lane or a workspace, which passes the tree again anyway.
-    func inFlight(_ key: String) -> Bool {
-        guard let state = answers[key]?.state else { return false }
-        return state != "merged" && state != "closed"
-    }
-
-    /// How long `key`'s answer stays fresh: `freshness`, doubled for each failed read in a row.
-    func wait(_ key: String) -> Duration {
-        freshness * (1 << min(failures[key] ?? 0, Self.maximumBackoff))
     }
 }

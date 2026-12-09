@@ -1,4 +1,6 @@
 import AppKit
+import CmuxNextDesign
+import QuartzCore
 
 /// One internal drag reorder in the workspace list (`SidebarListView.Drag`):
 /// the lifted rows, the card, and the slot or row the drop would take.
@@ -16,6 +18,12 @@ final class SidebarListDrag {
     var grabOffsetX: CGFloat = 0
     let gapHeight: CGFloat
     let lift: DragLiftView
+    /// A lifted group's rows on the card (`SidebarLiftBlockView`): each gets its view when it can first be seen.
+    var liftBlock: SidebarLiftBlockView?
+    /// When the drag lifted (`CACurrentMediaTime`).
+    let liftedAt = CACurrentMediaTime()
+    /// How long after the lift a cut card may still show rows past its cut (the cut runs on the move spring).
+    static let liftSettles: CFTimeInterval = 1
     /// A workspace card's head row height (`head`, its first lifted row):
     /// the card may carry more rows below it, but drops resolve against the
     /// head alone, as for a one-row card, so its centre can still reach a
@@ -55,11 +63,16 @@ final class SidebarListDrag {
     /// The last pointer y in the list and the drag's vertical direction.
     var lastY: CGFloat = 0, movingUp = false
     /// The sidebar document's drag (sidebar-v2 S5): the moved items, the
-    /// acceptance table from the drag's one `drag_begin`, the geometry built
-    /// once over the list without the dragged rows, and the move a drop makes.
+    /// acceptance table from the drag's one `drag_begin`, the geometry over
+    /// the list without the dragged rows, and the move a drop makes.
     var docItems: [String]?
     var docAcceptance: [String: SidebarDocAcceptance] = [:]
-    var docGeometry: (SidebarDragGeometry, [String: SidebarRow])?
+    var docGeometry: SidebarDocDragGeometry?
+    /// A lone chat's row: the machines its Move to… reaches (`SidebarModel.chatMoveTargets`), read once at the
+    /// drag's begin, and the slot on one of them the pointer is over, which the document refuses (another machine)
+    /// and the drop sends as a `.reorder` the chat move takes.
+    var chatMoveTargets: [MachineID] = []
+    var chatMove: DropPosition?
     /// The list structure (`SidebarModel.sectionsRevision`) `docGeometry` was built for.
     var geometryRevision: UInt64 = 0
     var docTarget: SidebarDocTarget? {
@@ -104,6 +117,11 @@ final class SidebarListDrag {
     var landingThen: (@MainActor () -> Void)?
     /// Where the landing card was when its flight began (or a retarget's began), so its whole path counts as under it.
     var flightStart: NSRect?
+    /// A Pin or Unpin flight (`SidebarListView+PinFlight`): the workspace it carries, whether it goes into Pinned, and
+    /// the card's pictures.
+    var pinFlight: SidebarPinFlight?
+    /// The trackpad tick each time the drop's slot moves (`SidebarDragSlot`, fed by every drag look).
+    var haptics = DragReorderHaptics<SidebarDragSlot>(pattern: SidebarDragSlot.pattern)
     init(payload: DragPayload, grabbedKey: SidebarRowKey, hiddenKeys: Set<SidebarRowKey>, grabOffsetY: CGFloat, gapHeight: CGFloat, lift: DragLiftView, head: CGFloat? = nil,
          target: DropTarget?) {
         self.payload = payload
@@ -121,22 +139,26 @@ final class SidebarListDrag {
     /// `displayed`), or nil to keep the last target; records the probe.
     /// Spec 1780d02: the card's centre decides over a loose row, the leading
     /// edge elsewhere (DropResolver.DragRules).
-    func resolve(card: CGRect, displayed: SidebarLayout, base: SidebarLayout, rules: DropResolver.DragRules?) -> DropTarget?? {
-        let leading = movingUp ? card.minY : card.maxY
-        guard let resolved = rules?.resolve(centreY: card.midY, leadingY: leading, gapY: displayed.gapY, gapHeight: displayed.gapShift) else {
-            noteProbe(nil, card: card, displayed: displayed, base: base)
+    /// `dropY` maps a card point (display y) to the y it drops at: the list's `dropY(_:)`, so a point on the stuck
+    /// header drops on the header, not on the row its veil covers.
+    func resolve(card: CGRect, displayed: SidebarLayout, base: SidebarLayout, rules: DropResolver.DragRules?,
+                 dropY: (CGFloat) -> CGFloat = { $0 }) -> DropTarget?? {
+        let leading = dropY(movingUp ? card.minY : card.maxY)
+        let centre = dropY(card.midY)
+        guard let resolved = rules?.resolve(centreY: centre, leadingY: leading, gapY: displayed.gapY, gapHeight: displayed.gapShift) else {
+            noteProbe(nil, centre: centre, leading: leading, displayed: displayed, base: base)
             return nil
         }
-        noteProbe(resolved.probe, card: card, displayed: displayed, base: base, target: resolved.target)
+        noteProbe(resolved.probe, centre: centre, leading: leading, displayed: displayed, base: base, target: resolved.target)
         return .some(resolved.target)
     }
 
     /// Records the drop probe (debug.sidebar_rows "drop"): the card point
     /// that decided (`used`, nil when none could), its row and zone.
-    private func noteProbe(_ used: DropResolver.DragProbe?, card: CGRect, displayed: SidebarLayout, base: SidebarLayout,
+    private func noteProbe(_ used: DropResolver.DragProbe?, centre: CGFloat, leading: CGFloat, displayed: SidebarLayout, base: SidebarLayout,
                    target: DropTarget? = nil) {
         let edge = used == .centre ? "centre" : (movingUp ? "top" : "bottom")
-        let displayY = used == .centre ? card.midY : (movingUp ? card.minY : card.maxY)
+        let displayY = used == .centre ? centre : leading
         guard used != nil, let y = DropResolver.baseY(forDisplayY: displayY, gapY: displayed.gapY, gapHeight: displayed.gapShift) else {
             probe = SidebarDropProbe(edge: edge, displayY: displayY, target: self.target.map { String(describing: $0) })
             return

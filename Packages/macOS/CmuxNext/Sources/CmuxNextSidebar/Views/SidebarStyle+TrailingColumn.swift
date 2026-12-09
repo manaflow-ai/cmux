@@ -10,14 +10,31 @@ extension SidebarStyle {
     /// `lead` sits `contentInset` inside the highlight, the padding the row's text has above and below it (Lawrence
     /// 2026-11-09: even on all four sides), and an iconless title starts there (Lawrence 2026-10-23: as far left as the
     /// row allows). The trailing line is `trailingCenterInset` inside the fill, mirroring that inset.
+    ///
+    /// Everything but the row's own width, depth and offset comes from the look (the density, the text size, the type
+    /// scale, a look's metrics, the Sidebar Row Tuner), so it is derived once per look change and shared by every row
+    /// (`SidebarStyleMemos`): a workspace row's layout reads the columns from six places, and each read derived about
+    /// ten tokens through the row inset, Home's glyph and the title font again (52 samples of 194 in the layout pass
+    /// while scrolling 1,450 workspaces, sample-scroll 2026-12-07).
     static func columns(rowWidth: CGFloat, depth: Int = 0, leadingOffset: CGFloat = 0) -> SidebarColumns {
-        SidebarColumns(rowWidth: rowWidth, comfortable: SidebarDensityTokens.isComfortable,
-                       depth: depth, leadingOffset: leadingOffset,
+        var columns = SidebarStyleMemos.columns.value { derivedColumns }
+        (columns.rowWidth, columns.depth, columns.leadingOffset) = (rowWidth, depth, leadingOffset)
+        return columns
+    }
+
+    /// The look's columns at no width, depth or offset, worked out from their inputs without the memo.
+    static var derivedColumns: SidebarColumns {
+        SidebarColumns(rowWidth: 0, comfortable: SidebarDensityTokens.isComfortable,
                        leadingInset: LayoutGrid.sidebarLead - contentInset,
                        trailingCenterInset: trailingCenterInset, minIconBox: iconBox,
                        minTrailingCenterInset: minTrailingCenterInset,
-                       iconBoxOverride: SidebarRowTuning.iconColumn.tunable.override ?? Metrics.densityToken("sidebarIconColumn").map { _ in iconBox },
+                       iconBoxOverride: iconColumnOverride,
                        gap: SidebarRowTuning.glyphGap.value, trailingPitch: trailingSlotPitch)
+    }
+
+    /// The icon column's width when the tuner or the density sets it, over the grid's rule.
+    static var iconColumnOverride: CGFloat? {
+        SidebarRowTuning.iconColumn.tunable.override ?? Metrics.densityToken("sidebarIconColumn").map { _ in iconBox }
     }
 
     static var trailingSlotSide: CGFloat { controlSize }
@@ -111,23 +128,11 @@ extension SidebarStyle {
     /// The step between neighbouring trailing slots' centers: a control and the controls' gap. Slot 0 is the column;
     /// slot 1 (a hovered row's more, a header's more) and slot 2 (a header's +) step left by
     /// this one pitch, so ⋮ ✕ on a hovered row and + ⋮ ⌄ on a group header fall on the same lines (Leo 2026-10-29:
-    /// "I SAID THE SHIT WAS MISALIGNED LAST FUCCKING NIGHT"; a hovered row stepped 22 pt then 20 pt).
+    /// "I said the stuff was misaligned last night"; a hovered row stepped 22 pt then 20 pt).
     static var trailingSlotPitch: CGFloat { trailingSlotSide + trailingControlGap }
 
     /// One tenth of a button between adjacent hover squares.
     static var trailingControlGap: CGFloat { trailingSlotSide / 10 }
-
-    /// The center x of trailing slot `slot` (0 is the column) in a row of `rowWidth`.
-    static func trailingSlotCenterX(rowWidth: CGFloat, slot: Int) -> CGFloat {
-        trailingColumnCenterX(rowWidth: rowWidth) - CGFloat(slot) * trailingSlotPitch
-    }
-
-    /// Where the controls left of a column mark end: one slot gap left of the column's slot, so the next control
-    /// centers on slot 1. A mark wider than the slot (a badge stack) pushes them left of its own start instead.
-    static func trailingAfterColumnMark(markMinX: CGFloat, rowWidth: CGFloat) -> CGFloat {
-        let start = trailingColumnStart(rowWidth: rowWidth)
-        return markMinX >= start - 0.01 ? start - Metrics.space1 : markMinX - Metrics.space2
-    }
 
     /// `value` on the nearest backing pixel: a mark centered on the column stays within half a pixel of it. Flooring
     /// to whole points (the row badge did) put the unread dot up to a point left of the ✕ and the status above it.

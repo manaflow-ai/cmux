@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "bgTask.finishedUnverified" : {
+      "comment" : "Agent pane: transcript note when a shell the agent ran in the background exited 0 but its exit may not be its command's own (a pipe with no pipefail); {command} is the shell command",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "انتهت مهمة الخلفية، لم يتم التحقق من رمز الخروج: {command}"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Pozadinski zadatak završen, izlaz nije provjeren: {command}"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Baggrundsopgave færdig, exitkode ikke bekræftet: {command}"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hintergrundaufgabe beendet, Exit-Code nicht bestätigt: {command}"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Background task finished, exit not verified: {command}"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tarea en segundo plano terminada, salida no verificada: {command}"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tâche en arrière-plan terminée, code de sortie non vérifié : {command}"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Attività in background completata, uscita non verificata: {command}"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "バックグラウンドタスク完了（終了コード未確認）: {command}"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "កិច្ចការផ្ទៃខាងក្រោយបានបញ្ចប់ មិនទាន់ផ្ទៀងផ្ទាត់ការចាកចេញ៖ {command}"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "백그라운드 작업 완료, 종료 코드 미확인: {command}"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bakgrunnsoppgave ferdig, avslutningskode ikke bekreftet: {command}"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zadanie w tle zakończone, kod wyjścia niezweryfikowany: {command}"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tarefa em segundo plano concluída, saída não verificada: {command}"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Фоновая задача завершена, код выхода не проверен: {command}"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "งานเบื้องหลังเสร็จแล้ว ยังไม่ได้ยืนยันรหัสออก: {command}"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Arka plan görevi bitti, çıkış kodu doğrulanmadı: {command}"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Фонове завдання завершено, код виходу не перевірено: {command}"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tác vụ nền đã xong, chưa xác minh mã thoát: {command}"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "后台任务已完成，退出码未经验证：{command}"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "背景工作已完成，結束代碼未經驗證：{command}"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -9,7 +9,7 @@ import Testing
 /// send-back path stood in for: every key typed while the page answers reaches the page once, in order, or is a hint
 /// key; the answer's bound never sends hint letters to a page with no text field; a key Chromium sends back is the
 /// page's even when Chromium loaded after the first key.
-@MainActor @Suite(.serialized, .closesItsWindows) struct LinkHintControllerTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct LinkHintControllerTests {
     /// An answer the test gives when it chooses.
     @MainActor private final class Answer<Value: Sendable> {
         private var waiter: CheckedContinuation<Value?, Never>?

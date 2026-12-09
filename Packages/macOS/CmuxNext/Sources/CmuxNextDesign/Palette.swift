@@ -101,6 +101,11 @@ public struct Palette {
 
     /// Hover fill for rows and tabs.
     public static var hoverFill: NSColor { color(\.hoverFill, dynamic: PaletteDynamic.hoverFill) }
+    /// A grouped form's rows at rest (an info panel's groups, ``ThemeTokens/groupFill``); not a hover state.
+    public static var groupFill: NSColor { color(\.groupFill, dynamic: PaletteDynamic.groupFill) }
+    /// A grouped form's edge where its fill could not be full strength (``ThemeTokens/groupStroke``).
+    /// Clear under `appearance.borders` none (`Borders`).
+    public static var groupStroke: NSColor { Borders.color(color(\.groupStroke, dynamic: PaletteDynamic.groupStroke)) }
     /// Selected row or tab fill. Replaces the system blue selection.
     public static var selectionFill: NSColor { color(\.selectionFill, dynamic: PaletteDynamic.selectionFill) }
     /// The selected folder tab (the flush corner's tab that runs into the content card, `TabCell`): the
@@ -118,7 +123,7 @@ public struct Palette {
     /// contrast near 0). The tab keeps ``selectionFill`` there, so a selected tab always reads as selected.
     public static var folderTabFill: NSColor? {
         let tokens = ThemeContext.active ?? ThemeScope.app.tokens
-        guard Metrics.mainPaneChromeShade(isDark: tokens.isDark) >= Metrics.folderTabMinimumShade else { return nil }
+        guard Metrics.mainPaneChromeShade(isDark: tokens.isDark, tokens: tokens) >= Metrics.folderTabMinimumShade else { return nil }
         return paneFill
     }
     /// Multi-selected rows that are not the active one.
@@ -237,4 +242,13 @@ public struct Palette {
         let rgb = tokens[keyPath: keyPath]
         return (opaque ? rgb.withAlpha(1) : rgb).nsColor
     }
+}
+
+extension NSColor {
+    /// The color with its alpha on a 1/255 step, as an 8-bit drawing keeps it. A layer's fill keeps the exact alpha,
+    /// so one translucent color read one level apart in a layer and in a drawn view: the selection fill (alpha about
+    /// 0.072) over the default dark theme drew #212327 as a strip tab's or the address bar's layer and #212326 in the
+    /// vertical tab list (Lucas 2026-12-05: "make sure the omnibar is #212326"). A layer fill that takes this draws
+    /// what the drawn views draw.
+    public var onByteAlpha: NSColor { withAlphaComponent((alphaComponent * 255).rounded() / 255) }
 }

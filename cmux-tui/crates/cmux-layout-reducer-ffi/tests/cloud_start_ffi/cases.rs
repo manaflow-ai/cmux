@@ -72,6 +72,22 @@ fn the_start_checks_answer() {
     assert_eq!(wait(60_000, false), json!({"next": "unread"}));
     assert_eq!(wait(0, true), json!({"next": "proceed"}));
     assert_eq!(
+        call(
+            c"cloud_start_pane_recovery",
+            &json!({"code": "cloud.list_unread", "retryable": false, "reruns": 0, "elapsedMs": 0}),
+        )
+        .1,
+        json!({"next": "rerun", "pauseMs": 5000, "class": "ListUnread"})
+    );
+    assert_eq!(
+        call(
+            c"cloud_start_pane_recovery",
+            &json!({"code": "cloud.signed_out", "retryable": true, "reruns": 0, "elapsedMs": 0}),
+        )
+        .1,
+        json!({"next": "surface"})
+    );
+    assert_eq!(
         call(c"cloud_folder_too_broad", &json!({"root": "/Users/me", "home": "/Users/me"})).1,
         json!({"tooBroad": true})
     );
@@ -143,6 +159,47 @@ fn the_machine_route_op_names_its_command_and_judges_the_report() {
     assert_eq!(judged(&ok.to_string()), json!("ready"));
     let login = json!({"ok": false, "holds_credential": true, "agents": {}});
     assert_eq!(judged(&login.to_string()), json!("holds_credential"));
+}
+
+/// The spare's warm-home command carries the person's recent shapes from this Mac's acpmux home,
+/// and only the default warm when there is no home or file.
+#[test]
+fn the_warm_home_op_sends_the_persons_recent_shapes() {
+    let home = std::env::temp_dir().join(format!("ffi-warm-home-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let file = json!({"spares": [{"harness": "codex", "cwd": "/w", "model": "gpt-5.5", "usedAtMs": 1000}]});
+    std::fs::write(home.join("pool-spares.json"), file.to_string()).unwrap();
+    let (code, got) =
+        call(c"cloud_warm_home", &json!({"acpmuxHome": home.to_str().unwrap(), "nowMs": 2000.0}));
+    assert_eq!(code, OK);
+    let command = got["command"].as_str().unwrap();
+    assert!(command.contains("acp --json warm-home --wait --shape 'codex:gpt-5.5'"), "{command}");
+    assert_eq!(got["shapes"], json!([{"harness": "codex", "model": "gpt-5.5"}]));
+    let bare = call(c"cloud_warm_home", &json!({})).1;
+    assert!(bare["command"].as_str().unwrap().contains("warm-home --wait 2>/dev/null"));
+    // The person's setup in the given home goes in the same command, before the warm.
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(home.join(".claude/CLAUDE.md"), "Use tabs.\n").unwrap();
+    let with =
+        call(c"cloud_warm_home", &json!({"home": home.to_str().unwrap(), "nowMs": 2000.0})).1;
+    assert_eq!(with["setupFiles"], json!([".claude/CLAUDE.md"]));
+    let command = with["command"].as_str().unwrap();
+    assert!(command.find(" sh -c ").unwrap() < command.find("warm-home").unwrap(), "{command}");
+    let cmd = call(c"cloud_warm_home", &json!({"claudeAuth": "team"})).1;
+    let cmd = cmd["command"].as_str().unwrap();
+    assert!(
+        cmd.contains("warm-home --wait --claude-team-route 2>/dev/null; rc=$?; [ \"$rc\" = 2 ] &&"),
+        "{cmd}"
+    );
+    let cmd = call(c"cloud_warm_home", &json!({"claudeAuth": "own"})).1;
+    let cmd = cmd["command"].as_str().unwrap();
+    assert!(
+        cmd.contains(
+            "warm-home --wait --claude-machine-login 2>/dev/null; rc=$?; [ \"$rc\" = 2 ] &&"
+        ),
+        "{cmd}"
+    );
+    std::fs::remove_dir_all(&home).unwrap();
 }
 
 /// The pre-approval token's two ops round-trip the state the app keeps, numbers as Swift's `JSONValue` sends them.

@@ -84,7 +84,7 @@ use super::open_guard::sidecar_path;
 use super::{WorkspaceRegistry, meta_value};
 
 pub(crate) use mode::CleanupMode;
-pub(crate) use pruned::{PRUNED_RANGES_SCHEMA, pruned_gap};
+pub(crate) use pruned::{PRUNED_RANGES_SCHEMA, pruned_gap, pruned_head};
 #[cfg(test)]
 pub(crate) use stage::stage_registry;
 pub(crate) use stage::{StageControl, StageOutcome, stage_registry_in};
@@ -173,7 +173,7 @@ fn disk_margin() -> u64 {
 }
 
 /// Journal tables the swap rebuilds; every other table is copied as is.
-const REBUILT_TABLES: [&str; 7] = [
+const REBUILT_TABLES: [&str; 8] = [
     "session_journal",
     "journal_segments",
     "journal_segment_kinds",
@@ -181,6 +181,7 @@ const REBUILT_TABLES: [&str; 7] = [
     // the reducer record backfill, which starts over when its cursor's
     // segment is gone.
     "journal_segment_reducer_records",
+    "journal_segment_reducer_packs",
     "journal_subject_index",
     "journal_event_index",
     "journal_pruned_ranges",

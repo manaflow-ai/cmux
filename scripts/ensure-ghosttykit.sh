@@ -92,7 +92,7 @@ if ! git -C ghostty diff --quiet --ignore-submodules=all HEAD -- || [[ -n "$UNTR
           [[ -n "$path" ]] || continue
           printf 'path=%s\n' "$path"
           hash_file "$PROJECT_DIR/ghostty/$path"
-        done <<< "$UNTRACKED_FILES"
+        done < <(printf '%s\n' "$UNTRACKED_FILES")
       fi
     } | hash_stdin
   )"
@@ -134,7 +134,7 @@ print_sanitized_lock_error() {
       line="${line//$HOME/~}"
     fi
     printf '  %s\n' "$line" >&2
-  done <<< "$LOCK_MKDIR_ERR"
+  done < <(printf '%s\n' "$LOCK_MKDIR_ERR")
 }
 lock_mkdir_failed_because_contention() {
   if [[ -d "$LOCK_DIR" ]]; then
@@ -270,6 +270,14 @@ else
     if [[ -x "$SCRIPT_DIR/ensure-metal-toolchain.sh" ]]; then
       "$SCRIPT_DIR/ensure-metal-toolchain.sh"
     fi
+    # Ghostty's packages from our mirror first, under bounded retries, so the
+    # build never fetches from deps.files.ghostty.org itself (one failed TLS
+    # handshake there failed nightly-next run 45594076083). In CI a failure
+    # stops here; on a dev Mac the build fetches what is still missing.
+    if [[ "${CMUX_GHOSTTY_PREFETCH:-1}" != 0 ]] && ! "$SCRIPT_DIR/cmux-next/zig-fetch-all.sh" ghostty; then
+      [[ "${CI:-}" != true ]] || { echo "error: could not put Ghostty's Zig packages in the cache from the mirror" >&2; exit 1; }
+      echo "warning: Ghostty Zig package prefetch failed; the build fetches what it lacks" >&2
+    fi
     (
       cd ghostty
       # -Di18n=false: compiling Ghostty's .po catalogs needs gettext's
@@ -321,5 +329,11 @@ if [[ -f "$MACOS_ARCHIVE" ]]; then
   "$XCODE_RANLIB" "$MACOS_ARCHIVE"
 fi
 
-echo "==> Creating symlink for GhosttyKit.xcframework..."
-ln -sfn "$CACHE_XCFRAMEWORK" GhosttyKit.xcframework
+# Re-linking an unchanged target gives the link and the checkout root new mtimes, and Xcode then
+# re-plans the build (a new build description) and recopies every resource bundle.
+if [[ -L GhosttyKit.xcframework && "$(readlink GhosttyKit.xcframework)" == "$CACHE_XCFRAMEWORK" ]]; then
+  echo "==> GhosttyKit.xcframework already links to $CACHE_XCFRAMEWORK"
+else
+  echo "==> Creating symlink for GhosttyKit.xcframework..."
+  ln -sfn "$CACHE_XCFRAMEWORK" GhosttyKit.xcframework
+fi

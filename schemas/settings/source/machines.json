@@ -1,5 +1,5 @@
 {
-  "$comment": "Settings rows of this Mac's machines, phones, Cloud and connectors (Computer Use, free model, SSH links, Cloud workspaces, iPhone, Mac Screen, cmux Remote, Device Hub, iMessage). Each list is one run of rows in SettingsSchema.all; gen-settings-sources.py writes the Swift (SettingsSchema+Machines*.generated.swift).",
+  "$comment": "Settings rows of this Mac's machines, phones, Cloud and connectors (Computer Use, free model, SSH links, Cloud workspaces, worktree and build cache cleanup, iPhone, Mac Screen, cmux Remote, Device Hub, iMessage). Each list is one run of rows in SettingsSchema.all; gen-settings-sources.py writes the Swift (SettingsSchema+Machines*.generated.swift).",
   "lists": [
     {
       "name": "computerUse",
@@ -115,23 +115,7 @@
             "org.keepassxc.KeePassXC",
             "1password",
             "bitwarden",
-            "com.apple.systempreferences",
-            "com.apple.Terminal",
-            "com.googlecode.iterm2",
-            "com.mitchellh.ghostty",
-            "net.kovidgoyal.kitty",
-            "com.github.wez.wezterm",
-            "org.alacritty",
-            "dev.warp.*",
-            "windowsterminal.exe",
-            "cmd.exe",
-            "powershell.exe",
-            "pwsh.exe",
-            "org.gnome.Terminal",
-            "org.gnome.Ptyxis",
-            "org.kde.konsole",
-            "com.cmuxterm.app",
-            "com.cmuxterm.app.*"
+            "com.apple.systempreferences"
           ],
           "keywords": [
             "computer use",
@@ -312,7 +296,7 @@
               "note": "OpenAI's reference loop: no wait."
             }
           ],
-          "default": "adaptive",
+          "default": "openai",
           "swift_enum": {
             "name": "ComputerUseSettle"
           },
@@ -350,6 +334,57 @@
             "agent activity",
             "screenshot",
             "chat"
+          ]
+        },
+        {
+          "key": "computerUse.floatingPreview",
+          "note": "Prototype: a floating, non-activating panel over every app with the live preview; the menu bar's Computer Use menu shows and hides it. Needs computerUse.livePreview (the worker streams no frame without it).",
+          "title": {
+            "key": "settings.computerUse.floatingPreview",
+            "text": "Floating Live Preview"
+          },
+          "help": {
+            "key": "settings.computerUse.floatingPreview.help",
+            "text": "A live view of the app an agent uses, floating over every app. Drag it anywhere; hide it from the menu bar."
+          },
+          "summary": {
+            "key": "settings.computerUse.floatingPreview.summary",
+            "text": "Shows the app an agent uses in a floating panel"
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "computer use",
+            "live preview",
+            "floating",
+            "picture in picture",
+            "preview"
+          ]
+        },
+        {
+          "key": "computerUse.whileLocked",
+          "note": "Off by default. On, while the screen is locked the engine still runs app and window lists, window captures by window id and background input to a window; foreground input, display captures, launches and permission prompts stay refused with mac_locked (cmux_computer_use::locked; cmuxterm-hq docs/design/locked-screen-computer-use.md).",
+          "title": {
+            "key": "settings.computerUse.whileLocked",
+            "text": "Keep Working While Locked"
+          },
+          "help": {
+            "key": "settings.computerUse.whileLocked.help",
+            "text": "Agents keep seeing and using app windows while this Mac is locked. Anything that needs the desktop or the pointer waits for you to unlock."
+          },
+          "summary": {
+            "key": "settings.computerUse.whileLocked.summary",
+            "text": "Lets agents use app windows while the Mac is locked"
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "computer use",
+            "locked",
+            "lock screen",
+            "screen lock",
+            "background",
+            "while locked"
           ]
         },
         {
@@ -500,6 +535,41 @@
       ]
     },
     {
+      "name": "hosts",
+      "section": "machines",
+      "group": {
+        "key": "settings.group.sshLinks",
+        "text": "SSH Links"
+      },
+      "note": "Hosts declared by hand (CMUX-673): a label and the ssh endpoints tried in order, with an optional icon and id. cmux-config hosts.rs owns the rule; `cmux hosts list|check` reads them.",
+      "rows": [
+        {
+          "key": "machines.hosts",
+          "note": "A list of {label, endpoints | endpoint, icon?, id?}; labels are unique ignoring case. Edited in cmux-next.json, so it stays off the Settings page.",
+          "title": {
+            "key": "settings.machines.hosts",
+            "text": "Hosts"
+          },
+          "help": {
+            "key": "settings.machines.hosts.help",
+            "text": "Computers you reach over ssh, each a label and the addresses tried in order. cmux hosts check says which ones answer."
+          },
+          "kind": "text",
+          "swift_owner": "HostsSetting",
+          "default": [],
+          "keywords": [
+            "hosts",
+            "machines",
+            "computers",
+            "ssh",
+            "remote",
+            "endpoints"
+          ],
+          "page_hidden": "a list of host objects, edited in cmux-next.json"
+        }
+      ]
+    },
+    {
       "name": "cloud",
       "section": "machines",
       "group": {
@@ -508,131 +578,281 @@
       },
       "rows": [
         {
-          "key": "cloud.newWorkspacesInCloud",
-          "name": "inCloud",
+          "key": "cloud.useMyGitHubLogin",
+          "name": "useMyGitHubLogin",
+          "note": "Off by default (opt-in): when turned on, a Cloud start carries this Mac's GitHub CLI (gh) login to the person's own machine as a fallback when the cmux GitHub App does not cover a repository; the cmux GitHub App is always tried first. Only the person's own settings file turns it on or off; an administrator may only turn it off.",
           "title": {
-            "key": "settings.cloud.newWorkspacesInCloud",
-            "text": "Run New Workspaces in Cloud"
+            "key": "settings.cloud.useMyGitHubLogin",
+            "text": "Use My GitHub Login on Cloud Machines"
           },
           "help": {
-            "key": "settings.cloud.newWorkspacesInCloud.help",
-            "text": "Each new workspace gets its own Cloud machine, and its chats run there."
+            "key": "settings.cloud.useMyGitHubLogin.help",
+            "text": "Off by default. Turn this on to carry this Mac’s GitHub CLI (gh) login to your own Cloud machines as a fallback when the cmux GitHub App does not cover a repository. Team policies always win. To remove a shared login, run cmux github login forget on that machine."
           },
           "kind": "toggle",
           "default": false,
           "keywords": [
             "cloud",
-            "vm",
-            "remote",
-            "machine",
-            "new workspace",
-            "cmd-n",
-            "agent",
-            "local",
-            "toggle"
+            "github",
+            "gh",
+            "login",
+            "git",
+            "clone",
+            "push",
+            "token",
+            "repository",
+            "sign in",
+            "account"
           ]
         },
         {
-          "key": "cloud.newWorkspaceFolder",
-          "name": "folder",
-          "note": "What a new Cloud workspace starts with.",
+          "key": "cloud.githubAuthMode",
+          "name": "githubAuthMode",
+          "note": "How the person chose to authenticate GitHub on Cloud machines during first-time setup or in Settings: unset (not chosen yet), app (cmux GitHub App only), local (also carry this Mac's gh login as a fallback), or none (no GitHub auth).",
           "title": {
-            "key": "settings.cloud.newWorkspaceFolder",
-            "text": "New Cloud Workspaces Start In"
+            "key": "settings.cloud.githubAuthMode",
+            "text": "Cloud GitHub Auth Mode"
           },
           "help": {
-            "key": "settings.cloud.newWorkspaceFolder.help",
-            "text": "Current Folder copies your git working copy to the new machine."
+            "key": "settings.cloud.githubAuthMode.help",
+            "text": "How Cloud machines authenticate with GitHub: the cmux GitHub App, your local GitHub CLI login as a fallback, or none."
           },
           "kind": "choice",
           "choices": [
             {
-              "value": "inherit",
+              "value": "unset",
               "title": {
-                "key": "settings.choice.cloudFolderInherit",
-                "text": "Current Folder"
+                "key": "settings.choice.cloudGithubAuthModeUnset",
+                "text": "Not Set"
               },
-              "note": "The person's current folder, synced to the machine."
+              "note": "No GitHub authentication mode chosen yet."
             },
             {
-              "value": "empty",
+              "value": "app",
               "title": {
-                "key": "settings.choice.cloudFolderEmpty",
-                "text": "Empty Folder"
+                "key": "settings.choice.cloudGithubAuthModeApp",
+                "text": "cmux GitHub App"
               },
-              "note": "The machine's empty work folder (the image's working snapshot)."
+              "note": "Use only the cmux GitHub App."
+            },
+            {
+              "value": "local",
+              "title": {
+                "key": "settings.choice.cloudGithubAuthModeLocal",
+                "text": "Local GitHub Login (Fallback)"
+              },
+              "note": "Use the cmux GitHub App first, and carry this Mac's gh login as a fallback."
+            },
+            {
+              "value": "none",
+              "title": {
+                "key": "settings.choice.cloudGithubAuthModeNone",
+                "text": "None"
+              },
+              "note": "Do not connect GitHub to Cloud machines."
             }
           ],
-          "default": "inherit",
+          "default": "unset",
           "keywords": [
             "cloud",
-            "vm",
-            "folder",
-            "sync",
-            "copy",
-            "inherit",
-            "empty",
-            "snapshot",
-            "working directory"
+            "github",
+            "auth",
+            "login",
+            "app",
+            "local",
+            "mode",
+            "onboarding"
           ],
           "swift_enum": {
-            "name": "CloudWorkspaceFolder"
+            "name": "CloudGitHubAuthMode"
           }
         },
         {
-          "key": "cloud.agentsStartWithoutAsking",
+          "key": "cloud.defaultMachineSize",
+          "name": "defaultMachineSize",
+          "note": "The default size for new Cloud machines and pre-warmed spares (Settings > Cloud > Default Machine Size): `auto` uses the standard start shape (2 vCPU / 4 GB / 20 GB); `sm`/`md`/`lg`/`xl`/`2xl` pick a size on the Cloud ladder, gated by the account's plan (Plus up to 4 vCPU / 16 GB, Pro up to 8 vCPU / 32 GB, Max up to 32 vCPU / 64 GB). Settings draws it as a plan-aware menu (webviews settings editors/DefaultMachineSizeEditor.tsx).",
           "title": {
-            "key": "settings.cloud.agentsStartWithoutAsking",
-            "text": "Let Agents Use Cloud Without Asking"
+            "key": "settings.cloud.defaultMachineSize",
+            "text": "Default Machine Size"
           },
           "help": {
-            "key": "settings.cloud.agentsStartWithoutAsking.help",
-            "text": "Agents, `cmux cloud` in a terminal and scripts create Cloud machines, move chats to Cloud and start sessions there with no card asking you first. Your plan's limits still apply. Only you can change this."
+            "key": "settings.cloud.defaultMachineSize.help",
+            "text": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "auto",
+              "title": {
+                "key": "settings.choice.cloudMachineSizeAuto",
+                "text": "Automatic (2 vCPU · 4 GB)"
+              },
+              "note": "Standard chat start shape (2 vCPU / 4 GB / 20 GB)."
+            },
+            {
+              "value": "sm",
+              "title": {
+                "key": "settings.choice.cloudMachineSizeSm",
+                "text": "Small (2 vCPU · 4 GB)"
+              },
+              "note": "2 vCPU / 4 GB / 20 GB."
+            },
+            {
+              "value": "md",
+              "title": {
+                "key": "settings.choice.cloudMachineSizeMd",
+                "text": "Medium (4 vCPU · 8 GB)"
+              },
+              "note": "4 vCPU / 8 GB / 32 GB (Plus and above)."
+            },
+            {
+              "value": "lg",
+              "title": {
+                "key": "settings.choice.cloudMachineSizeLg",
+                "text": "Large (8 vCPU · 16 GB)"
+              },
+              "note": "8 vCPU / 16 GB / 64 GB (Pro and above)."
+            },
+            {
+              "value": "xl",
+              "title": {
+                "key": "settings.choice.cloudMachineSizeXl",
+                "text": "XL (16 vCPU · 32 GB)"
+              },
+              "note": "16 vCPU / 32 GB / 128 GB (Max)."
+            },
+            {
+              "value": "2xl",
+              "title": {
+                "key": "settings.choice.cloudMachineSize2xl",
+                "text": "2XL (32 vCPU · 64 GB)"
+              },
+              "note": "32 vCPU / 64 GB / 128 GB (Max).",
+              "swift_case": "twoXL"
+            }
+          ],
+          "default": "auto",
+          "keywords": [
+            "cloud",
+            "size",
+            "cpu",
+            "vcpu",
+            "memory",
+            "ram",
+            "default",
+            "vm",
+            "machine",
+            "spare",
+            "plus",
+            "pro",
+            "max"
+          ],
+          "swift_enum": {
+            "name": "CloudDefaultMachineSize"
+          }
+        }
+      ]
+    },
+    {
+      "name": "storage",
+      "section": "general",
+      "group": {
+        "key": "settings.group.storage",
+        "text": "Storage"
+      },
+      "rows": [
+        {
+          "key": "worktrees.location",
+          "name": "location",
+          "note": "Default ~/.cmux/worktrees, where cmux always put them. The shared folder of the worktrees cmux makes for local chats, forks and lanes, as <folder>/<project>/<name>: cmux-config worktree_names::location, read by git.worktree.create (cmux-tui-core git_ops/worktree.rs) and acpmux subsession_worktree.rs. A leading ~/ is the home folder; a value that is no absolute path is the default. agentPane.sessionWorktrees set to project keeps them inside the project instead.",
+          "title": {
+            "key": "settings.worktrees.location",
+            "text": "Worktree Folder"
+          },
+          "help": {
+            "key": "settings.worktrees.location.help",
+            "text": "Where cmux makes worktrees for local chats, forks and lanes, one folder per project."
+          },
+          "kind": "text",
+          "default": "~/.cmux/worktrees",
+          "keywords": [
+            "git",
+            "worktree",
+            "folder",
+            "location",
+            "path",
+            "disk",
+            "storage"
+          ]
+        },
+        {
+          "key": "worktrees.branchPrefix",
+          "name": "branchPrefix",
+          "note": "Default cmux/, the prefix cmux always used. The start of the branch name of each worktree cmux makes (cmux/fix-login): cmux-config worktree_names::branch_prefix, read by git.worktree.create and acpmux subsession_worktree.rs. Empty is no prefix; one git would not take at the start of a branch name is the default.",
+          "title": {
+            "key": "settings.worktrees.branchPrefix",
+            "text": "Worktree Branch Prefix"
+          },
+          "help": {
+            "key": "settings.worktrees.branchPrefix.help",
+            "text": "The start of each new worktree's branch name, such as cmux/."
+          },
+          "kind": "text",
+          "default": "cmux/",
+          "keywords": [
+            "git",
+            "worktree",
+            "branch",
+            "prefix",
+            "name"
+          ]
+        },
+        {
+          "key": "worktrees.autoCleanup",
+          "name": "autoCleanup",
+          "note": "On by default. The acpmux daemon archives and removes the worktrees agents finished with and trims the build output of idle ones; unpushed work stays in git and comes back when the chat reopens (cmux-tui acpmux hub/worktree_care.rs, auto_cleanup_enabled, read from the settings file at each pass).",
+          "title": {
+            "key": "settings.worktrees.autoCleanup",
+            "text": "Clean Up Agent Worktrees"
+          },
+          "help": {
+            "key": "settings.worktrees.autoCleanup.help",
+            "text": "Archive and remove worktrees agents finished with, and trim the build output of idle ones. Unpushed work is kept in git and comes back when the chat reopens."
           },
           "kind": "toggle",
           "default": true,
           "keywords": [
-            "cloud",
-            "vm",
-            "machine",
-            "agent",
-            "start",
-            "session",
-            "create",
-            "new machine",
-            "move",
-            "ask",
-            "approve",
-            "permission",
-            "bypass",
-            "without asking",
-            "delegate"
-          ],
-          "swift_owner": "CloudAgentStartSetting"
+            "disk",
+            "storage",
+            "cleanup",
+            "worktree",
+            "cache",
+            "DerivedData",
+            "free space"
+          ]
         },
         {
-          "key": "cloud.turnCheckpoints",
-          "name": "turnCheckpoints",
+          "key": "worktrees.cleanBuildCaches",
+          "name": "cleanBuildCaches",
+          "note": "On by default (was off before cmux care). On: machine cleanup also removes this machine's regenerable build caches nobody used lately (Xcode DerivedData, package caches, idle build folders and the like), under the disk budget; an explicit false keeps them (cmux-tui cmux-worktree-care).",
           "title": {
-            "key": "settings.cloud.turnCheckpoints",
-            "text": "Save a Checkpoint Before Each Cloud Chat Turn"
+            "key": "settings.worktrees.cleanBuildCaches",
+            "text": "Clean Up Build Caches"
           },
           "help": {
-            "key": "settings.cloud.turnCheckpoints.help",
-            "text": "Back to Before This Turn restores the machine in seconds. Keeps the newest few."
+            "key": "settings.worktrees.cleanBuildCaches.help",
+            "text": "Also remove this Mac's build caches nobody used lately, such as Xcode DerivedData. Package caches go only when the disk is nearly full."
           },
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "keywords": [
-            "cloud",
-            "checkpoint",
-            "snapshot",
-            "undo",
-            "rewind",
-            "restore",
-            "turn",
-            "back",
-            "machine"
+            "disk",
+            "storage",
+            "cleanup",
+            "worktree",
+            "cache",
+            "DerivedData",
+            "free space"
           ]
         }
       ]
@@ -653,11 +873,89 @@
           },
           "help": {
             "key": "settings.mobile.allowIPhoneConnections.help",
-            "text": "The cmux app on your iPhone can open this Mac's workspaces, on the same account."
+            "text": "The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once."
           },
           "summary": {
             "key": "settings.mobile.allowIPhoneConnections.summary",
             "text": "Lets your iPhone reach this Mac"
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "remote",
+            "connect"
+          ]
+        },
+        {
+          "key": "mobile.siteDataHandoff",
+          "note": "On by default (T45, Aziz 2026-12-06: a phone the person approved does what the Mac does, \"everything should be allowed by default\"). An explicit false in cmux-next.json or from MDM still turns it off.",
+          "title": {
+            "key": "settings.mobile.siteDataHandoff",
+            "text": "Share Cookies and Site Data on iPhone"
+          },
+          "help": {
+            "key": "settings.mobile.siteDataHandoff.help",
+            "text": "When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site."
+          },
+          "summary": {
+            "key": "settings.mobile.siteDataHandoff.summary",
+            "text": "Shares cookies and site storage when opening on iPhone"
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "browser",
+            "cookie",
+            "cookies",
+            "site data",
+            "storage",
+            "handoff"
+          ]
+        },
+        {
+          "key": "mobile.phoneFolderAccess",
+          "title": {
+            "key": "settings.mobile.phoneFolderAccess",
+            "text": "Let iPhones Browse Folders"
+          },
+          "help": {
+            "key": "settings.mobile.phoneFolderAccess.help",
+            "text": "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones."
+          },
+          "summary": {
+            "key": "settings.mobile.phoneFolderAccess.summary",
+            "text": "iPhones can browse this Mac's folders"
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "folders",
+            "files",
+            "browse"
+          ]
+        },
+        {
+          "key": "mobile.autoApprovePhones",
+          "title": {
+            "key": "settings.mobile.autoApprovePhones",
+            "text": "Approve Phone Requests Automatically"
+          },
+          "help": {
+            "key": "settings.mobile.autoApprovePhones.help",
+            "text": "A new phone signed in to your account connects without asking you first, and so do phones already waiting. Other accounts never connect."
+          },
+          "summary": {
+            "key": "settings.mobile.autoApprovePhones.summary",
+            "text": "New phones on your account connect without asking"
           },
           "kind": "toggle",
           "default": false,
@@ -665,8 +963,41 @@
             "iphone",
             "phone",
             "mobile",
-            "remote",
-            "connect"
+            "approve",
+            "allow",
+            "pair",
+            "automatic"
+          ]
+        },
+        {
+          "key": "mobile.startFromPhone",
+          "note": "Starting cmux from a phone (mac-standby-v1, cmux-next-ios/PROTOCOL.md and SECURITY.md \"Starting cmux from a phone\"; decided by Aziz, iOS owner, 2026-12-04). On, with Allow iPhone Connections and a signed-in account: the app registers its login item (MobileStandbyAgent, Contents/Library/LaunchAgents/com.cmux.mobile-standby.plist, which runs the bundled cmux-mobile-host standby) and hostd makes a standby key and standby.json. The helper keeps this Mac listed for paired phones after the app quits and after login, holds no account credential, and starts the app hidden (open -g -j) for a paired phone's signed request. Off: the login item is removed and both files deleted. It cannot wake a sleeping Mac. On by default (T45, Aziz 2026-12-06: \"everything should be allowed by default\"); an explicit false in cmux-next.json or from MDM keeps it off.",
+          "title": {
+            "key": "settings.mobile.startFromPhone",
+            "text": "Let Your Phone Start cmux"
+          },
+          "help": {
+            "key": "settings.mobile.startFromPhone.help",
+            "text": "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep."
+          },
+          "summary": {
+            "key": "settings.mobile.startFromPhone.summary",
+            "text": "Paired phones can start cmux when it isn't open"
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "start",
+            "launch",
+            "open",
+            "quit",
+            "login",
+            "restart",
+            "background",
+            "standby"
           ]
         },
         {
@@ -819,6 +1150,45 @@
       ]
     },
     {
+      "name": "macScreenViewing",
+      "section": "machines",
+      "group": {
+        "key": "settings.group.screenSharing",
+        "text": "Screen Sharing"
+      },
+      "rows": [
+        {
+          "key": "macScreen.onlyPersonStartsViewing",
+          "note": "Read by MacScreenPages.agentMayStartViewing: off (the default), an agent's or the CLI's macScreen.open with a device of the person's own starts viewing at once (MacScreenPages.isOwnDevice); on, it waits at the Connect card for the person's click, as before. Leo 2026-11-17: \"why should it get held only be aperson's click? i dont like that\".",
+          "title": {
+            "key": "settings.macScreen.onlyPersonStartsViewing",
+            "text": "Only Your Click Starts Viewing a Screen"
+          },
+          "help": {
+            "key": "settings.macScreen.onlyPersonStartsViewing.help",
+            "text": "On, a Screen Sharing tab an agent or the cmux CLI opens waits until you choose View Only or Full Control. Off, it starts viewing your own devices at once and says who started it. A device someone else owns always asks first."
+          },
+          "summary": {
+            "key": "settings.macScreen.onlyPersonStartsViewing.summary",
+            "text": "Agents can't start viewing your screens"
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "screen sharing",
+            "mac screen",
+            "agents",
+            "automation",
+            "cli",
+            "view",
+            "control",
+            "click",
+            "approve"
+          ]
+        }
+      ]
+    },
+    {
       "name": "macScreenDebug",
       "section": "development",
       "group": {
@@ -888,6 +1258,39 @@
           ]
         },
         {
+          "key": "remote.agentShareIdleMinutes",
+          "note": "Read by the daemon each time an owner's agent turns sharing on under the account's \"My agents can turn screen sharing and control on my machines\" (cmux-tui-util user_settings::agent_share_idle_minutes; cmux-tui-core remote_host/agent_share.rs AutoOff). The person's own sharing never turns itself off.",
+          "title": {
+            "key": "settings.remote.agentShareIdleMinutes",
+            "text": "Agent Sharing Turns Off After"
+          },
+          "help": {
+            "key": "settings.remote.agentShareIdleMinutes.help",
+            "text": "When one of your agents turns sharing on for this Mac, it turns off again after this many minutes with no device viewing or controlling it."
+          },
+          "summary": {
+            "key": "settings.remote.agentShareIdleMinutes.summary",
+            "text": "Minutes with no viewer before an agent's sharing turns off"
+          },
+          "kind": "number",
+          "range": {
+            "min": 1,
+            "max": 240,
+            "step": 1,
+            "unit": "minutes"
+          },
+          "default": 15,
+          "keywords": [
+            "cmux remote",
+            "screen sharing",
+            "mac screen",
+            "agents",
+            "idle",
+            "timeout",
+            "turn off"
+          ]
+        },
+        {
           "key": "remote.ultra",
           "name": "ultra",
           "note": "Read by the Rust tunnel starts (cmux-tui-util user_settings::ultra): auto (the default) sends no repair data on a clean link and UltraMode::SETTING (rs:4:4) within about one round trip of a loss (cmux-wg UltraChoice::Auto); always sends it on every datagram; CMUX_WG_ULTRA still wins. Replaces the toggle remote.ultraMode, whose true still reads as always.",
@@ -946,6 +1349,291 @@
           "swift_enum": {
             "name": "UltraConnectionMode"
           }
+        },
+        {
+          "key": "transport.tailnetCarrier",
+          "name": "tailnetCarrier",
+          "note": "Read by direct route races. When direct-only, a cached Tailscale LocalAPI view may add a peer's direct tailnet address as a candidate, which carries only when it wins the race. DERP and peer-relay paths are excluded until their cost is measured. Off is the default; without Tailscale, direct-only adds nothing.",
+          "title": {
+            "key": "settings.transport.tailnetCarrier",
+            "text": "Tailscale Carrier"
+          },
+          "help": {
+            "key": "settings.transport.tailnetCarrier.help",
+            "text": "Race a peer's direct Tailscale address with the other transports when tailscaled reports one."
+          },
+          "summary": {
+            "key": "settings.transport.tailnetCarrier.summary",
+            "text": "Use direct Tailscale paths when available"
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "off",
+              "title": {
+                "key": "settings.transport.tailnetCarrier.off",
+                "text": "Off"
+              },
+              "note": "Do not add Tailscale candidates."
+            },
+            {
+              "value": "direct-only",
+              "title": {
+                "key": "settings.transport.tailnetCarrier.directOnly",
+                "text": "Direct Only"
+              },
+              "note": "Add only paths tailscaled reports as direct."
+            },
+            {
+              "value": "on",
+              "title": {
+                "key": "settings.transport.tailnetCarrier.on",
+                "text": "On"
+              },
+              "note": "Accept the carrier policy value. Relayed paths remain excluded until their cost is measured."
+            }
+          ],
+          "default": "off",
+          "keywords": [
+            "tailscale",
+            "tailnet",
+            "wireguard",
+            "transport",
+            "direct",
+            "relay"
+          ],
+          "swift_enum": {
+            "name": "TailnetCarrierMode"
+          }
+        },
+        {
+          "key": "remote.screenSharingProfile",
+          "name": "screenSharingProfile",
+          "note": "Read by MacScreenSession: ultra puts a=cmux-rd-encode-profile:ultra in the viewer's cmux.rd offer and the host's cmux-rd serve setup gets \"encode_profile\": \"ultra\"; balanced (the default) sends nothing. Not remote.ultra, which repairs loss on the WireGuard tunnel.",
+          "title": {
+            "key": "settings.remote.screenSharingProfile",
+            "text": "Screen Sharing Profile"
+          },
+          "help": {
+            "key": "settings.remote.screenSharingProfile.help",
+            "text": "Ultra spends the link on a fast direct connection when viewing another Mac: up to 120 fps, up to 150 Mbps, near-lossless text. Balanced is the default. Not Ultra Connection Mode, which repairs a lossy network."
+          },
+          "summary": {
+            "key": "settings.remote.screenSharingProfile.summary",
+            "text": "Picture quality and bandwidth when viewing another Mac"
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "balanced",
+              "title": {
+                "key": "settings.remote.screenSharingProfile.balanced",
+                "text": "Balanced"
+              },
+              "note": "Today's stream; the viewer asks for nothing extra."
+            },
+            {
+              "value": "ultra",
+              "title": {
+                "key": "settings.remote.screenSharingProfile.ultra",
+                "text": "Ultra"
+              },
+              "note": "Up to 120 fps and 150 Mbps, near-lossless text, on a fast direct link."
+            }
+          ],
+          "default": "balanced",
+          "keywords": [
+            "screen sharing",
+            "mac screen",
+            "profile",
+            "quality",
+            "ultra",
+            "bandwidth",
+            "fps",
+            "frame rate",
+            "bitrate",
+            "text"
+          ],
+          "swift_enum": {
+            "name": "ScreenSharingProfile"
+          }
+        }
+      ]
+    },
+    {
+      "name": "remoteDesktop",
+      "section": "general",
+      "group": {
+        "key": "settings.group.cmuxRemote",
+        "text": "cmux Remote"
+      },
+      "note": "The viewer's defaults for a new Screen Sharing session (remoteDesktop.*, plans/cmux-next/remote-desktop.md section 16). MacScreenPages seeds each session's toolbar picks from them, and the session's cmux.rd offer carries them (a=cmux-rd-max-width and -max-fps from the quality, -max-fps capped, -max-kbps); a toolbar pick still wins for its session.",
+      "rows": [
+        {
+          "key": "remoteDesktop.quality",
+          "note": "The quality a new Screen Sharing session starts at: Auto fits the stream to the pane, Sharp Text streams the host display's full size at up to 60 fps, Smooth Motion streams 1920 wide at the display's rate, Low Bandwidth streams 1280 wide at up to 60 fps (MacScreenRdDocument.wish).",
+          "title": {
+            "key": "settings.remoteDesktop.quality",
+            "text": "Screen Sharing Quality"
+          },
+          "help": {
+            "key": "settings.remoteDesktop.quality.help",
+            "text": "The quality a new Screen Sharing session starts at. The session's toolbar can still change it."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "auto",
+              "title": {
+                "key": "settings.remoteDesktop.auto",
+                "text": "Auto"
+              },
+              "note": "Fits the stream to the pane."
+            },
+            {
+              "value": "sharpText",
+              "title": {
+                "key": "settings.remoteDesktop.quality.sharpText",
+                "text": "Sharp Text"
+              },
+              "note": "The host display's full size, up to 60 fps."
+            },
+            {
+              "value": "smoothMotion",
+              "title": {
+                "key": "settings.remoteDesktop.quality.smoothMotion",
+                "text": "Smooth Motion"
+              },
+              "note": "1920 wide at the display's frame rate."
+            },
+            {
+              "value": "lowBandwidth",
+              "title": {
+                "key": "settings.remoteDesktop.quality.lowBandwidth",
+                "text": "Low Bandwidth"
+              },
+              "note": "1280 wide, up to 60 fps."
+            }
+          ],
+          "default": "auto",
+          "keywords": [
+            "screen sharing",
+            "remote desktop",
+            "mac screen",
+            "quality",
+            "resolution",
+            "sharp text",
+            "smooth motion",
+            "low bandwidth"
+          ],
+          "swift_enum": {
+            "name": "RemoteDesktopQuality"
+          }
+        },
+        {
+          "key": "remoteDesktop.maxFps",
+          "note": "A cap on the frame rate a Screen Sharing session asks for (a=cmux-rd-max-fps is the quality's rate, at most this). auto: no cap beyond the quality's (this Mac's display refresh).",
+          "title": {
+            "key": "settings.remoteDesktop.maxFps",
+            "text": "Screen Sharing Frame Rate Limit"
+          },
+          "help": {
+            "key": "settings.remoteDesktop.maxFps.help",
+            "text": "The most frames per second a Screen Sharing session asks for. Auto follows this display's refresh rate."
+          },
+          "kind": "choice_or_number",
+          "choices": [
+            {
+              "value": "auto",
+              "title": {
+                "key": "settings.remoteDesktop.auto",
+                "text": "Auto"
+              }
+            }
+          ],
+          "range": {
+            "min": 1,
+            "max": 240,
+            "step": 1,
+            "unit": "count",
+            "placeholder": 60
+          },
+          "default": "auto",
+          "keywords": [
+            "screen sharing",
+            "remote desktop",
+            "fps",
+            "frame rate",
+            "frames per second",
+            "refresh"
+          ]
+        },
+        {
+          "key": "remoteDesktop.maxBitrateMbps",
+          "note": "The bitrate a new Screen Sharing session may use, in Mbit/s (a=cmux-rd-max-kbps, times 1000). auto: the host's own cap. The toolbar's Customize > Bitrate starts at it.",
+          "title": {
+            "key": "settings.remoteDesktop.maxBitrateMbps",
+            "text": "Screen Sharing Bitrate Limit"
+          },
+          "help": {
+            "key": "settings.remoteDesktop.maxBitrateMbps.help",
+            "text": "The most megabits per second a new Screen Sharing session may use. Auto lets the host decide."
+          },
+          "kind": "choice_or_number",
+          "choices": [
+            {
+              "value": "auto",
+              "title": {
+                "key": "settings.remoteDesktop.auto",
+                "text": "Auto"
+              }
+            }
+          ],
+          "range": {
+            "min": 0.5,
+            "max": 80,
+            "step": 0.5,
+            "unit": "count",
+            "placeholder": 10
+          },
+          "default": "auto",
+          "keywords": [
+            "screen sharing",
+            "remote desktop",
+            "bitrate",
+            "bandwidth",
+            "mbps",
+            "megabits",
+            "data"
+          ]
+        },
+        {
+          "key": "remoteDesktop.sharpLinuxText",
+          "note": "Off by default. On: this Mac's Screen Sharing hello offers cap video.sharp_text, and a Linux host whose encoder is OpenH264 codes the session in its switching screen usage instead of camera usage (cmux-rd-host encoder.rs shipped_openh264_options). Screen usage's motion search encodes a 1080p frame about 4x slower (cmux#51662). The host's CMUX_RD_OPENH264_USAGE still wins. Mac, Windows and GPU (VAAPI) hosts ignore it.",
+          "title": {
+            "key": "settings.remoteDesktop.sharpLinuxText",
+            "text": "Sharper Text from Linux Machines"
+          },
+          "help": {
+            "key": "settings.remoteDesktop.sharpLinuxText.help",
+            "text": "A Linux machine without a GPU encoder codes its screen for sharp text instead of speed. Text reads clearer while it changes; typing and scrolling show a little later."
+          },
+          "summary": {
+            "key": "settings.remoteDesktop.sharpLinuxText.summary",
+            "text": "Linux screens favor sharp text over speed"
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "screen sharing",
+            "remote desktop",
+            "linux",
+            "text",
+            "sharp",
+            "screen usage",
+            "openh264",
+            "encoder"
+          ]
         }
       ]
     },

@@ -1,91 +1,66 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextCompat
 import CmuxNextFiles
-import CmuxNextFilesUI
 import CmuxNextIcons
 import CmuxNextPages
-import UniformTypeIdentifiers
 
 extension InternalPageID {
-    /// The native Files pane (u2360; `files` is the chat's git tree page).
+    /// Standalone Files tabs (`files.open`, `palette.openFilesPane`, Reveal in cmux Files).
     nonisolated static let filesPane = InternalPageID(rawValue: "files-pane")
 }
 
-/// Owns the native Files pane tabs (plans/finder-parity/PARITY.md): one
-/// ``FileBrowserModel`` and ``FilesPaneView`` per tab. Each `files.open` run
-/// opens a new tab (Finder's Cmd+N), on the home folder. The tab's route is
-/// its folder, so Reopen Closed and relaunch come back to it; Back and
-/// Forward plug into page history.
+/// Owns standalone Files tabs (`files.open`, `palette.openFilesPane`, Home folder open, and Reveal),
+/// rendering each tab with the web Files page (`cmux-page://cmux.files/`) backed by ``FileTreePageProvider``.
 @MainActor
 final class FilesPaneService: InternalPageProvider {
     private struct Tab {
-        var model: FileBrowserModel
-        var view: FilesPaneView?
-        var history: FilesPaneHistory
+        var folder: URL
+        var initialFile: String?
+        var page: PageWebView?
     }
 
     private weak var services: AppServices?
     private var tabs: [String: Tab] = [:]
-    private let icons = FileIconProvider()
-    /// Favorites and Locations, shared by every Files tab (the composition root picks `.standard`).
-    private let sidebar = SidebarModel(home: FileManager.default.homeDirectoryForCurrentUser, defaults: .standard)
-    private var volumeWatch: [Task<Void, Never>] = []
-    private var titleWatch: [String: Task<Void, Never>] = [:]
-    /// The folder the next new tab opens on (``open(folder:focus:)``); home when nil.
+    /// Shared directory lister kept for ``FileExplorerService``.
+    let directoryLister = DirectoryLister(outOfProcess: .forThisBuild())
+    /// The folder the next new tab opens on (``open(folder:focus:)``); active pane folder or home when nil.
     private var pendingFolder: URL?
-    /// The item the next new tab selects (``reveal(_:focus:)``).
+    /// The item the next new tab opens immediately (``reveal(_:focus:)``).
     private var pendingSelection: URL?
-    /// The shared file menu's Open as Text, Open With and Share rows for the pane's context menu.
-    private lazy var fileMenu = FileActionsMenu(actions: .init(
-        openInCmux: { [weak self] url in self?.services?.linkOpener.openFile(url, from: self?.services?.windows.active?.focusedPane) },
-        revealInFiles: { [weak self] url in try? self?.reveal(url, focus: true) },
-        openAsText: { [weak self] url in self?.services?.linkOpener.openFile(url, from: self?.services?.windows.active?.focusedPane, asText: true) }))
 
     init(services: AppServices) {
         self.services = services
-        let sidebar = self.sidebar
-        volumeWatch = [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification,
-                       NSWorkspace.didRenameVolumeNotification].map { name in
-            // task-owner: stored in volumeWatch; the service lives as long as the app
-            Task { @MainActor in
-                for await _ in NSWorkspace.shared.notificationCenter.notifications(named: name) { await sidebar.refreshLocations() }
-            }
-        }
     }
 
     var page: InternalPageID { .filesPane }
-    var title: String { FilesPaneView.paneTitle }
+    var title: String { FileTreeStrings.title }
     var symbol: String { "folder" }
     var icon: IconName? { .folder }
 
     func title(for key: String) -> String {
-        guard let folder = tabs[key]?.model.folder else { return title }
-        return folder.path == "/" ? "/" : FileManager.default.displayName(atPath: folder.path)
+        guard let folder = tabs[key]?.folder else { return title }
+        return folder.path == "/" ? "/" : FolderDisplayName().name(of: folder)
     }
 
-    func history(for key: String) -> (any PageHistory)? { tabs[key]?.history }
-
-    func route(for key: String) -> String? { tabs[key]?.model.folder.path }
+    func route(for key: String) -> String? { tabs[key]?.folder.standardizedFileURL.path }
 
     func restore(_ route: String, for key: String) {
         guard tabs[key] == nil, route.hasPrefix("/") else { return }
-        tabs[key] = makeTab(URL(fileURLWithPath: route, isDirectory: true))
+        tabs[key] = Tab(folder: URL(fileURLWithPath: route, isDirectory: true).standardizedFileURL)
     }
 
-    /// Opens a new Files tab on `folder` (default: home) after the active
+    /// Opens a new Files tab on `folder` (default: active pane folder or home) after the active
     /// window's focused tab; `focus` false for automation (no focus change).
     func open(folder: URL? = nil, focus: Bool) throws {
         guard let services, let window = services.windows.active else { throw ActionFailure(message: RefusalStrings.noWindowOpen) }
-        pendingFolder = folder
+        pendingFolder = (folder ?? defaultFolder(in: window)).standardizedFileURL
         guard services.pages.openNew(.filesPane, in: window, focus: focus) != nil else {
             pendingFolder = nil
             throw ActionFailure(message: RefusalStrings.noWindowOpen)
         }
     }
 
-    /// Opens a new Files tab on `item`'s folder with `item` selected (Reveal in cmux Files): beside
-    /// a docked Home or chat, never in it. A folder opens on itself.
+    /// Opens a new Files tab on `item`'s folder and opens `item` inside it. A folder opens on itself.
     func reveal(_ item: URL, focus: Bool) throws {
         let isFolder = FileOpenKind(url: item) == .folder
         pendingSelection = isFolder ? nil : item
@@ -97,57 +72,53 @@ final class FilesPaneService: InternalPageProvider {
         }
     }
 
-    private func makeTab(_ folder: URL) -> Tab {
-        let model = FileBrowserModel(folder: folder, files: FileOperator(namer: FileNamer(copyWord: FilesPaneView.copyWord,
-                                                                                   aliasWord: FilesPaneView.aliasWord)),
-                                     memory: FolderViewMemory(defaults: .standard))
-        return Tab(model: model, view: nil, history: FilesPaneHistory(model: model))
+    private func defaultFolder(in window: WindowController) -> URL {
+        if let services, let focused = services.fileExplorers.folder(focusedIn: window) { return focused }
+        if let pane = window.focusedPane, let path = ViewerService.folder(of: pane) {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
     }
 
     // MARK: InternalPageProvider
 
     func makeView(for key: String, in window: WindowController?) -> NSView {
-        var tab = tabs[key] ?? makeTab(pendingFolder ?? FileManager.default.homeDirectoryForCurrentUser)
+        guard let services else { return NSView() }
+        var tab = tabs[key] ?? Tab(folder: (pendingFolder ?? FileManager.default.homeDirectoryForCurrentUser).standardizedFileURL)
         pendingFolder = nil
         if let selection = pendingSelection {
             pendingSelection = nil
-            let model = tab.model
-            // task-owner: one listing; ends when the item is selected
-            Task { await model.open(selection.deletingLastPathComponent(), select: selection) }
-        }
-        let view = FilesPaneView(model: tab.model, sidebar: sidebar, icons: icons) { [weak self] url in self?.openFile(url, from: key) }
-        view.fileMenu = fileMenu
-        tab.view = view
-        tabs[key] = tab
-        let model = tab.model
-        titleWatch[key] = Task { [weak self] in
-            var last = model.folder
-            for await folder in ObservationStream({ [model] in model.folder }) where folder != last {
-                last = folder
-                guard let self, let pane = self.services?.paneController(showingTab: key) else { continue }
-                pane.apply(pane.snapshot())
+            switch FileOpenKind(url: selection) {
+            case .markdown, .web, .preview, .editor:
+                tab.initialFile = selection.lastPathComponent
+            case .folder, .app, .other, .none:
+                break
             }
         }
-        return view
+        services.viewers.recents.record(tab.folder, as: .folder)
+        guard let page = services.viewers.fileTrees.makePage(
+            folder: tab.folder, onMachine: false, machine: nil, link: nil,
+            initialFile: tab.initialFile, key: key,
+            onFolderChanged: { [weak self] next in self?.tabs[key]?.folder = next },
+            onOpen: { [weak self] file in
+                guard let self else { return FileTreeStrings.unavailable }
+                return self.openFile(file, from: key)
+            }
+        ) else {
+            tabs[key] = tab
+            return NSView()
+        }
+        tab.page = page
+        tabs[key] = tab
+        return page
     }
 
     func tabClosed(_ key: String) {
-        titleWatch.removeValue(forKey: key)?.cancel()
-        tabs.removeValue(forKey: key)?.view?.stop()
+        tabs.removeValue(forKey: key)?.page?.close()
     }
 
-    /// A double-clicked file opens in cmux when cmux shows its kind (``FileOpenKind``: Markdown,
-    /// web pages, images, PDF, media, text, code) beside the pane; apps and documents cmux cannot
-    /// show (Office files, archives) open in their default app, as in Finder.
-    private func openFile(_ url: URL, from key: String) {
-        guard let services else { return }
-        switch FileOpenKind(fileName: url.lastPathComponent, isDirectory: false, isPackage: false) {
-        case .markdown, .web, .preview, .editor:
-            let source = services.paneController(showingTab: key)
-            if services.linkOpener.openFile(url, from: source) { return }
-        case .folder, .app, .other:
-            break
-        }
-        NSWorkspace.shared.openInBackground(url)
+    private func openFile(_ file: URL, from key: String) -> String? {
+        guard let services else { return FileTreeStrings.unavailable }
+        return services.viewers.fileOpener.open(file, in: services.paneController(showingTab: key))
     }
 }

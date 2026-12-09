@@ -46,14 +46,26 @@ public final class CmuxDialogPresentation {
         values = Self.initialValues(spec)
     }
 
+    /// The card floats over other apps (``CmuxFloatingDialogPanel``), not over a cmux window: it draws the transient
+    /// glass, whose veil is the theme's glass tint, whatever its spec asks. The sheet glass's gray veil is dropped by
+    /// the shipped Liquid Glass variant, so over another app it drew bare, untinted glass in every theme (Leo,
+    /// 2026-11-22: "im not sure what was up with the glass on it, and the lack of theming on it too").
+    public private(set) var floatsOverApps = false
+
     /// A dialog shown outside ``CmuxDialogCenter``, by a host of its own (``CmuxFloatingDialogPanel``: a
-    /// prompt over every app). `onPress` gets each press with the button's id, by click or key.
-    public static func standalone(_ spec: CmuxDialogSpec, activeLook: ActiveLookScope? = nil,
+    /// prompt over every app). `onPress` gets each press with the button's id, by click or key. `floatsOverApps`:
+    /// see ``floatsOverApps``.
+    public static func standalone(_ spec: CmuxDialogSpec, activeLook: ActiveLookScope? = nil, floatsOverApps: Bool = false,
                                   onPress: @escaping (String) -> Void) -> CmuxDialogPresentation {
         let dialog = CmuxDialogPresentation(id: 0, spec: spec, activeLook: activeLook)
+        dialog.floatsOverApps = floatsOverApps
         dialog.onPress = onPress
         return dialog
     }
+
+    /// Whether the card draws the transient (theme-tinted) glass: its spec asks for it, or it floats over other apps.
+    /// Neutral sheet dialogs (`usesNeutralSheetStyle`) opt out of the theme tint and draw the neutral sheet surface.
+    public var usesTransientMaterial: Bool { !spec.usesNeutralSheetStyle && (spec.usesTransientMaterial || floatsOverApps) }
 
     /// The window the dialog shows in (its overlay panel), while it shows.
     public var window: NSWindow? { view?.window }
@@ -70,6 +82,7 @@ public final class CmuxDialogPresentation {
     func notePresented(_ presented: Bool) {
         isPresented = presented
         guard presented else { return }
+        shownAt = max(shownAt, ProcessInfo.processInfo.systemUptime)
         let waiters = presentedWaiters
         presentedWaiters = []
         waiters.forEach { $0() }
@@ -108,6 +121,34 @@ public final class CmuxDialogPresentation {
         return true
     }
 
+    /// When the dialog showed, in system uptime (`NSEvent.timestamp`'s clock): made, then presented in its overlay.
+    public internal(set) var shownAt = ProcessInfo.processInfo.systemUptime
+
+    /// Whether `event` is a Return the person typed before the dialog showed, or one held down since (a key repeat):
+    /// type-ahead meant for the view under it (a close question comes up a daemon read after the press, while
+    /// the person may type on in the terminal), so it never presses the default button (#74398). A Return typed
+    /// once the dialog shows presses it. Only a timestamp up to ``typeAheadWindow`` before the dialog counts: a posted
+    /// event can carry none (0) or one off the uptime clock (macOS 27 reads a CGEvent's mach ticks as nanoseconds,
+    /// DebugKeySequence+Retime), and such a Return still presses.
+    public func isTypedAheadReturn(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, Self.key(event) == .return else { return false }
+        if event.isARepeat { return true }
+        let age = shownAt - event.timestamp
+        return event.timestamp > 0 && age > 0 && age < Self.typeAheadWindow
+    }
+
+    /// How long before the dialog showed a typed Return is still type-ahead (a close question's daemon read takes well under it).
+    public static let typeAheadWindow: TimeInterval = 10
+
+    /// Runs the person's key-down `event` against this dialog (the card's keyboard, a key that missed it); true when
+    /// the dialog used it. A typed-ahead Return (``isTypedAheadReturn(_:)``) is taken and presses nothing.
+    @discardableResult
+    public func handle(_ event: NSEvent) -> Bool {
+        if isTypedAheadReturn(event) { return true }
+        guard let key = Self.key(event) else { return false }
+        return handle(key, modifiers: Self.modifiers(event))
+    }
+
     /// Runs `key` against this dialog; true when the dialog used it.
     @discardableResult
     public func handle(_ key: CmuxDialogKeys.Key, modifiers: CmuxDialogKeys.Modifiers) -> Bool {
@@ -120,9 +161,10 @@ public final class CmuxDialogPresentation {
         return true
     }
 
-    /// The key that presses `button`, as the card shows it; nil when none does or the layout draws no key glyphs.
+    /// The key that presses `button`, as the card shows it (`dialog.shownHint`); nil when none does or the layout draws no
+    /// key glyphs.
     public func hint(for button: CmuxDialogButton) -> CmuxDialogKeyHint? {
-        spec.layout == .safeDefault ? nil : CmuxDialogKeys.hint(for: button, in: spec)
+        DialogWireButtonInSpec(button, spec).hint("dialog.shownHint")
     }
 
     static func key(_ event: NSEvent) -> CmuxDialogKeys.Key? {

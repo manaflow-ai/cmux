@@ -42,8 +42,17 @@ extension StatusIndicatorLayer {
     /// The pulse on the first dot; the copies follow a third of a cycle
     /// apart. Nil when loops are stopped (`Motion.period`).
     func waveAnimation() -> CAAnimation? {
-        guard let period = Motion.indicators.period(.pulse), let pulse = Motion.indicators.pulseAnimation(low: Float(config.pulseLow)) else { return nil }
-        dotsLayer?.instanceDelay = period / Double(Self.dotsCount)
+        guard let pulse = pulseAnimation() else { return nil }
+        dotsLayer?.instanceDelay = pulse.duration * (pulse.autoreverses ? 2 : 1) / Double(Self.dotsCount)
         return pulse
+    }
+
+    /// The pulse `appearance.statusIndicator.pulse` asks for: the eased fade to `pulseLow`, or the
+    /// look's stepped one (``MotionGate/steppedPulseAnimation()``). Nil when loops are stopped.
+    func pulseAnimation() -> CAAnimation? {
+        switch config.settings.pulse {
+        case .smooth: Motion.indicators.pulseAnimation(low: Float(config.pulseLow))
+        case .stepped: Motion.indicators.steppedPulseAnimation()
+        }
     }
 }

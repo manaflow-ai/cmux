@@ -515,6 +515,15 @@ def run_steps(runner_root: Path, tree_root: Path, steps: Iterable[str]) -> dict[
 # ---------------------------------------------------------------- GitHub
 
 
+# GitHub's primary and secondary limits as REST words them; a 403 for a missing permission is not one.
+QUOTA = re.compile(r"api rate limit (already )?exceeded|secondary rate limit|rate limit exceeded", re.IGNORECASE)
+
+
+class RateLimited(RuntimeError):
+    """A request refused for a spent quota (403 or 429). Still a RuntimeError, so callers that
+    catch those behave as before; a read-only caller may catch it and defer to its next run."""
+
+
 class GitHub:
     def __init__(self, repo: str, token: str, api: str = "https://api.github.com"):
         self.repo, self.token, self.api = repo, token, api.rstrip("/")
@@ -540,7 +549,10 @@ class GitHub:
                 if error.code >= 500 and attempt == 0 and method == "GET":
                     continue
                 detail = error.read().decode("utf-8", "replace")[:300]
-                raise RuntimeError(f"{method} {path}: HTTP {error.code} {detail}") from error
+                # A spent quota is its own type (still a RuntimeError): a read-only caller can
+                # defer to its next run instead of failing (compile attribution, 2026-11-30).
+                kind = RateLimited if error.code in (403, 429) and QUOTA.search(detail) else RuntimeError
+                raise kind(f"{method} {path}: HTTP {error.code} {detail}") from error
             except (urllib.error.URLError, TimeoutError, OSError) as error:
                 if attempt == 0 and method == "GET":
                     continue

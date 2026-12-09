@@ -114,6 +114,9 @@ public enum DeviceHubPush: Sendable, Equatable {
     case devicesChanged
     case permissionsChanged(hostID: String?)
     case relaysChanged
+    /// The account's settings changed (`GET /v1/settings` again): "My agents can turn screen
+    /// sharing and control on my machines".
+    case settingsChanged
     /// To the host: a viewer asks.
     case sessionRequest(SessionRequest)
     /// To both devices: the session is approved; signal with this.
@@ -136,6 +139,7 @@ public enum DeviceHubPush: Sendable, Equatable {
         case "devices.changed": self = .devicesChanged
         case "permissions.changed": self = .permissionsChanged(hostID: envelope.hostId)
         case "relays.changed": self = .relaysChanged
+        case "settings.changed": self = .settingsChanged
         case "session.request":
             guard let request = try? decoder.decode(RequestMessage.self, from: data) else { return nil }
             self = .sessionRequest(request.session)
@@ -147,7 +151,9 @@ public enum DeviceHubPush: Sendable, Equatable {
             self = .sessionDenied(sessionID: id)
         case "session.revoked":
             guard let id = envelope.sessionId else { return nil }
-            self = .sessionRevoked(sessionID: id, reason: envelope.reason)
+            // `approve_failed:<step>` keeps the hub's step with its reason (MacScreenEndReason reads the prefix).
+            let reason = envelope.step.flatMap { step in envelope.reason.map { "\($0):\(step)" } } ?? envelope.reason
+            self = .sessionRevoked(sessionID: id, reason: reason)
         case "session.ended":
             guard let id = envelope.sessionId else { return nil }
             self = .sessionEnded(sessionID: id, reason: envelope.reason, movedTo: envelope.movedTo)
@@ -162,6 +168,8 @@ public enum DeviceHubPush: Sendable, Equatable {
         var sessionId: String?
         var reason: String?
         var movedTo: String?
+        /// With `approve_failed`: the part of the hub's setup that threw (`init`, `entitlement`, `relay`, `tickets`).
+        var step: String?
     }
 
     struct RequestMessage: Decodable {

@@ -1,6 +1,7 @@
 // A finished subagent keeps its name in the row's available room, without a chevron. Failed
 // lines retain their reason-first truncation and trailing navigation mark. Gallery measurements
 // cover wide and narrow panes, truncation, the single-line height and horizontal overflow.
+import { ROW_METRIC } from "../src/agent-session/acpmux/rowMetric";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
@@ -96,7 +97,7 @@ await requireBrowserLane("subagent-done-chip-width.test.ts", async () => {
     }
   };
 
-  test("a long name in a wide pane: the chip is wider than the old 40% cap, cut with an ellipsis", async () => {
+  test("a long name in a wide pane: the chip is wider than the old 40% cap, cut with a fade", async () => {
     const [line] = await lines("long-title", 900);
     expect(line).toBeDefined();
     expect(line!.chip.width).toBeGreaterThan(line!.sentence * 0.4 + 1);
@@ -104,7 +105,9 @@ await requireBrowserLane("subagent-done-chip-width.test.ts", async () => {
     expect(line!.chevron).toBeNull();
     expect(line!.time - line!.chip.right).toBeLessThan(80);
     expect(line!.chip.cut).toBe(true);
-    expect(line!.chip.ellipsis).toBe("ellipsis");
+    // The line's last cut part fades out under the hover controls instead of ending in an ellipsis
+    // (#54401, Leo 2026-11-24: "show the whole line before ellipsis-ing"; subagents.css).
+    expect(line!.chip.ellipsis).toBe("clip");
   });
 
   test("a failure with a long error: on the grid, the reason is cut and the title keeps its whole name", async () => {
@@ -129,7 +132,7 @@ await requireBrowserLane("subagent-done-chip-width.test.ts", async () => {
       expect(all.length).toBeGreaterThan(0);
       for (const line of all) {
         expect(line.row.overflow).toBeLessThanOrEqual(0);
-        expect(Math.round(line.row.height)).toBe(22);
+        expect(Math.round(line.row.height)).toBe(ROW_METRIC.height);
         if (line.grid) {
           // A failed line's grid: the words, then Retry and the time in fixed columns, the chevron last.
           expect(line.time).toBeGreaterThan(line.suffix?.right ?? line.chip.right);
@@ -140,7 +143,7 @@ await requireBrowserLane("subagent-done-chip-width.test.ts", async () => {
         expect(line.chevronRight).toBeNull();
         expect(line.time).toBeGreaterThan(line.suffix?.right ?? line.chip.right);
         expect(line.row.overflow).toBeLessThanOrEqual(0);
-        expect(Math.round(line.row.height)).toBe(22);
+        expect(Math.round(line.row.height)).toBe(ROW_METRIC.height);
       }
     });
 });

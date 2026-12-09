@@ -15,7 +15,7 @@ pub(super) fn percentile(sorted: &[f64], p: f64) -> Option<f64> {
         return None;
     }
     let rank = ((p / 100.0) * sorted.len() as f64).ceil() as usize;
-    Some(sorted[rank.clamp(1, sorted.len()) - 1])
+    sorted.get(rank.clamp(1, sorted.len()) - 1).copied()
 }
 
 /// One series summarized against a budget (a value over `budget` misses it).

@@ -2,8 +2,13 @@
 
 use crate::identity::Identity;
 
-/// The protocol the app speaks (cmux-tui-core `PROTOCOL_VERSION`).
+/// The newest protocol the app speaks (cmux-tui-core `PROTOCOL_VERSION`).
 pub const PROTOCOL_VERSION: i64 = 12;
+/// The oldest daemon protocol the app still connects to. The app accepts any
+/// daemon protocol in `[PROTOCOL_MIN, ..)` and gates features on capability
+/// names, never on protocol equality (hq `docs/rfd/drafts/compat-rules-capabilities.md`).
+/// Raising it is its own PR.
+pub const PROTOCOL_MIN: i64 = 12;
 /// The app name a cmux-tui daemon reports.
 pub const DAEMON_APP: &str = "cmux-tui";
 /// Owner machine metadata on `identify` (`identify {machine_metadata: true}`).
@@ -22,10 +27,34 @@ pub enum Verdict {
     Accept,
     /// Another program serves the socket: close at once, no handoff.
     WrongApp(String),
-    /// Another protocol: the app's local owner may be handed off first.
+    /// The daemon's protocol is older than `PROTOCOL_MIN`: update the daemon
+    /// (the app's local owner may be handed off first).
     UnsupportedProtocol(i64),
+    /// The daemon no longer speaks this app's protocol: its `min_protocol` is
+    /// newer than `PROTOCOL_VERSION`. Update the app.
+    AppTooOld {
+        min: i64,
+    },
     /// Required capabilities missing, in the order asked.
     MissingCapabilities(Vec<String>),
+}
+
+/// The protocol window check: a daemon older than `PROTOCOL_MIN` needs an
+/// update, and a daemon whose `min_protocol` is past `PROTOCOL_VERSION` needs
+/// a newer app. Any protocol in between connects; capabilities gate features.
+pub fn protocol_verdict(identity: &Identity) -> Option<Verdict> {
+    if identity.protocol < PROTOCOL_MIN {
+        return Some(Verdict::UnsupportedProtocol(identity.protocol));
+    }
+    match identity.min_protocol {
+        Some(min) if min > PROTOCOL_VERSION => Some(Verdict::AppTooOld { min }),
+        _ => None,
+    }
+}
+
+/// The protocol is within the window (`protocol_verdict` has no refusal).
+pub fn speaks_protocol(identity: &Identity) -> bool {
+    protocol_verdict(identity).is_none()
 }
 
 /// The main connection's verdict: the app, then the protocol, then the
@@ -34,8 +63,8 @@ pub fn verdict(identity: &Identity, required: &[String]) -> Verdict {
     if identity.app != DAEMON_APP {
         return Verdict::WrongApp(identity.app.clone());
     }
-    if identity.protocol != PROTOCOL_VERSION {
-        return Verdict::UnsupportedProtocol(identity.protocol);
+    if let Some(refusal) = protocol_verdict(identity) {
+        return refusal;
     }
     let have = identity.capability_set();
     let missing: Vec<String> =
@@ -53,8 +82,8 @@ pub fn page_relay_verdict(
     if identity.app != DAEMON_APP {
         return Err(Verdict::WrongApp(identity.app.clone()));
     }
-    if identity.protocol != PROTOCOL_VERSION {
-        return Err(Verdict::UnsupportedProtocol(identity.protocol));
+    if let Some(refusal) = protocol_verdict(identity) {
+        return Err(refusal);
     }
     if !identity.supports(ORIGIN_CLAIM) {
         return Err(Verdict::MissingCapabilities(vec![ORIGIN_CLAIM.to_string()]));
@@ -64,9 +93,7 @@ pub fn page_relay_verdict(
 
 /// The daemon serves owner machine metadata: ask `identify` again with it.
 pub fn serves_machine_metadata(identity: &Identity) -> bool {
-    identity.app == DAEMON_APP
-        && identity.protocol == PROTOCOL_VERSION
-        && identity.supports(MACHINE_IDENTITY)
+    identity.app == DAEMON_APP && speaks_protocol(identity) && identity.supports(MACHINE_IDENTITY)
 }
 
 /// The metadata reply belongs to the daemon that answered first: same app,

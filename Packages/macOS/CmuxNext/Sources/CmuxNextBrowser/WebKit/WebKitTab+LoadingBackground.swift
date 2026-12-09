@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 import WebKit
 
@@ -13,8 +14,7 @@ extension WebKitTab {
     /// through KVC ("drawsBackground"), checked first; without it the tab
     /// keeps WebKit's default.
     func setDrawsPageBackground(_ draws: Bool) {
-        guard webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) else { return }
-        webView.setValue(draws, forKey: "drawsBackground")
+        CheckedKVC.set("drawsBackground", to: draws, on: webView)
     }
 
     /// A new document committed: WebKit draws no background behind it for a
@@ -49,5 +49,10 @@ extension WebKitTab {
         guard !PageBackground.isBlank(webView.url) else { return }
         setDrawsPageBackground(true)
         samplePageBackdrop()
+        let doc = pageBackdropDocument
+        pageChromeSampling.scheduleResample { [weak self] in
+            guard let self, !self.isClosed, doc == self.pageBackdropDocument else { return }
+            self.samplePageBackdrop()
+        }
     }
 }

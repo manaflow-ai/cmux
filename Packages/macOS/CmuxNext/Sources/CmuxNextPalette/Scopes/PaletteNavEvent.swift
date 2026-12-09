@@ -8,7 +8,7 @@ nonisolated public enum PaletteNavEvent: Equatable, Sendable {
     /// The palette closed from outside (click elsewhere, a closing command).
     case close
     /// The field's text changed.
-    case setQuery(String)
+    case setQuery(String, allowsScopeEntry: Bool = true)
     /// Backspace with an empty field.
     case backspaceOnEmpty
     case tab
@@ -51,8 +51,6 @@ nonisolated public enum PaletteNavEffect: Equatable, Sendable {
     case cancel(levelID: Int)
     /// Run the primary command of `rowID`.
     case run(levelID: Int, rowID: String)
-    /// Open the Actions menu of `rowID` (Tab with nothing to enter).
-    case openActions(rowID: String)
     /// Hide the palette.
     case dismiss
     /// Accessibility announcement: the scope now on top.

@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # Copies the app platform files the Swift module CmuxNextApps still needs
 # from their owners into Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform:
-#   cmux-tui/crates/cmux-app-host/generated/scopes.json      -> scopes.json (permission policy)
-#   cmux-tui/crates/cmux-app-host/schema/v2/scope-classes.json -> scope-classes.json (risk class per scope)
 #   first-party-apps/<name>/{cmux-app.v2.json (else cmux-app.json),dist/,assets/,catalog/} -> first-party/<name>/
 #     (only apps with a BUNDLED marker: whole packages, because the App points the
 #     local daemon's app supervisor at this directory as CMUX_APPS_FIRST_PARTY_DIR;
@@ -25,13 +23,12 @@
 #   --check          exit 1 when a committed copy differs from its source (store/ is not looked at)
 #   --store          write store/ only
 #   --store --check  exit 1 when store/ is missing or differs from its sources
-# CMUX_APP_HOST_DIR, CMUX_APP_SAMPLES_DIR and CMUX_APP_FIRST_PARTY_DIR override the source
+# CMUX_APP_SAMPLES_DIR and CMUX_APP_FIRST_PARTY_DIR override the source
 # directories, CMUX_APP_PLATFORM_DIR the destination (tests).
 # Usage: scripts/cmux-next/sync-app-runtime.sh [--store] [--check]
 set -euo pipefail
 # From the script's own place, not the working directory: the Xcode build phase runs it too.
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-host="${CMUX_APP_HOST_DIR:-$root/cmux-tui/crates/cmux-app-host}"
 samples="${CMUX_APP_SAMPLES_DIR:-$root/samples/apps}"
 first_party="${CMUX_APP_FIRST_PARTY_DIR:-$root/first-party-apps}"
 dest="${CMUX_APP_PLATFORM_DIR:-$root/Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform}"
@@ -55,11 +52,12 @@ copy() { # source relative-destination
   cp -R "$from" "$to"
 }
 
-# The committed copies: the scope tables, the sample manifests and the BUNDLED first-party apps.
+# The committed copies: the sample manifests and the BUNDLED first-party apps. The scope tables
+# (generated/scopes.json, schema/v2/scope-classes.json) are not copied: the daemon compiles them in
+# (cmux-pane-protocol scope_class.rs, cmux-extension-sdk build.rs) and nothing in the app read the copies, so
+# a scope change rides the daemon's hot apply instead of needing a new app.
 stage_committed() {
   local app name
-  copy "$host/generated/scopes.json" scopes.json
-  copy "$host/schema/v2/scope-classes.json" scope-classes.json
   mkdir -p "$stage/samples"
   if [[ -d "$samples" ]]; then
     for app in "$samples"/*/; do
@@ -177,14 +175,39 @@ if [[ "$mode" == "check" && "$scope" == "store" ]]; then
 fi
 if [[ "$mode" == "check" ]]; then
   # store/ is build output: whatever a build left there is not compared with git's copies.
-  if ! same "$stage" "$dest" store; then
-    echo "sync-app-runtime: CmuxNextApps resources are stale; run scripts/cmux-next/sync-app-runtime.sh" >&2
+  if ! same "$stage" "$dest" store 2>/dev/null; then
+    # Name each copy by the source a person edits: a change made only in the copy (cmux#69333's
+    # cloud.machine.place) is overwritten by the next sync, and base autofix runs that sync on its own.
+    echo "sync-app-runtime: a committed copy in CmuxNextApps/Resources/AppPlatform differs from its source:" >&2
+    rel_dest="${dest#"$root"/}"
+    { diff -rq -x STORE.sig -x store "$stage" "$dest" 2>/dev/null || true; } | while IFS= read -r line; do
+      case "$line" in
+        "Files $stage/"*) rel="${line#"Files $stage/"}"; rel="${rel%% and *}" ;;
+        "Only in $stage"*) rel="${line#"Only in $stage"}"; rel="${rel#/}"; rel="${rel/: //}"; rel="${rel#/}" ;;
+        "Only in $dest"*) rel="${line#"Only in $dest"}"; rel="${rel#/}"; rel="${rel/: //}"; rel="${rel#/}"
+          echo "  $rel_dest/$rel has no source (a copy only; remove it, or add it under its source)" >&2; continue ;;
+        *) echo "  $line" >&2; continue ;;
+      esac
+      case "$rel" in
+        first-party/*) src="first-party-apps/${rel#first-party/}" ;;
+        samples/*) src="samples/apps/${rel#samples/}" ;;
+        *) src="$rel" ;;
+      esac
+      echo "  $rel_dest/$rel: edit the source $src, never the copy" >&2
+    done
+    echo "sync-app-runtime: then run scripts/cmux-next/sync-app-runtime.sh to rewrite the copies" >&2
     exit 1
   fi
   echo "sync-app-runtime: up to date"
   exit 0
 fi
 if [[ "$scope" == "store" ]]; then
+  # Unchanged packages (STORE.sig included) are left as they are: a rewrite gives store/ new
+  # mtimes, and Xcode then re-plans the CmuxNext package and recopies every resource bundle.
+  if [[ -d "$dest/store" ]] && diff -rq "$stage/store" "$dest/store" >/dev/null 2>&1; then
+    echo "sync-app-runtime: store packages unchanged"
+    exit 0
+  fi
   mkdir -p "$dest"
   rm -rf "$dest/store"
   cp -R "$stage/store" "$dest/store"

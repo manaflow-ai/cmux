@@ -54,7 +54,8 @@ pub(crate) unsafe fn take_link_token_from_env() {
 
 /// Read the Cloud template settings and remove them from this process's
 /// environment, so no terminal host, shell, agent, or plugin it spawns
-/// inherits them. Must run before any thread starts.
+/// inherits them; then set a `cmux chat` start's Cloud credential. Must run
+/// before any thread starts.
 pub(crate) fn take_cloud_template_env() {
     const KEYS: [&str; 3] = [
         "CMUX_TUI_ADOPT_TEMPLATE_TERMINAL",
@@ -72,6 +73,16 @@ pub(crate) fn take_cloud_template_env() {
         unsafe { std::env::remove_var(key) };
     }
     let _ = CLOUD_TEMPLATE_ENV.set(settings);
+    // `cmux chat --cloud-token-file|--cloud-token-stdin`: the Cloud credential set for this
+    // process and its children before any thread starts (chat_start/cloud_token.rs). Arguments
+    // that are not UTF-8 are no chat start's: nothing to read.
+    #[cfg(unix)]
+    if let Ok(args) =
+        std::env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<Vec<_>, _>>()
+    {
+        // SAFETY: as above: run_main's first statements, before this process starts any thread.
+        unsafe { super::cli::chat_start::cloud_token::take_from_args(&args) };
+    }
 }
 
 /// The `CMUX_TUI_CHIEF_TOOLS_SOCKET` this process started with, kept before

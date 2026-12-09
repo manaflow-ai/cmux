@@ -1,4 +1,5 @@
-//! `cmux perf compare BEFORE.json AFTER.json`: every metric of two reports side by side, the
+//! `cmux app perf compare BEFORE AFTER`: every number of two `cmux app perf doctor` reports
+//! (`--json` output or a `--log` file) side by side, the
 //! change, and a verdict against its budget (fixed, broke, within, over) or, without a budget,
 //! its trend (better, worse, same). A change under 5% (or under a hundredth) is noise.
 
@@ -132,28 +133,6 @@ pub(super) fn compare(before: &Report, after: &Report) -> Vec<Row> {
     rows
 }
 
-pub(super) fn load(path: &Path) -> Result<Report, serde_json::Value> {
-    let messages = &crate::localization::catalog().app_control.perf;
-    let text = std::fs::read_to_string(path).map_err(|error| {
-        super::local_error(
-            "perf.unreadable",
-            super::fill(
-                messages.unreadable,
-                &[("path", path.display().to_string()), ("error", error.to_string())],
-            ),
-        )
-    })?;
-    serde_json::from_str::<Report>(&text)
-        .ok()
-        .filter(|report| report.schema == report::SCHEMA)
-        .ok_or_else(|| {
-            super::local_error(
-                "perf.not_a_report",
-                messages.not_a_report.replace("{path}", &path.display().to_string()),
-            )
-        })
-}
-
 fn verdict_word(verdict: Verdict) -> &'static str {
     let messages = &crate::localization::catalog().app_control.perf;
     match verdict {
@@ -191,7 +170,7 @@ fn pad(text: &str, width: usize) -> String {
 pub(super) fn human(before: &Report, after: &Report, rows: &[Row]) -> String {
     let messages = &crate::localization::catalog().app_control.perf;
     let mut out = String::new();
-    let label = |report: &Report| report.label.clone().unwrap_or_else(|| "-".into());
+    let label = |report: &Report| report.label.clone();
     let _ = writeln!(
         out,
         "{}",
@@ -274,14 +253,14 @@ pub(super) fn human(before: &Report, after: &Report, rows: &[Row]) -> String {
 pub(super) fn report_json(before: &Report, after: &Report, rows: &[Row]) -> serde_json::Value {
     json!({
         "schema": "cmux.perf.compare/1",
-        "before": { "label": before.label, "app": before.app, "created_unix": before.created_unix },
-        "after": { "label": after.label, "app": after.app, "created_unix": after.created_unix },
+        "before": { "label": before.label, "at_ms": before.at_ms, "seconds": before.seconds },
+        "after": { "label": after.label, "at_ms": after.at_ms, "seconds": after.seconds },
         "rows": rows,
     })
 }
 
 pub(super) fn run(global: &GlobalArgs, before: &Path, after: &Path) -> i32 {
-    let (before, after) = match (load(before), load(after)) {
+    let (before, after) = match (report::load(before), report::load(after)) {
         (Ok(before), Ok(after)) => (before, after),
         (Err(error), _) | (_, Err(error)) => {
             return super::super::super::wire::print_local_error(&error, global.output, 2);

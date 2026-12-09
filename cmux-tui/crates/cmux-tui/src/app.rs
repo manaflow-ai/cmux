@@ -28,6 +28,7 @@ mod viewport;
 
 mod daemon_reconnect;
 mod frame_geometry;
+mod host_frame_writer;
 mod machine_worker;
 mod run;
 mod status_command;
@@ -368,6 +369,8 @@ pub struct App {
     machine_deleted_rail_index: Option<usize>,
     machine_provider_reconnect_attempts: u8,
     machine_provider_reconnect_retry_at: Option<Instant>,
+    /// Automatic recovery retains its frame and delays actionable failures.
+    machine_recovery: Option<machine_controller::MachineRecovery>,
     /// Reconnecting a plain session client after its daemon was replaced.
     daemon_reconnect: DaemonReconnect,
     pending_machine_replacement: Option<PendingMachineReplacement>,
@@ -485,6 +488,9 @@ pub struct App {
     pub(crate) tabs_footer_scroll: usize,
     projection_rails: HashMap<String, ProjectionRailState>,
     projection_order_cache: AgentOrderCache,
+    /// The rails' row models between frames (projection rows, the roster
+    /// of the last layout frame); see `SidebarFrameCache`.
+    pub(crate) sidebar_frame_cache: crate::sidebar_projection::SidebarFrameCache,
     /// Agent status for the default sidebar and tab chips, rebuilt with
     /// the tree on each layout frame (`sync_layout`), read on every frame.
     pub(crate) sidebar_status: crate::sidebar_status::SidebarStatus,
@@ -727,9 +733,9 @@ impl App {
         if let AppEvent::NormalizedInput(input) = &event
             && self.drops_input_while_reconnecting(input)
         {
-            // Nothing can receive it until the replacement daemon is attached;
-            // a key cleared the status line, so say "reconnecting" again.
-            return Ok(self.show_reconnecting());
+            // Nothing can receive it until the replacement daemon is attached.
+            // Keep the cached frame without narrating an automatic retry.
+            return Ok(RenderAction::None);
         }
         if let AppEvent::NormalizedInput(input) = &event
             && input.is_keyboard_or_paste()

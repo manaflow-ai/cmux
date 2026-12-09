@@ -24,11 +24,15 @@ public nonisolated struct AgentRemoteStartRefusal: LocalizedError, AgentPaneHost
     /// words for: the message names it beside the code, so a bare `agent_session.refused` never hides the cause
     /// (the Cloud carrier drill, cmuxterm-hq run 43973035740). Nil when the refusal gave none.
     public var reason: String?
+    /// `agent_session.route_unavailable`: which of the machine's checks refused the route (`data.gate`, a short code
+    /// such as `managed_settings`; acpmux `claude_route_refused`). The refused start's new machine is deleted, so this
+    /// is the only place that says which check fired. Nil when the refusal gave none.
+    public var gate: String?
 
     public init(code: String, machine: String, folder: String? = nil, detail: String? = nil, keyedRestartSafe: Bool? = nil,
-                agentName: String? = nil, signInExpired: Bool = false, harness: String? = nil, reason: String? = nil) {
+                agentName: String? = nil, signInExpired: Bool = false, harness: String? = nil, reason: String? = nil, gate: String? = nil) {
         (self.code, self.machine, self.folder, self.detail, self.keyedRestartSafe) = (code, machine, folder, detail, keyedRestartSafe)
-        (self.agentName, self.signInExpired, self.harness, self.reason) = (agentName, signInExpired, harness, reason)
+        (self.agentName, self.signInExpired, self.harness, self.reason, self.gate) = (agentName, signInExpired, harness, reason, gate)
     }
 
     /// A start refused because its agent is not signed in on the machine (cmux-tui
@@ -40,6 +44,7 @@ public nonisolated struct AgentRemoteStartRefusal: LocalizedError, AgentPaneHost
     /// A start whose agent's model route cannot serve it on the machine (cmux-tui `StartRefused::naming`: the
     /// cmux router on a Cloud machine with no signed-in local router), `data {reason, harness}` (hq#11225).
     public static let routeUnavailableCode = "agent_session.route_unavailable"
+    public static let connectionKeyRefusedCode = "agent_session.connection_key_refused"
     /// The cmux router's harness id: its route refusal names the router.
     public static let cmuxRouterHarness = "cmux"
 
@@ -56,7 +61,14 @@ public nonisolated struct AgentRemoteStartRefusal: LocalizedError, AgentPaneHost
         return Self(code: code, machine: machine, folder: folder, detail: error.message, keyedRestartSafe: error.keyedRestartSafe,
                     agentName: refusedHarness.flatMap { $0.isEmpty ? nil : name($0) },
                     signInExpired: signIn && error.details?["errorKind"]?.stringValue == "auth.expired",
-                    harness: named ? dataHarness : nil, reason: reasonCode(error.details?["reason"]?.stringValue))
+                    harness: named ? dataHarness : nil, reason: reasonCode(error.details?["reason"]?.stringValue),
+                    gate: code == routeUnavailableCode ? reasonCode(error.details?["gate"]?.stringValue) : nil)
+    }
+
+    /// `said` with the check that refused the route as its code, `said (route.unavailable: managed_settings)`, when
+    /// the refusal named one: the start's new machine is deleted next, so nothing else says which check fired.
+    public func namingGate(_ said: String) -> String {
+        gate.map { "\(said) (route.unavailable: \($0))" } ?? said
     }
 
     /// `text` when it is a short reason code (letters, digits, `._-`, at most 64), as the machine sends one; never prose.
@@ -105,7 +117,8 @@ public nonisolated struct AgentRemoteStartRefusal: LocalizedError, AgentPaneHost
     /// It also holds ``AgentSessionAttachClient/codexCredentialsUnsupported``: a Codex start carrying the owner's credential
     /// to a machine whose acpmux would drop its provider (cmux#45774), refused here before it is sent.
     public static let olderDaemonCodes: Set<String> = [AgentSessionAttachError.teamMachine, "agent_session.host_unverified", appFolderNeeded,
-                                                       AgentSessionAttachClient.codexCredentialsUnsupported]
+                                                       AgentSessionAttachClient.codexCredentialsUnsupported,
+                                                       AgentSessionAttachClient.endpointCredentialsUnsupported]
     public static func startUnsupported(machine: String) -> Self { Self(code: AgentSessionAttachClient.startUnsupported, machine: machine) }
 
     public var userMessage: String { errorDescription ?? code }
@@ -114,6 +127,10 @@ public nonisolated struct AgentRemoteStartRefusal: LocalizedError, AgentPaneHost
 
     public var errorDescription: String? {
         switch code {
+        case "app.model_connection", Self.connectionKeyRefusedCode:
+            detail
+        case "agent_session.personal_connection_on_team_vm":
+            RefusalStrings.text("handlers.refusal.agentRemoteStart.personalConnectionOnTeamVm", "Personal connections run only on your own Cloud machine.")
         case "agent_session.untrusted_folder":
             RefusalStrings.format("handlers.refusal.agentRemoteStart.untrustedFolder",
                                   "%1$@ is not a trusted folder on %2$@. Trust it on that machine, then start the chat again.",
@@ -131,6 +148,9 @@ public nonisolated struct AgentRemoteStartRefusal: LocalizedError, AgentPaneHost
         case "agent_session.host_unverified":
             RefusalStrings.format("handlers.refusal.agentRemoteStart.hostUnverified",
                                   "%@ could not confirm what kind of Cloud machine it is, so no agent chat starts there.", machine)
+        case AgentSessionAttachClient.endpointCredentialsUnsupported:
+            detail ?? RefusalStrings.format("handlers.refusal.agentRemoteStart.updateRemote",
+                                            "cmux on %@ can't start agent chats yet. Update cmux on that machine.", machine)
         case AgentSessionAttachClient.startUnsupported, "agent_session.unsupported", AgentSessionAttachClient.codexCredentialsUnsupported:
             RefusalStrings.format("handlers.refusal.agentRemoteStart.updateRemote",
                                   "cmux on %@ can't start agent chats yet. Update cmux on that machine.", machine)
@@ -138,9 +158,11 @@ public nonisolated struct AgentRemoteStartRefusal: LocalizedError, AgentPaneHost
             RefusalStrings.format("handlers.refusal.agentRemoteStart.agentServiceDown",
                                   "The agent service on %@ did not start.", machine)
         case "agent_session.limit":
+            // retry-prompt-ok: starting an agent chat on another machine starts a paid agent session
             RefusalStrings.format("handlers.refusal.agentRemoteStart.busy",
                                   "%@ is starting other agent chats. Try again in a moment.", machine)
         case "agent_session.timeout":
+            // retry-prompt-ok: starting an agent chat on another machine starts a paid agent session
             RefusalStrings.format("handlers.refusal.agentRemoteStart.timeout",
                                   "%@ did not start the agent in time. Try again.", machine)
         case Self.signInRequiredCode where signInExpired:
@@ -180,6 +202,12 @@ public nonisolated struct AgentRemoteStartRefusal: LocalizedError, AgentPaneHost
                                   "%1$@ refused to start the agent chat (%2$@).", machine, reason.map { "\(code): \($0)" } ?? code)
         }
     }
+}
+
+/// Its acpmux reason, for a start's retry (``CloudWait/linkDropped(_:)``: `daemon.restarting` is the machine's acpmux
+/// stopping under the start, tried once more as a dropped link is).
+nonisolated extension AgentRemoteStartRefusal: DaemonRefusalReason {
+    public var refusalReason: String? { reason }
 }
 
 nonisolated extension AgentRemoteStartRefusal {

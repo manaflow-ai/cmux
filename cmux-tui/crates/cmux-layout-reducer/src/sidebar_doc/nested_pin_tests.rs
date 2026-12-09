@@ -1,7 +1,8 @@
 //! Pin and Unpin on nested groups (a283's remote groups slice 1, pinning-DESIGN.md):
-//! a top-level group pins and unpins with its whole tree; a nested group or a
-//! workspace in one pins inside its own parent; a member of a pinned tree is not
-//! pinned itself, so Unpin leaves it in the tree. Closing the last workspace removes
+//! a top-level group pins and unpins with its whole tree; a nested group pins to
+//! the Pinned band and unpins back into its own parent; a workspace in one is
+//! pinned inside it and unpins in place; a member of a pinned tree is not pinned
+//! by that, so Unpin leaves it in the tree. Closing the last workspace removes
 //! the groups it empties in a machine section, never in Pinned.
 
 use super::doc::Doc;
@@ -98,28 +99,35 @@ fn a_pinned_tree_unpins_whole_to_its_place() {
 }
 
 #[test]
-fn a_nested_group_pins_first_in_its_parent_with_its_subtree() {
+fn a_nested_group_pins_to_the_band_with_its_subtree_and_unpins_back_into_its_parent() {
     let mut doc = fixture();
     run(&mut doc, vec![Op::Pin { items: vec!["branch".into()] }]);
+    let branch = doc.item("branch").unwrap();
+    assert_eq!((branch.section.as_str(), branch.parent.as_deref()), (PINNED_SECTION_ID, None));
+    assert_eq!(names(&doc, PINNED_SECTION_ID, Some("branch")), ["w3", "w4"], "its subtree follows");
+    assert_eq!(names(&doc, &sec(), Some("project")), ["w1", "w2"]);
+    run(&mut doc, vec![Op::Unpin { items: vec!["branch".into()] }]);
     let branch = doc.item("branch").unwrap();
     assert_eq!(
         (branch.section.as_str(), branch.parent.as_deref()),
         (sec().as_str(), Some("project"))
     );
-    assert!(branch.pinned_in_group());
-    assert_eq!(names(&doc, &sec(), Some("project")), ["branch", "w1", "w2"]);
-    assert_eq!(names(&doc, &sec(), Some("branch")), ["w3", "w4"]);
-    run(&mut doc, vec![Op::Unpin { items: vec!["branch".into()] }]);
-    assert!(!doc.item("branch").unwrap().pinned_in_group());
-    assert_eq!(doc.item("branch").unwrap().parent.as_deref(), Some("project"));
+    assert_eq!(names(&doc, &sec(), Some("project")), ["w1", "w2", "branch"]);
+    assert_eq!(doc.item(&ws("w3")).unwrap().section, sec(), "its subtree came back");
 }
 
 #[test]
-fn a_workspace_in_the_deepest_group_pins_there() {
+fn a_workspace_in_the_deepest_group_pins_inside_it_and_unpins_in_place() {
     let mut doc = fixture();
     run(&mut doc, vec![Op::Pin { items: vec![ws("w4")] }]);
-    assert_eq!(names(&doc, &sec(), Some("branch")), ["w4", "w3"]);
-    assert_eq!(doc.item(&ws("w4")).unwrap().parent.as_deref(), Some("branch"));
+    assert_eq!(names(&doc, &sec(), Some("branch")), ["w4", "w3"], "first in its own group");
+    assert!(doc.item(&ws("w4")).unwrap().pinned_in_group());
+    assert!(names(&doc, PINNED_SECTION_ID, None).is_empty(), "nothing joined the Pinned band");
+    assert_eq!(names(&doc, &sec(), Some("project")), ["w1", "w2", "branch"]);
+    run(&mut doc, vec![Op::Unpin { items: vec![ws("w4")] }]);
+    assert_eq!(names(&doc, &sec(), Some("branch")), ["w4", "w3"], "it stays where it lists");
+    assert!(!doc.item(&ws("w4")).unwrap().pinned_in_group());
+    assert_eq!(names(&doc, &sec(), None), ["w0", "host", "w9"]);
 }
 
 #[test]

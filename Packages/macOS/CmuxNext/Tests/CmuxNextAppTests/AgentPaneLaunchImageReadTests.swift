@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextAgentPane
+@testable import CmuxNextAgentPane
 import CmuxNextWakeups
 import Foundation
 import Testing
@@ -30,6 +30,20 @@ struct AgentPaneLaunchImageReadTests {
             try #require(FileManager.default.fileExists(atPath: directory.appending(path: "\(key)@2x.jpg").path), "the quit saved no page")
         }
         return directory
+    }
+
+    /// An idle chat saved again with the same page writes nothing (goal idle-gpu-disk): its file keeps its
+    /// inode, so no new bytes reach the disk; a changed page is still written.
+    @Test func savingTheSamePageAgainWritesNothing() async throws {
+        let directory = try await Self.saved(["idle"])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "idle@2x.jpg")
+        let inode = { (try FileManager.default.attributesOfItem(atPath: file.path))[.systemFileNumber] as? Int }
+        let before = try inode()
+        await AgentPaneLaunchImages(directory: directory).save(["idle": try Self.page()])
+        #expect(try inode() == before, "an unchanged page was rewritten")
+        #expect(AgentPaneLaunchImages.unchanged(file, try Data(contentsOf: file)))
+        #expect(!AgentPaneLaunchImages.unchanged(file, Data([1, 2, 3])))
     }
 
     /// Two machines' tabs of one id each get their own page back (#36767 review at dde50546): this Mac's

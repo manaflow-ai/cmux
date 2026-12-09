@@ -1,7 +1,7 @@
 import Foundation
 
 /// A Cloud machine can hold every chat it ever ran: the list draws the newest page
-/// of them and grows by a page on request, instead of every chat sorted by id.
+/// of them and grows by a page on request (Show Older Chats), instead of every chat sorted by id.
 public enum CloudChatList {
     public static let pageSize = 100
 

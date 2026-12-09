@@ -18,6 +18,7 @@ import {
   type ChatFontChoice,
 } from "./chatDisplay";
 import { CODE_FONT_SUGGESTIONS } from "./chatDisplaySettingsModel";
+import { rangeDrag } from "../../ui/rangeRelease";
 const shown = (value: number) => String(Number(value.toFixed(2)));
 
 export function ChatDisplaySettings({
@@ -54,6 +55,9 @@ const UI_FONT_LABEL: Record<ChatUiFont, StringKey> = {
   "source-sans": "chatDisplay.uiFontSourceSans",
   geist: "chatDisplay.uiFontGeist",
   "cmux-sans": "chatDisplay.uiFontCmuxSans",
+  "cmux-sans-squat": "chatDisplay.uiFontCmuxSansSquat",
+  "cmux-sans-candy": "chatDisplay.uiFontCmuxSansCandy",
+  "cmux-sans-open": "chatDisplay.uiFontCmuxSansOpen",
   hanken: "chatDisplay.uiFontHanken",
   atkinson: "chatDisplay.uiFontAtkinson",
   "system-ui": "chatDisplay.uiFontSystemUi",
@@ -214,6 +218,8 @@ function Slider({
       <span>{label}</span>
       <input
         type="range"
+        // Ends a drag whose release the page never hears (rangeRelease.ts).
+        {...rangeDrag()}
         aria-label={label}
         min={range.min}
         max={range.max}

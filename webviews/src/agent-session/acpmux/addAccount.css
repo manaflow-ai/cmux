@@ -15,13 +15,14 @@
 .acpmux-add-account.ui-dialog {
   --ui-dialog-padding: 16px;
 }
-.acpmux-add-account form {
+.acpmux-add-account-form,
+.acpmux-add-account-signin {
   display: grid;
-  gap: 12px;
+  gap: var(--ds-space-fixed-3);
 }
 .acpmux-add-account header {
   display: grid;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
 }
 .acpmux-add-account h2 {
   margin: 0;
@@ -40,7 +41,7 @@
   display: grid;
   gap: 0;
   margin: 0;
-  padding: 4px;
+  padding: var(--ds-space-fixed-1);
   min-width: 0;
   border: 1px solid var(--agent-border);
   border-radius: 8px;
@@ -48,8 +49,8 @@
 .acpmux-add-account-way {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: var(--ds-space-fixed-2);
+  padding: var(--ds-space-fixed-2) var(--ds-space-fixed-3);
   border-radius: 6px;
 }
 .acpmux-add-account-ways .acpmux-add-account-way:hover {
@@ -62,7 +63,7 @@
   opacity: 0.6;
 }
 .acpmux-add-account-way[data-only] {
-  padding: 8px 12px;
+  padding: var(--ds-space-fixed-2) var(--ds-space-fixed-3);
   border: 1px solid var(--agent-border);
   border-radius: 8px;
 }
@@ -84,7 +85,7 @@
 }
 .acpmux-add-account-field {
   display: grid;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
 }
 .acpmux-add-account-field > span {
   color: var(--agent-muted);
@@ -95,7 +96,7 @@
   width: 100%;
   min-width: 0;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 var(--ds-space-fixed-2);
   border: 1px solid var(--agent-border);
   border-radius: 6px;
   background: var(--agent-input-bg);
@@ -112,10 +113,49 @@
 .acpmux-add-account footer {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
 }
 .acpmux-add-account .ui-dialog-button {
   display: inline-flex;
   align-items: center;
   gap: 0.5em;
+}
+
+/* The setup-token way's command chip (cmux#59852): `claude setup-token` in the mono face on the field
+   fill, its copy button inside the chip's trailing edge (as the cloud ask's code row, cloudStart.css
+   .acpmux-cloud-ask__code). */
+.acpmux-add-account .acpmux-connect-claude-command {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  padding-inline: var(--ds-space-2) var(--ds-space-1);
+  border: 1px solid var(--agent-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--agent-input-bg);
+}
+.acpmux-add-account .acpmux-connect-claude-command code {
+  overflow: hidden;
+  font-family: var(--font-mono, ui-monospace);
+  font-size: var(--text-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acpmux-add-account .ui-button.ui-btn.acpmux-connect-claude-copy {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--ds-radius-control);
+  color: var(--agent-muted);
+}
+.acpmux-add-account .ui-button.ui-btn.acpmux-connect-claude-copy:hover,
+.acpmux-add-account .ui-button.ui-btn.acpmux-connect-claude-copy[data-copied] {
+  color: var(--agent-text);
+}
+.acpmux-add-account .ui-button.ui-btn.acpmux-connect-claude-copy:hover {
+  /* chat-surface-allow: the agent hover token; the mix is only its fallback where no host sets it */
+  background: var(--agent-hover, color-mix(in srgb, currentColor 7%, transparent));
 }

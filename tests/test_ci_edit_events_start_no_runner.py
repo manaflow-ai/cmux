@@ -66,46 +66,32 @@ REQUIRED_CONTEXTS = frozenset().union(*REQUIRED_CONTEXTS_BY_BASE.values())
 EDIT_READS: dict[tuple[str, str], tuple[frozenset[str], str]] = {
     ("backend-migrations.yml", "pull_request_target"): (ALL, "publishes the required `backend migrations "
         "applied` in every suite, and a retarget (main <-> feat-cmux-next) re-judges it"),
-    ("cla-policy-guard.yml", "pull_request_target"): (ALL, "publishes the required `CLA policy guard` in "
-        "every suite (cmux#13871)"),
-    ("classic-api-guard.yml", "pull_request"): (frozenset({"body", "base"}), "feat-cmux-next's warn-only copy "
-        "re-runs when the `Classic API change:` line or the base moves; a skip reads the same as a warning"),
+    ("classic-api-guard.yml", "pull_request"): (frozenset({"body", "base"}), "this copy starts on its "
+        "own only into main, into feat-cmux-next through pr-router.yml: re-runs when the `Classic API change:` line or the base moves; "
+        "into feat-cmux-next a skip reads the same as a warning"),
     ("classic-api-guard.yml", "pull_request_target"): (ALL, "fails a pull request into main that lacks the "
         "line; a skip under its name would read as a pass"),
-    ("classic-frozen-guard.yml", "pull_request_target"): (ALL, "fails a frozen change; a skip under its name "
-        "would read as a pass"),
-    ("pr-router.yml", "pull_request"): (frozenset({"body"}), "routes a body edit for the size budget's `size:` "
-        "line (its callee cmux-next-size-budget.yml); a skip after a title or base edit is unchanged since the "
-        "budget landed"),
-    ("gallery-advisory.yml", "pull_request"): (frozenset({"body"}), "reads the `Gallery:` and `Visual-change:` "
-        "lines; advisory"),
+    ("pr-router.yml", "pull_request"): (frozenset({"body", "base"}), "routes a body edit for the size "
+        "budget's `size:` line and the classic API guard's `Classic API change:` line, and a base change for the "
+        "guard (callees cmux-next-size-budget.yml, classic-api-guard.yml; each callee's own job `if:` skips the "
+        "edits it does not read); draft title/body marker edits wait for `ready_for_review`"),
     ("language-boundaries.yml", "pull_request_target"): (ALL, "keeps its old edit behavior: it runs on every "
         "edit until a change carrying Leo's label gates it (only his label lets this check change)"),
-    ("pr-body-checks.yml", "pull_request"): (ALL, "the description lints read the body, the perf section the "
-        "title too"),
-    ("pr-checks.yml", "pull_request"): (frozenset({"body"}), "PR size reads the `Size:` line and UI review its "
-        "section; none of its checks fails a pull request"),
-    ("risk-tier.yml", "pull_request_target"): (ALL, "reads the description's takes-back, receipt and author "
-        "lines; its job never takes a job-level if, since a skipped `risk evidence` reads as a pass (#38003)"),
-    ("thunderdome-label.yml", "pull_request_target"): (frozenset({"title", "base"}), "labels a pull request "
-        "whose title names the thunderdome; not a check"),
-    ("web-complexity-trusted.yml", "pull_request_target"): (ALL, "keeps its context literal and evaluates "
-        "the real verdict on every event; a skip under its name would read as a pass"),
+    ("private-names.yml", "pull_request"): (ALL, "its fetched checker reads the title and body, and a base change "
+        "changes the diff it reads; one small job"),
+    ("pr-checks.yml", "pull_request"): (frozenset({"body"}), "its advisory job's PR size step reads the `Size:` "
+        "line and UI review its section (the pick step runs only what the edit moved); none of its steps fails a "
+        "pull request"),
+    ("gallery-advisory.yml", "pull_request"): (frozenset({"body"}), "advisory: re-runs only when a body edit "
+        "adds or drops a `Gallery:` or `Visual-change:` line (#56329); other edits take a -noop concurrency "
+        "group and skip"),
 }
 
 # A comment event whose jobs may start on any comment or review, and why.
-COMMENT_REACTS: dict[tuple[str, str], str] = {
-    ("cmux-next-defaults-guard-review.yml", "pull_request_review"): "a review can take an approval back; a "
-    "pull_request_review run uses the PR's own workflow copy, and feat-cmux-next has none, so it starts "
-    "nothing on a feat-cmux-next PR",
-}
+COMMENT_REACTS: dict[tuple[str, str], str] = {}
 
 # A comment that is a command for its workflow: (event, body, author type). It must still start a job.
-COMMENT_COMMANDS: dict[str, tuple[str, str, str]] = {
-    "claude.yml": ("issue_comment", "@claude please look at the failing test", "User"),
-    "cla.yml": ("issue_comment", "recheck", "User"),
-    "cmux-next-defaults-guard-review.yml": ("issue_comment", "Review (codex): SHIP at " + "a" * 40, "Bot"),
-}
+COMMENT_COMMANDS: dict[str, tuple[str, str, str]] = {}
 
 COMMENT_EVENTS = ("issue_comment", "pull_request_review", "pull_request_review_comment", "discussion_comment")
 ORDINARY_COMMENTS = ("Thanks, this looks good to me.", "<!-- pr-status -->\nCI: 12 of 40 checks passed")
@@ -411,13 +397,13 @@ def condition(raw: Any) -> str:
 _IDS = iter(range(100, 10**9))
 
 
-def pr_event(action: str, base: str, changes: dict[str, Any] | None = None) -> dict[str, Any]:
+def pr_event(action: str, base: str, changes: dict[str, Any] | None = None, *, draft: bool = False) -> dict[str, Any]:
     return {
         "action": action,
         "number": 7,
         "changes": changes or {},
         "pull_request": {
-            "number": 7, "title": "cmux: a change", "body": "## Changelog\n- A change.", "draft": False,
+            "number": 7, "title": "cmux: a change", "body": "## Changelog\n- A change.", "draft": draft,
             "state": "open", "labels": [], "user": {"login": "someone", "type": "User"},
             "base": {"ref": base, "sha": "b" * 40, "repo": {"full_name": REPOSITORY}},
             "head": {"ref": "lane/x", "sha": "c" * 40, "repo": {"full_name": REPOSITORY}},
@@ -524,6 +510,18 @@ def check_edits(name: str, event_name: str, document: dict[str, Any], failures: 
     config = triggers(document)
     reads = EDIT_READS[(name, event_name)][0]
     jobs: dict[str, Any] = document.get("jobs") or {}
+    if (name, event_name) == ("pr-router.yml", "pull_request"):
+        for field, marker in (("title", "fix: a change"), ("body", "size: 1")):
+            event = pr_event("edited", "feat-cmux-next", EDIT_CHANGES[field], draft=True)
+            if field == "title":
+                event["pull_request"]["title"] = marker
+            else:
+                event["pull_request"]["body"] = marker
+            started = [job for job, result in run(document, github_context(event_name, event)).items()
+                       if result == "success"]
+            if started:
+                failures.append(f"{name}: a draft {field} marker edit starts {', '.join(started)}; "
+                                "wait for ready_for_review before routing metadata edits")
     for base in bases(config, event_name):
         push = github_context(event_name, pr_event("synchronize", base))
         pushed = run(document, push)

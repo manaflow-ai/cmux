@@ -140,6 +140,11 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             send.on = last.vm.map(|vm| format!("vm:{vm}"));
         }
     }
+    if send.wait
+        && let Some(code) = ends_on_signal()
+    {
+        return Some(code);
+    }
     let place = locate_with(
         &send.session,
         send.on.as_deref(),
@@ -244,6 +249,11 @@ pub(super) fn parse_wait(words: &[String]) -> Result<Option<(String, Duration)>,
 /// `chat read SESSION …` (`agents chat read`) or `chat wait SESSION …` (agents/turn.rs); `last`
 /// is the last chat this terminal used (last_chat.rs).
 fn read_or_wait(global: &mut GlobalArgs, verb: &str, words: &[String]) -> i32 {
+    if verb == "wait"
+        && let Some(code) = ends_on_signal()
+    {
+        return code;
+    }
     let mut words = words.to_vec();
     if words.first().map(String::as_str) == Some(super::last_chat::LAST) {
         let Some(last) = super::last_chat::recall() else {
@@ -584,7 +594,7 @@ where
 }
 
 /// The `machine` of the workspace whose tab shows chat `session`.
-fn machine_of(session: &str, topology: &Value) -> Option<String> {
+pub(super) fn machine_of(session: &str, topology: &Value) -> Option<String> {
     fn shows(value: &Value, session: &str) -> bool {
         match value {
             Value::Object(object) => {
@@ -610,7 +620,7 @@ fn machine_of(session: &str, topology: &Value) -> Option<String> {
 }
 
 /// Whether `machine` is a Cloud VM: its session's transport says `cloud`.
-fn is_cloud(machine: &str, topology: &Value) -> bool {
+pub(super) fn is_cloud(machine: &str, topology: &Value) -> bool {
     sessions(topology).iter().any(|row| {
         row.get("machine").and_then(Value::as_str) == Some(machine)
             && row.get("transport").and_then(Value::as_str) == Some("cloud")
@@ -692,6 +702,19 @@ fn refusal(code: &str, message: String, next: &str, mut details: Value) -> Value
     }
     json!({"code": code, "message": format!("{message}; {next}"), "details": details,
            "retryable": false})
+}
+
+/// Gives SIGTERM, SIGINT and SIGHUP their default action for a wait on a chat's turn, so `timeout N
+/// cmux chat send --wait` and Ctrl-C end it. The process-wide handler (main.rs) only sets a flag,
+/// and these waits block in reads that never look at it: on 2026-12-07 `timeout 150` left
+/// a `chat send --wait` running for its whole 900 s. Ending the wait leaves the turn running; the
+/// chat's daemon owns it. Some(130) when a signal already came.
+fn ends_on_signal() -> Option<i32> {
+    #[cfg(unix)]
+    if crate::restore_default_termination_signals().is_err() {
+        return Some(130);
+    }
+    None
 }
 
 fn usage_failure(error: &UsageError, output: OutputMode) -> i32 {

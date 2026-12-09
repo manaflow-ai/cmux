@@ -10,10 +10,14 @@ usage() {
 Usage:
   ./scripts/verify-cmux-tui-hosted.sh --filter <rust-test-name>
   ./scripts/verify-cmux-tui-hosted.sh --filter chatmux_relay
+  ./scripts/verify-cmux-tui-hosted.sh --filter windows
   ./scripts/verify-cmux-tui-hosted.sh --full
   ./scripts/verify-cmux-tui-hosted.sh [--cancel-on-timeout] --filter <name> | --full
+  ./scripts/verify-cmux-tui-hosted.sh --full --no-fail-fast
 
 --filter runs matching Rust tests on hosted Linux and macOS.
+The reserved `windows` filter runs the Windows Rust tests alone, on the Windows
+runner, with no macOS or Linux test job (a Windows change before it merges).
 The reserved `chatmux_relay` filter runs the complete `chatmux-relay` package;
 Cargo test names do not include their package name, so a plain test-name filter
 cannot select that crate.
@@ -37,16 +41,25 @@ A run state that cannot be read is not "still running": after
 CMUX_TUI_HOSTED_UNREADABLE_READS (default 3) failed reads in a row the script
 stops waiting, prints the read's error and the run URL, and exits with status
 5. The run is not cancelled.
+
+Fail fast (--filter and --full): the first job that fails cancels the rest of the run, so a
+red run ends at its first failure instead of running every other job on (each
+job's "Fail fast (cancel the run)" step). The script then reports the failure
+at once, with no wait for a CI rescue. --no-fail-fast runs every job to its
+end (to see every failure of one commit in one run).
 EOF
 }
 
 mode=""
 test_filter=""
 cancel_on_timeout=false
+fail_fast=true
 args=()
 for arg in "$@"; do
   if [[ "$arg" == "--cancel-on-timeout" ]]; then
     cancel_on_timeout=true
+  elif [[ "$arg" == "--no-fail-fast" ]]; then
+    fail_fast=false
   else
     args+=("$arg")
   fi
@@ -125,17 +138,31 @@ if [[ -n "$(git status --porcelain --untracked-files=normal)" ]]; then
 fi
 
 branch="$(git symbolic-ref --quiet --short HEAD || true)"
-if [[ -z "$branch" ]]; then
-  echo "error: hosted verification requires a pushed branch, not detached HEAD" >&2
-  exit 1
-fi
-upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)"
-if [[ "$upstream" == */* ]]; then
-  remote="${upstream%%/*}"
-  remote_branch="${upstream#*/}"
+if [[ -n "$branch" ]]; then
+  upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)"
+  if [[ "$upstream" == */* ]]; then
+    remote="${upstream%%/*}"
+    remote_branch="${upstream#*/}"
+  else
+    remote="origin"
+    remote_branch="$branch"
+  fi
 else
+  # A detached HEAD is enough when this commit is already a pushed branch's head:
+  # the dispatch below names a ref, so the branch holding this commit is the ref,
+  # whether or not a local branch is checked out at it. A clean detached worktree
+  # at a commit whose branch is checked out elsewhere is the usual way to verify.
   remote="origin"
-  remote_branch="$branch"
+  remote_branch="$(git for-each-ref --points-at HEAD --format='%(refname:lstrip=3)' \
+    "refs/remotes/$remote" | grep -v '^HEAD$' | head -n 1)"
+  if [[ -z "$remote_branch" ]]; then
+    echo "error: HEAD is detached and no $remote branch is known to point at it" >&2
+    echo "push this commit as a branch, then verify from that tree:" >&2
+    echo "  git push $remote HEAD:refs/heads/BRANCH" >&2
+    exit 1
+  fi
+  branch="$remote_branch"
+  echo "note: HEAD is detached at $(git rev-parse --short HEAD); verifying as $remote/$remote_branch, which points at it"
 fi
 remote_ref="$remote/$remote_branch"
 remote_url="$(git remote get-url "$remote")"
@@ -294,11 +321,17 @@ while IFS=$'\t' read -r open_id open_status open_title open_url; do
   echo "Wait on it: glaeda-gh wait run $REPO/$open_id" >&2
   echo "When it is done: gh run view --repo $REPO $open_id --log-failed, or gh run download --repo $REPO $open_id" >&2
   exit 4
-done <<< "$open_run_lookup"
+done < <(printf '%s\n' "$open_run_lookup")
 
 echo "Dispatching $mode verification for $commit"
 # return_run_details makes the dispatch answer with the run it created, so
 # there is no run list to poll for it.
+# Sent only to opt out: a branch whose cmux-tui.yml predates the fail_fast
+# input refuses a dispatch naming it, and the input's default is true.
+fail_fast_input=()
+if [[ "$fail_fast" == false ]]; then
+  fail_fast_input=(-f "inputs[fail_fast]=false")
+fi
 dispatch() {
   gh api -X POST "repos/$REPO/actions/workflows/$WORKFLOW/dispatches" \
     -f "ref=$remote_branch" \
@@ -306,6 +339,7 @@ dispatch() {
     -f "inputs[mode]=$mode" \
     -f "inputs[test_filter]=$test_filter" \
     -f "inputs[request_id]=$request_id" \
+    ${fail_fast_input[@]+"${fail_fast_input[@]}"} \
     -F return_run_details=true \
     --jq '.workflow_run_id // ""' 2>"$temp_dir/dispatch.err"
 }
@@ -336,7 +370,7 @@ for ((try = 1; ; try++)); do
   [[ $dispatch_status -eq 0 ]] && break
   dispatch_error="$(cat "$temp_dir/dispatch.err")"
   # GitHub refused the request (4xx): it created no run, and a new try gets the same answer.
-  if grep -Eq 'HTTP 4[0-9][0-9]' <<<"$dispatch_error"; then
+  if grep -Eq 'HTTP 4[0-9][0-9]' < <(printf '%s\n' "$dispatch_error"); then
     printf 'error: the workflow dispatch failed: %s\n' "$dispatch_error" >&2
     echo "error: GitHub refused the dispatch, so no run was created" >&2
     exit 1
@@ -352,7 +386,7 @@ for ((try = 1; ; try++)); do
     echo "error: not dispatched again, so there is no second run; check with: $check_runs_hint" >&2
     exit 1
   fi
-  run_id="$(head -n 1 <<<"$run_id")"
+  run_id="$(head -n 1 < <(printf '%s\n' "$run_id"))"
   if [[ "$run_id" =~ ^[0-9]+$ ]]; then
     echo "GitHub created run $run_id for request $request_id despite the error; using it"
     break
@@ -387,7 +421,7 @@ check_run_identity() {
   identity="$(gh run view --repo "$REPO" "$run_id" \
     --json headSha,headBranch,event \
     --jq '[.headSha, .headBranch, .event] | @tsv' 2>"$temp_dir/identity.err")" || return 2
-  IFS=$'\t' read -r run_head_sha run_head_branch run_event <<< "$identity"
+  IFS=$'\t' read -r run_head_sha run_head_branch run_event < <(printf '%s\n' "$identity")
   if [[ "$run_head_sha" != "$commit" || "$run_head_branch" != "$remote_branch" || \
         "$run_event" != "workflow_dispatch" ]]; then
     echo "error: dispatched workflow run $run_id is not this revision; refusing it" >&2
@@ -476,6 +510,17 @@ exec 3<> "$watch_result_fifo"
   # passed), so that answer is read again without it, attempt "?". A read
   # that fails or answers no known status sets run_status to "unreadable",
   # never to a state that means "not done yet".
+  # Whether a job of the run cancelled it (its "Fail fast (cancel the run)" step
+  # ran and succeeded). One read, made only for a cancelled run; a read that
+  # fails answers no, which keeps the rescue wait.
+  run_failed_fast() {
+    local answer="$temp_dir/fail-fast"
+    : > "$answer"
+    run_child 60 gh run view --repo "$REPO" "$run_id" --json jobs \
+      --jq '[.jobs[] | select(.conclusion == "failure") | .steps[]? | select(.name == "Fail fast (cancel the run)" and .conclusion == "success")] | length' \
+      > "$answer" 2>/dev/null
+    [[ "$child_status" -eq 0 && "$(head -c 20 "$answer")" =~ ^[1-9] ]]
+  }
   read_run_state() {
     : > "$run_state_file"
     run_child 60 gh run view --repo "$REPO" "$run_id" --json status,conclusion,attempt \
@@ -561,6 +606,12 @@ exec 3<> "$watch_result_fifo"
     if [[ "$run_status" == "completed" ]]; then
       if [[ "$run_conclusion" == "success" ]]; then
         ended_since=""
+        break
+      fi
+      # The run cancelled itself after a job failed (fail fast): that is the
+      # result, and no rescue re-runs a job that failed in its own steps.
+      if [[ "$run_conclusion" == "cancelled" && -z "$ended_since" ]] && run_failed_fast; then
+        run_conclusion="failure (fail fast)"
         break
       fi
       if [[ -z "$ended_since" ]]; then
@@ -666,6 +717,8 @@ if [[ "$run_conclusion" != "success" ]]; then
   echo "Hosted verification failed: $run_url" >&2
   if [[ "$run_conclusion" == "cancelled" ]]; then
     echo "The run was cancelled outside this script and was not re-run within ${rescue_window_seconds}s." >&2
+  elif [[ "$run_conclusion" == "failure (fail fast)" ]]; then
+    echo "A job failed and cancelled the rest of the run (fail fast; --no-fail-fast runs every job)." >&2
   fi
   gh run view --repo "$REPO" "$run_id" --log-failed || true
   exit 1

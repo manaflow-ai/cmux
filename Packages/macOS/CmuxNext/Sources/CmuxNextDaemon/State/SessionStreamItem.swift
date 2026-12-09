@@ -9,10 +9,10 @@ public enum SessionStateChange: Sendable, Hashable {
     case workspaceRemoved(ResourceID)
     case screen(ResourceID, SessionStateMirror.ScreenState?)
     case tab(ResourceID, SessionStateMirror.TabRecord?)
-    /// A terminal's OSC 9;4 progress, OSC 7501 program status records, running shell command, prompt
-    /// and last output.
+    /// A terminal's OSC 9;4 progress, OSC 7501 program status records, running shell command, prompt,
+    /// last output and interactive command (htop, vim: `in_use`).
     case terminal(ResourceID, TerminalProgressReport?, programStatus: [ProgramStatusRecord] = [], busySinceMs: UInt64? = nil,
-                  promptSinceMs: UInt64? = nil, lastOutputMs: UInt64? = nil)
+                  promptSinceMs: UInt64? = nil, lastOutputMs: UInt64? = nil, inUseSinceMs: UInt64? = nil)
     case closed(ClosedItem)
     case closedRemoved(String)
     case status(WorkspaceStatus)
@@ -140,10 +140,12 @@ enum SessionWire {
         var ephemeral: Bool { extra?["ephemeral"] == .bool(true) }
         /// The folder new agent chats start in (`workspace.agent_folder.set`).
         var agentFolder: String? { extra?["agent_folder"]?.stringValue }
-        /// The description and the manual task status (`workspace.update`); an unknown lane reads as automatic.
+        /// The description and the manual task status (`workspace.update`), and who made the
+        /// workspace (`created_by`); an unknown lane reads as automatic.
         var notes: SessionStateMirror.WorkspaceNotes {
             SessionStateMirror.WorkspaceNotes(description: extra?["description"]?.stringValue,
-                                              taskStatus: extra?["task_status"]?.stringValue.flatMap(WorkspaceTaskStatus.init(rawValue:)))
+                                              taskStatus: extra?["task_status"]?.stringValue.flatMap(WorkspaceTaskStatus.init(rawValue:)),
+                                              createdBy: WorkspaceCreator(extra?["created_by"]))
         }
 
         var screenState: SessionStateMirror.ScreenState {
@@ -184,6 +186,15 @@ enum SessionWire {
             return busy["since_ms"]?.stringValue.flatMap { UInt64($0, radix: 10) }
         }
 
+        /// When the terminal's running shell command that took the terminal for interaction started
+        /// (`extra.activity` in state `in_use`: htop, vim, a REPL), which `busySinceMs` leaves out. The
+        /// close's question and `TabModel.runningCommandSinceMs` (auto-archive, hibernation, parking, the dock)
+        /// read it; the spinner and keep-awake do not (it is never work in progress).
+        var inUseSinceMs: UInt64? {
+            guard case .object(let activity)? = extra?["activity"], activity["state"]?.stringValue == "in_use" else { return nil }
+            return activity["since_ms"]?.stringValue.flatMap { UInt64($0, radix: 10) }
+        }
+
         /// Since when the shell sits at its prompt (`extra.prompt.since_ms`: OSC 133 A until C), nil
         /// while a command runs and for a shell without integration.
         var promptSinceMs: UInt64? { ms(extra?["prompt"], "since_ms") }
@@ -201,7 +212,7 @@ enum SessionWire {
         /// The terminal's change as the mirror applies it.
         func terminalChange(_ id: ResourceID) -> SessionStateChange {
             .terminal(id, progress, programStatus: programStatus, busySinceMs: busySinceMs, promptSinceMs: promptSinceMs,
-                      lastOutputMs: lastOutputMs)
+                      lastOutputMs: lastOutputMs, inUseSinceMs: inUseSinceMs)
         }
     }
 

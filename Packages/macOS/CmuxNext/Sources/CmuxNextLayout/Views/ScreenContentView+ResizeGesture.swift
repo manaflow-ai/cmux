@@ -35,11 +35,17 @@ struct PaneResizeGestureListener {
 extension ScreenContentView {
     func resizeGestureMoved() {
         // A hidden or parked screen steps no frames, so a drag there could not land; its pages lay out as before.
-        guard window != nil, !isHiddenOrHasHiddenAncestor, !isParkedOrHasParkedAncestor else { return }
+        guard let window, !isHiddenOrHasHiddenAncestor, !isParkedOrHasParkedAncestor else { return }
         if resizeGesture == .idle {
             paneFrameNotices.hold(displayedHosts)
-            resizeGestureListeners = displayedHosts.flatMap { $0.content.paneResizeGestureFollowers() }
+            // The window's listed followers inside the displayed panes (``PaneResizeGestureFollowers``): no other view is read.
+            var examined = 0
+            resizeGestureListeners = (PaneResizeGestureFollowers.listed(in: window)?
+                .followers(under: displayedHosts.map(\.content), examined: &examined) ?? [])
                 .map { PaneResizeGestureListener(view: $0) }
+            #if DEBUG
+            context.resizeStartExamined = examined
+            #endif
             for listener in resizeGestureListeners { listener.view?.paneResizeGestureDidChange(active: true) }
         }
         resizeGesture = .active
@@ -71,11 +77,14 @@ extension ScreenContentView {
     /// (`LayoutRootView.sync`), without telling them anything.
     func takeResizeGestureListeners() -> [PaneResizeGestureListener] {
         paneFrameNotices.release()
-        guard resizeGesture != .idle else { return [] }
+        // A window's live resize under way: its contents hear the end where they land, as a drag's do.
+        let windowListeners = windowResizeListeners ?? []
+        windowResizeListeners = nil
+        guard resizeGesture != .idle else { return windowListeners }
         let listeners = resizeGestureListeners
         resizeGesture = .idle
         resizeGestureListeners = []
-        return listeners
+        return listeners + windowListeners
     }
 
     /// Listeners whose panes came here from a screen that went away: they hear the end when this
@@ -94,7 +103,7 @@ extension ScreenContentView {
 
     /// Gives the pane views their frame notices back once no resize drag or key resize moves them (``FrameNoticeHold``).
     func releasePaneFrameNoticesIfSettled() {
-        guard resizeGesture == .idle, !holdsContentForKeyResize, paneFrameNotices.isHolding else { return }
+        guard resizeGesture == .idle, !holdsContentForKeyResize, windowResizeListeners == nil, paneFrameNotices.isHolding else { return }
         paneFrameNotices.release()
     }
 

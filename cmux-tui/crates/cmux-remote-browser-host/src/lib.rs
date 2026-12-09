@@ -14,9 +14,11 @@ pub mod handshake;
 pub mod launch;
 pub mod meter;
 pub mod page;
+pub mod page_color;
 pub mod probe;
 pub mod pump;
 pub mod shim_ui;
+pub mod slot_index;
 pub mod supervise;
 pub mod tab;
 

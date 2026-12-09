@@ -38,6 +38,10 @@ public struct AccountSignOut {
     public var feedArchive: (String) -> FeedArchive
     public var readMarks: (String) -> FeedReadMarks
     public var preferences: AccountPreferences
+    /// The last tab per workspace, kept under each account: a deleted account's goes.
+    public var tabMemory: TabMemory
+    /// This phone's group folds (`WorkspaceGroupFolds`): a deleted account's Macs go, and their folds with them.
+    public var groupFolds: WorkspaceGroupFolds
     public var discardChiefTranscripts: @MainActor () -> Void
     /// The lists and chats kept so they show at once (each Mac's Home rows, its Agent Chats
     /// list, every agent chat's newest messages): none of them stays for the next account.
@@ -46,7 +50,7 @@ public struct AccountSignOut {
     public init(snapshots: LiveSnapshotStore = .standard, feedStore: FeedStore = .shared,
                 feedArchive: @escaping (String) -> FeedArchive = FeedArchive.forAccount,
                 readMarks: @escaping (String) -> FeedReadMarks = FeedReadMarks.forAccount,
-                preferences: AccountPreferences = .standard,
+                preferences: AccountPreferences = .standard, tabMemory: TabMemory = .standard, groupFolds: WorkspaceGroupFolds = .standard,
                 discardChiefTranscripts: @escaping @MainActor () -> Void = {
                     // Every kept Chief conversation goes, and neither session shows one.
                     ChiefSession.shared.discardTranscripts()
@@ -56,12 +60,16 @@ public struct AccountSignOut {
                     MacHomeFeed.shared.discardForSignOut()
                     AgentChatsMemory.shared.removeAll()
                     AgentTranscriptCache.standard.removeAll()
+                    // Each Mac's agents, models and modes kept for a new chat's picker.
+                    AgentCatalogCache.standard.removeAll()
                 }) {
         self.snapshots = snapshots
         self.feedStore = feedStore
         self.feedArchive = feedArchive
         self.readMarks = readMarks
         self.preferences = preferences
+        self.tabMemory = tabMemory
+        self.groupFolds = groupFolds
         self.discardChiefTranscripts = discardChiefTranscripts
         self.discardKeptChats = discardKeptChats
     }
@@ -93,10 +101,13 @@ public struct AccountSignOut {
             preferences.stash(userID: userID)
             if session?.accountDeleted == true {
                 preferences.forget(userID: userID)
+                tabMemory.forget(account: userID)
+                groupFolds.forget()
                 readMarks(userID).remove()
             }
         }
         snapshots.removeAll()
+        WorkspaceSync.forgetAllPages()
         discardChiefTranscripts()
         discardKeptChats()
     }

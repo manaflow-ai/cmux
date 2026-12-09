@@ -163,14 +163,127 @@ import Testing
         }
     }
 
-    @Test func helperLooksUpTheInstallerThenWaitsForTheAppThenOpensInTheBackground() {
+    @Test func helperLooksUpTheInstallerThenWaitsForTheAppThenOpensInTheBackground() throws {
         let app = URL(fileURLWithPath: "/Applications/cmux NEXT.app")
         let label = UpdateRelaunchBehind.installerJobLabel(bundleIdentifier: "com.cmuxterm.app.next")
         #expect(label == "com.cmuxterm.app.next-sparkle-updater")
-        let arguments = UpdateRelaunchBehind.arguments(app: app, installerJob: label)
+        let ownHome = RelaunchHome.openArguments(environment: ["HOME": "/Users/ci"], accountHome: "/Users/ci")
+        let arguments = UpdateRelaunchBehind.arguments(app: app, installerJob: label, openOptions: ownHome)
         #expect(arguments == ["/bin/sh", "-c", UpdateRelaunchBehind.script, app.path, label, UpdateRelaunchFocus.reopenArgument])
-        #expect(UpdateRelaunchBehind.script.contains(#"exec /usr/bin/open -g "$0" --args "$2""#))
+        #expect(UpdateRelaunchBehind.script.contains(#"exec /usr/bin/open -g "$@" "$0" --args "$reopen""#))
+        #expect(try Self.openArgv(arguments) == ["/usr/bin/open", "-g", app.path, "--args", UpdateRelaunchFocus.reopenArgument],
+                "a launch in the account's own home gets the open argv it always had")
         #expect(UpdateRelaunchBehind.environment == ["PATH=/usr/bin:/bin:/usr/sbin:/sbin"], "open passes its environment to the new build")
+    }
+
+    /// An app in a custom home (the release rollback drill's throwaway home) comes back in it after
+    /// an update: `open` gets `--env` for each home variable, passed as arguments, never script
+    /// text, so a home with a space and a quote arrives whole.
+    @Test func helperReopensACustomHomeInIt() throws {
+        let app = URL(fileURLWithPath: "/Applications/cmux NEXT.app")
+        let drill = "/private/tmp/walk home/it's \(UUID().uuidString)"
+        let options = RelaunchHome.openArguments(environment: ["HOME": drill, "CFFIXED_USER_HOME": drill], accountHome: "/Users/ci")
+        let arguments = UpdateRelaunchBehind.arguments(app: app, installerJob: "job", openOptions: options)
+        #expect(arguments[2] == UpdateRelaunchBehind.script)
+        #expect(try Self.openArgv(arguments) == ["/usr/bin/open", "-g", "--env", "HOME=\(drill)", "--env", "CFFIXED_USER_HOME=\(drill)",
+                                                 app.path, "--args", UpdateRelaunchFocus.reopenArgument])
+    }
+
+    /// A click's install in a custom home reopens in front: a plain `open` (no `-g`, no reopen
+    /// argument, so the new build activates as Sparkle's relaunch does) with the home's `--env`.
+    @Test func helperReopensAClickInFrontInItsHome() throws {
+        let app = URL(fileURLWithPath: "/Applications/cmux NEXT.app")
+        let drill = "/private/tmp/drill home \(UUID().uuidString)"
+        let options = RelaunchHome.openArguments(environment: ["HOME": drill], accountHome: "/Users/ci")
+        let arguments = UpdateRelaunchBehind.arguments(app: app, installerJob: "job", inBackground: false, openOptions: options)
+        #expect(try Self.openArgv(arguments) == ["/usr/bin/open", "--env", "HOME=\(drill)", app.path])
+    }
+
+    /// `cmux settings install-available-update` (a click's install) in an app launched in a custom
+    /// home quits and reopens itself in it; in the account's own home Sparkle relaunches as before.
+    @Test func aClickInACustomHomeReopensItselfInIt() async {
+        for custom in [true, false] {
+            let updater = Self.updater(defaults: Self.defaults(), front: Self.nightly)
+            updater.keptRunningBuild = .kept
+            updater.launchHomeOptions = { custom ? ["--env", "HOME=/private/tmp/drill"] : [] }
+            var willQuit: (@MainActor () async -> Bool)?
+            updater.reopenInFront = { quit, _ in willQuit = quit }
+            #expect(updater.updaterQuitsForInstall(build: "200") == custom)
+            #expect((willQuit != nil) == custom)
+            if custom {
+                #expect(updater.installingBuild == "200")
+                #expect(await willQuit?() == true)
+            }
+        }
+    }
+
+    /// An automatic install the user is in the app for, in an app launched in a custom home,
+    /// quits and reopens itself in front in it (Sparkle's relaunch would leave the home); in the
+    /// account's own home Sparkle relaunches as before. No relaunch record: it activates.
+    @Test func anAutomaticInstallInFrontInACustomHomeReopensItselfInIt() async {
+        for custom in [true, false] {
+            let defaults = Self.defaults()
+            let updater = Self.updater(defaults: defaults, front: UpdateFrontmostApp(isThisApp: true, pid: 1, bundleID: "self"))
+            updater.keptRunningBuild = .kept
+            updater.automaticInstallInFlight = true
+            updater.launchHomeOptions = { custom ? ["--env", "HOME=/private/tmp/drill"] : [] }
+            var behind = 0
+            updater.relaunchBehind = { _, _, _ in behind += 1 }
+            var willQuit: (@MainActor () async -> Bool)?
+            updater.reopenInFront = { quit, _ in willQuit = quit }
+            #expect(updater.updaterQuitsForAutomaticInstall(build: "200") == custom)
+            #expect(behind == 0, "the user is in the app: nothing reopens behind")
+            #expect((willQuit != nil) == custom)
+            if custom {
+                #expect(updater.installingBuild == "200")
+                #expect(await willQuit?() == true)
+                #expect(defaults.data(forKey: UpdateRelaunchFocus.key) == nil, "a reopen in front writes no stay-behind record")
+            }
+        }
+    }
+
+    /// The user came into the app while an automatic install waited to reopen behind, in a custom
+    /// home, but a click, a cancel or the session's end already took the install over: nothing
+    /// reopens in front (the in-front reopen runs only while the install still waits to quit).
+    @Test func theUserComingInAfterATakeoverReopensNothing() async {
+        var front = Self.nightly
+        let updater = Self.updater(defaults: Self.defaults(), front: front)
+        updater.frontmost = { front }
+        updater.keptRunningBuild = .kept
+        updater.automaticInstallInFlight = true
+        updater.launchHomeOptions = { ["--env", "HOME=/private/tmp/drill"] }
+        var cameIn: (@MainActor () -> Void)?
+        updater.relaunchBehind = { _, _, inFront in cameIn = inFront }
+        var reopened = 0
+        updater.reopenInFront = { _, _ in reopened += 1 }
+        #expect(updater.updaterQuitsForAutomaticInstall(build: "200"))
+        front = UpdateFrontmostApp(isThisApp: true, pid: 1, bundleID: "self")
+        // No controller holds the install here, so nothing waits to quit.
+        cameIn?()
+        #expect(reopened == 0)
+    }
+
+    /// The installed-build relaunch (`cmux app relaunch`) passes the home to `open` too.
+    @Test func installedBuildRelaunchKeepsACustomHome() throws {
+        let bundle = URL(fileURLWithPath: "/Applications/cmux NEXT.app")
+        let options = RelaunchHome.openArguments(environment: ["HOME": "/private/tmp/d h", "CFFIXED_USER_HOME": "/private/tmp/d h"],
+                                                 accountHome: "/Users/ci")
+        let arguments = InstalledBuildRelaunch.arguments(bundle: bundle, pid: 0, openOptions: options)
+        let script = arguments[2].replacingOccurrences(of: "exec /usr/bin/open", with: #"exec /usr/bin/printf '%s\n' /usr/bin/open"#)
+        // A pid no process holds: the helper goes straight to open.
+        let argv = [arguments[0], arguments[1], script, arguments[3], "999999", arguments[5]] + arguments.dropFirst(6)
+        #expect(try RelaunchHomeShell.run(argv) == ["/usr/bin/open", "--env", "HOME=/private/tmp/d h",
+                                                    "--env", "CFFIXED_USER_HOME=/private/tmp/d h", bundle.path])
+    }
+
+    /// Runs the helper's steps after the installer's exit, with `printf` in place of
+    /// `/usr/bin/open`; returns the argv `open` would get, one element per line.
+    private static func openArgv(_ arguments: [String]) throws -> [String] {
+        let wait = #"/usr/bin/caffeinate -w "$installer" || exit 1"#
+        let tail = try #require(arguments[2].components(separatedBy: wait + "\n").last)
+        #expect(tail != arguments[2], "the helper waits on the installer before it opens")
+        let script = tail.replacingOccurrences(of: "exec /usr/bin/open", with: #"exec /usr/bin/printf '%s\n' /usr/bin/open"#)
+        return try RelaunchHomeShell.run([arguments[0], arguments[1], script] + arguments.dropFirst(3))
     }
 
     /// The helper itself, with stand-ins. With no installer job it answers no pid (the app then
@@ -220,5 +333,80 @@ import Testing
         #expect(none != nil && none?.frontmostPID == nil, "no record: still behind, with no app to hand back to")
         UpdateRelaunchFocus.write(record, defaults: defaults)
         #expect(UpdateRelaunchFocus.consume(defaults: defaults, build: "100", now: Self.start.addingTimeInterval(600)) == nil)
+    }
+
+    @Test func aClickedOrFrontmostUpdateWritesRelaunchFrontOnceAndClearsOnStayBehindOrAbort() {
+        let defaults = Self.defaults()
+        // Clicked install writes UpdateRelaunchFront (even if another app is briefly frontmost).
+        let clicked = Self.updater(defaults: defaults, front: Self.nightly)
+        clicked.automaticInstallInFlight = false
+        clicked.installingBuild = "200"
+        clicked.recordRelaunchFocus()
+        #expect(defaults.data(forKey: UpdateRelaunchFocus.key) == nil)
+        let consumed = UpdateRelaunchFront.consume(defaults: defaults, build: "200", now: Self.start.addingTimeInterval(5))
+        #expect(consumed == UpdateRelaunchFront(targetBuild: "200", recordedAt: Self.start))
+        #expect(UpdateRelaunchFront.consume(defaults: defaults, build: "200", now: Self.start.addingTimeInterval(5)) == nil, "used once")
+
+        // Unnamed build (InstalledBuildRelaunch / cmux app relaunch) matches any relaunched build while fresh.
+        let installed = Self.updater(defaults: defaults, front: UpdateFrontmostApp(isThisApp: true, pid: 1, bundleID: "self"))
+        installed.automaticInstallInFlight = false
+        installed.installingBuild = nil
+        installed.recordRelaunchFocus()
+        #expect(UpdateRelaunchFront.consume(defaults: defaults, build: "999", now: Self.start.addingTimeInterval(3)) != nil)
+
+        // Wrong build or stale record does not match and is cleared.
+        UpdateRelaunchFront.write(UpdateRelaunchFront(targetBuild: "200", recordedAt: Self.start), defaults: defaults)
+        #expect(UpdateRelaunchFront.consume(defaults: defaults, build: "100", now: Self.start.addingTimeInterval(3)) == nil)
+        #expect(defaults.data(forKey: UpdateRelaunchFront.key) == nil)
+        UpdateRelaunchFront.write(UpdateRelaunchFront(targetBuild: "200", recordedAt: Self.start), defaults: defaults)
+        #expect(UpdateRelaunchFront.consume(defaults: defaults, build: "200", now: Self.start.addingTimeInterval(UpdateRelaunchFront.maxAge + 1)) == nil)
+        #expect(defaults.data(forKey: UpdateRelaunchFront.key) == nil)
+
+        // Background automatic install clears UpdateRelaunchFront and writes UpdateRelaunchFocus.
+        UpdateRelaunchFront.write(UpdateRelaunchFront(targetBuild: "200", recordedAt: Self.start), defaults: defaults)
+        let bg = Self.updater(defaults: defaults, front: Self.nightly)
+        bg.automaticInstallInFlight = true
+        bg.installingBuild = "200"
+        bg.recordRelaunchFocus()
+        #expect(defaults.data(forKey: UpdateRelaunchFront.key) == nil)
+        #expect(defaults.data(forKey: UpdateRelaunchFocus.key) != nil)
+
+        // Abandoned install clears UpdateRelaunchFront and stale installingBuild.
+        UpdateRelaunchFront.write(UpdateRelaunchFront(targetBuild: "200", recordedAt: Self.start), defaults: defaults)
+        clicked.installingBuild = "200"
+        clicked.abandonInstall()
+        #expect(defaults.data(forKey: UpdateRelaunchFront.key) == nil)
+        #expect(clicked.installingBuild == nil)
+    }
+
+    @Test func consumeAtLaunchRespectsNoActivateAndReopenedBehindPrecedence() {
+        let defaults = Self.defaults()
+        UpdateRelaunchFront.write(UpdateRelaunchFront(targetBuild: "200", recordedAt: Self.start), defaults: defaults)
+        // noActivate leaves both UserDefaults records untouched.
+        let skipped = UpdateRelaunchFront.consumeAtLaunch(noActivate: true, defaults: defaults, build: "200", arguments: [], now: Self.start)
+        #expect(skipped.behind == nil && !skipped.toFront)
+        #expect(defaults.data(forKey: UpdateRelaunchFront.key) != nil)
+
+        // --cmux-update-reopened-behind wins over a stale UpdateRelaunchFront record.
+        let behind = UpdateRelaunchFront.consumeAtLaunch(
+            noActivate: false, defaults: defaults, build: "200",
+            arguments: ["cmux", UpdateRelaunchFocus.reopenArgument], now: Self.start
+        )
+        #expect(behind.behind != nil && !behind.toFront)
+        #expect(defaults.data(forKey: UpdateRelaunchFront.key) == nil)
+    }
+
+    @Test func simulateUpdateRelaunchClearsStaleInstallStateAndWritesCurrentBuildFront() {
+        let defaults = Self.defaults()
+        let updater = Self.updater(defaults: defaults, front: Self.nightly)
+        updater.automaticInstallInFlight = true
+        updater.installingBuild = "stale-999"
+        var relaunched = 0
+        updater.relaunchInstalledBuild = { relaunched += 1 }
+        updater.simulateUpdateRelaunch()
+        #expect(relaunched == 1)
+        #expect(!updater.automaticInstallInFlight)
+        let front = UpdateRelaunchFront.consume(defaults: defaults, build: updater.identity.build, now: Self.start.addingTimeInterval(2))
+        #expect(front?.targetBuild == updater.identity.build)
     }
 }

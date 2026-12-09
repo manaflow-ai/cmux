@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures (sample lane messages), not shipped UI.
-// Other sessions' messages as Claude Code draws them (Leo, 2026-10-29: "why the fuck did you guys
-// ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT WAS SAID TO SEE" / "AND IT'S SO FUCKING
+// Other sessions' messages as Claude Code draws them (Leo, 2026-10-29: "why did you guys
+// ellipsis everything with no way to expand what was said to see" / "And it's so
 // AWKWARD TO SEE THEM THERE AT THE BOTTOM SINCE WHEN I EXPAND THEM IT JUMPS ME DOWN AND WHEN I
 // COLLAPSE IT JUMPS ME UP" / "LOOK AT THESE / LEARN FROM CLAUDE CODE"): each message is one quiet
 // disclosure line where it arrived (IncomingMessageCard.tsx on the shared DisclosureRow), never a
@@ -66,8 +66,7 @@ const snapshot = chat(
   },
 );
 
-/// Opens the group of messages that wait (ios-remote's steer, artifacts' queued one), which shows
-/// collapsed after the turn, so all five lines show. Each opening is its own clicked step, settled
+/// Opens the delivered messages' row and any group of messages that wait, so all five lines show. Each opening is its own clicked step, settled
 /// before the next: two raw clicks in one task started both openings outside any step, so the rows
 /// they moved were scored as shift in the wait that followed. (At the transcript's end an opening
 /// grows down, Codex parity; a close there pins the bottom, `data-bottom-stack-fold`.) A step settles
@@ -81,8 +80,10 @@ const openWaiting: Play = async (ctx) => {
   if (ctx.document.querySelector(received)?.getAttribute("aria-expanded") !== "true")
     await ctx.click({ selector: received });
   await ctx.waitFor(() => ctx.document.querySelectorAll(".cv-received").length >= 3);
-  await ctx.waitFor(() => ctx.document.querySelector(".cv-pending__toggle"));
   await foldsLanded(ctx);
+  // Unread messages keep their arrival place by default (cmux#56279): ios-remote's steer stays in
+  // the running turn, so the waiting group holds artifacts' one message, drawn as its own line with
+  // no group head to open. A group of two or more still has its head, opened here.
   if (ctx.document.querySelector('.cv-pending__toggle[aria-expanded="false"]'))
     await ctx.click({ selector: ".cv-pending__toggle" });
   await ctx.waitFor(() => ctx.document.querySelectorAll(".cv-received").length >= 5);

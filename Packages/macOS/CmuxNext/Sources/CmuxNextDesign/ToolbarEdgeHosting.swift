@@ -15,8 +15,8 @@ public protocol ToolbarEdgeHosting: AnyObject {
     /// (`TabStripView.meetsToolbar`).
     var showsToolbarRow: Bool { get }
     /// Whether the pane shows its tab strip right above this view's omnibar row (where it leaves the tab row's divider
-    /// out, `TabStripView.meetsToolbar`); the pane sets it at each layout. The row then takes the density's own room
-    /// above and below its bar (Default's Chrome 6 pt, `omnibarRowGap`); with no strip right above it keeps the strip's gap.
+    /// out, `TabStripView.meetsToolbar`); the pane sets it at each layout. The open suggestion card then reaches up to the
+    /// strip's tabs; the row's gaps are the strip's one gap either way.
     var meetsTabStrip: Bool { get set }
 }
 

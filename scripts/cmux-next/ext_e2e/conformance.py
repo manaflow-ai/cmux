@@ -1,14 +1,21 @@
 """API conformance run: install the test extensions, run their automatic
 phase, drive the UI-only checks through the cmux socket and CDP, and collect
-the matrix."""
+the matrix. The popup window check and the command key need Chromium child
+windows, which exist only with in-tree pages off (on by default): the tagged app
+launches with CMUX_IN_TREE_PAGES=0 (app.py), and if it reports another mode those
+two checks fail and say so (in_tree_mode.py)."""
 import json
 import os
 import shutil
+import sys
 import time
 
 from . import bookmark_bridge, cdp
 from .app import TaggedApp
 from .collector import Collector
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import in_tree_mode  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.join(os.path.dirname(HERE), "ext-conformance")
@@ -76,6 +83,7 @@ class Run:
         self.collector = Collector(run_id=str(int(time.time())), held=("/tab",)).start()
         self.app = None
         self.context = None
+        self.in_tree_problem = None
 
     def note(self, suite, api, test, status, detail=""):
         self.collector.record("/r", {"suite": suite, "api": api, "test": test, "status": status,
@@ -244,7 +252,7 @@ class Run:
                       "cmux shows the window's tab" if found else "chrome.windows.create window missing from the cmux snapshot")
         elif role == "popup-window":
             self.note("mv3", "cmux", "windows.create_popup_mapped", "pass" if found else "fail",
-                      "cmux shows the popup window's tab" if found else
+                      "cmux shows the popup window's tab" if found else self.in_tree_problem or
                       f"chrome.windows.create(type popup) tab missing from the cmux snapshot and popup panels {getattr(self, 'popup_panels', None)}")
 
     def poll(self, read, done, timeout):
@@ -264,8 +272,15 @@ class Run:
 
     def launch(self, extensions):
         self.context = None
-        self.app = TaggedApp(self.tag, extensions=extensions, log_dir=self.run_dir).launch()
+        # The popup window check (debug.popups child_windows) and the command key (debug.key target page) need the
+        # page's child windows, which exist only with in-tree pages off, and they are on by default.
+        self.app = TaggedApp(self.tag, extensions=extensions, log_dir=self.run_dir, in_tree="off").launch()
         self.log(f"app pid {self.app.process.pid}, collector {self.collector.url}, cdp {self.app.cdp_port}")
+        # If the app reports another mode, those two checks give the reason.
+        problem = in_tree_mode.mismatch("off", in_tree_mode.read(in_tree_mode.from_reply(self.app.call)))
+        self.in_tree_problem = problem and f"{problem}: the app must start with CMUX_IN_TREE_PAGES=0 (ext_e2e/app.py)"
+        if self.in_tree_problem:
+            self.log(self.in_tree_problem)
         opened = self.app.open_chromium(self.collector.url + "/home.html")
         self.log(f"open Chromium tab: {opened.get('ok')} {opened.get('error') or ''}")
 
@@ -391,7 +406,8 @@ class Run:
         key = app.call("debug.key", {"key": "u", "modifiers": ["option", "shift"], "target": "page"})
         self.log(f"command key: {key.get('result')}")
         if not self.wait("mv3", "commands", "onCommand", 5):
-            self.note("mv3", "commands", "onCommand", "fail", f"no onCommand for Option-Shift-U ({key.get('result')})")
+            self.note("mv3", "commands", "onCommand", "fail",
+                      self.in_tree_problem or f"no onCommand for Option-Shift-U ({key.get('result')})")
         # No popup: the click fires chrome.action.onClicked (OneTab, Session Buddy style).
         worker = self.sw_session(MV3_ID)
         if worker:

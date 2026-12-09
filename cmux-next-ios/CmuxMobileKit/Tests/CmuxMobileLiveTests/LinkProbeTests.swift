@@ -26,7 +26,7 @@ final class BusyLink: MacLink, @unchecked Sendable {
     }
     /// The pong is stuck behind a full queue.
     func ping() async throws -> UInt32 {
-        try await Task.sleep(for: .seconds(60))
+        try await Task.sleep(for: .seconds(60)) // test: a pong stuck behind a full queue, never answered within the test
         return 1
     }
     /// What the Rust link answers when frames arrive but the pong does not.

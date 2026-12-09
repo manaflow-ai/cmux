@@ -12,7 +12,7 @@ use crate::resource::{
     ScreenPublicId, SplitPublicId, TabPublicId, TabResourceIdentity, WorkspacePublicId,
 };
 use crate::resource_mutation::ResourceMutationPlan;
-use crate::server::MAX_CREATION_SELECTOR_FALLBACKS;
+use crate::server_protocol::MAX_CREATION_SELECTOR_FALLBACKS;
 use crate::terminal_end::DetachProof;
 use crate::workspace_registry::{
     RegistryPane, RegistryScreen, RegistryTab, RegistryViewportColumn, ResourceCreationPreparation,
@@ -162,6 +162,7 @@ pub(super) use structural_move::structural_tab_move_plan;
 struct LayoutMutationContext<'a> {
     coalesce: Option<LayoutMutationKey>,
     expected_revision: Option<u64>,
+    expected_layout_revision: Option<u64>,
     mutation: &'a WorkspaceMutation,
     fingerprint: &'a Value,
 }

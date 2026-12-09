@@ -92,15 +92,18 @@ use crate::stream_interrupt::StreamInterrupt;
 /// each is a git process that reads a repository, and the machine also runs
 /// the person's agents and terminals. Four keep a view's read from waiting
 /// behind one slow diff without a burst of git processes.
+/// Measured: a git process each (its RSS grows with the repository, not measured here).
 const MAX_READ_RUNS: usize = 4;
 
 /// The read places that long reads may take at one time. One less than
 /// [`MAX_READ_RUNS`]: the place they leave is where a short read starts
 /// while long reads hold every place of theirs.
+/// Measured: a share of [`MAX_READ_RUNS`]'s git processes, no cost of its own.
 const MAX_LONG_READ_RUNS: usize = 3;
 
 /// Git mutations (a commit, a push, a worktree) that run at one time, in the
 /// whole daemon, beside the reads. They are a person's own actions and few.
+/// Measured: a git process each (its RSS grows with the repository, not measured here).
 const MAX_MUTATION_RUNS: usize = 2;
 
 /// Git runs of one connection that wait for a place (a run is one request
@@ -442,7 +445,7 @@ pub(super) fn submit(
     request: ParsedResourceRequest,
     writer: &MessageWriter,
 ) -> bool {
-    let lane = &mux.control_clients.git_lane;
+    let lane = &mux.control_clients().git_lane;
     let operation = request.envelope.operation;
     let id = request.envelope.id.clone();
     let class = Class::of(operation, &request.fields);
@@ -486,7 +489,7 @@ impl Place {
     /// Gives the place back while this thread still sends the copies of the
     /// run's reply. The connection stays busy until the drop.
     fn copies(&self) {
-        let lane = &self.mux.control_clients.git_lane;
+        let lane = &self.mux.control_clients().git_lane;
         lane.schedule.lock().recover_poison().copies(self.run);
         lane.start_ready(&self.mux);
     }
@@ -494,7 +497,7 @@ impl Place {
 
 impl Drop for Place {
     fn drop(&mut self) {
-        let lane = &self.mux.control_clients.git_lane;
+        let lane = &self.mux.control_clients().git_lane;
         lane.schedule.lock().recover_poison().finish(self.run);
         lane.changed.notify_all();
         lane.start_ready(&self.mux);
@@ -551,14 +554,14 @@ impl GitLane {
     /// keep the wait until it got a place. Each run ends at its limit, so
     /// the wait has an end.
     pub(super) fn drain(mux: &Arc<Mux>, client: u64, writer: &MessageWriter) {
-        let lane = &mux.control_clients.git_lane;
+        let lane = &mux.control_clients().git_lane;
         // The close is an event, not a poll. Its waker takes the lock the
         // wait is under, so a wait that just looked cannot miss it.
         let closed = StreamInterrupt::new();
         let waker = Arc::downgrade(mux);
         closed.on_fire(move || {
             if let Some(mux) = waker.upgrade() {
-                let lane = &mux.control_clients.git_lane;
+                let lane = &mux.control_clients().git_lane;
                 let _schedule = lane.schedule.lock().recover_poison();
                 lane.changed.notify_all();
             }

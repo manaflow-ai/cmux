@@ -1,4 +1,4 @@
-//! How many terminals `cmux perf sim` may open without using up the host's PTYs.
+//! How many terminals `cmux app perf sim` may open without using up the host's PTYs.
 //!
 //! macOS has a small fixed pool (`kern.tty.ptmx_max`, 511 by default) shared by every terminal
 //! on the Mac; a sim that takes all of it leaves the person's own sessions unable to open a

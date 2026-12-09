@@ -30,7 +30,7 @@ extension MachineJoinService {
 extension JoinedMachine {
     /// The joined machines `debug.joined_machines` lists (online, offline, revoked).
     public static let fixtures = [
-        JoinedMachine(id: "m_lane", name: "lane-vm-3", state: .online, platform: "linux", hostname: "lane-vm-3",
+        JoinedMachine(id: "m_lane", name: "work-vm-3", state: .online, platform: "linux", hostname: "work-vm-3",
                       joinTokenId: "jt_1", mintedBy: "you@example.com"),
         JoinedMachine(id: "m_gpu", name: "gpu-west", state: .offline, platform: "linux", joinTokenId: "jt_2", mintedBy: "sam@example.com"),
         JoinedMachine(id: "m_old", name: "old-box", state: .revoked, platform: "macos", joinTokenId: "jt_3"),
@@ -41,7 +41,7 @@ extension JoinedMachine {
         let steps = [("signed-in", "ok", ""), ("platform", "ok", ""), ("listed", "ok", ""),
                      ("heartbeat", "ok", "12 s ago"), ("mesh", "ok", "")]
         let lines = steps.map { #"{"step":"\#($0.0)","state":"\#($0.1)","detail":"\#($0.2)"}"# }
-        let report = #"{"report":{"host":"m_lane","name":"lane-vm-3","ok":true,"steps":[\#(lines.joined(separator: ","))]}}"#
+        let report = #"{"report":{"host":"m_lane","name":"work-vm-3","ok":true,"steps":[\#(lines.joined(separator: ","))]}}"#
         return lines + [report]
     }()
 }

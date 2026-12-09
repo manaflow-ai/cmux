@@ -119,5 +119,32 @@ struct FrameStripPaneBlankTests {
         let many = (0..<40).map { CGRect(x: Double($0), y: 0, width: 1, height: 1) }
         #expect(WindowFrame.paneRects(before: many, final: [], cap: 16).count == 16)
     }
+
+    @Test func aGridSplitsEachPaneIntoCells() {
+        let cells = WindowFrame.paneRects(before: [CGRect(x: 0, y: 0, width: 40, height: 20)], final: [], grid: 2)
+        #expect(cells == [CGRect(x: 0, y: 0, width: 20, height: 10), CGRect(x: 20, y: 0, width: 20, height: 10),
+                          CGRect(x: 0, y: 10, width: 20, height: 10), CGRect(x: 20, y: 10, width: 20, height: 10)])
+        #expect(WindowFrame.paneRects(before: [CGRect(x: 0, y: 0, width: 40, height: 20)], final: [], grid: 1).count == 1)
+    }
+
+    /// cmux#58266: a zoom's covered browser pane goes to the window's backdrop below its toolbar while the pane that zooms
+    /// already covers part of it. The whole pane is not flat (toolbar, the other page); a cell of its page area is.
+    @Test func aCoveredPagesBlankCellCountsWhereTheWholePaneDoesNot() async {
+        func page(_ fill: (Int, Int) -> UInt8) -> WindowFrame {
+            var pixels: [UInt8] = []
+            for y in 0..<40 { for x in 0..<40 { let v = fill(x, y); pixels += [v, v, v, 255] } }
+            return WindowFrame(milliseconds: 0, width: 40, height: 40, pixels: pixels)
+        }
+        // Rows 0..<4 the toolbar (striped); the covered page 200, the zooming page 120 growing from the right, backdrop 20.
+        let toolbar: (Int, Int) -> UInt8? = { x, y in y < 4 ? ((x % 2 == 0) ? 0 : 255) : nil }
+        let before = page { x, y in toolbar(x, y) ?? 200 }, last = page { x, y in toolbar(x, y) ?? 120 }
+        let blankMidZoom = page { x, y in toolbar(x, y) ?? (x >= 30 ? 120 : 20) }
+        let pane = CGRect(x: 0, y: 0, width: 40, height: 40)
+        let whole = await WindowFrame.measure([blankMidZoom], before: before, last: last, content: nil, strip: nil, panes: [pane])
+        #expect(!whole[0].panes.contains { $0.isBlank(tolerance: 0.002) })
+        let cells = WindowFrame.paneRects(before: [pane], final: [], grid: 4)
+        let split = await WindowFrame.measure([before, blankMidZoom, last], before: before, last: last, content: nil, strip: nil, panes: cells)
+        #expect(split.map { $0.panes.count(where: { $0.isBlank(tolerance: 0.002) }) }.map { $0 > 0 } == [false, true, false])
+    }
 }
 #endif

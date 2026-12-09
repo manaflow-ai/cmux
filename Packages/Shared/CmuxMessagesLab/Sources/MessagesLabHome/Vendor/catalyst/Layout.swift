@@ -914,6 +914,8 @@ final class MeasureCache: @unchecked Sendable {
         case let .link(url, title, site, image, theme): h.combine(url); h.combine(title); h.combine(site); h.combine(image); h.combine(theme)
         case let .attachment(a): h.combine(a.kind); h.combine(a.asset); h.combine(a.poster); h.combine(a.width); h.combine(a.height)
             h.combine(a.fileName); h.combine(a.byteSize); h.combine(a.mimeType) // cmux: a file card's width follows its text (#26395)
+            // cmux: a web video's card says what a click does by its state (HomeWebVideos.detail): its width follows it.
+            if HomeWebVideos.source(a.id) != nil { h.combine(a.transfer) }
         default: return 0
         }
         return h.finalize()
@@ -1267,7 +1269,7 @@ enum RowBuilder {
                 // cmux: an aside (the Chief's agent messages, Message.cmuxAside) has no name and no avatar: they stay
                 // with the sender's own bubbles, so rows that come, fold and open under them never move the avatar.
                 let aside = m.cmuxAside == true
-                if let name = sender?.displayName, !name.isEmpty, startsRun, connector == nil, !aside {
+                if let name = sender?.displayName, !name.isEmpty, sender?.cmuxUnnamed != true, startsRun, connector == nil, !aside {
                     // cmux: under a group quote the name sits so that the bubble's top is 35 pt under the quote (Messages).
                     if let q = groupQuote, let row = rows[checked: q], case let .threadPreview(pv) = row.kind {
                         gap = max(0, ThreadPreview.cmuxReplyTopUnderQuote - (row.height - pv.box.height) - 14 - 1)

@@ -4,7 +4,7 @@
 // with the launch (its web view's store is not persistent), so the New Tab context brings the app's
 // copy back (`lastPicks`, seedLastPicks). A missing or blocked store only means the harness's own
 // default.
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { isDefaultChoice } from "./defaultChoice";
 import { postNative } from "./native";
 
@@ -13,11 +13,22 @@ export type LastPick = { harness: string; model: string };
 /// be older than that pick (a context built before it, a reloaded page), so it no longer seeds.
 /// `seq`: how many picks this page's storage has seen, so a pick that names the same harness and model
 /// as before still counts as one (``chipPick``).
-type Stored = { global?: LastPick; folders?: Record<string, LastPick>; picked?: boolean; seq?: number };
+/// `harnesses`: the model last picked on each harness, oldest pick first, so leaving a harness and
+/// coming back starts on the model it last ran (Claude Code → OpenCode → Claude Code keeps Claude
+/// Code's model), and a family tab opens on the route picked last (``lastHarnessOf``).
+type Stored = {
+  global?: LastPick;
+  folders?: Record<string, LastPick>;
+  harnesses?: Record<string, string>;
+  picked?: boolean;
+  seq?: number;
+};
 
 const STORAGE_KEY = "cmux.acpmux.lastPick";
 /// The folders kept; the oldest pick goes first.
 const MAX_FOLDERS = 50;
+/// The harnesses whose last model is kept; the oldest pick goes first.
+const MAX_HARNESSES = 50;
 
 function isPick(value: unknown): value is LastPick {
   const pick = value as Partial<LastPick> | null;
@@ -34,9 +45,135 @@ function isFolderPick(value: unknown): value is FolderPick {
   );
 }
 
-const listeners = new Set<() => void>();
-function changed(): void {
-  for (const listener of listeners) listener();
+type PageEvent =
+  | { kind: "pick"; picked: LastPick; folder?: string; pageSeq: number }
+  | { kind: "harness"; picked: LastPick }
+  | { kind: "seed"; stored: Stored }
+  | { kind: "adopt"; stored: Stored; pageSeq: number };
+
+type HookState = {
+  stored: Stored;
+  pageSeq: number;
+  seqAtOpen: number;
+  version: number;
+};
+
+const listeners = new Set<(event: PageEvent, version: number) => void>();
+/// Picks made on this page (in-memory only): another tab's write to localStorage never advances it,
+/// so `useChipPick` never mistakes another tab's pick for one made here.
+const MAX_PAGE_EVENTS = 64;
+let pageSeq = 0;
+let pageEventVersion = 0;
+let pendingSubscribes = 0;
+const pageEvents: Array<{ version: number; event: PageEvent }> = [];
+
+function emit(event: PageEvent): void {
+  pageEventVersion += 1;
+  // Only buffer events while a freshly created store has not subscribed yet; reclaim on full
+  // snapshot events and cap the buffer so discarded concurrent renders never leak memory.
+  if (pendingSubscribes > 0) {
+    if (event.kind === "adopt" || event.kind === "seed") pageEvents.length = 0;
+    pageEvents.push({ version: pageEventVersion, event });
+    if (pageEvents.length > MAX_PAGE_EVENTS) pageEvents.splice(0, pageEvents.length - MAX_PAGE_EVENTS);
+  }
+  for (const listener of listeners) listener(event, pageEventVersion);
+}
+
+function applyPageEvent(state: HookState, event: PageEvent, version: number): HookState {
+  if (version <= state.version) return state;
+  if (event.kind === "adopt") {
+    return { stored: event.stored, pageSeq: event.pageSeq, seqAtOpen: event.pageSeq, version };
+  }
+  if (event.kind === "seed") {
+    return { ...state, stored: event.stored, version };
+  }
+  if (event.kind === "harness") {
+    return {
+      ...state,
+      stored: { ...state.stored, harnesses: withLast(state.stored.harnesses ?? {}, event.picked) },
+      version,
+    };
+  }
+  const folders = { ...state.stored.folders };
+  if (event.folder) {
+    delete folders[event.folder];
+    folders[event.folder] = event.picked;
+  }
+  return {
+    ...state,
+    stored: {
+      global: event.picked,
+      folders: Object.fromEntries(Object.entries(folders).slice(-MAX_FOLDERS)),
+      harnesses: withLast(state.stored.harnesses ?? {}, event.picked),
+      picked: true,
+      seq: (state.stored.seq ?? 0) + 1,
+    },
+    pageSeq: event.pageSeq,
+    version,
+  };
+}
+
+function createPageStore() {
+  let state: HookState = { stored: read(), pageSeq, seqAtOpen: pageSeq, version: pageEventVersion };
+  let subscribed = false;
+  pendingSubscribes += 1;
+  return {
+    subscribe(notify: () => void) {
+      const onEvent = (event: PageEvent, version: number) => {
+        const next = applyPageEvent(state, event, version);
+        if (next === state) return;
+        state = next;
+        notify();
+      };
+      listeners.add(onEvent);
+      let caughtUp = state;
+      for (const entry of pageEvents) {
+        if (entry.version > caughtUp.version) caughtUp = applyPageEvent(caughtUp, entry.event, entry.version);
+      }
+      if (!subscribed) {
+        subscribed = true;
+        pendingSubscribes = Math.max(0, pendingSubscribes - 1);
+        if (pendingSubscribes === 0) pageEvents.length = 0;
+      }
+      if (caughtUp !== state) {
+        state = caughtUp;
+        notify();
+      }
+      return () => {
+        listeners.delete(onEvent);
+      };
+    },
+    getSnapshot: () => state,
+  };
+}
+
+function usePageStored(): HookState {
+  const [store] = useState(createPageStore);
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+}
+
+function pickIn(stored: Stored, folder?: string): LastPick | undefined {
+  return (folder ? stored.folders?.[folder] : undefined) ?? stored.global;
+}
+
+function storedModelIn(stored: Stored, harness: string, folder?: string): string | undefined {
+  const inFolder = folder ? stored.folders?.[folder] : undefined;
+  if (inFolder?.harness === harness) return inFolder.model;
+  if (stored.global?.harness === harness) return stored.global.model;
+  return stored.harnesses?.[harness];
+}
+
+/// Page-scoped `lastModel(harness, folder)` reader: uses the component's per-mount snapshot
+/// (updated by same-page picks, seeds, and spare adoption) instead of re-reading live localStorage.
+export function useLastModelLookup(): (harness: string, folder?: string) => string | undefined {
+  const state = usePageStored();
+  return useCallback(
+    (harness: string, folder?: string) => {
+      const model = storedModelIn(state.stored, harness, folder);
+      return model && !isDefaultChoice({ id: model }) ? model : undefined;
+    },
+    [state.stored],
+  );
 }
 
 function write(stored: Stored): void {
@@ -47,28 +184,38 @@ function write(stored: Stored): void {
   }
 }
 
-/// The app's copy (the New Tab context's `lastPicks`: `{global, folders: [{folder, harness, model}]}`,
-/// oldest folder first) replaces this page's until the page picks.
+/// The app's copy (the New Tab context's `lastPicks`: `{global, folders: [{folder, harness, model}],
+/// harnesses: [{harness, model}]}`, oldest first) replaces this page's until the page picks.
 export function seedLastPicks(value: unknown): void {
   if (read().picked || !value || typeof value !== "object") return;
-  const { global, folders } = value as { global?: unknown; folders?: unknown };
+  const { global, folders, harnesses } = value as { global?: unknown; folders?: unknown; harnesses?: unknown };
   const kept = (Array.isArray(folders) ? folders.filter(isFolderPick) : []).slice(-MAX_FOLDERS);
-  write({
+  const perHarness = (Array.isArray(harnesses) ? harnesses.filter(isPick) : []).slice(-MAX_HARNESSES);
+  const seeded: Stored = {
     ...(isPick(global) ? { global: { harness: global.harness, model: global.model } } : {}),
     folders: Object.fromEntries(kept.map((pick) => [pick.folder, { harness: pick.harness, model: pick.model }])),
-  });
-  changed();
+    harnesses: withLast(
+      Object.fromEntries(perHarness.map((pick) => [pick.harness, pick.model])),
+      isPick(global) ? global : undefined,
+    ),
+  };
+  write(seeded);
+  emit({ kind: "seed", stored: seeded });
 }
 
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-};
+/// Re-reads the remembered picks from shared storage when a parked spare page is adopted by a new
+/// tab (App.tsx `adoptForTab`), resetting its page-open sequence so another tab's earlier pick is
+/// inherited cleanly without ever mutating an already-open composer.
+export function refreshLastPickForAdoption(): void {
+  emit({ kind: "adopt", stored: read(), pageSeq });
+}
 
-/// `lastPick(folder)`, drawn again when a pick is remembered or the app's copy arrives.
+/// `lastPick(folder)` for this page: snapshotted when the page opens (and refreshed on spare
+/// adoption), updated by picks made on this page or the app's seed, never overwritten mid-compose
+/// by another tab's write to localStorage.
 export function useLastPick(folder?: string): LastPick | undefined {
-  const key = useSyncExternalStore(subscribe, () => JSON.stringify(lastPick(folder) ?? null));
-  return useMemo(() => (JSON.parse(key) as LastPick | null) ?? undefined, [key]);
+  const state = usePageStored();
+  return useMemo(() => pickIn(state.stored, folder), [state.stored, folder]);
 }
 
 /// The pick a new chat's agent and model chips name: `folder`'s own last pick, until a pick is made
@@ -84,27 +231,49 @@ export function chipPick(
   return newest.seq > seqAtOpen && newest.pick ? newest.pick : inFolder;
 }
 
-/// ``chipPick`` for this page, drawn again when a pick is remembered or the app's copy arrives.
-export function useChipPick(folder?: string): LastPick | undefined {
-  const inFolder = useLastPick(folder);
-  const key = useSyncExternalStore(subscribe, () => {
-    const stored = read();
-    return JSON.stringify({ pick: stored.global ?? null, seq: stored.seq ?? 0 });
-  });
-  const [seqAtOpen] = useState(() => read().seq ?? 0);
-  return useMemo(() => {
-    const parsed = JSON.parse(key) as { pick: LastPick | null; seq: number };
-    return chipPick(inFolder, { ...(parsed.pick ? { pick: parsed.pick } : {}), seq: parsed.seq }, seqAtOpen);
-  }, [key, inFolder, seqAtOpen]);
+/// ``chipPick`` for this page: isolated from other tabs' writes while open, and refreshed when a
+/// parked spare page is adopted by a new tab.
+/// `startAs`: the chat a split left (chatStartPick.ts), which stands in for the folder's last pick until a
+/// pick is made on this page; it is never remembered, so the next Cmd+N keeps the last pick.
+export function useChipPick(folder?: string, startAs?: LastPick): LastPick | undefined {
+  const state = usePageStored();
+  const startHarness = startAs?.harness;
+  const startModel = startAs?.model;
+  return useMemo(
+    () =>
+      chipPick(
+        startHarness
+          ? { harness: startHarness, model: startModel ?? DEFAULT_PICK_MODEL }
+          : pickIn(state.stored, folder),
+        { ...(state.stored.global ? { pick: state.stored.global } : {}), seq: state.pageSeq },
+        state.seqAtOpen,
+      ),
+    [state.stored, state.pageSeq, state.seqAtOpen, folder, startHarness, startModel],
+  );
+}
+
+/// `harnesses` with `pick` as its newest entry (a re-pick moves to the end), oldest dropped past the cap.
+function withLast(harnesses: Record<string, string>, pick: LastPick | undefined): Record<string, string> {
+  const next = { ...harnesses };
+  if (pick) {
+    delete next[pick.harness];
+    next[pick.harness] = pick.model;
+  }
+  return Object.fromEntries(Object.entries(next).slice(-MAX_HARNESSES));
 }
 
 function read(): Stored {
   try {
     const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "{}");
     if (!parsed || typeof parsed !== "object") return {};
-    const { global, folders, picked, seq } = parsed as Stored;
+    const { global, folders, harnesses, picked, seq } = parsed as Stored;
     return {
       ...(isPick(global) ? { global } : {}),
+      harnesses: Object.fromEntries(
+        Object.entries(harnesses && typeof harnesses === "object" ? harnesses : {}).filter(
+          (entry) => entry[0] !== "" && typeof entry[1] === "string" && entry[1] !== "",
+        ),
+      ),
       ...(picked === true ? { picked } : {}),
       ...(typeof seq === "number" && Number.isFinite(seq) ? { seq } : {}),
       folders: Object.fromEntries(Object.entries(folders ?? {}).filter((entry) => isPick(entry[1]))),
@@ -145,11 +314,41 @@ export function rememberPick(
   write({
     global: picked,
     folders: Object.fromEntries(Object.entries(folders).slice(-MAX_FOLDERS)),
+    harnesses: withLast(stored.harnesses ?? {}, picked),
     picked: true,
     seq: (stored.seq ?? 0) + 1,
   });
-  changed();
+  pageSeq += 1;
+  emit({ kind: "pick", picked, ...(folder ? { folder } : {}), pageSeq });
   const params = { agent: harness, model, ...(folder ? { folder } : {}) };
+  const direct = post ? undefined : window.cmuxAcpmuxActions?.["newTab.remember"];
+  const send = post ?? ((method: string, body: typeof params) => (direct ? direct(body) : postNative(method, body)));
+  void send("newTab.remember", params).catch(() => undefined);
+}
+
+/// Remembers `pick` as its harness's own last choice only (cmux#74125): the model and route that
+/// harness's tab comes back on (``lastModel``, ``lastHarnessOf``) after another harness was picked,
+/// also across a relaunch (the app's `harnesses`). A started chat's pick is one: it never names
+/// the next New Tab's harness (Leo 2026-11-27: "it should purely just be new tab"), so the
+/// New Tab's own picks (`global`, `folders`) stay as they were. One that names no model (an
+/// account or launch row) keeps the model last picked on that harness.
+export function rememberHarnessPick(
+  pick: { harness: string; model?: string },
+  post?: (method: string, params: Record<string, unknown>) => Promise<unknown>,
+): void {
+  const { harness } = pick;
+  if (!harness || harness.length > 128 || (pick.model?.length ?? 0) > 256) return;
+  const stored = read();
+  const model = !pick.model
+    ? (stored.harnesses?.[harness] ?? DEFAULT_PICK_MODEL)
+    : isDefaultChoice({ id: pick.model })
+      ? DEFAULT_PICK_MODEL
+      : pick.model;
+  const picked: LastPick = { harness, model };
+  write({ ...stored, harnesses: withLast(stored.harnesses ?? {}, picked) });
+  emit({ kind: "harness", picked });
+  // `scope: "harness"`: the app keeps it in its `harnesses` only (NewTabChoiceMemory).
+  const params = { agent: harness, model, scope: "harness" };
   const direct = post ? undefined : window.cmuxAcpmuxActions?.["newTab.remember"];
   const send = post ?? ((method: string, body: typeof params) => (direct ? direct(body) : postNative(method, body)));
   void send("newTab.remember", params).catch(() => undefined);
@@ -168,9 +367,22 @@ export function lastModel(harness: string, folder?: string): string | undefined 
   return model && !isDefaultChoice({ id: model }) ? model : undefined;
 }
 
-function storedModel(harness: string, folder?: string): string | undefined {
+/// Of `harnesses`, the one picked last (``rememberPick``), if any was: the route a family tab with
+/// several (Claude Code and a launch profile of it) opens on when the chat runs none of them.
+export function lastHarnessOf(harnesses: readonly string[]): string | undefined {
   const stored = read();
-  const inFolder = folder ? stored.folders?.[folder] : undefined;
-  if (inFolder?.harness === harness) return inFolder.model;
-  return stored.global?.harness === harness ? stored.global.model : undefined;
+  const order = Object.keys(stored.harnesses ?? {});
+  let best: string | undefined;
+  let at = -1;
+  for (const harness of harnesses) {
+    const index = order.indexOf(harness);
+    if (index > at) [best, at] = [harness, index];
+  }
+  return best;
+}
+
+/// `folder`'s last pick while it is on `harness`, else the last pick anywhere while it is, else the
+/// model last picked on `harness` before another harness was picked.
+function storedModel(harness: string, folder?: string): string | undefined {
+  return storedModelIn(read(), harness, folder);
 }

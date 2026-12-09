@@ -1,4 +1,6 @@
+import Foundation
 @testable import CmuxNextPages
+import CmuxNextPagesTestSupport
 import CmuxNextSettings
 import Testing
 
@@ -34,6 +36,20 @@ struct PageEnginePolicyTests {
         #expect(policy.decide(for: Self.plain, options: PageEngineOptions(requiresWebKit: .transparentOverlay))
             == .webKit(.transparentOverlay))
         #expect(policy.decide(for: Self.plain, options: PageEngineOptions(requiresWebKit: .nativeHooks)) == .webKit(.nativeHooks))
+    }
+
+    /// A host that asks for the first click in a window that is not key gets WebKit: Chromium's page
+    /// window refuses click-through, so onboarding's Continue only made its window key while Return
+    /// moved on (the onboarding-new-person probe, 2026-11-29).
+    @Test func aHostThatNeedsTheFirstClickGetsWebKit() {
+        let policy = PageEnginePolicy(preference: .chromium, chromiumAvailable: true)
+        #expect(policy.decide(for: Self.plain, options: PageEngineOptions(acceptsFirstMouse: true)) == .webKit(.firstClick))
+        #expect(PageDescriptor.onboarding.acceptsFirstMouse)
+        // A page's own reason still names why first, and the person's choice before that.
+        #expect(policy.decide(for: Self.plain, options: PageEngineOptions(requiresWebKit: .transparentOverlay, acceptsFirstMouse: true))
+            == .webKit(.transparentOverlay))
+        #expect(PageEnginePolicy(preference: .webkit, chromiumAvailable: true)
+            .decide(for: Self.plain, options: PageEngineOptions(acceptsFirstMouse: true)) == .webKit(.personChoseWebKit))
     }
 
     @Test func theAgentChatSpikeLiftsOnlyTheAgentChatHold() {
@@ -75,6 +91,16 @@ struct PageEnginePolicyTests {
     @Test func aPooledSpareIsWebKitWhateverThePolicySays() {
         #expect(PageEngineDecision.chromium.webKitOnly == PageEngineDecision(engine: .webKit))
         #expect(PageEngineDecision.webKit(.nativeHooks).webKitOnly == .webKit(.nativeHooks))
+    }
+
+    /// A tagged DEV build launched with `CMUX_NEXT_PAGES_DEV_URL` (`reload.sh --launch`) shows its
+    /// pages on WebKit, whose scheme handler serves the dev server: on Chromium they kept the
+    /// bundled files, so a save never reached them.
+    @Test func aLaunchDevServerPutsAChromiumPageOnWebKit() {
+        let server = PageDevServer(root: URL(string: "http://127.0.0.1:4300/")!)
+        let hosting = FakeChromiumHosting()
+        #expect(PageWebView.engineDecision(for: Self.plain, options: .standard, hosting: hosting, devServer: server)
+            == .webKit(.liveWebOverride))
     }
 
     @Test func withoutAChromiumHostAPageIsOnWebKitForThatReason() {

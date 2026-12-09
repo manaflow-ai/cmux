@@ -7,24 +7,6 @@ use crate::text::t;
 
 const GROUP: &str = "WindowActionCatalog";
 
-/// The rank of Customize… in each element's menu: last of its View group, before the menu's own
-/// Customize Menu… row.
-const CUSTOMIZE_RANK: i64 = 990;
-
-#[rustfmt::skip]
-const CUSTOMIZE_MENUS: &[Placement] = &[
-    Placement::at("sidebarBackground", "view", CUSTOMIZE_RANK),
-    Placement::at("sidebarFooter", "view", CUSTOMIZE_RANK),
-    Placement::at("sidebarSection", "view", CUSTOMIZE_RANK),
-    Placement::at("machineSection", "view", CUSTOMIZE_RANK),
-    Placement::at("workspaceRow", "view", CUSTOMIZE_RANK),
-    Placement::at("tabStrip", "view", CUSTOMIZE_RANK),
-    Placement::at("tab", "view", CUSTOMIZE_RANK),
-    Placement::at("pane", "view", CUSTOMIZE_RANK),
-    Placement::at("agentChat", "view", CUSTOMIZE_RANK),
-    Placement::at("nowPlayingCard", "view", CUSTOMIZE_RANK),
-];
-
 /// The part of the window Customize… is about (an element map id): the right-click row and the
 /// Inspector's Change This… pass it; the palette and the app menu leave it out.
 #[rustfmt::skip]
@@ -66,10 +48,8 @@ pub static ACTIONS: &[Action] = &[
         category: "window",
         symbol: "wand.and.rays",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,
-        // Right-click Customize… on each big part of the window (Leo: "you should maybe be even able to
-        // right click customize on anything"): one row per menu the element map lists
-        // (customize_elements::ELEMENTS, `tests/customize_elements.rs` keeps the two the same).
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: CUSTOMIZE_MENUS, ..SurfacePlan::DEFAULT },
+        // Removed from right-click menus in the Menu Redesign; stays in Settings, app menu & ⌘K.
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         arguments: &[CUSTOMIZE_ELEMENT, CUSTOMIZE_DRAFT],
         cli_name: "action customize-open",
         main_menu: Some("app"),
@@ -312,6 +292,38 @@ pub static ACTIONS: &[Action] = &[
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("endsApp"), ..SurfacePlan::DEFAULT },
         cli_name: "app quit-end-everything",
         main_menu: Some("app"),
+        ..Action::DEFAULT
+    },
+    // Leo, 2026-11-22: "approved ways to simply do the update and restart button's flow should be
+    // available". Quits with Keep Sessions and opens the bundle installed now (a newer nightly
+    // replaced under a running app included); `--if-newer` refuses when it is the running build.
+    Action {
+        id: "relaunchKeepSessions",
+        group: GROUP,
+        title: t("ActionCatalog", "action.relaunchKeepSessions", "Relaunch and Keep Sessions"),
+        keywords: &["restart", "reopen", "update", "installed", "build", "nightly"],
+        category: "window",
+        symbol: "arrow.clockwise",
+        surfaces: PALETTE,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("endsApp"), ..SurfacePlan::DEFAULT },
+        arguments: &[args::KEEP_SESSIONS.optional(), args::IF_NEWER.optional()],
+        cli_name: "app relaunch",
+        waits_for_result: true,
+        ..Action::DEFAULT
+    },
+    // Ends the process even with app.backgroundReady on, where Cmd-Q leaves a hidden ready copy
+    // (cmux-background-ready's on_quit). No main_menu row: the app adds it to the app menu itself,
+    // only while the setting is on.
+    Action {
+        id: "quitCompletely",
+        group: GROUP,
+        title: t("ActionCatalog", "action.quitCompletely", "Quit Completely"),
+        keywords: &["exit", "close", "background", "stay ready", "hidden"],
+        category: "window",
+        symbol: "power",
+        surfaces: PALETTE | MENU,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("endsApp"), ..SurfacePlan::DEFAULT },
+        cli_name: "app quit-completely",
         ..Action::DEFAULT
     },
     Action {

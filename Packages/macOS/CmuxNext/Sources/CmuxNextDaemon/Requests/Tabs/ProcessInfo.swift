@@ -1,23 +1,28 @@
 import Foundation
 
-/// `process-info {surface}`: the PTY's child and its foreground process.
-/// Used to ask before closing a workspace whose terminals run something.
-public struct TerminalProcessInfoRequest: DaemonRequest {
+/// `process-info {surface}`: the PTY's child and its foreground process, used to ask before closing a workspace whose
+/// terminals run something. The request is generated (swift_app/bindings.json); its reply and the inits are here.
+extension TerminalProcessInfoRequest {
     public struct Response: Decodable, Sendable, Equatable {
         public var pid: Int?
         /// The spawn command (`argv` joined), nil for the login shell.
         public var command: String?
         public var foregroundExecutable: String?
+        /// The process that leads the terminal's foreground job (`foregroundExecutable`'s own): an agent that
+        /// runs there, which Switch to Chat names to acpmux when the chat takes its conversation over.
+        public var foregroundPid: Int?
 
-        public init(pid: Int? = nil, command: String? = nil, foregroundExecutable: String? = nil) {
+        public init(pid: Int? = nil, command: String? = nil, foregroundExecutable: String? = nil, foregroundPid: Int? = nil) {
             self.pid = pid
             self.command = command
             self.foregroundExecutable = foregroundExecutable
+            self.foregroundPid = foregroundPid
         }
 
         enum CodingKeys: String, CodingKey {
             case pid, command
             case foregroundExecutable = "foreground_executable"
+            case foregroundPid = "foreground_pid"
         }
 
         /// The foreground program when it is not the terminal's own shell
@@ -29,6 +34,43 @@ public struct TerminalProcessInfoRequest: DaemonRequest {
                spawned == executable, Self.shells.contains(spawned) { return nil }
             return executable
         }
+
+        /// The program a tab close asks about: ``runningProgram``, except in a background task's terminal
+        /// (`acpmux process show --follow`, AgentPaneProcessViewer). That tab only shows the task: closing it ends the
+        /// view and the task keeps running, so it closes as an idle terminal does. A workspace or window close still
+        /// asks (an incognito one deletes the chat, and its tasks stop).
+        ///
+        /// Nor in a Cloud v2 machine's terminal (``isCloudMachineTerminal``): the program in front is the machine's
+        /// shell seen from here, and the tab asked "Still running: cmux-cloud-v2-bridge" at every close.
+        public var programATabCloseAsksAbout: String? { isBackgroundTaskViewer || isCloudMachineTerminal ? nil : runningProgram }
+
+        /// Whether the terminal was started on the Cloud v2 bridge's `term` (a machine's shell, cloud-ts/apps/cmux-bridge
+        /// `terminalArgv`) and that program still leads its foreground. What runs in the machine's shell is not known
+        /// here, so the tab closes as an idle shell does.
+        public var isCloudMachineTerminal: Bool {
+            guard let command, let executable = foregroundExecutable.map(Self.basename), executable == Self.cloudBridgeProgram else { return false }
+            return command.split(separator: " ").contains { Self.basename(String($0)) == Self.cloudBridgeProgram } && command.contains(" term")
+        }
+
+        /// Whether the terminal was spawned as a background task's viewer (on this Mac, or the `/bin/sh -c` one on a
+        /// chat's machine) and the viewer still runs in its foreground. The viewer's words as arguments of another
+        /// program (an editor, `cmux remote exec`) do not count.
+        public var isBackgroundTaskViewer: Bool {
+            guard let command, let executable = foregroundExecutable.map(Self.basename),
+                  Self.backgroundTaskViewerPrograms.contains(executable),
+                  let arguments = command.range(of: Self.backgroundTaskViewerArguments) else { return false }
+            let head = command.prefix(upTo: arguments.lowerBound)
+            return Self.backgroundTaskViewerPrograms.contains(Self.basename(String(head)))
+                || command.hasPrefix("/bin/sh -c ") && head.hasSuffix(#" exec "$b" acp"#)
+        }
+
+        /// What both viewers' spawn commands hold right after the program (AgentPaneProcessViewer's argv, joined).
+        static let backgroundTaskViewerArguments = " process show --follow --session "
+        /// The programs a viewer runs as: acpmux, or the cmux binary that serves it (`cmux-tui` on a Cloud machine).
+        static let backgroundTaskViewerPrograms: Set<String> = ["acpmux", "cmux", "cmux-tui"]
+
+        /// The Cloud v2 bridge's program (cloud-ts/apps/cmux-bridge, bundled in the app's `Resources/bin`).
+        static let cloudBridgeProgram = "cmux-cloud-v2-bridge"
 
         /// Interactive shells a terminal idles in.
         static let shells: Set<String> = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh", "nu", "xonsh", "elvish", "pwsh", "login"]
@@ -58,12 +100,6 @@ public struct TerminalProcessInfoRequest: DaemonRequest {
             return name
         }
     }
-
-    public static let command = "process-info"
-    public var surface: SurfaceID
-    /// A person's action on `surface` (typing into its foreground program): a stand-in is refused at the request boundary
-    /// and the refusal shows, as for every action (rule b).
-    public init(surface: SurfaceID) { self.surface = surface }
 
     /// A read of `surface`'s process that the person did not ask for: nil for a stand-in tab (a Ctrl-` or split still
     /// opening), whose terminal has no process in the daemon yet, so the read is never sent and never shows "This pane is

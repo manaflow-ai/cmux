@@ -381,8 +381,8 @@ impl HostAttachment {
         &self,
         payload: &[u8],
     ) -> Result<InputAckReceipt, ConfirmedInputFailure> {
-        // InputAck responses require protocol v4 even when the record advertises support.
-        if !self.record.supports_input_ack || self.protocol_version < PROTOCOL_VERSION {
+        // InputAck responses need the protocol that has them even when the record advertises support.
+        if !self.record.supports_input_ack || self.protocol_version < INPUT_ACK_PROTOCOL_VERSION {
             return Err(ConfirmedInputFailure::Known(std::io::Error::new(
                 std::io::ErrorKind::Unsupported,
                 "terminal host cannot acknowledge receipted input",
@@ -778,7 +778,13 @@ impl HostAttachment {
     /// consumed every source frame admitted before the request. Record-v4
     /// hosts implement the source fence; older hosts cannot make this
     /// shutdown guarantee.
-    pub(crate) fn detach_for_daemon_shutdown_until(&self, deadline: Instant) -> anyhow::Result<()> {
+    /// `for_successor` asks the host to hold its PTY reader until the next
+    /// owner subscribes ([`DETACH_FOR_SUCCESSOR`]).
+    pub(crate) fn detach_for_daemon_shutdown_until(
+        &self,
+        deadline: Instant,
+        for_successor: bool,
+    ) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.smart_renderer && self.record.record_version >= HOST_RECORD_VERSION,
             "terminal host does not support a source-ordered detach fence"
@@ -787,7 +793,11 @@ impl HostAttachment {
             .send_control_request_until(
                 MessageKind::Detach,
                 MessageKind::DetachAck,
-                Vec::new(),
+                if for_successor {
+                    crate::terminal_host_protocol::DETACH_FOR_SUCCESSOR.to_vec()
+                } else {
+                    Vec::new()
+                },
                 deadline,
             )
             .map_err(ClearHistoryFailure::into_error)?;

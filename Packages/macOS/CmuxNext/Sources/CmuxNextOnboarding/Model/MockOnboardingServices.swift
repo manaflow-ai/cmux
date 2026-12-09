@@ -17,6 +17,8 @@ public final class MockOnboardingServices: OnboardingServices {
     public var passwordStore = false
     /// The computer use step's grants; nil: this build has no computer use.
     public var computerUseSource: MockComputerUsePermissionSource?
+    /// Make cmux Yours' split; nil: this app logs no walks.
+    public var introWalkSplit: (any IntroWalkSplitSource)?
 
     public private(set) var opened: [URL] = []
     public private(set) var plans: [ImportPlan] = []
@@ -69,6 +71,10 @@ public final class MockOnboardingServices: OnboardingServices {
     }
 
     public func openExternal(_ url: URL) { opened.append(url) }
+    /// The Cloud and Pricing Wall screens' trips to cmux.com, in order: `signIn`, `checkout:<plan>`, `billing`.
+    public private(set) var accountTrips: [String] = []
+    public func signInToCmux() { accountTrips.append("signIn") }
+    public func openBilling(plan: String?) { accountTrips.append(plan.map { "checkout:\($0)" } ?? "billing") }
 
     /// Browsers listed as needing a folder grant, and what the open panel answers.
     public var awaitingAccess: [ImportBrowser] = []
@@ -101,8 +107,4 @@ public final class MockOnboardingServices: OnboardingServices {
     /// The Agents step's source; nil: this build has no acpmux.
     public var agentSource: MockAgentSignInSource?
     public var agentSignIns: (any AgentSignInSource)? { agentSource }
-
-    /// The cmux Tools step's source; nil: this build has no bundled CLI.
-    public var agentToolsSource: (any AgentToolsSource)?
-    public var agentTools: (any AgentToolsSource)? { agentToolsSource }
 }

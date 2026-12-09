@@ -1,5 +1,5 @@
 // The turn-end fold's clock starts again when a later pass finds a move too long for its curve
-// (turnEndFold.ts `turnEndFoldTiming`: a long move flattens the curve, never past the settle's 180 ms,
+// (turnEndFold.ts `turnEndFoldTiming`: a long move flattens the curve, never past the fold's pace (120 ms),
 // so it never crawls; Leo, 2026-11-11: "it should not be slow"). When it starts again after a frame
 // has painted, every row and copy goes on from where it was drawn, never from the
 // swap's places: a row the growth did not move keeps going one way, and a copy that has started to
@@ -10,7 +10,7 @@
 // virtualizer places them. The fold plays on its first pass's moves (the copies tuck 70 px); two
 // painted frames into the fold one row below is placed 274 px lower, as rows the virtualizer mounts
 // move the rows under them, a move the settle's curve moves too fast, and the clock starts again on a
-// curve flattened toward the straight line. c itself then moves 274 px in 180 ms, and each of its
+// curve flattened toward the straight line. c itself then moves 274 px in the fold's pace, and each of its
 // frames stays under the two thirds of a line no transition's frame may move
 // (turn-transition-jumps.test.ts; review of #40350, F1).
 //
@@ -26,6 +26,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { MOTION_SETTLE_MS } from "../src/motion/scale.generated";
+import { EXIT_LEAD_MS } from "../src/agent-session/acpmux/conversation/exitLead";
+import { TURN_END_PACE_MS } from "../src/agent-session/acpmux/conversation/turnEndFold";
 import { FramesUnsupported, open120Hz } from "./support/frames120";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
@@ -166,11 +168,13 @@ await requireBrowserLane("turn-end-fold-clock-growth-browser.test.ts", async () 
       );
       expect(back).toEqual([]);
       expect(samples.at(-1)!.b).toBeCloseTo(34, 1);
-      // The clock started again two frames in: b still moves past the first clock's 180 ms, and rests
-      // one settle after the restart, never on a longer clock (before: 720 ms for this move).
+      // The clock started again two frames in: b still moves past the first clock's pace (TURN_END_PACE_MS), and rests
+      // one settle after the restart, never on a longer clock (before: 720 ms for this move). The move
+      // starts once the copies' exit lead is over (#48554, exitLead.ts: the leaving text is gone before
+      // anything travels), so its end comes that lead later too.
       const moving = samples.filter((sample) => sample.b > 34.02).at(-1)!;
-      expect(moving.t - samples[0]!.t).toBeGreaterThan(180);
-      expect(moving.t - samples[0]!.t).toBeLessThan(180 + 25);
+      expect(moving.t - samples[0]!.t).toBeGreaterThan(TURN_END_PACE_MS);
+      expect(moving.t - samples[0]!.t).toBeLessThan(TURN_END_PACE_MS + EXIT_LEAD_MS + 25);
       // The copy of the work only ever fades.
       const brightened = samples
         .map((sample, index) => ({ index, step: index ? sample.ink - samples[index - 1]!.ink : 0 }))

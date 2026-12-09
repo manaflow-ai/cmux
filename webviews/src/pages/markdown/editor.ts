@@ -1,6 +1,6 @@
-// The markdown editor core: Milkdown (ProseMirror with remark) configured for files, without UI
-// chrome. It loads a file through the source map (sourceMap.ts) and serializes with it, so a block
-// the user did not edit is written back byte for byte. The page (MarkdownPage.tsx) owns saving.
+// Milkdown (ProseMirror with remark) configured for files, without UI chrome. Loads and serializes
+// through the source map (sourceMap.ts), so unedited blocks are written back byte for byte.
+// MarkdownPage.tsx owns saving.
 import {
   Editor,
   editorViewCtx,
@@ -13,7 +13,7 @@ import {
 } from "@milkdown/kit/core";
 import { clipboard } from "@milkdown/kit/plugin/clipboard";
 import { history } from "@milkdown/kit/plugin/history";
-import { commonmark, imageSchema, linkSchema } from "@milkdown/kit/preset/commonmark";
+import { imageSchema, linkSchema } from "@milkdown/kit/preset/commonmark";
 import { gfm } from "@milkdown/kit/preset/gfm";
 import type { Mark, Node as ProseNode, Schema } from "@milkdown/kit/prose/model";
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@milkdown/kit/prose/state";
@@ -36,7 +36,8 @@ import {
   type LinkBubbleSlot,
   type LinkHost,
 } from "./linkEditing";
-import { findHeading } from "./links";
+import { frontmatterRows, frontmatterTable } from "./frontmatter";
+import { findHeading, headingTargets, type HeadingTarget } from "./links";
 import { githubReferences } from "../../githubReferences";
 import { LinkOverlays } from "./overlays";
 import {
@@ -65,6 +66,7 @@ import {
 import { NearCodeBlocks } from "./nearCode";
 import { NearRunBlocks, runControls, type RunButtonHost } from "./runButtons";
 import { isRunnableLanguage, runbookSteps, runnableCommand, type RunbookBlock, type RunbookStep } from "./runbook";
+import { boundedCommonmark } from "./commonmarkSync";
 import { imageSize, obsidianSyntaxPlugin } from "./obsidian";
 import { paddingSelectPlugin } from "./paddingSelect";
 import { isPointerSelecting, pointerChanged, pointerSelectPlugin } from "./pointerSelect";
@@ -78,34 +80,34 @@ import {
   type TableWidths,
 } from "./tables";
 
-/** What the editor needs from its page: links, images, code colors, diagrams and labels. */
+/** What the editor needs from its page. */
 export interface MarkdownEditorHost {
-  /** Opens a link the user activated (Cmd-click, or a click when read only). */
+  /** Opens a link the user activated (Cmd-click, or click when read only). */
   openLink(href: string): void;
   /** The URL an image source loads from (relative sources go through the host). */
   imageURL(src: string): string;
-  /** Approves every guarded web image in the current document; called only by its visible button. */
+  /** Approves all guarded web images in the document; called only by its visible button. */
   loadRemoteImages?(): Promise<void>;
-  /** Refreshes blocked image views when the current document receives or loses approval. */
+  /** Refreshes blocked image views when document approval changes. */
   observeRemoteImages?(refresh: () => void): () => void;
-  /** Code token decorations for a code block; `null` while its grammar loads (then `refresh`). */
+  /** Code token decorations; `null` while the grammar loads (then `refresh`). */
   highlight?(code: string, language: string, refresh: () => void): CodeToken[] | null;
   /** Renders a diagram block (mermaid, vega-lite, vega) into `target`. */
   renderDiagram?(language: string, source: string, target: HTMLElement): void;
-  /** A label for a raw block kind, a diagram error and similar page strings. */
+  /** A label for a raw block kind, diagram error and similar page strings. */
   label(key: EditorLabel): string;
   /** Sanitized HTML for an HTML block's preview. */
   htmlPreview?(html: string): DocumentFragment | null;
-  /** The workspace's GitHub `owner/repo`, used for bare issue references. */
+  /** The workspace's GitHub `owner/repo`, for bare issue references. */
   githubRepository?: string;
-  /** Link checks, the link bubble's strings, path completion and copying. */
+  /** Link checks, bubble strings, path completion and copying. */
   links?: LinkHost;
   /**
-   * Column widths the user dragged, kept per file (a view setting, never written to the file: the
-   * host keeps them in the file's extended attribute, MARKDOWN-TABLE-WIDTHS-DESIGN.md).
+   * Column widths the user dragged, per file. A view setting, not written to the file: the host
+   * keeps them in its extended attribute (MARKDOWN-TABLE-WIDTHS-DESIGN.md).
    */
   tableWidths?: TableWidths;
-  /** Delete on a comment card: the host forgets comment `id` and sends the list again. */
+  /** Delete on a comment card: the host forgets `id` and resends the list. */
   deleteComment?(id: string): void;
   /** The Run button of shell code blocks (runButtons.ts); none without it. */
   run?: RunButtonHost;
@@ -134,12 +136,14 @@ export interface MarkdownEditorOptions {
   root: HTMLElement;
   host: MarkdownEditorHost;
   readOnly?: boolean;
-  /** Called for every document change the user made (not loads or editor normalization). */
+  /** Called for each user document change (not loads or normalization). */
   onUserEdit?(): void;
-  /** Where the link bubble's state goes (the page renders it: LinkOverlayHost). */
+  /** Where the link bubble's state goes (rendered by LinkOverlayHost). */
   overlays?: LinkOverlays;
-  /** After each load: whether the document has a runnable shell block (the toolbar's Run all). */
+  /** After each load: whether a runnable shell block exists (toolbar's Run all). */
   onRunnable?(runnable: boolean): void;
+  /** The headings for the outline rail, once a frame when changed. */
+  onOutline?(headings: readonly HeadingTarget[]): void;
 }
 
 /** The languages a diagram node view renders. */
@@ -148,31 +152,31 @@ export const DIAGRAM_LANGUAGES = new Set(["mermaid", "vega-lite", "vegalite", "v
 const LOAD_META = "cmuxMarkdownLoad";
 
 /**
- * A text longer than this opens in slices (`MarkdownEditor.loadInSlices`): this much first, which
- * fills a screen and more, then SLICE_CHARS a task. bench/markdown-viewer-stress.bench.ts: a 1 MB
- * file in one task took 9.6 s to show anything and 50 MB never did.
+ * Longer texts open in slices (`MarkdownEditor.loadInSlices`): this much first, then SLICE_CHARS
+ * per task. bench/markdown-viewer-stress.bench.ts: a 1 MB file in one task took 9.6 s to show
+ * anything; 50 MB never did.
  */
 const FIRST_SLICE_CHARS = 16 * 1024;
-/** The most blocks the first slice shows: more than a screen holds. */
+/** Most blocks the first slice shows: more than a screen. */
 const FIRST_SLICE_BLOCKS = 48;
 const SLICE_CHARS = 64 * 1024;
-/** The fewest parsed blocks a slice load puts into the document at once (`loadInSlices`). */
+/** Fewest parsed blocks a slice load inserts at once (`loadInSlices`). */
 const MIN_SLICE_BLOCKS = 256;
 /** The most it puts in at once: a few hundred ms of DOM. */
 const MAX_SLICE_BLOCKS = 4_096;
 
-/** Where a slice of `text` that should end near `at` ends: after the line break at or past it. */
+/** Where a slice of `text` meant to end near `at` ends: after the line break at or past it. */
 function sliceEnd(text: string, at: number): number {
   if (at >= text.length) return text.length;
   const lineEnd = text.indexOf("\n", at);
-  // One line far longer than a slice (a 5 MB line) is cut inside it; reparseTail parses it again.
+  // A line far longer than a slice (5 MB) is cut inside; reparseTail parses it again.
   return lineEnd < 0 || lineEnd - at > SLICE_CHARS ? at : lineEnd + 1;
 }
 
 /** How many characters `a` and `b` share from the start. */
 function commonPrefixLength(a: string, b: string): number {
   const length = Math.min(a.length, b.length);
-  // Compares in chunks: one slice equality runs natively, a character loop does not.
+  // Chunked: native slice equality is faster than a character loop.
   const CHUNK = 4096;
   let at = 0;
   while (at + CHUNK <= length && a.slice(at, at + CHUNK) === b.slice(at, at + CHUNK)) at += CHUNK;
@@ -180,7 +184,7 @@ function commonPrefixLength(a: string, b: string): number {
   return at;
 }
 
-/** The raw block: text the editor keeps verbatim (front matter, definitions, HTML blocks). */
+/** Raw block: text kept verbatim (front matter, definitions, HTML blocks). */
 const rawSchema = $nodeSchema(RAW_NODE, () => ({
   content: "text*",
   group: "block",
@@ -211,12 +215,12 @@ const rawSchema = $nodeSchema(RAW_NODE, () => ({
 
 type ReferenceData = { data?: { cmuxReference?: unknown; cmuxAutolink?: AutolinkSpelling } };
 
-/** The mdast node a bare-URL autolink is written as (`literalAutolinkHandler` writes it verbatim). */
+/** The mdast node for a bare-URL autolink (`literalAutolinkHandler` writes it verbatim). */
 const LITERAL_AUTOLINK = "cmuxLiteralAutolink";
 
 /**
- * Text as remark writes it, but an Obsidian `[[wikilink]]` (or `![[embed]]`) stays as typed:
- * remark escapes every `[` it writes, which turned `[[note]]` into `\[\[note]]` on an edit.
+ * Text as remark writes it, except Obsidian `[[wikilink]]`/`![[embed]]` stays as typed: remark
+ * escaped every `[`, turning `[[note]]` into `\[\[note]]` on edit.
  */
 function textHandler(
   node: { value?: unknown },
@@ -227,21 +231,21 @@ function textHandler(
   return state.safe(String(node.value ?? ""), info).replace(/\\\[\\\[([^\]\n]*?)\]\]/g, "[[$1]]");
 }
 
-/** Writes a bare-URL autolink as its text: the default `link` handler would write `<url>`. */
+/** Writes a bare-URL autolink as text; the default `link` handler would write `<url>`. */
 function literalAutolinkHandler(node: { value?: unknown }): string {
   return String(node.value ?? "");
 }
 
 /**
- * Links keep their spelling through edits: a reference (`[text][ref]`) is written back as a
- * reference, a bare URL (GFM autolink) as a bare URL, `<url>` as `<url>`, the rest inline.
+ * Links keep their spelling through edits: reference `[text][ref]`, bare URL (GFM autolink),
+ * `<url>`, else inline.
  */
 const referenceLinkSchema = linkSchema.extendSchema((previous) => (ctx) => {
   const base = previous(ctx);
   return {
     ...base,
     attrs: { ...base.attrs, reference: { default: null }, autolink: { default: null } },
-    // The reference and spelling are markdown-only; the anchor gets the base attributes.
+    // Reference and spelling are markdown-only; the anchor gets base attributes.
     toDOM: (mark: Mark) => base.toDOM!(mark.type.create({ href: mark.attrs.href, title: mark.attrs.title }), true),
     parseMarkdown: {
       match: base.parseMarkdown.match,
@@ -262,14 +266,14 @@ const referenceLinkSchema = linkSchema.extendSchema((previous) => (ctx) => {
         const reference = mark.attrs.reference as Record<string, string> | null;
         const href = String(mark.attrs.href ?? "");
         const text = node.textContent;
-        // A bare URL stays bare while its text is still the URL (GFM adds `http://` to `www.`).
+        // Stays bare while its text is the URL (GFM adds `http://` to `www.`).
         if (mark.attrs.autolink === "literal" && !mark.attrs.title && (text === href || `http://${text}` === href)) {
           state.withMark(mark, LITERAL_AUTOLINK, undefined, { value: text });
           return;
         }
         if (!reference) return base.toMarkdown.runner(state, mark, node);
-        // `[text]` and `[text][]` use the text as the label: once the text changes, write the
-        // full form `[text][label]` so the link keeps its definition.
+        // `[text]` and `[text][]` use the text as label: once it changes, write `[text][label]` to
+        // keep the definition.
         const same = (a: string, b: string) =>
           a.trim().toLowerCase().replace(/\s+/g, " ") === b.trim().toLowerCase().replace(/\s+/g, " ");
         const referenceType =
@@ -317,12 +321,12 @@ export class MarkdownEditor {
   private remark: RemarkLike | null = null;
   private serializeDoc: ((doc: ProseNode) => string) | null = null;
   private baseline: SourceMap = { text: "", blocks: [] };
-  /** The file's viewer comments, drawn again after each load. */
+  /** The file's viewer comments, redrawn after each load. */
   private comments: ViewerComment[] = [];
   private readOnly: boolean;
   private eol = "\n";
 
-  /** The link overlays' state; the page renders it with LinkOverlayHost. */
+  /** Link overlay state; the page renders it with LinkOverlayHost. */
   readonly overlays: LinkOverlays;
 
   constructor(private readonly options: MarkdownEditorOptions) {
@@ -335,7 +339,7 @@ export class MarkdownEditor {
     const editor = Editor.make()
       .config((ctx) => {
         ctx.set(rootCtx, root);
-        // Blocks the user edits are written in the most common markdown spelling.
+        // User-edited blocks are written in the most common markdown spelling.
         ctx.update(remarkStringifyOptionsCtx, (options) => ({
           ...options,
           bullet: "-" as const,
@@ -350,7 +354,7 @@ export class MarkdownEditor {
         ctx.update(editorViewOptionsCtx, (options) => ({
           ...options,
           editable: () => !this.readOnly,
-          // The editable region's accessible name and kind (a multi-line text field).
+          // The editable region's accessible name and kind (multi-line text field).
           attributes: {
             class: "md-prose",
             spellcheck: "true",
@@ -359,8 +363,7 @@ export class MarkdownEditor {
             role: "textbox",
           },
           nodeViews: nodeViews(host),
-          // Cmd-click on a link or footnote follows it (the DOM click below); here it must not
-          // also make ProseMirror select the clicked node, as a modifier click does.
+          // Cmd-click follows a link or footnote (DOM click below); ProseMirror must not also select the node.
           handleClick: (_view, _pos, event) =>
             event.metaKey &&
             !!(event.target as Element | null)?.closest?.(
@@ -371,7 +374,7 @@ export class MarkdownEditor {
           handleDOMEvents: {
             click: (_view, event) => this.handleClick(event),
             auxclick: (_view, event) => this.handleClick(event),
-            // A cell selection copies as a Markdown table (and an HTML one for spreadsheets).
+            // A cell selection copies as a Markdown table (and HTML for spreadsheets).
             copy: (view, event) => tableClipboard(view, event, (cell) => this.inlineMarkdown(cell), true),
             cut: (view, event) => tableClipboard(view, event, (cell) => this.inlineMarkdown(cell), this.readOnly),
           },
@@ -379,7 +382,7 @@ export class MarkdownEditor {
       })
       // Before gfm's table editing: its Shift-click handler would end the event first.
       .use(tableTextSelectPlugin)
-      .use(commonmark)
+      .use(boundedCommonmark)
       .use(gfm)
       .use(referenceLinkSchema)
       .use(referenceImageSchema)
@@ -399,7 +402,8 @@ export class MarkdownEditor {
       .use(userEditPlugin(() => this.options.onUserEdit?.()))
       .use(loadingGuardPlugin(() => this.slicing !== null))
       .use(codeHighlightPlugin(host))
-      .use(commentMarkersPlugin());
+      .use(commentMarkersPlugin())
+      .use(docChangePlugin((doc) => this.outlineChanged(doc)));
     if (host.links)
       editor
         .use(brokenLinkPlugin(host.links))
@@ -425,7 +429,7 @@ export class MarkdownEditor {
     });
   }
 
-  /** A table cell's content as Markdown on one line (copying cells as a Markdown table). */
+  /** A table cell's content as one-line Markdown (for copying cells as a table). */
   private inlineMarkdown(cell: ProseNode): string {
     if (!this.schema || !this.serializeDoc) return cell.textContent;
     const blocks: ProseNode[] = [];
@@ -437,7 +441,7 @@ export class MarkdownEditor {
     const target = event.target as Element | null;
     if (event.type === "click" && this.toggleTask(target, event)) return true;
     if (event.type === "click" && this.followFootnote(target, event)) return true;
-    // A [[wikilink]] opens its note as a link does: Cmd-click, or a click when read only.
+    // A [[wikilink]] opens like a link: Cmd-click, or click when read only.
     const wikilink = target?.closest?.(".md-wikilink[data-href]");
     if (wikilink && event.type === "click" && (event.metaKey || this.readOnly)) {
       event.preventDefault();
@@ -446,7 +450,7 @@ export class MarkdownEditor {
     }
     const anchor = target?.closest?.("a[href]");
     if (!anchor) return false;
-    // A link never navigates the page. It opens with Cmd-click, or a plain click when read only.
+    // A link never navigates the page; it opens on Cmd-click, or click when read only.
     event.preventDefault();
     if (event.type === "click" && (event.metaKey || this.readOnly)) {
       this.options.host.openLink(anchor.getAttribute("href") ?? "");
@@ -456,8 +460,8 @@ export class MarkdownEditor {
   }
 
   /**
-   * Footnotes jump both ways: following a reference (Cmd-click, or a click when read only) goes to
-   * its definition, and a click on a definition's label goes back to the first reference.
+   * Footnotes jump both ways: following a reference (Cmd-click, or click when read only) goes to
+   * its definition; clicking a definition's label returns to the first reference.
    */
   private followFootnote(target: Element | null, event: MouseEvent): boolean {
     const root = this.view?.dom;
@@ -494,7 +498,7 @@ export class MarkdownEditor {
     element.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
   }
 
-  /** Scrolls to the heading a `#anchor` names (GitHub slugs, with `-1` for repeats). */
+  /** Scrolls to the heading a `#anchor` names (GitHub slugs, `-1` for repeats). */
   scrollToAnchor(anchor: string): boolean {
     const view = this.view;
     if (!view) return false;
@@ -505,6 +509,37 @@ export class MarkdownEditor {
     return true;
   }
 
+  private outlineDoc: ProseNode | null = null;
+  private outlineFrame = 0;
+  private outline: readonly HeadingTarget[] = [];
+
+  /** On a changed document, sends headings to `onOutline` next frame if they differ. */
+  private outlineChanged(doc: ProseNode): void {
+    if (!this.options.onOutline) return;
+    this.outlineDoc = doc;
+    if (this.outlineFrame) return;
+    this.outlineFrame = requestAnimationFrame(() => {
+      this.outlineFrame = 0;
+      const doc = this.outlineDoc;
+      if (!doc) return;
+      const next = headingTargets(doc);
+      const same =
+        next.length === this.outline.length &&
+        next.every((heading, index) => {
+          const was = this.outline[index]!;
+          return heading.slug === was.slug && heading.level === was.level && heading.pos === was.pos;
+        });
+      this.outline = next;
+      if (!same) this.options.onOutline?.(next);
+    });
+  }
+
+  /** The element a heading draws as (`onOutline`'s `pos`). */
+  headingElement(pos: number): HTMLElement | null {
+    const dom = this.view?.nodeDOM(pos);
+    return dom instanceof HTMLElement ? dom : null;
+  }
+
   /** Re-checks broken-link marks (the host answered). */
   refreshLinks(): void {
     if (this.view && this.options.host.links) refreshLinks(this.view);
@@ -512,20 +547,20 @@ export class MarkdownEditor {
 
   private readonly bubble: LinkBubbleSlot = { current: null };
 
-  /** The link bubble's edit form on the selection or the link at the caret (the `link` page command, Cmd-K). */
+  /** Opens the link bubble's edit form on the selection or link at the caret (`link` command, Cmd-K). */
   openLinkPopover(): void {
     if (!this.view || !this.options.host.links || this.readOnly) return;
     this.bubble.current?.editAtSelection();
   }
 
-  /** Forgets every table's column widths in the file (the `resetTableWidths` page command). */
+  /** Forgets all tables' column widths in the file (`resetTableWidths` command). */
   resetTableWidths(): void {
     this.options.host.tableWidths?.clear();
   }
 
   /**
-   * Forgets the column widths of the table around `target` (the table's right-click Reset Column
-   * Widths); false when `target` is in no table.
+   * Forgets column widths of the table around `target` (right-click Reset Column Widths); false
+   * when `target` is in no table.
    */
   resetTableWidthsAt(target: Element | null): boolean {
     const view = tableViewAt(target);
@@ -533,7 +568,7 @@ export class MarkdownEditor {
     return !!view;
   }
 
-  /** The index among the document's tables of the table around `target`, or null. */
+  /** Index among the document's tables of the table around `target`, or null. */
   tableIndexAt(target: Element | null): number | null {
     const wrapper = target?.closest?.(".tableWrapper");
     if (!wrapper || !this.view?.dom.contains(wrapper)) return null;
@@ -541,7 +576,7 @@ export class MarkdownEditor {
     return index >= 0 ? index : null;
   }
 
-  /** A click on a task item's box (left of its text) checks or unchecks it. */
+  /** Clicking a task item's box (left of its text) toggles it. */
   private toggleTask(target: Element | null, event: MouseEvent): boolean {
     const item = target?.closest?.('li[data-item-type="task"]');
     const checkbox = target?.closest?.(".cmux-markdown-checkbox");
@@ -563,10 +598,10 @@ export class MarkdownEditor {
   }
 
   /**
-   * Replaces the document with `text`, which becomes the save baseline. Not undoable. A text that
-   * shares a start with the baseline (a file appended to on disk) parses again only from the first
-   * block the change reaches. A long text shows its first screen at once and the rest in slices,
-   * one per task (`loadInSlices`); edits are refused until the last slice.
+   * Replaces the document with `text` as the save baseline. Not undoable. A text sharing a start
+   * with the baseline (file appended on disk) reparses only from the first changed block. A long
+   * text shows its first screen at once, the rest in slices per task (`loadInSlices`); edits are
+   * refused until the last slice.
    */
   load(text: string): void {
     const { schema, remark } = this.required();
@@ -576,15 +611,15 @@ export class MarkdownEditor {
     const raw = (kind: RawKind, value: string) => rawNode(schema, kind, value);
     const previous = this.baseline;
     if (previous.blocks.length && !DEFINITION_LINE.test(text) && !DEFINITION_LINE.test(previous.text)) {
-      // Only where the texts part matters; the blocks before it are the editor's own nodes.
+      // Only from where the texts differ; earlier blocks are the editor's own nodes.
       const same = commonPrefixLength(previous.text, text);
       if (same === text.length && same === previous.text.length) return this.show(previous);
       if (text.length - same <= SLICE_CHARS) {
         const { kept, tail } = reparseTail(previous.blocks, text, same, remark, build, raw);
         return this.show({ text, blocks: [...previous.blocks.slice(0, kept), ...tail] });
       }
-      // More than a slice changed: the rest comes in slices after the blocks that stay, when the
-      // document still holds the baseline's nodes (no edits since the last load or save).
+      // More than a slice changed: the rest comes in slices after the kept blocks, if the document
+      // still holds the baseline's nodes (no edits since last load or save).
       if (this.holdsBaseline()) return this.loadInSlices(text, { blocks: previous.blocks, same });
     }
     if (text.length > FIRST_SLICE_CHARS) return this.loadInSlices(text);
@@ -600,10 +635,10 @@ export class MarkdownEditor {
     return index === doc.childCount;
   }
 
-  /** A slice load in progress: its text, and how to stop it (another load, destroy). */
+  /** A slice load in progress: its text and how to stop it (another load, destroy). */
   private slicing: { text: string; cancel: () => void; settle: () => void } | null = null;
 
-  /** Loads the slices still to come now: for what reads the whole document (Run all). */
+  /** Loads remaining slices now, for readers of the whole document (Run all). */
   settle(): void {
     this.slicing?.settle();
   }
@@ -616,12 +651,11 @@ export class MarkdownEditor {
   }
 
   /**
-   * Loads a long `text` a slice per task: the first FIRST_SLICE_CHARS at once (the first screen),
-   * then about SLICE_CHARS more each task, each slice parsed again from the last block of the one
-   * before it (`reparseTail`) and put at the document's end. The user's edits are refused until the
-   * last slice, and a save in between keeps the file as it is (`snapshot` answers `text`). A text
-   * with definitions is parsed whole once more at the end, since a definition resolves links in
-   * the slices before it.
+   * Loads a long `text` a slice per task: FIRST_SLICE_CHARS first, then about SLICE_CHARS each,
+   * each reparsed from the previous slice's last block (`reparseTail`) and appended. User edits
+   * are refused until the last slice; a save meanwhile keeps the file as is (`snapshot` answers
+   * `text`). A text with definitions is parsed whole again at the end, since a definition resolves
+   * links in earlier slices.
    */
   private loadInSlices(text: string, prior?: { blocks: readonly SourceBlock[]; same: number }): void {
     const { view, schema, remark } = this.required();
@@ -641,10 +675,10 @@ export class MarkdownEditor {
       cut = sliceEnd(text, FIRST_SLICE_CHARS);
       const first = parseSourceMap(text.slice(0, cut), remark, build, raw);
       blocks.push(...first.blocks);
-      // A screen's worth of blocks: 16 KB of small tables is hundreds of table views.
+      // A screen's worth: 16 KB of small tables is hundreds of table views.
       showing = Math.min(blocks.length, FIRST_SLICE_BLOCKS);
       // The first slice replaces the whole document; ProseMirror needs one block, so an empty
-      // slice shows an empty paragraph that the next slice replaces.
+      // slice shows an empty paragraph that the next replaces.
       const nodes = blocks.slice(0, showing).flatMap((block) => block.nodes);
       placeholder = nodes.length === 0;
       const replaceAll = view.state.tr.replaceWith(
@@ -654,10 +688,10 @@ export class MarkdownEditor {
       );
       view.dispatch(replaceAll.setMeta(LOAD_META, true).setMeta("addToHistory", false));
     }
-    // The blocks the document shows, in order, and the first of them parsed again since.
+    // The blocks shown, in order, and the first reparsed since.
     let shown = blocks.slice(0, showing);
     let dirty = shown.length;
-    // Puts the blocks from `dirty` on into the document in place of the shown ones from there.
+    // Replaces the shown blocks from `dirty` on with the blocks from `dirty` on.
     const dispatch = (last: boolean) => {
       const view = this.view!;
       const doc = view.state.doc;
@@ -674,13 +708,13 @@ export class MarkdownEditor {
         placeholder ? [schema.nodes.paragraph.create()] : added,
       );
       tr.setMeta(LOAD_META, true).setMeta("addToHistory", false);
-      // The decorations are drawn once, for the whole document, by the last slice (redecorate.ts).
+      // The last slice draws decorations once for the whole document (redecorate.ts).
       tr.setMeta(SLICE_META, last ? "last" : "part");
       view.dispatch(tr);
       shown = [...blocks];
       dirty = shown.length;
     };
-    // A reload shows its first slice at once; an open showed its first before this.
+    // A reload shows its first slice at once.
     let eager = !!prior;
     let step = SLICE_CHARS;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -690,17 +724,17 @@ export class MarkdownEditor {
       const same = cut;
       cut = sliceEnd(text, Math.min(text.length, cut + step));
       const { kept, tail } = reparseTail(blocks, text.slice(0, cut), same, remark, build, raw);
-      // A block parsed again is redrawn: one long block (a fence of 100,000 lines, a 5 MB line)
-      // makes the next slice at least twice its size, so it is parsed O(log n) times.
+      // A reparsed block is redrawn: one long block (100,000-line fence, 5 MB line) makes the next
+      // slice at least twice its size, so parsing is O(log n).
       const lastBlock = tail[tail.length - 1];
       step = Math.max(SLICE_CHARS, lastBlock ? 2 * (lastBlock.end - lastBlock.start) : 0);
       blocks.length = kept;
       blocks.push(...tail);
       dirty = Math.min(dirty, kept);
       const done = cut >= text.length;
-      // ProseMirror's view walks every top-level node on each change, so parsed slices go in when
-      // they are as many blocks as the document shows, up to MAX_SLICE_BLOCKS (the DOM one change
-      // builds): few changes on a short document, bounded tasks on a long one.
+      // ProseMirror's view walks every top-level node per change, so slices go in once they equal the
+      // shown block count, capped at MAX_SLICE_BLOCKS (DOM per change): few changes when short,
+      // bounded tasks when long.
       const batch = Math.min(MAX_SLICE_BLOCKS, Math.max(MIN_SLICE_BLOCKS, shown.length));
       if (done || eager || blocks.length - dirty >= batch) {
         dispatch(done);
@@ -712,7 +746,7 @@ export class MarkdownEditor {
       }
       this.slicing = null;
       const parse = (whole: string) => parseSourceMap(whole, remark, build, raw);
-      // A definition resolves links in the slices before it: such a text is parsed whole once more.
+      // A definition resolves links in earlier slices: such a text is parsed whole again.
       this.show(DEFINITION_LINE.test(text) ? parse(text) : { text, blocks });
     };
     const cancel = () => {
@@ -731,20 +765,20 @@ export class MarkdownEditor {
       },
     };
     this.slicing = slicing;
-    // What the editor holds until the last slice: no blocks, so nothing is written from them.
+    // Held until the last slice: no blocks, so nothing is written from them.
     this.baseline = { text, blocks: [] };
-    // A reload's first slice now, so the change shows in this task; an open's next slice in the next task.
+    // A reload's first slice now, so the change shows this task; an open's next slice next task.
     if (prior) next();
     else timer = setTimeout(next, 0);
   }
 
-  /** Puts `map` into the document (only the blocks that differ) and makes it the baseline. */
+  /** Puts `map` into the document (only differing blocks) as the baseline. */
   private show(map: SourceMap): void {
     const { view, schema } = this.required();
     const text = map.text;
     const nodes = sourceMapNodes(map);
-    // Only the blocks that differ are replaced (a reload from disk): the selection maps through the
-    // change and stays on its words, and the blocks that did not change keep their DOM.
+    // Only differing blocks are replaced (reload from disk): the selection maps through and stays
+    // on its words, unchanged blocks keep their DOM.
     const before = this.topNodes();
     const after = nodes.length ? [...nodes] : [schema.nodes.paragraph.create()];
     let head = 0;
@@ -775,13 +809,13 @@ export class MarkdownEditor {
     if (index !== current.length || this.baseline.blocks.some((block) => block.nodes.includes(null as never))) {
       this.baseline = map;
     }
-    // The lines moved with the new text: the markers go where their lines are now.
+    // Lines moved with the new text: markers go where their lines now are.
     if (this.comments.length) this.setComments(this.comments);
     if (this.options.onRunnable) {
       let runnable = false;
       view.state.doc.descendants((node) => {
         if (runnable) return false;
-        // A paragraph or heading holds no code block: its text is not walked.
+        // A paragraph or heading holds no code block; skip its text.
         if (node.type.name !== "code_block") return !node.isTextblock;
         runnable =
           isRunnableLanguage(String(node.attrs.language ?? "")) &&
@@ -792,9 +826,9 @@ export class MarkdownEditor {
     }
   }
 
-  /** The markdown for the current document, and its source map (the next baseline after a save). */
+  /** The current document's markdown and source map (next baseline after a save). */
   snapshot(): SourceMap {
-    // Before the last slice the file is unchanged (the page is read only): it is the text itself.
+    // Before the last slice the file is unchanged (read only page): it is the text.
     if (this.slicing) return { text: this.slicing.text, blocks: [] };
     const { schema } = this.required();
     const serialize = this.serializeDoc!;
@@ -811,9 +845,8 @@ export class MarkdownEditor {
   }
 
   /**
-   * The selection's text and the source lines that hold it (viewer comments,
-   * viewer-comments-DESIGN.md), null with nothing selected. Lines count in the current document,
-   * which is the file after the next save.
+   * The selection's text and its source lines (viewer-comments-DESIGN.md), null if none. Lines
+   * count in the current document, i.e. the file after the next save.
    */
   selectionQuote(): { text: string; startLine?: number; endLine?: number } | null {
     this.settle();
@@ -850,10 +883,9 @@ export class MarkdownEditor {
   }
 
   /**
-   * The document's runnable steps (Run all, runbook.ts): its shell code blocks as the viewer holds
-   * them, inside lists and quotes too, each with the heading and paragraph above it and its fence's
-   * source line. The same blocks show a Run button; an HTML comment's fences are raw text, not
-   * steps. Walks the document once, on a click.
+   * Runnable steps for Run all (runbook.ts): shell code blocks as the viewer holds them, including
+   * in lists and quotes, each with its heading, paragraph above and fence source line. These also
+   * show a Run button; fences in HTML comments are raw text, not steps. One walk, on click.
    */
   runbookSteps(): RunbookStep[] {
     this.settle();
@@ -863,7 +895,7 @@ export class MarkdownEditor {
     // Each top-level node's start offset in the current text.
     const starts: number[] = [];
     for (const block of map.blocks) for (const _ of block.nodes) starts.push(block.start);
-    // Offsets only grow (blocks come in document order), so lines are counted once, not per block.
+    // Offsets only grow (blocks are in document order), so lines are counted once.
     let counted = 0;
     let lines = 1;
     const lineAt = (offset: number) => {
@@ -872,12 +904,12 @@ export class MarkdownEditor {
       counted = Math.max(counted, offset);
       return lines;
     };
-    // Where the next block's fence is searched from: its top-level node's start, then past the last block.
+    // Where the next block's fence search starts: its top-level node's start, then past the last block.
     let from = 0;
-    // A fence's opening line, after any container prefix (`> `, `- `, `1. `, indentation).
+    // A fence's opening line after any container prefix (`> `, `- `, `1. `, indentation).
     const FENCE = /^(?:[ \t]*(?:>|[-*+]|\d{1,9}[.)])(?=[ \t]|$))*[ \t]*(`{3,}|~{3,})[ \t]*([^\n]*)$/gm;
-    // The opening fence of a block from `from` on: its language matches and, with code, the next line
-    // ends with the code's first line. Null when the source does not show one (then the search start).
+    // The opening fence of a block from `from`: language matches and, with code, the next line ends
+    // with the code's first line. Null if the source shows none (then the search start).
     const fenceAt = (language: string, text: string): number | null => {
       const first = text.split("\n", 1)[0]!;
       FENCE.lastIndex = from;
@@ -887,7 +919,7 @@ export class MarkdownEditor {
         const close = map.text.indexOf("\n", end + 1);
         const next = map.text.slice(end + 1, close < 0 ? undefined : close).replace(/\r$/, "");
         if (info === language.split(/\s/, 1)[0] && (!first || next.endsWith(first))) {
-          // The code is at least this long in the source (container prefixes only add to it).
+          // The code is at least this long in source (container prefixes only add).
           from = end + text.length;
           return match.index;
         }
@@ -897,7 +929,7 @@ export class MarkdownEditor {
     const blocks: RunbookBlock[] = [];
     let section = "";
     let lead = "";
-    // Visits one node in document order; true goes into its children.
+    // Visits a node in document order; true descends into children.
     const visit = (node: ProseNode): boolean => {
       if (node.type.name === "heading") {
         section = node.textContent;
@@ -919,7 +951,7 @@ export class MarkdownEditor {
     return runbookSteps(blocks);
   }
 
-  /** The baseline text: what the file held at the last load or save. */
+  /** The baseline text: the file at the last load or save. */
   baselineText(): string {
     return this.baseline.text;
   }
@@ -946,6 +978,8 @@ export class MarkdownEditor {
 
   async destroy(): Promise<void> {
     this.cancelSlices();
+    if (this.outlineFrame) cancelAnimationFrame(this.outlineFrame);
+    this.outlineFrame = 0;
     await this.editor?.destroy();
     this.editor = null;
     this.view = null;
@@ -964,8 +998,8 @@ export class MarkdownEditor {
 }
 
 /**
- * Whether a loaded block is the one the editor holds: equal, or a heading that differs only in the
- * `id` the editor derives after a load (a fresh parse has none yet).
+ * Whether a loaded block is the held one: equal, or a heading differing only in the `id` derived
+ * after load (a fresh parse has none).
  */
 function sameBlock(held: ProseNode, loaded: ProseNode): boolean {
   if (held.eq(loaded)) return true;
@@ -973,7 +1007,7 @@ function sameBlock(held: ProseNode, loaded: ProseNode): boolean {
   return held.attrs.level === loaded.attrs.level && (!loaded.attrs.id || loaded.attrs.id === held.attrs.id);
 }
 
-/** ProseMirror nodes for a transformed mdast root, with Milkdown's parser state. */
+/** ProseMirror nodes for a transformed mdast root, via Milkdown's parser state. */
 function buildNodes(schema: Schema, root: MdastRoot): ProseNode[] {
   const State = ParserState as unknown as new (schema: Schema) => {
     next(node: unknown): unknown;
@@ -993,7 +1027,7 @@ const taskCheckboxKey = new PluginKey<DecorationSet>("cmuxMarkdownTaskCheckbox")
 
 const githubReferenceKey = new PluginKey<DecorationSet>("cmuxMarkdownGithubReferences");
 
-/** Renders GitHub issue references without changing the Markdown source or editor marks. */
+/** Renders GitHub issue references without changing source or marks. */
 function githubReferencePlugin(repository: () => string | undefined) {
   return $prose(
     () =>
@@ -1035,8 +1069,8 @@ function githubReferenceDecorations(doc: ProseNode, from: number, to: number, re
   return decorations;
 }
 
-/** Draws the same custom task checkbox as the agent reply renderer. It is a widget rather than a
- * pseudo-element so the task state is exposed to assistive technology in the rich editor. */
+/** Draws the agent reply renderer's custom task checkbox, as a widget (not a pseudo-element)
+ * so task state reaches assistive technology. */
 function taskCheckboxPlugin() {
   const checkbox = (checked: boolean): HTMLElement => {
     const template = document.createElement("template");
@@ -1082,10 +1116,10 @@ function taskCheckboxPlugin() {
   );
 }
 
-/** The top-level block holding the selection's head, as a decoration (`md-active`). */
+/** The top-level block holding the selection head, as an `md-active` decoration. */
 function activeBlock(state: EditorState): DecorationSet {
   const { $head, from } = state.selection;
-  // A node selection of a top-level block sits at depth 0, before the block.
+  // A node selection of a top-level block is at depth 0, before the block.
   const start = $head.depth >= 1 ? $head.before(1) : from;
   const node = state.doc.nodeAt(start);
   if (!node) return DecorationSet.empty;
@@ -1094,8 +1128,8 @@ function activeBlock(state: EditorState): DecorationSet {
 
 /**
  * Marks the top-level block holding the selection `md-active` (diagrams and HTML show source).
- * While the button is down it stays on the block it was on (pointerSelect.ts): a diagram's source
- * opening under a drag moved the text below it.
+ * While the button is down it stays on its prior block (pointerSelect.ts): a diagram's source
+ * opening under a drag moved the text below.
  */
 const activeBlockPlugin = $prose(
   () =>
@@ -1113,8 +1147,8 @@ const activeBlockPlugin = $prose(
 );
 
 /**
- * A document change the user made. Not a load, an appended fix, or a change kept out of the undo
- * history: the editor's own normalization (heading ids sync after a load) dispatches those.
+ * A user document change; not a load, appended fix, or change outside undo history (the editor's
+ * normalization, e.g. heading id sync after load, dispatches those).
  */
 function isUserEdit(tr: Transaction): boolean {
   return (
@@ -1125,7 +1159,24 @@ function isUserEdit(tr: Transaction): boolean {
   );
 }
 
-/** Reports document changes the user made (`isUserEdit`). */
+/** Calls `changed` with the document at view creation and after each change. */
+function docChangePlugin(changed: (doc: ProseNode) => void) {
+  return $prose(
+    () =>
+      new Plugin({
+        view(view) {
+          changed(view.state.doc);
+          return {
+            update(next, previous) {
+              if (next.state.doc !== previous.doc) changed(next.state.doc);
+            },
+          };
+        },
+      }),
+  );
+}
+
+/** Reports user document changes (`isUserEdit`). */
 function userEditPlugin(onUserEdit: () => void) {
   return $prose(
     () =>
@@ -1139,22 +1190,22 @@ function userEditPlugin(onUserEdit: () => void) {
 }
 
 /**
- * Refuses the user's edits while a long file still loads in slices (`loadInSlices`): an edit
- * there would be lost to the next slice. The view stays editable all along: a view that is not
- * editable reads the DOM selection on every change, and Chrome lays out the whole document for
- * that (bench/markdown-viewer-stress.bench.ts: a third of a 10 MB file's first screen).
+ * Refuses user edits while a long file loads in slices (`loadInSlices`); the next slice would
+ * lose them. The view stays editable: a non-editable view reads the DOM selection on every
+ * change, and Chrome lays out the whole document (bench/markdown-viewer-stress.bench.ts: a
+ * third of a 10 MB file's first screen).
  */
 function loadingGuardPlugin(loading: () => boolean) {
   return $prose(() => new Plugin({ filterTransaction: (tr) => !(loading() && isUserEdit(tr)) }));
 }
 
-/** The code colors, and the positions of the code blocks near the viewport (null: all of them). */
+/** Code colors, and positions of code blocks near the viewport (null: all). */
 type HighlightState = { decorations: DecorationSet; near: readonly number[] | null };
 type HighlightMeta = "refresh" | { near: number[] };
 
 const highlightKey = new PluginKey<HighlightState>("cmuxMarkdownHighlight");
 
-/** The editor's near-viewport watcher (nearCode.ts), made by its first code block. */
+/** Near-viewport watcher (nearCode.ts), made by the first code block. */
 const nearWatchers = new WeakMap<EditorView, NearCodeBlocks>();
 function nearCodeBlocks(view: EditorView): NearCodeBlocks | null {
   if (!NearCodeBlocks.supported) return null;
@@ -1171,7 +1222,7 @@ function nearCodeBlocks(view: EditorView): NearCodeBlocks | null {
   return watcher;
 }
 
-/** The editor's Run button watcher (runButtons.ts), made by its first shell block. */
+/** Run button watcher (runButtons.ts), made by the first shell block. */
 const runWatchers = new WeakMap<EditorView, NearRunBlocks>();
 function nearRunBlocks(view: EditorView): NearRunBlocks {
   let watcher = runWatchers.get(view);
@@ -1182,17 +1233,15 @@ function nearRunBlocks(view: EditorView): NearRunBlocks {
   return watcher;
 }
 
-/** Whether the code block at `pos` is colored now (near the viewport, or every block is). */
+/** Whether the block at `pos` is colored (near the viewport, or all are). */
 function codeBlockNear(state: EditorState, pos: number | undefined): boolean {
   const near = highlightKey.getState(state)?.near;
   return near === null || near === undefined || (pos !== undefined && near.includes(pos));
 }
 
 /**
- * Colors code blocks with the host's highlighter (shiki, the diff viewer's terminal theme): only the
- * blocks near the viewport (nearCode.ts), so a long file with code in many languages loads and
- * tokenizes only the grammars the reader sees. Near positions map through edits, so a block keeps
- * its colors while it is edited.
+ * Colors code blocks with the host's highlighter (shiki) only near the viewport (nearCode.ts),
+ * so long files load just the grammars the reader sees. Near positions map through edits.
  */
 function codeHighlightPlugin(host: MarkdownEditorHost) {
   return $prose(() => {
@@ -1208,12 +1257,12 @@ function codeHighlightPlugin(host: MarkdownEditorHost) {
       const nearSet = near && new Set(near);
       const decorations: Decoration[] = [];
       doc.nodesBetween(from, to, (node, pos) => {
-        // A paragraph or heading holds no code block: its text is not walked.
+        // A paragraph or heading holds no code block: skip its text.
         if (node.type.name !== "code_block") return !node.isTextblock;
         const language = String(node.attrs.language ?? "").toLowerCase();
         if (!language || DIAGRAM_LANGUAGES.has(language) || (nearSet && !nearSet.has(pos))) return false;
-        // Marks the block near, so a block that stops being near (a reload replaced it with an equal
-        // node) no longer matches its decorations: ProseMirror updates its view, which watches it again.
+        // Marks the block near, so a block replaced by an equal node (reload) stops matching its
+        // decorations and gets re-watched by its view update.
         if (nearSet) decorations.push(Decoration.node(pos, pos + node.nodeSize, { "data-near": "" }));
         const tokens = host.highlight!(node.textContent, language, refresh);
         for (const token of tokens ?? []) {
@@ -1277,15 +1326,14 @@ function codeHighlightPlugin(host: MarkdownEditorHost) {
   });
 }
 
-/** The node views: code blocks (language label, diagrams), raw blocks and images. */
+/** Node views: code blocks, raw blocks and images. */
 function nodeViews(host: MarkdownEditorHost): Record<string, NodeViewConstructor> {
   return {
     code_block: (node, view, getPos) => new CodeBlockView(node, view, getPos, host),
     [RAW_NODE]: (node, view, getPos) => new RawBlockView(node, view, getPos, host),
-    // Each table sits in prosemirror-tables' `.tableWrapper` (its min-width 100px a column), the
-    // box a wide table scrolls sideways in (styles.css, MARKDOWN-TABLE-SCROLL), with a resize
-    // handle on each column's edge (tables.ts). gfm's plugins leave out columnResizing, which
-    // would write widths into the document, so the editor names its own view here.
+    // Tables sit in prosemirror-tables' `.tableWrapper` (styles.css, MARKDOWN-TABLE-SCROLL) with
+    // resize handles (tables.ts). gfm leaves out columnResizing, which writes widths into the
+    // document, so the editor names its own view.
     table: (node, view, getPos) => new ResizableTableView(node, view, getPos, host.tableWidths, 100),
     image: (node) => {
       const dom = document.createElement("span");
@@ -1330,7 +1378,7 @@ function nodeViews(host: MarkdownEditorHost): Record<string, NodeViewConstructor
   };
 }
 
-/** The visible control in place of a remote image. Its click approves the whole document. */
+/** Visible control replacing a remote image; clicking approves the whole document. */
 export function markdownRemoteImagePlaceholder(host: MarkdownEditorHost, source: string, alt: string): HTMLElement {
   const placeholder = document.createElement("span");
   placeholder.className = "md-remote-image-placeholder";
@@ -1371,7 +1419,7 @@ class CodeBlockView {
   private language = "";
   private source = "";
   private renderTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The Run controls of a shell block, once it came near the viewport. */
+  /** Run controls of a shell block, once near the viewport. */
   private run: HTMLElement | null = null;
   private runWatched = false;
 
@@ -1398,7 +1446,7 @@ class CodeBlockView {
     pre.append(this.contentDOM);
     this.dom.append(this.label, this.preview, pre);
     this.apply(node);
-    // Colored once it comes near the viewport (codeHighlightPlugin).
+    // Colored once near the viewport (codeHighlightPlugin).
     nearCodeBlocks(view)?.watch(this.dom, getPos);
   }
 
@@ -1420,13 +1468,13 @@ class CodeBlockView {
     this.language = language;
     this.source = node.textContent;
     if (this.renderTimer) clearTimeout(this.renderTimer);
-    // Typing in a diagram's source re-renders once the typing pauses.
+    // Re-render a diagram once typing pauses.
     const render = () => this.host.renderDiagram?.(this.language.toLowerCase(), this.source, this.preview);
     if (first) render();
     else this.renderTimer = setTimeout(render, 300);
   }
 
-  /** A shell block gets its Run controls when it first comes near the viewport; another language none. */
+  /** A shell block gets Run controls when first near the viewport; other languages none. */
   private applyRun(language: string): void {
     const runnable = !!this.host.run && isRunnableLanguage(language);
     if (runnable && !this.run && !this.runWatched) {
@@ -1450,7 +1498,7 @@ class CodeBlockView {
     if (node.type !== this.node.type) return false;
     this.node = node;
     this.apply(node);
-    // A block replaced in place (a reload from disk) lost its near position: watch it again.
+    // A block replaced in place (reload) lost its near position: watch it again.
     if (!codeBlockNear(this.view.state, this.getPos())) nearCodeBlocks(this.view)?.watch(this.dom, this.getPos);
     return true;
   }
@@ -1526,6 +1574,7 @@ class RawBlockView {
   }
 
   private renderPreview(node: ProseNode): void {
+    if (node.attrs.kind === "frontmatter") return this.renderFrontmatter(node);
     if (node.attrs.kind !== "html") return;
     const html = node.textContent;
     if (html === this.html) return;
@@ -1533,6 +1582,16 @@ class RawBlockView {
     const fragment = this.host.htmlPreview?.(html);
     this.preview.replaceChildren(...(fragment ? [fragment] : []));
     this.dom.classList.toggle("md-raw-has-preview", !!fragment && this.preview.childNodes.length > 0);
+  }
+
+  /** Front matter as a key/value table over its folded source (frontmatter.ts); view only. */
+  private renderFrontmatter(node: ProseNode): void {
+    const text = node.textContent;
+    if (text === this.html) return;
+    this.html = text;
+    const rows = frontmatterRows(text);
+    this.preview.replaceChildren(...(rows ? [frontmatterTable(rows)] : []));
+    this.dom.classList.toggle("md-raw-has-preview", !!rows);
   }
 
   update(node: ProseNode): boolean {

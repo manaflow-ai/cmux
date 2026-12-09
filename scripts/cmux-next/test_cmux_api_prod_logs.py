@@ -244,6 +244,41 @@ class AccountIsolationTests(unittest.TestCase):
             self.assertNotIn(TEAM, text)
             self.assertNotIn("fixture-token", text)
 
+    def test_a_personal_tenant_step_line_keeps_its_step_and_ms(self):
+        row, _, text = published(event({"msg": "personal tenant read step slow", "team": TEAM, "step": "mirrorState", "ms": 2400}))
+        self.assertEqual(row["log"], {"msg": "personal tenant read step slow", "team": logs.tag(TEAM), "step": "mirrorState", "ms": 2400})
+        row, _, text = published(event({"msg": "personal tenant read step failed", "team": TEAM, "step": "hunter2", "ms": 9,
+                                        "error": "TypeError"}))
+        self.assertEqual(row["log"]["step"], "other")
+        self.assertTrue(row["log"]["error"])
+        self.assertNotIn("hunter2", text)
+        self.assertNotIn("TypeError", text)
+
+    def test_main_reads_staging_only_when_asked_and_refuses_another_worker(self):
+        own = event({"msg": "personal tenant read step failed", "team": TEAM, "step": "stackMembers", "ms": 5000})
+        response = {"result": {"events": {"events": [own]}}}
+        for service, want in (("", "cmux-api"), ("cmux-api-staging", "cmux-api-staging")):
+            with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+                json.dump({"inputs": {"account": TEAM, "needles": "personal tenant read step", "service": service}}, f)
+                f.flush()
+                args = ["logs", "--from", "2026-11-29T11:30:00Z", "--needles-from-event", f.name]
+                with patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
+                        patch.object(logs.sys, "argv", args), patch.object(logs.sys, "stdin", io.StringIO("fixture-token\n")), \
+                        patch.object(logs.sys, "stdout", io.StringIO()), patch.object(logs, "query", return_value=response) as query, \
+                        patch.object(logs, "private_destination", return_value="fixture-hq-token"), \
+                        patch.object(logs, "private_upload", return_value="private-pointer") as upload:
+                    self.assertEqual(logs.main(), 0)
+                self.assertEqual(query.call_args.args[4], want)
+                self.assertEqual(upload.call_args.args[1]["service"], want)
+        args = ["logs", "--from", "2026-11-29T11:30:00Z", "--account", TEAM, "--needles", TEAM, "--service", "cmux-platform-staging"]
+        with patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
+                patch.object(logs.sys, "argv", args), patch.object(logs, "query") as query, \
+                patch.object(logs, "private_destination") as destination:
+            with self.assertRaisesRegex(SystemExit, "service: one of cmux-api, cmux-api-staging"):
+                logs.main()
+        query.assert_not_called()
+        destination.assert_not_called()
+
     def test_main_without_account_refuses_before_query(self):
         args = ["logs", "--from", "2026-11-11T13:20:00Z", "--needles", TEAM]
         with patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
@@ -280,8 +315,12 @@ class PrivateOutputTests(unittest.TestCase):
         output = io.StringIO()
 
         def request(token, method, suffix, data):
+            if method == "PATCH":
+                return {"state": "closed"}
+            if suffix == "/issues":
+                return {"number": 456}
             writes.append(data["body"])
-            return {"number": 456} if suffix == "/issues" else {"id": 789}
+            return {"id": 789}
 
         with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
             json.dump(payload, f)
@@ -290,6 +329,7 @@ class PrivateOutputTests(unittest.TestCase):
                     patch.object(logs.sys, "argv", ["logs", "--private-json", f.name]), \
                     patch.object(logs.sys, "stdout", output), \
                     patch.object(logs, "private_destination", return_value="fixture-hq-token"), \
+                    patch.object(logs, "hq_search", return_value={"items": []}), \
                     patch.object(logs, "hq_request", side_effect=request):
                 self.assertEqual(logs.main(), 0)
         stored = [json.loads(line) for body in writes
@@ -297,7 +337,7 @@ class PrivateOutputTests(unittest.TestCase):
         self.assertEqual(stored[0]["header"].get("failures"), [failure])
         self.assertNotIn("private-machine", output.getvalue())
         self.assertEqual(json.loads(output.getvalue()), {
-            "row_count": 0, "pointer": "https://github.com/manaflow-ai/cmuxterm-hq/issues/456"})
+            "row_count": 0, "pointer": "https://github.com/manaflow-ai/cmuxterm-hq/issues/456#issuecomment-789"})
 
     def test_private_json_mode_reuses_store_and_prints_only_pointer(self):
         payload = {"header": {"kind": "preclaim", "run": "123"}, "rows": [{"machine": "vm_private", "reply_ms": 22}]}
@@ -361,37 +401,120 @@ class PrivateOutputTests(unittest.TestCase):
                 patch.object(logs, "hq_request", return_value={"private": True, "full_name": logs.HQ_REPO}):
             self.assertEqual(logs.private_destination(), "fixture-hq-token")
 
-    def test_private_issue_parts_preserve_all_rows_without_printing(self):
+    def store(self, items=(), number=123):
+        """A fake HQ: search returns items; POST /issues mints number; comments get ids 1000, 1001, ..."""
+        calls = {"writes": [], "closes": [], "created": [], "queries": []}
+
+        def search(token, query):
+            self.assertEqual(token, "fixture-hq-token")
+            calls["queries"].append(query)
+            return {"items": list(items)}
+
+        def request(token, method, suffix, data=None):
+            self.assertEqual(token, "fixture-hq-token")
+            if method == "PATCH":
+                calls["closes"].append((suffix, data))
+                return {"state": "closed"}
+            if suffix == "/issues":
+                calls["created"].append(data)
+                return {"number": number}
+            calls["writes"].append((suffix, data))
+            return {"id": 1000 + len(calls["writes"]) - 1}
+
+        return calls, search, request
+
+    def test_private_parts_are_comments_on_a_new_closed_day_store(self):
         rows = [{"log": {"msg": "team selection unreachable", "team": logs.tag(TEAM)}, "i": i} for i in range(6)]
-        writes = []
-
-        def request(token, method, suffix, data):
-            self.assertEqual((token, method), ("fixture-hq-token", "POST"))
-            writes.append((suffix, data))
-            return {"number": 123} if suffix == "/issues" else {"id": 456}
-
+        calls, search, request = self.store()
         output = io.StringIO()
-        with patch.object(logs, "hq_request", side_effect=request), patch.object(logs, "PRIVATE_PART_CHARS", 140), \
-                patch.object(logs.sys, "stdout", output):
+        with patch.object(logs, "hq_search", side_effect=search), patch.object(logs, "hq_request", side_effect=request), \
+                patch.object(logs, "PRIVATE_PART_CHARS", 140), patch.object(logs.sys, "stdout", output), \
+                patch.dict(logs.os.environ, {"GITHUB_RUN_ID": "4242"}):
             pointer = logs.private_upload("fixture-hq-token", {"count": 6}, rows)
-        self.assertEqual(pointer, "https://github.com/manaflow-ai/cmuxterm-hq/issues/123")
+        self.assertEqual(pointer, "https://github.com/manaflow-ai/cmuxterm-hq/issues/123#issuecomment-1000")
         self.assertEqual(output.getvalue(), "")
-        self.assertEqual(writes[0][0], "/issues")
-        self.assertTrue(all(path == "/issues/123/comments" for path, _ in writes[1:]))
+        day = logs.datetime.datetime.now(logs.datetime.timezone.utc).strftime("%Y-%m-%d")
+        self.assertEqual([c["title"] for c in calls["created"]], [f"Worker diagnostic rows: {day}"])
+        self.assertIn(f'in:title "Worker diagnostic rows: {day}"', calls["queries"][0])
+        self.assertEqual(calls["closes"], [("/issues/123", {"state": "closed", "state_reason": "completed"})])
+        self.assertGreater(len(calls["writes"]), 1)
+        self.assertTrue(all(path == "/issues/123/comments" for path, _ in calls["writes"]))
         recovered = []
-        for _, data in writes:
+        for index, (_, data) in enumerate(calls["writes"]):
+            self.assertTrue(data["body"].startswith(f"Private diagnostic rows: run 4242, part {index + 1}/"))
             payload = data["body"].split("```jsonl\n", 1)[1].split("```", 1)[0]
             self.assertLessEqual(len(payload), 140)
             recovered.extend(json.loads(line) for line in payload.splitlines())
         self.assertEqual(recovered, [{"header": {"count": 6}}, *rows])
 
+    def test_a_second_run_that_day_reuses_the_store_and_mints_no_issue(self):
+        day = logs.datetime.datetime.now(logs.datetime.timezone.utc).strftime("%Y-%m-%d")
+        items = [{"number": 900, "title": f"Worker diagnostic rows: {day}", "comments": 40},
+                 {"number": 5, "title": "Worker diagnostic rows: run 1234", "comments": 0},
+                 {"number": 6, "title": f"Worker diagnostic rows: {day} notes", "comments": 0}]
+        calls, search, request = self.store(items)
+        with patch.object(logs, "hq_search", side_effect=search), patch.object(logs, "hq_request", side_effect=request):
+            pointer = logs.private_upload("fixture-hq-token", {"count": 0}, [])
+        self.assertEqual(pointer, "https://github.com/manaflow-ai/cmuxterm-hq/issues/900#issuecomment-1000")
+        self.assertEqual((calls["created"], calls["closes"]), ([], []))
+        self.assertEqual([path for path, _ in calls["writes"]], ["/issues/900/comments"])
+
+    def test_a_full_day_store_rotates_to_the_next_numbered_issue(self):
+        day = logs.datetime.datetime.now(logs.datetime.timezone.utc).strftime("%Y-%m-%d")
+        items = [{"number": 900, "title": f"Worker diagnostic rows: {day}", "comments": logs.STORE_COMMENTS},
+                 {"number": 901, "title": f"Worker diagnostic rows: {day} (2)", "comments": logs.STORE_COMMENTS}]
+        calls, search, request = self.store(items, number=902)
+        with patch.object(logs, "hq_search", side_effect=search), patch.object(logs, "hq_request", side_effect=request):
+            pointer = logs.private_upload("fixture-hq-token", {"count": 0}, [])
+        self.assertEqual([c["title"] for c in calls["created"]], [f"Worker diagnostic rows: {day} (3)"])
+        self.assertEqual(pointer, "https://github.com/manaflow-ai/cmuxterm-hq/issues/902#issuecomment-1000")
+
+    def test_a_refused_close_still_stores_the_rows(self):
+        def request(token, method, suffix, data=None):
+            if method == "PATCH":
+                raise SystemExit("private log store refused: HTTP 403")
+            return {"number": 77} if suffix == "/issues" else {"id": 88}
+
+        output, err = io.StringIO(), io.StringIO()
+        with patch.object(logs, "hq_search", return_value={"items": []}), \
+                patch.object(logs, "hq_request", side_effect=request), \
+                patch.object(logs.sys, "stdout", output), patch.object(logs.sys, "stderr", err):
+            pointer = logs.private_upload("fixture-hq-token", {"count": 0}, [])
+        self.assertEqual(pointer, "https://github.com/manaflow-ai/cmuxterm-hq/issues/77#issuecomment-88")
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(err.getvalue().strip(), "private log record left open: private log store refused: HTTP 403")
+
+    def test_a_close_without_a_closed_receipt_says_so(self):
+        with patch.object(logs, "hq_request", return_value={"state": "open"}), \
+                patch.object(logs.sys, "stderr", io.StringIO()) as err:
+            self.assertFalse(logs.close_record("fixture-hq-token", 5))
+        self.assertIn("no closed receipt", err.getvalue())
+
+    def test_a_store_without_an_issue_receipt_never_writes_rows(self):
+        with patch.object(logs, "hq_search", return_value={"items": []}), \
+                patch.object(logs, "hq_request", return_value={}) as request:
+            with self.assertRaisesRegex(SystemExit, "issue receipt"):
+                logs.private_upload("fixture-hq-token", {"count": 0}, [])
+        self.assertEqual(request.call_count, 1)
+
     def test_partial_upload_without_comment_receipt_never_succeeds(self):
         rows = [{"log": {"msg": "team selection unreachable", "team": logs.tag(TEAM)}, "i": i} for i in range(6)]
-        with patch.object(logs, "hq_request", side_effect=[{"number": 123}, {}]) as request, \
+        day = logs.datetime.datetime.now(logs.datetime.timezone.utc).strftime("%Y-%m-%d")
+        items = [{"number": 123, "title": f"Worker diagnostic rows: {day}", "comments": 0}]
+        with patch.object(logs, "hq_search", return_value={"items": items}), \
+                patch.object(logs, "hq_request", side_effect=[{"id": 1}, {}]) as request, \
                 patch.object(logs, "PRIVATE_PART_CHARS", 140):
             with self.assertRaisesRegex(SystemExit, "comment receipt"):
                 logs.private_upload("fixture-hq-token", {"count": 6}, rows)
         self.assertEqual(request.call_count, 2)
+
+    def test_a_refused_search_never_falls_back(self):
+        error = logs.urllib.error.HTTPError("https://api.github.com/search/issues", 403, "forbidden", {}, None)
+        with patch.object(logs.urllib.request, "urlopen", side_effect=error), \
+                patch.object(logs, "hq_request") as request:
+            with self.assertRaisesRegex(SystemExit, "private log store refused: HTTP 403"):
+                logs.private_upload("fixture-hq-token", {"count": 0}, [])
+        request.assert_not_called()
 
     def test_failed_private_upload_has_no_public_fallback(self):
         args = ["logs", "--from", "2026-11-11T13:20:00Z", "--account", TEAM, "--needles", "team selection"]
@@ -405,6 +528,21 @@ class PrivateOutputTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "private store refused"):
                 logs.main()
         self.assertEqual(output.getvalue(), "")
+
+
+class RefusalWhyTests(unittest.TestCase):
+    def test_rate_limited_refusal_names_its_quota(self):
+        why = logs.refusal_why({"x-ratelimit-remaining": "0", "x-ratelimit-resource": "core",
+                                "x-ratelimit-reset": "1795570000"})
+        self.assertEqual(why, " (rate limited: remaining=0 resource=core reset=1795570000)")
+
+    def test_permission_refusal_says_not_rate_limited(self):
+        self.assertEqual(logs.refusal_why({"x-ratelimit-remaining": "4812", "x-ratelimit-resource": "core"}),
+                         " (not rate limited: remaining=4812 resource=core)")
+
+    def test_no_headers_or_odd_values_add_nothing(self):
+        self.assertEqual(logs.refusal_why(None), "")
+        self.assertEqual(logs.refusal_why({"x-ratelimit-resource": "core; token=ghs_x"}), "")
 
 
 if __name__ == "__main__":

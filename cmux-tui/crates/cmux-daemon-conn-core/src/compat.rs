@@ -83,6 +83,10 @@ pub fn of_identity(
 pub enum Refusal {
     MissingCapabilities(Vec<String>),
     UnsupportedProtocol(i64),
+    /// The daemon's `min_protocol` is past this app's protocol: update the app.
+    AppTooOld {
+        min: i64,
+    },
     WrongApp(String),
 }
 
@@ -92,6 +96,9 @@ pub fn of_refusal(refusal: &Refusal) -> Compatibility {
         Refusal::MissingCapabilities(names) => names.clone(),
         Refusal::UnsupportedProtocol(version) => {
             vec![format!("protocol {version} (need {PROTOCOL_VERSION})")]
+        }
+        Refusal::AppTooOld { min } => {
+            vec![format!("protocol {PROTOCOL_VERSION} (daemon needs {min})")]
         }
         Refusal::WrongApp(app) => vec![format!("app {app} (need {DAEMON_APP})")],
     };

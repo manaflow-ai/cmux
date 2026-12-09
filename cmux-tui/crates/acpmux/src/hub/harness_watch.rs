@@ -48,6 +48,22 @@ pub(super) const QUIET: Duration = Duration::from_millis(200);
 /// ...or after this long.
 pub(super) const MAX_BURST: Duration = Duration::from_secs(2);
 
+/// A watch task's wake-up (this one's, `git_watch.rs`'s, `settings_watch.rs`'s): a coalescing
+/// slot of one, never a queue (RFD 0124 R4). The task reads everything again on each wake, so a
+/// wake already waiting stands for any number more; an unbounded channel kept one entry per
+/// signal while the task was busy, and a folder that churns under load (a build, a checkout)
+/// grew it with no bound.
+pub(super) type WakeTx = tokio::sync::mpsc::Sender<()>;
+
+pub(super) fn wake_slot() -> (WakeTx, tokio::sync::mpsc::Receiver<()>) {
+    tokio::sync::mpsc::channel(1)
+}
+
+/// Signals a watch task: a full slot already holds this wake. False once the task is gone.
+pub(super) fn wake(signal: &WakeTx) -> bool {
+    !matches!(signal.try_send(()), Err(tokio::sync::mpsc::error::TrySendError::Closed(())))
+}
+
 /// The hub's profile hot-reload state: the live watcher and the change feed
 /// that `_acpmux/watch` connections forward.
 pub(crate) struct HarnessWatchState {
@@ -57,6 +73,9 @@ pub(crate) struct HarnessWatchState {
     reloader: StdMutex<Option<tokio::task::JoinHandle<()>>>,
     /// Peer state notes and their own feed (`Hub::peer_states`).
     peer_states: std::sync::OnceLock<Arc<crate::peer_states::PeerStates>>,
+    /// The connection state the last `_acpmux/connections.changed` note sent
+    /// (`Hub::send_connections_note`).
+    last_connections: StdMutex<Option<Value>>,
 }
 
 impl Default for HarnessWatchState {
@@ -66,6 +85,7 @@ impl Default for HarnessWatchState {
             changes: broadcast::channel(64).0,
             reloader: StdMutex::new(None),
             peer_states: std::sync::OnceLock::new(),
+            last_connections: StdMutex::new(None),
         }
     }
 }
@@ -164,7 +184,7 @@ impl Hub {
         // signals that come during a reload make one more. It ends when the
         // thread ends (the channel closes), the hub is gone, or the runtime
         // stops; the hub's watch state aborts it when the hub drops.
-        let (signal, mut wake) = tokio::sync::mpsc::unbounded_channel::<()>();
+        let (signal, mut wake) = wake_slot();
         let hub = Arc::downgrade(self);
         let reloader = handle.spawn(async move {
             while wake.recv().await.is_some() {
@@ -198,8 +218,20 @@ impl Hub {
 
     /// Sends a `_acpmux/connections.changed` note (`server/connections.rs` marks it) to the
     /// watchers, through the harness feed every watching connection hears.
-    pub(crate) fn send_watch_note(&self, payload: Value) {
+    /// With `only_changed`, nothing is sent when `payload` is the one the last note sent: a
+    /// credential read that fails again on a state nothing changed (a ChatGPT sign-in that needs
+    /// signing in again) announced it once per read, each note made the app read the credential
+    /// again, and the two looped at the request round trip (about 540 requests a minute). False
+    /// when it sent nothing.
+    pub(crate) fn send_connections_note(&self, payload: Value, only_changed: bool) -> bool {
+        let mut last =
+            self.harness_watch.last_connections.lock().unwrap_or_else(|p| p.into_inner());
+        if only_changed && last.as_ref() == Some(&payload) {
+            return false;
+        }
+        *last = Some(payload.clone());
         let _ = self.harness_watch.changes.send(payload);
+        true
     }
 
     /// Sends one `_acpmux/harnesses_changed` payload to the watchers.
@@ -227,6 +259,7 @@ impl Hub {
                     .harness_watch
                     .changes
                     .send(json!({"harnesses": reply["harnesses"], "diagnostics": diagnostics}));
+                crate::server::connections::announce_later(self);
                 true
             }
             Err(e) => {
@@ -481,7 +514,7 @@ fn run(
     watch: &std::sync::Weak<HarnessWatcher>,
     sources: &ProfileSources,
     mut loaded: Vec<(PathBuf, Option<Stamp>)>,
-    signal: &tokio::sync::mpsc::UnboundedSender<()>,
+    signal: &WakeTx,
 ) {
     // FSEvents reports real paths: a symlinked ~/.config must still match.
     let real = real_sources(sources);
@@ -528,7 +561,7 @@ fn run(
             if now != loaded {
                 loaded = now;
                 // Only a signal: the reload runs on the runtime, never here.
-                if signal.send(()).is_err() {
+                if !wake(signal) {
                     return;
                 }
             }
@@ -538,3 +571,7 @@ fn run(
         }
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "harness_watch_wake_slot_tests.rs"]
+mod wake_slot_tests;

@@ -30,13 +30,16 @@ struct AgentPaneBookmarksRelayTests {
                 "a chat outside the pane's scope")
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 2, method: get, params: #"{"sessionId":"other"}"#)]) != nil,
                 "a chat outside the pane's scope")
-        #expect(await transport.send(connection: id, frames: [Self.frame(id: 3, method: set, params: #"{"sessionId":"s","seq":3,"bookmarked":true,"command":"ls"}"#)]) != nil,
-                "a param the pane never sends")
-        #expect(await transport.send(connection: id, frames: [Self.frame(id: 4, method: get, params: #"{"sessionId":"s","cwd":"/"}"#)]) != nil,
-                "a param the pane never sends")
+        #expect(await transport.send(connection: id, frames: [Self.frame(id: 3, method: set, params: #"{"sessionId":"s","seq":3,"bookmarked":true,"command":"ls"}"#)]) == nil,
+                "a param this app does not know is dropped, not refused (P0)")
+        _ = await inbox.frame(containing: #""id":3"#)
+        #expect(await transport.send(connection: id, frames: [Self.frame(id: 4, method: get, params: #"{"sessionId":"s","cwd":"/"}"#)]) == nil,
+                "a param this app does not know is dropped, not refused (P0)")
+        _ = await inbox.frame(containing: #""id":4"#)
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 5, method: set, params: #"{"seq":3,"bookmarked":true}"#)]) != nil,
                 "no chat named")
-        #expect(sent().isEmpty, "a refused frame reached acpmux: \(sent())")
+        #expect(sent().count == 2 && sent().allSatisfy { !$0.contains("command") && !$0.contains("cwd") && !$0.contains("other") },
+                "a refused frame or a dropped param reached acpmux: \(sent())")
 
         // No gesture: a mark grants nothing.
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 6, method: set, params: #"{"sessionId":"s","seq":3,"bookmarked":true}"#)]) == nil)
@@ -44,8 +47,8 @@ struct AgentPaneBookmarksRelayTests {
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 7, method: get, params: #"{"sessionId":"s"}"#)]) == nil)
         _ = await inbox.frame(containing: #""id":7"#)
         let frames = sent()
-        #expect(frames.count == 2, "\(frames)")
-        let object = try JSONSerialization.jsonObject(with: Data(try #require(frames.first).utf8)) as? [String: Any]
+        try #require(frames.count == 4, "\(frames)")
+        let object = try JSONSerialization.jsonObject(with: Data(frames[2].utf8)) as? [String: Any]
         let params = try #require(object?["params"] as? [String: Any])
         #expect(params["sessionId"] as? String == "s")
         #expect(params["seq"] as? Int == 3)

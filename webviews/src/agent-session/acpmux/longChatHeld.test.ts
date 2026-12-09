@@ -5,7 +5,7 @@
 // of a small chat, 2.1-2.4x the work per streamed token).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { EventRecord } from "./direct";
+import type { EventRecord } from "./eventRecord";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -179,8 +179,8 @@ test("a chat followed at its latest row holds at most HELD_RECORDS records howev
 test("a chat left open holds at most two older pages of records, and keeps one at a cut", async () => {
   const chat = await streamed(16_000, true);
   try {
-    expect(chat.most).toBeLessThanOrEqual(4_000 + TURN);
-    expect(chat.events().length).toBeGreaterThanOrEqual(2_000);
+    expect(chat.most).toBeLessThanOrEqual(chat.HELD_RECORDS + TURN);
+    expect(chat.events().length).toBeGreaterThanOrEqual(chat.HELD_RECORDS / 2);
     expect(chat.events().at(-1)!.seq).toBe(chat.total);
   } finally {
     chat.cleanup();
@@ -192,6 +192,25 @@ test("a chat the reader scrolled up in keeps every record it holds", async () =>
   try {
     expect(chat.events().length).toBe(12_000);
     expect(chat.events()[0]!.seq).toBe(1);
+  } finally {
+    chat.cleanup();
+  }
+}, 300_000);
+
+// The turns a turn's end lets go of stay on the rail by name (the snapshot's `earlierPrompts`), as a window's top
+// keeps them (`shedWindowTop`). Count-only, each one's tick lost its prompt and its key at the turn's end, and the
+// rail remounted every one (56-104 entries at 6,000 rows, bench/composer-typing.bench.ts --modes stream --probe).
+test("the prompts of the turns a chat lets go of stay named on the rail", async () => {
+  const chat = await streamed(16_000, true);
+  try {
+    const oldest = chat.events()[0]!.seq;
+    expect(oldest).toBeGreaterThan(1);
+    const snapshot = chat.snapshot() as unknown as {
+      earlierPrompts?: { length: number; seqs: ArrayLike<number> };
+    };
+    const shed = Array.from({ length: (oldest - 1) / TURN }, (_, turn) => turn * TURN + 1);
+    const named = Array.from(snapshot.earlierPrompts?.seqs ?? []).slice(0, snapshot.earlierPrompts?.length ?? 0);
+    expect(named).toEqual(shed);
   } finally {
     chat.cleanup();
   }

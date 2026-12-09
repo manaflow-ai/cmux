@@ -60,10 +60,7 @@ struct AgentCursorTagLinkTests {
 
     private func setUp(_ reveal: @escaping (String) -> Bool) -> (AgentCursorTagLinks, AgentCursorStack, AgentCursorWindowTags) {
         let links = AgentCursorTagLinks(reveal: reveal)
-        // Reduce Transparency pinned off: under the shared one's `override` (set by suites that run
-        // alongside) the tag is opaque at rest and on hover, so the highlight would not show.
-        let stack = AgentCursorStack(hostLayer: CALayer(), resolver: Visible(), label: { links.label(for: $0) },
-                                     reduceTransparency: ReduceTransparency(system: { false }, changes: NotificationCenter()))
+        let stack = AgentCursorStack(hostLayer: CALayer(), resolver: Visible(), label: { links.label(for: $0) })
         return (links, stack, AgentCursorWindowTags(links: links, host: { stack.host }))
     }
 
@@ -79,7 +76,7 @@ struct AgentCursorTagLinkTests {
         #expect(shown.map(\.label) == ["a201 · cursor-gallery", "Chief · Home"])
         #expect(shown.map(\.help) == ["Go to cursor-gallery", "Go to Home"])
         let cursor = try #require(stack.host.cursorLayer(for: "s1"))
-        #expect(shown[0].frame == cursor.nameTag.frame.offsetBy(dx: 100, dy: 100), "the tag's frame in the cursor layer")
+        #expect(shown[0].frame == cursor.tagFrame.offsetBy(dx: 100, dy: 100), "the tag's frame in the cursor layer")
     }
 
     @Test func aClickOnTheTagGoesToTheAgentsTab() {
@@ -115,12 +112,12 @@ struct AgentCursorTagLinkTests {
         links.note(Self.agent, agent: "a201", session: "s1")
         stack.host.apply(.place(session: "s1", point: CGPoint(x: 100, y: 100)))
         let cursor = try #require(stack.host.cursorLayer(for: "s1"))
-        let resting = cursor.nameTag.backgroundColor
+        let resting = cursor.tagFill
         tags.hoverAgentCursorTag("s1")
         #expect(cursor.isTagHighlighted)
-        #expect(cursor.nameTag.backgroundColor != resting)
+        #expect(cursor.tagFill != resting)
         tags.hoverAgentCursorTag(nil)
         #expect(!cursor.isTagHighlighted)
-        #expect(cursor.nameTag.backgroundColor == resting)
+        #expect(cursor.tagFill == resting)
     }
 }

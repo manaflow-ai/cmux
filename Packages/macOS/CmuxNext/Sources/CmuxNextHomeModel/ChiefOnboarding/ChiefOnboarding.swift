@@ -1,19 +1,20 @@
 public import Foundation
 public import Observation
+import CmuxNextCompat
 
 /// Meet Chief: the short first-run introduction on the person's empty Chief chat, so they know who Chief is, what
 /// it does for them and what it may do on this Mac before they start (David Beyer's first run, 2026-11-20: "who is
 /// Chief, what permissions does it have, what does it do for me" was the moment he would have left).
 ///
 /// Three steps, simplest first (``ChiefOnboardingStep``): who Chief is with what it does (agents, memory,
-/// follow-ups); what it may do on this Mac, with the choice of ``ChiefPermissionMode`` and where to change it later;
-/// then how cmux looks (density and text size, live). Cloud and the app store are not on a first run. Skip ends it
-/// at any step.
+/// follow-ups); the harness and model of its turns, and whether it routes subagents; then its name, photo and
+/// ``ChiefPermissionMode``. Cloud and the app store are not on a first run. Skip ends it at any step.
 ///
 /// It starts once per install, on a fresh one only (``begin(freshInstall:)``), and ends for good when the person
 /// finishes or skips it; a relaunch while it is pending shows it again from the first step. Until the launch decided
 /// (``holdsWelcome``) and while it shows, Home holds Chief's welcome and the Set Up cmux card, so the person meets
-/// Chief first and one thing at a time.
+/// Chief first and one thing at a time. The rules are `welcome.onboarding*` (cmux-home-rules `welcome/onboarding.rs`);
+/// this model keeps the default they name and runs the settings writes.
 ///
 /// ```swift
 /// let onboarding = ChiefOnboarding(defaults: .standard, settings: appSettings)
@@ -26,15 +27,29 @@ public final class ChiefOnboarding {
     public static let stateKey = "home.firstRun.chiefOnboarding"
 
     /// Whether Home shows Meet Chief now.
-    public private(set) var shows: Bool
+    public var shows: Bool { now.shows }
     /// Whether this launch decided if Meet Chief shows (``begin(freshInstall:)`` ran, or an earlier launch started it).
-    public private(set) var decided: Bool
+    public var decided: Bool { now.decided }
     /// The step on screen.
-    public private(set) var step: ChiefOnboardingStep = .meet
+    public var step: ChiefOnboardingStep { now.step }
+    /// Shown again by ``reopen(step:)``: on any Chief chat, until a next message there or its end.
+    public var reopened: Bool { now.reopened }
     /// The last settings write failed: the step says so, and shows the setting's value again.
-    public private(set) var writeFailed = false
+    public var writeFailed: Bool { now.writeFailed }
+    /// The step's place, from 0.
+    public var index: Int { now.index }
+    /// Whether Back has a step to go to.
+    public var canGoBack: Bool { now.canGoBack }
+    /// Whether the step is the last one (its primary button starts the chat).
+    public var isLast: Bool { now.isLast }
+    /// Whether Chief's welcome and the Set Up cmux card wait: Meet Chief shows, or the launch has not decided yet.
+    public var holdsWelcome: Bool { now.holdsWelcome }
+    /// The state the properties above read: the rules' last answer (`welcome.onboarding`).
+    private var now = View()
     /// The person's permission pick while its write runs (optimistic), else nil.
     private var pendingMode: ChiefPermissionMode?
+    /// The person's subagent routing pick while its write runs (optimistic), else nil.
+    private var pendingAutoRoute: Bool?
     /// The newest write: an older write's answer never undoes a newer pick.
     @ObservationIgnored private var newestWrite: UUID?
     @ObservationIgnored private let defaults: UserDefaults
@@ -51,9 +66,7 @@ public final class ChiefOnboarding {
         self.defaults = defaults
         self.settings = settings
         self.skipsOnboarding = skipsOnboarding
-        let state = defaults.string(forKey: Self.stateKey)
-        shows = !skipsOnboarding && state == "pending"
-        decided = skipsOnboarding || state != nil
+        apply("launch")
     }
 
     /// Decides this launch: a fresh install (Chief's welcome has not shown yet) starts Meet Chief, once; never an
@@ -61,56 +74,52 @@ public final class ChiefOnboarding {
     /// - Parameter freshInstall: This install's first run, before it met Chief (``ChiefIntroStore/welcomePending``).
     /// - Returns: True when it started now.
     @discardableResult
-    public func begin(freshInstall: Bool) -> Bool {
-        decided = true
-        guard freshInstall, !skipsOnboarding, defaults.string(forKey: Self.stateKey) == nil else { return false }
-        defaults.set("pending", forKey: Self.stateKey)
-        step = .meet
-        shows = true
-        return true
-    }
+    public func begin(freshInstall: Bool) -> Bool { apply("begin", freshInstall: freshInstall) }
 
-    /// Whether Chief's welcome and the Set Up cmux card wait: Meet Chief shows, or the launch has not decided yet.
-    public var holdsWelcome: Bool { shows || !decided }
+    /// Returns once Meet Chief is not on screen: at once when it is not. The first run's own chat workspace waits on this, so Home
+    /// and Meet Chief stay in front until it ended (Continue, Skip, Start chatting): onboarding-golden-path-production red 2.
+    public func untilEnded() async {
+        for await shows in ObservationStream({ self.shows }) where !shows { return }
+    }
 
     /// The steps, in order.
     public var steps: [ChiefOnboardingStep] { ChiefOnboardingStep.allCases }
-    /// The step's place, from 0.
-    public var index: Int { steps.firstIndex(of: step) ?? 0 }
-    /// Whether Back has a step to go to.
-    public var canGoBack: Bool { index > 0 }
-    /// Whether the step is the last one (its primary button starts the chat).
-    public var isLast: Bool { index == steps.count - 1 }
 
     /// The primary button: the next step, or on the last one, the end.
-    public func next() {
-        guard shows else { return }
-        if isLast { return finish() }
-        step = steps[index + 1]
-        writeFailed = false
-    }
+    public func next() { apply("next") }
 
     /// Back: the step before; nothing on the first.
-    public func back() {
-        guard shows, canGoBack else { return }
-        step = steps[index - 1]
-        writeFailed = false
-    }
+    public func back() { apply("back") }
 
     /// Skip, the last step's Start chatting, or the person started chatting: it ends for good, at any step.
-    public func finish() {
-        guard shows else { return }
-        defaults.set("done", forKey: Self.stateKey)
-        shows = false
-        step = .meet
+    public func finish() { apply("finish") }
+
+    /// What a Chief chat shows: the first run only on the person's only Chief chat while it is empty, ended by its
+    /// first message; Meet Chief from the palette (``reopen(step:)``) on any Chief chat, ended by the next message there.
+    /// - Parameters:
+    ///   - lastSeq: The chat's newest message (0: none).
+    ///   - shownAt: The chat's newest message when the card first showed there, nil before.
+    ///   - otherChiefs: How many other Chief chats the person has (``HomeArchivedChiefs``).
+    public func place(chatAt lastSeq: UInt64, shownAt: UInt64?, otherChiefs: Int) -> ChiefOnboardingPlace {
+        let input = PlaceInput(state: now, lastSeq: lastSeq, shownAt: shownAt, otherChiefs: otherChiefs)
+        return welcomeRule("welcome.onboardingPlace", input, fallback: PlaceReply(place: .hidden)).place
     }
 
-    /// Shows it again from the first step (Debug, captures); it stays ended for the next launch.
-    public func reopen() {
-        decided = true
-        step = .meet
-        writeFailed = false
-        shows = true
+    /// Shows it again on the Chief chat (Meet Chief in the palette, Debug, captures), also in a chat with messages
+    /// (``place(chatAt:shownAt:otherChiefs:)``); it stays ended for the next launch.
+    /// - Parameter step: The step it shows (a ``ChiefOnboardingStep`` name; nil or unknown: the first).
+    public func reopen(step: String? = nil) { apply("reopen", step: step) }
+
+    /// Runs `event` through `welcome.onboarding`: stores what it says under ``stateKey`` and takes its state.
+    /// - Returns: Whether `begin` started it now.
+    @discardableResult
+    private func apply(_ event: String, freshInstall: Bool = false, step target: String? = nil) -> Bool {
+        let input = Input(state: now, event: event, stored: defaults.string(forKey: Self.stateKey), skips: skipsOnboarding,
+                          freshInstall: freshInstall, step: target)
+        guard let reply: Reply = welcomeRule("welcome.onboarding", input, fallback: nil) else { return false }
+        if let store = reply.store { defaults.set(store, forKey: Self.stateKey) }
+        if reply.view != now { now = reply.view }
+        return reply.started
     }
 
     // MARK: What Chief may do
@@ -133,33 +142,18 @@ public final class ChiefOnboarding {
         return write { try await settings.setMode(mode) }
     }
 
-    // MARK: How cmux looks
+    // MARK: Subagents
 
-    /// The density in effect (nil: one Meet Chief does not offer); the default with no settings.
-    public var density: ChiefOnboardingDensity? { settings.map(\.density) ?? .cozy }
-    /// The interface text size in effect, in points.
-    public var textSize: Double { settings?.textSize ?? 12 }
-    /// Whether the text can get one point smaller.
-    public var canShrinkText: Bool { settings.map { $0.textSize > $0.textSizeRange.lowerBound } ?? false }
-    /// Whether the text can get one point larger.
-    public var canGrowText: Bool { settings.map { $0.textSize < $0.textSizeRange.upperBound } ?? false }
+    /// Whether Chief routes each subagent to the best agent: the person's pick while it saves, else the setting's.
+    public var autoRoute: Bool { pendingAutoRoute ?? settings?.autoRouteSubagents ?? false }
 
-    /// The person picks `density`; it applies live.
+    /// The person turns subagent routing on or off; it shows at once and is written as their own setting.
     /// - Returns: The write (tests wait on it); nil when nothing is written.
     @discardableResult
-    public func chooseDensity(_ density: ChiefOnboardingDensity) -> Task<Void, Never>? {
-        guard let settings, density != self.density else { return nil }
-        return write { try await settings.setDensity(density) }
-    }
-
-    /// The text gets one point smaller (`by: -1`) or larger (`by: 1`), within the setting's range; it applies live.
-    /// - Returns: The write (tests wait on it); nil at the end of the range.
-    @discardableResult
-    public func changeTextSize(by points: Double) -> Task<Void, Never>? {
-        guard let settings else { return nil }
-        let size = min(max((settings.textSize + points).rounded(), settings.textSizeRange.lowerBound), settings.textSizeRange.upperBound)
-        guard size != settings.textSize else { return nil }
-        return write { try await settings.setTextSize(size) }
+    public func chooseAutoRoute(_ on: Bool) -> Task<Void, Never>? {
+        guard let settings, on != autoRoute else { return nil }
+        pendingAutoRoute = on
+        return write { try await settings.setAutoRouteSubagents(on) }
     }
 
     /// Runs one settings write; its failure sets ``writeFailed`` and drops a pending pick, unless a newer write
@@ -167,7 +161,7 @@ public final class ChiefOnboarding {
     private func write(_ body: @escaping @MainActor () async throws -> Void) -> Task<Void, Never> {
         let id = UUID()
         newestWrite = id
-        writeFailed = false
+        now.writeFailed = false
         // task-owner: one settings write; it ends with the write, and a newer write supersedes its answer.
         return Task { [weak self] in
             var failed = false
@@ -175,7 +169,18 @@ public final class ChiefOnboarding {
             guard let self, self.newestWrite == id else { return }
             self.newestWrite = nil
             self.pendingMode = nil
-            self.writeFailed = failed
+            self.pendingAutoRoute = nil
+            self.now.writeFailed = failed
         }
     }
+
+    // The onboarding ops' wire shapes (cmux-home-rules `welcome/onboarding.rs`).
+    private nonisolated struct View: Codable, Equatable {
+        var shows = false, decided = false, step = ChiefOnboardingStep.meet, reopened = false, writeFailed = false
+        var index = 0, canGoBack = false, isLast = false, holdsWelcome = true
+    }
+    private nonisolated struct Input: Encodable { var state: View, event: String, stored: String?, skips, freshInstall: Bool, step: String? }
+    private nonisolated struct Reply: Decodable { var view: View, store: String?, started: Bool }
+    private nonisolated struct PlaceInput: Encodable { var state: View, lastSeq: UInt64, shownAt: UInt64?, otherChiefs: Int }
+    private nonisolated struct PlaceReply: Decodable { var place: ChiefOnboardingPlace }
 }

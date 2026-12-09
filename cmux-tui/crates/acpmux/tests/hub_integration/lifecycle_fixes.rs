@@ -2,6 +2,320 @@
 //! probe errors and the idle harness exit.
 use super::*;
 
+/// A temporary failure to load an existing conversation must not replace it with a new
+/// conversation. ACP adapters often put the useful cause in data.details.
+#[tokio::test]
+async fn capacity_during_resume_keeps_the_conversation_and_reports_the_cause_once() {
+    let cause = "Selected model is at capacity.";
+    let env = BTreeMap::from([("FAKE_LOAD_ERROR".to_owned(), cause.to_owned())]);
+    let (hub, mut c) = setup_env(PermissionPolicy::ApproveAll, env).await;
+    let id = new_session(&mut c, "resume-capacity").await;
+    let session = hub.resolve(&id).unwrap();
+    let original = session.meta().agent_session_id;
+    hub.detach_child(&session).await;
+    let error = c
+        .request(
+            method::SESSION_PROMPT,
+            json!({"sessionId": id, "prompt": [{"type": "text", "text": "continue"}]}),
+        )
+        .await
+        .expect_err("a capacity error cannot start a replacement conversation");
+    assert!(error.contains(cause), "{error}");
+    assert_eq!(session.meta().agent_session_id, original);
+    let events = hub.events(&id, 0, 10_000).unwrap();
+    assert_eq!(events.iter().filter(|e| e.kind == "resume_failed").count(), 1);
+    assert_eq!(events.iter().filter(|e| e.kind == "turn_result").count(), 1);
+    assert_eq!(
+        events.iter().filter(|e| e.dir == "out" && e.kind == method::SESSION_NEW).count(),
+        1
+    );
+    assert_eq!(hub.session_summary(&session)["retry"], Value::Null);
+}
+
+/// A failed load must not leave an unloaded live child eligible for the fast path.
+#[tokio::test]
+async fn capacity_resume_retries_loading_before_the_next_prompt() {
+    let recovered =
+        std::env::temp_dir().join(format!("acpmux-load-recovered-{}", uuid::Uuid::now_v7()));
+    let env = BTreeMap::from([
+        ("FAKE_LOAD_ERROR".to_owned(), "Selected model is at capacity.".to_owned()),
+        ("FAKE_LOAD_RECOVERED".to_owned(), recovered.to_string_lossy().into_owned()),
+    ]);
+    let (hub, mut c) = setup_env(PermissionPolicy::ApproveAll, env).await;
+    let id = new_session(&mut c, "resume-capacity-recovery").await;
+    let session = hub.resolve(&id).unwrap();
+    let original = session.meta().agent_session_id;
+    hub.detach_child(&session).await;
+    let prompt = json!({"sessionId": id, "prompt": [{"type": "text", "text": "continue"}]});
+    let error = c.request(method::SESSION_PROMPT, prompt.clone()).await.unwrap_err();
+    assert!(error.contains("at capacity"), "{error}");
+    std::fs::write(&recovered, b"available").unwrap();
+    let answer = c.request(method::SESSION_PROMPT, prompt).await;
+    std::fs::remove_file(&recovered).unwrap();
+    answer.expect("the next prompt must reload the preserved conversation");
+    assert_eq!(session.meta().agent_session_id, original);
+    let events = hub.events(&id, 0, 10_000).unwrap();
+    assert_eq!(
+        events.iter().filter(|e| e.dir == "out" && e.kind == method::SESSION_LOAD).count(),
+        2
+    );
+    assert_eq!(
+        events.iter().filter(|e| e.dir == "out" && e.kind == method::SESSION_NEW).count(),
+        1
+    );
+    assert_eq!(hub.session_summary(&session)["lastTurn"]["status"], "completed");
+}
+
+/// An agent that advertises `sessionCapabilities.resume` is resumed with `session/resume`
+/// instead of `session/load` when acpmux does not need a history replay, avoiding a full-log
+/// download on wake.
+#[tokio::test]
+async fn agent_with_resume_capability_uses_session_resume_instead_of_load() {
+    let env = BTreeMap::from([("FAKE_SUPPORTS_RESUME".to_owned(), "1".to_owned())]);
+    let (hub, mut c) = setup_env(PermissionPolicy::ApproveAll, env).await;
+    let id = new_session(&mut c, "uses-resume").await;
+    let session = hub.resolve(&id).unwrap();
+    let original = session.meta().agent_session_id;
+    c.request(
+        method::SESSION_PROMPT,
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "turn one"}]}),
+    )
+    .await
+    .unwrap();
+    hub.detach_child(&session).await;
+    c.request(
+        method::SESSION_PROMPT,
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "turn two"}]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(session.meta().agent_session_id, original);
+    let events = hub.events(&id, 0, 10_000).unwrap();
+    assert_eq!(
+        events.iter().filter(|e| e.dir == "out" && e.kind == method::SESSION_RESUME).count(),
+        1
+    );
+    assert_eq!(
+        events.iter().filter(|e| e.dir == "out" && e.kind == method::SESSION_LOAD).count(),
+        0
+    );
+    assert_eq!(
+        events.iter().filter(|e| e.dir == "out" && e.kind == method::SESSION_NEW).count(),
+        1
+    );
+}
+
+/// A started `cloud-v2` chat whose `session/resume` fails (timeout, outage, auth, or even a
+/// non-retryable error) must NEVER silently retire `agent_session_id` and spawn a replacement
+/// `session/new` onto an empty Cloud VM. Once Cloud recovers, the next prompt resumes the
+/// original session and passes `_meta.acpmux.chatId`.
+#[tokio::test]
+async fn cloud_v2_failed_resume_never_detaches_to_new_session() {
+    let err_file =
+        std::env::temp_dir().join(format!("acpmux-cloud-v2-err-{}", uuid::Uuid::now_v7()));
+    let env = BTreeMap::from([
+        ("FAKE_SUPPORTS_RESUME".to_owned(), "1".to_owned()),
+        ("FAKE_LOAD_ERROR_FILE".to_owned(), err_file.to_string_lossy().into_owned()),
+    ]);
+    let (hub, mut c) =
+        setup_family(PermissionPolicy::ApproveAll, env, BTreeMap::new(), true, Some("cloud-v2"))
+            .await;
+    let id = new_session(&mut c, "cloud-v2-no-detach").await;
+    let session = hub.resolve(&id).unwrap();
+    let original = session.meta().agent_session_id;
+    c.request(
+        method::SESSION_PROMPT,
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "create files on vm"}]}),
+    )
+    .await
+    .unwrap();
+    hub.detach_child(&session).await;
+
+    // 1. Timeout with retryable flag (exact production failure shape).
+    std::fs::write(
+        &err_file,
+        serde_json::to_vec(&json!({
+            "code": -32603,
+            "message": "Cloud did not answer within 20 s (the chat's log). Try again.",
+            "data": {"retryable": true, "code": "cloud_timeout"}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let timeout_err = c
+        .request(
+            method::SESSION_PROMPT,
+            json!({"sessionId": id, "prompt": [{"type": "text", "text": "still there?"}]}),
+        )
+        .await
+        .expect_err("timed-out cloud-v2 resume must fail instead of falling back to session/new");
+    assert!(timeout_err.contains("Cloud did not answer within 20 s"), "{timeout_err}");
+    assert_eq!(session.meta().agent_session_id, original);
+
+    // 2. Non-retryable error (e.g. auth or deleted thread) on a started cloud-v2 chat must ALSO
+    // preserve `agent_session_id` rather than silently detaching onto an empty VM.
+    std::fs::write(
+        &err_file,
+        serde_json::to_vec(&json!({
+            "code": -32002,
+            "message": "This Cloud chat no longer exists. Start a new chat to go on."
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let gone_err = c
+        .request(
+            method::SESSION_PROMPT,
+            json!({"sessionId": id, "prompt": [{"type": "text", "text": "try again"}]}),
+        )
+        .await
+        .expect_err("non-retryable cloud-v2 resume failure must not detach to session/new");
+    assert!(gone_err.contains("no longer exists"), "{gone_err}");
+    assert_eq!(session.meta().agent_session_id, original);
+
+    // 3. Once recovered, the next prompt resumes the exact original agent session id.
+    let _ = std::fs::remove_file(&err_file);
+    c.request(
+        method::SESSION_PROMPT,
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "recovered"}]}),
+    )
+    .await
+    .expect("recovered cloud-v2 session should resume cleanly");
+    assert_eq!(session.meta().agent_session_id, original);
+    let events = hub.events(&id, 0, 10_000).unwrap();
+    assert_eq!(
+        events.iter().filter(|e| e.dir == "out" && e.kind == method::SESSION_NEW).count(),
+        1,
+        "must never create a replacement session/new"
+    );
+    let resumes: Vec<_> =
+        events.iter().filter(|e| e.dir == "out" && e.kind == method::SESSION_RESUME).collect();
+    assert_eq!(resumes.len(), 3, "every wake attempt should call session/resume");
+    for ev in &resumes {
+        assert_eq!(
+            ev.msg.pointer("/params/_meta/acpmux/chatId").and_then(Value::as_str),
+            Some(id.as_str()),
+            "cloud-v2 resume must carry explicit _meta.acpmux.chatId: {}",
+            ev.msg
+        );
+    }
+}
+
+/// When a non-cloud harness legitimately falls back from a failed `session/load` to a fresh
+/// `session/new` (`level: "rehydrate"`), `pending_rehydrate` is persisted on disk so a daemon
+/// restart before the next prompt does not drop `<restored_transcript>`.
+#[tokio::test]
+async fn pending_rehydrate_survives_daemon_restart_before_next_prompt() {
+    let dir =
+        std::env::temp_dir().join(format!("acpmux-rehydrate-restart-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let err_file = dir.join("load-err.json");
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let profile = HarnessProfile {
+        kind: Default::default(),
+        argv: vec!["python3".into(), fake.into()],
+        env: BTreeMap::from([(
+            "FAKE_LOAD_ERROR_FILE".to_owned(),
+            err_file.to_string_lossy().into_owned(),
+        )]),
+        description: None,
+        fallback: None,
+        family: Some("fake".into()),
+        models: vec![],
+        model: None,
+        effort: None,
+        policy: None,
+    };
+    let mut cfg = Config {
+        harnesses: BTreeMap::from([("fake".to_owned(), profile)]),
+        default_harness: Some("fake".into()),
+        ..Default::default()
+    };
+    cfg.store.mode = StoreMode::Local;
+    cfg.permission_policy = PermissionPolicy::ApproveAll;
+    let state = dir.join("state");
+
+    let start = |cfg: &Config| {
+        let store = acpmux::store::open(&cfg.store, &state).unwrap();
+        let hub = Hub::new(cfg.clone(), store);
+        hold_person_key(&hub);
+        hub
+    };
+
+    let hub1 = start(&cfg);
+    let mut c1 = connect(&hub1).await;
+    c1.become_person().await;
+    let id = new_session(&mut c1, "rehydrate-persist").await;
+    c1.request(
+        method::SESSION_PROMPT,
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "SECRET_CODEWORD_7741"}]}),
+    )
+    .await
+    .unwrap();
+    let s1 = hub1.resolve(&id).unwrap();
+    let original = s1.meta().agent_session_id.clone();
+    hub1.detach_child(&s1).await;
+
+    // Force session/load to fail permanently during warm wake -> falls back to session/new
+    // with `level: "rehydrate"` BEFORE any prompt is sent.
+    std::fs::write(
+        &err_file,
+        serde_json::to_vec(&json!({"code": -32002, "message": "no rollout found for session"}))
+            .unwrap(),
+    )
+    .unwrap();
+    hub1.warm_sessions(std::slice::from_ref(&id), 1, false, true).await;
+    assert_ne!(s1.meta().agent_session_id, original, "expected fallback to fresh session/new");
+    assert!(
+        s1.meta().fork_start.as_ref().is_some_and(|s| s.rehydrate),
+        "rehydrate must be persisted in meta"
+    );
+
+    // Daemon restarts BEFORE the next prompt arrives (simulating a Nightly restart).
+    let _ = std::fs::remove_file(&err_file);
+    hub1.shutdown_all().await;
+
+    let hub2 = start(&cfg);
+    let mut c2 = connect(&hub2).await;
+    c2.become_person().await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while hub2.resolve(&id).is_err() {
+        assert!(std::time::Instant::now() < deadline, "session did not reload after restart");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let s2 = hub2.resolve(&id).unwrap();
+    assert!(
+        s2.meta().fork_start.as_ref().is_some_and(|s| s.rehydrate),
+        "rehydrate must survive daemon restart"
+    );
+
+    let before = hub2.events(&id, 0, 10_000).unwrap().len();
+    c2.request(
+        method::SESSION_PROMPT,
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "what was the codeword?"}]}),
+    )
+    .await
+    .unwrap();
+    let echoed: String = hub2
+        .events(&id, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .skip(before)
+        .filter(|e| e.kind == "agent_message_chunk")
+        .filter_map(|e| {
+            e.msg.pointer("/params/update/content/text").and_then(Value::as_str).map(str::to_owned)
+        })
+        .collect();
+    assert!(
+        echoed.contains("<restored_transcript") && echoed.contains("SECRET_CODEWORD_7741"),
+        "prompt after restart must still carry <restored_transcript>: {echoed}"
+    );
+    assert!(s2.meta().fork_start.is_none(), "persisted rehydrate must clear once consumed");
+
+    hub2.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A prompt that arrives while another caller is still loading the
 /// session's respawned agent waits for the load: the agent is not handed
 /// out before `session/load` answered (it would answer "Session not found",
@@ -357,6 +671,8 @@ async fn a_model_probe_runs_its_agent_outside_the_home_folder() {
     let hub = Hub::new(cfg, store);
     hub.begin_startup(false);
     hub.finish_startup().await;
+    // A background probe waits for the lists' first read (or the startup bound): read them.
+    hub.models_catalog().await;
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     let mut cwd = String::new();
     while cwd.is_empty() && std::time::Instant::now() < deadline {
@@ -412,6 +728,8 @@ async fn the_model_probes_start_only_the_listed_harnesses() {
     hub.set_probe_only(Some(["used".to_owned()].into()));
     hub.begin_startup(false);
     hub.finish_startup().await;
+    // A background probe waits for the lists' first read (or the startup bound): read them.
+    hub.models_catalog().await;
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     while !report("used").exists() && std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -594,8 +912,8 @@ fn start_waits(hub: &Hub, name: &str) -> usize {
         .count()
 }
 
-/// Leo, 2026-10-31: "I TSHOULDN'T FUCKING MATTER IF MY COMPUTER IS LOADED" / "I SHOULD BE ALWAYS
-/// ABLE TO SATRT NEW FUCKGN CHATS". On a host at load ~390 the person's new chats failed with "no
+/// Leo, 2026-10-31: "I tshouldn't matter if my computer is loaded" / "I should be always
+/// able to satrt new chats". On a host at load ~390 the person's new chats failed with "no
 /// harness session within 90s". The person's start has no deadline: past `agentStartTimeoutMs` it
 /// keeps waiting and says so (`agent_start_waiting`), and the chat starts once its agent answers.
 #[tokio::test]
@@ -622,6 +940,38 @@ async fn the_persons_slow_start_keeps_waiting_past_the_start_budget_and_says_so(
         .expect("the person's slow start failed");
     assert!(created["sessionId"].is_string(), "{created}");
     let _ = std::fs::remove_file(&gate);
+}
+
+/// no-hangs (2026-11-24): the person's start has no deadline, so a harness that waits on input
+/// or a lock (no CPU, no thread ready, nothing read in) held the new chat "starting" forever, and
+/// on Linux nothing read the harness's state at all. Now it ends `harness_hung` once its harness
+/// did no work for `START_HUNG` (shortened here), on Linux as on macOS.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn the_persons_start_of_a_harness_that_does_nothing_ends_as_hung() {
+    let gate = std::env::temp_dir().join(format!("acpmux-idle-gate-{}", uuid::Uuid::now_v7()));
+    let mut cfg = gated_config(&gate, &[]);
+    let idle = HarnessProfile {
+        argv: vec!["sleep".into(), "600".into()],
+        ..cfg.harnesses["fake"].clone()
+    };
+    cfg.harnesses.insert("idle".to_owned(), idle);
+    let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    hold_person_key(&hub);
+    hub.config.write().await.agent_start_timeout_ms = Some(300);
+    hub.set_start_hung(Duration::from_secs(2));
+    let mut person = connect(&hub).await;
+    let began = std::time::Instant::now();
+    let answered = tokio::time::timeout(
+        Duration::from_secs(30),
+        person.request(method::SESSION_NEW, new_params("idle-start", "idle")),
+    )
+    .await
+    .expect("the person's start of an idle harness never ended");
+    let error = answered.expect_err("an idle harness answered its start");
+    assert!(error.contains("did no work"), "{error}");
+    assert!(began.elapsed() >= Duration::from_secs(2), "ended before START_HUNG");
 }
 
 /// A Chief turn answers a person's message, so killing its start at a wall clock on a loaded host

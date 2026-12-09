@@ -1,0 +1,25 @@
+# cmux-next-guards' static-checks or own-change-checks runs this, a job a feat-cmux-next pull request skips, so a change
+# that broke it merged with it skipped (hosted#1651's class). It runs here on the pull request whose change it reads;
+# a `**` input routes on a pull request only with pr_scope = false (#57511).
+# own-change-checks' base-relative ratchets: a pull request's checkout is its merge commit, so HEAD^1 is its base.
+[step.app-size-cap]
+job = "linux"
+timeout = 300
+title = "CmuxNextApp size cap (warn-only)"
+about = "check-app-size.sh against the base: the App target's code lines stay under the cap; over it warns, a broken check fails"
+inputs = [
+  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/**",
+  "scripts/cmux-next/app-size-baseline.txt",
+  "scripts/cmux-next/check-app-size.sh",
+  "scripts/cmux-next/count-swift-code-lines.py",
+]
+pr_scope = false
+run = '''
+rc=0
+scripts/cmux-next/check-app-size.sh --base HEAD^1 "$PWD" || rc=$?
+if (( rc == 1 )); then
+  echo "::warning title=CmuxNextApp size cap (warn-only)::the App target is over its size cap; see this step's log"
+  exit 0
+fi
+exit "$rc"
+'''
