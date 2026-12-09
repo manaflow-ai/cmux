@@ -642,7 +642,7 @@ class NightlyTrustedRouting(unittest.TestCase):
     def test_every_linux_nightly_job_takes_one_of_our_runners(self):
         # Nightlies never use Blacksmith (Lawrence, 2026-10-30). Every job whose route can name Ubuntu (a
         # Linux control, or a fork's fallback) resolves, with no placement or pick, to the owned nightly slot,
-        # the nightly-only Mac pool, our Linux pool (cmux-linux), the reserved nightly Linux label (RESERVED_MEMORY_JOBS)
+        # the nightly-only Mac pool, our Linux pool (cmux-linux), the reserved nightly Linux label
         # or (a secret job glaeda does not give the whole mini yet) the ephemeral JIT
         # nightly label on every attempt, whatever LINUX_RUNNER or RUNNER_POOLS hold. Never GitHub-hosted Ubuntu:
         # it starts nothing in manaflow-ai.
@@ -672,7 +672,8 @@ class NightlyTrustedRouting(unittest.TestCase):
                                    'vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER': 'on'}
                         allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS
-                                   else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS or name == 'decide'
+                                   else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS
+                                   or name in RESERVED_LINUX_CONTROLS or name == 'decide'
                                    else OUR_LABELS - {HOSTED} | {RESERVED_LINUX} if name in NIGHTLY_NEXT_ONLY_OWNED
                                    else OUR_LABELS - {HOSTED})
                         with self.subTest(job=name, runner=runner, attempt=attempt, primary=primary):
@@ -1308,13 +1309,13 @@ CONTROL_ROUTE_EXEMPT = {
 # no pull request job may name (tests/test_ci_nightly_labels_reserved.py): checked as the nightly-only pool is, every
 # attempt and every RUNNER_POOLS value, forks on hosted Ubuntu. job -> why.
 RESERVED_LINUX_CONTROLS: dict[str, str] = {
-    # republish-nightly-deltas moved to HOSTED_SECRET_JOBS (#76134 lists it in HOSTED_TAIL_JOBS): every attempt
-    # resolves to RESERVED_LINUX there (hosted_route).
+    'supersede-queued-nightly-next': 'cancels superseded runs with the job token on reserved Nightly Linux',
 }
 CONTROL_SCOPES = {
     'attest-nightly-remote-daemon': ('permissions', {'contents': 'read', 'attestations': 'write', 'id-token': 'write'}),
     'route-visual-gate-nightly': ('environment', {'name': 'ci-routing-agent', 'deployment': False}),
     'published-in': ('permissions', {'contents': 'read', 'pull-requests': 'write'}),
+    'supersede-queued-nightly-next': ('permissions', {'contents': 'read', 'actions': 'write'}),
 }
 
 
