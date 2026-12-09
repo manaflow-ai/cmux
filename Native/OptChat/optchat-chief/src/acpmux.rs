@@ -1307,6 +1307,10 @@ pub fn events(client: &RpcClient, session: &str, after: u64) -> Result<Vec<Acpmu
     }
 }
 
+/// acpmux's `_meta.acpmux` key that admits a create past this host's cap while it is saturated
+/// (acpmux hub/admission.rs `FORCE_FIELD`, `holds_saturated`; `acpmux new --force-admit`).
+pub const FORCE_ADMIT: &str = "forceAdmit";
+
 /// codex-acp's config option for the fast (priority) service tier.
 pub const FAST_MODE_OPTION: &str = "fast-mode";
 
@@ -2150,6 +2154,50 @@ mod wait_start_tests {
                 meta["tags"][super::PRIORITY_TAG],
                 super::INTERACTIVE,
                 "{what}: {meta}"
+            );
+        }
+    }
+
+    /// A Chief's own session (its turn, its compactor) is the person's chat and is never held by
+    /// acpmux's saturated over-cap hold (hub/admission.rs `holds_saturated`): it asks with
+    /// `forceAdmit`. From 2026-12-08 ~22:30 PT to 12-09 07:40 PT every Chief turn on cosmic-gray
+    /// failed "session/new: new session refused: cosmic-gray has 26 live sessions, past its cap of
+    /// 16, and is saturated". Its subagents, a Cloud peer's sessions and any other create stay
+    /// under the hold.
+    #[test]
+    fn a_chiefs_own_session_is_admitted_past_a_saturated_cap_and_no_other_is() {
+        let role = |role: &str| SessionSpec {
+            tags: chief_tags("home", role),
+            ..SessionSpec::default()
+        };
+        for (what, spec) in [
+            ("turn", role("turn")),
+            ("compactor", role(super::COMPACTOR_ROLE)),
+        ] {
+            assert_eq!(
+                session_meta(&spec, None)[super::FORCE_ADMIT],
+                true,
+                "{what}"
+            );
+        }
+        let subagent = SessionSpec {
+            name: "optchat-sub-home-a1".into(),
+            ..SessionSpec::default()
+        };
+        let on_peer = SessionSpec {
+            peer: Some("cloud1".into()),
+            ..role("turn")
+        };
+        for (what, spec, preset) in [
+            ("subagent", subagent, Some("optchat-sub-home")),
+            ("peer", on_peer, None),
+            ("plain", SessionSpec::default(), None),
+        ] {
+            assert!(
+                session_meta(&spec, preset)
+                    .get(super::FORCE_ADMIT)
+                    .is_none(),
+                "{what}"
             );
         }
     }
