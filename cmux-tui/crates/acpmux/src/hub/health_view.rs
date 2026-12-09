@@ -86,7 +86,9 @@ impl Hub {
         }
         // Each row with its one verdict, which the picker, Settings and onboarding read; a probe that named a
         // sign-in marks the row signed out first, so the verdict reads it.
-        Ok(json!({"harnesses": crate::harness_health::verdict::with_verdicts(&self.with_probe_sign_in(rows))}))
+        Ok(
+            json!({"harnesses": crate::harness_health::verdict::with_verdicts(&self.with_probe_sign_in(rows))}),
+        )
     }
 
     /// `_acpmux/harness/update {ids?}` (Update Everything, cx-1mbnu): checks
