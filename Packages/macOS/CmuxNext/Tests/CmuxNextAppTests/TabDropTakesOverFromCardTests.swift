@@ -144,6 +144,8 @@ import Testing
             strip.sync(fromModel: false)
             rig.pane.layoutSubtreeIfNeeded()
             try #require(strip.displayedOrder == ["tab0", "tab2", "tab3"], "SETUP: the strip still lists the dragged tab")
+            // The move that closed the tab's room at the hand-off has ended by the time the card is back over the strip.
+            for cell in strip.cells.values { TabStripMove.cancel(cell.layer) }
             let card = try Self.gap(at: 2, carried: width, offset: -50, in: strip)
 
             strip.commitPhantom(tabID: id, from: card)
