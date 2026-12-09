@@ -54,10 +54,8 @@ mod tests {
     #[test]
     fn short_root_fits_the_hashed_socket_path_for_a_ten_digit_uid() {
         let root = TempRoot::short();
-        let longest = root
-            .path()
-            .join("cmux-tui-hashed-4294967295")
-            .join(format!("{}.sock", "f".repeat(64)));
+        let longest =
+            root.path().join("cmux-tui-hashed-4294967295").join(format!("{}.sock", "f".repeat(64)));
         assert!(longest.as_os_str().len() <= 107, "{longest:?} is too long");
     }
 }
