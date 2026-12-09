@@ -366,5 +366,8 @@ fi
 "$repo_root/scripts/cmux-next/write-daemon-capabilities.sh" ${require_capabilities:+"$require_capabilities"} "$dest_dir"
 
 if [[ "${CONFIGURATION:-Debug}" != Release ]]; then
-  "$repo_root/scripts/cmux-next/check-daemon-capabilities.sh" --binary "$dest_dir/cmux-tui"
+  # The probe's verdict is kept per binary and list in this target's temp folder (DerivedData), so a
+  # bundle whose cmux-tui did not change does not start the daemon again.
+  CHECK_DAEMON_CAPABILITIES_CACHE="${CHECK_DAEMON_CAPABILITIES_CACHE:-${TARGET_TEMP_DIR:+$TARGET_TEMP_DIR/daemon-capabilities-pass}}" \
+    "$repo_root/scripts/cmux-next/check-daemon-capabilities.sh" --binary "$dest_dir/cmux-tui"
 fi
