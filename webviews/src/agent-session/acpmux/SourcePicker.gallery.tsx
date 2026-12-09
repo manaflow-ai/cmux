@@ -12,6 +12,7 @@ function picker(state: Partial<GitHubPickerState> = {}): GitHubPicker {
     state: { query: null, truncated: false, loading: false, waiting: false, ...state },
     onOpen: () => {},
     onConnect: () => {},
+    onSetAuthMode: () => {},
     onSearch: () => {},
     onRetry: () => {},
     onAddAccount: () => {},
@@ -132,6 +133,20 @@ export default componentEntry<Props>({
     "unavailable-not-allowed": entry("Team policy turns GitHub off.", unavailable("not_allowed")),
     unavailable: entry("The GitHub action retries the Cloud status check.", unavailable("unreachable")),
     "not-connected": entry("The GitHub action opens installation.", picker({ status: notConnected })),
+    "not-connected-step": {
+      ...entry(
+        "The GitHub step offers Connect to GitHub (Recommended) and Use my Mac's GitHub login in the palette list.",
+        picker({
+          status: {
+            ...notConnected,
+            githubAuthMode: "unset",
+            useMyGitHubLogin: false,
+            localAccount: { user: "octocat", host: "github.com" },
+          },
+        }),
+      ),
+      play: step(/^GitHub repository/),
+    },
     waiting: entry(
       "An organization owner must approve the installation.",
       picker({ status: { ...notConnected, pendingApproval: true } }),

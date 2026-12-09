@@ -165,12 +165,7 @@ fn process_gone(peer_key: &str) -> bool {
     let Some(pid) = super::origin_gate::peer_pid(peer_key) else { return true };
     #[cfg(unix)]
     {
-        let Ok(pid) = libc::pid_t::try_from(pid) else { return true };
-        // SAFETY: signal 0 only checks that the process exists.
-        if unsafe { libc::kill(pid, 0) } == 0 {
-            return false;
-        }
-        std::io::Error::last_os_error().raw_os_error() != Some(libc::EPERM)
+        !cmux_process::pid::alive(pid)
     }
     #[cfg(not(unix))]
     {
