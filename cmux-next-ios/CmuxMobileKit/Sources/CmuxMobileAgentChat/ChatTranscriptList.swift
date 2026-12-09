@@ -2036,6 +2036,27 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // turns once none is left there) go in once their heights are known, as older ones do
         // above: the reader is on their way to them. The chat's own newest turn is live and goes
         // in at once, as does everything for a reader following the newest row.
+        // A row still marked as waiting whose native layout is there takes its height here. Its
+        // layout came without this row being weighed again (made beside others in an earlier
+        // commit that ran out of time, or by a second request for it), and nothing asks for a
+        // layout that exists: its turn waited above the list until the wait ran out (2.5 s; a
+        // reader at the top edge for 1.0 to 1.2 s of it, the scroll bench's idle fling up).
+        for turnID in staged {
+            guard var turn = shownTurns[turnID], !turn.unready.isEmpty else { continue }
+            var settled = false
+            for position in turn.ids.indices where turn.unready.contains(turn.ids[position]) {
+                let id = turn.ids[position]
+                guard let row = rows[id], lookup.eligible(row), revisions[id] == turn.items[position].revision,
+                      let native = lookup.layouts.height(id, revision: turn.items[position].revision, expanded: lookup.expanded(id)) else { continue }
+                turn.items[position].estimate = native
+                turn.items[position].exact = true
+                steady.note(id, ChatSteadyHeights.State(revision: turn.items[position].revision, fold: turn.items[position].fold, hosted: false),
+                            height: native)
+                turn.unready.remove(id)
+                settled = true
+            }
+            if settled { shownTurns[turnID] = turn }
+        }
         var end = staged.count
         if let lastCommitted = staged.lastIndex(where: { committedTurns.contains($0) }), !surface.following {
             end = lastCommitted + 1
