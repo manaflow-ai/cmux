@@ -77,6 +77,6 @@
     "changelog page": "Core, not optional: the Updated card and What's New after an update render from it (dozens of updated-card and whats-new tests import it).",
     "theme packs": "Resources/ghostty/themes and Resources/cmux-themes are data with no compile step: a bad theme file fails a test, not a compile, so there is nothing to drop.",
     "first-party apps": "first-party-apps/* commit their built dist/main.js and `bun first-party-apps/build.ts --check` gates them together; dropping one app needs build.ts to take a skip list (proposed, not built).",
-    "cargo features": "PR clippy lints default features only, so no optional cargo feature compiles on a pull request today; the sim feature run is its own named step."
+    "cargo features": "PR clippy lints default features only, so no optional cargo feature compiles on a pull request today; the sim and iroh-transport feature runs are their own named steps."
   }
 }
