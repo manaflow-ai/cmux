@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { FirstTextTiming } from "./cloud-journey";
-import { startV2First, V2_PREFIX, type V2Call, v2CallAs, v2CreateThread, v2FirstTextMarks, v2Prewarm, v2Serves, v2WaitThread, V2Refused } from "./cloud-journey-v2-start";
+import { startV2First, V2_PREFIX, type V2Call, v2CallAs, v2ClaimReady, v2CreateThread, v2FirstTextMarks, v2Prewarm, v2Serves, v2WaitThread, V2Refused } from "./cloud-journey-v2-start";
 
 // A platform API that answers v2 as production does after cmux-platform#3568: v2 served, v1 spare gone.
 function fakeApi(o: { v2?: boolean; standby?: string[] } = {}) {
@@ -146,5 +146,21 @@ describe("v2 marks on the journey's first-text clock", () => {
     timing.at("running", 5);
     timing.at("running", 9);
     expect(timing.fields().create_marks_ms).toEqual({ create: 0, running: 5 });
+  });
+});
+
+describe("v2ClaimReady", () => {
+  test("a claim POST that already answers machine_ready is not read back; one that does not is read until ready", async () => {
+    const asks: string[] = [];
+    const call: V2Call = async (method, route) => {
+      asks.push(`${method} ${route}`);
+      return { status: 200, body: { thread: { id: "t1", machineId: "m1", status: "running", marks: { machine_ready: 101 } } } };
+    };
+    const ready = { id: "t1", machineId: "m1", status: "running", marks: { machine_claimed: 40, machine_ready: 101 } };
+    expect(await v2ClaimReady(call, ready, { budgetMs: 1000 })).toEqual({ thread: ready, readback: false });
+    expect(asks).toEqual([]);
+    const placed = { id: "t1", machineId: null, status: "placing", marks: {} };
+    const got = await v2ClaimReady(call, placed, { budgetMs: 1000, pause: async () => {} });
+    expect([got.readback, got.thread.machineId, asks.length]).toEqual([true, "m1", 1]);
   });
 });
