@@ -87,7 +87,19 @@ import Testing
         }
     }
 
+    private func legacyWebTabRow() -> () -> Void {
+        let store = TunableStore.shared
+        store.activate(file: nil)
+        store.register(DesignTunables.all)
+        let key = ChromeTunables.nativeRowTools.key
+        let previous = store.override(key)
+        store.set(key, .bool(false))
+        return { store.set(key, previous) }
+    }
+
     @Test func theChatsViewArrivingMovesNoChromeUnderItsLastFrame() throws {
+        let restore = legacyWebTabRow()
+        defer { restore() }
         let h = Harness()
         defer { h.tearDown() }
         let full = h.pane.bounds.size
@@ -107,6 +119,27 @@ import Testing
         Self.settle(h.pane)
         #expect(Self.chrome(h.pane) == first, "the chat's view moved the pane's strip, toolbar or content: \(first) -> \(Self.chrome(h.pane))")
         #expect(h.pane.launchImageView === shown, "the chat's view arriving dropped its last frame")
+    }
+
+    @Test func defaultNativeToolsLaunchImageStaysBelowTheStrip() {
+        let store = TunableStore.shared
+        store.activate(file: nil)
+        store.register(DesignTunables.all)
+        let key = ChromeTunables.nativeRowTools.key
+        let previous = store.override(key)
+        store.set(key, nil)
+        defer { store.set(key, previous) }
+        let previousStyle = DesignSettings.shared.chromeStyle
+        DesignSettings.shared.chromeStyle = .flat
+        defer { DesignSettings.shared.chromeStyle = previousStyle }
+
+        let h = Harness()
+        defer { h.tearDown() }
+        let before = Self.chrome(h.pane)
+        h.pane.showLaunchImage(Self.frame(h.pane.bounds.size))
+        h.pane.launchImageMayClear = { false }
+        Self.settle(h.pane)
+        #expect(Self.chrome(h.pane) == before, "with native Swift tab-bar tools enabled, the launch image stays cleanly below the tab strip")
     }
 
     /// A frame that is not of the pane's whole size (taken below the strip, or another layout) does not stand in for

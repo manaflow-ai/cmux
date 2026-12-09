@@ -32,7 +32,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     var onResize: (() -> Void)?
     var onPaneHeaderHeightChange: (() -> Void)?
     private var contentCornerRadius: CGFloat = 0
-    var barPosition: TabBarPosition = .top { didSet { if barPosition != oldValue { updateBand() } } }
+    var barPosition: TabBarPosition = .top { didSet { if barPosition != oldValue { updateBand(); toolbar?.refresh() } } }
     private var placementObservation: OwnedTask?
     var toolbar: PaneToolbar? { didSet { installToolbar(replacing: oldValue) } }
     var swapDrag: PaneSwapDrag?
@@ -40,8 +40,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     var terminalHistoryButton: TerminalHistoryButton?
     var zoomIndicator: PaneZoomIndicatorView?
     private var agentTagObservation: OwnedTask?
-    var hidesStrip = false { didSet { guard hidesStrip != oldValue else { return }; refreshBandHeight(); needsLayout = true } }
-    var verticalTabs: PaneVerticalTabs? { didSet { if verticalTabs != oldValue { applyVerticalTabs() } } }
+    var hidesStrip = false { didSet { guard hidesStrip != oldValue else { return }; refreshBandHeight(); needsLayout = true; toolbar?.refresh() } }
+    var verticalTabs: PaneVerticalTabs? { didSet { if verticalTabs != oldValue { applyVerticalTabs(); toolbar?.refresh() } } }
     var verticalList: VerticalTabListView?
     var barOrder: TabBarOrder = .aboveToolbar { didSet { if barOrder != oldValue { updateBand() } } }
     var toolbarPosition: ToolbarPosition = .top {
@@ -81,10 +81,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         agentTagObservation = observeAgentTag(stripModel).owned()
         themeDidChange()
         tokenObservation = Task { [weak self] in
-            for await _ in ObservationStream({ (PaneChromeMetrics.current, ChromeTunables.nativeRowTools.value, CornerFlush.isShellActive, stripModel.hidesLoneTab, OmnibarPlacement.current) }) {
-                self?.needsLayout = true
-                self?.refreshBandHeight()
-            }
+            for await _ in ObservationStream({ (PaneChromeMetrics.current, ChromeTunables.nativeRowTools.value, CornerFlush.isShellActive, DesignSettings.shared.chromeStyle, stripModel.hidesLoneTab, OmnibarPlacement.current) }) { self?.needsLayout = true; self?.refreshBandHeight(); self?.toolbar?.refresh() }
         }.owned()
         paneBackgroundsObservation = Task { [weak self] in
             for await _ in ObservationStream({ (DesignSettings.shared.paneBackgrounds, DesignSettings.shared.flourishes.paneArt) }) { self?.paintPaneBackdrop() }
@@ -169,7 +166,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         }
         if !contentHost.isHolding { layoutParked() }
         layoutAgentTag()
-        if !held, hostsContent, let sharing = content as? PaneTabRowSharing { sharing.offerTabRow(height: rowContent == nil ? 0 : shown, trailingInset: toolbarWidth(shown: shown, sharing: true), tabs: !stripView.isHidden, toolbar: toolbar?.view, accessoryRoom: accessoryRoom, in: self) } else if !held { toolbar?.view.paintTabRowHole(nil) }
+        if !held, hostsContent, let sharing = content as? PaneTabRowSharing { sharing.offerTabRow(height: rowContent != nil || (onTop && !isBandActive && !hidesStrip && shown > 0 && verticalTabs == nil && (sharing as? AgentPaneView)?.model.tabRow.nativeToolsEnabled == true) ? shown : 0, trailingInset: toolbarWidth(shown: shown, sharing: true), tabs: !stripView.isHidden, toolbar: toolbar?.view, accessoryRoom: accessoryRoom, in: self) } else if !held { toolbar?.view.paintTabRowHole(nil) }
         if contentHost.takeEndedHold() || hostChanged && !contentHost.isHolding { onResize?() }
         if visibleContent !== placedFor, OmnibarPlacement.current != .separate { layout() } // a hold ended in this layout (a page laid out above answered from its own `layout()`): the tab row was placed for the view it kept, and AppKit runs no layout asked for from inside this one
     }
@@ -393,9 +390,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     /// `content` is installed in this pane (another pane may have taken it).
     var hostsContent: Bool { content?.superview === contentHost }
 
-    func setChromeEmphasis(_ emphasis: ChromeEmphasis, animated: Bool) {
-        stripScope.setEmphasis(emphasis, animated: animated)
-    }
+    func setChromeEmphasis(_ emphasis: ChromeEmphasis, animated: Bool) { stripScope.setEmphasis(emphasis, animated: animated) }
 
     /// The strip's scope follows the pane's (a workspace theme).
     override func viewDidMoveToWindow() {

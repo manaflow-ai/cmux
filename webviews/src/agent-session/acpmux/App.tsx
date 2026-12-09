@@ -528,6 +528,7 @@ import { noteTranscriptFollowing, useStreamAppendDeclaration } from "./devMotion
 import { HEADER_ACTIONS, filesFolder, type ChatMenuItem } from "./header/chatHeaderToolsModel";
 import { headerBreadcrumb, setHeaderState, setPagePlace, useHeaderState } from "./header/headerState";
 import { useTabRow, useTabRowRoot, useTabRowTools } from "./header/tabRow";
+import { useHasLivePresence } from "./multiplayer/LivePresence";
 import {
   draftMessage as subagentDraftMessage,
   keepSubagentDraft,
@@ -6115,6 +6116,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const tabRow = useTabRow();
   const inTabRow = tabRow.height > 0 && !quick;
   useTabRowRoot(shell, inTabRow);
+  const hasLivePresence = useHasLivePresence({
+    sessionId: snapshot.sessionId ?? snapshot.summary?.sessionId,
+    fallback: snapshot.presence,
+  });
+  const [nativeHeaderFallback, setNativeHeaderFallback] = useState(false);
   /// A one-tab pane's row has no band: the transcript runs up under it (header/tabRow.ts `soloTab`, header.css).
   const soloTab = inTabRow && tabRow.soloTab === true;
   /// Lines in flow under the header (header/underHeader.ts): each renders when its flag is set; the
@@ -12801,6 +12807,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     shortcuts,
     setShell,
     inTabRow,
+    hasLivePresence,
+    nativeHeaderFallback,
+    setNativeHeaderFallback,
     header,
     soloTab,
     tabRow,
