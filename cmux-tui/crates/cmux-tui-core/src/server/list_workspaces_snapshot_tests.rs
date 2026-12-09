@@ -328,8 +328,13 @@ fn list_snapshot_memory() {
         pages * 4096
     }
     const HELD: usize = 20;
+    // `CMUX_LIST_SNAPSHOT_WORKSPACES` (default 1,500), with a tab and a third more per workspace.
+    let workspaces: usize = std::env::var("CMUX_LIST_SNAPSHOT_WORKSPACES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(1_500);
     let mux = Mux::new_for_test("snapshot-memory", SurfaceOptions::default());
-    for index in 0..1_500 {
+    for index in 0..workspaces {
         mux.new_workspace(
             Some(format!("Workspace {index}: a task an agent works on")),
             Some((80, 24)),
@@ -345,7 +350,7 @@ fn list_snapshot_memory() {
             })
             .collect::<Vec<_>>()
     });
-    for index in 0..2_000 {
+    for index in 0..workspaces * 4 / 3 {
         mux.new_tab_as(
             &crate::Actor::Daemon,
             Some(panes[index % panes.len()]),
@@ -384,7 +389,7 @@ fn list_snapshot_memory() {
     let after = resident();
     let each = after.saturating_sub(before) / HELD;
     eprintln!(
-        "LIST-SNAPSHOT-MEMORY 1500 workspaces, {tabs} tabs: {HELD} held snapshots took {} bytes \
+        "LIST-SNAPSHOT-MEMORY {workspaces} workspaces, {tabs} tabs: {HELD} held snapshots took {} bytes \
          resident, {each} bytes ({:.2} MiB) each",
         after.saturating_sub(before),
         each as f64 / (1024.0 * 1024.0)
