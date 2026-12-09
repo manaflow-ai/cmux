@@ -527,6 +527,7 @@ impl Brain {
         );
         let items_sources: Vec<&'static str> =
             items.iter().map(|i| source_name(&i.source)).collect();
+        let person_start_for = person_start_for(&items);
         let home = self
             .settings
             .home_view
@@ -911,6 +912,7 @@ impl Brain {
                 fast: self.turn_fast(&engine, family),
                 peer: None,
                 stop_condition: None,
+                person_start_for,
             },
             blocks,
             system_prompt,
@@ -3027,5 +3029,60 @@ impl Brain {
                 }
             }
         }
+    }
+}
+
+/// The client ids of the owner's messages among a turn's items: the passes through acpmux's fleet
+/// hold its start may spend (`SessionSpec::person_start_for`). Never another author's message.
+fn person_start_for(items: &[Queued]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|q| match &q.source {
+            Source::Message {
+                requires_approval: false,
+                client_msg_id,
+                ..
+            } if !client_msg_id.is_empty() => Some(client_msg_id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod person_start_tests {
+    use super::{Queued, Source, person_start_for};
+
+    fn message(id: &str, requires_approval: bool) -> Queued {
+        Queued {
+            text: "hi".to_owned(),
+            source: Source::Message {
+                seq: 1,
+                id: format!("m-{id}"),
+                remote: None,
+                requires_approval,
+                relay: None,
+                client_msg_id: id.to_owned(),
+            },
+            images: Vec::new(),
+            conversation: None,
+            logged: false,
+        }
+    }
+
+    /// Only the owner's messages name a fleet hold pass: never another author's, a note or one
+    /// with no client id.
+    #[test]
+    fn a_turn_names_only_the_owners_message_ids() {
+        let note = Queued {
+            source: Source::Note,
+            ..message("x", false)
+        };
+        let items = [
+            message("own-1", false),
+            message("other", true),
+            note,
+            message("", false),
+        ];
+        assert_eq!(person_start_for(&items), vec!["own-1".to_owned()]);
     }
 }

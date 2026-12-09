@@ -3818,6 +3818,15 @@ async fn dispatch_method(
             heap(|| hub.set_session_hold(&s, held)).await
         }
         method::MUX_FLEET_HOLD => hub.set_fleet_hold(&params),
+        // A pass through the fleet hold for the turn the person's message starts: only a
+        // connection the hold already lets through (the person, this host's app pane, the
+        // owner's phone) gets one (`hub/person_start.rs`).
+        method::MUX_PERSON_START_GRANT => {
+            if !(person_asks(conn) || conn.owner_phone_as_app(hub)) {
+                return Err(conn.person_only("granting a start through the fleet hold"));
+            }
+            hub.grant_person_start(&params)
+        }
         method::MUX_WATCH_TAKE_OVER => {
             super::chats::watch_take_over(hub, &params, conn.app_origin(hub)).await
         }

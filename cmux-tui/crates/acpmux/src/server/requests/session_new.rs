@@ -205,14 +205,19 @@ pub(super) async fn create(
     let succ = successor::find(hub, conn, &params, lineage.as_ref(), adopting).await?;
     let copy = succ.as_ref().and_then(|s| s.copy.clone()).unwrap_or_default();
     // A fleet hold lets only its allowlist start, by name or by harness family (`harness:codex`),
-    // unless the person asks (`hub/session_hold.rs`), here or on their phone.
+    // unless the person asks (`hub/session_hold.rs`), here or on their phone, or the start spends
+    // the pass the person's connection granted for the message its turn answers (a Chief's turn,
+    // `hub/person_start.rs`); a connection an agent may be behind, or a web one, spends none.
     if !adopting {
         let harness = succ.as_ref().and_then(|s| s.copy.as_ref()).and_then(|c| c.harness.clone());
         let family = hub.admission_family(harness.or_else(|| pick("harness")).as_deref()).await;
-        if let Some(refusal) = hub.fleet_hold_refuses_new(
+        let may_spend = !conn.agent_side() && !conn.origin.web_class();
+        if let Some(refusal) = hub.fleet_hold_refuses_start(
             pick("name").as_deref(),
             Some(&family),
             person_asks(conn) || app,
+            meta,
+            may_spend,
         ) {
             return Err(refusal);
         }

@@ -562,6 +562,9 @@ pub mod method {
     pub const MUX_SESSION_HOLD: &str = "_acpmux/session_hold";
     /// Set or read the fleet hold (`hub/session_hold.rs`).
     pub const MUX_FLEET_HOLD: &str = "_acpmux/fleet_hold";
+    /// The person's pass through the fleet hold for the turn one message starts
+    /// (`hub/person_start.rs`).
+    pub const MUX_PERSON_START_GRANT: &str = "_acpmux/person_start_grant";
     pub const MUX_KEEP: &str = "_acpmux/keep";
     pub const MUX_WATCH_TAKE_OVER: &str = "_acpmux/watch_take_over";
     /// A chat hands its Claude Code or Codex conversation to a terminal: once idle, its harness

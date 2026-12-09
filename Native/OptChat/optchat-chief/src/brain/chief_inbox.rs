@@ -94,6 +94,7 @@ impl Brain {
             fast: false,
             peer: None,
             stop_condition: None,
+            person_start_for: Vec::new(),
         };
         match self.agents.new_plain_session(&spec) {
             Ok(_) => (self.log)(&format!("chief inbox: made acpmux session {session}")),

@@ -326,6 +326,7 @@ mod wait_edges;
 // The person's prompts to a held chat wait to go in together (`person_hold.rs`).
 mod person_hold;
 mod person_prompt_at;
+pub(crate) mod person_start;
 mod personal_stats;
 #[cfg(test)]
 mod phone_floor_tests;
@@ -1507,6 +1508,8 @@ pub struct Hub {
     pub(super) surge_inbox: StdMutex<Option<bool>>,
     /// The fleet hold as its file last read (`session_hold.rs`).
     pub(crate) fleet_hold: StdMutex<session_hold::FleetHoldCache>,
+    /// The live passes through the fleet hold for the person's own turns (`person_start.rs`).
+    pub(crate) person_starts: StdMutex<person_start::PersonStartPasses>,
     /// Wakes the fleet hold's thaw task after a change (`session_hold.rs` `start_fleet_thaw`).
     pub(crate) fleet_thaw: Notify,
     /// Each chat's surge triage state between passes (`surge_triage.rs` `Journal`).
@@ -2028,6 +2031,7 @@ impl Hub {
             surge_triager: StdMutex::new(None),
             surge_inbox: StdMutex::new(None),
             fleet_hold: StdMutex::new(session_hold::FleetHoldCache::default()),
+            person_starts: StdMutex::new(person_start::PersonStartPasses::default()),
             fleet_thaw: Notify::new(),
             surge_triage_journals: StdMutex::new(HashMap::new()),
             surge_subscribers: Default::default(),

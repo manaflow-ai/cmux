@@ -399,6 +399,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_WAKE, Request),
         untyped(method::MUX_SESSION_HOLD, Request),
         untyped(method::MUX_FLEET_HOLD, Request),
+        untyped(method::MUX_PERSON_START_GRANT, Request),
         untyped(method::MUX_KEEP, Request),
         keyed::<params::WatchTakeOverParams>(method::MUX_WATCH_TAKE_OVER, Request),
         keyed::<params::ReleaseToWatchParams>(method::MUX_RELEASE_TO_WATCH, Request),

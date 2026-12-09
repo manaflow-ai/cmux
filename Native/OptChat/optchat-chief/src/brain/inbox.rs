@@ -492,6 +492,7 @@ impl Brain {
                     // An approver's word counts as the owner's (rights.rs).
                     requires_approval: !owner_msg && !lifts_floor,
                     relay,
+                    client_msg_id: message.client_msg_id.clone(),
                 },
             );
             // A waking message of the Chief conversation is a person's

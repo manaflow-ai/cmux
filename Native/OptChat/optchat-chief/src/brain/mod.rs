@@ -868,6 +868,10 @@ enum Source {
         /// (`relay.trustedAgents`): its turn may tell and spawn the Chief's
         /// own subagents. None for every other message.
         relay: Option<String>,
+        /// The message's client id: the key of the pass through acpmux's fleet hold its
+        /// sender's connection granted for the turn that answers it (acpmux
+        /// `hub/person_start.rs`); empty when it has none.
+        client_msg_id: String,
     },
     /// A child's report; its record turns `Reported` with this floor when logged.
     Child { session_id: String, floor: u64 },

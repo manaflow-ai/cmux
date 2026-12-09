@@ -45,6 +45,11 @@ pub struct SessionSpec {
     /// Claude Code it as a prompt Stop hook at every start, the hook `/goal` adds, so the agent
     /// goes on until it holds (goal.rs). None: it stops when its turn ends.
     pub stop_condition: Option<String>,
+    /// The client ids of the person's messages this session's turn answers
+    /// (`_meta.acpmux.personStartFor`): under acpmux's fleet hold the start spends the pass the
+    /// person's connection granted for one of them, so the person's own turn starts (acpmux
+    /// `hub/person_start.rs`). Empty for every session no person's message started.
+    pub person_start_for: Vec<String>,
 }
 
 /// The tag on every session the Chief itself runs (its turns and its
@@ -1347,8 +1352,15 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
     if let Some(condition) = &spec.stop_condition {
         meta[STOP_CONDITION] = json!(condition);
     }
+    if !spec.person_start_for.is_empty() {
+        meta[PERSON_START_FOR] = json!(spec.person_start_for);
+    }
     meta
 }
+
+/// acpmux's `_meta.acpmux` key naming the messages whose fleet hold passes a start may spend
+/// (acpmux `hub/person_start.rs` `META_KEY`). An acpmux from before the key ignores it.
+pub const PERSON_START_FOR: &str = "personStartFor";
 
 /// acpmux's session tag for its gateway class (acpmux `subrouter_priority.rs` `TAG`), and the
 /// class every Chief session asks for: its turns, its compactor, its subagents (local or on a
@@ -2170,6 +2182,31 @@ mod wait_start_tests {
         assert!(
             session_meta(&SessionSpec::default(), None)
                 .get("throwaway")
+                .is_none()
+        );
+    }
+}
+
+#[cfg(test)]
+mod person_start_tests {
+    use super::{PERSON_START_FOR, SessionSpec, session_meta};
+
+    /// A turn the person's message started names that message's pass for acpmux's fleet hold
+    /// (Leo-ask c5e5fc139e); every other session names none.
+    #[test]
+    fn only_a_turn_with_the_persons_messages_names_their_passes() {
+        let turn = SessionSpec {
+            name: "optchat-6b68ac4a-2008".to_owned(),
+            person_start_for: vec!["msg-a".to_owned(), "msg-b".to_owned()],
+            ..SessionSpec::default()
+        };
+        assert_eq!(
+            session_meta(&turn, None)[PERSON_START_FOR],
+            serde_json::json!(["msg-a", "msg-b"])
+        );
+        assert!(
+            session_meta(&SessionSpec::default(), None)
+                .get(PERSON_START_FOR)
                 .is_none()
         );
     }

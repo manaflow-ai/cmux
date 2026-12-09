@@ -1307,6 +1307,7 @@ impl Spawner {
             // goal.rs: the goal comes with the session (a prompt Stop hook at every start of its
             // Claude Code), so its first prompt is its work.
             stop_condition: goal.then(|| crate::goal::CONDITION.to_owned()),
+            person_start_for: Vec::new(),
         };
         // The folder the host made for its subagents is trusted up front, so
         // the user's first message in a subagent's pane is never held behind
