@@ -7,7 +7,7 @@ import Testing
 /// A person's divider drag reaches the pane contents that follow it their own way
 /// (`PaneResizeGestureFollowing`, a Chromium page): `true` on the first move, `false` once, after the
 /// release's spring landed, with the pane at its final frame. A click on the divider tells nothing.
-/// Leo, 2026-10-26: "resizing the panes it propagates so fucking slowly to the right side browser tab thing".
+/// Leo, 2026-10-26: "resizing the panes it propagates so slowly to the right side browser tab thing".
 @MainActor
 @Suite(.closesItsWindows)
 struct PaneResizeGestureTests {

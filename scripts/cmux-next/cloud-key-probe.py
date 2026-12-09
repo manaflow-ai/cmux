@@ -156,7 +156,8 @@ LOGIN_FILES = {
 
 # Installed software, by place: what the image build put in /opt, and the harnesses' plugin caches.
 # Only the harnesses' own caches in a home count: a project's `.claude/plugins` (in a workspace) is the person's.
-SHIPPED = re.compile(r"^/opt/|^/(?:root|home/[^/]+)/(?:\.codex/\.tmp/plugins|\.claude/plugins)/")
+# `~/.claude/plugins/data/` is not a cache: it is each plugin's own writable state (CLAUDE_PLUGIN_DATA), so a key there counts.
+SHIPPED = re.compile(r"^/opt/|^/(?:root|home/[^/]+)/(?:\.codex/\.tmp/plugins/|\.claude/plugins/(?!data/))")
 # An installed Python library's own tree under /opt: its source and test data name the `"refresh_token":` field (an
 # OAuth client library's grants), so that context is its public text there too. Prod 11-28 (run 46130359207): 6 of 8
 # clean-room findings were these. A key's name given a value stays a finding even here.

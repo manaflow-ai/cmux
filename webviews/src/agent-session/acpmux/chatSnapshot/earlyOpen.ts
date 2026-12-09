@@ -10,7 +10,7 @@
 // (`initialize`, then the chat's attach and its draft read, as direct.ts `askEarly` sends them), and
 // keeps every frame that comes back (`EarlyWire`); the bundle's socket takes them (earlyWire.ts):
 // each request of the bundle that is the same frame as one sent here is answered by that answer
-// instead of going out again (Leo, 2026-11-22: "where the fuck is the cached thing + delta + simply
+// instead of going out again (Leo, 2026-11-22: "where is the cached thing + delta + simply
 // showing the rendered appearance and the bare interactivity or whatever and then gradually loading
 // the rest in but still doing that asap"). Shared by the boot script and the bundle, so it imports
 // only modules that import nothing (attachParams.ts, initializeParams.ts).

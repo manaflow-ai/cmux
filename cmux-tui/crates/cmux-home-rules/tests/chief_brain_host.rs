@@ -385,3 +385,42 @@ fn the_heal_waits_for_the_turn_then_hands_off() {
     assert_eq!(op("heal_plan", json!({"action": "handOff"}))["healed"], json!(true));
     assert_eq!(op("heal_plan", json!({"action": "waitForHost"}))["healed"], json!(false));
 }
+
+fn owner_connected(home_opened: bool, host_ran_before: bool, k: Value) -> Value {
+    op(
+        "keeper_owner_connected",
+        json!({"homeOpened": home_opened, "hostRanBefore": host_ran_before, "keeper": k}),
+    )
+}
+
+/// 2026-12-07: a nightly replaced the host's binary five times; each time the
+/// relaunched app (Home not opened) never ran `ensure`, so nothing watched the
+/// running host, and once it handed off "between turns for an update" it
+/// stayed dead (tools.sock refused) until a person's message started it.
+#[test]
+fn the_owner_connecting_adopts_a_running_or_handed_off_host_without_home() {
+    let r = owner_connected(false, true, json!({"canStart": true, "runningPid": 7}));
+    assert_eq!(
+        r,
+        json!({"answer": "ifStarted", "effects": [{"kind": "start"}]}),
+        "a running host is adopted (the start reuses it) and watched"
+    );
+    let r = owner_connected(false, true, json!({"canStart": true}));
+    assert_eq!(
+        r["effects"],
+        json!([{"kind": "start"}]),
+        "a host that ran here and handed off for an update starts again"
+    );
+    let r = owner_connected(false, false, json!({"canStart": true}));
+    assert_eq!(r, json!({"answer": "no", "effects": []}), "a Chief never run stays off until Home opens");
+    let r = owner_connected(true, false, json!({"canStart": true}));
+    assert_eq!(r["effects"], json!([{"kind": "start"}]), "Home opened: as before");
+    let r = owner_connected(false, true, json!({"canStart": true, "shutdownMarker": true}));
+    assert_eq!(r["answer"], json!("no"), "a shut-down Chief stays off");
+    let r = owner_connected(
+        false,
+        true,
+        json!({"canStart": true, "hasWatch": true, "watchWatching": true}),
+    );
+    assert_eq!(r, json!({"answer": "yes", "effects": []}), "a watched host needs nothing");
+}

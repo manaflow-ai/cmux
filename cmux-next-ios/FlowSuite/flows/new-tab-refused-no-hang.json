@@ -1,0 +1,17 @@
+{
+  "id": "new-tab-refused-no-hang",
+  "title": "A new tab the Mac refuses never hangs and draws no card or alert: a chat's prompt sent meanwhile comes back to its composer with the Mac's reason in the chat's top toast and Send asks again; a terminal closes; a slow folder question is asked again",
+  "source": ["pr:73910", "pr:75735"],
+  "kit": ["CmuxMobileAgentChatTests/PendingTabAgentSourceTests", "CmuxMobileLiveTests/NoFolderAgentStartTests"],
+  "ui": ["NewChatRefusedUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+NewTabNow.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentSessionSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore+PageNotice.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/UITests/NewChatRefusedUITests.swift"
+  ]
+}

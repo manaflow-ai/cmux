@@ -3,7 +3,7 @@
 
 Every shelf run that reached its inputs compiled cmux-tui's `it` test binary cold, 635 crates with no cargo cache:
 5 to 12 min of a 5 to 13 min job, about 50 of the 257 shelf jobs an hour (2026-11-27). The seed builds the check's
-exact command and saves the dependencies to R2; both shelf jobs key with the same script and restore them first.
+exact command and saves the dependencies to R2; every shelf job (Nightly's gate too) key with the same script and restore them first.
 This pins:
 - each consumer keys with scripts/ci/app-store-shelf-cargo-key.sh and restores the target and registry from R2,
   bounded and continue-on-error, after the key and before the check, so a miss behaves as before;
@@ -25,7 +25,12 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 KEY_SCRIPT = "scripts/ci/app-store-shelf-cargo-key.sh"
 CHECK_SCRIPT = "scripts/ci/app-store-shelf-check.sh"
 SEED = "app-store-shelf-cargo-seed.yml"
-CONSUMERS = [("cmux-next-guards.yml", "app-store-shelf-pr"), ("app-store-shelf.yml", "shelf")]
+CONSUMERS = [
+    ("cmux-next-guards.yml", "app-store-shelf-pr"),
+    ("app-store-shelf.yml", "shelf"),
+    # Nightly's shelf gate rebuilt without the seed: 22.4 min median against 15.8 seeded (2026-12-01).
+    ("nightly.yml", "check-nightly-app-store-shelf"),
+]
 FLAG = re.compile(r'(CARGO_PROFILE_[A-Z_]+|CARGO_INCREMENTAL)="\$\{\1:-([^}]*)\}"')
 
 
@@ -38,12 +43,43 @@ def triggers(document: dict) -> dict:
     return document.get("on") or document.get(True) or {}
 
 
+def expand_composites(steps: list[dict]) -> list[dict]:
+    """A step that uses a local composite action reads as the action's own steps, in place.
+
+    The composite step's timeout bounds them all (a composite step takes no timeout-minutes of its own), and every
+    inner step must still continue on error; the caller's continue-on-error then covers a missing action file.
+    """
+    out: list[dict] = []
+    for step in steps:
+        uses = str(step.get("uses", ""))
+        action = ROOT / uses / "action.yml" if uses.startswith("./.github/actions/") else None
+        inner = []
+        if action is not None and uses != "./.github/actions/cache-restore" and action.is_file():
+            runs = yaml.safe_load(action.read_text(encoding="utf-8")).get("runs", {})
+            if runs.get("using") == "composite":
+                inner = runs.get("steps", [])
+        if not inner:
+            out.append(step)
+            continue
+        bounded = step.get("continue-on-error") is True and bool(step.get("timeout-minutes"))
+        for sub in inner:
+            sub = dict(sub)
+            if not bounded:
+                sub.pop("timeout-minutes", None)
+            elif "timeout-minutes" not in sub:
+                sub["timeout-minutes"] = step["timeout-minutes"]
+            if not bounded or sub.get("continue-on-error") is not True:
+                sub["continue-on-error"] = False
+            out.append(sub)
+    return out
+
+
 def check_consumer(document: dict, workflow: str, job: str) -> list[str]:
     failures: list[str] = []
     spec = document["jobs"].get(job)
     if spec is None:
         return [f"{workflow} has no {job} job; this guard is reading the wrong file"]
-    steps = spec.get("steps", [])
+    steps = expand_composites(spec.get("steps", []))
 
     def index(predicate) -> int:
         return next((i for i, step in enumerate(steps) if predicate(step)), -1)
@@ -111,7 +147,7 @@ def main() -> int:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print("ok: both App Store shelf jobs restore the seeded R2 cargo build under the check's own key")
+    print("ok: every App Store shelf job restores the seeded R2 cargo build under the check's own key")
     return 0
 
 

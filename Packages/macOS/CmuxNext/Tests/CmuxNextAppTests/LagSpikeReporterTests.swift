@@ -84,6 +84,41 @@ import Testing
         #expect(threads.onMain.withLock { $0 } == [false])
     }
 
+    /// About half of cmux NEXT's `MainThreadStall` events (2026-12-01..03; CMUXTERM-MACOS-44XQ, 44XS,
+    /// 44XZ, 468V) had no frames and 0 to 5 ms of main-thread CPU over 250 ms to 1.5 s in an inactive
+    /// app: the process was off the CPU, not running our code. Such a spike is not unattributed once
+    /// it has a stack, or once the main thread ran for a tenth of it.
+    @Test func aSpikeWithNoStackAndAnIdleMainThreadIsUnattributed() {
+        #expect(LagSpikeEvent.isUnattributed(duration: .milliseconds(1_170), cpu: .milliseconds(1), addresses: []))
+        #expect(LagSpikeEvent.isUnattributed(duration: .milliseconds(460), cpu: .zero, addresses: []))
+        #expect(!LagSpikeEvent.isUnattributed(duration: .milliseconds(460), cpu: .milliseconds(46), addresses: []), "a tenth of the wall time")
+        #expect(!LagSpikeEvent.isUnattributed(duration: .milliseconds(1_559), cpu: .milliseconds(737), addresses: []), "busy main thread")
+        #expect(!LagSpikeEvent.isUnattributed(duration: .milliseconds(1_345), cpu: .milliseconds(1), addresses: [0x1000]), "a blocked wait with its stack")
+        #expect(!LagSpikeEvent.isUnattributed(duration: .zero, cpu: .zero, addresses: []))
+        #expect(LagSpikeEvent(duration: .milliseconds(600), cpu: .milliseconds(2), addresses: []).isUnattributed)
+    }
+
+    /// The reporter counts an unattributed spike in the summary, never sends it, and leaves the
+    /// rate limiter's token for the next real spike.
+    @Test func anUnattributedSpikeIsCountedNotSentAndTakesNoToken() async {
+        let sent = SpikeRecorder()
+        let reports = SummaryReports()
+        let summary = StallSummaryRecorder(summary: StallSummary(), isEnabled: { true },
+                                           sink: { report, _ in reports.values.withLock { $0.append(report) } }, uptime: { 0 })
+        let reporter = LagSpikeReporter(limiter: LagSpikeRateLimiter(minimumNanos: 250 * Self.ms, capacity: 1, refillNanos: 60_000 * Self.ms),
+                                        isEnabled: { true }, summary: summary, sink: { sent.add($0) }, uptime: { 0 })
+        #expect(!reporter.noteStall(duration: .milliseconds(900), cpu: .milliseconds(1), addresses: []), "no stack, idle main thread")
+        #expect(!reporter.noteStall(duration: .milliseconds(100), cpu: .zero, addresses: []), "under the threshold")
+        #expect(reporter.noteStall(duration: .milliseconds(400), cpu: .milliseconds(380), addresses: []), "the token is still there")
+        let spikes = await sent.wait(for: 1)
+        #expect(spikes.map(\.duration) == [.milliseconds(400)])
+        summary.close()
+        let report = reports.values.withLock { $0.last }
+        #expect(report?.totalStalls == 3, "every stall is still counted")
+        #expect(report?.spikesSent == 1)
+        #expect(report?.spikesUnattributed == 1, "the short stall is no unattributed spike")
+    }
+
     @Test func reporterDoesNothingWhileReportingIsOff() {
         let reporter = LagSpikeReporter(limiter: LagSpikeRateLimiter(), isEnabled: { false }, sink: { _ in Issue.record("sent while off") })
         #expect(!reporter.noteStall(duration: .seconds(1), cpu: .seconds(1), addresses: []))
@@ -124,6 +159,11 @@ private nonisolated final class SpikeRecorder: Sendable {
 /// Which thread each sink call ran on (a class: `Mutex` cannot be captured).
 private nonisolated final class SinkThreads: Sendable {
     let onMain = Mutex<[Bool]>([])
+}
+
+/// Summary windows the recorder sent (a class: `Mutex` cannot be captured).
+private nonisolated final class SummaryReports: Sendable {
+    let values = Mutex<[StallSummaryReport]>([])
 }
 
 /// A fixed monotonic clock (a class: `Mutex` cannot be captured).

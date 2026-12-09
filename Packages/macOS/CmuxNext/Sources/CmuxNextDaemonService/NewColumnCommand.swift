@@ -66,6 +66,7 @@ public struct NewColumnCommand: Sendable {
             daemon.store.creations.noteReply(transaction, surface: created.surface)
             guard !daemon.store.creations.wasCancelled(transaction) else { throw PaneSplitCancelled() }
             await daemon.store.applied(transaction, connection: daemon.connection)
+            guard !daemon.store.creations.wasCancelled(transaction) else { throw PaneSplitCancelled() }
             return created
         }
     }

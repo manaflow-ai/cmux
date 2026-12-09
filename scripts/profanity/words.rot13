@@ -1,0 +1,29 @@
+# Profanity word list for scripts/check-profanity.py, ROT13-encoded so the
+# list itself never shows up in a search of the tree. Decode: `tr a-zA-Z n-za-mN-ZA-M`.
+# Format after decoding: <kind> <severity> <forms...>; kind is sub (inside a word),
+# tok (a whole word) or phrase (words in a row). Lines starting with # are comments.
+fho fgebat shpx
+gbx fgebat shx shxf shxvat shxva shd spx spxvat sphx cuhpx cuhpxvat rssvat shxpvat sxvat sxva sxa cuhx
+gbx fgebat fuvg fuvgf fuvggl fuvggvre fuvggvrfg fuvggvat fuvggrq fuvgr fuvgurnq fuvgurnqf fuvgfubj fuvgybnq fuvgybnqf fuvgfgbez fuvgcbfg fuvgubyr fuvgubyrf fuvgsrfg fuvgpbqr fuvgobk fuvggre ohyyfuvg ubefrfuvg qvcfuvg ongfuvg ncrfuvg puvpxrafuvg
+gbx fgebat phag phagf
+gbx fgebat zbgureshpxre pbpxfhpxre pbpxfhpxref
+gbx fgebat nffubyr nffubyrf nefrubyr nefrubyrf nffung nffungf nffjvcr
+gbx fgebat gjng gjngf jnax jnaxre jnaxref jnaxvat
+gbx fgebat juber juberf fyhg fyhgf qvyqb qvyqbf wvmm chffl chffvrf qvpxurnq qvpxurnqf
+gbx fgebat ovgpu ovgpurf ovgpul ovgpuvat fbabsnovgpu
+gbx fyhe snt sntf snttbg snttbgf avttre avttref avttn avttnf ergneq ergneqf ergneqrq genaal genaavrf fcvp fcvpf xvxr xvxrf puvax puvaxf tbbx tbbxf
+gbx zvyq qnza qnzarq qnzavg qnzzvg tbqqnza tbqqnzarq tbqqnzavg tbqqnzzvg
+gbx zvyq penc penccl penccrq penccvat pencybnq pencubyr
+gbx zvyq cvff cvffrq cvffvat cvffrf cvffl
+gbx zvyq nff nffrf qhzonff qhzonffrf wnpxnff wnpxnffrf fznegnff onqnff xvpxnff uneqnff yneqnff nefr
+gbx zvyq onfgneq onfgneqf obyybpxf ohttre ohttrerq ohttrevat
+gbx zvyq gheq gheqf qbhpur qbhpuront qbhpurontf fxnax gvgf gvggvrf obbof
+gbx zvyq jgs jgsf bzst fgsh tgsb yzsnb
+cuenfr zvyq jung gur uryy
+cuenfr zvyq gur uryy vf
+cuenfr zvyq gur uryy ner
+cuenfr zvyq uryy lrnu
+cuenfr zvyq uryy ab
+cuenfr zvyq oybbql uryy
+cuenfr zvyq gb uryy jvgu
+cuenfr zvyq tb gb uryy

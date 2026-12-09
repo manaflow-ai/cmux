@@ -1,4 +1,4 @@
-// c-1105ee4cc6 (Leo: "especially all the speed-related ones", "especially the f***ing typing-related speed
+// c-1105ee4cc6 (Leo: "especially all the speed-related ones", "especially the typing-related speed
 // ones"). The transcript's render count (acpmuxPerf `transcript`) is what the streaming benches and the
 // stream-render tests bound per streamed event. It counted each commit twice (a layout effect and the
 // render body under one name), so `transcript_per_stream_event` read 2.6 while the transcript committed
@@ -9,6 +9,7 @@ import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { installJsdomScroller } from "./support/jsdomScroller";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
+import { mountedSettled } from "./support/mountedSettled";
 
 const { turnView } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/turns"));
 
@@ -86,6 +87,9 @@ test("the transcript's render count counts each commit once", async () => {
   try {
     await draw(base);
     await settleReact();
+    // The count starts with the transcript at rest: the rows around the view mount over the frames
+    // after the open, each step a commit of its own and none an update's (mountedSettled.ts).
+    await mountedSettled(dom.window);
     acpmuxPerf.resetRenders();
     const last = base.length - 1;
     for (let update = 1; update <= UPDATES; update += 1) {

@@ -38,19 +38,12 @@ extension TabStripView: TitlebarPressDeciding {
 
     /// Room past + and its chooser while the strip is the window's titlebar, on top of the end gap: a crowded top row
     /// still leaves the window a grab area after the chevron, 50 pt to the window's edge at Default (end gap included).
-    /// A lower strip keeps only its end gap.
-    var titlebarTrailingRoom: CGFloat { actsAsTitlebar ? Metrics.scale(41).rounded() : 0 }
-
-    /// A press in `pane`'s tab row past this strip (its subview), in room the row keeps for buttons that do not show
-    /// now. While the strip is the titlebar that room is empty strip space, so the press moves the window, as in
-    /// Chromium. Option-drag drags the pane from the strip (PaneSwapDrag), so it never moves the window here.
-    public func trailingRowPress(atWindowPoint windowPoint: CGPoint, in pane: NSView) -> TitlebarPress {
-        guard !isHidden, actsAsTitlebar, NSApp.currentEvent?.modifierFlags.contains(.option) != true,
-              let container = pane.superview else { return .staysPut }
-        let point = pane.convert(windowPoint, from: nil)
-        guard point.x >= frame.maxX, point.y >= frame.minY, point.y < frame.maxY,
-              pane.hitTest(container.convert(windowPoint, from: nil)) === pane else { return .staysPut }
-        return .movesWindow
+    /// A lower strip keeps only its end gap. After a field in the row (the compact address bar layout) the page's
+    /// buttons follow the strip, and 41 pt of nothing between + and them read as a hole (Lucas 2026-12-04: "make this
+    /// space a bit less empty"): the room is 16 pt there, 30 pt from the chevron to the first button at Default.
+    var titlebarTrailingRoom: CGFloat {
+        guard actsAsTitlebar else { return 0 }
+        return Metrics.scale(PaneTabRowFieldRow.followsField(self) ? 16 : 41).rounded()
     }
 
     /// Whether a press at `point` (strip coordinates) is the window's: empty strip space while the strip is the

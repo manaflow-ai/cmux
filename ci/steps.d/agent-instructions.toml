@@ -1,0 +1,32 @@
+# Agent instruction files stay impersonal, undated and small (scripts/ci/agent_instructions.py). Every Claude, Codex,
+# Cursor and Gemini session loads AGENTS.md/CLAUDE.md/GEMINI.md and every skill description, and reads the pages they
+# link before it works. A per-person preamble ("<name>'s side, updated <date> ... add a line") or a dated header reads
+# as current long after it is not, and every byte costs every session. A file over budget today is in
+# scripts/ci/agent-instructions-budget.json and may only shrink. It reads only the files that route it (the
+# instruction files and plans/ pages), so a pull request is judged on the files it routes on (a link's target is the one exception: deleting a page an
+# instruction file links fails the next pull request that touches instruction files). Its tests run
+# from their linux-guard lane entry. About a second.
+[step.agent-instructions]
+job = "linux"
+pr_scope = false
+timeout = 120
+title = "Agent instructions: no per-person preambles or dated headers, within budget"
+about = "scripts/ci/agent_instructions.py: per-person preambles, 'add a line' directives, dated headers in instruction pages, auto-loaded files over budget, dead links, long skill descriptions; the tests run from their lane"
+inputs = [
+  "AGENTS.md",
+  "CLAUDE.md",
+  "GEMINI.md",
+  "**/AGENTS.md",
+  "**/CLAUDE.md",
+  "**/GEMINI.md",
+  ".cursor/**",
+  "skills/**/SKILL.md",
+  "plans/**.md",
+  "ci/steps.d/agent-instructions.toml",
+  "scripts/ci/agent_instructions.py",
+  "scripts/ci/agent-instructions-budget.json",
+  "tests/test_agent_instructions.py",
+]
+run = '''
+python3 -I scripts/ci/agent_instructions.py
+'''

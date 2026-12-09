@@ -130,7 +130,7 @@ fn sibling_of(node: &Node, target: PaneId) -> Option<PaneId> {
     }
 }
 
-pub(super) fn clamp_split_ratio(ratio: f32) -> f32 {
+pub(crate) fn clamp_split_ratio(ratio: f32) -> f32 {
     ratio.clamp(0.05, 0.95)
 }
 

@@ -95,7 +95,7 @@ class FeedNewPillCase: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = "300"
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS_LIVE"] = "\(liveHz)"
-        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore"]
         app.launch()
         let all = feedChipsAfterSetup(app)
         app.buttons[filter].firstMatch.tap()

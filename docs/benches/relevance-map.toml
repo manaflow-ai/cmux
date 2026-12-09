@@ -60,7 +60,8 @@ examples and backend/scripts read: no include_str! in src/, nothing in build.rs)
 scenario files whose runner is gone. design/ holds the sources generators read (design/icons, design/agent-icons:
 their outputs are committed where the app reads them, cmux-icons.json, AgentBrandCatalog+Generated.swift, brand.rs)
 and design pages. vault/ is the cmux-vault Go service (its own go.mod; the app's Rust uses cmux-vault-egress);
-capture-scratch/ holds screenshot replay output. No Xcode phase, Package.swift resource or build script copies any of them.
+capture-scratch/ holds screenshot replay output. cloud-ts/ is Cloud v2 (a Bun workspace: control plane, machine agent, clients and the
+cmux bridge a harness profile runs from the checkout). No Xcode phase, Package.swift resource or build script copies any of them.
 Prototypes/UiLayerHost is the debug UI-shell host: it consumes CmuxNext's CmuxNextUi* library products (Packages/macOS/CmuxNext/Package.swift),
 nothing in the app depends on it, so its Package.swift, Package.resolved and Resources/ are not the app's. The root .node-version* files are
 the Node pin setup-node and scripts/ci read; no app target reads them.
@@ -72,7 +73,7 @@ Test sources never ship: a Go `*_test.go` file only `go test` compiles, and cmux
 The root matrix.json is the iOS/network reliability case list (id, axis, suite, test, asserts, gate, status): the tests and CI read
 it; no Xcode phase, Package.swift resource, build script or include_str! does, so a change to it ships in no app.
 '''
-pattern = '^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|_test\.go$|^(cmuxTests|cmuxUITests)/|^matrix\.json$|\.gallery\.(ts|tsx|css)$|/gallery/'
+pattern = '^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch|cloud-ts)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|_test\.go$|^(cmuxTests|cmuxUITests)/|^matrix\.json$|\.gallery\.(ts|tsx|css)$|/gallery/'
 
 [[live_rule]]
 name = "WEB"
@@ -138,7 +139,6 @@ paths = [
   "cmux-tui/bindings/**",
   "Packages/macOS/CmuxNext/Sources/CmuxNextBridge/**",
   "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeRules.swift",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/WelcomeRule.swift",
   "**/*FFI*.swift",
 ]
 
@@ -213,7 +213,6 @@ budget = "bytes sent per sidebar row <= 2 KB at 1,104 rows x 5 Chiefs, 160 KB cm
 [[area]]
 name = "Swift↔Rust bridge"
 paths = [
-  "Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/WelcomeRule.swift",
   "cmux-tui/crates/cmux-home-rules",
   "cmux-tui/crates/cmux-app-ffi",
 ]
@@ -239,12 +238,6 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextBridge/SidebarMapping+Face.swi
 situations = ["bridge", "main-thread"]
 benches = ["ChiefFaceFlushBenchTests"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextBridgeTests"]
-
-[[area]]
-name = "Chief pictures"
-paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/ChiefMascotPicks.swift"]
-situations = ["main-thread"]
-benches = ["ChiefFaceFlushBenchTests"]
 
 [[area]]
 name = "Agent pane transport (daemon → pane)"
@@ -419,15 +412,15 @@ budget = "key 12 of a typed query tests at most 2% of 1.2M lines (50 agent tabs)
 name = "iOS workspace sync and live link"
 paths = ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive"]
 situations = ["main-thread"]
-benches = ["WorkspaceSyncPerformanceTests", "LinkSmoothnessBenchTests", "CloseTabRoundTripBench", "ResumeLiveBenchTests", "ResumeMatrixBenchTests", "TerminalLoadBench", "TranscriptReadFirstR1Bench", "mobile-flows"]
-tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter 'AcpmuxHubCatchUpTests|CloseTabRoundTripBench|WorkspaceSyncKnownTests'"]
-budget = "counts, not time: a catch-up chat list applies whole (2 rows in, 2 rows held: AcpmuxHubCatchUpTests); 1 round trip per tab close, 3 before (CloseTabRoundTripBench); 0 whole-tree reads on an unchanged same-Mac redial at 1,000 workspaces: 374 list bytes, not the 232,191-byte tree (WorkspaceSyncKnownTests)"
+benches = ["WorkspaceSyncPerformanceTests", "LinkSmoothnessBenchTests", "mobile-flows"]
+tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter 'WorkspaceSyncKnownTests'"]
+budget = "counts, not time: 0 whole-tree reads on an unchanged same-Mac redial at 1,000 workspaces, five unchanged lists under 2,000 bytes (WorkspaceSyncKnownTests)"
 
 [[area]]
 name = "iOS terminal"
 paths = ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal"]
 situations = ["main-thread"]
-benches = ["TerminalHistoryWindowBench", "TerminalScrollBenchUITests", "phone-speed"]
+benches = ["phone-speed"]
 tests = ["cargo run --release --locked --manifest-path scripts/bench/phone-speed/Cargo.toml -- check"]
 budget = "phone-speed-icount: Callgrind Ir per 10 operations within 10% of scripts/bench/phone-speed/baseline.tsv (echo-100 7,369,231; stream-100 7,863,191; rotate-100 46,123,281), and 10,000 lines of scrollback at most 1.2x 100 lines"
 
@@ -466,7 +459,7 @@ nightly = ["nightly-next-one", "build-sign-notarize-nightly", "nightly-reliabili
 name = "Settings schema and window"
 paths = ["schemas/settings", "Packages/macOS/CmuxNext/Sources/CmuxNextSettings", "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow", "cmux-tui/crates/cmux-config", "webviews/src/pages/settings"]
 situations = ["persisted-format"]
-benches = ["ChiefFaceFlushBenchTests", "webviews/bench/settings-search-visible-only.bench.ts", "webviews/bench/settings-cards-visible-only.bench.ts"]
+benches = ["ChiefFaceFlushBenchTests", "webviews/bench/settings-search-visible-only.bench.ts", "webviews/bench/settings-cards-visible-only.bench.ts", "webviews/bench/search-field-keystroke.bench.ts"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/pages/settings"]
 budget = "a 160 KB settings fileRoot never crosses the bridge per row (cmux#59531)"
 
@@ -506,6 +499,17 @@ budget = "per keystroke ≤ 2 ms at 5,000 models"
 # RFD 0199 section 8: keystroke p50 at 5,000 models at most 4x the p50 at 500 (fails open on a loaded host).
 run = ["cd webviews && bun bench/model-picker-search.bench.ts"]
 budget_s = 20.0
+
+[[area]]
+name = "Shared list search"
+paths = ["webviews/src/search", "webviews/bench/search-engine.bench.ts"]
+situations = ["main-thread"]
+benches = ["search-engine"]
+tests = ["cd webviews && bun test src/agent-session/acpmux/modelSearch.test.ts"]
+budget = "per keystroke p50 ≤ the plain includes filter on the same host at 10,000 and 100,000 items"
+# CMUX-2092: the one list search every webview list uses (src/search/engine.ts); fails open on a loaded host.
+run = ["cd webviews && bun bench/search-engine.bench.ts"]
+budget_s = 30.0
 
 [[area]]
 name = "cmux-next scripts and their tests"
@@ -852,7 +856,7 @@ paths = [
 ]
 benches = ["first-run-one-screen-nightly", "next-first-run-setup-nightly", "onboarding-new-person-production", "agent-shortcut-found-nightly"]
 tests = [
-  "swift test --package-path Packages/macOS/CmuxNext --filter 'FirstRunSetupTests|OnboardingAgentsStepTests|OnboardingAccountSignInTests|MessageChiefGlobalHotKeyTests'",
+  "swift test --package-path Packages/macOS/CmuxNext --filter 'FirstRunSetupTests|OnboardingAgentsStepTests|OnboardingAccountSignInTests'",
   "bash scripts/ci/run-webviews-tests.sh pages/onboarding/",
 ]
 budget = "each probe ok on the newest nightly run: a clean Mac reaches a first agent reply with at most one decision before the composer, and the agent shortcut is offered in one click"
@@ -1677,6 +1681,10 @@ name = "swift:CmuxConversationUI"
 paths = ["Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/**"]
 
 [[unit]]
+name = "swift:SQLite3"
+paths = ["Packages/iOS/CmuxConversation/Sources/SQLite3/**"]
+
+[[unit]]
 name = "swift:CmuxConversationCoreTests"
 paths = ["Packages/iOS/CmuxConversation/Tests/CmuxConversationCoreTests/**"]
 tests = ["swift test --package-path Packages/iOS/CmuxConversation --filter CmuxConversationCoreTests"]
@@ -1980,10 +1988,6 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextChiefMemory/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextChiefMemoryTests"]
 
 [[unit]]
-name = "swift:CmuxNextChiefPetWiring"
-paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/**"]
-
-[[unit]]
 name = "swift:CmuxNextChiefViews"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextChiefViews/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextChiefViewsTests"]
@@ -2102,6 +2106,11 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFavicons/**"]
 [[unit]]
 name = "swift:CmuxNextFeedClient"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFeedClient/**"]
+
+[[unit]]
+name = "swift:CmuxNextFeedback"
+paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFeedback/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextFeedbackTests"]
 
 [[unit]]
 name = "swift:CmuxNextFileGrid"
@@ -2405,6 +2414,10 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextTerminalGeometry/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextTerminalGeometryTests"]
 
 [[unit]]
+name = "swift:CmuxNextTerminalSharing"
+paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextTerminalSharing/**"]
+
+[[unit]]
 name = "swift:CmuxNextUiLayerPreview"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextUiLayerPreview/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextUiLayerPreviewTests"]
@@ -2563,6 +2576,11 @@ tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextDev
 name = "swift:CmuxNextErrorJournalTests"
 paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextErrorJournalTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextErrorJournalTests"]
+
+[[unit]]
+name = "swift:CmuxNextFeedbackTests"
+paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextFeedbackTests/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextFeedbackTests"]
 
 [[unit]]
 name = "swift:CmuxNextFilesTests"
@@ -2970,6 +2988,48 @@ paths = ["clients/ts/cloud/**"]
 tests = ["npm test --prefix clients/ts/cloud"]
 
 [[unit]]
+name = "node:cloud-ts"
+paths = ["cloud-ts/**"]
+tests = ["npm test --prefix cloud-ts"]
+
+[[unit]]
+name = "node:cloud-ts/apps/cli"
+paths = ["cloud-ts/apps/cli/**"]
+
+[[unit]]
+name = "node:cloud-ts/apps/cmux-bridge"
+paths = ["cloud-ts/apps/cmux-bridge/**"]
+
+[[unit]]
+name = "node:cloud-ts/apps/machine"
+paths = ["cloud-ts/apps/machine/**"]
+
+[[unit]]
+name = "node:cloud-ts/apps/tunnel"
+paths = ["cloud-ts/apps/tunnel/**"]
+
+[[unit]]
+name = "node:cloud-ts/apps/web"
+paths = ["cloud-ts/apps/web/**"]
+
+[[unit]]
+name = "node:cloud-ts/packages/client"
+paths = ["cloud-ts/packages/client/**"]
+
+[[unit]]
+name = "node:cloud-ts/packages/protocol"
+paths = ["cloud-ts/packages/protocol/**"]
+
+[[unit]]
+name = "node:cloud-ts/server/control"
+paths = ["cloud-ts/server/control/**"]
+
+[[unit]]
+name = "node:cloud-ts/server/edge"
+paths = ["cloud-ts/server/edge/**"]
+tests = ["npm test --prefix cloud-ts/server/edge"]
+
+[[unit]]
 name = "node:cmux-next-exact"
 paths = ["cmux-next-exact/**"]
 
@@ -3021,6 +3081,11 @@ paths = ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/**"]
 [[unit]]
 name = "swift:CmuxMobileLinkFFIFFILinux"
 paths = ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFIFFILinux/**"]
+
+[[unit]]
+name = "swift:CmuxMobileListKit"
+paths = ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileListKit/**"]
+tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter CmuxMobileListKitTests"]
 
 [[unit]]
 name = "swift:CmuxMobileLive"
@@ -3114,6 +3179,11 @@ tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter CmuxMob
 name = "swift:CmuxMobileLinkFFILinuxTests"
 paths = ["cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLinkFFILinuxTests/**"]
 tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter CmuxMobileLinkFFILinuxTests"]
+
+[[unit]]
+name = "swift:CmuxMobileListKitTests"
+paths = ["cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileListKitTests/**"]
+tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter CmuxMobileListKitTests"]
 
 [[unit]]
 name = "swift:CmuxMobileLiveTests"
@@ -4076,8 +4146,8 @@ dependents = ["cmux-app-ffi"]
 [[unit]]
 name = "rust:cmux-layout-reducer"
 paths = ["cmux-tui/crates/cmux-layout-reducer/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-layout-reducer", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-config -p cmux-tui -p cmux-tui-core -p cmux-tui-lib", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-layout-reducer-ffi"]
-dependents = ["cmux-config", "cmux-layout-reducer-ffi", "cmux-tui", "cmux-tui-core", "cmux-tui-lib"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-layout-reducer", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-config -p cmux-mobile-workspaces-list -p cmux-tui -p cmux-tui-core -p cmux-tui-lib", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-layout-reducer-ffi", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link-ffi"]
+dependents = ["cmux-config", "cmux-layout-reducer-ffi", "cmux-mobile-link-ffi", "cmux-mobile-workspaces-list", "cmux-tui", "cmux-tui-core", "cmux-tui-lib"]
 
 [[unit]]
 name = "rust:cmux-layout-reducer-ffi"
@@ -4159,6 +4229,18 @@ dependents = ["cmux-layout-reducer-ffi"]
 name = "rust:cmux-mobile-last-place"
 paths = ["cmux-tui/crates/cmux-mobile-last-place/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-mobile-last-place"]
+
+[[unit]]
+name = "rust:cmux-mobile-workspaces-list"
+paths = ["cmux-tui/crates/cmux-mobile-workspaces-list/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-mobile-workspaces-list", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link-ffi"]
+dependents = ["cmux-mobile-link-ffi"]
+
+[[unit]]
+name = "rust:cmux-mock-codex"
+paths = ["cmux-tui/crates/cmux-mock-codex/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-mock-codex", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui-lib"]
+dependents = ["cmux-tui-lib"]
 
 [[unit]]
 name = "rust:cmux-motion"
@@ -4677,8 +4759,8 @@ dependents = ["cmux-pool-pod", "cmux-tui", "cmux-tui-lib"]
 [[unit]]
 name = "rust:cmux-tui-platform"
 paths = ["cmux-tui/crates/cmux-tui-platform/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui-platform", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-agent-customize -p cmux-supervise-core -p cmux-tui -p cmux-tui-core -p cmux-tui-hooks -p cmux-tui-lib -p cmux-tui-util -p cmux-usage-patterns"]
-dependents = ["acpmux", "cmux-agent-customize", "cmux-supervise-core", "cmux-tui", "cmux-tui-core", "cmux-tui-hooks", "cmux-tui-lib", "cmux-tui-util", "cmux-usage-patterns"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui-platform", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-agent-customize -p cmux-browser-host -p cmux-supervise-core -p cmux-tui -p cmux-tui-core -p cmux-tui-hooks -p cmux-tui-lib -p cmux-tui-util -p cmux-usage-patterns"]
+dependents = ["acpmux", "cmux-agent-customize", "cmux-browser-host", "cmux-supervise-core", "cmux-tui", "cmux-tui-core", "cmux-tui-hooks", "cmux-tui-lib", "cmux-tui-util", "cmux-usage-patterns"]
 
 [[unit]]
 name = "rust:cmux-tui-remote-access"
@@ -5910,6 +5992,10 @@ name = "scripts:perf-bench"
 paths = ["scripts/perf-bench/**"]
 
 [[unit]]
+name = "scripts:profanity"
+paths = ["scripts/profanity/**"]
+
+[[unit]]
 name = "scripts:react-doctor"
 paths = ["scripts/react-doctor/**"]
 
@@ -6103,6 +6189,10 @@ name = "tests:fixtures"
 paths = ["tests/fixtures/**"]
 
 [[unit]]
+name = "tests:intree-windows"
+paths = ["tests/intree-windows/**"]
+
+[[unit]]
 name = "tests:passkeys"
 paths = ["tests/passkeys/**"]
 
@@ -6251,6 +6341,11 @@ paths = ["webviews/src/agent-session/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/agent-session"]
 
 [[unit]]
+name = "web:annotations"
+paths = ["webviews/src/annotations/**"]
+tests = ["bash scripts/ci/run-webviews-tests.sh src/annotations"]
+
+[[unit]]
 name = "web:apps"
 paths = ["webviews/src/apps/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/apps"]
@@ -6356,9 +6451,9 @@ paths = ["webviews/src/protocol/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/protocol"]
 
 [[unit]]
-name = "web:review-brief"
-paths = ["webviews/src/review-brief/**"]
-tests = ["bash scripts/ci/run-webviews-tests.sh src/review-brief"]
+name = "web:search"
+paths = ["webviews/src/search/**"]
+tests = ["bash scripts/ci/run-webviews-tests.sh src/search"]
 
 [[unit]]
 name = "web:shiki-packed"
@@ -6709,6 +6804,38 @@ name = "clients:ts"
 paths = ["clients/ts/**"]
 
 [[unit]]
+name = "cloud-ts:apps"
+paths = ["cloud-ts/apps/**"]
+
+[[unit]]
+name = "cloud-ts:bench"
+paths = ["cloud-ts/bench/**"]
+
+[[unit]]
+name = "cloud-ts:docs"
+paths = ["cloud-ts/docs/**"]
+
+[[unit]]
+name = "cloud-ts:e2e"
+paths = ["cloud-ts/e2e/**"]
+
+[[unit]]
+name = "cloud-ts:packages"
+paths = ["cloud-ts/packages/**"]
+
+[[unit]]
+name = "cloud-ts:server"
+paths = ["cloud-ts/server/**"]
+
+[[unit]]
+name = "cloud-ts:test"
+paths = ["cloud-ts/test/**"]
+
+[[unit]]
+name = "cloud-ts:(top level)"
+paths = ["cloud-ts/*"]
+
+[[unit]]
 name = "cmux-browser:overlay"
 paths = ["cmux-browser/overlay/**"]
 
@@ -6767,6 +6894,10 @@ paths = ["cmux-next-ios/contract/**"]
 [[unit]]
 name = "cmux-next-ios:design"
 paths = ["cmux-next-ios/design/**"]
+
+[[unit]]
+name = "cmux-next-ios:docs"
+paths = ["cmux-next-ios/docs/**"]
 
 [[unit]]
 name = "cmux-next-ios:reliability-matrix"

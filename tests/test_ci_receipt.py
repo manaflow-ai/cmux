@@ -464,6 +464,20 @@ class Produce(unittest.TestCase):
                                  .split("=", 1)[1])
             self.assertEqual(receipt["head"], committed)
 
+    def test_the_scratch_merge_worktree_is_full_from_a_sparse_checkout(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, git = self.repo(scratch)
+            (repo / "deep").mkdir()
+            (repo / "deep" / "f").write_text("x")
+            git("add", "deep")
+            git("commit", "-qm", "deep")
+            git("sparse-checkout", "set", "--cone", "nothere")
+            self.assertFalse((repo / "deep" / "f").exists())
+            into = Path(scratch) / "work"
+            ci_receipt.add_full_worktree(repo, into, git("rev-parse", "HEAD"))
+            self.assertEqual((into / "deep" / "f").read_text(), "x")
+            self.assertEqual((into / "a").read_text(), "1")
+
     def test_tested_head_is_the_snapshot_parent_with_the_same_tree(self):
         with tempfile.TemporaryDirectory() as scratch:
             repo = Path(scratch)

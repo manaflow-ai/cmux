@@ -2,7 +2,7 @@ import CmuxNextActions
 @testable import CmuxNextPalette
 import Testing
 
-/// The palette as a way into Settings (Leo 2026-11-22: "SURELY A FUCKING SETTINGS PAGE IS A
+/// The palette as a way into Settings (Leo 2026-11-22: "Surely a settings page is a
 /// SOLVABLE PROBLEM"): every setting row the palette finds by name also opens the Settings page at
 /// that row. Cmd-Return (Show in Settings) on a row that edits in place; Return on a row the palette
 /// has no values for (a list), which only the Settings page edits.

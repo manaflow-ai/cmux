@@ -3,8 +3,10 @@
 //! acpmux's placement says it has room, as before; when it is busy and AutoCloud is on here
 //! (`cloud.autoCloud`, default off), a machine its owner enrolled in AutoCloud that is idle
 //! (`autocloud_enroll.rs`); else a new Cloud VM (the hybrid start where it is on). Never a
-//! machine that is not enrolled. With Cloud off or signed out, the
-//! chat starts here as before; with no acpmux daemon here, a new Cloud VM when signed in. The same `place_mode::decide` as acpmux's `_acpmux/chat_place`,
+//! machine that is not enrolled. With AutoCloud on, the new Cloud VM is the person's agent VM,
+//! the one their login is on (`agent_vm.rs`), so new chats reuse that login. With Cloud off or
+//! signed out, the chat starts here as before; with no acpmux daemon here, a new Cloud VM when
+//! signed in. The same `place_mode::decide` as acpmux's `_acpmux/chat_place`,
 //! from the same verdict (its host rows carry `autoCloud` since chat_place v2).
 
 use acpmux::place_mode::{self, Facts, Place, PlaceMode};
@@ -14,6 +16,10 @@ use serde_json::Value;
 use super::super::cloud_start_chat::Machine;
 use super::super::{GlobalArgs, OutputMode};
 use super::{Route, Start, hybrid_start};
+use agent_vm::AgentVm;
+
+#[path = "agent_vm.rs"]
+mod agent_vm;
 
 /// The `--on` word that asks for Auto by name.
 pub(super) const AUTO: &str = "auto";
@@ -75,6 +81,47 @@ pub(super) fn pick(
     }
 }
 
+/// With AutoCloud on, Auto's new Cloud VM becomes the person's agent VM, the one their login is
+/// on ([`agent_vm`]): two chats in a row land on one VM, and a VM still being made keeps the
+/// chat here rather than making a second. `listed` (the app's `cloud list-machines`) is read
+/// only then. Off, or any other route: as `pick` gave it.
+pub(super) fn on_agent_vm(
+    route: Option<Route>,
+    why: String,
+    auto_cloud: bool,
+    lane: bool,
+    listed: impl FnOnce() -> Result<Value, Value>,
+) -> (Option<Route>, String) {
+    if !auto_cloud || route != Some(Route::Cloud(Machine::New)) {
+        return (route, why);
+    }
+    // A lane start (`--brief`) keeps a machine of its own (RFD 0063: one VM per agent); only
+    // the person's own chats share the agent VM.
+    if lane {
+        return (route, why);
+    }
+    let pick = listed().map_or(AgentVm::On(Machine::New), |listed| agent_vm::pick(&listed));
+    match pick {
+        AgentVm::On(Machine::Target(id)) => {
+            (Some(Route::Cloud(Machine::Target(id))), format!("{why}; on your agent VM"))
+        }
+        AgentVm::On(machine) => (Some(Route::Cloud(machine)), why),
+        AgentVm::Making => (
+            None,
+            "this Mac is busy, and your agent VM is still being made, so it starts here".into(),
+        ),
+    }
+}
+
+/// `--on cloud` with AutoCloud on: the person's agent VM ([`agent_vm`]), or a new one when they
+/// have none. None: it is still being made (the caller refuses, retryable, never a second VM).
+pub(super) fn agent_vm_for_cloud(listed: &Value) -> Option<Machine> {
+    match agent_vm::pick(listed) {
+        AgentVm::On(machine) => Some(machine),
+        AgentVm::Making => None,
+    }
+}
+
 /// The route Auto gives `start`, or `Route::Here`. A Cloud route says why on stderr.
 pub(super) fn route(global: &GlobalArgs, start: &Start) -> Route {
     if !applies(start) {
@@ -84,7 +131,10 @@ pub(super) fn route(global: &GlobalArgs, start: &Start) -> Route {
     // hybrid start's own read, so none here.
     let account = || hybrid_start::account_now(global);
     let verdict = super::super::agents::chat::chat_place_verdict(global);
-    let (route, why) = pick(verdict, account, acpmux::placement::auto_cloud_on());
+    let auto_cloud = acpmux::placement::auto_cloud_on();
+    let (route, why) = pick(verdict, account, auto_cloud);
+    let listed = || super::super::cloud_start_chat::app_machines(global);
+    let (route, why) = on_agent_vm(route, why, auto_cloud, start.brief.is_some(), listed);
     // Said for a start here too: a host signed out of Cloud, or one with room, starts here, and
     // its caller learns which (a lane host read three silent starts here as Auto never trying).
     if let Some(line) = said(global.output, &why) {

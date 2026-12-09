@@ -1,6 +1,6 @@
 // Nothing animates out of the view (cmuxterm-hq docs/design/transcript-animation-rules.md, rule 1:
 // "inside the view only"; hq#18682). Leo, 2026-11-22: "your chat folds or whatever, i scroll down,
-// some bullshit ABOVE folds...? and plays an animation!? so there's some bullshit animation where i
+// some nonsense ABOVE folds...? and plays an animation!? so there's some nonsense animation where i
 // dont expect it to be, which is horrendous."
 //
 // The transcript's overscan mounts up to four viewports of rows the reader cannot see, and each row's

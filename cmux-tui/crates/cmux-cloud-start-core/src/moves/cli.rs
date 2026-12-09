@@ -43,8 +43,11 @@ pub struct Answer {
     pub transfer_id: Option<String>,
     /// `link sync pull`'s `sync_conflict`: the paths changed on both sides.
     pub conflicts: Vec<String>,
-    /// `link agent move`'s `machine_outdated`: the daemon it is about, `source` or `target`.
+    /// `link agent move`'s `machine_outdated` or call refusal: the daemon it is about, `source` or `target`.
     pub side: Option<String>,
+    /// `link agent move`: the step that failed (`state`, `gate`, `bulk_sync`, `connect`, `begin`,
+    /// `frozen_sync`, `receive`, `copy`, `finish`, `commit`, `give_back`, `resolve`).
+    pub failed_step: Option<String>,
     /// `link machine update`: whether the machine's cmux-tui changed.
     pub updated: bool,
     /// `link machine update`: the build the machine runs after it; with
@@ -171,6 +174,7 @@ pub fn parse(output: &Output) -> (Answer, Option<Map<String, Value>>) {
             _ => Vec::new(),
         },
         side: string(&object, "side"),
+        failed_step: string(&object, "failed_step"),
         updated: boolean(&object, "updated").unwrap_or(false),
         build: string(&object, "build"),
         not_older: boolean(&object, "not_older").unwrap_or(false),
@@ -498,6 +502,15 @@ pub enum Call {
         #[serde(default)]
         login: bool,
     },
+    /// `link agent preflight`: whether the machine would take the chat, asked before anything of
+    /// the move runs ([`super::target_ask`]).
+    AgentMovePreflight {
+        from: String,
+        surface: u64,
+        to: String,
+        #[serde(default)]
+        vm_kind: Option<String>,
+    },
     /// `link machine update`: `--to-bundled`, and with `--if-older` only onto an older build.
     MachineUpdate {
         socket: String,
@@ -776,6 +789,28 @@ pub fn invocation(call: &Call) -> Invocation {
             }
             plain(args)
         }
+        Call::AgentMovePreflight { from, surface, to, vm_kind } => {
+            let surface = surface.to_string();
+            let mut args = words(&[
+                "link",
+                "agent",
+                "preflight",
+                "--from-socket",
+                from,
+                "--surface",
+                &surface,
+                "--to-socket",
+                to,
+            ]);
+            if let Some(kind) = vm_kind {
+                args.extend(words(&["--vm-kind", kind]));
+            }
+            Invocation {
+                args,
+                timeout_seconds: Some(super::target_ask::TIMEOUT_SECONDS),
+                min_timeout_seconds: None,
+            }
+        }
         Call::MachineUpdate { socket, to_bundled, if_older } => {
             let mut args = words(&["link", "machine", "update", "--socket", socket]);
             if *to_bundled {
@@ -1037,6 +1072,8 @@ pub enum Reading {
     StartChatPlan,
     StartChatCopy,
     StartChatTrust,
+    /// `link agent preflight`: the answer and its [`super::target_ask::Verdict`].
+    AgentMovePreflight,
     /// The answer object itself, else a bad answer's.
     Reservation,
 }
@@ -1069,6 +1106,15 @@ pub fn read(reading: Reading, output: &Output) -> Value {
             let trust = start_chat_trust(&answer, object.as_ref());
             reply.insert("answer".into(), to_value(&answer));
             reply.insert("trust".into(), to_value(&trust));
+        }
+        Reading::AgentMovePreflight => {
+            let verdict = super::target_ask::verdict(&answer, object.as_ref());
+            reply.insert("answer".into(), to_value(&answer));
+            if let Some(refusal) = verdict.refusal() {
+                reply.insert("refusal".into(), Value::String(refusal.to_owned()));
+            }
+            super::target_ask::name_agent(object.as_ref(), &mut reply);
+            reply.insert("verdict".into(), to_value(&verdict));
         }
         Reading::Reservation => {
             reply.insert("answer".into(), to_value(&answer));

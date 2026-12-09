@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 import UIKit
@@ -182,7 +183,7 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
                     ScrollView {
                         emptyState.containerRelativeFrame([.horizontal, .vertical])
                     }
-                    .refreshable { await refresh() }
+                    .cmuxRefreshable { await refresh() }
                 } else {
                     emptyState
                 }

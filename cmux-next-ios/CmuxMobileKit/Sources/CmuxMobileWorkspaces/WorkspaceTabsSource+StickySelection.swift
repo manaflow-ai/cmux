@@ -2,8 +2,8 @@
 import CmuxMobileModel
 import Foundation
 
-/// The tab on screen stays on screen (Leo, 2026-11-21: "i lost connection with cosmic gray or some shit
-/// refreshed or the connection fucking lagged and then it brought me out of the terminal tab and into a
+/// The tab on screen stays on screen (Leo, 2026-11-21: "i lost connection with cosmic gray or some stuff
+/// refreshed or the connection lagged and then it brought me out of the terminal tab and into a
 /// browser tab").
 ///
 /// A reconnect, a resync or a partial tree can publish the workspace without the tab the person is on.
@@ -50,8 +50,9 @@ extension WorkspaceTabsSource {
             return releaseHold(workspace)
         }
         if linked, heldGraceDone {
-            // Gone for good: its neighbour, as a closed tab's.
+            // Gone for good: its neighbour, as a closed tab's, and the toast says so.
             selectedTabID = Self.neighbour(at: held.index, in: workspace.tabs)?.id
+            heldTabGone(held.tab)
             return releaseHold(workspace)
         }
         if linked { startHoldClock() } else { stopHoldClock() }

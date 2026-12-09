@@ -76,6 +76,12 @@ public final class ActionRegistry {
     /// leaves the palette, menus and context menus, and a run is refused with this reason (the
     /// person's own choice, not `DisabledFeatures`). Owners add theirs with `addSettingOffReason` (docks, hang reports too).
     @ObservationIgnored public var settingOffReason: @MainActor (ActionID) -> String? = { _ in nil }
+    /// Native onboarding mode guard: when set, only actions returning `true` may execute from menus,
+    /// toolbars, sidebar buttons, context menus, palette, or keyboard shortcuts. Disallowed actions
+    /// are also disabled in the macOS menu bar while onboarding is open.
+    @ObservationIgnored public var onboardingActionAllowed: (@MainActor (ActionID, ActionInvocation) -> Bool)?
+    /// Called when `perform(...)` rejects an action via `onboardingActionAllowed` (never on passive menu validation).
+    @ObservationIgnored public var onOnboardingActionRejected: (@MainActor (ActionID, ActionInvocation) -> Void)?
     /// Debug-only actions: offered to the person only while Internal Developer Mode is on, to scripts
     /// wherever developer tools exist (`DebugActionGate`). The App installs the setting's read.
     @ObservationIgnored public var debugActions = DebugActionGate()

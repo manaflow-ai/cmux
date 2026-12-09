@@ -44,15 +44,31 @@ function firstLine(script: string): string {
 const same = (left: WorktreeRecipe | null, right: WorktreeRecipe | null) =>
   JSON.stringify(left) === JSON.stringify(right);
 
+const MEMORY = "worktreeSetup";
+type Seen = {
+  projects: WorktreeProject[];
+  unavailable: boolean;
+  path: string | null;
+  recipe: ResolvedWorktreeRecipe | null;
+};
+/** The draft a remembered card shows: what `load` sets from the same answers. */
+const seenDraft = (seen: Seen | undefined): WorktreeRecipe =>
+  seen?.recipe?.saved ?? seen?.projects.find((row) => row.path === seen.path)?.saved ?? {};
+
 export function WorktreeSetupCard() {
   const store = useStore();
   const projectLabel = useId();
-  const [projects, setProjects] = useState<WorktreeProject[] | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
-  const [path, setPath] = useState<string | null>(null);
-  const [recipe, setRecipe] = useState<ResolvedWorktreeRecipe | null>(null);
-  const [draft, setDraft] = useState<WorktreeRecipe>({});
-  const [includeText, setIncludeText] = useState("");
+  // What the card showed when it was last drawn (a section visited again): its list, project and
+  // recipe draw in the first frame, the reads below replace them, and the fields stay locked until
+  // the selected project's read answers, as on a first visit.
+  const [account] = useState(() => store.cardAccount());
+  const [seen] = useState(() => store.recallCard<Seen>(MEMORY));
+  const [projects, setProjects] = useState<WorktreeProject[] | null>(seen?.projects ?? null);
+  const [unavailable, setUnavailable] = useState(seen?.unavailable ?? false);
+  const [path, setPath] = useState<string | null>(seen?.path ?? null);
+  const [recipe, setRecipe] = useState<ResolvedWorktreeRecipe | null>(seen?.recipe ?? null);
+  const [draft, setDraft] = useState<WorktreeRecipe>(() => seenDraft(seen));
+  const [includeText, setIncludeText] = useState(() => (seenDraft(seen).include ?? []).join("\n"));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The path whose recipe read has answered (or failed): until it is the selected one, the fields
@@ -66,7 +82,12 @@ export function WorktreeSetupCard() {
       setProjects(result.projects);
       setUnavailable(result.unavailable);
       if (!result.unavailable) setError(result.error);
-      setPath((current) => current ?? result.projects[0]?.path ?? null);
+      // A remembered project the fresh list no longer has gives way to the list's first.
+      setPath((current) =>
+        current !== null && result.projects.some((row) => row.path === current)
+          ? current
+          : (result.projects[0]?.path ?? null),
+      );
     });
     return () => {
       live = false;
@@ -99,6 +120,12 @@ export function WorktreeSetupCard() {
       reads.current += 1;
     };
   }, [path, load]);
+
+  // Remembered only while the recipe is the selected project's, so a revisit never pairs them wrong.
+  useEffect(() => {
+    if (projects && loaded === path)
+      store.rememberCard(MEMORY, account, { projects, unavailable, path, recipe } satisfies Seen);
+  }, [store, account, projects, unavailable, path, recipe, loaded]);
 
   const edited = useMemo(() => savedRecipe({ ...draft, include: includeText.split(/\r?\n/) }), [draft, includeText]);
   const stored = savedRecipe(recipe?.saved ?? project?.saved ?? {});

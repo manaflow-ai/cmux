@@ -1,6 +1,6 @@
 // Every keyboard-shortcut hint in the web UI is drawn by one component: <KeyHint> (ui/KeyHint.tsx)
 // in React, keyHintElement (ui/keyHintModel.ts) in DOM code. Leo 2026-11-22, on a tooltip's "^⌘M"
-// plate: "fucking go pick the best and centralize our shit."
+// plate: "go pick the best and centralize our stuff."
 //
 // This refuses ad-hoc key-hint markup anywhere else under src/:
 //   a. a JSX <kbd> element;

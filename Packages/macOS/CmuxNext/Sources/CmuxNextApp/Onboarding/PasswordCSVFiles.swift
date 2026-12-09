@@ -3,6 +3,7 @@ import CmuxNextDesign
 import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextBrowserImport
+import CmuxNextOnboarding
 import Foundation
 import UniformTypeIdentifiers
 import os

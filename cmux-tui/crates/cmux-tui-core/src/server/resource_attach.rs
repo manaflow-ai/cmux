@@ -56,6 +56,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
+// Extensions' terminal.attach: apps::routing, unix-only like every app module, is its one caller.
+#[cfg(unix)]
 #[path = "app_terminal_attach.rs"]
 pub(crate) mod app_terminal_attach;
 
@@ -827,6 +829,10 @@ pub(super) fn start_sidebar_resource_attach(
         .stack_size(RESOURCE_WORKER_STACK_BYTES)
         .spawn(move || {
             let mut sequence = 0u64;
+            // A rendered sidebar cannot leave a row out: a remote device's ends, before any frame,
+            // once a workspace is incognito (`incognito_remote.rs`).
+            let mut incognito = super::incognito_remote::StreamFilter::start(&worker_mux, client);
+            let mut ended = false;
             if !send_resource_uncursored_stream_item(
                 &worker_writer,
                 &start.outbound,
@@ -852,7 +858,21 @@ pub(super) fn start_sidebar_resource_attach(
                 && start.outbound.is_open()
                 && !start.canceled.load(Ordering::Acquire)
             {
-                let item = match start.attachment.stream.recv_until_interrupted(&interrupt) {
+                // A remote device's waits for a frame a quarter second at a time, so it ends soon
+                // after a workspace turns incognito, frame or not.
+                let next = if incognito.remote() {
+                    start.attachment.stream.recv_timeout(std::time::Duration::from_millis(250))
+                } else {
+                    start.attachment.stream.recv_until_interrupted(&interrupt)
+                };
+                if incognito.hides_a_workspace(&worker_mux) {
+                    let hint = Some("a workspace is incognito on the Mac; attach again later");
+                    let end = resource_stream_end(&start.stream_id, "closed", None, hint, None);
+                    let _ = worker_writer.send_terminal(&end, &start.outbound);
+                    ended = true;
+                    break;
+                }
+                let item = match next {
                     Ok(RenderAttachFrame::Frame(frame)) => {
                         render_state.patch(&start.attachment.sidebar_view_id, &frame)
                     }
@@ -877,7 +897,8 @@ pub(super) fn start_sidebar_resource_attach(
                 }
                 sequence = sequence.saturating_add(1);
             }
-            if worker_writer.is_open()
+            if !ended
+                && worker_writer.is_open()
                 && start.outbound.is_open()
                 && !start.canceled.load(Ordering::Acquire)
             {

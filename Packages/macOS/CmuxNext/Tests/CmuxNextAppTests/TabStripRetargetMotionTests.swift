@@ -6,8 +6,8 @@ import CmuxNextTestSupport
 import QuartzCore
 import Testing
 
-/// Leo 2026-11-15 (CMUX-571): "it should be instant even under load and the f***ing tab not knowing where it should
-/// go/the animation not knowing wtf to do is so f***ing stupid". A strip change that comes while an earlier one still
+/// Leo 2026-11-15 (CMUX-571): "it should be instant even under load and the tab not knowing where it should
+/// go/the animation not knowing to do is so stupid". A strip change that comes while an earlier one still
 /// moves the tabs (two tabs opened, one of them closed a moment later, with the main thread busy in between) must take
 /// every tab straight from where it shows to its new place: no tick moves an edge away from its target, none passes it
 /// (motion-first-principles-DESIGN.md principle 5: overshoot is 0 px), and neighbours that move keep the gap between

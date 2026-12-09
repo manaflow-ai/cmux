@@ -229,7 +229,17 @@ impl Daemon {
         // (`claude`, `codex`), which names the native store the chat's files travel from.
         let mut agent_env = agent_env;
         let family = agent_env.as_object_mut().and_then(|env| env.remove("FAMILY"));
+        let controlled =
+            vars.iter().find(|(key, _)| *key == "CMUX_BIN").is_some_and(|(_, path)| {
+                std::fs::read_to_string(path).is_ok_and(|script| script.contains("--duress-owned"))
+            });
+        if controlled {
+            place_process_control::install(&home);
+        }
         let mut profile = json!({"argv": ["python3", fake], "env": agent_env});
+        if controlled {
+            place_process_control::profile(&home, &mut profile, fake);
+        }
         if let Some(family) = family {
             profile["family"] = family;
         }
@@ -252,7 +262,11 @@ impl Daemon {
                 json!({"listen": format!("127.0.0.1:{port}"), "token": "5a".repeat(32)});
         }
         std::fs::write(home.join("config.json"), config.to_string()).expect("config");
-        let mut command = daemon_env::command(&home, daemon_env::Agents::StandIn, &[]);
+        let mut command = if controlled {
+            place_process_control::command(&home)
+        } else {
+            daemon_env::command(&home, daemon_env::Agents::StandIn, &[])
+        };
         if let Some(path) = path {
             command.env("PATH", path);
         }
@@ -328,6 +342,15 @@ impl Daemon {
 
 impl Drop for Daemon {
     fn drop(&mut self) {
+        if place_process_control::enabled(&self.home) {
+            // Resume/kill owned paused children even during a fixture assertion unwind.
+            if std::thread::panicking() {
+                let _ =
+                    std::panic::catch_unwind(|| place_process_control::signal(&self.home, "KILL"));
+            } else {
+                place_process_control::signal(&self.home, "KILL");
+            }
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.home);
@@ -378,6 +401,8 @@ mod host_drain;
 mod move_matrix;
 #[path = "transfer_cli/move_shapes.rs"]
 mod move_shapes;
+#[path = "transfer_cli/place_cancel_matrix.rs"]
+mod place_cancel_matrix;
 #[path = "transfer_cli/place_duress.rs"]
 mod place_duress;
 #[path = "transfer_cli/place_set.rs"]
@@ -407,3 +432,6 @@ mod session_move_target_ask;
 mod synced_pins_drafts;
 #[path = "transfer_cli/view_latency.rs"]
 mod view_latency;
+
+#[path = "transfer_cli/place_process_control.rs"]
+mod place_process_control;

@@ -14,6 +14,7 @@ import CmuxNextDesign
 import CmuxNextFocusUI
 import CmuxNextLayout
 import CmuxNextAppCore
+import CmuxNextOnboarding
 import CmuxNextSettings
 
 /// One window: sidebar, titlebar, and the content of the workspace it shows.
@@ -41,7 +42,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     private(set) lazy var reservedContent = WorkspaceSpareSlot<WorkspaceContentController>(owner: "WorkspaceSpare", on: services.mainWork, wanted: { [weak self] in
         self.map { $0.services.windows.active === $0 && $0.content != nil && $0.services.daemon.reservesWorkspace && $0.services.windows.deferredWindows.isEmpty && $0.services.memoryPressure.allowsWarming() } ?? false
     }, reserve: { [weak self] in
-        self.flatMap { $0.services.agentTabs.reserveWorkspace(on: $0.services.daemon, cwd: WorkspaceSpawn().startFolder(roomFolder: $0.services.machines.local.store.profile($0.state.profileID)?.defaults?.cwd, local: true, daemonDefault: NewTerminalStart.defaultFolder(on: $0.services.daemon))) }
+        self.flatMap { $0.services.agentTabs.reserveWorkspace(on: $0.services.daemon, cwd: WorkspaceSpawn().startFolder(roomFolder: $0.services.machines.local.store.profile($0.state.profileID)?.defaults?.cwd, local: true, daemonDefault: NewTerminalStart.defaultFolder(on: $0.services.daemon)), targetSize: windowSinglePaneContentSize($0)) }
     }, build: { [weak self] model in
         self.map { window in BenchSpans.measure("cmdN.reserved.build.init") { WorkspaceContentController(workspace: model, daemon: window.services.daemon, services: window.services, state: window.state, parked: true, parentThemeScope: window.themeScope) } }
     }, mount: { [weak self] content in
@@ -178,7 +179,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         services.keyRouter.creationInputCoordinator.windowClosed(window) // a new terminal's keyboard claim goes with it
         stopShortcutHints()
         (window as? ShellWindow)?.overlayLayer.teardown()
-        focusApplier.teardown()
+        focusApplier.teardown(); root.paintHold.cancel()
         workspaceObservation?.cancel()
         sidebarObservation?.cancel()
         titleObservation?.cancel()
@@ -223,11 +224,10 @@ final class WindowController: NSWindowController, NSWindowDelegate {
 
     private func observeWorkspace() {
         let machines = services.machines
-        let cloud = services.cloud
         let windows = services.windows
         let state = state
         workspaceObservation = Task { [weak self] in
-            for await _ in ObservationStream({ Self.readShowInputs(state, cloud: cloud, machines: machines, windows: windows) }) {
+            for await _ in ObservationStream({ Self.readShowInputs(state, machines: machines, windows: windows) }) {
                 self?.showWorkspace(requested: state.workspaceID)
                 // A parked terminal (the classic migration's background workspaces) starts on its first show.
                 if let id = state.workspaceID, let (workspace, daemon) = machines.workspace(id: id) { daemon.wakeParkedTabs(in: workspace) }
@@ -254,9 +254,8 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Reads what `showWorkspace` depends on (the request, each machine's workspace list): O(machines), no id list.
-    private static func readShowInputs(_ state: WindowState, cloud: CloudService, machines: MachineRegistry, windows: WindowManager) {
-        _ = (state.workspaceID, state.page, state.machineID, cloud.hasLoadedMachines, multiViewEnabled, LayoutTunables.dockedWorkspaces.value)
-        _ = creationKey(state, cloud, machines)
+    private static func readShowInputs(_ state: WindowState, machines: MachineRegistry, windows: WindowManager) {
+        _ = (state.workspaceID, state.page, state.machineID, multiViewEnabled, LayoutTunables.dockedWorkspaces.value)
         _ = windows.registry.members(of: state.id)
         for daemon in machines.daemons { _ = (daemon.store.isLoaded, daemon.store.workspaces.count) }
     }
@@ -278,9 +277,8 @@ final class WindowController: NSWindowController, NSWindowDelegate {
             parked[id] = nil
             controller.teardown()
         }; prewarm.prune { id, controller in !unlisted.contains(id) && machines.workspace(id: id)?.0 === controller.workspace } // and a warm-up's
-        if state.page.map(showTopPage) == true || showCreation() { return arrangeOnScreen() }
+        if state.page.map(showTopPage) == true { return arrangeOnScreen() }
         if let requested, let (workspace, daemon) = machines.workspace(id: requested) { return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
-        if requested != nil, state.machineID != MachineRegistry.localID, isWaiting(for: state.machineID) || showPausedMachine(state.machineID) { return }
         if let requested, services.windows.claims.awaits(requested, in: state.id) { return content == nil ? showConnecting() : () }  // keeps the request
         let members = services.windows.registry.members(of: state.id)
         if let (workspace, daemon) = members.lazy.compactMap({ machines.workspace(id: $0) }).first { state.shownVia = "showWorkspace-fallback"; return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
@@ -303,11 +301,6 @@ final class WindowController: NSWindowController, NSWindowDelegate {
                 if self?.content != nil { return }
             }
         }
-    }
-
-    private func isWaiting(for machineID: String) -> Bool {
-        let cloud = services.cloud, session = services.machines.session(machineID)
-        return CloudWorkspaceWait(signedIn: cloud.isSignedIn || cloud.auth.isRestoring, machinesLoaded: cloud.hasLoadedMachines, machineLive: session?.machine.status.isLive, mirrored: session?.daemon.store.isLoaded == true).waits
     }
 
     private func show(_ workspace: WorkspaceModel, on daemon: DaemonService) {
@@ -392,6 +385,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         // next key window is known on the next main-actor turn.
         Task { @MainActor [weak self] in
             guard let self, let window = self.window else { return }
+            self.services.onboarding.immersiveController?.handleWindowDidResignKey(window)
             self.services.notifications.focusDidSettle(self.focus.state, in: self) // the new key window may be its page's
             WindowKeyFamily.windowResignedKey(window, newKey: NSApp.keyWindow, owner: { $0.parent ?? $0.sheetParent },
                                               presenters: self.content?.panes.values.map { $0 as any SurfacePresenter } ?? [],
@@ -402,20 +396,23 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     func windowWillBeginSheet(_ notification: Notification) { focus.send(.overlayOpened(.sheet)) }
     func windowDidEndSheet(_ notification: Notification) { focus.send(.overlayClosed(.sheet)) }
 
-    func windowDidMove(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove() }
+    func windowDidMove(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove(); if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) } }
     func windowDidEndLiveResize(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove() }
     /// A resize with no live resize (Zoom, macOS tiling, an Accessibility client such as Rectangle,
     /// a display change) keeps the origin and never ends a live resize: it saves here (#25568).
     func windowDidResize(_ notification: Notification) {
+        if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) }
         guard window?.inLiveResize != true else { return }
         services.windows.recordSaver.geometryDidChange(state)
     }
     func windowDidChangeScreen(_ notification: Notification) {
-        services.windows.recordSaver.geometryDidChange(state)
+        services.windows.recordSaver.geometryDidChange(state, moved: false)
         BackdropImageStore.shared.desktop.windowDidChange()
+        if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) }
     }
+    func windowDidMiniaturize(_ notification: Notification) { if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) } }
     /// Shown, unhidden or uncovered: the desktop picture behind it may be another one now, and tabs an agent drove off screen come back.
-    func windowDidChangeOcclusionState(_ notification: Notification) { BackdropImageStore.shared.desktop.windowDidChange(); if let window { services.browserHost?.tabs.windowDidChangeOcclusion(window) }; services.windows.recordSaver.launchImages.windowsChanged() }
+    func windowDidChangeOcclusionState(_ notification: Notification) { BackdropImageStore.shared.desktop.windowDidChange(); if let window { services.browserHost?.tabs.windowDidChangeOcclusion(window); services.onboarding.immersiveController?.handleWindowGeometryEvent(window) }; services.windows.recordSaver.launchImages.windowsChanged() }
 
     var sidebarObservation: Task<Void, Never>?
 
@@ -526,7 +523,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     /// Every frame stays on the test screen in an agent screenshot launch, whichever path sets it
     /// (`WindowPlacement.containedOnTestScreen`), and is kept as given with no display (`constrainsToScreen`).
     override func setFrame(_ frameRect: NSRect, display flag: Bool) { ResizeStepTimes.windowStep(self) { super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag) } }
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { WindowPlacement.constrainsToScreen ? super.constrainFrameRect(frameRect, to: screen) : frameRect }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { WindowPlacement.constrainsToScreen ? super.constrainFrameRect(frameRect, to: WindowPlacementFallback.screenContaining(frameRect, fallback: screen)) : frameRect }
 
     /// The traffic lights, found once (`StandardWindowButtons`, cx-8w027.25).
     private var standardButtons = StandardWindowButtons()
@@ -557,6 +554,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         super.addChildWindow(childWin, ordered: place)
         if WindowOverlayLayer.isContent(childWin) { overlayLayer.evaluate() }
         WindowOverlayHost.childWindowsDidChange(of: self)
+        (windowController as? WindowController)?.services.onboarding.opticalScalerRegistry.syncIfTransformed(parent: self)
         if childWin.isChromiumPageWindow, let c = windowController as? WindowController { c.services.notifications.focusDidSettle(c.focus.state, in: c) } // a page window that took the keys first (a chat still loading) holds them only now, with no key change: look again (cmux#46908)
     }
     override func removeChildWindow(_ childWin: NSWindow?) { if let childWin { super.removeChildWindow(childWin); ChildWindowPolicy.release(childWin) } } // nil from AppKit is ignored; a panel off this window gets its own full screen behavior back
@@ -584,6 +582,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
             let blocks = pendingAfterLayout
             pendingAfterLayout.removeAll()
             for block in blocks { block() }
+            (windowController as? WindowController)?.services.onboarding.opticalScalerRegistry.syncIfTransformed(parent: self)
         }
         overlayLayer.windowDidLayout()
     }

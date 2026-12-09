@@ -21,6 +21,7 @@ use crate::codex_auth_file::{self, AccessFile};
 use cmux_json::JsonSet as _;
 
 mod background;
+pub(crate) mod broker_cache;
 mod catalog;
 mod message_phases;
 mod provider;
@@ -30,10 +31,25 @@ mod usage_limits;
 mod usage_limits_tests;
 pub use usage_limits::{is_plan_snapshot, read_usage_limits, usage_limits};
 
+/// Why the bridge says the app-server stopped when its process ended (its output closed).
+pub const EXITED: &str = "it exited";
+
+/// Whether `message` is the bridge's answer to a request its app-server's exit left open
+/// ("codex app-server stopped: it exited", with the hub's stderr line after it or not): the
+/// Codex form of `agent::AGENT_CLOSED`. A request the bridge fails for another reason (its
+/// broker, a sign-in) says "stopped" with that reason and is not this.
+pub fn says_server_exited(message: &str) -> bool {
+    message
+        .strip_prefix("codex app-server stopped: ")
+        .and_then(|why| why.strip_prefix(EXITED))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
+}
+
 /// The cmux-codex-acp translator, with Codex's background terminals beside
 /// it (`background.rs`).
 pub struct Translator {
     inner: cmux_codex_acp::Translator,
+    broker_cache: Option<String>,
     background: Mutex<background::Background>,
     catalog: Mutex<catalog::Catalog>,
     message_phases: Mutex<message_phases::MessagePhases>,
@@ -238,10 +254,21 @@ impl Translator {
         self.provider.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn outgoing(&self, mut out: Vec<Out>) -> Vec<Out> {
+        if let Some(root) = &self.broker_cache {
+            for item in &mut out {
+                if let Out::Server(request) = item {
+                    broker_cache::add_to_request(request, root);
+                }
+            }
+        }
+        self.provider().outgoing(out)
+    }
+
     /// One message from the hub.
     pub fn from_client(&self, msg: &Value) -> Vec<Out> {
         let out = self.translate_client(msg);
-        self.provider().outgoing(out)
+        self.outgoing(out)
     }
 
     fn translate_client(&self, msg: &Value) -> Vec<Out> {
@@ -320,7 +347,7 @@ impl Translator {
             return out;
         }
         let out = self.translate_server_line(raw);
-        self.provider().outgoing(out)
+        self.outgoing(out)
     }
 
     fn translate_server_line(&self, raw: &Value) -> Vec<Out> {
@@ -484,15 +511,39 @@ impl Translator {
 
 /// Whether `program args...` runs `codex app-server`: a program named `codex`,
 /// `codex-<x>` or `<x>-codex` (a renamed build such as `cmux-codex`; any
-/// extension) and whose first argument that is not a global
+/// extension), or a gateway launcher's `codex` ([`is_launcher`]: `sr2 codex`),
+/// whose first argument that is not a global
 /// option is `app-server`, with no app-server subcommand after it. Global
 /// options before the subcommand (`-c key=value`, `--enable x`, `-p profile`)
 /// take one value each.
 pub fn is_launch(program: &str, args: &[String]) -> bool {
+    if is_launcher(program, args.first().map(String::as_str)) {
+        return runs_app_server(args.get(1..).unwrap_or_default());
+    }
     let name = Path::new(program).file_stem().and_then(|n| n.to_str()).unwrap_or("");
     if !(name == "codex" || name.starts_with("codex-") || name.ends_with("-codex")) {
         return false;
     }
+    runs_app_server(args)
+}
+
+/// Whether `program first ...` runs Codex through a gateway launcher that passes the rest of its
+/// words to codex: sr2's CLI (`sr2 codex app-server`, or `subrouter2 codex ...`). The launcher
+/// picks the codex binary and its route, so a launch keeps it whole: the words after `codex` are
+/// Codex's own (`agent::command` edits only those), and `CODEX_PATH` does not replace it.
+pub fn is_launcher(program: &str, first: Option<&str>) -> bool {
+    let name = Path::new(program).file_stem().and_then(|n| n.to_str()).unwrap_or("");
+    matches!(name, "sr2" | "subrouter2") && first == Some("codex")
+}
+
+/// `is_launcher` for a profile's argv.
+pub fn is_profile_launcher(argv: &[String]) -> bool {
+    argv.split_first()
+        .is_some_and(|(program, args)| is_launcher(program, args.first().map(String::as_str)))
+}
+
+/// Whether codex's own `args` run the app-server (`is_launch`).
+fn runs_app_server(args: &[String]) -> bool {
     let mut i = 0;
     while let Some(a) = args.get(i) {
         if a == "app-server" {
@@ -536,6 +587,13 @@ pub fn translator_for_person(for_person: bool) -> Arc<Translator> {
 }
 
 pub(crate) fn translator_with(prompt_suggestions: bool) -> Arc<Translator> {
+    translator_with_broker_cache(prompt_suggestions, None)
+}
+
+pub(crate) fn translator_with_broker_cache(
+    prompt_suggestions: bool,
+    broker_cache: Option<String>,
+) -> Arc<Translator> {
     Arc::new(Translator {
         inner: cmux_codex_acp::Translator::new(Options {
             client_name: "acpmux".into(),
@@ -545,6 +603,7 @@ pub(crate) fn translator_with(prompt_suggestions: bool) -> Arc<Translator> {
             prompt_suggestions,
             ..Options::default()
         }),
+        broker_cache,
         background: Mutex::default(),
         catalog: Mutex::default(),
         message_phases: Mutex::default(),

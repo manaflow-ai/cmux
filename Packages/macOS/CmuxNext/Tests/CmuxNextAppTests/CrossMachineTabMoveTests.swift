@@ -1,7 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
-import CmuxNextCloud
 @testable import CmuxNextDaemon
+import CmuxNextRemote
 import Foundation
 import Testing
 
@@ -10,7 +10,7 @@ import Testing
 /// session; page: the same page and route) and the original closes, as a terminal moves by
 /// reference. It was refused ("Browser tabs cannot move to a workspace on another machine yet.").
 /// This Mac is a real cmux-tui daemon; the other machine is a second real daemon reached as the app
-/// reaches a machine's link socket (`DaemonService.start(remote:)`), as in ``CloudMoveTests``.
+/// reaches a machine's link socket (`DaemonService.start(remote:)`).
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
 struct CrossMachineTabMoveTests {
     @Test func aBrowserTabReopensOnTheOtherMachineOnTheSamePage() async throws {
@@ -97,12 +97,12 @@ struct CrossMachineTabMoveTests {
     @MainActor
     final class World {
         let services: AppServices
-        let machine: CloudMachineSession
+        let machine: SSHMachineSession
         let macConnection: DaemonConnection
         let macPane: PaneModel
         let target: WorkspaceModel
 
-        init(services: AppServices, machine: CloudMachineSession, macConnection: DaemonConnection, macPane: PaneModel, target: WorkspaceModel) {
+        init(services: AppServices, machine: SSHMachineSession, macConnection: DaemonConnection, macPane: PaneModel, target: WorkspaceModel) {
             self.services = services
             self.machine = machine
             self.macConnection = macConnection
@@ -185,7 +185,8 @@ struct CrossMachineTabMoveTests {
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
         services.windows.ordersWindowsIn = false
-        let machine = CloudMoveTests.machine(services, cli: URL(fileURLWithPath: "/usr/bin/false"), root: root)
+        let host = try SSHHost(destination: SSHDestination(parsing: "test@xmove.invalid")).named("There")
+        let machine = SSHMachineSession(host: host, binary: URL(fileURLWithPath: "/usr/bin/false"), paths: SSHPaths(root: root), environment: { [:] }, mainWork: services.mainWork)
         services.machines.add(machine)
         defer {
             for controller in services.windows.controllers { controller.window?.close() }

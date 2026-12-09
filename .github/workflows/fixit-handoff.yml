@@ -9,7 +9,7 @@ run-name: fixit-handoff ${{ inputs.sha }} ${{ inputs.check }}
 # checks its revert on the tip; `land` (the routing App's token) pushes that revert to the branch when it is clear
 # and not a teammate's, else opens the revert's own pull request for next-autoland. vars.FIXIT_HANDOFF: 0 turns it
 # off, `pr` never pushes the branch directly.
-# check=cargo (the cmux-tui-lib cargo check; Leo, 2026-11-29: "this is lint level shit you would've seen block
+# check=cargo (the cmux-tui-lib cargo check; Leo, 2026-11-29: "this is lint level stuff you would've seen block
 # scompiles and thereforeshouldnt merge"): find first tries the compiler's machine fixes on the tip and keeps one that
 # makes the check green (`patched`); land commits that patch instead of a revert.
 on:
@@ -43,7 +43,7 @@ env:
 jobs:
   find:
     if: ${{ (vars.FIXIT_HANDOFF || '1') != '0' && github.ref_name == 'feat-cmux-next' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # About 15 type checks at most (a bisect over up to 64 commits, the tip, the revert), each an install and a check.
     # cargo: a cold cmux-tui-lib check first (about 10 min), then each probe is incremental in the kept target dir.
     timeout-minutes: ${{ inputs.check == 'cargo' && 90 || 45 }}
@@ -121,7 +121,7 @@ jobs:
   land:
     needs: find
     if: ${{ (vars.FIXIT_HANDOFF || '1') != '0' && github.ref_name == 'feat-cmux-next' && (needs.find.outputs.culprit != '' || needs.find.outputs.patched == 'true') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 15
     environment:
       name: ci-routing-agent

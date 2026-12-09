@@ -93,7 +93,15 @@ pub(crate) fn cause_label() -> Option<String> {
 /// The cause of a client's `_acpmux/shutdown`: an update's or a take-over's handover, else a
 /// meant stop.
 pub(crate) fn shutdown_cause(reason: &str, restart: bool) -> StopCause {
-    if restart || reason.starts_with("handover") || reason.contains("update") {
+    // The app's version handoff ("app: version handoff: another build (build A -> B)") stops this
+    // daemon so the new build's starts: an update, whose chats' waiting retries the next daemon
+    // restores. Read as a meant stop, it settled every waiting rate-limit continuation for good
+    // (2026-12-02 07:47Z: 15 Antigravity chats stranded for 21 h).
+    if restart
+        || reason.starts_with("handover")
+        || reason.contains("update")
+        || reason.contains("version handoff")
+    {
         StopCause::Update(reason.to_owned())
     } else {
         StopCause::Intentional(reason.to_owned())
@@ -155,6 +163,20 @@ pub(crate) fn status(home: &Path) -> Value {
 fn owner_app() -> Value {
     crate::owner_exit::current_pid()
         .map_or(Value::Null, |pid| json!({"pid": pid, "gone": crate::owner_exit::owner_gone()}))
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod shutdown_cause_tests {
+    use super::*;
+
+    #[test]
+    fn the_apps_version_handoff_is_an_update() {
+        let reason =
+            "app: version handoff: another build (build c56e475d9 2026-12-02 -> 1e8c3 2026-12-02)";
+        assert!(matches!(shutdown_cause(reason, false), StopCause::Update(_)));
+        assert!(matches!(shutdown_cause("handover: another daemon", false), StopCause::Update(_)));
+        assert!(matches!(shutdown_cause("cli: acpmux shutdown", false), StopCause::Intentional(_)));
+    }
 }
 
 /// The owner record in `home`, if any.

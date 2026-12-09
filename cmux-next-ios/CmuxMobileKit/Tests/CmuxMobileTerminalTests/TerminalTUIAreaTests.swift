@@ -13,8 +13,8 @@ import UIKit
 /// has no room for push the app's header (vim's first lines, htop's meters,
 /// Claude Code's banner) off the top. With the keyboard down the rows must be
 /// the room the clip has, in a tab or standalone. With the keyboard up the
-/// grid keeps those rows (the keyboard never resizes the Mac's terminal,
-/// `TerminalKeyboardNoResizeTests`) and the cursor's row stays on screen.
+/// app gets the rows above the keyboard (`TerminalKeyboardTUIResizeTests`)
+/// and redraws in them; its first row and the cursor's row are on screen.
 @MainActor
 @Suite(.serialized) struct TerminalTUIAreaTests {
     /// A full-screen app on the phone's own grid (no Mac grid), as vim.
@@ -31,18 +31,34 @@ import UIKit
 
         func start(_ handler: @escaping @MainActor (TerminalSessionEvent) -> Void) { self.handler = handler }
         func send(_ bytes: Data) {}
-        func resize(columns: Int, rows: Int) { resizes.append(rows) }
+        /// A full-screen app redraws its screen for the rows it is given.
+        func resize(columns: Int, rows: Int) {
+            resizes.append(rows)
+            if isAlternateScreen { draw() }
+        }
         func stop() { handler = nil }
 
         func enterTUI() {
             isAlternateScreen = true
             handler?(.connection(.attached))
             handler?(.alternateScreen(true))
+            handler?(.output(Data("\u{1B}[?1049h".utf8)))
+            draw()
+        }
+
+        private func draw() {
             let body = cursorAtBottom
                 ? "HEADER box top\u{1B}[2;1HHEADER title\u{1B}[3;1HHEADER box bottom"
                 : "HEADER\u{1B}[2;1H~"
-            handler?(.output(Data(("\u{1B}[?1049h\u{1B}[H\u{1B}[2J" + body).utf8)))
+            handler?(.output(Data(("\u{1B}[H\u{1B}[2J" + body).utf8)))
             if cursorAtBottom { placeInputOnLastRow() }
+        }
+
+        /// The app quits: the primary screen (a shell) is back.
+        func leaveTUI() {
+            isAlternateScreen = false
+            handler?(.output(Data("\u{1B}[?1049l".utf8)))
+            handler?(.alternateScreen(false))
         }
 
         /// The input line on the last row of the grid the page claimed (the
@@ -166,56 +182,49 @@ import UIKit
         #expect(area.height - grid.height < cell, "the app's rows leave a row of the area empty. \(where_)")
     }
 
-    /// Keyboard up: the grid keeps `rows` (its keyboard-down height), the
-    /// terminal area still starts under the toolbar, and the row Ghostty
-    /// draws the cursor on is inside the area (the lift moves the grid down
-    /// only as far as that needs).
-    static func expectKeepsRowsWithKeyboardUp(_ page: Page, _ state: String, areaTop: CGFloat, rows: CGFloat) throws {
+    /// Keyboard up, past the resize's settle: the app has the rows above the
+    /// keyboard (fewer than `rows`, its keyboard-down height) and drew in
+    /// them. The terminal area starts under the toolbar, the app's first row
+    /// is its top row (nothing clipped, nothing pinned over it) and the
+    /// cursor's row is inside the area.
+    static func expectRedrawnAboveKeyboard(_ page: Page, _ state: String, areaTop: CGFloat, rows: CGFloat) throws {
         let view = try #require(page.screen.view)
         let host = try #require(page.screen.surface.superview, "\(state): the surface has no TUI host")
         let clip = try #require(host.superview?.superview, "\(state): the TUI host has no clip")
         let area = clip.convert(clip.bounds, to: view)
         let grid = host.convert(host.bounds, to: view)
         let surface = page.screen.surface
+        let cell = surface.cellSize.height
         let cursor = surface.visibleCursorCell.map { surface.convert($0, to: view) }
         let where_ = "\(state): area \(area), grid \(grid), cursor \(cursor.map { "\($0)" } ?? "none"), \(page.screen.debugState)"
         let drawnCursor = try #require(cursor, "the cursor is not drawn. \(where_)")
         #expect(abs(area.minY - areaTop) < 0.5, "the terminal area starts under the toolbar. \(where_)")
-        #expect(abs(grid.height - rows) < 0.5, "the keyboard changed the app's rows (\(rows) pt before). \(where_)")
+        #expect(grid.height < rows - 0.5, "the keyboard did not give the app fewer rows (\(rows) pt before). \(where_)")
+        #expect(grid.minY >= area.minY - 0.5, "the app's first row is clipped under the toolbar. \(where_)")
+        #expect(grid.maxY <= area.maxY + 0.5, "the app's last row is under the composer. \(where_)")
+        #expect(area.height - grid.height < cell, "the app's rows leave a row of the area empty. \(where_)")
         #expect(drawnCursor.minY >= area.minY - 0.5 && drawnCursor.maxY <= area.maxY + 0.5, "the cursor's row is off screen. \(where_)")
     }
 
-    /// The top exception: the app's first row is on screen at the top of the
-    /// area, drawn there by the grid itself or by the pinned header (which
-    /// shows the host's first rows of the presented frame), and the cursor's
-    /// row is on screen below the header and above the composer.
-    static func expectHeaderAndCursorVisible(_ page: Page, _ state: String) throws {
+    /// What the page shows is one contiguous slice of the app's grid: the
+    /// host (the surface's rows, nothing over them) fills the area from its
+    /// top, the app's first row (its redraw at the new rows) is in it, and
+    /// so is the cursor's row.
+    static func expectContiguousSliceWithCursor(_ page: Page, _ state: String) throws {
         let screen = page.screen
         let view = try #require(screen.view)
         let host = try #require(screen.surface.superview, "\(state): the surface has no TUI host")
         let clip = try #require(host.superview?.superview, "\(state): the TUI host has no clip")
         let area = clip.convert(clip.bounds, to: view)
+        let grid = host.convert(host.bounds, to: view)
         let surface = screen.surface
-        let cell = surface.cellSize.height
         let cursor = surface.visibleCursorCell.map { surface.convert($0, to: view) }
-        let header = screen.tuiHeader
-        let where_ = "\(state): area \(area), host top \(host.convert(CGPoint.zero, to: view).y), header \(header.isHidden ? "hidden" : "\(header.frame) rows \(screen.tuiHeaderRows)"), cursor \(cursor.map { "\($0)" } ?? "none"), \(screen.debugState)"
+        let where_ = "\(state): area \(area), grid \(grid), cursor \(cursor.map { "\($0)" } ?? "none"), \(screen.debugState)"
         let drawnCursor = try #require(cursor, "the cursor is not drawn. \(where_)")
-        let firstRowShown = host.convert(CGPoint.zero, to: view).y >= area.minY - 0.5
-        var bodyTop = area.minY
-        if !firstRowShown {
-            #expect(!header.isHidden && screen.tuiHeaderRows > 0, "the app's first rows are clipped and no header is pinned. \(where_)")
-            #expect(abs(header.frame.minY - area.minY) < 0.5, "the header is not at the top of the area. \(where_)")
-            #expect(abs(header.frame.height - CGFloat(screen.tuiHeaderRows) * cell) < 0.5, "the header is not whole rows. \(where_)")
-            let frameLayer = try #require(surface.layer.sublayers?.first, "\(where_)")
-            #expect(header.layer.contents != nil, "the header shows no frame. \(where_)")
-            // The header's source starts at the host's first row.
-            let sourceTop = header.layer.contentsRect.minY * frameLayer.bounds.height + frameLayer.frame.minY + surface.frame.minY
-            #expect(abs(sourceTop) < 0.5, "the header shows host y \(sourceTop), not the app's first row. \(where_)")
-            bodyTop = header.frame.maxY
-        }
-        #expect(drawnCursor.minY >= bodyTop - 0.5, "the cursor's row is under the header or above the area. \(where_)")
-        #expect(drawnCursor.maxY <= area.maxY + 0.5, "the cursor's row is under the composer. \(where_)")
+        #expect(grid.minY >= area.minY - 0.5, "the app's first row is clipped under the toolbar. \(where_)")
+        #expect(grid.maxY <= area.maxY + 0.5, "the app's last row is under the composer. \(where_)")
+        #expect(drawnCursor.minY >= area.minY - 0.5 && drawnCursor.maxY <= area.maxY + 0.5, "the cursor's row is off screen. \(where_)")
+        #expect(surface.activeAreaText()?.contains("HEADER") == true, "the app's first row is not in its grid. \(where_)")
     }
 
     static func gridHeight(_ page: Page) throws -> CGFloat {
@@ -230,8 +239,10 @@ import UIKit
         try Self.expectFits(page, "tab, keyboard down", areaTop: Self.tabInsets.top)
         let rows = try Self.gridHeight(page)
         Self.keyboard(page, height: 336)
-        try Self.expectKeepsRowsWithKeyboardUp(page, "tab, keyboard up", areaTop: Self.tabInsets.top, rows: rows)
+        try await TerminalKeyboardTUIResizeTests.pastTheSettle()
+        try Self.expectRedrawnAboveKeyboard(page, "tab, keyboard up", areaTop: Self.tabInsets.top, rows: rows)
         Self.keyboard(page, height: 0)
+        try await TerminalKeyboardTUIResizeTests.pastTheSettle()
         try Self.expectFits(page, "tab, keyboard down again", areaTop: Self.tabInsets.top)
     }
 
@@ -243,8 +254,10 @@ import UIKit
         try Self.expectFits(page, "tab page, keyboard down", areaTop: Self.tabInsets.top)
         let rows = try Self.gridHeight(page)
         Self.keyboard(page, height: 336)
-        try Self.expectKeepsRowsWithKeyboardUp(page, "tab page, keyboard up", areaTop: Self.tabInsets.top, rows: rows)
+        try await TerminalKeyboardTUIResizeTests.pastTheSettle()
+        try Self.expectRedrawnAboveKeyboard(page, "tab page, keyboard up", areaTop: Self.tabInsets.top, rows: rows)
         Self.keyboard(page, height: 0)
+        try await TerminalKeyboardTUIResizeTests.pastTheSettle()
         try Self.expectFits(page, "tab page, keyboard down again", areaTop: Self.tabInsets.top)
     }
 
@@ -266,8 +279,10 @@ import UIKit
         try Self.expectFits(page, "standalone, keyboard down", areaTop: top)
         let rows = try Self.gridHeight(page)
         Self.keyboard(page, height: 336)
-        try Self.expectKeepsRowsWithKeyboardUp(page, "standalone, keyboard up", areaTop: top, rows: rows)
+        try await TerminalKeyboardTUIResizeTests.pastTheSettle()
+        try Self.expectRedrawnAboveKeyboard(page, "standalone, keyboard up", areaTop: top, rows: rows)
         Self.keyboard(page, height: 0)
+        try await TerminalKeyboardTUIResizeTests.pastTheSettle()
         try Self.expectFits(page, "standalone, keyboard down again", areaTop: top)
     }
 }

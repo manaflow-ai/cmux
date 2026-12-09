@@ -68,7 +68,9 @@ asks the app `browser.page.right {agent, url?}` for the tab, then runs the verb 
    user's own tab away.
 4. The lease: the tab goes to the agent (`BrowserTabLeases`, one step, so two agents asking at once
    never both get it). Another agent's live lease answers `lease_held` with `holder`. A lease
-   lapses 5 minutes after the agent last used the tab; `release` drops it at once.
+   lapses 5 minutes after the agent last used the tab; `release` drops it at once and closes the
+   tab the agent opened itself (`closeTab`, agent profile only; answer `closed`), so agents' tabs do
+   not pile up. A tab of the person's it held is only handed back, never closed.
 
 Focus: nothing here moves keyboard focus or switches the window's workspace. Opening a tab makes
 it the column's shown tab, which is the point: the user sees what the Chief does.
@@ -131,7 +133,7 @@ the MCP and the CLI harness) and, shortened, in every subagent's instructions.
 
 - `BrowserPageRightTests` (CmuxNextControlTests): the shown tab is the target; another agent gets
   `lease_held`; a navigation by another agent opens its own tab in the right column with
-  `focus: false`, never in the dock; with no right column nothing opens; `release` frees the tab.
+  `focus: false`, never in the dock; with no right column nothing opens; `release` frees the tab and closes only the tab the agent opened.
 - `cli/app/right_tests.rs` (cmux-tui): the CLI resolves then runs the verb on that tab; a new
   tab that already loads the URL is not loaded twice; `lease_held` runs no verb; `release`.
 - `optchat-chief/tests/right_column_prompt.rs`: every Chief prompt names `cmux browser right`,

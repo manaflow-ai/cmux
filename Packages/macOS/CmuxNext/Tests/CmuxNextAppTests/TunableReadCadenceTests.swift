@@ -1,7 +1,7 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 import AppKit
 @testable import CmuxNextApp
-import CmuxNextBrowser
+@testable import CmuxNextBrowser
 import CmuxNextDesignTokens
 import CmuxNextSettings
 import Testing
@@ -35,7 +35,7 @@ struct TunableReadCadenceTests {
 
     /// Live is the default: nothing declares a cadence unless it is read at launch.
     @Test func aTunableIsLiveUnlessItSaysOtherwise() {
-        #expect(BrowserPageTunables.uiPointer.descriptor.readCadence == .live)
+        #expect(CEFDrawOnInput.setting.descriptor.readCadence == .live)
         #expect(Self.launchRead.descriptor.readCadence == .launch)
     }
 
@@ -43,7 +43,7 @@ struct TunableReadCadenceTests {
     @Test func aLiveRowSaysItApplies() {
         let services = Self.services(), store = TunableStore()
         _ = Self.call(["action": "activate"], store, services)
-        let row = Self.call(["action": "set", "key": .string(BrowserPageTunables.uiPointer.key), "value": true], store, services)
+        let row = Self.call(["action": "set", "key": .string(CEFDrawOnInput.setting.key), "value": true], store, services)
         #expect(row["read_cadence"]?.stringValue == "live")
         #expect(row["applies"]?.boolValue == true)
         #expect(row["applies_why"] == nil)

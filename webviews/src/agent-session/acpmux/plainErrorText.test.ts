@@ -42,6 +42,10 @@ test("only the pane's own words count as a reason", () => {
   expect(knownRefusalText({ code: "transport.gesture_required" })).toBe(translate("transport.gestureRequired"));
   expect(knownRefusalText({ reason: "trust.pending" })).toBe(translate("error.trustPending"));
   expect(knownRefusalText({ reason: "remote.session_cancel_ownership" })).toBe(translate("error.stopOwnerOnly"));
+  // A chat that could not take its conversation from a terminal (acpmux hub/terminal_owner.rs).
+  expect(knownRefusalText({ reason: "terminal.still_runs" })).toBe(translate("error.terminalStillRuns"));
+  expect(knownRefusalText({ reason: "terminal.not_agent" })).toBe(translate("error.terminalNotAgent"));
+  expect(knownRefusalText({ reason: "terminal.works_below" })).toBe(translate("error.terminalWorksBelow"));
   // acpmux's reason is worded; its own message (written for the agent or the CLI) is not.
   expect(knownRefusalText(Object.assign(new Error(RAW), { reason: "subsessions.width_limit" }))).toBe(
     translate("error.subsessionsFull"),

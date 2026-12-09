@@ -691,6 +691,13 @@ class MediaBranch:
         if (self.dir / "HEAD").is_file():
             self.git("config", "remote.origin.url", self.url)
             return
+        # A clone dir with no HEAD is never usable. The caller holds the lock, so remove the
+        # half-made cache and clone again before renaming the staging clone into place.
+        if self.dir.exists() or self.dir.is_symlink():
+            if self.dir.is_dir() and not self.dir.is_symlink():
+                shutil.rmtree(self.dir, ignore_errors=True)
+            else:
+                self.dir.unlink(missing_ok=True)
         staging = self.dir.with_name(f"{self.dir.name}.new-{os.getpid()}")
         shutil.rmtree(staging, ignore_errors=True)
         self.git("init", "-q", "--bare", str(staging), cwd=self.dir.parent)
@@ -1143,8 +1150,11 @@ def convert(upload: Upload, into: Path, fps: int | None, width: int, runner=None
             for argv in gif_passes(upload.local, palette, destination, attempt_fps, attempt_width):
                 done = run(argv, capture_output=True, text=True, env=tool_env())
                 if done.returncode != 0:
-                    raise MediaError(f"ffmpeg failed on {upload.local.name}: "
-                                     f"{(done.stderr or done.stdout).strip()}")
+                    # A killed ffmpeg prints nothing: say how it ended (2026-12-02, cmux#72893's look: "ffmpeg
+                    # failed on hv-...-video.mp4: " and no more, the one-graph palette's memory before #73305).
+                    said = (done.stderr or done.stdout or "").strip()
+                    how = f"killed by signal {-done.returncode}" if done.returncode < 0 else f"exit {done.returncode}"
+                    raise MediaError(f"ffmpeg failed on {upload.local.name} ({how})" + (f": {said}" if said else ""))
             if not destination.exists() or destination.stat().st_size == 0:
                 raise MediaError(f"ffmpeg wrote no gif for {upload.local.name}")
             if destination.stat().st_size <= limit:
@@ -1225,9 +1235,20 @@ def main(argv: list[str] | None = None, runner=None) -> int:
             # through used to leave the earlier ones on the branch with no
             # Markdown naming them.
             ready: list[tuple[Upload, Path]] = []
-            for upload in uploads:
-                path = convert(upload, Path(scratch), args.gif_fps, args.gif_width, runner=runner) \
-                    if upload.source_name else upload.local
+            for upload in list(uploads):
+                if upload.source_name:
+                    # A gif is a preview of an mp4 that is uploaded too: one that cannot be made is dropped with a
+                    # warning, never the batch. cmux#72893's look lost its six shots and its video to one failed
+                    # gif, and its comment said "No shots were published" (Leo: "the screenshots/gifs (lack of
+                    # gifs?) dont make sense", 2026-12-03).
+                    try:
+                        path = convert(upload, Path(scratch), args.gif_fps, args.gif_width, runner=runner)
+                    except MediaError as error:
+                        warnings.append(f"no gif for {upload.source_name}, the mp4 goes up alone: {error}")
+                        uploads.remove(upload)
+                        continue
+                else:
+                    path = upload.local
                 warnings.extend(check_size(path, upload.kind))
                 ready.append((upload, path))
             # Exactly what will be uploaded, gifs included, before any of it is.

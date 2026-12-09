@@ -2,8 +2,8 @@
 """Infinite tabs on the Mac app: what 500 browser tabs, 200 workspaces and 100 agent chats cost once
 most of them are hibernated, against the same app empty (cmuxterm-hq goals/infinite-tabs-flat.md).
 
-Leo, 2026-11-22: "i also want us to keep pursuing the ability to have infinite fucking tabs and
-workspaces and shit without getting starved of cpu/ram. having ultra awesome hibernation". Leo,
+Leo, 2026-11-22: "i also want us to keep pursuing the ability to have infinite tabs and
+workspaces and stuff without getting starved of cpu/ram. having ultra awesome hibernation". Leo,
 2026-11-12: "infinite everything feels like nothing" (every axis at most 1.2x empty).
 
 scripts/measure/infinite-items.py runs the two daemons headless: no app, no page, no renderer. This

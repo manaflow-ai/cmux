@@ -1182,7 +1182,7 @@ def rerun_main(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | No
     """The rescue's full re-run (next_macos_cascade.bot_rerun()): only the cascade is placed afresh.
 
     The side runner is emitted only for freshly allocated owned jobs (the idle minis `owned` names);
-    fast_runner and gateway_runner stay empty here (fast-tier-rerun-placement may still give the fast tier an idle gateway on the bot's attempt 3): those jobs keep the routes their
+    fast_runner and gateway_runner stay empty here: those jobs keep the routes their
     runs-on gives a re-run. With no gateway the build-fleet compiles skip, so their Mac fallbacks cascade.
     The GUI jobs follow the routing order, as on attempt 1: gui_runner and session_runner (and the free
     labels) name only a GUI or session runner idle now, else gui_overflow names the Blacksmith leg.
@@ -1274,59 +1274,6 @@ def read_runners(env: Mapping[str, str]) -> list[dict[str, Any]] | None:
     return runners
 
 
-def rerun_fleet(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | None) -> tuple[str, str]:
-    """(the gateway label the fast tier's build-fleet client takes on a person's re-run, why), or ("", why).
-
-    A person's re-run carries attempt 1's macos-placement and its outputs (a successful job is not
-    re-run), so the fast tier took vars.MACOS_RUNNER_26, Blacksmith 6 vCPU, and fast-tier-fleet skipped
-    the stale gateway reading. On #38130 (run 42434830670) attempt 2 then ran out its 20 minutes on the
-    same cold build as attempt 1. cmux-next.yml's fast-tier-rerun-placement is skipped on attempt 1, so
-    a re-run evaluates it again and it reads the runners now: the client takes GATEWAY_LABEL (or a wider
-    class of it) while a runner there is idle for it, as attempt 1's fleet_gateway() requires, and the
-    tier only reports its verdict. The other gateway jobs skip on a re-run (their reading is attempt
-    1's), so the client needs one idle runner.
-
-    Nothing is listed on attempt 1 or the rescue's re-run (macos-placement places those), when the fast
-    tier does not run again in this attempt (FAST_TIER_STATUS, its status in this attempt, is
-    `completed`: its earlier result is carried), when that status is unread, or with no idle runner:
-    the tier keeps its re-run route.
-    """
-    attempt = (env.get("GITHUB_RUN_ATTEMPT") or "").strip() or "1"
-    # The rescue's attempt 2 always runs macos-placement; its attempt 3 only as a re-placement, and a re-run of
-    # failed jobs on attempt 3 (a refusal) carries attempt 2's, so it still reads the gateway here.
-    if attempt == "1" or attempt == "2" and cascade.bot_rerun(env):
-        return "", f"attempt {attempt} is placed by macos-placement"
-    status = (env.get("FAST_TIER_STATUS") or "").strip()
-    if not status:
-        return "", "the fast tier's status in this attempt is unread, so it keeps its re-run route"
-    if status == "completed":
-        return "", "the fast tier does not run again in this attempt (its earlier result is carried)"
-    label = (env.get("GATEWAY_LABEL") or "").strip()
-    gateway = gateway_route({"GATEWAY_LABEL": label, "GATEWAY_JOBS": f"{FAST_JOB}-fleet"}, runners)
-    if not gateway:
-        why = "owned runners unread" if runners is None else f"no idle `{label or 'gateway'}` runner (or a wider class's)"
-        return "", f"{why}, so the fast tier keeps its re-run route"
-    return gateway, (f"{FAST_JOB}-fleet takes idle `{gateway}` (a warm owned build before a cold Blacksmith "
-                     "macOS one); the fast tier reports its verdict")
-
-
-def rerun_fleet_main(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | None) -> int:
-    """Write rerun_fleet()'s reading in macos-placement's names: fleet_jobs, gateway_runner, gateway_attempt."""
-    gateway, why = rerun_fleet(env, runners)
-    attempt = (env.get("GITHUB_RUN_ATTEMPT") or "").strip() or "1"
-    print(f"fast tier re-run placement: {why}")
-    output = env.get("GITHUB_OUTPUT")
-    if output:
-        with open(output, "a", encoding="utf-8") as handle:
-            handle.write(f"fleet_jobs={delimited((FAST_JOB,) if gateway else ())}\ngateway_runner={gateway}\n"
-                         f"gateway_attempt={attempt if gateway else ''}\n")
-    summary = env.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with open(summary, "a", encoding="utf-8") as handle:
-            handle.write(f"### Fast tier re-run placement\n\n{why}\n")
-    return 0
-
-
 def app_compile_gateway(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | None) -> tuple[str, str]:
     """(the gateway label a pull request's app-compile-fleet takes now, why), or ("", why).
 
@@ -1363,70 +1310,6 @@ def app_compile_gateway_main(env: Mapping[str, str], runners: Sequence[Mapping[s
     if summary:
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(f"### App compile placement\n\n{why}\n")
-    return 0
-
-
-def handback(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | None,
-             live: Mapping[str, int] | None, waiting: Mapping[str, int] | None, seen: Any) -> tuple[str, str]:
-    """(the label the fast tier takes when its build-fleet client hands it back, why).
-
-    cmux-next.yml's fast-tier-fleet hands the tier back (verdict `queued`) when a fleet step is still
-    queued after the client's 20-minute wait, and the tier then runs its Swift suites itself. macos-placement's
-    reading is from the start of the run, so fast-tier-handback-placement reads the runners and Blacksmith's
-    health again here, after that wait: the fast tier's own label while a runner there is idle, else an idle
-    owned side runner (a warm build), else Blacksmith 6 vCPU, the cascade's last resort, unless it has no free
-    slot now, is full, under a declared outage, dead or stalled (cmux#38627's review: the hand-back then queued
-    on an excluded label with no verdict). Then the owned route: the tier waits for a mini, as macos-placement's deferred_runner
-    does. Unread runners vouch for no idle mini; an unread Blacksmith reading excludes nothing.
-    """
-    fast = fast_route(env, runners)
-    if fast:
-        return fast, f"the fast tier takes idle `{fast}`, its own label"
-    label = (env.get("SIDE_LABEL") or "").strip()
-    side = side_route(label, runners, 1)
-    if side and runners is not None and pool.live_owned_free(runners, [side])[side] > 0:
-        return side, f"idle `{side}` takes the fast tier (a warm owned build before a cold Blacksmith one)"
-    small = cascade.SMALL
-    out = ""
-    # The pool snapshot carries only queued and running counts (no cap or health), so label_full_or_dead()
-    # never calls the label full from it: count its free slots here, as the cascade's retry label does.
-    slots = (min(cascade.CAPACITY[small] - live.get(small, 0) - waiting.get(small, 0),
-                 cascade.pool_room(live, waiting) // cascade.vcpus(small))
-             if live is not None and waiting is not None else 1)
-    if slots <= 0:
-        out = (f"full ({live.get(small, 0)} in flight + {waiting.get(small, 0)} queued of "
-               f"{cascade.CAPACITY[small]}, {max(cascade.pool_room(live, waiting), 0)} of the pool's "
-               f"{cascade.POOL_VCPU} vCPU free)")
-    elif seen is not None and cascade.label_full_or_dead(small, seen.snapshot, live=(live or {}).get(small, 0),
-                                                       queued=(waiting or {}).get(small, 0), now=seen.observed_at):
-        out = "full or under a declared outage"
-    elif small in cascade.seen_dead(seen):
-        out = "dead (nothing running, no job started in an hour)"
-    elif (seen is not None and live is not None and waiting is not None
-          and small in cascade.stalled(live, waiting, seen.waits, seen.age)):
-        out = f"stalled (oldest queued job {seen.waits.get(small, 0.0):.0f} min)"
-    owned = route_label(label, runners, 1) or label
-    if not out and not cascade.blacksmith_on(env):
-        # With Blacksmith macOS off no runner serves its label, so a hand-back there would queue with no runner.
-        out = f"off (vars.{cascade.BLACKSMITH_SWITCH} is not `on`)"
-    if not out or not owned.startswith("glaeda-"):
-        return small, f"no idle owned Mac, so the fast tier takes `{small}`"
-    return owned, f"no idle owned Mac and `{small}` is {out}, so the fast tier waits on the owned route `{owned}`"
-
-
-def handback_main(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | None) -> int:
-    """Write handback()'s label as `runner`."""
-    live, waiting, seen = cascade.read(env, pool, now=dt.datetime.now(dt.timezone.utc))
-    label, why = handback(env, runners, live, waiting, seen)
-    print(f"fast tier hand-back placement: {why}")
-    output = env.get("GITHUB_OUTPUT")
-    if output:
-        with open(output, "a", encoding="utf-8") as handle:
-            handle.write(f"runner={label}\n")
-    summary = env.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with open(summary, "a", encoding="utf-8") as handle:
-            handle.write(f"### Fast tier hand-back placement\n\n{why}\n")
     return 0
 
 
@@ -1475,10 +1358,6 @@ def promote_main(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | 
 
 def _main(env: Mapping[str, str] = os.environ) -> int:
     runners = read_runners(env)
-    if (env.get("PLACEMENT") or "").strip() == "rerun-fleet":
-        return rerun_fleet_main(env, runners)
-    if (env.get("PLACEMENT") or "").strip() == "handback":
-        return handback_main(env, runners)
     if (env.get("PLACEMENT") or "").strip() == "app-compile":
         return app_compile_gateway_main(env, runners)
     if (env.get("PLACEMENT") or "").strip() == "promote":

@@ -7,7 +7,7 @@
    (`gh pr update-branch N --needs-newer-base cmux/ios-fast`; a pushed base-only merge is held), so the verified head
    holds the base: a merge-combination break (iOS regressions rows 4, 5, 7) fails here, not after landing.
    --no-merge-base skips it. A conflict stops with the files to resolve.
-2. Select. cmux-next-ios/FlowSuite/select_flows.py picks the flows the diff can affect (flows.json).
+2. Select. cmux-next-ios/FlowSuite/select_flows.py picks the flows the diff can affect (flows.json and flows/).
    None (no changed path is iOS-affecting): no simulator run; the proof is a pass whose one run is that selection,
    so a `cmux/ios-fast` that asked for a proof still turns green (cmux#58097).
 3. Run, in parallel, on the simulator fleet: two shards by default, placed by the controller. Explicit --workers
@@ -255,7 +255,7 @@ DETACHED_EXIT = 76  # main(): every unfinished step was left in the fleet queue 
 # bound still spent ~14k runner-min/day verifying nothing. With IOS_VERIFY_DETACH=1 a step goes `cmux-ci run
 # --report-check NAME --detach`: the client exits once the controller has it, and the controller posts check run
 # NAME (REPORT_CHECK_PREFIX) on the head when the step ends. That check_run completed event dispatches this verify
-# again (cmux-next-ios-verify-resume.yml, on main: check_run runs only the default branch's workflows), which finds
+# again (cmux-next-ios-verify-auto.yml#resume, on main: check_run runs only the default branch's workflows), which finds
 # the finished step by its key and posts the record. A queued step with a report check survives the orphan sweep
 # (cmuxterm-hq build-fleet/cmd/controller/orphan_drop.go), so nothing waits on a runner meanwhile.
 REPORT_CHECK_PREFIX = "cmux ios verify step"
@@ -428,6 +428,11 @@ def via_mode(arg: str | None, environ=os.environ) -> str:
 # SLOT_TEST_S, or IOS_VERIFY_SLOT_LEAVE_S before the job's deadline (JOB_END_EPOCH), whichever is first; the lease
 # is dropped and the shard goes to the fleet, which detaches under IOS_VERIFY_DETACH instead of holding the runner.
 SLOT_TEST_S = int(os.environ.get("IOS_VERIFY_SLOT_TEST_S") or 2700)
+# A slot step's exits that are no verdict on the change, as the build-fleet controller reads a simulator step's
+# (sim_stop_on_red.go simNoVerdictExits): 69 and 75 the script's own (75: SwiftPM never resolved, or a full disk,
+# scripts/ci/ios_sim_enospc.py), 124 a timeout, 137 and 143 a kill. Such a shard goes to the fleet, never "fail".
+# scripts/ci/ios_sim_run.py SLOT_NO_VERDICT is the same set.
+SLOT_NO_VERDICT = {69, 75, 124, 137, 143}
 SLOT_LEAVE_S = int(os.environ.get("IOS_VERIFY_SLOT_LEAVE_S") or 600)
 
 
@@ -484,6 +489,10 @@ def slot_step(step: dict, head: str, pr: int, attempt: str = "1") -> dict | None
         return None
     host = SLOT_HOST.search(text)
     rc = int(done.group(2))
+    if rc in SLOT_NO_VERDICT:
+        print(f"ios verify: {step['name']}: the slot's step gave no verdict (exit {rc}: a host fault such as a full "
+              "disk); the fleet runs it", file=sys.stderr, flush=True)
+        return None
     evidence = REPO_ROOT / done.group(5) / "evidence.zip"
     return {"name": step["name"], "mode": step["mode"], "worker": host.group(1) if host else None,
             "args": step["args"], "step": None, "route": "ios-live slot", "run_id": done.group(1),
@@ -1620,7 +1629,7 @@ def main(argv: list[str] | None = None) -> int:
         if merged and tool_changed():
             reexec(head, sys.argv[1:] if argv is None else argv)
     base_sha = git("merge-base", f"origin/{view['baseRefName']}", head)
-    manifest = json.loads(select_flows.MANIFEST.read_text())
+    manifest = select_flows.load_manifest()
     changed = select_flows.changed_from_git(base_sha, head)
     selection = select_flows.select(manifest, changed, edited=select_flows.edited_flows(manifest, base_sha, head))
     steps = plan(selection, manifest["flows"], workers, a.pair_e2e, slim=head_takes_slim(head))

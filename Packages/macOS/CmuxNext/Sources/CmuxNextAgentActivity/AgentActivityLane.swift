@@ -82,6 +82,19 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
     public let shortName: String?
     /// The git branch of the session's folder (acpmux `gitBranch`), when acpmux knows it.
     public let branch: String?
+    /// Work runs below the session that ends with its agent (acpmux `workingBelow`): a process the agent started
+    /// in the background, a background subagent, a sub-session at work. Switch to Terminal asks before it ends it.
+    public let workingBelow: Bool
+    /// The session's agent runs a turn or waits on the person in one (acpmux `status` `running` or `waiting`).
+    /// Background work alone keeps `state` at `working` with no turn open.
+    public let inTurn: Bool
+    /// A terminal holds the session's conversation (acpmux tags the chat `held: terminal` while it only shows a
+    /// conversation the terminal process it handed it to runs). Switch to Terminal then shows that terminal.
+    public let heldByTerminal: Bool
+    /// The chat does not run its conversation: it shows what another process runs (acpmux's `watching`). After a
+    /// hand-off that process is the terminal: the chat follows it (Claude Code, Codex; writable there or View Only)
+    /// or only shows what it had (`heldByTerminal`). The chat's tab then gives its place to that terminal.
+    public let watches: Bool
 
     public init(id: String, name: String, title: String, peer: String?, parent: String?, state: State, since: Date?, error: String?,
                 workspaceID: String? = nil, harness: String? = nil, step: String? = nil, unread: Bool = false, project: String? = nil,
@@ -90,9 +103,14 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
                 sidebarRequiresOpen: Bool = false,
                 turnPrompt: String? = nil, turnActivity: String? = nil,
                 chiefChildren: String? = nil, chiefParticipant: String? = nil,
-                agentSession: String? = nil, shortName: String? = nil, branch: String? = nil) {
+                agentSession: String? = nil, shortName: String? = nil, branch: String? = nil, workingBelow: Bool = false,
+                heldByTerminal: Bool = false, watches: Bool = false, inTurn: Bool = false) {
         self.id = id
+        self.watches = watches || heldByTerminal
         self.branch = branch
+        self.workingBelow = workingBelow
+        self.inTurn = inTurn
+        self.heldByTerminal = heldByTerminal
         self.agentSession = agentSession
         self.shortName = shortName
         self.name = name
@@ -162,7 +180,11 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
                                  chiefChildren: nonEmpty((summary["tags"] as? [String: Any])?["mux.children"]),
                                  chiefParticipant: nonEmpty((summary["tags"] as? [String: Any])?["cmux.chief.participant"]),
                                  agentSession: nonEmpty(summary["agentSessionId"]), shortName: nonEmpty(summary["shortName"]),
-                                 branch: nonEmpty(summary["gitBranch"]))
+                                 branch: nonEmpty(summary["gitBranch"]), workingBelow: summary["workingBelow"] as? Bool ?? false,
+                                 heldByTerminal: nonEmpty(summary["watching"]) != nil
+                                     && (summary["tags"] as? [String: Any])?["held"] as? String == "terminal",
+                                 watches: nonEmpty(summary["watching"]) != nil,
+                                 inTurn: ["running", "waiting"].contains(summary["status"] as? String ?? ""))
     }
 
     /// A summary's epoch-milliseconds field as a date; nil when absent or not a number.

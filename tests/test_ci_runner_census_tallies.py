@@ -31,7 +31,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 pool = importlib.import_module("pr_runner_pool")
-fast_checks = importlib.import_module("fast_checks_runner")
 
 # The census reader checks freshness against the real clock, so the documents are dated from it.
 NOW = dt.datetime.now(dt.timezone.utc)
@@ -86,16 +85,6 @@ class CensusTallies(unittest.TestCase):
         self.assertEqual(len({row["name"] for row in linux}), len(linux))
         self.assertTrue(all(pool.runner_member(row["name"]) == "" for row in linux))
         self.assertIn(MINI["name"], {row["name"] for row in rows})
-
-    def test_fast_checks_see_an_idle_fleet_runner(self):
-        doc = document({LINUX: [tally(idle=1, busy=3000, offline=0)]})
-        rows = self.runners(doc)
-        self.assertEqual(fast_checks.idle_runner(rows), FLEET)
-
-    def test_a_fully_busy_fleet_has_no_idle_runner_but_is_online(self):
-        rows = self.runners(document({LINUX: [tally(idle=0, busy=3582, offline=94)]}))
-        self.assertEqual(fast_checks.idle_runner(rows), "")
-        self.assertTrue(fast_checks.online_fleet(rows))
 
     def test_tallies_replace_the_groups_rows_kept_for_older_readers(self):
         subset = [{"id": 900 + i, "name": f"cmux-runner-pool-w1a-{i}", "os": "Linux", "status": "online",

@@ -13101,6 +13101,29 @@
       "zh-Hans": {"stringUnit": {"state": "translated","value": "聊天留在这里：无法读取你在 %1$@ 上的代理登录信息：%2$@"}},
       "zh-Hant": {"stringUnit": {"state": "translated","value": "聊天留在這裡：無法讀取你在 %1$@ 上的代理登入資訊：%2$@"}}
     }},
+    "cloud.move.chatGPTSignIn": {"extractionState": "manual", "localizations": {
+      "en": {"stringUnit": {"state": "translated","value": "Sign in to ChatGPT for Cloud to move this Codex chat. The sign-in has opened; choose Retry when it finishes."}},
+      "ar": {"stringUnit": {"state": "translated","value": "سجّل الدخول إلى ChatGPT للسحابة لنقل محادثة Codex هذه. فُتح تسجيل الدخول؛ اختر إعادة المحاولة عند انتهائه."}},
+      "bs": {"stringUnit": {"state": "translated","value": "Prijavite se na ChatGPT za Cloud da biste premjestili ovaj Codex chat. Prijava je otvorena; odaberite Pokušaj ponovo kada završi."}},
+      "da": {"stringUnit": {"state": "translated","value": "Log ind på ChatGPT til Cloud for at flytte denne Codex-chat. Login er åbnet; vælg Prøv igen, når det er færdigt."}},
+      "de": {"stringUnit": {"state": "translated","value": "Melde dich für Cloud bei ChatGPT an, um diesen Codex-Chat zu verschieben. Die Anmeldung ist geöffnet; wähle danach Erneut versuchen."}},
+      "es": {"stringUnit": {"state": "translated","value": "Inicia sesión en ChatGPT para la nube para mover este chat de Codex. El inicio de sesión se ha abierto; elige Reintentar cuando termine."}},
+      "fr": {"stringUnit": {"state": "translated","value": "Connectez-vous à ChatGPT pour le Cloud afin de déplacer cette discussion Codex. La connexion est ouverte ; choisissez Réessayer une fois terminée."}},
+      "it": {"stringUnit": {"state": "translated","value": "Accedi a ChatGPT per il Cloud per spostare questa chat di Codex. L'accesso è stato aperto; scegli Riprova al termine."}},
+      "ja": {"stringUnit": {"state": "translated","value": "この Codex チャットを移動するには、Cloud 用に ChatGPT にサインインしてください。サインインを開きました。完了したら「再試行」を選んでください。"}},
+      "km": {"stringUnit": {"state": "translated","value": "ចូល ChatGPT សម្រាប់ Cloud ដើម្បីផ្លាស់ទីការជជែក Codex នេះ។ ការចូលបានបើកហើយ សូមជ្រើស ព្យាយាមម្ដងទៀត នៅពេលវាបញ្ចប់។"}},
+      "ko": {"stringUnit": {"state": "translated","value": "이 Codex 채팅을 옮기려면 Cloud용 ChatGPT에 로그인하세요. 로그인이 열렸습니다. 끝나면 다시 시도를 선택하세요."}},
+      "nb": {"stringUnit": {"state": "translated","value": "Logg på ChatGPT for Cloud for å flytte denne Codex-chatten. Påloggingen er åpnet; velg Prøv igjen når den er ferdig."}},
+      "pl": {"stringUnit": {"state": "translated","value": "Zaloguj się do ChatGPT dla chmury, aby przenieść ten czat Codex. Logowanie zostało otwarte; po jego zakończeniu wybierz Ponów."}},
+      "pt-BR": {"stringUnit": {"state": "translated","value": "Entre no ChatGPT para a nuvem para mover este chat do Codex. O login foi aberto; escolha Tentar novamente quando terminar."}},
+      "ru": {"stringUnit": {"state": "translated","value": "Войдите в ChatGPT для облака, чтобы перенести этот чат Codex. Вход открыт; когда он завершится, выберите «Повторить»."}},
+      "th": {"stringUnit": {"state": "translated","value": "ลงชื่อเข้าใช้ ChatGPT สำหรับ Cloud เพื่อย้ายแชท Codex นี้ เปิดการลงชื่อเข้าใช้แล้ว เลือกลองอีกครั้งเมื่อเสร็จ"}},
+      "tr": {"stringUnit": {"state": "translated","value": "Bu Codex sohbetini taşımak için Cloud için ChatGPT'ye giriş yapın. Giriş açıldı; bittiğinde Yeniden Dene'yi seçin."}},
+      "uk": {"stringUnit": {"state": "translated","value": "Увійдіть у ChatGPT для хмари, щоб перенести цей чат Codex. Вхід відкрито; коли він завершиться, виберіть «Повторити»."}},
+      "vi": {"stringUnit": {"state": "translated","value": "Đăng nhập ChatGPT cho Cloud để chuyển cuộc trò chuyện Codex này. Đăng nhập đã mở; chọn Thử lại khi hoàn tất."}},
+      "zh-Hans": {"stringUnit": {"state": "translated","value": "要移动此 Codex 聊天，请为 Cloud 登录 ChatGPT。登录已打开；完成后选择“重试”。"}},
+      "zh-Hant": {"stringUnit": {"state": "translated","value": "要移動此 Codex 聊天，請為 Cloud 登入 ChatGPT。登入已開啟；完成後選擇「重試」。"}}
+    }},
     "cloud.move.loginUnsupported": {
       "extractionState": "manual",
       "localizations": {

@@ -267,6 +267,16 @@ nonisolated enum AcpmuxPersonKey {
         }
     }
 
+    /// Why this launch's launcher could not start a daemon from `executable`, nil when it could: the
+    /// launcher's own checks (``AcpmuxDaemonLauncher``), a file it can run and the strict team check.
+    static func unlaunchableReason(_ executable: URL,
+                                   isTrusted: (URL) -> Bool = { AcpmuxServerPeer.executableSignedByAppTeam($0) }) -> String? {
+        let path = executable.resolvingSymlinksInPath().path
+        guard FileManager.checked.isExecutableFile(atPath: path) else { return "\(executable.path) is not an executable file" }
+        guard isTrusted(executable) else { return "\(executable.path) is not signed by this app's team" }
+        return nil
+    }
+
     /// Whether the daemon `status` describes was started by another launch of this app that still
     /// runs and started after this one (`supervisor.ownerApp`). The newest launch keeps its daemon:
     /// an older launch that handed it off would have its own handed off by the newer one in turn,
@@ -303,6 +313,15 @@ nonisolated enum AcpmuxPersonKey {
         // hand each other's daemon off in turn.
         if !replaced, newerLaunchOwns(status) {
             logger.error("acpmux \(pid) \(why, privacy: .public): a newer launch of this app (pid \(status.ownerApp?.pid ?? -1)) started it and keeps it; this launch's allows stay refused")
+            return false
+        }
+        // Make before break (RFD 0082): a daemon that answers is stopped only when this launch could
+        // start the one that replaces it. A file the launcher refuses (an ad-hoc build swapped into a
+        // Team-signed app) or cannot run would leave no daemon at all, and every daemon that came up
+        // after (a new pid each time) was stopped in turn, with every agent interrupted each time
+        // (2026-12-06, eight stops in twelve minutes). Kept: allows stay refused until the file is fixed.
+        if let unlaunchable = unlaunchableReason(environment.executable) {
+            logger.error("acpmux \(pid) \(why, privacy: .public), but this launch could not start a replacement (\(unlaunchable, privacy: .public)); it keeps running and allows stay refused")
             return false
         }
         guard handedOff.withLock({ $0.insert(pid).inserted }) else { return false }

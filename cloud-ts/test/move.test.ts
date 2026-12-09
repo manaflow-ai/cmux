@@ -1,0 +1,335 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import type { ChatEvent } from "@cloud-ts/protocol";
+import { newId } from "@cloud-ts/protocol";
+import { AcpHost } from "../apps/machine/src/agents/acp.ts";
+import { CloudClient } from "../packages/client/src/index.ts";
+import type { MoveAction } from "../packages/client/src/move.ts";
+import { MoveError, bringBack, checkpoint, getChat, handoff, moveToCloud, onMoveMessage, presence, registerChat, setPolicy, watchMoves } from "../packages/client/src/move.ts";
+import { claudeProjectDir, looksSecret } from "../packages/client/src/move-git.ts";
+import { moveFeature } from "../server/control/src/features/move.ts";
+import { start } from "../server/control/src/main.ts";
+
+// Move to Cloud / Bring Back / AutoCloud end to end: real git repositories on "this computer",
+// the local driver's machines as Cloud, and a fake ACP harness that keeps a transcript and
+// loads sessions the way Claude Code does.
+
+let app: Awaited<ReturnType<typeof start>>;
+let client: CloudClient;
+const feature = moveFeature({ leaseMs: 400, sweepMs: 0 });
+const tmp = realpathSync(mkdtempSync(join(tmpdir(), "cloud-ts-move-")));
+const localHome = join(tmp, "home");
+const dataDir = join(tmp, "data");
+
+beforeAll(async () => {
+  process.env.CLOUD_TS_CLAUDE_ACP = `bun ${resolve(import.meta.dir, "fake-acp-session.ts")}`;
+  app = await start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: [feature] });
+  client = new CloudClient({ baseUrl: app.url });
+});
+afterAll(() => {
+  app.stop();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+async function until<T>(f: () => T | undefined | false | null, ms = 15_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = f();
+    if (v) return v;
+    if (Date.now() > end) throw new Error("timeout");
+    await Bun.sleep(5);
+  }
+}
+
+function git(cwd: string, ...args: string[]): string {
+  const r = spawnSync("git", ["-c", "user.name=me", "-c", "user.email=me@example.invalid", ...args], { cwd, encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+/** A repository with a commit, on branch `feature`, with every kind of local change. */
+function makeRepo(name: string): string {
+  const repo = join(tmp, name);
+  mkdirSync(repo, { recursive: true });
+  git(repo, "init", "-q", "-b", "main");
+  writeFileSync(join(repo, ".gitignore"), "ignored.txt\nbuild/\n");
+  writeFileSync(join(repo, "a.txt"), "a1\n");
+  writeFileSync(join(repo, "b.txt"), "b1\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "first");
+  git(repo, "checkout", "-q", "-b", "feature");
+  writeFileSync(join(repo, "c.txt"), "c1\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "second");
+  writeFileSync(join(repo, "a.txt"), "a2 unstaged\n"); // modified, not staged
+  rmSync(join(repo, "b.txt")); // deleted, not staged
+  writeFileSync(join(repo, "staged.txt"), "staged\n");
+  git(repo, "add", "staged.txt"); // new, staged
+  writeFileSync(join(repo, "new.txt"), "untracked\n"); // untracked
+  writeFileSync(join(repo, "ignored.txt"), "local only\n"); // ignored
+  writeFileSync(join(repo, ".env"), "TOKEN=secret\n"); // untracked, looks like a secret
+  return repo;
+}
+
+/** A harness session on "this computer": new, or a resume of `load`. */
+async function localSession(cwd: string, load?: string) {
+  const host = new AcpHost("claude", join(localHome, "chats"), { ...process.env, CLOUD_TS_HOME: localHome });
+  const evs: ChatEvent[] = [];
+  const { session } = await host.start({ sessionId: newId("s"), cwd, load: load ? { agentSessionId: load } : undefined }, (e) => evs.push(e));
+  return {
+    id: session.agentSessionId!,
+    evs,
+    async say(text: string) {
+      const n = evs.length;
+      await session.prompt(text);
+      return evs.slice(n).filter((e) => e.t === "text").map((e) => (e as { text: string }).text).join(""); // prettier-ignore
+    },
+    stop: () => session.close(),
+  };
+}
+
+const events = (threadId: string) => app.store.events(threadId).map((e) => e.ev);
+const texts = (threadId: string, t: "user" | "text") => events(threadId).filter((e) => e.t === t).map((e) => (e as { text: string }).text); // prettier-ignore
+
+/** One turn in Cloud; resolves with the answer's text. */
+async function cloudTurn(threadId: string, text: string): Promise<string> {
+  const before = events(threadId).filter((e) => e.t === "turn_end").length;
+  await client.prompt(threadId, text);
+  await until(() => events(threadId).filter((e) => e.t === "turn_end").length > before && app.control.getThread(threadId)!.status === "idle");
+  return texts(threadId, "text").at(-1)!;
+}
+
+async function onMachine(threadId: string, ...cmd: string[]): Promise<string> {
+  const t = app.control.getThread(threadId)!;
+  const r = await app.control.exec(t.machineId!, cmd, t.cwd!);
+  return r.stdout.trim();
+}
+
+let repo: string;
+let sid: string;
+let threadId: string;
+let firstBundle = 0;
+
+test("Move to Cloud carries the branch, staged, unstaged and untracked work, and the session continues there", async () => {
+  repo = makeRepo("proj");
+  const local = await localSession(repo);
+  sid = local.id;
+  expect(await local.say("hello from here")).toBe("turn 1: hello from here");
+  local.stop();
+  const statusBefore = git(repo, "status", "--porcelain");
+
+  const r = await moveToCloud(client, { cwd: repo, agent: "claude", agentSessionId: sid, title: "proj chat", home: localHome, hostId: "mac-1" });
+  threadId = r.thread!.id;
+  firstBundle = r.bundleBytes;
+  expect(firstBundle).toBeGreaterThan(0);
+  expect(r.chat.place).toBe("cloud");
+  expect(r.chat.policy).toBe("cloud"); // asked for by hand: it stays in Cloud
+  expect(r.skipped).toEqual([".env"]);
+
+  // The machine's folder is in the same git state as the local one.
+  expect(await onMachine(threadId, "git", "rev-parse", "HEAD")).toBe(git(repo, "rev-parse", "HEAD"));
+  expect(await onMachine(threadId, "git", "symbolic-ref", "--short", "HEAD")).toBe("feature");
+  const status = (await onMachine(threadId, "git", "status", "--porcelain")).split("\n").map((l) => l.trim()).sort(); // prettier-ignore
+  expect(status).toEqual(["?? new.txt", "A  staged.txt", "D b.txt", "M a.txt"].map((l) => l.trim()).sort());
+  expect(await onMachine(threadId, "cat", "a.txt")).toBe("a2 unstaged");
+  expect(await onMachine(threadId, "ls", "-A")).not.toMatch(/ignored\.txt|\.env/);
+
+  // The thread shows the local history, and the same harness session goes on with it.
+  expect(texts(threadId, "user")).toEqual(["hello from here"]);
+  expect(texts(threadId, "text")).toEqual(["turn 1: hello from here"]);
+  expect(await cloudTurn(threadId, "now in cloud")).toBe("turn 2: now in cloud");
+
+  // Nothing changed on this computer.
+  expect(git(repo, "status", "--porcelain")).toBe(statusBefore);
+});
+
+test("Bring Back returns the machine's commits, changes, untracked files and transcript, and the session resumes here", async () => {
+  expect(await cloudTurn(threadId, "write cloud.txt made in cloud")).toBe("wrote cloud.txt");
+  expect(await cloudTurn(threadId, "commit cloud work")).toBe("committed");
+  expect(await cloudTurn(threadId, "write later.txt not committed")).toBe("wrote later.txt");
+  const cloudHead = await onMachine(threadId, "git", "rev-parse", "HEAD");
+  expect(cloudHead).not.toBe(git(repo, "rev-parse", "HEAD"));
+
+  const r = await bringBack(client, threadId, { home: localHome });
+  expect(r.chat.place).toBe("local");
+  expect(r.chat.policy).toBe("here");
+  expect(r.backupRef).toBeNull(); // the folder was as the chat left it: nothing to keep
+  expect(git(repo, "rev-parse", "HEAD")).toBe(cloudHead);
+  expect(git(repo, "symbolic-ref", "--short", "HEAD")).toBe("feature");
+  expect(git(repo, "log", "-1", "--format=%s")).toBe("cloud work");
+  expect(git(repo, "status", "--porcelain")).toBe("?? .env\n?? later.txt");
+  expect(readFileSync(join(repo, "cloud.txt"), "utf8")).toBe("made in cloud\n");
+  expect(existsSync(join(repo, "b.txt"))).toBe(false); // the deletion was committed in Cloud
+  // Files that never travelled are untouched.
+  expect(readFileSync(join(repo, "ignored.txt"), "utf8")).toBe("local only\n");
+  expect(readFileSync(join(repo, ".env"), "utf8")).toBe("TOKEN=secret\n");
+
+  // The transcript is where the local harness reads it, with the Cloud turns in it.
+  const transcript = readFileSync(join(claudeProjectDir(localHome, repo), `${sid}.jsonl`), "utf8");
+  expect(transcript).toContain("now in cloud");
+  expect(r.agentSessionId).toBe(sid);
+  const local = await localSession(repo, sid);
+  expect(await local.say("back home")).toBe("turn 6: back home");
+  local.stop();
+
+  // The machine's session stopped: only one place runs the chat.
+  const t = app.control.getThread(threadId)!;
+  await expect(client.call("POST", `/v1/move/chats/${threadId}/back/begin`, { haves: [] })).rejects.toThrow(/does not run in Cloud/);
+  expect(t.status).toBe("idle");
+});
+
+test("a repeat move sends only what Cloud lacks, keeps the thread and adds the turns made here", async () => {
+  writeFileSync(join(repo, "a.txt"), "a3 edited at home\n");
+  const r = await moveToCloud(client, threadId, { home: localHome });
+  expect(r.thread!.id).toBe(threadId);
+  expect(r.bundleBytes).toBeGreaterThan(0);
+  expect(r.bundleBytes).toBeLessThan(firstBundle); // one small commit, not the history
+  expect(await onMachine(threadId, "cat", "a.txt")).toBe("a3 edited at home");
+  expect(await onMachine(threadId, "git", "status", "--porcelain")).toBe(git(repo, "status", "--porcelain").replace("?? .env\n", ""));
+  // The log has each turn once: the old ones were not replayed, the local one was added.
+  expect(texts(threadId, "user").filter((t) => t === "hello from here")).toHaveLength(1);
+  expect(texts(threadId, "user").at(-1)).toBe("back home");
+  expect(texts(threadId, "text").at(-1)).toBe("turn 6: back home");
+  expect(await cloudTurn(threadId, "again")).toBe("turn 7: again");
+
+  // Nothing changed on either side: the way back and up again carries no bundle at all.
+  await bringBack(client, threadId, { home: localHome });
+  const again = await moveToCloud(client, threadId, { home: localHome });
+  expect(again.bundleBytes).toBe(0);
+  expect(await cloudTurn(threadId, "third time")).toBe("turn 8: third time");
+});
+
+test("Bring Back refuses to write over work done here meanwhile, unless forced, and keeps the old state", async () => {
+  await cloudTurn(threadId, "write a.txt cloud version");
+  writeFileSync(join(repo, "a.txt"), "edited here while away\n");
+  const err = await bringBack(client, threadId, { home: localHome }).catch((e) => e);
+  expect(err).toBeInstanceOf(MoveError);
+  expect((err as MoveError).code).toBe("conflict");
+  expect((err as MoveError).files).toEqual(["a.txt"]);
+  expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("edited here while away\n"); // nothing changed
+  expect((await getChat(client, threadId)).chat.place).toBe("cloud"); // and the chat still runs in Cloud
+  expect(await cloudTurn(threadId, "still here")).toMatch(/^turn \d+: still here$/);
+
+  const r = await bringBack(client, threadId, { home: localHome, force: true });
+  expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("cloud version\n");
+  expect(r.backupRef).toMatch(/^refs\/cmux\/move\/before\//);
+  expect(git(repo, "show", `${r.backupRef}:a.txt`)).toBe("edited here while away");
+});
+
+test("a chat that went on in Cloud after the copy was made is not committed from the stale copy", async () => {
+  await moveToCloud(client, threadId, { home: localHome });
+  const begin = await client.call<{ transferId: string }>("POST", `/v1/move/chats/${threadId}/back/begin`, { haves: [] });
+  await cloudTurn(threadId, "one more thing");
+  await expect(client.call("POST", `/v1/move/chats/${threadId}/back/commit`, { transferId: begin.transferId })).rejects.toThrow(/went on in Cloud/);
+  expect((await getChat(client, threadId)).chat.place).toBe("cloud");
+  await bringBack(client, threadId, { home: localHome }); // a fresh copy works
+});
+
+test("AutoCloud: policy and presence decide, and handoff moves the chat at sleep and back at wake", async () => {
+  const repo2 = makeRepo("auto");
+  const local = await localSession(repo2);
+  await local.say("auto chat");
+  const s = { cwd: repo2, agent: "claude" as const, agentSessionId: local.id, home: localHome, hostId: "mac-1" };
+  const reg = await registerChat(client, s, "auto");
+  const chatId = reg.chat.id;
+  expect(reg.chat).toMatchObject({ policy: "auto", place: "local", threadId: null });
+  expect(reg.action.action).toBe("none");
+
+  // Awake: stays here. The policy alone can ask for a move.
+  expect((await presence(client, { hostId: "mac-1", state: "awake", chats: [{ id: chatId }] })).actions).toEqual([]);
+  expect((await setPolicy(client, chatId, "cloud")).action.action).toBe("move_to_cloud");
+  expect((await setPolicy(client, chatId, "here")).action.action).toBe("none");
+  await setPolicy(client, chatId, "auto");
+
+  // Going to sleep: the chat moves, and a turn that was running goes on in Cloud.
+  let stopped = 0;
+  const sleep = await handoff(client, {
+    hostId: "mac-1",
+    state: "sleeping",
+    home: localHome,
+    sessions: [{ ...s, chatId, working: true }],
+    stopLocal: () => {
+      stopped++;
+      local.stop();
+    },
+  });
+  expect(sleep.map((a) => [a.action.action, a.error])).toEqual([["move_to_cloud", undefined]]);
+  expect(stopped).toBe(1);
+  const chat = (await getChat(client, chatId)).chat;
+  expect(chat).toMatchObject({ place: "cloud", policy: "auto" });
+  await until(() => texts(chat.threadId!, "text").includes("turn 2: Continue."));
+  await until(() => app.control.getThread(chat.threadId!)!.status === "idle");
+  // While the computer sleeps the chat stays in Cloud.
+  expect((await getChat(client, chatId)).action.action).toBe("none");
+
+  // Awake again: the chat comes home, and stays on Auto.
+  const wake = await handoff(client, { hostId: "mac-1", state: "awake", home: localHome, sessions: [], stopLocal: () => {} });
+  expect(wake.map((a) => [a.action.action, a.error])).toEqual([["bring_back", undefined]]);
+  expect((await getChat(client, chatId)).chat).toMatchObject({ place: "local", policy: "auto" });
+  const back = await localSession(repo2, local.id);
+  expect(await back.say("home again")).toBe("turn 3: home again");
+  back.stop();
+
+  // "here" brings a Cloud chat home; a running turn makes the client wait.
+  await moveToCloud(client, chatId, { home: localHome });
+  await setPolicy(client, chatId, "auto");
+  app.control.updateThread(chat.threadId!, { status: "working" });
+  await presence(client, { hostId: "mac-1", state: "awake" });
+  expect((await getChat(client, chatId)).action.action).toBe("wait_turn_end");
+  await expect(client.call("POST", `/v1/move/chats/${chatId}/back/begin`, { haves: [] })).rejects.toThrow(/a turn is running/);
+  app.control.updateThread(chat.threadId!, { status: "idle" });
+  expect((await setPolicy(client, chatId, "here")).action.action).toBe("bring_back");
+
+  // A client that watches is told when a turn ends in Cloud and the chat should come home.
+  const notices: MoveAction[] = [];
+  const live = client.live((m) => void onMoveMessage(m, { action: (a) => notices.push(a) }));
+  await watchMoves(live);
+  await cloudTurn(chat.threadId!, "last cloud turn");
+  await until(() => notices.find((a) => a.chatId === chatId && a.action === "bring_back"));
+  live.close();
+});
+
+test("AutoCloud: when the computer goes away mid-work, Cloud takes the chat over from its last stored copy", async () => {
+  const repo3 = makeRepo("lapse");
+  const local = await localSession(repo3);
+  await local.say("long task");
+  const s = { cwd: repo3, agent: "claude" as const, agentSessionId: local.id, home: localHome, hostId: "mac-2" };
+  const chatId = (await registerChat(client, s, "auto")).chat.id;
+  const cp = await checkpoint(client, s, { prompt: "Continue." });
+  expect(cp.thread).toBeNull();
+  expect(cp.chat).toMatchObject({ place: "local", hasCheckpoint: true });
+
+  const p = await presence(client, { hostId: "mac-2", state: "awake", chats: [{ id: chatId, working: true }] });
+  expect(p.leaseMs).toBe(400);
+  await feature.sweep(); // the lease holds: nothing happens
+  expect((await getChat(client, chatId)).chat.place).toBe("local");
+
+  await Bun.sleep(450); // the lid closed without a word
+  await feature.sweep();
+  const chat = (await getChat(client, chatId)).chat;
+  expect(chat.place).toBe("cloud");
+  expect(chat.epoch).toBe(1);
+  await until(() => texts(chat.threadId!, "text").includes("turn 2: Continue."));
+  expect(await onMachine(chat.threadId!, "cat", "new.txt")).toBe("untracked");
+
+  // Back online, the computer learns its copy is stale before anything else.
+  local.stop();
+  const again = await presence(client, { hostId: "mac-2", state: "awake", chats: [{ id: chatId, working: true }] });
+  expect(again.actions.filter((a) => a.chatId === chatId).map((a) => a.action)).toEqual(["stop_local"]);
+}, 20_000); // a machine boot, a restore and a harness load: over the 5 s default when the whole suite runs
+
+test("a chat is its owner's, and chunks are checked", async () => {
+  const other = moveFeature({ sweepMs: 0 });
+  expect(other.name).toBe("move");
+  const r = await fetch(`${app.url}/v1/move/blobs/${"0".repeat(64)}`, { method: "PUT", body: "not that" });
+  expect(r.status).toBe(400);
+  expect((await fetch(`${app.url}/v1/move/machine/blobs/${"0".repeat(64)}?machine=m_x&token=nope`)).status).toBe(403);
+  await expect(client.call("GET", "/v1/move/chats/mv_missing")).rejects.toThrow(/no such chat/);
+  expect(looksSecret(".env")).toBe(true);
+  expect(looksSecret("config/id_ed25519")).toBe(true);
+  expect(looksSecret(".env.example")).toBe(false);
+  expect(looksSecret("src/tokenizer.ts")).toBe(false);
+});

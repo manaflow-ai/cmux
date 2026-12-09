@@ -20,6 +20,7 @@
 //! cannot carry a name no reader could have asked for.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use base64::Engine as _;
 use serde::Deserialize;
@@ -130,10 +131,22 @@ pub fn verify(
     now: u64,
     last_seq: Option<u64>,
 ) -> Result<Ring, String> {
+    verify_at(body, keys, ring, now, last_seq, None)
+}
+
+/// [`verify`] using an isolated persistent post-quantum ratchet at `ratchet_path` when provided.
+pub fn verify_at(
+    body: &[u8],
+    keys: &[Key],
+    ring: &str,
+    now: u64,
+    last_seq: Option<u64>,
+    ratchet_path: Option<&Path>,
+) -> Result<Ring, String> {
     if body.len() > MAX_RING_BYTES {
         return Err(format!("the ring file is {} bytes, over {MAX_RING_BYTES}", body.len()));
     }
-    let bytes = crate::open(body, keys)?;
+    let bytes = crate::open_with_partners_and_ratchet(body, keys, &[], ratchet_path)?;
     let payload: Payload = serde_json::from_slice(&bytes)
         .map_err(|err| format!("the ring payload is not a ring: {err}"))?;
     if payload.purpose != PURPOSE {

@@ -2,7 +2,7 @@
 // The app, whole: the real agent pane (acpmux/mount.tsx, AcpmuxApp) at the size it has in a real
 // cmux window (the default window frame, window.ts), in the states a person reaches by using it.
 // Leo, 2026-10-30: "we should have a faithful all-levle representation of the app through that
-// stuff" and "WE DONT NEED FUCKIGN SCREENSHOTS JUST LET ME TRY THE SHIT OUT". Each variant is a
+// stuff" and "We dont need screenshots just let me try the stuff out". Each variant is a
 // live pane: every menu and panel is opened by the play steps a person's clicks would make, and
 // stays usable after. Nothing native (sidebar, tab strip, title bar) is drawn; window mode sizes
 // the pane from the app's own metrics.

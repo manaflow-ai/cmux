@@ -31,7 +31,10 @@ public struct LinkPairing: Sendable {
 
     // Network exchange and the Mac's Allow prompt have different budgets.
     static let defaultHandshakeTimeout: Duration = .seconds(15)
-    static let defaultApprovalTimeout: Duration = .seconds(180)
+    /// The Mac holds a pairing ask for 30 minutes (hostd `APPROVAL_WAIT`), and its prompt does not
+    /// expire: the phone waits a little longer, so an Allow given any time in that window lets it in
+    /// at once with nothing more to do on the phone, and the phone never asks again by itself.
+    static let defaultApprovalTimeout: Duration = .seconds(30 * 60 + 30)
     /// Channels opened behind auth may wait for both the proof and the Allow prompt.
     public static let authorizationTimeout = defaultHandshakeTimeout + defaultApprovalTimeout
     var handshakeTimeout: Duration = defaultHandshakeTimeout
@@ -114,6 +117,10 @@ public struct LinkPairing: Sendable {
         case "mac_identity_changed", "bad_mac_proof", "wrong_mac", "bad_request", "unpaired": return nil
         // The Mac asks about one phone a few times per 10 minutes; asking sooner is refused again.
         case "rate_limited": return .seconds(60)
+        // Nobody answered the Mac's prompt in its whole wait (30 minutes): the request still waits
+        // in the Mac's Settings > Mobile. The phone asks again when the person opens that Mac
+        // (`LiveCoordinator.showing(macIDs:)`) or on a new link, never on a timer.
+        case "timeout": return nil
         default:
             let backoff = [1, 2, 4, 8, 15]
             return .seconds(attempt < backoff.count ? backoff[max(attempt, 0)] : 30)

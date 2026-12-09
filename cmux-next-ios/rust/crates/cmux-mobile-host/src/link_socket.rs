@@ -43,7 +43,7 @@ use crate::pairing::MacIdentity;
 /// How long a dial may take before the CLI hears `timeout`.
 const DIAL_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long the peer's person may take to decide (its `APPROVAL_WAIT` and a margin).
-const AUTH_TIMEOUT: Duration = Duration::from_secs(150);
+const AUTH_TIMEOUT: Duration = Duration::from_secs(crate::pairing::APPROVAL_WAIT.as_secs() + 30);
 /// A request line's size limit.
 const MAX_REQUEST: usize = 64 * 1024;
 

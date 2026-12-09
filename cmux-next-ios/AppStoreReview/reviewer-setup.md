@@ -81,5 +81,13 @@ app source to check.
   cmux Go only while its flag is on, so a submitted Go product with the flag
   off is a product the reviewer cannot find.
 - A reviewer may delete the demo account (the notes ask them to try it last).
-  After a review that did, make the account and its Cloud Chief again before the
-  next submission.
+  Nothing needs making again: production sign-up is open and the app gives the
+  demo by address (`CmuxMobileAuthModel.reviewDemoAccountEmail`), so signing in
+  again with the same email makes a new account with the same demo, as the notes
+  tell the reviewer. Before a submission the review gate's preflight
+  (`asc_review_package.py preflight`, in `ios-review-gate.yml`'s asc-validate job)
+  checks that App Store Connect names that address and that production sign-in
+  sends it a code, and blocks otherwise. Delete Account through the account
+  Worker (cmux#74834, not merged) deletes the sign-in account seconds after it
+  answers: a sign-in in those seconds reaches the old account, which signs out
+  when its deletion finishes, and the next sign-in makes the new one.

@@ -47,7 +47,7 @@ final class HomePictureViewer: NSView {
     private let titleLabel = NSTextField(labelWithString: "")
     private let counterLabel = NSTextField(labelWithString: "")
     private let status = NSTextField(labelWithString: "")
-    private let spinner = CmuxSpinnerView(side: 32)
+    private let spinner = CmuxSpinnerView(side: 32, role: .page)
     private let closeButton = NSButton(frame: .zero)
     private let previousButton = NSButton(frame: .zero)
     private let nextButton = NSButton(frame: .zero)

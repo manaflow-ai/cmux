@@ -39,9 +39,27 @@ pub fn center(rect: Rect, current: f64, strip: &ColumnStrip) -> f64 {
     strip.clamp(rect.mid_x() - strip.visible_width() / 2. - strip.leading_cover)
 }
 
-/// On-overflow reveal (F3), plus the focused pane of a column wider than the
-/// view: if that pane is visible now, nothing moves; else the column's left
-/// edge if that shows the pane; else the least scroll that shows the pane.
+/// Minimal reveal of a focused pane rect: if `rect` is already completely shown
+/// inside the uncovered viewport (or covers all of it) at the clamped offset,
+/// leave the offset unchanged (0 px scroll); otherwise scroll the least amount
+/// that makes `rect` fit.
+fn fit_pane(rect: Rect, current: f64, strip: &ColumnStrip) -> f64 {
+    let clamped = strip.clamp(current);
+    if shows(rect, clamped, strip) {
+        return clamped;
+    }
+    fit(rect, clamped, strip)
+}
+
+/// Reveal target (F1–F3). When the focused `pane` has a positive-extent frame
+/// inside the column (`pane_frame`), minimal reveal uses that pane's own edges
+/// instead of the whole column or row: an already-visible pane produces 0 px
+/// scroll even when its column or row is partially clipped, and an overflowing
+/// pane inside a split or wide column scrolls only until the pane itself fits
+/// (without snapping back to the column's leading edge). `Always` still centers
+/// narrower columns on cross-column moves, and `OnOverflow` still centers
+/// narrower single-pane columns that cannot share the viewport with their
+/// neighbor; explicit `ColumnScrollEvent::Center` calls [`center`] directly.
 pub fn target(
     index: usize,
     pane: Option<PaneId>,
@@ -52,19 +70,15 @@ pub fn target(
 ) -> f64 {
     let Some(column) = strip.columns.get(index) else { return strip.clamp(current) };
     let frame = column.frame;
-    if strip.is_wide(frame)
-        && let Some(pane_frame) = pane.and_then(|pane| strip.pane_frame(index, pane))
+    let pane_frame = pane.and_then(|pane| strip.pane_frame(index, pane)).filter(|pf| pf.w() > 0.);
+    let is_subpane = pane_frame.is_some_and(|pf| pf.w() < frame.w() - 0.5);
+    if let Some(pf) = pane_frame
+        && (strip.is_wide(frame)
+            || (is_subpane && (mode != CenterFocusedColumn::Always || previous.is_none())))
     {
-        // Inside a wide column the pane's own edges count, not its padding.
-        if shows(pane_frame, current, strip) {
-            return strip.clamp(current);
-        }
-        let left_aligned = strip.clamp(frame.min_x() - strip.leading_cover);
-        if shows(pane_frame, left_aligned, strip) {
-            return left_aligned;
-        }
-        return fit(pane_frame, current, strip);
+        return fit_pane(pf, current, strip);
     }
+    // Single-pane non-wide columns use `fit(frame)` so the strip's edge gap padding (`S1`/`S4`) stays intact.
     match mode {
         CenterFocusedColumn::Never => fit(frame, current, strip),
         CenterFocusedColumn::Always => center(frame, current, strip),

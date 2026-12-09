@@ -463,11 +463,13 @@ private enum ReplayWaitError: Error { case timedOut, streamEnded }
 /// How long a replay wait may take before it counts as a hang (`replayValue`).
 private let replayHangGuard: Duration = .seconds(30)
 
-/// Event-driven wait with a real deadline. Cancellation ends the stream
+/// Event-driven wait with a hang guard. Cancellation ends the stream
 /// iterator, so a failure cannot leave a continuation or polling task alive.
-/// The deadline only catches a hang: the tests check request and publication
+/// The guard only catches a hang: the tests check request and publication
 /// counts, not time. A loaded macOS runner took more than 5 s for one wait
-/// (2026-11-06), so the guard is generous.
+/// (2026-11-06), so the guard is generous, and it counts only time the process
+/// was awake (``AwakeDeadline``): a 30 to 50 s stall of the whole process does
+/// not spend it.
 private func replayTree(_ updates: AsyncStream<DaemonTree>,
                         matching predicate: @escaping @Sendable (DaemonTree) -> Bool) async throws -> DaemonTree {
     try await replayValue(updates, matching: predicate)
@@ -481,7 +483,10 @@ func replayValue<Value: Sendable>(_ updates: AsyncStream<Value>,
             throw ReplayWaitError.streamEnded
         }
         group.addTask {
-            try await Task.sleep(for: replayHangGuard)
+            var deadline = AwakeDeadline(replayHangGuard)
+            while deadline.hasTimeLeft() {
+                try await Task.sleep(for: .milliseconds(100)) // test: the hang guard's tick; the guard counts only awake time
+            }
             throw ReplayWaitError.timedOut
         }
         defer { group.cancelAll() }
@@ -511,6 +516,11 @@ final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     private let agentsBody: String?
     /// The `list-personal` reply (nil: no personal order).
     private let personalBody: String?
+    /// The `sidebar.get` reply (nil: no sidebar document).
+    private var documentBody: String?
+    private var documentCount = 0
+    /// `sidebar.get` requests answered.
+    var sidebarDocumentRequests: Int { lock.withLock { documentCount } }
     private var snapshotBody: String?
     private let lock = NSLock()
     private var inbox: [Data] = []
@@ -529,11 +539,15 @@ final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
 
     func replaceSnapshot(_ body: String) { lock.withLock { snapshotBody = body } }
 
+    /// The Mac's sidebar document changes (a reorder or a group change on the Mac).
+    func replaceDocument(_ body: String) { lock.withLock { documentBody = body } }
+
     init(replayOnRequest: Int? = nil, failIdentify: Bool = false, snapshotBody: String? = nil, captureRaceOnRequest: Int? = nil,
          holdSnapshotRequests: Set<Int> = [], onSnapshotHeld: (@Sendable () -> Void)? = nil, dropCommand: String? = nil,
          capabilities: [String] = [], notifications: [String] = [], unchangedRevision: String? = nil,
-         agentsBody: String? = nil, personalBody: String? = nil) {
+         agentsBody: String? = nil, personalBody: String? = nil, documentBody: String? = nil) {
         self.replayOnRequest = replayOnRequest
+        self.documentBody = documentBody
         self.unchangedRevision = unchangedRevision
         self.agentsBody = agentsBody
         self.personalBody = personalBody
@@ -553,6 +567,10 @@ final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
                   let id = request["id"] as? String else { continue }
             if let operation = request["operation"] as? String {
                 if operation == "sidebar_layout.get" { lock.withLock { layoutCount += 1 } }
+                if operation == "sidebar.get", let document = lock.withLock({ () -> String? in documentCount += 1; return documentBody }) {
+                    push(Self.withID(id, body: document))
+                    continue
+                }
                 push(Self.withID(id, body: #"{"ok":true,"result":{}}"#))
                 continue
             }

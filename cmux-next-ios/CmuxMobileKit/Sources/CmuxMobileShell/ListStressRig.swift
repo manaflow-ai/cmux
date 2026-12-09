@@ -1,7 +1,6 @@
 // DEBUG and Demo builds only: the list scroll stress rig (verify/listperf/).
 #if os(iOS) && DEBUG
 import CmuxMobileAgentChat
-import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileFeed
 import CmuxMobileLive
@@ -58,6 +57,11 @@ final class ListStressRig: NSObject {
         let settings = ListStressSettings.shared
         // A main thread busy for 2 s records its stack (UI tests attach it).
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_STALL_WATCHDOG"] == "1" { MainStallWatchdog.start() }
+        // The Workspaces volatility bench (`CMUX_MOBILE_LIST_VOLATILITY`, verify/volatility/) runs on its own.
+        if let bench = WorkspacesVolatilityRig.configured(shell: shell) {
+            await bench.run()
+            return
+        }
         guard let screen = settings.screen else { return }
         let rig = ListStressRig(settings: settings, shell: shell)
         running = rig
@@ -193,10 +197,7 @@ final class ListStressRig: NSObject {
             }
         case "feed":
             // The Feed's own seeding (`CMUX_MOBILE_FEED_STRESS=N`); this rig only scrolls, as a reference.
-            shell.tab = .feed
-        case "home":
-            MacHomeFeed.shared.seedStressRows(count: settings.count, macID: "mac-studio")
-            shell.tab = .home
+            shell.showFeedForDemo()
         case "subagent", "subagents", "inspector":
             // A subagent's transcript, the Subagents list or the Event Inspector (ListStressChatScreens),
             // presented over the shell with its live load.
@@ -300,7 +301,8 @@ final class ListStressRig: NSObject {
     /// screen opens, so the list starts with the Mac's `agents` workspaces and keeps changing.
     private func startFlood(_ agents: Int) async {
         let load = LiveFloodRig.Load(workspaces: agents, rows: settings.floodRows, titleHz: settings.floodTitleHz,
-                                     addEvery: settings.floodAddSeconds, burst: settings.floodBurst)
+                                     addEvery: settings.floodAddSeconds, burst: settings.floodBurst,
+                                     closeEvery: settings.floodCloseSeconds, moveEvery: settings.floodMoveSeconds)
         let rig = LiveFloodRig(store: shell.store, feedStore: .shared, macID: "mac-studio", load: load,
                                list: settings.screen == "feed" ? "feed" : "workspaces")
         flood = rig

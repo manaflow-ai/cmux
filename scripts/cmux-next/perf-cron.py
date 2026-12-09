@@ -74,6 +74,8 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 ISSUE_TITLE = "cmux-next perf regression"
 ISSUE_MARK = "<!-- cmux-next-perf-cron -->"
 BENCH_WORKER = "cmux20-bench"
+# Every bench host: a controller worker (labels bench, measure) that runs no CI job. BENCH_WORKER first (its app cache).
+BENCH_HOSTS = (BENCH_WORKER, "cmux18-bench")
 # A row's name carries the host that measured it ("panes.1x2.split.frame@cmux20-bench"): the controller runs a part on
 # any idle measure worker (lead decision 2026-10-24), every part of one measurement on the host that built its app, and
 # a row is only ever compared with values of the same host. A diff row carries the GitHub runner class instead.
@@ -241,6 +243,13 @@ PARTS = [
                                      "--activation=active", "--window-placement=restore", "--fresh-copy",
                                      "--ready-mark=reveal.home"],
      "artifact": "artifacts/split-spring/report.json", "kind": "launch", "needs": "launch-cold"},
+    # A relaunch into a restored chat, as a Dock click opens it: the realistic profile's seeded chat in front, the daemon
+    # kept (warm). The chat page's script is compiled cold on every relaunch (its profile keeps no code cache), so this
+    # measures the cold chat page: rows launch.chat.warm.<mark> and the page's span from its view made to its first
+    # paint (LAUNCH_CHAT_SPANS).
+    {"name": "launch-chat", "args": [*MEASURE, "--suite=launch", "--profile=realistic", "--mode=warm", "--runs=5",
+                                     "--timeout=30", "--activation=active", "--window-placement=restore"],
+     "artifact": "artifacts/split-spring/report.json", "kind": "launch", "needs": "launch-chat", "row_prefix": "launch.chat"},
     # 400 workspaces, 6 scenarios: not timed against 900 s yet (perf-budgets' own per-bench cap is 900 s).
     {"name": "sidebar", "args": [*MEASURE, "--suite=budgets", "--only=sidebar"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "run_seconds": 1500},
@@ -282,8 +291,16 @@ PARTS = [
     # so once due it goes right after the build (part_order). Without it the part kept its PARTS place behind every
     # stale Mac part: at tips 12aa19c228 and b767035490 (2026-11-23..25) the build was stored and the tip was given up
     # for a newer one before memory-agents ran, so the row went without a reading from 2026-11-23 19:17Z on.
+    # goal_rows and harness (goal_harness_fixed, goal_product_fixed): tip cb15b277 (committed 2026-12-04 00:58Z) ran
+    # memory-agents at 03:38Z and 05:06Z with bench_memory.py from before cmux#73877 (merged 01:22Z: "opened 1 of 10
+    # chat workspaces", every acp new went to Chief's acpmux daemon), so NOW's idle-gpu-disk and memory-per-chat
+    # read no value while the tip kept the Mac for its 24 other Mac parts.
     {"name": "memory-agents", "args": [*MEASURE, "--config=bench", "--suite=memory-agents", "--agents=10"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "memory-agents", "goal": "memory-per-chat",
+     "goal_rows": r"memory\.app_agents\.(ratio_vs_empty|breakdown\.idle_gpu_disk_settled_windows)@",
+     "harness": [f"scripts/cmux-next/{m}" for m in (
+         "memory-agents-cron.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py", "macos_libs.py",
+         "safe_log.py", "state_wait.py", "thread_wakes.py", "vmmap_regions.py")],
      "run_seconds": 2700},  # 1800 s for the bench (with its settled samples), plus a cold bench build (800 s) when this part runs first
     # Terminal throughput (scripts/cmux-next/terminal-throughput-bench.py): a 200 MB burst through a NEXT terminal and
     # through standalone Ghostty on the same host, MB/s each and NEXT/Ghostty. Reporting only (REPORT_ONLY_ROW_RE): the
@@ -445,7 +462,7 @@ PARTS = [
     # and 1,000 workspaces (a terminal tab and an agent chat each) through simulated days; memory vs empty, idle CPU
     # and growth per day, the rows behind goal infinite-items-flat in cmuxterm-hq's NOW.
     # build_seconds: the cap of its two build runs. The Linux job has no Rust cache, and on 2026-11-29 (run
-    # 46295522453, cmux-gcp-perf-jit-x64) the cold musl build outlasted its own 1800 s and the suite's 1800 s behind
+    # 46295522453, cmux-need-quiet-m) the cold musl build outlasted its own 1800 s and the suite's 1800 s behind
     # it (the suite builds what the build left), so the product arm left no rows and the part failed after 7184 s; the
     # third run finished the build about 18 minutes in, some 78 minutes of building in all.
     {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items", "feeds_goal": "infinite-items-flat",
@@ -575,7 +592,7 @@ ROW_PARTS = [
     (r"^(tab_switch|palette)\.", "switch"), (r"^perf_gate\.", "perf-gate"), (r"^(sidebar|workspace_switch)\.", "sidebar"),
     (r"^workspace_scaling\.", "workspace-scaling"),
     (r"^memory\.app_agents\.", "memory-agents"), (r"^idle_budget\.", "idle-budget"), (r"^(home|idle)\.", "home-idle"), (r"^(acp|anim)\.", "chat-anim"), (r"^launch\.dock\.", "launch-dock"),
-    (r"^launch\.cold\.", "launch-cold"),
+    (r"^launch\.cold\.", "launch-cold"), (r"^launch\.chat\.", "launch-chat"),
     (r"^launch\.relaunch\.", "relaunch"), (r"^launch\.wake_proxy\.", "wake"), (r"^launch\.", "launch"),
     (r"^terminal\.throughput\.", "throughput"), (r"^typing\.", "typing-load"),
     (r"^terminal\.throughput\.", "throughput"), (r"^cef_resize\.", "cef-resize"), (r"^terminal\.scroll\.", "terminal-scroll"),
@@ -654,7 +671,16 @@ LAUNCH_DOCK_BUDGETS = {"did_finish_launching_start": 250, "did_finish_launching_
 # main_start on a cold copy is the system's policy check and dyld (launch-shell-first.md: 1495 ms, nightly, n=5); its
 # budget is the same 166 ms as a relaunch's, since stage 0's 300 ms frame has no room for more.
 LAUNCH_COLD_BUDGETS = {"main_start": 166, "first_window_frame_committed": 300, "reveal.home": 600}
-LAUNCH_BUDGETS_BY_PART = {"launch-dock": LAUNCH_DOCK_BUDGETS, "launch-cold": LAUNCH_COLD_BUDGETS}
+# A relaunch into a chat (launch-chat). agent_pane.painted, the chat drawn live: cmuxterm-hq goals/restart-to-chat.md,
+# "the open chat is drawn live within 600 ms" (1515 ms in launch-shell-first.md, mini-3, nightly, n=10).
+LAUNCH_CHAT_BUDGETS = {"main_start": 166, "first_window_frame_committed": 300, "agent_pane.painted": 600}
+# Spans between two marks of one run: row name -> (from mark, to mark, budget ms). The chat page from its view made to
+# its first paint is launch-shell-first.md's 663 ms ("browser created to chat painted", pane.js compiled cold);
+# its budget is the 200 ms that doc sets for the whole chat-live relaunch, which bounds any span inside it.
+LAUNCH_CHAT_SPANS = {"page_view_to_paint": ("agent_pane.view_created", "agent_pane.painted", 200)}
+LAUNCH_BUDGETS_BY_PART = {"launch-dock": LAUNCH_DOCK_BUDGETS, "launch-cold": LAUNCH_COLD_BUDGETS,
+                          "launch-chat": LAUNCH_CHAT_BUDGETS}
+LAUNCH_SPANS_BY_PART = {"launch-chat": LAUNCH_CHAT_SPANS}
 
 
 def now_utc():
@@ -1043,6 +1069,13 @@ def rows_of_part(part, report, budgets_mod, budgets):
                         p50, p95 = budgets_mod.pct(values, 0.5), budgets_mod.pct(values, 0.95)
                         out[f"{prefix}.{mode}.{mark}"] = {"p50": round(p50, 1), "p95": round(p95, 1), "unit": "ms",
                                                         "budget": budget, "floor": 20.0}
+                for name, (start, end, budget) in LAUNCH_SPANS_BY_PART.get(part["name"], {}).items():
+                    values = [r[end] - r[start] for r in runs if isinstance(r, dict)
+                              and isinstance(r.get(start), (int, float)) and isinstance(r.get(end), (int, float))]
+                    if values:
+                        p50, p95 = budgets_mod.pct(values, 0.5), budgets_mod.pct(values, 0.95)
+                        out[f"{prefix}.{mode}.{name}"] = {"p50": round(p50, 1), "p95": round(p95, 1), "unit": "ms",
+                                                         "budget": budget, "floor": 20.0}
     elif part["kind"] == "typing_frame":
         out.update(typing_frame_rows(report))
     elif part["kind"] == "diff":
@@ -1831,11 +1864,21 @@ def last_tip_product_superseded(state):
     return bool(entry) and any(m in str(v) for v in (entry.get("failed_why") or {}).values() for m in GOAL_GIVE_WAY_MARKS)
 
 
+def goal_code(part):
+    """The files a goal part's reading depends on (pure): its product code (PARTS "product") and its bench (PARTS
+    "harness"). A fix to either, merged after the tip in flight and before the part ran, makes the tip's reading one
+    of the code from before the fix."""
+    return [*(part.get("product") or []), *(part.get("harness") or [])]
+
+
 def goal_product_fixed(state, cur, newest, changed=None):
-    """The goal parts (PARTS "goal" and "product") of the tip measurement in flight that have not run there yet, are
-    due (no stored rows, rows older than PART_STALE_HOURS at its start, no goal row, or rows stored at a commit
-    without the product change either), and whose product code a commit after it up to newest changed: the part would
-    otherwise time the code from before the fix the goal waits on. Empty unless it still has a Mac part to do, or when the tip before it already gave way for this
+    """The goal parts (PARTS "goal" and "product" or "harness", goal_code) of the tip measurement in flight that have
+    not run there yet, are due (no stored rows, rows older than PART_STALE_HOURS at its start, no goal row, or rows
+    stored at a commit without the change either), and whose product code or bench a commit after it up to newest
+    changed: the part would otherwise time the code, or run the bench, from before the fix the goal waits on.
+    2026-12-04: cmux#73877 fixed memory-agents' bench (bench_memory.py) 24 min after tip cb15b277 was committed;
+    the part had not run there and failed at it twice with "opened 1 of 10 chat workspaces" (goal idle-gpu-disk:
+    no value for 44 h). goal_harness_fixed covers only a part that ran. Empty unless it still has a Mac part to do, or when the tip before it already gave way for this
     (last_tip_product_superseded).
 
     2026-11-29: tip e21b12629599 (committed 2026-11-28 18:01Z) had 27 of 53 parts done when cmux#65109 (the typing
@@ -1852,14 +1895,15 @@ def goal_product_fixed(state, cur, newest, changed=None):
     out = []
     for name in cur.get("parts_todo") or []:
         part = PART_BY_NAME.get(name, {})
-        if not (part.get("goal") and part.get("product")) or is_linux_part(name):
+        code = goal_code(part)
+        if not (part.get("goal") and code) or is_linux_part(name):
             continue
         e = stored.get(name)
         at = parse_iso(e.get("at")) if isinstance(e, dict) else None
         diff = changed or harness_changed
         due = (not at or not t or hours_between(at, t) > PART_STALE_HOURS or goal_rows_missing(state, name, e)
-               or not e.get("sha") or diff(e["sha"], newest, part["product"]))
-        if due and diff(cur["sha"], newest, part["product"]):
+               or not e.get("sha") or diff(e["sha"], newest, code))
+        if due and diff(cur["sha"], newest, code):
             out.append(name)
     return out
 
@@ -2376,7 +2420,7 @@ def note_host_refusal(cur, host_whys, t):
     request in flight. Untouched when the feed was not read (host_whys None). Pure on cur."""
     if host_whys is None:
         return
-    host = cur.get("host") or BENCH_WORKER
+    host = cur.get("host") or cur.get("bench_asked") or BENCH_WORKER
     if cur.get("host_asked_since") and host_whys.get(host) in HOST_REFUSING_WHYS:
         cur.setdefault("host_refused_since", iso(t))
         cur["host_refused_why"] = host_whys[host]
@@ -2403,8 +2447,24 @@ def refused_note(cur, t):
     """The give-up reason's note when the host refused the step all along (host_refused_long), else '' (pure)."""
     if not host_refused_long(cur, t):
         return ""
-    host = cur.get("host") or BENCH_WORKER
+    host = cur.get("host") or cur.get("bench_asked") or BENCH_WORKER
     return f" ({host} read \"{cur.get('host_refused_why') or 'refusing'}\" on the controller since {cur['host_refused_since']})"
+
+
+def bench_host(state, cur, t, host_whys=None):
+    """The bench host (BENCH_HOSTS) a Mac part goes to while GitHub is busy, or None (pure). A measurement pinned to a
+    bench host keeps it; one pinned elsewhere gets none. Unpinned, the first that is not unreachable or retired, best
+    first: idle on the hosts feed and not avoided (host_avoided) nor given up by this measurement, then not avoided,
+    then any. A given-up host is still asked when no other is left: the give-up is for trying another host."""
+    pinned = cur.get("host")
+    hosts = [h for h in ((pinned,) if pinned else BENCH_HOSTS) if h in BENCH_HOSTS
+             and not host_unreachable(state, h, t) and not host_retired(state, h)]
+    if len(hosts) < 2:
+        return hosts[0] if hosts else None
+    gave_up = {g.get("host") for g in cur.get("gave_up") or [] if isinstance(g, dict)}
+    rank = lambda h: (host_avoided(state, h, t) or h in gave_up,
+                      host_whys is not None and host_whys.get(h) != "idle", BENCH_HOSTS.index(h))
+    return min(hosts, key=rank)
 
 
 def give_up_host(state, t):
@@ -2444,15 +2504,20 @@ def give_up_host(state, t):
 def no_host_for_tip(state, t):
     """End the Mac parts still to do of the tip measurement in flight as 'no_host' when no measure host took one for
     HOST_WAIT_HOURS while any host could (cur['host_asked_since']: the first request since the last Mac part result):
-    the measurement is unpinned, or it gave a host up before (give_up_host) and the host it is pinned to again went
-    silent. A pinned tip that never gave its host up goes to give_up_host first (any idle host may take it). The
+    the measurement is unpinned. A pinned tip goes to give_up_host first (any idle host may take it), whatever host it
+    gave up before: a tip is pinned again only by a Mac part that ran there (the host is alive), so a stale give-up
+    must not skip the unpinned wait. The
     measurement then finishes with the parts that ran: their rows are stored as usual, a no_host part's rows keep
     their last value and age (the measurement is incomplete, so the stale clock keeps running), and the next tick
     starts a newer tip, whose parts run wherever they can. Returns why, or None.
 
     2026-11-16 00:59Z: tip 83b6f50f waited on cmux20-bench (reserved, given up twice) for memory-agents and throughput
     until the 48 h ABANDON_WALL_HOURS cap, and no newer tip started meanwhile: chat_100k_flat_ratio_max never got a
-    row although cmux#44161 fixed its Linux part on a newer commit, and every other row went stale with it."""
+    row although cmux#44161 fixed its Linux part on a newer commit, and every other row went stale with it.
+
+    2026-12-03 05:58Z (hq#47805): tip b2d586f1 carried a give-up of cmux20-bench from 12-02 06:30Z; a part ran there at
+    01:18Z, which pinned it again, and when agent steps then held the bench for 4.2 h this ended its 5 Mac parts as
+    no_host at once. cmux18-bench (bench, measure) sat idle all along and was never asked."""
     cur = state.get("current")
     if not cur or cur.get("kind") != "tip" or not needs_mac(cur):
         return None
@@ -2461,7 +2526,7 @@ def no_host_for_tip(state, t):
     if not (asked and hours_between(asked, t) > wait):
         return None
     host = cur.get("host")
-    if host and not cur.get("gave_up"):
+    if host:
         return None
     tried = sorted({g.get("host") for g in cur.get("gave_up") or [] if isinstance(g, dict) and g.get("host")} | {host} - {None})
     why = (f"no measure host took a Mac part for {round(wait, 1):g} h" + (f" (gave up {', '.join(tried)})" if tried else "")
@@ -2631,9 +2696,27 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     # HOST_GONE_HOURS clause assumes Mac parts ran elsewhere meanwhile, and with the bench host the only measure host
     # none did. From 2026-11-18 cmux20-bench refused every claim (not isolated) for 3.5 days; once repaired, it was
     # "gone" by silence, so every tick a nightly waited for a Mac held its parts back and no Mac row could refresh.
-    bench_only = bool(github_busy and fleet and cur.get("host") in (None, BENCH_WORKER)
-                      and not host_unreachable(state, BENCH_WORKER, t) and not host_retired(state, BENCH_WORKER))
-    if github_busy and fleet and not bench_only:
+    # Any bench host, not only BENCH_WORKER (bench_host). 2026-12-03 01:18Z to 10:37Z no perf-cron Mac job ran: an
+    # unpinned tip asked only cmux20-bench, which ran agent and person steps and was avoided, while cmux18-bench sat
+    # idle (hq#47805).
+    bench = bench_host(state, cur, t, host_whys) if github_busy and fleet else None
+    # When the hosts feed reads the best bench host as refusing the step now (HOST_REFUSING_WHYS: drained, claim
+    # paused, no room, offline...), "only on the bench host" runs no part anywhere, and no_host_for_tip ends the tip's
+    # Mac parts HOST_WAIT_HOURS later, tip after tip. On the controller route the part goes unpinned instead: the
+    # controller queues it only on a measure worker that is idle, not lent to runners and wanted by no queued
+    # foreground job (perf_cron.go), so it still takes no Mac from the waiting build. 2026-12-07 to 12-09:
+    # the one bench worker read "claim paused" (drained) while a nightly waited for a Mac at every tick; no Mac part
+    # ran, and the memory-agents rows went stale.
+    bench_refusing = bool(bench) and controller_route and host_whys is not None and \
+        host_whys.get(bench) in HOST_REFUSING_WHYS
+    if bench_refusing:
+        bench = None
+    bench_only = bool(bench)
+    if bench and not cur.get("host"):
+        cur["bench_asked"] = bench  # note_host_refusal reads the host asked
+    else:
+        cur.pop("bench_asked", None)
+    if github_busy and fleet and not bench_only and not bench_refusing:
         fleet = ""
         start_yield(cur, t)  # the wait does not count against ABANDON_HOURS
         cur.setdefault("host_asked_since", iso(t))  # ...but it counts for give_up_host (the bench host) and no_host_for_tip
@@ -2647,11 +2730,13 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     what = " and ".join(x for x in (fleet, ", ".join(linux)) if x)
     waits = f"; {tree_wait}" if tree_wait else ""
     if github_busy and bench_only:
-        waits = f"; only on {BENCH_WORKER}, which runs no CI job: {github_busy}"
+        waits = f"; only on {bench}, which runs no CI job: {github_busy}"
+    elif github_busy and bench_refusing:
+        waits = f"; on any idle measure host, the bench host refusing: {github_busy}"
     elif github_busy and linux:
         waits = f"; the Mac parts wait: {github_busy}"
     return {"action": "part", "sha": cur["sha"], "kind": cur["kind"], "part": fleet, "linux_parts": linux,
-            "worker": (BENCH_WORKER if bench_only else cur.get("host") or "") if fleet else "",
+            "worker": (bench if bench_only else "" if bench_refusing else cur.get("host") or "") if fleet else "",
             "reason": f"{cur['kind']} measurement of {cur['sha'][:12]}: part {what} ({done})" + waits}
 
 
@@ -3466,6 +3551,12 @@ def supported_parts_at(sha):
             bench = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/bench-startup.py"],
                                    capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
             ok = "--suite=launch" in text and '"--fresh-copy"' in bench and '"--ready-mark"' in bench
+        elif need == "launch-chat":
+            # A seeded chat with a session (SEED_CHAT_ACTION): an older bench seeds a New Agent Chat chat, a New Tab page
+            # that never marks agent_pane.painted, so the part ran its 5 relaunches for no row.
+            bench = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/bench-startup.py"],
+                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S).stdout
+            ok = '"--activation"' in bench and "SEED_CHAT_ACTION" in bench
         elif need in ("perf-gate", "launch", "memory-agents", "relaunch", "wake", "power", "chat-size", "cef-resize",
                       "chat-snappy", "graceful-swap", "infinite-tabs"):
             text = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:scripts/cmux-next/split-spring-terminal.py"],
@@ -5848,6 +5939,11 @@ def part_rows_named(cur, name, p, report, mod, budgets, worker):
     return host_rows(part_rows, worker), r
 
 
+def step_receipt(step_id):
+    """A fleet step id fit to stand as a row's receipt (the controller's 24 hex), else None."""
+    return step_id if isinstance(step_id, str) and re.fullmatch(r"[0-9a-f]{16,40}", step_id) else None
+
+
 def store_part_rows(state, cur, name, p, report, mod, budgets, run_url, t):
     """Store a finished tip part's rows now, tagged with the tip's SHA (state['part_rows'], state['part_stored']),
     instead of only when the whole measurement ends: a part that finishes keeps its rows when another part fails, the
@@ -5865,11 +5961,16 @@ def store_part_rows(state, cur, name, p, report, mod, budgets, run_url, t):
     named, _ = part_rows_named(cur, name, p, report, mod, budgets, p.get("worker"))
     store = state.setdefault("part_rows", {})
     keep = ("p50", "p95", "unit", "refresh_ms", "macos", "measure_version", "part_config")
+    # The fleet step that measured the part is the rows' receipt: a reader's copy (replay-results) has no run URL, and
+    # paired rows (idle GPU and disk) count only a capture whose rows name one run (a step or a run URL); without it a
+    # complete replayed capture read as none.
+    step = step_receipt(p.get("step_id"))
     for row_name, row in named.items():
         if isinstance(row, dict) and isinstance(row.get("p95"), (int, float)):
             store[row_name] = {**{k: v for k, v in row.items() if k in keep},
-                               "sha": cur["sha"], "at": iso(t), "run_url": run_url, "part": name}
-    stored = {"sha": cur["sha"], "at": iso(t), "run_url": run_url, "rows": len(named)}
+                               "sha": cur["sha"], "at": iso(t), "run_url": run_url, "part": name,
+                               **({"step": step} if step else {})}
+    stored = {"sha": cur["sha"], "at": iso(t), "run_url": run_url, "rows": len(named), **({"step": step} if step else {})}
     if report_is_incomplete(PART_BY_NAME[name], report):
         stored["incomplete"] = incomplete_why(report)
     state.setdefault("part_stored", {})[name] = stored
@@ -5916,7 +6017,7 @@ def store_side(state, part, part_dir, run_url, t):
         outcome("failed", "no report artifact")
         print(f"perf-cron report: side part {part} at {ask['sha'][:12]}: no report artifact")
         return True
-    p = {**PART_BY_NAME[part], "worker": LINUX_FLEET_CLASS}
+    p = {**PART_BY_NAME[part], "worker": LINUX_FLEET_CLASS, "step_id": result.get("step_id")}
     try:
         mod, budgets = load_budgets()
         n = store_part_rows(state, shim, part, p, report_value, mod, budgets, run_url, t)

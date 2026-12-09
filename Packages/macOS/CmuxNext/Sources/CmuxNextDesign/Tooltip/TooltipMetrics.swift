@@ -4,7 +4,7 @@ import CoreGraphics
 /// to be redesigned to be better and consistent", on the composer's "Select effort ⌃⇧M"). Every
 /// tooltip is one line of regular 12 pt text in the primary ink, then, when the control has a
 /// shortcut, its keys as plain glyphs in the secondary ink, no plate, as a macOS menu writes them
-/// (``CmuxDialogKeycapStyle/plainGlyph``; Leo 2026-11-22 on the plate: "a bullshit looking fucking
+/// (``CmuxDialogKeycapStyle/plainGlyph``; Leo 2026-11-22 on the plate: "a nonsense looking
 /// command icon"; the web's one key hint, webviews/src/ui/KeyHint.tsx). Pages read the same numbers as `--tooltip-*` in
 /// webviews/src/pages/shared/desktop.css; webviews/test/tooltip-metrics.test.ts fails when the two
 /// drift. Values are points at Interface Size 1; ``scaled(_:)`` follows the person's size.

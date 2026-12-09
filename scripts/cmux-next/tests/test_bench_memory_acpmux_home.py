@@ -131,5 +131,37 @@ class DaemonSocketPaths(unittest.TestCase):
         self.assertEqual(bm.daemon_socket_paths("n/tmp/x/.b15bb0/s\n", listdir=lambda d: ["a.sock"]), [])
 
 
+class HarnessFallback(unittest.TestCase):
+    # Step 398a06921f80 (memory-agents, 2026-12-04, after #73877): every `acp new` was still refused
+    # `unknown harness "bench-memory-fake"`. The app's `--ready-fd` daemon named no ACPMUX_SOCKET in its environment, so
+    # bundle_daemon_sockets returned Chief's alone; the app's socket is found by lsof and tried on that refusal.
+    ROWS = [(28507, 1, "/tmp/A.app/Contents/MacOS/cmux"),
+            (28912, 28800, "/tmp/A.app/Contents/Resources/bin/acpmux daemon run"),
+            (28613, 28507, "/tmp/A.app/Contents/Resources/bin/acpmux daemon run --ready-fd 3 --listen 127.0.0.1:0")]
+    ENVS = {28912: "acpmux daemon run ACPMUX_HOME=/c/chief/acpmux ACPMUX_SOCKET=/c/chief/acpmux.sock",
+            28613: "acpmux daemon run HOME=/h"}
+    LSOF = {28912: "p28912\nn/c/chief/acpmux.sock\n", 28613: "p28613\nn/h/.acpmux/builds/b/acpmux.sock\nn/h/.acpmux/builds/b/acpmux.mcp.sock\n"}
+
+    def test_candidates_add_the_sockets_lsof_shows(self):
+        self.assertEqual(bm.bundle_daemon_socket_candidates("/tmp/A.app", rows=self.ROWS, read_env=self.ENVS.get,
+                                                            lsof=self.LSOF.get),
+                         ["/c/chief/acpmux.sock", "/h/.acpmux/builds/b/acpmux.sock"])
+
+    def test_the_first_other_daemon_that_knows_the_harness_wins(self):
+        tried = []
+
+        def try_new(sock):
+            tried.append(sock)
+            return "s1" if sock == "/h/.acpmux/builds/b/acpmux.sock" else None
+        session, env = bm.first_daemon_with_harness(["/c/chief/acpmux.sock", "/x.sock", "/h/.acpmux/builds/b/acpmux.sock"],
+                                                    "/c/chief/acpmux.sock", try_new, lambda s: {"ACPMUX_SOCKET": s})
+        self.assertEqual((session, env), ("s1", {"ACPMUX_SOCKET": "/h/.acpmux/builds/b/acpmux.sock"}))
+        self.assertEqual(tried, ["/x.sock", "/h/.acpmux/builds/b/acpmux.sock"])
+
+    def test_none_when_no_daemon_knows_it(self):
+        self.assertEqual(bm.first_daemon_with_harness(["/a.sock"], "/a.sock", lambda s: "x", dict), (None, None))
+        self.assertEqual(bm.first_daemon_with_harness(["/b.sock"], "/a.sock", lambda s: None, dict), (None, None))
+
+
 if __name__ == "__main__":
     unittest.main()

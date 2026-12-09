@@ -23,6 +23,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
+import { focusByKey } from "./support/focusByKey";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
 type Kind = {
@@ -290,4 +291,40 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
         await page.close();
       }
     });
+
+  test("Worked for: the disclosure stays surface-free while it is hovered, pressed, focused and open", async () => {
+    const page = await open("agent-pane.approved-tool-row");
+    const toggle = page.locator("button.cv-worked.is-toggle").first();
+    try {
+      const background = () =>
+        page.evaluate(() => getComputedStyle(document.querySelector("button.cv-worked.is-toggle")!).backgroundColor);
+
+      if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
+      await page.mouse.move(1, 1);
+      expect(await toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(await background()).toBe("rgba(0, 0, 0, 0)");
+
+      await toggle.hover();
+      expect(await background()).toBe("rgba(0, 0, 0, 0)");
+
+      const box = await toggle.boundingBox();
+      expect(box).not.toBeNull();
+      await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+      await page.mouse.down();
+      expect(await background()).toBe("rgba(0, 0, 0, 0)");
+      await page.mouse.up();
+      expect(await toggle.getAttribute("aria-expanded")).toBe("true");
+
+      await focusByKey(page, toggle);
+      expect(await toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(await toggle.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
+      expect(await background()).toBe("rgba(0, 0, 0, 0)");
+
+      await page.keyboard.press("Enter");
+      expect(await toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(await background()).toBe("rgba(0, 0, 0, 0)");
+    } finally {
+      await page.close();
+    }
+  });
 });

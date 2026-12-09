@@ -227,6 +227,11 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
         retireIfEmpty(stack, in: window)
     }
 
+    public func refreshPointer(in window: NSWindow) {
+        guard let stack = stacks[ObjectIdentifier(window)] else { return }
+        PointerHover.refresh(in: stack.entries.lazy.compactMap(\.view.window).first)
+    }
+
     private func makeView(_ shown: CmuxToastShown, tuning: CmuxToastTuning, style: CmuxToastStyle) -> CmuxToastView {
         let view = CmuxToastView(toast: shown.toast, reduceTransparency: reduceTransparency, tuning: tuning, style: style)
         view.showsUndoKey = shown.showsUndoKey

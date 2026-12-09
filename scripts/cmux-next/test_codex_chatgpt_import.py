@@ -107,6 +107,31 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(imp.clear(), [])
         self.assertFalse(home.exists())
 
+    def test_the_import_writes_its_route_beside_the_settings_file_the_app_runs_on(self):
+        # Staging run 46680355774: the app ran on the proof's scratch cmux-next.json, the import daemon on the default
+        # one, so the route went to ~/.config/cmux-next/routes, the app's daemon listed only `codex-login`, and the
+        # Codex start refused "Your Codex login on this Mac works only on this Mac" with the import ok.
+        config = self.root / "scratch" / "cmux-next.json"
+        config.parent.mkdir()
+        config.write_text("{}\n")
+        imp, seen = self.make()
+        imp.prepare(bundle(self.root), "{}", config)
+        self.assertEqual(seen["env"][m.CONFIG_ENV], str(config))
+        ours = self.root / "scratch" / "routes" / "chatgpt.toml"
+        self.assertEqual(imp.route("chatgpt.toml"), ours)
+        ours.parent.mkdir()
+        ours.write_text("written by the import")
+        default = m.route_file(self.user)
+        default.parent.mkdir(parents=True)
+        default.write_text("the person's")
+        self.assertEqual(imp.clear(), [])
+        self.assertFalse(ours.exists(), "the run's route goes")
+        self.assertTrue(default.exists(), "the default folder's route is not this run's")
+
+    def test_the_default_routes_folder_is_the_settings_folder(self):
+        folder = "cmux-next" if sys.platform == "darwin" else "cmux"
+        self.assertEqual(m.route_file(self.user), self.user / ".config" / folder / "routes" / "chatgpt.toml")
+
     def test_no_login_or_no_bundled_acpmux_fails_before_any_daemon(self):
         imp, seen = self.make()
         self.assertEqual(imp.prepare(bundle(self.root), " ")["error_code"], "codex.import_input")

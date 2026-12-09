@@ -1,5 +1,5 @@
 // Leo, 2026-10-24 (cosmic-gray), pasting Retina screenshots from the clipboard: "the attachments,
-// they freeze. They still fucking freeze. I thought we fixed this before, but they freeze the
+// they freeze. They still freeze. I thought we fixed this before, but they freeze the
 // composer... if it's loading, why don't you put a spinner on the attachment rather than this
 // placeholder that doesn't do anything... we shouldn't have this limit... I can't even cancel
 // these, like, you know, supposedly in-progress attachments."

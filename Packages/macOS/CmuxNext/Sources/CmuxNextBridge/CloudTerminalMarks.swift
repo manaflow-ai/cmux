@@ -1,0 +1,51 @@
+public import CmuxNextDaemon
+public import Observation
+
+/// The terminals of this Mac that are a Cloud v2 machine's shell: the chat's Terminal opens one beside it
+/// (`tab.open {kind: "terminal", machine}`, ``AgentPaneOpenTab/cloudTerminal``), a tab of this Mac's daemon whose
+/// command reaches the machine. Its strip tab wears the cloud, as a Cloud machine's own terminal does
+/// (`TabItem.setMachineBadge`), which a tab of this Mac never drew. Kept by the terminal's surface, in memory: a
+/// terminal restarted after a relaunch is a plain shell of this Mac again. It also remembers which chat opened each
+/// machine terminal and machine browser, so a new terminal or browser from one of them goes to that chat's machine.
+@MainActor
+@Observable
+public final class CloudTerminalMarks {
+    /// The chat a machine terminal or machine browser was opened from, as (machine, tab id) of the chat's tab here.
+    public typealias Chat = (machine: String, key: String)
+
+    private var surfaces: Set<SurfaceID> = []
+    @ObservationIgnored private var terminalChats: [SurfaceID: Chat] = [:]
+    @ObservationIgnored private var browserChats: [String: Chat] = [:]
+
+    public init() {}
+
+    /// The terminal on `surface` is a Cloud machine's shell, opened from `chat` (nil: not known).
+    public func mark(_ surface: SurfaceID, chat: Chat? = nil) {
+        if !surfaces.contains(surface) { surfaces.insert(surface) } // a mark already there wakes no strip item
+        if let chat { terminalChats[surface] = chat }
+    }
+
+    /// Whether the terminal on `surface` wears the cloud.
+    public func isMarked(_ surface: SurfaceID) -> Bool { surfaces.contains(surface) }
+
+    /// The browser tabs bound to proxy machine `machine` (`RemoteLocalhostService.proxyMachinePrefix` + id) were
+    /// opened from `chat`.
+    public func noteBrowser(machine: String, chat: Chat) { browserChats[machine] = chat }
+
+    /// The Cloud v2 chat a tab belongs to: the chat whose Terminal opened the terminal on `surface`, else the chat
+    /// whose Browser opened the tab bound to proxy machine `browserMachine`. A new terminal or browser from such a
+    /// tab opens on the same chat's machine, as from the chat itself (``AgentPaneView/openCloudTool``).
+    public func chat(surface: SurfaceID?, browserMachine: String?) -> Chat? {
+        surface.flatMap { terminalChats[$0] } ?? browserMachine.flatMap { browserChats[$0] }
+    }
+
+    /// `then`, after marking the new terminal when `cloud` (the request names a machine,
+    /// `AgentPaneOpenTab.cloudTerminal`) as opened from `chat`; `then` itself otherwise.
+    public func marking(_ cloud: Bool, chat: Chat? = nil, then: @escaping @MainActor (SurfaceID) -> Void) -> @MainActor (SurfaceID) -> Void {
+        guard cloud else { return then }
+        return { [weak self] surface in
+            self?.mark(surface, chat: chat)
+            then(surface)
+        }
+    }
+}

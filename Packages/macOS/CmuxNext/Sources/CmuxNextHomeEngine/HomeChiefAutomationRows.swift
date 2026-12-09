@@ -23,7 +23,7 @@ final class HomeChiefAutomationRows: NSStackView {
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
-        spacing = Metrics.space3
+        spacing = 2
         setAccessibilityIdentifier("cmux.home.chief.automations")
         show([])
     }
@@ -49,40 +49,44 @@ final class HomeChiefAutomationRows: NSStackView {
         for automation in automations { add(row(automation)) }
     }
 
-    /// One automation: its name, what starts it and when it runs next, then its actions.
+    /// One compact V3 horizontal automation row: name + schedule/status on the left, quiet actions on the right.
     private func row(_ automation: ChiefAutomation) -> NSView {
         let name = ThemedLabel(labelWithString: automation.name)
         name.font = Typography.body
+        name.ink = .primary
         name.lineBreakMode = .byTruncatingTail
         name.toolTip = automation.prompt
-        let detail = ThemedLabel(wrappingLabelWithString: Self.detail(automation))
-        detail.font = Typography.caption
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let detailText = Self.detail(automation)
+        let detail = ThemedLabel(labelWithString: detailText)
+        detail.font = Typography.system(size: TypeScale.caption, weight: TypeScale.regular)
         detail.ink = .secondary
-        detail.preferredMaxLayoutWidth = width
-        var views: [NSView] = [name, detail]
+        detail.lineBreakMode = .byTruncatingTail
+        detail.toolTip = detailText
+        detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let info = NSStackView(views: [name, detail])
+        info.orientation = .vertical
+        info.alignment = .leading
+        info.spacing = 1
+        info.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let toggle = button(automation.paused ? HomeEngineStrings.automationResume : HomeEngineStrings.automationPause,
-                            id: automation.id, action: automation.paused ? .resume : .pause)
-        let delete = button(HomeEngineStrings.automationDelete, id: automation.id, action: .delete)
-        delete.ink = .danger
+                            id: automation.id, action: automation.paused ? .resume : .pause, destructive: false)
+        let delete = button(HomeEngineStrings.automationDelete, id: automation.id, action: .delete, destructive: true)
         let buttons = NSStackView(views: [toggle, delete])
         buttons.orientation = .horizontal
-        buttons.spacing = Metrics.space3
-        views.append(buttons)
-        let column = NSStackView(views: views)
-        column.orientation = .vertical
-        column.alignment = .leading
-        column.spacing = Metrics.space1
-        column.setAccessibilityElement(true)
-        column.setAccessibilityRole(.group)
-        column.setAccessibilityLabel(automation.name)
-        column.setAccessibilityIdentifier("cmux.home.chief.automation.\(automation.id)")
-        name.translatesAutoresizingMaskIntoConstraints = false
-        name.widthAnchor.constraint(lessThanOrEqualToConstant: width).isActive = true
-        return column
+        buttons.spacing = 2
+        buttons.setContentHuggingPriority(.required, for: .horizontal)
+        buttons.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let row = HomeChiefQuietRowView(leading: info, trailing: buttons, minHeight: 38)
+        row.setAccessibilityElement(true)
+        row.setAccessibilityRole(.group)
+        row.setAccessibilityLabel(automation.name)
+        row.setAccessibilityIdentifier("cmux.home.chief.automation.\(automation.id)")
+        return row
     }
 
-    private func button(_ title: String, id: String, action: ChiefAutomationAction) -> HomeChiefLinkButton {
-        let button = HomeChiefLinkButton(title: title, target: self, action: #selector(clicked(_:)))
+    private func button(_ title: String, id: String, action: ChiefAutomationAction, destructive: Bool) -> HomeChiefQuietActionButton {
+        let button = HomeChiefQuietActionButton(title: title, destructive: destructive, target: self, action: #selector(clicked(_:)))
         button.setAccessibilityIdentifier("cmux.home.chief.automation.\(id).\(action.rawValue)")
         actions[ObjectIdentifier(button)] = (id, action)
         return button

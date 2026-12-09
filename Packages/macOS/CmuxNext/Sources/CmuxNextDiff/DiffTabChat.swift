@@ -10,15 +10,10 @@ public struct DiffTabChat: Sendable {
     /// Delivers `(text, promptID)` through this Mac's acpmux; true when the chat took it. A resend
     /// with the same prompt id is delivered once. Nil when the tab's session host sends.
     let deliver: (@Sendable (String, String) async -> Bool)?
-    /// The chat's review brief for a repository root (``AcpmuxReviewBrief``) as JSON; nil when
-    /// there is no acpmux to ask.
-    let brief: (@Sendable (String) async throws -> Data?)?
 
-    public init(session: String, deliver: (@Sendable (String, String) async -> Bool)? = nil,
-                brief: (@Sendable (String) async throws -> Data?)? = nil) {
+    public init(session: String, deliver: (@Sendable (String, String) async -> Bool)? = nil) {
         self.session = session
         self.deliver = deliver
-        self.brief = brief
     }
 
     /// The chat whose acpmux session id is `session`, for a diff tab whose session host is `link`'s.
@@ -34,19 +29,10 @@ public struct DiffTabChat: Sendable {
     public static func of(session: String?, hostSends: Bool, isLocal: Bool, replies: AcpmuxReplySender,
                           environment: AcpmuxEnvironment?) -> DiffTabChat? {
         guard let session, !session.isEmpty else { return nil }
-        if hostSends {
-            guard isLocal else { return DiffTabChat(session: session) }
-            let reader = environment.map { AcpmuxReviewBrief(socketPath: $0.socketPath) }
-            return DiffTabChat(session: session, brief: { root in
-                try await reader?.read(session: session, root: root)
-            })
-        }
+        if hostSends { return DiffTabChat(session: session) }
         guard isLocal else { return nil }
-        let reader = environment.map { AcpmuxReviewBrief(socketPath: $0.socketPath) }
         return DiffTabChat(session: session, deliver: { text, promptID in
             await replies.send(session: session, text: text, promptID: promptID, environment: environment)
-        }, brief: { root in
-            try await reader?.read(session: session, root: root)
         })
     }
 

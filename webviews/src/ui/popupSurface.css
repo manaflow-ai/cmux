@@ -397,9 +397,9 @@
   transform: rotate(-45deg);
 }
 
-/* EVERY MENU ON ONE GRID (leo-workspace design/menus.md, design/grid.md 5.3, schemas/menu-metrics).
-   Leo, 2026-10-30: "look for wastage"; 2026-10-22, on the right-click menu: "THERE'S SO MUCH BULLSHIT
-   PADDING AND WHATNOT LIKE ALL OVER THE FUCKIGN PLACE"; 2026-10-28: "there's so much unnecessary
+/* every menu on one grid (leo-workspace design/menus.md, design/grid.md 5.3, schemas/menu-metrics).
+   Leo, 2026-10-30: "look for wastage"; 2026-10-22, on the right-click menu: "There's so much nonsense
+   padding and whatnot like all over the place"; 2026-10-28: "there's so much unnecessary
    padding that you just duplicate"; 2026-10-29: "misaligned checkmark :( can we all audit the
    checkmarks and whatnot". A Menu or ContextMenu popup's rows, in every host (this sheet is the one
    the agent pane loads too):

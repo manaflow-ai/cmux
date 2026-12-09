@@ -153,7 +153,7 @@ final class CEFDevToolsController {
         views.host.isHidden = true
         views.divider.isHidden = true
         // Only ordered out: this can run inside the window's own close action; `removeViews` releases it.
-        window?.orderOut(nil)
+        window?.orderOutWithChildren()
         tab.devTools = BrowserDevToolsState(isOpen: false, dock: layout.dock)
         tab.container.layoutContent()
         tab.devToolsObserver?.browserTab(tab, devToolsDidChange: tab.devTools, focused: false)
@@ -286,11 +286,11 @@ final class CEFDevToolsController {
         return window
     }
 
-    private func closeWindow() {
+    private func closeWindow(orderOutChildren: Bool = false) {
         guard let window else { return }
         self.window = nil
         window.onClose = nil
-        window.orderOut(nil)
+        if orderOutChildren { window.orderOutWithChildren() } else { window.orderOut(nil) }
     }
 
     // MARK: Shim events (CEFRuntime)
@@ -496,7 +496,7 @@ final class CEFDevToolsController {
 
     func removeViews() {
         standIn = false
-        closeWindow()
+        closeWindow(orderOutChildren: true)
         guard let views else { return }
         self.views = nil
         views.host.layerHosting.stop()
