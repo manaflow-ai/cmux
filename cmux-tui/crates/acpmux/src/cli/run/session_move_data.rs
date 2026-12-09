@@ -13,6 +13,10 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 use tokio::process::Command;
 
 const MANIFEST: &str = ".cmux/lane-data.json";
+/// Quick check (size and mtime, kept by `-t`) decides what to send. It was `-c`, which read and
+/// hashed every byte of every file on both hosts before sending anything; the move's own
+/// manifest readback still verifies the result.
+const RSYNC_FLAGS: &str = "-rlpt";
 #[cfg(not(test))]
 const COPY_BOUND: Duration = Duration::from_secs(2 * 3600);
 #[cfg(test)]
@@ -32,10 +36,58 @@ pub(super) fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// Seconds a shared ssh login outlives its last stage: covers the gap between stages of one move.
+const MUX_PERSIST_SECS: u32 = 60;
+/// A macOS `sun_path` holds 104 bytes with its NUL; ssh binds a name 17 bytes longer first.
+const MUX_SOCKET_MAX: usize = 104 - 1 - 17;
+
+/// ssh options that make every stage of a move to `host` ride one login (manifest, validate,
+/// stage, rsync sender and receiver, cleanup): no new TCP connect, key exchange or auth each
+/// time. Empty when no private socket directory fits (ssh then logs in per stage, as before).
+fn mux_options(host: &str, dir: &Path) -> Vec<String> {
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    use sha2::{Digest as _, Sha256};
+    let key: String =
+        Sha256::digest(host.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let socket = dir.join(key);
+    if socket.as_os_str().len() > MUX_SOCKET_MAX {
+        return Vec::new();
+    }
+    let made = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).is_ok()
+        && std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).is_ok();
+    let Some(socket) = socket.to_str().filter(|_| made) else {
+        return Vec::new();
+    };
+    vec![
+        "-o".into(),
+        "ControlMaster=auto".into(),
+        "-o".into(),
+        // ssh expands `%` in ControlPath: a literal one is written `%%`.
+        format!("ControlPath={}", socket.replace('%', "%%")),
+        "-o".into(),
+        format!("ControlPersist={MUX_PERSIST_SECS}"),
+    ]
+}
+
+#[cfg(not(test))]
+fn mux_for(host: &str) -> Vec<String> {
+    // Per-user directory: the socket must not be reachable by anyone else.
+    let uid = unsafe { libc::geteuid() };
+    mux_options(host, &std::env::temp_dir().join(format!("cmux-mv-{uid}")))
+}
+
+#[cfg(test)]
+fn mux_for(_host: &str) -> Vec<String> {
+    // Tests run a fake ssh: no master, no socket.
+    Vec::new()
+}
+
 pub(super) fn command(ssh: Option<&str>, script: &str) -> Result<Command> {
     let mut cmd = if let Some(ssh) = ssh.filter(|s| !s.is_empty()) {
         let mut cmd = Command::new("ssh");
-        cmd.args(crate::cli::hosts::ssh_argv(ssh, script)?);
+        let mut argv = mux_for(ssh);
+        argv.extend(crate::cli::hosts::ssh_argv(ssh, script)?);
+        cmd.args(argv);
         cmd
     } else {
         let mut cmd = Command::new("sh");
@@ -444,7 +496,7 @@ fn endpoint(ssh: Option<&str>, path: &str, sender: bool) -> Result<Endpoint> {
     // protocol bytes over SSH stdio through private pipes; it needs no peer connectivity.
     // Protocol 29 also supports the rsync bundled with older macOS installations.
     let script = if sender {
-        format!("exec rsync --server --sender --protocol=29 -rlptc . {}/", quote(path))
+        format!("exec rsync --server --sender --protocol=29 {RSYNC_FLAGS} . {}/", quote(path))
     } else {
         // rsync owns its remote-shell child's descriptors, so a relay cannot rely on
         // arbitrary inherited fd numbers surviving that exec. Private named pipes
@@ -487,8 +539,9 @@ exec 5<&0 6>&1
 cat <&5 > "$bridge/from-source" & left=$!
 cat < "$bridge/to-source" >&6 & right=$!
 exec 5<&- 6>&-
-rsync --protocol=29 -rlptc --delete --blocking-io -e {relay} -- relay:/ {path}/ >/dev/null
+rsync --protocol=29 {flags} --delete --blocking-io -e {relay} -- relay:/ {path}/ >/dev/null
 "#,
+            flags = RSYNC_FLAGS,
             relay = quote(&relay),
             path = quote(path),
             bridge = quote(bridge_path.to_str().context("lane-data bridge is not UTF-8")?),
@@ -969,6 +1022,38 @@ impl Data {
 #[cfg(all(test, acpmux_tests_cli))]
 #[path = "session_move_data_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod mux_tests {
+    use super::*;
+
+    #[test]
+    fn every_stage_to_a_host_shares_one_private_socket() {
+        let dir = std::env::temp_dir().join(format!("cmux-mv-t-{}", uuid::Uuid::now_v7().simple()));
+        let a = mux_options("mac-a", &dir);
+        assert_eq!(a, mux_options("mac-a", &dir), "same host, same socket");
+        assert_ne!(a, mux_options("mac-b", &dir), "another host, another socket");
+        assert!(a.contains(&"ControlMaster=auto".to_owned()));
+        assert!(a.iter().any(|o| o.starts_with("ControlPath=") && o.contains("cmux-mv-t-")));
+        assert!(a.contains(&format!("ControlPersist={MUX_PERSIST_SECS}")));
+        let mode = std::fs::metadata(&dir).unwrap().permissions();
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(mode.mode() & 0o777, 0o700);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_socket_path_too_long_for_unix_falls_back_to_no_mux() {
+        let dir = Path::new("/tmp").join("x".repeat(100));
+        assert!(mux_options("mac-a", &dir).is_empty());
+    }
+
+    #[test]
+    fn rsync_quick_check_is_size_and_mtime_not_checksum() {
+        assert!(RSYNC_FLAGS.contains('t'));
+        assert!(!RSYNC_FLAGS.contains('c'), "-c hashes every byte on both hosts");
+    }
+}
 
 #[cfg(all(test, acpmux_tests_cli, unix))]
 mod endpoint_lifecycle_tests {
