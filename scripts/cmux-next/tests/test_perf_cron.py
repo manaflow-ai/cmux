@@ -502,7 +502,8 @@ class DecideTests(unittest.TestCase):
         state = cron.empty_state(T0)
         state["part_stored"] = {n: {"at": stored_at} for n in todo}
         state["part_rows"] = {"chat_size.ratio_max@h": {"p95": 8.2, "at": stored_at},
-                              "chat_snappy.none.send_paint@h": {"p95": 30, "at": stored_at}}
+                              "chat_snappy.none.send_paint@h": {"p95": 30, "at": stored_at},
+                              "memory.app_agents.ratio_vs_empty@h": {"p95": 1.2, "at": stored_at}}
         batch = cron.batch_parts(state, {"parts_todo": todo}, "launch", at(6))
         goals = [n for n in todo if cron.PART_BY_NAME[n].get("goal")]
         self.assertEqual(batch[:1 + len(goals)], ["launch", *goals])
@@ -5319,6 +5320,20 @@ class PartRowsStoredAtOnceTests(unittest.TestCase):
             self.assertEqual(state["part_stored"]["stress"]["sha"], "a" * 40)
             self.assertNotIn("motion", state["part_stored"])
 
+    def test_each_stored_row_names_the_step_that_measured_it(self):
+        # A paired idle GPU and disk capture counts only rows that name one run; a reader's copy (replay-results)
+        # stores with no run URL, so the step is the receipt.
+        for step_id, want in (("ab" * 12, "ab" * 12), ("../x", None), (None, None)):
+            with tempfile.TemporaryDirectory() as d:
+                state = self.state_with(["stress", "motion"])
+                result = {"state": "done", "worker": cron.BENCH_WORKER, "step_id": step_id}
+                state = self.report(d, state, [self.part_dir(d, "stress", result, self.STRESS)])
+                rows = state.get("part_rows") or {}
+                self.assertTrue(rows)
+                for value in rows.values():
+                    self.assertEqual(value.get("step"), want, step_id)
+                self.assertEqual(state["part_stored"]["stress"].get("step"), want)
+
     def test_an_incomplete_part_keeps_its_finished_benches_rows(self):
         # web-ui-god on 2026-11-24: transcript-replay-god timed out, the other benches measured (rest wakeups 0).
         report = {"rows": [{"name": "chat_switch.god.read_ahead.rest_wakeups", "p50": 0, "p95": 0, "unit": "count",
@@ -5413,9 +5428,12 @@ class LinuxMatrixTests(unittest.TestCase):
         """Every leg runs on, and its rows carry as host, the plan's linux_runner (the one cmux-linux label)."""
         wf = open(os.path.join(HERE, "..", "..", "..", ".github", "workflows", "cmux-next-perf-budgets.yml")).read()
         self.assertFalse(any(p.get("runner") for p in cron.PARTS))
-        self.assertEqual(wf.count("needs.plan.outputs.linux_runner }}"), 3,
-                         "runs-on, RUNNER_CLASS and the report's LINUX_RUNNER (a long part's own run takes the same label)")
-        self.assertEqual(wf.count("inputs.linux_runner || needs.plan.outputs.linux_runner }}"), 2, "runs-on and RUNNER_CLASS")
+        self.assertEqual(wf.count("needs.plan.outputs.linux_runner }}"), 2,
+                         "RUNNER_CLASS and the report's LINUX_RUNNER (a long part's own run takes the same label)")
+        self.assertEqual(wf.count("inputs.linux_runner || needs.plan.outputs.linux_runner }}"), 1, "RUNNER_CLASS")
+        # runs-on inlines the plan's linux_runner expression (cmux#76467: no picker job), so it takes the same label.
+        plan = re.search(r"^\s+linux_runner: \$\{\{ (.+?) \}\}", wf, re.M).group(1)
+        self.assertIn(f"runs-on: ${{{{ inputs.linux_runner || ({plan}) }}}}", wf)
 
     def test_linux_class_changed_is_per_part(self):
         old, new = "blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404"
@@ -5700,7 +5718,8 @@ class StalePartFirstTests(unittest.TestCase):
                               "hot_swap.mac.focused_pane.p95_ms@h": dict(state["part_stored"]["hot-swap"]),
                               "infinite_tabs.mac.memory_vs_empty@h": dict(state["part_stored"]["infinite-tabs"]),
                               "chat_snappy.none.send_paint@h": dict(state["part_stored"]["chat-snappy"]),
-                              "chat_size.ratio_max@h": dict(state["part_stored"]["chat-size"])}
+                              "chat_size.ratio_max@h": dict(state["part_stored"]["chat-size"]),
+                              "memory.app_agents.ratio_vs_empty@h": dict(state["part_stored"]["memory-agents"])}
         return state, now
 
     def test_a_part_past_the_bound_runs_before_a_yielding_one(self):

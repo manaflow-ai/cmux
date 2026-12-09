@@ -134,7 +134,7 @@ extension TabStripView {
         if let anchor = closingAnchors[id] {
             // The left neighbour's slot, or its own closing geometry (pinned first) when it is closing too.
             if let anchor, anchor.chipGroupID == nil, dying.contains(anchor) { pinClosingTab(anchor, pinned: &pinned) }
-            previousMaxX = anchor.flatMap { a in result.slot(a)?.maxX ?? placed[a]?.maxX }
+            previousMaxX = anchor.flatMap { a in result.slot(a).map { $0.maxX + closingGap(after: $0, of: id) } ?? placed[a]?.maxX }
         } else {
             previousMaxX = result.slots.last { $0.id != Self.placeholderID && $0.x < place.x - 0.5 }?.maxX
         }

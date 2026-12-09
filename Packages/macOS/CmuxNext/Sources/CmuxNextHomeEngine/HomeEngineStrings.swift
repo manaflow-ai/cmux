@@ -164,15 +164,6 @@ public nonisolated enum HomeEngineStrings {
     static var useDefaultPicture: String {
         String(localized: "home.engine.useDefaultPicture", defaultValue: "Use Default Picture", table: "Home", bundle: .localizedModule)
     }
-    /// "%@ did not pass its check…" (the harness's name).
-    static var harnessCheckFailedFormat: String {
-        String(localized: "home.engine.harnessCheckFailed", defaultValue: "%@ did not pass its check, so the Chief stays on what it runs now.",
-               table: "Home", bundle: .localizedModule)
-    }
-    /// "Checking %@…" (the harness's name) while its backend check runs.
-    static var harnessCheckingFormat: String {
-        String(localized: "home.engine.harnessChecking", defaultValue: "Checking %@…", table: "Home", bundle: .localizedModule)
-    }
     static var renameRefused: String {
         // retry-prompt-ok: a rename is the person's edit, refused by the brain
         String(localized: "home.engine.renameRefused", defaultValue: "The Chief's name could not be changed. Try again in a moment.",

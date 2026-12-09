@@ -203,7 +203,8 @@ nonisolated struct SidebarGroupDragPlan: Sendable, Equatable {
 
     /// The `sidebar_group_drag` op's JSON (cmux-layout-reducer `sidebar_group_drag.rs`).
     private enum Wire {
-        /// A row's kind as block grouping reads it; any other row opens its own block.
+        /// A row's kind as block grouping reads it; any other row opens its own block. A block of a band's items is
+        /// named, since it is no node of its band: the node under it is the one it stands before (`next_index`).
         static func kind(_ key: SidebarRowKey) -> String {
             switch key {
             case .section: "section"
@@ -213,6 +214,7 @@ nonisolated struct SidebarGroupDragPlan: Sendable, Equatable {
             case .item: "item"
             case .doneFold: "done_fold"
             case .showMore: "show_more"
+            case .block: "block"
             default: "other"
             }
         }
