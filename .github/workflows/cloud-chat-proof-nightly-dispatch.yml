@@ -48,14 +48,14 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          path: .gh-budget-tooling
+          path: .gh-budget-tooling-${{ matrix.agent }}
           sparse-checkout: |
             scripts/ci/gh_budget_wait.sh
             scripts/ci/gh_budget_wait.cjs
           sparse-checkout-cone-mode: false
       - name: Wait through GitHub API rate limits and 5xx in this job
         working-directory: ${{ github.workspace }}
-        run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
+        run: bash .gh-budget-tooling-${{ matrix.agent }}/scripts/ci/gh_budget_wait.sh --install
 
       # The cmux-bot installation has its own hourly quota. github.token's is shared with every other workflow,
       # and one rate-limited 403 on it while finding the run turned main red (run 43897769538); the retries
@@ -79,6 +79,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 1
           persist-credentials: false
+          path: .cloud-chat-proof-dispatch-${{ matrix.agent }}
           sparse-checkout: scripts/ci/cloud_chat_proof_dispatch.mjs
           sparse-checkout-cone-mode: false
 
@@ -87,7 +88,7 @@ jobs:
         env:
           AGENT: ${{ matrix.agent }}
           # The cmux-bot token expires after one hour; the wait outlives it (scripts/ci/cloud_chat_proof_dispatch.mjs rotating()).
-          FALLBACK_TOKEN: ${{ steps.cmux-bot-token.outputs.token && github.token || '' }}
+          FALLBACK_TOKEN: ${{ github.token }}
         with:
           github-token: ${{ steps.cmux-bot-token.outputs.token || github.token }}
           script: |
@@ -97,7 +98,7 @@ jobs:
             const agent = process.env.AGENT;
             // GITHUB_RUN_ATTEMPT, not context: a rerun must never find the run an earlier attempt started.
             const requestId = `nightly-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}-${agent}`;
-            const proof = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/cloud_chat_proof_dispatch.mjs`);
+            const proof = await import(`${process.env.GITHUB_WORKSPACE}/.cloud-chat-proof-dispatch-${process.env.AGENT}/scripts/ci/cloud_chat_proof_dispatch.mjs`);
             let fallback;
             if (process.env.FALLBACK_TOKEN) {
               fallback = getOctokit(process.env.FALLBACK_TOKEN);
