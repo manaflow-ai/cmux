@@ -16,7 +16,7 @@ extension SidebarListViewComponents {
     /// The list's own view of `row`, taken out of the list for a lifted group's card, as it draws the row now; nil
     /// when the list has none to give: the row has no view, or its view is held by something that follows it (the
     /// stuck header, a rename in place, the group editor, a close or a fade that still runs). The view leaves
-    /// `rowViews`: the list draws no view of the row until it gets one again (`refillLiftRows`, a reload).
+    /// `rowViews`: the list draws no view of the row until it gets one again (`fillDragRows`, a reload).
     func lendRowView(_ row: SidebarRow) -> SidebarRowView? {
         guard let view = rowViews[row.key], view.superview === self, !view.isHidden, !(view is SidebarBlockRowView),
               row.key != stuckHeader?.key, inlineRename.session?.key != row.key,
@@ -53,21 +53,22 @@ extension SidebarListViewComponents {
         shownDrag?.hiddenKeys.contains(key) == true
     }
 
-    /// Gives the list a view of its own for the rows `drag`'s card took (`SidebarLiftBlockView.owed`): one after
-    /// each committed frame while the drag is held, so no pass makes more than one row view. The spares wait
-    /// meanwhile (`wantsSpareRow`) and go on when the last owed row has its view, or the drag has ended.
-    func refillLiftRows(_ drag: Drag) {
-        guard let block = drag.liftBlock, !block.owed.isEmpty, !block.refillScheduled else { return }
-        block.refillScheduled = true
+    /// Gives a held drag's rows the views they wait for, after each committed frame while the drag is held: first the
+    /// rows its look brought into the window (`lookRowsWait`, `fillLookRows`), then the rows whose own views its card
+    /// took (`SidebarLiftBlockView.owed`), one a frame, so no pass makes more row views than a frame has time for.
+    /// The spares wait meanwhile (`wantsSpareRow`) and go on when the last row has its view, or the drag has ended.
+    func fillDragRows(_ drag: Drag) {
+        guard drag.lookRowsWait || drag.liftBlock?.owed.isEmpty == false, !drag.fillScheduled else { return }
+        drag.fillScheduled = true
         afterFrameCommit { [weak self, weak drag] in
             guard let self else { return }
             defer { self.scheduleSpareRow() }
-            guard let drag, let block = drag.liftBlock else { return }
-            block.refillScheduled = false
+            guard let drag else { return }
+            drag.fillScheduled = false
             // The drag ended: its drop's reload draws the rows that still have no view.
             guard self.drag === drag else { return }
-            self.refillLiftRow(block)
-            self.refillLiftRows(drag)
+            if drag.lookRowsWait { self.fillLookRows(drag) } else if let block = drag.liftBlock { self.refillLiftRow(block) }
+            self.fillDragRows(drag)
         }
     }
 
