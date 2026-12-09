@@ -40,6 +40,10 @@ export const DOT_FILES: ReadonlySet<string> = new Set(["agent-session/acpmux/com
 
 /** file -> catalog key -> why these words there are not a second status row. */
 export const ALLOWED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "agent-session/acpmux/ModelPicker.tsx": {
+    "picker.pickNotTaken":
+      "a one-off toast for a model pick that took no effect (Leo: a pick either takes effect or says why), an event, not the composer's status",
+  },
   "agent-session/acpmux/ComposerQueue.tsx": {
     "composer.queuePaused": "the queue's note for an acpmux that sends no queuePaused item (cmux#57554)",
     "composer.queuePausedWhy": "the queue's note for an acpmux that sends no queuePaused item (cmux#57554)",
