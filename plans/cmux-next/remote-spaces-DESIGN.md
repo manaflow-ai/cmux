@@ -24,6 +24,7 @@ something else, this file wins.
 | D10 | Hosts are **macOS, Linux and Windows**. Each is proved on a real machine. |
 | D11 | **One transport.** No peer-to-peer library with third-party relays in the daemon; the existing one is removed. The design must fit locked-down company networks (section 4). |
 | D12 | Enrollment: **SSH once, then device keys.** A host with no SSH server shows a one-time code. |
+| D14 | **Recovery and feel**: a remote computer must feel like this one; terminals persist through every failure. Budgets in 4.8. |
 | D13 | A browser tab's `localhost` requests enter the session **inside the browser engine**. No listening port on this Mac. |
 
 ## 1. The model in five rules
@@ -256,6 +257,47 @@ system service, no kernel part, no open port unless the Direct carrier is turned
 keeps terminals alive across its own update and restart on every host operating system;
 where an operating system cannot do that yet, the Space says so before the person relies on
 it.
+
+### 4.8 Recovery and feel: a remote computer must feel like this one (D14)
+
+Lawrence, 2026-12-09: connection recovery and terminal persistence must be very good, and a
+remote computer must feel like localhost. These are budgets that each release is measured
+against on real macOS, Linux and Windows hosts, at 5 ms, 70 ms and 250 ms round trip.
+
+**Nothing is lost.**
+
+| Event | Result |
+| --- | --- |
+| Carrier drop of any length, sleep for days, network change, client app quit or crash, client update | every terminal, its program and its full scrollback are there on return; forwarded connections continue while the resend budget holds, else end cleanly and the page reloads by itself |
+| Host cmux update or crash | terminals and their programs keep running (each terminal is held outside the process that updates); the client reattaches without a person's action |
+| Host reboot | the Space, its workspaces, layout, folders, titles and scrollback come back; programs that declared how to resume are resumed; the others show what ran and offer to run it again |
+
+**Recovery is fast and quiet.**
+
+| Measure | Budget |
+| --- | --- |
+| Usable terminal after the network returns or the lid opens | under 1 s on a route that still works; under 3 s when a new route is needed |
+| Detection of a dead carrier | from operating system network and wake events at once; a silent path within 2 round trips plus 1 s by in-band acknowledgement, not by a timer poll |
+| Break shorter than 2 s | no visible change at all; typed keys are queued and sent |
+| Longer break | the pane stays readable and scrollable from the client's copy; a quiet mark names the state; typed input is held and shown as pending up to a small limit, never dropped silently, never sent after a reset without the person seeing it |
+| Reconnect attempts | on events and capped backoff, on every known route in parallel; never a modal, never a focus change |
+
+**It feels local.**
+
+| Action | Budget |
+| --- | --- |
+| New split, tab, workspace on a remote computer | the pane is on screen in one frame, before the host answers; the shell prompt arrives when the host is ready |
+| Key to glyph | at most one round trip plus 5 ms; above 30 ms round trip, printable keys and editing keys are shown at once by local prediction and corrected by the host's output, and are never predicted where echo is off (passwords) |
+| Scroll, search, select, copy in scrollback | local, zero round trips, also while offline |
+| Resize | local reflow at once; the host follows |
+| Switch to a Space or workspace of a remote computer | drawn at once from the client's copy, live within the reconnect budget |
+| Open a file, a folder list, a git status in the sidebar | from a cache with a change feed; no spinner for something seen before |
+| Dev-server page through the forward | within 10 % of a direct connection's time on the same path, and interactive traffic is never delayed by it |
+| Clipboard, links, notifications, drag and drop of a file, open-in-editor | behave as for a local terminal; a dropped file is sent to the host |
+
+The client therefore keeps, per remote terminal, a copy of the screen and scrollback that it
+can draw and search without the host, and the session carries terminal state as resumable
+streams with their own acknowledgement, so reattach sends only what the client lacks.
 
 ## 5. Browser path (D13)
 
