@@ -25,8 +25,8 @@ import Testing
     @Test func theQuickCardHidesWithNoRow() {
         let view = Self.card()
         view.setPrimary(nil)
-        #expect(view.quickRows.isHidden, "a Mac Chief with no pet row shows no empty card")
-        view.addAppearanceRow("Show Chief Pet", control: NSSwitch())
+        #expect(view.quickRows.isHidden, "a Mac Chief with no quick row shows no empty card")
+        view.addAppearanceRow("Quick", control: NSSwitch())
         #expect(!view.quickRows.isHidden)
     }
 

@@ -15,7 +15,7 @@ import UniformTypeIdentifiers
 ///   edits it inline; a pill and pencil show on hover), and quiet host subtitle (`Runs on this Mac`
 ///   / `Runs in the cloud` + optional host switch).
 /// - Controls: rounded cards with inset hairlines: Harness, Model, Effort and (when supported) Speed;
-///   then Show Chief Pet and (for Cloud Chiefs) Primary Chief; then Connections and Automations.
+///   then (for Cloud Chiefs) Primary Chief; then Connections and Automations.
 /// - Computer: hidden `computerRow` backing `attachedMachine` while `HomeChiefProfileView` renders the
 ///   Computer tab's live screen / gate card / control bar.
 /// - Footer: a `More settings…` card row opening full Settings > Chief (`onAllSettings`).
@@ -82,7 +82,7 @@ public final class HomeChiefSettingsView: NSView {
     let appearanceRows = HomeChiefFormGroup()
     /// The engine's card: Harness, Model, Effort and Speed.
     let engineCard = HomeChiefFormGroup(list: true)
-    /// The quick controls' card under the engine's: `Show Chief Pet` and (Cloud) `Primary Chief`.
+    /// The quick controls' card under the engine's: (Cloud) `Primary Chief`.
     let quickRows = HomeChiefFormGroup(list: true)
     let connectionsDivider = HomeChiefHairlineView()
     let automationsDivider = HomeChiefHairlineView()

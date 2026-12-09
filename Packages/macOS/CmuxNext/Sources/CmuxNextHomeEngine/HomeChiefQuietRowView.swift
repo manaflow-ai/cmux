@@ -75,7 +75,7 @@ final class HomeChiefMicroHeader: NSView {
 }
 
 /// A hoverable borderless-at-rest row for the V3 minimal control card (`Harness`, `Model`, `Effort`,
-/// `Speed`, `Show Chief Pet`, `Primary Chief`, Connections, Automations). Keeps `control` as a direct
+/// `Speed`, `Primary Chief`, Connections, Automations). Keeps `control` as a direct
 /// subview so callers checking `control.superview` hide and show the whole row cleanly.
 @MainActor
 final class HomeChiefQuietRowView: NSView {

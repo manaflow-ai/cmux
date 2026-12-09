@@ -190,8 +190,8 @@ extension HomeChiefSettingsView {
         return label
     }
 
-    /// Adds a row to the quick controls' card (`Show Chief Pet` toggle). Bubble Style, Chat Colors,
-    /// and the pet character grid are cut from the V3 minimal popover and remain in full Settings > Chief.
+    /// Adds a switch row to the quick controls' card. Bubble Style and Chat Colors are cut from the V3
+    /// minimal popover and remain in full Settings > Chief.
     public func addAppearanceRow(_ title: String, control: NSView) {
         guard control is NSSwitch else { return }
         let row = HomeChiefQuietRowView.card(title: title, control: control)
