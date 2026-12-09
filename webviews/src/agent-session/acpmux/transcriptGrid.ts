@@ -215,6 +215,7 @@ export const baseMark = (mark: number): number => mark & ~(MARK_OPENS_TURN | MAR
 
 type MarkedRow = {
   kind: string;
+  recovered?: boolean;
   incoming?: unknown;
   received?: unknown;
   text?: string;

@@ -180,3 +180,19 @@ test("with no rows on screen to read, the end hides nothing", () => {
   keep.keptFor("chat", false, [prompt, thinking(false), reply, summary]);
   expect(keep.hidden.size).toBe(0);
 });
+
+test("a Stop over work the live turn never drew keeps the turn's fold, closed, instead of hiding it all", () => {
+  // As the live app runs a turn stopped mid-call: the reader saw the prompt and "Working for" over the
+  // live line, never the thought or the call; hiding both would leave the fold empty and take its
+  // header off the screen, so the stopped turn's closed fold keeps them out of sight instead.
+  const run = (status: string) =>
+    row("c4", "activity", 2_000, {
+      items: [{ kind: "tool", text: "Run", tool: { id: "c4", kind: "execute", title: "Run", status } }],
+    });
+  const stopped = row("s1", "turnSummary", 6_000, { status: "cancelled", durationMs: 6_000 });
+  const keep = new TurnEndKeep();
+  keep.keptFor("chat", true, [prompt, thinking(false), run("in_progress")], ["p1"]);
+  keep.keptFor("chat", false, [prompt, thinking(false), run("failed"), stopped], ["p1"]);
+  expect(keep.hidden.size).toBe(0);
+  expect([...keep.folds]).toEqual(["closed:worked-p1"]);
+});

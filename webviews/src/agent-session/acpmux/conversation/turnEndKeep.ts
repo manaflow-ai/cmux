@@ -57,20 +57,6 @@ export function liveCallRows(rows: readonly AcpmuxRow[]): Set<string> {
   return ids;
 }
 
-/// The running turn's call that the live line draws (turns.ts `codexRuns`): its last row, when that
-/// row's call still runs. A Stop leaves that call on its own line, in the live line's place.
-export function liveLineCall(rows: readonly AcpmuxRow[]): string | undefined {
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
-    const row = rows[index]!;
-    if (row.kind === "user") return undefined;
-    if (row.kind === "working" || row.kind === "thinking" || row.kind === "typing") continue;
-    return row.kind === "activity" && row.items?.some((item) => item.tool !== undefined && isRunning(item.tool))
-      ? row.id
-      : undefined;
-  }
-  return undefined;
-}
-
 /// The last turn's footer (its `turnSummary`), if it came: the walk stops at the turn's prompt.
 export function endedFooter(rows: readonly AcpmuxRow[]): string | undefined {
   for (let index = rows.length - 1; index >= 0; index -= 1) {
@@ -117,6 +103,17 @@ export function undrawnTurnRows(
     else if (row.kind === "activity" && !live.has(row.id)) hidden.add(row.id);
   }
   return { hidden, seen };
+}
+
+/// The last turn's work rows (activity rows after its prompt): bounded by the turn, never the chat.
+function turnWorkIds(rows: readonly AcpmuxRow[]): Set<string> {
+  const ids = new Set<string>();
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.kind === "user") break;
+    if (row.kind === "activity") ids.add(row.id);
+  }
+  return ids;
 }
 
 /// `rows` without the rows in `hidden`: an ended turn draws only the rows its live turn drew until
@@ -201,7 +198,15 @@ export class TurnEndKeep {
         this.kept = new Set([...this.kept, footer]);
         // A stopped turn's fold stays closed as the live turn drew it, while its footer is on screen.
         const closed = stoppedFoldClosed(rows);
-        if (closed !== undefined) this.folds = new Set([...this.folds, closed]);
+        if (closed !== undefined) {
+          this.folds = new Set([...this.folds, closed]);
+          // Hiding every work row the turn has would leave its fold empty, taking the header the live
+          // turn drew off the screen with it; the closed fold keeps those rows out of sight instead
+          // (Leo, 2026-12-09: "we need to prevent layout shifts on all manner of completions").
+          const work = turnWorkIds(rows);
+          if (work.size > 0 && [...work].every((id) => this.hidden.has(id)))
+            this.hidden = new Set([...this.hidden].filter((id) => !work.has(id)));
+        }
       }
     }
     return this.kept;
