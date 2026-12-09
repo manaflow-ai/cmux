@@ -203,7 +203,9 @@ public final class PanePaintHold {
     /// ``PaneFirstPaintGated/standInUntilPainted()``); `view` itself when it holds no such page (a pane's incoming tab).
     /// A chat that drew before and waits to draw at a new size has no picture at that size (Leo 2026-10-20: "we
     /// shouldn't be having these wild layout shifts"): false.
+    /// A pane in `view` with no view for its selected tab yet has no picture either (``UnshownPanes``): false.
     static func standsIn(_ view: NSView) -> Bool {
+        guard UnshownPanes(in: view).panes.isEmpty else { return false }
         var pages: [any PaneFirstPaintGated] = [], resized = false
         let clips = !view.bounds.isEmpty
         func visit(_ parent: NSView) {
