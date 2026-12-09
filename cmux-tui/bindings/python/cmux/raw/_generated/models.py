@@ -366,6 +366,13 @@ class ViewAttachmentOutcome(str, Enum):
     PASSIVE = 'passive'
     SUPERSEDED = 'superseded'
 
+class WorkspaceMachineStep(str, Enum):
+    CLAIM = 'claim'
+    RUNNING = 'running'
+    PAUSE = 'pause'
+    RESUME = 'resume'
+    DELETE = 'delete'
+
 
 @dataclass(frozen=True)
 class ActivitySnapshot:
@@ -5547,6 +5554,16 @@ class SetWindowTitleRequest:
 
 
 @dataclass(frozen=True)
+class SetWorkspaceMachineRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/set-workspace-machine/request'
+    step: WorkspaceMachineStep
+    workspace_key: str
+    environment: Union[str, None, MissingType] = field(default=MISSING)
+    machine: Union[str, None, MissingType] = field(default=MISSING)
+    session_id: Union[str, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
 class SetWorkspaceMetadataRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/set-workspace-metadata/request'
     workspace: Union[Id, None, MissingType] = field(default=MISSING)
@@ -7144,6 +7161,7 @@ __all__ = [
     'TerminalKeyAction',
     'TerminalLifecycle',
     'ViewAttachmentOutcome',
+    'WorkspaceMachineStep',
     'ActivitySnapshot',
     'ActivitySubscribeResult',
     'AgentRecord',
@@ -7703,6 +7721,7 @@ __all__ = [
     'SetTerminalTailPinRequest',
     'SetViewportPaneWidthRequest',
     'SetWindowTitleRequest',
+    'SetWorkspaceMachineRequest',
     'SetWorkspaceMetadataRequest',
     'ShellReadRequest',
     'ShellRunRequest',

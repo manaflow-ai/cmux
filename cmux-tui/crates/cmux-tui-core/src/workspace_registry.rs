@@ -182,7 +182,9 @@ pub(crate) use mutation_ledger::insert_resource_mutation;
 pub use mutation_ledger::{Actor, WorkspaceMutation};
 pub use personal_browser_profiles::{BrowserProfileInput, BrowserProfileUpdate};
 pub use personal_mutations::{PersonalWorkspaceUpdate, ProfileInput, ProfileUpdate};
-pub use personal_store::{DEFAULT_PROFILE_ID, PersonalSnapshot};
+pub use personal_store::{
+    DEFAULT_PROFILE_ID, PersonalSnapshot, PersonalWorkspaceMachine, WorkspaceMachineStep,
+};
 pub use presentation_store::{
     FrontendBrowserRecord, PresentationSnapshot, SavedTabGroupRecord, SavedTabMember,
     TAB_GROUP_NO_COLOR, TabGroupRecord, TabGroupState, WorkspaceGroupRecord,

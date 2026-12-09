@@ -768,6 +768,13 @@
       }
     },
     "Profiles": {
+      "enums": {
+        "WorkspaceMachineStep": {
+          "doc": [
+            "One life step of a workspace's cmux Cloud machine (`set-workspace-machine`)."
+          ]
+        }
+      },
       "requests": {
         "create-browser-profile": {
           "name": "CreateBrowserProfileRequest",
@@ -938,6 +945,21 @@
             }
           },
           "response": "EmptyResponse"
+        },
+        "set-workspace-machine": {
+          "name": "SetWorkspaceMachineRequest",
+          "doc": [
+            "`set-workspace-machine` (`personal-workspace-machine-v1`): one life step of the cmux Cloud machine that owns a",
+            "workspace; `claim` needs `machine` and `environment`, `running` needs `session_id`."
+          ],
+          "order": [
+            "workspace_key",
+            "step",
+            "machine",
+            "environment",
+            "session_id"
+          ],
+          "response": "WorkspaceMachineResult"
         },
         "create-personal-group": {
           "name": "CreatePersonalGroupRequest",

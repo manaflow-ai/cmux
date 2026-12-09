@@ -27,6 +27,10 @@ const AGENT_CLI_APP_PROVIDER_CAPABILITY: &str = "agent-cli-app-provider-v1";
 /// on `set-personal-workspace` and the personal workspace rows.
 pub const PERSONAL_REMOTE_LOCALHOST_CAPABILITY: &str = "personal-remote-localhost-v1";
 
+/// The Cloud machine that owns a workspace: `set-workspace-machine` and
+/// `list-personal.workspace_machines`.
+pub const PERSONAL_WORKSPACE_MACHINE_CAPABILITY: &str = "personal-workspace-machine-v1";
+
 /// A pinned column may be a screen's only column (the Home dock with nothing
 /// beside it): `move-tab-to-column` with a pinned `dock` makes it from a
 /// screen's only tab without a `respawn`, and closing the last column beside
@@ -468,6 +472,7 @@ pub(super) fn advertised_capabilities(
         PERSONAL_TERMINALS_CAPABILITY,
         BROWSER_PROFILES_CAPABILITY,
         PERSONAL_REMOTE_LOCALHOST_CAPABILITY,
+        PERSONAL_WORKSPACE_MACHINE_CAPABILITY,
         BOOKMARKS_CAPABILITY,
         BOOKMARK_ICON_CAPABILITY,
         crate::mux::settings::SETTINGS_CAPABILITY,

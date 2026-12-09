@@ -2820,6 +2820,17 @@ export interface SetWindowTitleRequest extends CmuxRequestBase {
 export type SetWindowTitleResult = T.EmptyResult;
 
 /** Protocol v12; authority: control. */
+export interface SetWorkspaceMachineRequest extends CmuxRequestBase {
+  cmd: "set-workspace-machine";
+  "environment"?: (string) | null;
+  "machine"?: (string) | null;
+  "session_id"?: (string) | null;
+  "step": T.WorkspaceMachineStep;
+  "workspace_key": string;
+}
+export type SetWorkspaceMachineResult = T.JsonValue;
+
+/** Protocol v12; authority: control. */
 export interface SetWorkspaceMetadataRequest extends CmuxRequestBase {
   cmd: "set-workspace-metadata";
   "color"?: (string) | null;
@@ -3545,6 +3556,7 @@ export type CmuxRequest =
   | SetTerminalTailPinRequest
   | SetViewportPaneWidthRequest
   | SetWindowTitleRequest
+  | SetWorkspaceMachineRequest
   | SetWorkspaceMetadataRequest
   | ShellReadRequest
   | ShellRunRequest
@@ -5769,6 +5781,14 @@ export interface CmuxCommandDefinitionMap {
     authority: "control";
     since: 6;
     capability: null;
+    stream: null;
+  };
+  "set-workspace-machine": {
+    request: SetWorkspaceMachineRequest;
+    result: SetWorkspaceMachineResult;
+    authority: "control";
+    since: 12;
+    capability: "personal-workspace-machine-v1";
     stream: null;
   };
   "set-workspace-metadata": {

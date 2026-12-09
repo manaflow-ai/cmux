@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "275ce22ae7599b4946280ea15c3356751d4ca20d5a17d023df412fe1ba4d3750";
+inline constexpr std::string_view kProtocolIrSha256 = "8bc5f8e066a5ad2a9c5a53148453ffd1d645d6752a79191544cd2f3b73d15045";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -290,6 +290,7 @@ struct WaitForResult;
 struct Workspace;
 struct WorkspaceFirstTab;
 struct WorkspaceGroup;
+enum class WorkspaceMachineStep;
 struct WorkspaceMutationResult;
 struct ZoomPaneResult;
 struct AckTabNotificationsRequest;
@@ -613,6 +614,7 @@ struct SetTerminalKeepRequest;
 struct SetTerminalTailPinRequest;
 struct SetViewportPaneWidthRequest;
 struct SetWindowTitleRequest;
+struct SetWorkspaceMachineRequest;
 struct SetWorkspaceMetadataRequest;
 struct ShellReadRequest;
 struct ShellRunRequest;
@@ -6155,6 +6157,23 @@ struct SetWindowTitleRequest {
     friend bool operator==(const SetWindowTitleRequest&, const SetWindowTitleRequest&) = default;
 };
 
+enum class WorkspaceMachineStep {
+    claim,
+    running,
+    pause,
+    resume,
+    delete_,
+};
+
+struct SetWorkspaceMachineRequest {
+    Field<std::string> environment{};
+    Field<std::string> machine{};
+    Field<std::string> session_id{};
+    WorkspaceMachineStep step{};
+    std::string workspace_key{};
+    friend bool operator==(const SetWorkspaceMachineRequest&, const SetWorkspaceMachineRequest&) = default;
+};
+
 struct SetWorkspaceMetadataRequest {
     Field<std::string> color{};
     Field<std::string> expected_generation{};
@@ -8804,6 +8823,12 @@ struct Codec<WorkspaceGroup> {
 };
 
 template <>
+struct Codec<WorkspaceMachineStep> {
+    static Result<Json> encode(const WorkspaceMachineStep& value);
+    static Result<WorkspaceMachineStep> decode(const Json& value);
+};
+
+template <>
 struct Codec<WorkspaceMutationResult> {
     static Result<Json> encode(const WorkspaceMutationResult& value);
     static Result<WorkspaceMutationResult> decode(const Json& value);
@@ -10739,6 +10764,12 @@ template <>
 struct Codec<SetWindowTitleRequest> {
     static Result<Json> encode(const SetWindowTitleRequest& value);
     static Result<SetWindowTitleRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<SetWorkspaceMachineRequest> {
+    static Result<Json> encode(const SetWorkspaceMachineRequest& value);
+    static Result<SetWorkspaceMachineRequest> decode(const Json& value);
 };
 
 template <>

@@ -313,6 +313,7 @@ public:
     [[nodiscard]] Result<SetTerminalTailPinResult> set_terminal_tail_pin(const SetTerminalTailPinRequest& request, RequestOptions options = {});
     [[nodiscard]] Result<ViewportPaneWidthResult> set_viewport_pane_width(const SetViewportPaneWidthRequest& request, RequestOptions options = {});
     [[nodiscard]] Result<EmptyResult> set_window_title(const SetWindowTitleRequest& request, RequestOptions options = {});
+    [[nodiscard]] Result<JsonValue> set_workspace_machine(const SetWorkspaceMachineRequest& request, RequestOptions options = {});
     [[nodiscard]] Result<JsonValue> set_workspace_metadata(const SetWorkspaceMetadataRequest& request = {}, RequestOptions options = {});
     [[nodiscard]] Result<JsonValue> shell_read(const ShellReadRequest& request, RequestOptions options = {});
     [[nodiscard]] Result<JsonValue> shell_run(const ShellRunRequest& request, RequestOptions options = {});

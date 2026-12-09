@@ -22,11 +22,13 @@ pub(crate) mod blobs;
 #[cfg(test)]
 mod session_record_tests;
 mod space_computer;
+pub(crate) mod workspace_machine;
 use super::presentation_store::{
     append_presentation_record, validate_presentation_color, validate_presentation_text,
     validate_workspace_group_id,
 };
 pub(crate) use blobs::require_icon_asset;
+pub use workspace_machine::{PersonalWorkspaceMachine, WorkspaceMachineStep};
 
 /// The built-in room. It always exists and cannot be deleted.
 pub const DEFAULT_PROFILE_ID: &str = "default";
@@ -118,6 +120,9 @@ pub(crate) fn create_personal_schema(transaction: &Transaction<'_>) -> anyhow::R
     add_group_column(transaction, "icon", "TEXT")?;
     add_group_column(transaction, "pinned", "INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1))")?;
     add_workspace_remote_localhost(transaction)?;
+    // `personal-workspace-machine-v1`: the Cloud machine that owns a workspace (additive, no
+    // schema version bump).
+    transaction.execute_batch(workspace_machine::CREATE_TABLE)?;
     // `session-icon-v1`: a session's (machine's) icon, the shared icon
     // string. Added before the open-time blob sweep reads it.
     super::mutation_ledger::add_nullable_column(transaction, "sessions", "icon")?;
@@ -332,6 +337,9 @@ pub struct PersonalSnapshot {
     pub terminals: Vec<PersonalTerminal>,
     /// Browser profile records (`browser-profiles-v1`), `default` included.
     pub browser_profiles: Vec<super::personal_browser_profiles::PersonalBrowserProfile>,
+    /// The Cloud machine of each workspace that has one (`personal-workspace-machine-v1`),
+    /// by workspace key.
+    pub workspace_machines: Vec<PersonalWorkspaceMachine>,
 }
 
 // MARK: Validation
@@ -789,6 +797,7 @@ pub(crate) fn read_snapshot(connection: &Connection) -> anyhow::Result<PersonalS
         workspaces: read_workspaces(connection)?,
         terminals: read_terminals(connection)?,
         browser_profiles: super::personal_browser_profiles::read_browser_profiles(connection)?,
+        workspace_machines: workspace_machine::read_workspace_machines(connection)?,
     })
 }
 

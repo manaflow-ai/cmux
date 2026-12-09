@@ -13117,6 +13117,16 @@
     }
    },
    "additional_properties": false
+  },
+  "WorkspaceMachineStep": {
+   "kind": "enum",
+   "values": [
+    "claim",
+    "running",
+    "pause",
+    "resume",
+    "delete"
+   ]
   }
  },
  "commands": {
@@ -25852,6 +25862,77 @@
       "presence": "optional",
       "nullable": true,
       "default": null
+     }
+    },
+    "additional_properties": false
+   },
+   "result": {
+    "kind": "ref",
+    "name": "JsonValue"
+   },
+   "stream": null,
+   "constraints": [
+    "See spec/commands.md for the result object."
+   ]
+  },
+  "set-workspace-machine": {
+   "authority": "control",
+   "since": 12,
+   "capability": "personal-workspace-machine-v1",
+   "request": {
+    "kind": "object",
+    "fields": {
+     "workspace_key": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "step": {
+      "type": {
+       "kind": "ref",
+       "name": "WorkspaceMachineStep"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "machine": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "constraints": [
+       "Required by step claim: the cmux Cloud machine id, 1-128 bytes without control characters."
+      ]
+     },
+     "environment": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "constraints": [
+       "Required by step claim: the environment the machine boots from, 1-128 bytes without control characters."
+      ]
+     },
+     "session_id": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "constraints": [
+       "Required by step running: the machine's daemon session, 1-128 bytes without control characters."
+      ]
      }
     },
     "additional_properties": false

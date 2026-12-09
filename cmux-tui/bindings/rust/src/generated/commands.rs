@@ -4028,6 +4028,22 @@ pub struct SetWindowTitleRequest {
 pub type SetWindowTitleResult = T::EmptyResult;
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetWorkspaceMachineRequest {
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub environment: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub machine: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub session_id: Optional<String>,
+    pub step: T::WorkspaceMachineStep,
+    pub workspace_key: String,
+}
+
+#[rustfmt::skip]
+pub type SetWorkspaceMachineResult = T::JsonValue;
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SetWorkspaceMetadataRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -6317,6 +6333,10 @@ impl CmuxClient {
 
     pub fn set_window_title(&mut self, request: SetWindowTitleRequest) -> Result<SetWindowTitleResult> {
         self.execute(&SET_WINDOW_TITLE_METADATA, &request)
+    }
+
+    pub fn set_workspace_machine(&mut self, request: SetWorkspaceMachineRequest) -> Result<SetWorkspaceMachineResult> {
+        self.execute(&SET_WORKSPACE_MACHINE_METADATA, &request)
     }
 
     pub fn set_workspace_metadata(&mut self, request: SetWorkspaceMetadataRequest) -> Result<SetWorkspaceMetadataResult> {

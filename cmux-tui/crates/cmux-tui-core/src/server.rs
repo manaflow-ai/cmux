@@ -2368,6 +2368,19 @@ enum Command {
         #[serde(default)]
         theme: Option<String>,
     },
+    /// One life step of the Cloud machine that owns a workspace
+    /// (`personal-workspace-machine-v1`): `claim` (needs `machine` and `environment`),
+    /// `running` (needs `session_id`), `pause`, `resume` or `delete`.
+    SetWorkspaceMachine {
+        workspace_key: String,
+        step: String,
+        #[serde(default)]
+        machine: Option<String>,
+        #[serde(default)]
+        environment: Option<String>,
+        #[serde(default)]
+        session_id: Option<String>,
+    },
     /// List sidebar workspace groups in order.
     ListWorkspaceGroups,
     /// Create a sidebar workspace group. A caller-chosen `group` id makes a retry idempotent.

@@ -300,6 +300,7 @@ impl Command {
             Self::MovePersonalGroup { .. } => "move-personal-group",
             Self::SetPersonalWorkspace { .. } => "set-personal-workspace",
             Self::SetPersonalTerminal { .. } => "set-personal-terminal",
+            Self::SetWorkspaceMachine { .. } => "set-workspace-machine",
             Self::ListWorkspaceGroups => "list-workspace-groups",
             Self::CreateWorkspaceGroup { .. } => "create-workspace-group",
             Self::UpdateWorkspaceGroup { .. } => "update-workspace-group",

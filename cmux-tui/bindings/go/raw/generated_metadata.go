@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "275ce22ae7599b4946280ea15c3356751d4ca20d5a17d023df412fe1ba4d3750"
+	SDKIRSHA256        = "8bc5f8e066a5ad2a9c5a53148453ffd1d645d6752a79191544cd2f3b73d15045"
 )
 
 type Authority string
@@ -334,6 +334,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"set-terminal-tail-pin":              {Name: "set-terminal-tail-pin", GoMethod: "SetTerminalTailPin", Authority: AuthorityControl, Since: 12, Capability: "terminal-tail-pin-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-viewport-pane-width":            {Name: "set-viewport-pane-width", GoMethod: "SetViewportPaneWidth", Authority: AuthorityControl, Since: 9, Capability: "viewport-column-resize-v1", Stream: "", FieldSince: map[string]uint32{"transaction": 9}, FieldCapabilities: map[string]string{"expected_layout_revision": "layout-revision-fence-v1", "transaction": "layout-undo-v1"}},
 	"set-window-title":                   {Name: "set-window-title", GoMethod: "SetWindowTitle", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"set-workspace-machine":              {Name: "set-workspace-machine", GoMethod: "SetWorkspaceMachine", Authority: AuthorityControl, Since: 12, Capability: "personal-workspace-machine-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-workspace-metadata":             {Name: "set-workspace-metadata", GoMethod: "SetWorkspaceMetadata", Authority: AuthorityControl, Since: 12, Capability: "workspace-metadata-v1", Stream: "", FieldSince: map[string]uint32{"keep_awake": 12, "marked_unread": 12, "pinned": 12}, FieldCapabilities: map[string]string{"keep_awake": "workspace-keep-awake-v1", "marked_unread": "notification-mark-unread-v1", "pinned": "workspace-pin-v1"}},
 	"shell-read":                         {Name: "shell-read", GoMethod: "ShellRead", Authority: AuthorityControl, Since: 12, Capability: "shell-runs-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"shell-run":                          {Name: "shell-run", GoMethod: "ShellRun", Authority: AuthorityControl, Since: 12, Capability: "shell-runs-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -531,7 +532,7 @@ func ProfileInfo(name Profile) (ProfileMetadata, bool) {
 }
 
 func AllCommandMetadata() []CommandMetadata {
-	result := make([]CommandMetadata, 0, 319)
+	result := make([]CommandMetadata, 0, 320)
 	result = append(result, cloneCommandMetadata(commandMetadata["ack-tab-notifications"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-screens-to-screen-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-tabs-to-tab-group"]))
@@ -804,6 +805,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["set-terminal-tail-pin"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["set-viewport-pane-width"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["set-window-title"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["set-workspace-machine"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["set-workspace-metadata"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["shell-read"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["shell-run"]))

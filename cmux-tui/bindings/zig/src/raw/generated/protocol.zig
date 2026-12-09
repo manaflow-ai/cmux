@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "275ce22ae7599b4946280ea15c3356751d4ca20d5a17d023df412fe1ba4d3750";
+pub const ir_sha256 = "8bc5f8e066a5ad2a9c5a53148453ffd1d645d6752a79191544cd2f3b73d15045";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -4098,6 +4098,33 @@ pub const WorkspaceGroup = struct {
     id: []const u8,
     index: u64,
     name: []const u8,
+};
+
+pub const WorkspaceMachineStep = enum {
+    claim,
+    running,
+    pause,
+    @"resume",
+    delete,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "claim")) return .claim;
+        if (std.mem.eql(u8, value, "running")) return .running;
+        if (std.mem.eql(u8, value, "pause")) return .pause;
+        if (std.mem.eql(u8, value, "resume")) return .@"resume";
+        if (std.mem.eql(u8, value, "delete")) return .delete;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .claim => "claim",
+            .running => "running",
+            .pause => "pause",
+            .@"resume" => "resume",
+            .delete => "delete",
+        };
+    }
 };
 
 pub const WorkspaceMutationResult = struct {
@@ -10696,6 +10723,29 @@ pub fn setWindowTitle(client: anytype, request: SetWindowTitleRequest) !wire.Dec
     );
 }
 
+pub const SetWorkspaceMachineRequest = struct {
+    environment: wire.Field([]const u8) = .absent,
+    machine: wire.Field([]const u8) = .absent,
+    session_id: wire.Field([]const u8) = .absent,
+    step: WorkspaceMachineStep,
+    workspace_key: []const u8,
+};
+
+pub const SetWorkspaceMachineResult = JsonValue;
+
+pub fn setWorkspaceMachine(client: anytype, request: SetWorkspaceMachineRequest) !wire.Decoded(SetWorkspaceMachineResult) {
+    return client.callTyped(
+        SetWorkspaceMachineResult,
+        .{
+            .name = "set-workspace-machine",
+            .authority = "control",
+            .since = 12,
+            .capability = "personal-workspace-machine-v1",
+        },
+        request,
+    );
+}
+
 pub const SetWorkspaceMetadataRequest = struct {
     color: wire.Field([]const u8) = .absent,
     expected_generation: wire.Field([]const u8) = .absent,
@@ -13647,7 +13697,7 @@ pub const CommandDescriptor = struct {
     stream: ?[]const u8,
 };
 
-pub const command_count: usize = 319;
+pub const command_count: usize = 320;
 pub const commands = [_]CommandDescriptor{
     .{ .name = "ack-tab-notifications", .authority = "control", .since = 12, .capability = "notification-ack-v1", .stream = null },
     .{ .name = "add-screens-to-screen-group", .authority = "control", .since = 12, .capability = "screen-groups-v1", .stream = null },
@@ -13921,6 +13971,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "set-terminal-tail-pin", .authority = "control", .since = 12, .capability = "terminal-tail-pin-v1", .stream = null },
     .{ .name = "set-viewport-pane-width", .authority = "control", .since = 9, .capability = "viewport-column-resize-v1", .stream = null },
     .{ .name = "set-window-title", .authority = "control", .since = 6, .capability = null, .stream = null },
+    .{ .name = "set-workspace-machine", .authority = "control", .since = 12, .capability = "personal-workspace-machine-v1", .stream = null },
     .{ .name = "set-workspace-metadata", .authority = "control", .since = 12, .capability = "workspace-metadata-v1", .stream = null },
     .{ .name = "shell-read", .authority = "control", .since = 12, .capability = "shell-runs-v1", .stream = null },
     .{ .name = "shell-run", .authority = "control", .since = 12, .capability = "shell-runs-v1", .stream = null },

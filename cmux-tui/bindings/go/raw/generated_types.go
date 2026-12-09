@@ -20336,6 +20336,45 @@ func (value *WorkspaceGroup) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type WorkspaceMachineStep string
+
+const (
+	WorkspaceMachineStepClaim   WorkspaceMachineStep = "claim"
+	WorkspaceMachineStepRunning WorkspaceMachineStep = "running"
+	WorkspaceMachineStepPause   WorkspaceMachineStep = "pause"
+	WorkspaceMachineStepResume  WorkspaceMachineStep = "resume"
+	WorkspaceMachineStepDelete  WorkspaceMachineStep = "delete"
+)
+
+func (value WorkspaceMachineStep) valid() bool {
+	switch value {
+	case WorkspaceMachineStepClaim, WorkspaceMachineStepRunning, WorkspaceMachineStepPause, WorkspaceMachineStepResume, WorkspaceMachineStepDelete:
+		return true
+	default:
+		return false
+	}
+}
+
+func (value WorkspaceMachineStep) MarshalJSON() ([]byte, error) {
+	if !value.valid() {
+		return nil, fmt.Errorf("%s has invalid value %v", "WorkspaceMachineStep", value)
+	}
+	return json.Marshal(string(value))
+}
+
+func (value *WorkspaceMachineStep) UnmarshalJSON(data []byte) error {
+	var decoded string
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	candidate := WorkspaceMachineStep(decoded)
+	if !candidate.valid() {
+		return fmt.Errorf("%s has invalid value %v", "WorkspaceMachineStep", decoded)
+	}
+	*value = candidate
+	return nil
+}
+
 type WorkspaceMutationResult struct {
 	Changed *bool `json:"changed,omitempty"`
 	// close-workspace with end_terminals and report_closed_ids: the closed.list groups the close stored, oldest first; closed.reopen of each restores exactly what it closed.
