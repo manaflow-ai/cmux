@@ -572,6 +572,32 @@ class IdleGpuDiskTests(unittest.TestCase):
                 self.assertIn(cron.BREAKDOWN_PREFIX + "gpu_device_pct_raw", names)
                 self.assertTrue(names.isdisjoint({cron.GPU_ROW, cron.DISK_ROW, cron.IDLE_COVERAGE_ROW}))
 
+    def test_an_unscored_run_says_which_check_refused_it(self):
+        # Step 6de5e715 (2026-12-09) measured both settled windows and wrote no goal row, with no line saying why.
+        expect = {"settled-11": "settled-11: no full settled sample", "pane": "settled-11: no full settled sample",
+                  "gpu": "no GPU reading", "disk": "no disk_write_bytes for ", "pid": "unmeasured for pids [999]",
+                  "baseline": "no GPU baseline"}
+        for missing, why in expect.items():
+            with self.subTest(missing=missing):
+                report = self.settled_report()
+                full = windowed(dict(SETTLED_TEN, label="settled-11", workspaces=11), {"app": 0.4}, 0.5)
+                if missing != "settled-11":
+                    report["samples"].append(full)
+                if missing == "pane":
+                    full["pane_failures"] = 1
+                if missing == "gpu":
+                    del full["gpu"]
+                if missing == "disk":
+                    del full["processes"][0]["disk_write_bytes"]
+                if missing == "pid":
+                    full["disk_write_unmeasured_pids"] = [999]
+                if missing == "baseline":
+                    report["gpu_no_app"]["samples"] = 0
+                self.assertIn(why, cron.unscored_why(report) or "")
+        report = self.settled_report()
+        report["samples"].append(windowed(dict(SETTLED_TEN, label="settled-11", workspaces=11), {"app": 0.4}, 0.5))
+        self.assertIsNone(cron.unscored_why(report))
+
     def test_the_launch_writes_stay_as_a_report_only_row(self):
         got = {r["name"]: r for r in cron.idle_rows(self.settled_report())}
         launch = got[cron.BREAKDOWN_PREFIX + "launch_disk_write_mb_per_h"]

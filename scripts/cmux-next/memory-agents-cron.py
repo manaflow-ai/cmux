@@ -167,27 +167,65 @@ def gpu_pct(summary: dict) -> float | None:
     return None
 
 
+def idle_window_refusal(s: dict) -> str | None:
+    """Why one settled sample is not a goal window, or None when it is (pure)."""
+    label = s["label"]
+    if label not in IDLE_GOAL_LABELS:
+        return "not a goal window"
+    if s.get("workspaces") != IDLE_GOAL_LABELS[label]:
+        return f"{s.get('workspaces')} workspaces, not {IDLE_GOAL_LABELS[label]}"
+    if s.get("pane_failures") != 0:
+        return f"pane_failures {s.get('pane_failures')!r}"
+    if gpu_pct(s.get("gpu") or {}) is None:
+        return "no GPU reading"
+    seconds = s["measure_s"]
+    if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0:
+        return f"measure_s {seconds!r}"
+    if s.get("disk_write_unmeasured_pids") != []:
+        return f"disk writes unmeasured for pids {s.get('disk_write_unmeasured_pids')!r}"
+    processes = s.get("processes") or []
+    if not any(p.get("kind") == "app" for p in processes):
+        return "no app process"
+    if not any(str(p.get("kind", "")).startswith("cef-") for p in processes):
+        return "no cef process"
+    bad = [p.get("kind") for p in processes if type(p.get("disk_write_bytes")) is not int or p["disk_write_bytes"] < 0]
+    if bad:
+        return f"no disk_write_bytes for {', '.join(sorted(set(map(str, bad))))}"
+    return None
+
+
 def scored_idle_windows(report: dict, base: float | None) -> list[tuple[str, float, float]]:
     """The required settled windows' (label, incremental GPU %, physical MB/h), or none for partial coverage."""
     if base is None or engine_missing(report):
         return []
     scored = []
     for s in idle_windows(report, "settled"):
-        label = s["label"]
-        if label not in IDLE_GOAL_LABELS or s.get("workspaces") != IDLE_GOAL_LABELS[label] or s.get("pane_failures") != 0:
+        if idle_window_refusal(s):
             continue
-        gpu = gpu_pct(s.get("gpu") or {})
-        seconds = s["measure_s"]
-        processes = s.get("processes") or []
-        writes = [p.get("disk_write_bytes") for p in processes]
-        if (gpu is None or type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0
-                or s.get("disk_write_unmeasured_pids") != []
-                or not any(p.get("kind") == "app" for p in processes)
-                or not any(str(p.get("kind", "")).startswith("cef-") for p in processes)
-                or any(type(v) is not int or v < 0 for v in writes)):
-            continue
-        scored.append((label, max(round(gpu - base, 2), 0.0), sum(writes) * 3600 / seconds / 1_000_000))
+        writes = [p["disk_write_bytes"] for p in s["processes"]]
+        scored.append((s["label"], max(round(gpu_pct(s["gpu"]) - base, 2), 0.0), sum(writes) * 3600 / s["measure_s"] / 1_000_000))
     return scored if sorted(label for label, _, _ in scored) == sorted(IDLE_GOAL_LABELS) else []
+
+
+def unscored_why(report: dict) -> str | None:
+    """Why idle_rows wrote no goal rows for this report, or None when it would (pure). A run that measured both settled
+    windows but scored neither said nothing: step 6de5e715 (2026-12-09, macOS 27) printed every breakdown row and no
+    memory.app_agents.idle_* row, and its report.json keeps no samples to tell which check refused them."""
+    base = gpu_pct(report.get("gpu_no_app") or {})
+    if base is None:
+        return "no GPU baseline (gpu_no_app)"
+    engine = engine_missing(report)
+    if engine:
+        return engine
+    if scored_idle_windows(report, base):
+        return None
+    windows = {s["label"]: s for s in idle_windows(report, "settled") if s["label"] in IDLE_GOAL_LABELS}
+    whys = []
+    for label in IDLE_GOAL_LABELS:
+        s = windows.get(label)
+        refusal = idle_window_refusal(s) if s else "no full settled sample"
+        whys.append(f"{label}: {refusal or 'ok'}")
+    return "; ".join(whys)
 
 
 def idle_rows(report: dict, *, score: bool = True) -> list[dict]:
@@ -521,8 +559,13 @@ def main(argv: list[str] | None = None) -> int:
     settled_rows = rows_from(memory_report, "settled")
     settled, settled_breakdown_rows = breakdown_from(memory_report, "settled")
     rows += idle_rows(report, score=not (launch_off or app_off))
+    unscored = None if launch_off or app_off else unscored_why(report)
+    if unscored:
+        print(f"memory-agents: idle-gpu-disk not scored: {unscored}", flush=True)
     out = {"rows": rows + breakdown_rows + settled_rows + settled_breakdown_rows, "agents": args.agents,
            "bench_status": status, "gates": {"launch": launch_values, "app": app_read or None}}
+    if unscored:
+        out["idle_unscored"] = unscored
     if report.get("gpu_no_app"):
         out["gpu_no_app"] = report["gpu_no_app"]
     if breakdown:
