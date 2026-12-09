@@ -56,8 +56,17 @@ fi
 # NIGHTLY_TREE_MATCH=off brings back the older-tree fallback below.
 if [[ "${NIGHTLY_TREE_MATCH:-on}" != off ]]; then
   match_rc=0
+  # The search's own stderr says why nothing matched (commits checked, distinct trees, skipped ones). It was
+  # dropped: runs 48370324090 and 48382413235 (2026-12-09) logged only "no commit within the resolver's bounds"
+  # and then waited 30 min on a tree an hour from publishing, with nothing to say why. Its tail is kept now.
+  match_err="$(mktemp)"
   match="$(CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 CMUX_TUI_TREE_DISPATCH="" GITHUB_STEP_SUMMARY="" \
-    bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published </dev/null 2>/dev/null)" || match_rc=$?
+    bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published </dev/null 2>"$match_err")" || match_rc=$?
+  if (( match_rc != 0 )); then
+    echo "::warning title=cmux-tui tree (NIGHTLY_TREE_MATCH)::no published own tree for any commit the resolver searched: $(grep -m1 -E '^error:' "$match_err" | cut -c1-600)"
+    tail -n 25 "$match_err" | sed 's/^/  match search: /'
+  fi
+  rm -f "$match_err"
   match_source="$(sed -n 's/^source_commit=//p' < <(printf '%s\n' "$match") | head -1)"
   if (( match_rc == 0 )) && [[ "$match_source" =~ ^[0-9a-f]{40}$ ]]; then
     echo "tree_pending=false" >> "$GITHUB_OUTPUT"
