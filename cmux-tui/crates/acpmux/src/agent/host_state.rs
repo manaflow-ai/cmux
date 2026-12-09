@@ -112,6 +112,12 @@ impl ChildAgent {
         Some(changed && walked > 0)
     }
 
+    /// The dynamic controller put its harness in background class and has not taken it out yet
+    /// (`hub/cpu_pressure.rs` keeps sampling until it can).
+    pub fn demoted(&self) -> bool {
+        self.demotion.is_background()
+    }
+
     /// `session info`'s `cpuClass` (`cpu_class::pressure::Demotion::view`).
     pub fn cpu_class_view(&self, now_ms: u64) -> Value {
         self.demotion.view(self.run_class(), now_ms)
