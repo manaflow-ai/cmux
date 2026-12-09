@@ -195,6 +195,18 @@ const MEMORY_HIGH: &str = "768M";
 /// Whether the bigchat leg runs without `part` (`ACPMUX_DURESS_BIGCHAT_OFF`, a comma list of
 /// `fork`, `resend`, `watch+team`, `outbox`, `gauges`, `readers`, `memoryhigh`, `cpu`): the
 /// leg with one part off at a time says which part slows the daemon.
+/// `ACPMUX_DURESS_CPU_WEIGHTS=1`: the CPU shares a Linux host's user manager gives, as shipped.
+/// The daemon's scope gets `acpmux.service`'s `CPUWeight=` ([`acpmux::daemon_priority::UNIT_WEIGHT`])
+/// and the CPU hogs run in a scope at an agent session's weight ([`AGENT_CPU_WEIGHT`]), both in the
+/// user manager's `app.slice`; without it the hogs compete with the daemon as equals. Only where
+/// the daemon runs in a scope (the memory ceiling works).
+fn cpu_weights() -> bool {
+    std::env::var("ACPMUX_DURESS_CPU_WEIGHTS").is_ok_and(|v| v == "1")
+}
+
+/// An agent session scope's `CPUWeight=` (`session_budget::CPU_WEIGHT`).
+const AGENT_CPU_WEIGHT: u64 = 50;
+
 fn bigchat_off(part: &str) -> bool {
     std::env::var("ACPMUX_DURESS_BIGCHAT_OFF").is_ok_and(|v| v.split(',').any(|p| p.trim() == part))
 }
@@ -811,8 +823,11 @@ impl Daemon {
             // A transient scope runs the command itself, so the daemon stays this bench's child.
             Some(high) => {
                 let mut c = Command::new("/usr/bin/systemd-run");
-                c.args(["--user", "--scope", "--quiet", "-p", &format!("MemoryHigh={high}"), "--"])
-                    .arg(pinned_bin());
+                c.args(["--user", "--scope", "--quiet", "-p", &format!("MemoryHigh={high}")]);
+                if cpu_weights() {
+                    c.args(["-p", &format!("CPUWeight={}", acpmux::daemon_priority::UNIT_WEIGHT)]);
+                }
+                c.arg("--").arg(pinned_bin());
                 daemon_env::apply(&mut c, scratch, daemon_env::Agents::StandIn, &[]);
                 for key in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
                     if let Ok(v) = std::env::var(key) {
@@ -1653,7 +1668,16 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
     }
     if stress.cpu && !(stress.bigchat && bigchat_off("cpu")) {
         let count = k.cpu_x * cores();
-        match Stressor::spawn("cpu", &cpu_script(count), k.cap) {
+        let script = if cpu_weights() && memory_high.is_some() {
+            stress_json.insert("cpuWeights".into(), json!(true));
+            format!(
+                "exec /usr/bin/systemd-run --user --scope --quiet -p CPUWeight={AGENT_CPU_WEIGHT} -- /bin/sh -c '{}'",
+                cpu_script(count)
+            )
+        } else {
+            cpu_script(count)
+        };
+        match Stressor::spawn("cpu", &script, k.cap) {
             Ok(s) => stressors.push(s),
             Err(e) => notes.push(format!("cpu: spawn failed: {e}")),
         }
