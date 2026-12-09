@@ -1504,8 +1504,20 @@ if args.model_stub:
     install = proof_model_stub.install_command(claude_chat(args.agent), STUB_NONCE, turn_script,
                                                claude_key=CLAUDE_TOKEN if claude_chat(args.agent) else "",
                                                codex_auth="" if claude_chat(args.agent) else CODEX_AUTH)
-    code, said, err = poll(120, 10, lambda: (lambda r: r if r[0] == 0 and "stub-ready" in r[1] else None)(
-        v2_exec(machine, install, timeout=120))) or (1, "", "the model stub did not start on the machine in 120 s")
+    # The last attempt's answer is kept: run 48187765568 (prod) failed here with only "did not start in 120 s",
+    # the install's own "stub-down" lines and the exec refusal dropped (hq failure-drops-its-reason.md).
+    stub_tries: list[tuple[int, str, str]] = []
+
+    # One exec may take its whole bound on a new machine; the window holds several tries (each install starts a
+    # fresh stub and points the agent at the newest one), not one 120 s exec inside a 120 s window.
+    def stub_install():
+        result = v2_exec(machine, install, timeout=90)
+        stub_tries.append(result)
+        return result if result[0] == 0 and "stub-ready" in result[1] else None
+    code, said, err = poll(300, 10, stub_install) or (
+        lambda last: (last[0] or 1, last[1], f"the model stub did not start on the machine in 300 s "
+                      f"({len(stub_tries)} tries; the last: exit {last[0]}: {clean((last[2] or last[1])[-600:])})"))(
+        stub_tries[-1] if stub_tries else (1, "", ""))
     record("model stub on the machine", 0 if "stub-ready" in said else 1, clean(said[-400:]), err if code else "",
            guest_home=proof_model_stub.GUEST_HOME)
     if "stub-ready" not in said:
