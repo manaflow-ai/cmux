@@ -17513,6 +17513,138 @@
         }
       }
     },
+    "home.engine.speed.standard": {
+      "comment": "Chief Settings Speed menu item: the harness's own tier, what runs while Fast is off.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "標準"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قياسي"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standardno"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estándar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ស្តង់ដារ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "표준"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standardowa"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Padrão"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Стандартная"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "มาตรฐาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standart"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Стандартна"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiêu chuẩn"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标准"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "標準"
+          }
+        }
+      }
+    },
     "home.engine.reactions": {
       "comment": "Chief reaction classifier (a416).",
       "extractionState": "manual",
@@ -18437,134 +18569,134 @@
         }
       }
     },
-    "home.engine.reactions.harnessDefault": {
-      "comment": "Chief reaction classifier (a416).",
+    "home.engine.reactions.harnessClaudeRoute": {
+      "comment": "Chief reaction classifier (a416): the harness field's placeholder while no harness is set. The classifier then runs on the Claude route.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Default (Claude route)"
+            "value": "Claude route"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "デフォルト（Claude ルート）"
+            "value": "Claude ルート"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "افتراضي (مسار Claude)"
+            "value": "مسار Claude"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Zadano (Claude ruta)"
+            "state": "translated",
+            "value": "Claude ruta"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Standard (Claude-rute)"
+            "state": "translated",
+            "value": "Claude-rute"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Standard (Claude-Route)"
+            "value": "Claude-Route"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Predeterminado (ruta de Claude)"
+            "value": "Ruta de Claude"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Par défaut (route Claude)"
+            "value": "Route Claude"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Predefinito (route Claude)"
+            "state": "translated",
+            "value": "Route Claude"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "លំនាំដើម (ផ្លូវ Claude)"
+            "state": "translated",
+            "value": "ផ្លូវ Claude"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "기본값(Claude 경로)"
+            "value": "Claude 경로"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Standard (Claude-rute)"
+            "state": "translated",
+            "value": "Claude-rute"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Domyślnie (trasa Claude)"
+            "state": "translated",
+            "value": "Trasa Claude"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Padrão (rota Claude)"
+            "state": "translated",
+            "value": "Rota Claude"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "По умолчанию (маршрут Claude)"
+            "state": "translated",
+            "value": "Маршрут Claude"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ค่าเริ่มต้น (เส้นทาง Claude)"
+            "state": "translated",
+            "value": "เส้นทาง Claude"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Varsayılan (Claude yolu)"
+            "state": "translated",
+            "value": "Claude yolu"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Типово (маршрут Claude)"
+            "state": "translated",
+            "value": "Маршрут Claude"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Mặc định (tuyến Claude)"
+            "state": "translated",
+            "value": "Tuyến Claude"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "默认（Claude 路由）"
+            "value": "Claude 路由"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "預設（Claude 路由）"
+            "value": "Claude 路由"
           }
         }
       }
