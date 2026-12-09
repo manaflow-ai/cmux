@@ -99,6 +99,52 @@ GO_FAILED = FAILED[-1]
 # that failed with no `--- FAIL:` line since the previous one (a compile error, a panic outside a test, a timeout's
 # panic) names no test, so it is unnamed (runner_unnamed) and never excused.
 GO_PACKAGE_FAILED = re.compile(r"^FAIL\t\S+(?:\t[\d.]+s| \[(?:build|setup) failed\])\s*$")
+# A package that ran and failed with no test named is named by why when its own output says why: the test binary's
+# `-timeout` panic (`panic: test timed out after 12m0s`), or a panic outside any test. Its identity is
+# `PKG: test binary timed out` or `PKG: panicked outside a test`, so a package that times out on the base as well is
+# the base's red, and one that does not is the head's. Read as unnamed, a package that ran past `-timeout` (its
+# `FAIL\tPKG\tN.NNNs` line follows the panic, no `--- FAIL:` line) could never be matched against the base's run.
+# A build or setup failure, or a FAIL with no panic, stays unnamed.
+GO_PACKAGE_RAN_FAILED = re.compile(r"^FAIL\t(\S+)\t[\d.]+s\s*$")
+# Any per-package verdict line of go test (`ok  \tPKG\t…`, `?   \tPKG\t[no test files]`, `FAIL\tPKG…`): the output
+# between two of them is one package's.
+GO_PACKAGE_VERDICT = re.compile(r"^(?:ok  |\?   |FAIL)\t\S+")
+GO_TIMEOUT_PANIC = re.compile(r"^panic: test timed out after ")
+GO_PANIC = re.compile(r"^panic: ")
+
+
+def go_package_why(text: str, why: str) -> str:
+    """WHY (a package's segment so far: "", "timed out" or "panicked") after line TEXT of its output."""
+    if GO_TIMEOUT_PANIC.match(text):
+        return "timed out"
+    if GO_PANIC.match(text) and not why:
+        return "panicked"
+    return why
+
+
+def go_package_identity(text: str, why: str) -> str | None:
+    """The identity of a `FAIL\tPKG\tN.NNNs` line TEXT whose segment named no test, given its WHY; None when its output
+    says nothing that names it (it stays unnamed)."""
+    match = GO_PACKAGE_RAN_FAILED.match(text)
+    if not match or not why:
+        return None
+    return f"{match.group(1)}: " + ("test binary timed out" if why == "timed out" else "panicked outside a test")
+
+
+def go_package_failures(lines: list[str]) -> list[str]:
+    """go_package_identity of every Go package in LINES (a step's output, lines_of) that failed with no test named and
+    whose output says it timed out or panicked."""
+    found: list[str] = []
+    named, why = False, ""
+    for text in outer_lines(lines):
+        if GO_FAILED.search(text):
+            named = True
+        why = go_package_why(text, why)
+        if GO_PACKAGE_VERDICT.match(text):
+            if not named and (identity := go_package_identity(text, why)):
+                found.append(identity)
+            named, why = False, ""
+    return found
 # Where a display-named Swift Testing failure recorded its issue: `✘ Test "name" recorded an issue [with N
 # arguments ...] at <File>.swift:<line>:<col>: <expectation text>`. A `@Test("...")` name prints with no suite,
 # and suites run interleaved (three were open at once in
@@ -708,6 +754,7 @@ def runner_unnamed(lines: list[str]) -> list[str]:
     xc_summaries: list[str] = []
     listing = False
     cargo_listed: set | None = None  # the names under cargo's last `failures:` heading, while only names follow it
+    go_why = ""  # go_package_why of the current Go package's output
     for text in outer_lines(lines):  # a failed cargo test's own output is not the job's (cargo_captured)
         if text.startswith(TAP_MARKER):
             continue
@@ -736,13 +783,17 @@ def runner_unnamed(lines: list[str]) -> list[str]:
         for runner, n in (("cargo", 2), ("unittest", 3), ("pytest", 4)):
             if FAILED[n].search(text):
                 since[runner] += 1
+        go_why = go_package_why(text, go_why)
         if GO_FAILED.search(text):
             since["go"] += 1
         elif GO_PACKAGE_FAILED.match(text):
-            # Go prints no count, so a package line draws every name since the previous one; with none it is unnamed.
-            if not since["go"]:
+            # Go prints no count, so a package line draws every name since the previous one; with none it is unnamed,
+            # unless its output says it timed out or panicked (go_package_failures names it).
+            if not since["go"] and not go_package_identity(text, go_why):
                 found.append(text)
             since["go"] = 0
+        if GO_PACKAGE_VERDICT.match(text):
+            since["go"], go_why = 0, ""
         if FAILED[1].search(text) or XCRESULT_FAILED.match(text):
             xc_family += 1
         reported, runner = None, ""
@@ -818,6 +869,7 @@ def failed_tests(lines: list[str], unnamed: list | None = None, steps: list[list
             listing = True
             continue
         counted.update(failed_names([text]))
+    counted.update(go_package_failures(lines))
     bun = Result()
     read_bun(lines, bun, steps)  # STEPS: LINES split by step, so no bun state crosses one
     if unnamed is not None:
@@ -1278,7 +1330,7 @@ def parse_log(log: str | None, bun: bool = True) -> Result:
             why = re.sub(r"^##\[error\]|^::error[^:]*::", "", text).strip()
             result.truncated.append(why[:200])
     real = [text for text in lines if not SWIFT_TEST_SUMMARY_FIXTURE.search(text)]
-    if names := failed_names(real):
+    if names := failed_names(real) | set(go_package_failures(real)):
         result.failed |= names
         result.ran = True
     result.sites = issue_sites(real)

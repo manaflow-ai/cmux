@@ -113,6 +113,52 @@ class ReplayGo45339(unittest.TestCase):
         self.assertEqual(found.unnamed, ["FAIL\texample.com/m/pkg [build failed]"])
 
 
+class GoPackageTimeoutOrPanic(unittest.TestCase):
+    """A go test package that ran past `-timeout` prints `panic: test timed out after 12m0s`, then `FAIL\tPKG\tN.NNNs`,
+    no `--- FAIL:` line. Read as unnamed, it could never be matched against the base's run. A package whose own output
+    says it timed out or panicked outside a test is named by that, and compared with the base like a test."""
+
+    TIMEOUT = ["ok  \texample.com/m/a\t1.2s", "some log line", "panic: test timed out after 12m0s",
+               "\trunning tests:", "\t\tTestSlow (1s)", "", "goroutine 1 [running]:", "FAIL\texample.com/m/pkg\t720.698s",
+               "ok  \texample.com/m/b\t0.3s"]
+    PANIC = ["panic: runtime error: invalid memory address or nil pointer dereference",
+             "goroutine 1 [running]:", "FAIL\texample.com/m/pkg\t0.050s"]
+
+    def test_a_timed_out_package_is_named_and_not_unnamed(self):
+        found = reds.read(log(*self.TIMEOUT))
+        self.assertEqual(found.failed, {"example.com/m/pkg: test binary timed out"})
+        self.assertEqual(found.unnamed, [])
+        self.assertEqual(found.truncated, [])
+
+    def test_the_same_timeout_on_the_base_is_the_bases_red(self):
+        verdict = reds.classify(log(*self.TIMEOUT), log(*self.TIMEOUT), "go vet + go test", "main")
+        self.assertFalse(verdict.own)
+        self.assertEqual(verdict.shared, ["example.com/m/pkg: test binary timed out"])
+
+    def test_a_timeout_the_base_does_not_have_is_the_heads(self):
+        base = log("ok  \texample.com/m/a\t1.2s", "--- FAIL: TestOther (0.00s)", "FAIL", "FAIL\texample.com/m/pkg\t703.288s")
+        verdict = reds.classify(log(*self.TIMEOUT), base, "go vet + go test", "main")
+        self.assertTrue(verdict.own)
+        self.assertIn("example.com/m/pkg: test binary timed out", verdict.reasons[-1])
+
+    def test_a_panic_outside_a_test_is_named_and_compared(self):
+        found = reds.read(log(*self.PANIC))
+        self.assertEqual(found.failed, {"example.com/m/pkg: panicked outside a test"})
+        self.assertEqual(found.unnamed, [])
+        self.assertFalse(reds.classify(log(*self.PANIC), log(*self.PANIC), "go test", "main").own)
+        self.assertTrue(reds.classify(log(*self.PANIC), log(*self.TIMEOUT), "go test", "main").own)
+
+    def test_a_named_test_keeps_its_package_unnamed_by_why(self):
+        found = reds.read(log("--- FAIL: TestX (0.00s)", "panic: boom [recovered]", "FAIL", "FAIL\texample.com/m/pkg\t0.1s"))
+        self.assertEqual(found.failed, {"TestX"})
+
+    def test_the_why_does_not_leak_into_the_next_package(self):
+        found = reds.read(log("panic: test timed out after 1m0s", "FAIL\texample.com/m/a\t60.0s",
+                              "FAIL\texample.com/m/b\t0.1s"))
+        self.assertEqual(found.failed, {"example.com/m/a: test binary timed out"})
+        self.assertEqual(found.unnamed, ["FAIL\texample.com/m/b\t0.1s"])
+
+
 def objc_line(path="Sources/A.swift", line=12, member="viewDidMove", cls="NSView", sel="viewDidMove"):
     return (f"objc-selectors: {path}:{line}: super.{member} ({cls} call:{sel}/0): probe needed; "
             "run scripts/cmux-next/check-objc-selectors.py --probe --write on a Mac and commit table.json")
