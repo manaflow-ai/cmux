@@ -20,6 +20,11 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 import seed_derived_data as seed  # noqa: E402
 import need_pools  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import need_pools  # noqa: E402
+
+need_pools.read_workflows_unpinned()  # this file judges runner labels; tests/test_ci_need_pins.py judges pins
+
 BUILD_TIME_NS = 1_700_000_000_000_000_000
 FAKE_R2 = """#!/usr/bin/env bash
 # restore <dir> <key> <prefix>: stands in for scripts/ci/r2-cache.sh.

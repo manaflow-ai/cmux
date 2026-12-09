@@ -548,7 +548,8 @@ def _resolve(
         return ephemeral(SMALL_RUNNER)
     requested = (requested or "").strip()
     # A cmux-need-* choice (the workflow's runner input) is the carrier label its pool maps to (need_pools).
-    requested = need_pools.resolves_to(requested) or requested
+    if requested.startswith("cmux-need-"):
+        requested = need_pools.resolves_to(requested) or requested
     default = (variable or "").strip() or SMALL_RUNNER
     if requested and requested not in ("auto", OWNED_CHOICE):
         return ephemeral(requested)

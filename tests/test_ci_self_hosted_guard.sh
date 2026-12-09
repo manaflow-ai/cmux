@@ -167,17 +167,22 @@ without_mac_grant_clause() {
   # (inputs.pr_grant, scripts/ci/mac_grants.py) before any pool label. Print
   # the workflow with exactly that clause removed, and only where it follows an
   # earlier `||` arm (behind the fork and owner branches), so the exact-shape
-  # checks below still pin every other arm and fallback.
-  python3 -I - "$1" <<'PYTHON'
+  # checks below still pin every other arm and fallback. A need pin,
+  # 'cmux-need-X' && 'label', is printed as the label GitHub evaluates it to
+  # (scripts/ci/need_pools.py unpin; tests/test_ci_need_pins.py judges pins).
+  python3 -I - "$1" "$ROOT_DIR" <<'PYTHON'
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(sys.argv[2]) / "scripts" / "ci"))
+import need_pools
 
 GRANT = "inputs.pr_grant != '' && fromJSON(inputs.pr_grant) || "
 CLAUSES = (
     " || github.event_name == 'pull_request' && !(inputs.full_suite == 'true' && inputs.release_build == 'true') && " + GRANT,
     " || github.event_name == 'pull_request' && " + GRANT,
 )
-text = Path(sys.argv[1]).read_text()
+text = need_pools.unpin(Path(sys.argv[1]).read_text())
 for clause in CLAUSES:
     text = text.replace(clause, " || ")
 sys.stdout.write(text)
