@@ -24,18 +24,58 @@ extension HomeNativeTranscriptView {
         if appearing { chiefOnboarding.animateIn() }
     }
 
-    /// A click on the card: the host runs it; Start chatting also puts the keyboard in the message box.
+    /// A click on the card: the host runs it; a prompt also puts the keyboard back in the message box.
     func chiefOnboardingClicked(_ action: HomeChiefOnboardingAction) {
-        let starts = action == .next && chiefOnboarding.state?.isLast == true
         onChiefOnboarding(action)
-        if starts { transcript.focusPrimaryInputForTyping() }
+        if case .starter = action { transcript.focusPrimaryInputForTyping() }
     }
 
-    /// A message typed in the box while the card shows: the card takes it as the step's answer (true), and the box
-    /// clears; false sends it as usual.
+    /// A message sent from the box while the card shows: the host holds it until the startup check ends (true: the
+    /// box clears and the card shows it as sent); false sends it as usual.
     func chiefOnboardingAnswered(_ text: String) -> Bool {
-        guard !chiefOnboarding.isHidden, chiefOnboarding.state != nil else { return false }
-        return chiefOnboarding.takeAnswer(text)
+        guard !sendingChiefOnboardingHeld, !chiefOnboarding.isHidden, chiefOnboarding.state != nil else { return false }
+        return onChiefOnboardingSend(text)
+    }
+
+    /// Shows `text` on the card as the person's message waiting for the check (nil: none).
+    public func showChiefOnboardingHeld(_ text: String?) {
+        chiefOnboarding.showHeld(text)
+        needsLayout = true
+    }
+
+    /// Whether a message waits on the card for the startup check.
+    public var isChiefOnboardingHolding: Bool { !chiefOnboarding.held.isHidden }
+
+    /// Sends `texts` to Chief through the message box, in order, as if typed: the held messages once the check ended,
+    /// or a prompt. A box the person already typed in or attached to is never replaced and its files never ride
+    /// along: the messages go back into the box ahead of the person's words, to send when they choose.
+    public func sendChiefOnboardingMessages(_ texts: [String]) {
+        guard !texts.isEmpty else { return }
+        guard transcript.draftText.isEmpty, transcript.draftAttachments.isEmpty else {
+            transcript.setDraft((texts + [transcript.draftText]).filter { !$0.isEmpty }.joined(separator: "\n\n"))
+            return
+        }
+        sendingChiefOnboardingHeld = true
+        defer { sendingChiefOnboardingHeld = false }
+        for (index, text) in texts.enumerated() {
+            transcript.setDraft(text)
+            // Refused (the owner cannot take it): this one and the rest stay in the box, nothing lost.
+            if transcript.sendDraft() != nil {
+                transcript.setDraft(texts[index...].joined(separator: "\n\n"))
+                return
+            }
+        }
+    }
+
+    /// Chief's opening lines for `engine` (the greeting, what it does, and what it runs on), to keep as Chief's
+    /// messages when the conversation starts. Read from the engine, not the card's views, which follow it a turn
+    /// later. On Particle-1 (nothing signed in) its terms stay with them, as the card's option shows them: free,
+    /// non-ZDR, shared for training.
+    public func chiefOnboardingLines(_ engine: HomeChiefOnboardingEngine?) -> [String] {
+        let lines = [HomeChiefOnboardingStrings.greeting, HomeChiefOnboardingStrings.capabilities,
+                     HomeChiefOnboardingCard.detectedLine(engine?.detected)]
+        guard engine?.detected?.noneSignedIn == true else { return lines }
+        return lines + ["\(HomeChiefOnboardingStrings.particle) · \(HomeChiefOnboardingStrings.particleSubtitle)"]
     }
 
     /// Places Meet Chief as the chat's first messages (the lab's inline variant): the column runs from the

@@ -38,6 +38,33 @@ public final class ChiefWelcomePlayer {
         return play(welcome) { intro.markShown(.welcome, for: conversation) }
     }
 
+    /// Stores Meet Chief's opening lines as Chief's real messages in `conversation`, at once and with no dots, so
+    /// the conversation keeps them when the person's first message ends Meet Chief. Fixed client ids: a second call
+    /// stores nothing new.
+    /// - Parameters:
+    ///   - texts: Chief's lines, in order.
+    ///   - conversation: The local Chief conversation.
+    ///   - source: Home's local source.
+    ///   - connection: The local Chief owner's connection; nil stores nothing.
+    /// - Returns: Whether the owner stored them.
+    @discardableResult
+    public func importGreeting(_ texts: [String], in conversation: ConversationID, source: DaemonHomeSource,
+                               connection: DaemonConnection?) async -> Bool {
+        guard let connection else { return false }
+        let owner = HomeChiefWelcomeOwner(conversation: conversation, source: source, connection: connection)
+        let welcome = ChiefWelcome(conversation: conversation.rawValue, owner: owner, showsTyping: false)
+        let beats = texts.enumerated().filter { !$0.element.isEmpty }.map {
+            ChiefWelcome.Beat(clientID: "chief-meet-\($0.offset)", text: $0.element, quiet: .zero, typing: .zero)
+        }
+        do {
+            try await owner.importWelcome(welcome.request(beats, now: Date()))
+            return true
+        } catch {
+            logger.error("chief meet greeting: \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
     /// Plays `welcome` unless one is already playing.
     /// - Parameters:
     ///   - welcome: The welcome to play.

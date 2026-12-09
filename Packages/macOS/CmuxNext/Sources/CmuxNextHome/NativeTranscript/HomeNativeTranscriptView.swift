@@ -34,6 +34,11 @@ public final class HomeNativeTranscriptView: NSView {
     let chiefOnboarding = HomeChiefOnboardingCard()
     /// A click on Meet Chief's card; the host runs it on the app's ``ChiefOnboarding``.
     public var onChiefOnboarding: (HomeChiefOnboardingAction) -> Void = { _ in }
+    /// A message for Chief while Meet Chief shows: true when the host holds it until the startup check ends.
+    public var onChiefOnboardingSend: (String) -> Bool = { _ in false }
+    var sendingChiefOnboardingHeld = false  // the held message going out now: the box sends it as usual
+    /// Chief's one model picker, under the top "Chief >" pill.
+    public let chiefPicker = HomeChiefPickerHost()
     var starterSent = false
     var starterIntakes = 0 { didSet { updateStarterAvailability() } }
     let me: ParticipantID
@@ -230,8 +235,9 @@ public final class HomeNativeTranscriptView: NSView {
         addSubview(firstRun)
         chiefOnboarding.isHidden = true
         chiefOnboarding.onAction = { [weak self] action in self?.chiefOnboardingClicked(action) }
-        // While Meet Chief shows, a message typed in the box answers its step (Lucas 2026-12-08: "more interactable
-        // via text messages"); it is not sent to the Chief.
+        chiefOnboarding.onEscape = { [weak self] in self?.transcript.focusPrimaryInputForTyping() }
+        chiefPicker.attach(to: self)
+        // While Meet Chief shows, a message typed in the box waits for the startup check, then goes to Chief.
         transcript.onTakeSend = { [weak self] text in self?.chiefOnboardingAnswered(text) ?? false }
         addSubview(chiefOnboarding)
         noticeLabel.isHidden = true

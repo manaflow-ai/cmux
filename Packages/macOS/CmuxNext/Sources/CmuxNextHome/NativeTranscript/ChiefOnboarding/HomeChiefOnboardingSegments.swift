@@ -18,6 +18,8 @@ final class HomeChiefOnboardingSegments: NSView {
     var selected: String? { didSet { for (value, button) in zip(values, buttons) { button.isOn = value == selected } } }
     /// Off: the segments are dimmed and take no click (an administrator's mode, a harness check under way).
     var isEnabled = true { didSet { for button in buttons { button.isEnabled = isEnabled } } }
+    /// False: a click on a segment leaves the keys where they are (the model picker's search field).
+    var takesKeyFocus = true { didSet { for button in buttons { button.takesKeyFocus = takesKeyFocus } } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -43,6 +45,7 @@ final class HomeChiefOnboardingSegments: NSView {
             button.onClick = { [weak self] in self?.onPick(item.value) }
             button.applyScale(scale)
             button.isEnabled = isEnabled
+            button.takesKeyFocus = takesKeyFocus
             addSubview(button)
             return button
         }

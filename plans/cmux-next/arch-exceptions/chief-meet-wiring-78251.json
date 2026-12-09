@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-09",
+  "row": "app_lines",
+  "allow": 82,
+  "why": "#78251 Meet Chief: HomeChiefMeetWiring is composition-root glue that hands HomeChiefOnboardingChief (CmuxNextHomeEngine) closures over App types only the App has (AppServices, AgentHarnessCenter's models and health, onboarding.signInHarnesses, HomeService.renameChief, ChiefIntroStore); the check, the picks and the waterfall live in CmuxNextHomeEngine. HomeHostView keeps the wiring call and the greet hand-off, and OnboardingService the metChief lifecycle flag. A protocol plus an App conformance to move it would not shrink the App.",
+  "author": "claude session for lawrencecchen (chief-picker-opus checks)",
+  "owner": "lawrencecchen (moves the wiring when the Home folder's row of the destination map leaves CmuxNextApp)",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at c3f33c7f7abd6744b4adef560e9eed21ae307660",
+  "expiry": "2027-03-09"
+}

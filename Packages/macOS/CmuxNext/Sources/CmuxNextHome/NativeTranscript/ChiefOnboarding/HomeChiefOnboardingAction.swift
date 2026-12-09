@@ -23,4 +23,16 @@ public enum HomeChiefOnboardingAction: Sendable, Equatable {
     case editPhoto
     /// The person picked a permission mode.
     case choose(ChiefPermissionMode)
+    /// The person clicked a "Things to try" prompt: it goes to Chief as their message.
+    case starter(String)
+    /// The person asked to sign in to harness `id` on this Mac (it is installed).
+    case signIn(String)
+    /// The person asked to install harness `id` on this Mac.
+    case install(String)
+    /// DEV: preview a startup check outcome without writing settings.
+    case simulate(HomeChiefOnboardingSimulation)
+    /// The model picker opened: read the engine again.
+    case pickerOpened
+    /// More Settings… in the model picker: Settings > Chief.
+    case moreSettings
 }

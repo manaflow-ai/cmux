@@ -264,6 +264,31 @@
     "class": "technical",
     "source": "Non-ZDR"
   },
+  "home.chiefOnboarding.product.claude": {
+    "class": "brand",
+    "source": "Claude Code"
+  },
+  "home.chiefOnboarding.product.codex": {
+    "class": "brand",
+    "source": "Codex"
+  },
+  "home.chiefOnboarding.product.cmux": {
+    "class": "brand",
+    "source": "cmux"
+  },
+  "home.chiefPicker.account": {
+    "source": "Account",
+    "identityLocales": {
+      "it": "Account is the standard Italian word for a sign-in account (as sidebar.builtin.account)."
+    }
+  },
+  "home.chiefPicker.mode.manual": {
+    "source": "Manual",
+    "identityLocales": {
+      "es": "Manual is the Spanish adjective for a mode the person controls by hand (as sidebar.groupSort.manual).",
+      "pt-BR": "Manual is the Portuguese adjective for a mode the person controls by hand, spelled as in English (as sidebar.groupSort.manual)."
+    }
+  },
   "cloud.welcome.title.eyebrow": {
     "class": "brand",
     "source": "cmux cloud"

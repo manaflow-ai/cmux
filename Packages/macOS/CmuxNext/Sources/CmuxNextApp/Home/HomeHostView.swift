@@ -90,12 +90,19 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         #endif
         transcript.linkScheme = services.linkScheme  // "Copy Link" names messages in this build's scheme
         transcript.setNamePillHelp(HomeEngineStrings.pillHelp)
-        // The header's name: the Chief's settings over a Chief; a DM's or group's info otherwise.
+        // The header's name: Chief's one model picker over a Chief (the floating panel Meet Chief's pill opens too;
+        // the settings popover before the engine first answers); a DM's or group's info otherwise.
         transcript.onNamePill = { [weak self, weak services] in
             guard let self else { return }
-            if isChief || card.isShown { toggleChiefSettings(); return }
+            if card.isShown { toggleChiefSettings(); return }
+            if isChief, transcript.chiefPicker.toggle() { return }
+            if isChief { toggleChiefSettings(); return }
             _ = services?.registry.perform("home.conversationInfo",
                                            invocation: ActionInvocation(arguments: ["conversation": .string(conversation)], origin: .user))
+        }
+        // The picker's More Settings…: Settings > Chief, the page with every Chief setting.
+        transcript.chiefPicker.onMoreSettings = { [weak services] in
+            try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/chief")
         }
         loadAvatar()
         // The header's top-right toggles (Share Screen, Memory): each runs its panel's action.
@@ -243,11 +250,19 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         // Meet Chief (ChiefOnboarding) comes first on a fresh install: the welcome waits until it ends.
         let onboarding = services.onboarding.chief
         let archived: @MainActor @Sendable () -> Set<String> = { service.directory.archivedChiefs }
-        chiefIntroWatch = intro.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, holds: { onboarding.holdsWelcome }) {
-            service.chiefWelcome.play(in: id, source: service.homeSource, connection: service.isCloudConversation(id) ? nil : service.chief.connection,
+        chiefIntroWatch = intro.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, holds: { onboarding.holdsWelcome }) { [weak transcript = self.transcript] in
+            // Meet Chief already greeted the person (its lines are Chief's first messages): the old welcome never plays.
+            if onboarding.hasMet {
+                intro.markShown(.welcome, for: id)
+                transcript?.welcomesInChat = false
+                return true
+            }
+            return service.chiefWelcome.play(in: id, source: service.homeSource, connection: service.isCloudConversation(id) ? nil : service.chief.connection,
                                       intro: intro, text: ChiefWelcome.text(services.registry, anyAppOn: services.settings?.snapshot.startAgentGlobalHotKey ?? false))
         }
-        chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry, chief: HomeChiefOnboardingChief(source: control.engineSource(), catalog: { [weak services] () async -> CmuxNextDaemon.JSONValue? in guard let services else { return nil }; do { return try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: JSONEncoder().encode(try await services.agentHarnesses.models())) } catch { return nil } }, rename: { [weak service] name in guard let service else { return .noConnection }; return await service.renameChief(conversation: id.rawValue, to: name) }))
+        chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived,
+                                                 registry: services.registry, chief: HomeChiefMeetWiring.chief(services: services, control: control, conversation: id),
+                                                 greet: HomeChiefMeetWiring.greet(services: services, conversation: id, intro: intro))
         // The first-run rows' shortcuts and the Switching card follow rebinds
         // (Settings, cmux.json, keybindings.json) while the view lives.
         let switchKeys = services.homeSwitchKeys
@@ -539,10 +554,11 @@ extension HomeHostView {
     private static let computerPopupTop: CGFloat = 60
     private static let computerPopupInset: CGFloat = 12
 
-    /// Home left its window or hid: the popover closes, so it never stays over the next pane, and the
+    /// Home left its window or hid: the popover and the model picker close, so neither stays over the next pane, and the
     /// computer's live view goes (the next turn brings it back).
     private func closeChiefSurfaces() {
         card.close()
+        transcript.chiefPicker.close()
         computerPopup?.follow(working: false)
         computerPopup?.removeFromSuperview()
         computerPopup = nil
