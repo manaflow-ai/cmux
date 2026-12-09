@@ -339,7 +339,7 @@ jobs:
     needs: [tag, build]
     env:
       RELEASE_TAG: ${{ needs.tag.outputs.tag }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: holds signing material
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # frozen-label: holds signing material
     timeout-minutes: 90
     permissions:
       contents: write
