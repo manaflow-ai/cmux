@@ -2863,6 +2863,9 @@ pub struct NewRemoteTerminalTabRequest {
     pub rows: Optional<u16>,
     pub session_id: String,
     pub session_name: String,
+    /// With pane: the tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub split: Optional<T::ConversationTabSplit>,
     pub terminal_id: String,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub title: Optional<String>,
@@ -5759,6 +5762,9 @@ impl CmuxClient {
     }
 
     pub fn new_remote_terminal_tab(&mut self, request: NewRemoteTerminalTabRequest) -> Result<NewRemoteTerminalTabResult> {
+        if !request.split.is_missing() {
+            self.require_capability_field("new-remote-terminal-tab", "remote-terminal-tab-split-v1")?;
+        }
         self.execute(&NEW_REMOTE_TERMINAL_TAB_METADATA, &request)
     }
 
