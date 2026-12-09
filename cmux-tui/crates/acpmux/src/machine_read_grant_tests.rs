@@ -145,7 +145,8 @@ fn with_resolved_path_refuses_params_that_are_not_an_object() {
     let shapes = [json!(true), json!(7), json!("/granted/a.txt"), json!([]), json!([{"path": 1}])];
     for params in shapes {
         let call = || with_resolved_path("fs.read", &params, "path", resolved);
-        let got = std::panic::catch_unwind(call).unwrap_or_else(|_| panic!("{params} panicked instead of being refused"));
+        let got = std::panic::catch_unwind(call)
+            .unwrap_or_else(|_| panic!("{params} panicked instead of being refused"));
         let (code, message) = got.expect_err(&format!("{params} was admitted"));
         assert_eq!(code, NOT_GRANTED, "{params}");
         assert!(message.contains("fs.read params must be an object"), "{params}: {message}");

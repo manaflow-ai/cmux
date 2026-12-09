@@ -110,6 +110,12 @@ impl Brain {
                 let root = message
                     .thread_root
                     .clone()
+                    .or_else(|| {
+                        message
+                            .reply_to
+                            .as_ref()
+                            .map(|r| self.state.root_of(&r.message_id))
+                    })
                     .unwrap_or_else(|| message.id.clone());
                 Some((message.conversation.clone(), message.id.clone(), root))
             }
@@ -125,7 +131,23 @@ impl Brain {
                 });
                 thread
             }
-            None => None,
+            // When answering a message that is itself inside a thread (user
+            // inline reply or group thread), a `send` without explicit
+            // `reply_to` stays in that thread instead of breaking to top-level.
+            None => self.state.turn.as_ref().and_then(|turn| {
+                let conversation = turn
+                    .conversation
+                    .as_deref()
+                    .or(self.state.conversation.as_deref())?;
+                let last = turn.answers.last()?;
+                let in_thread = self.reply_threads.contains_key(last)
+                    || self.state.root_of(last) != *last;
+                if !in_thread {
+                    return None;
+                }
+                let (root, parent) = self.reply_thread(conversation, &turn.answers)?;
+                Some((conversation.to_owned(), parent, root))
+            }),
         };
         let conversation = match &thread {
             Some((c, _, _)) => c.clone(),
