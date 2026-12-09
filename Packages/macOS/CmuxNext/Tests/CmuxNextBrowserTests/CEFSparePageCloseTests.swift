@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextBrowser
+import CmuxNextCompat
 import CmuxNextTestSupport
 import Foundation
 import Testing
@@ -237,7 +238,11 @@ extension CEFSparePageSuites {
 
             // 5. Drain both MainActor Tasks and MainRunLoopBlock.
             for _ in 0..<20 { await Task.yield() }
-            for _ in 0..<8 { RunLoop.main.run(mode: .default, before: .distantPast) }
+            for _ in 0..<2 {
+                await withCheckedContinuation { cont in
+                    MainRunLoopBlock.perform { cont.resume() }
+                }
+            }
 
             #expect(SpareSpy.closed.contains(page1), "H1's untaken spare page closes")
             #expect(SpareSpy.closed.contains(20), "H1's placeholder closes")
