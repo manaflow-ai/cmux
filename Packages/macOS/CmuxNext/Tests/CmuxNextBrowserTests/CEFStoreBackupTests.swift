@@ -78,7 +78,7 @@ import Testing
         }
         CEFStoreBackup.forgetCookies(profileDirectory: "Profile-1", root: root)
         #expect(BrowserProfileStorageCleanup(chromiumRoot: root).removeChromiumData(for: [id]) == [id])
-        let exists = { FileManager.default.fileExists(atPath: copy.appending(path: $0).path) }
+        let exists = { (path: String) in FileManager.default.fileExists(atPath: copy.appending(path: path).path) }
         #expect(!exists("Profile-1/Cookies") && exists("Profile-1/Login Data") && exists("Profile-2/Cookies") && !exists(deleted))
     }
 
