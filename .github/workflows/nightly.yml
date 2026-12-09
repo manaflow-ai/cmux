@@ -201,10 +201,7 @@ jobs:
   runner-preflight:
     permissions:
       issues: write # a failure opens or updates the nightly's failure incident (notify() in the script)
-      # "Read the preflight without a git fetch" falls back to the contents API when the host's mirror lacks the
-      # commit; with issues: write alone that read is 403 (curl exit 56, run 48285757473), and the job then does a
-      # sparse actions/checkout in the runner's reused full workspace, which leaves tracked files behind.
-      contents: read
+      contents: read # the preflight read's contents API fallback (tests/test_ci_contents_api_reads_have_contents_scope.py)
     outputs:
       vm_host: ${{ steps.census.outputs.vm_host }}
       vm_route: ${{ steps.census.outputs.vm_route }}
