@@ -66,7 +66,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Collection, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
@@ -376,13 +376,19 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
 
 
 def hedge(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, Any]],
-          primary: str) -> tuple[str, str, str]:
+          primary: str, sick: Collection[str] = ()) -> tuple[str, str, str]:
     """(host, pin, why) for the hedge compile on the signer Mac that is not primary, or ("", "", why) when that Mac
-    is not wholly free (a busy runner of the host, a nightly-next-one holding or waiting for it, or none online)."""
+    is not wholly free (a busy runner of the host, a nightly-next-one holding or waiting for it, or none online).
+    A host in sick (its newest nightly-next-one failed, failed_last) never hedges, as it never takes the retry: a
+    hedge there repeats the failure it just showed and holds the Mac its repair or the next build needs."""
     by_host = signers(runners)
     others = [host for host in by_host if host != primary and by_host[host]]
     if primary not in by_host or not others:
         return "", "", f"no hedge: the primary pick {primary!r} is not one signer host, or no other signer has a runner"
+    healthy = [host for host in others if host not in sick]
+    if not healthy:
+        return "", "", f"no hedge: every other signer just failed a nightly-next-one ({', '.join(sorted(others))})"
+    others = healthy
     names = [str(r.get("name") or "") for r in runners]
     free = [host for host in others if not any(r.get("busy") for r in by_host[host])
             and not any(job.get("name") == ONE_JOB and job.get("status") in (*WAITING, "in_progress")
@@ -484,7 +490,7 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
         chosen = pick(runners, holders, set(sick) | set(overloaded) | set(low_disk), pending)
         if chosen[1] == FALLBACK_PIN:
             return chosen, ("", "", "no hedge: the pick fell back to the signer label alone")
-        return chosen, hedge(runners, holders, chosen[0])
+        return chosen, hedge(runners, holders, chosen[0], sick)
     except Exception as error:  # noqa: BLE001 - never fail the job: the label alone is the routing before this
         why = f"pick failed ({type(error).__name__}: {str(error)[:200]}); the signer label alone, as before"
         print(f"::warning title=nightly-next signer pick::{why}")

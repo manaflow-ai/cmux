@@ -523,6 +523,19 @@ class HedgeTests(unittest.TestCase):
                      ultra1_glaeda_1=runner("ultra1-glaeda-1", status="offline"))
         self.assertEqual(pick_mod.hedge(down, [], "cmux15")[:2], ("", ""))
 
+    def test_a_signer_that_just_failed_a_build_never_hedges(self):
+        """The hedge skips a signer whose newest nightly-next-one failed, as the retry does (OPEN_RUN_FAILURES)."""
+        preferred, other = pick_mod.HOSTS[:2]
+        host, pin, why = pick_mod.hedge(fleet(), [], preferred, {other})
+        self.assertEqual((host, pin), ("", ""))
+        self.assertIn("just failed", why)
+        # through evaluate_all: the other signer just failed in a loop run that is still open
+        theirs = next(r["name"] for r in fleet() if pick_mod.member(r["name"]) == other)
+        failed = dict(one("completed", theirs), conclusion="failure", completed_at="2026-11-21T00:10:00Z")
+        api = Api([loop_run(8)], {8: [failed]})
+        (host, _, _), (hedge_host, hedge_pin, why) = pick_mod.evaluate_all(env(), get=api, now=NOW)
+        self.assertEqual((host, hedge_host, hedge_pin), (preferred, "", ""), why)
+
     def test_evaluate_all_hedges_on_the_signer_the_pick_did_not_take(self):
         (host, _, _), (hedge_host, hedge_pin, why) = pick_mod.evaluate_all(env(), get=Api([], {}), now=NOW)
         self.assertEqual((host, hedge_host), ("cmux15", "ultra1"), why)
