@@ -204,6 +204,14 @@ jobs:
             scripts/ci/same_tree_reuse.json
             .gitmodules
           persist-credentials: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The freshness guard and the changed paths need the true merge base: the
       # merge commit, the base and the head back to it (deeper in steps until
@@ -550,6 +558,14 @@ jobs:
             scripts/cmux-next
             scripts/ci
           persist-credentials: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The lookup and its export list come from the base, as the Mac job's scripts do.
       - name: Lookup from the base
@@ -700,6 +716,14 @@ jobs:
             !/cmux-next-ios/verify/
           persist-credentials: false
           submodules: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       - name: Swift 6.2 toolchain
         run: bash scripts/ci/ensure-swift.sh
 
@@ -795,6 +819,14 @@ jobs:
             !/cmux-next-ios/verify/
           persist-credentials: false
           submodules: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       - name: Fetch the base and head commit graphs
         env:
@@ -900,6 +932,14 @@ jobs:
             !/cmux-next-ios/verify/
           persist-credentials: false
           submodules: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The generator check needs the merge base of the base and the head: their commit graphs, no trees
       # or blobs (tree:0). The few trees and blobs the check, the base scripts and the exporters read are
@@ -1189,6 +1229,14 @@ jobs:
             /*
             !/cmux-next-ios/verify/
           persist-credentials: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The merge base for Changed paths and the stale-inputs guard, and the base commit the autofix
       # scripts come from (scripts/cmux-next/fetch-pr-history.sh). A fetch that still fails after
@@ -1735,6 +1783,14 @@ jobs:
             /scripts/ci/deadline_http.py
             /scripts/ci/gh_budget_wait.sh
           sparse-checkout-cone-mode: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # This job reads the files API when the areas job handed it no list.
       # The read went out on github.token alone: one bucket shared by every workflow's job token in the repository, so

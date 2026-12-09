@@ -397,6 +397,15 @@ jobs:
             scripts/ci/api_call_log/
             .gitmodules
           keep-git: true
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
         with:
@@ -413,6 +422,15 @@ jobs:
             scripts/ci/api_call_log/
             .gitmodules
           sparse-checkout-cone-mode: false
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-1.outputs.served != 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       - name: Check whether a newer push superseded this one
         id: stale
         env:
@@ -570,6 +588,15 @@ jobs:
             .github/workflows/cmux-tui-artifacts.yml
             .gitmodules
           keep-git: true
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       - id: checkout
         if: steps.mirror-1.outputs.served != 'true'
         continue-on-error: true
@@ -604,6 +631,15 @@ jobs:
             .github/workflows/cmux-tui-artifacts.yml
             .gitmodules
           sparse-checkout-cone-mode: false
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-1.outputs.served != 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # Pool runners' fetches from github.com stall ("Operation too slow. Less than 1 bytes/sec", "RPC
       # failed; curl 28", a blob:none checkout's "could not fetch ... from promisor remote"), which
@@ -648,6 +684,15 @@ jobs:
             .github/workflows/cmux-tui-artifacts.yml
             .gitmodules
           sparse-checkout-cone-mode: false
+      - name: Overlay cmux-infra stable
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       # This checkout is sparse, so it keeps its sparse set (the sparse jobs' form of the repair).
@@ -1352,6 +1397,15 @@ jobs:
             scripts/ci/nightly_tree_source.py
             .gitmodules
           keep-git: true
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-action.outputs.ready == 'true' && (needs.tree-preflight.outputs.owner_run_id != '')
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true' && (needs.tree-preflight.outputs.owner_run_id != '')
         # Without the script the takeover falls back to the old rule (exit 127).
@@ -1367,6 +1421,15 @@ jobs:
             scripts/ci/nightly_tree_source.py
             .gitmodules
           sparse-checkout-cone-mode: false
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-1.outputs.served != 'true' && (needs.tree-preflight.outputs.owner_run_id != '')
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -2002,6 +2065,14 @@ jobs:
             /scripts/ci/head-compile.sh
             /scripts/ci/api_call_log/
           sparse-checkout-cone-mode: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       - name: Compile the commit on the fleet's warm target
         id: check
@@ -2052,6 +2123,14 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
           sparse-checkout-cone-mode: true
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       - name: Plan the Linux legs to build again
         id: plan
@@ -2406,11 +2485,29 @@ jobs:
         with:
           sparse: scripts/ci
           keep-git: true
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-1.outputs.served != 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -2873,11 +2970,29 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ github.sha }}
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-1.outputs.served != 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -3218,6 +3333,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: scripts
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -3290,6 +3413,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -4630,10 +4761,28 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-1.outputs.served != 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -4734,6 +4883,15 @@ jobs:
             cmux-tui/scripts/verify_published_manifest.py
             .gitmodules
           keep-git: true
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
         with:
@@ -4747,6 +4905,15 @@ jobs:
             cmux-tui/scripts/verify_published_manifest.py
             .gitmodules
           sparse-checkout-cone-mode: false
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-1.outputs.served != 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -4982,6 +5149,14 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -5079,6 +5254,15 @@ jobs:
             scripts/ci/deadline_http.py
             .gitmodules
           keep-git: true
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
         with:
@@ -5088,6 +5272,15 @@ jobs:
             scripts/ci/deadline_http.py
             .gitmodules
           sparse-checkout-cone-mode: false
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-1.outputs.served != 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -5200,6 +5393,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       - name: Unit-test the parity verdict and the stub tools
         run: |
@@ -5329,6 +5530,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # otool and codesign in the run-time check come from the selected Xcode.
       - name: Select Xcode
@@ -5437,6 +5646,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -6137,6 +6354,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -6211,6 +6436,14 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -6283,6 +6516,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 400
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
         shell: bash
@@ -6334,6 +6575,14 @@ jobs:
           persist-credentials: false
           # The keeper walks feat-cmux-next back to the channel's commit.
           fetch-depth: 400
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -6394,6 +6643,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -6480,11 +6737,29 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           fetch-depth: 41
+      - name: Overlay cmux-infra stable
+        if: steps.mirror-1.outputs.served != 'true'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -6592,6 +6867,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 41
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -6661,6 +6944,14 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -6786,6 +7077,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -6875,6 +7174,14 @@ jobs:
           persist-credentials: false
           # cmux-tui-tree-key.sh --same-tree reads history: a single-commit checkout cannot name the tree's key inputs.
           fetch-depth: 402
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -7101,6 +7408,14 @@ jobs:
           persist-credentials: false
           # live-from walks at most 400 first parents, including a merge's parents.
           fetch-depth: 402
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       - name: Repair a reused self-hosted checkout
         if: runner.os == 'Linux'
@@ -7198,6 +7513,14 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -7274,6 +7597,14 @@ jobs:
           persist-credentials: false
           ref: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.sha || 'refs/heads/feat-cmux-next' }}
           fetch-depth: ${{ github.ref == 'refs/heads/feat-cmux-next' && 1 || 40 }}
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -7362,6 +7693,14 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout
@@ -7509,6 +7848,14 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
       - name: Repair a reused self-hosted checkout

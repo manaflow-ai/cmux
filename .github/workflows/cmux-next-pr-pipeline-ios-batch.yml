@@ -77,6 +77,14 @@ jobs:
           submodules: false
           # An owned Mac reuses its workspace: keep the ignored cargo target, so the xcframework builds incrementally.
           clean: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       # The paths base..sha changed (the batch window, or a probe's range from its known-good commit), for ci/run's
       # route. No base, or one this checkout cannot fetch, is an unknown change: every step runs.
       - name: List the paths the window changed
@@ -207,6 +215,14 @@ jobs:
           submodules: false
           # An owned Mac reuses its workspace: keep the ignored cargo target, so the xcframework builds incrementally.
           clean: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       # The paths base..sha changed (the batch window, or a probe's range from its known-good commit), for ci/run's
       # route. No base, or one this checkout cannot fetch, is an unknown change: every step runs.
       - name: List the paths the window changed
@@ -260,6 +276,14 @@ jobs:
             scripts/ci
           persist-credentials: false
           fetch-depth: 2
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       - name: List the paths the window changed
         if: ${{ inputs.base != '' }}
         timeout-minutes: 5

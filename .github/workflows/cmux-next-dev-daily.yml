@@ -55,6 +55,15 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           sparse-checkout: scripts/ci
+      - name: Overlay cmux-infra stable
+        if: github.repository_owner == 'manaflow-ai'
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       - name: Pick the signing runner
         id: pick
@@ -198,6 +207,14 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
           persist-credentials: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       # Before any secret: the same check again, and a signing keychain a killed job left is removed.
       - name: Claim the whole Mac for signing
@@ -325,6 +342,14 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
           persist-credentials: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
 
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh

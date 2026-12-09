@@ -1256,6 +1256,14 @@ jobs:
             scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - name: Overlay cmux-infra stable
+        shell: bash
+        run: |
+          [ -f .cmux-infra-sha ] && exit 0
+          d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
+            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
+          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
       # Two more installation hours beside github.token and the key home's pool tokens: on 2026-12-01 2 of the 3
       # tokens this step had answered 401 (the pool secrets had gone stale) and the third was rate limited, so
       # cmux/ui-proof stayed pending. Each App is its own 5,000-an-hour bucket; a mint that fails is passed over.
