@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "275ce22ae7599b4946280ea15c3356751d4ca20d5a17d023df412fe1ba4d3750";
+inline constexpr std::string_view kProtocolIrSha256 = "903ce1d2a95182a9424e5d96efa5ad696459ce67bf7140a8580ed4d7e096b3cf";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -135,6 +135,7 @@ struct MintTerminalRendererResult;
 struct MoveTerminalResult;
 enum class NameSource;
 struct NewRowResult;
+enum class NewWorkspacePlacement;
 struct NoteSizeActivityResult;
 enum class NotificationLevel;
 struct NotificationMarker;
@@ -288,6 +289,7 @@ struct ViewportSplitWidth;
 struct VtStateResult;
 struct WaitForResult;
 struct Workspace;
+struct WorkspaceCreatePlace;
 struct WorkspaceFirstTab;
 struct WorkspaceGroup;
 struct WorkspaceMutationResult;
@@ -2955,6 +2957,18 @@ struct CreateTabGroupRequest {
     friend bool operator==(const CreateTabGroupRequest&, const CreateTabGroupRequest&) = default;
 };
 
+enum class NewWorkspacePlacement {
+    top,
+    after_current,
+    bottom,
+};
+
+struct WorkspaceCreatePlace {
+    Field<std::string> current{};
+    Field<NewWorkspacePlacement> placement{};
+    friend bool operator==(const WorkspaceCreatePlace&, const WorkspaceCreatePlace&) = default;
+};
+
 struct CreateTerminalRequest {
     Field<std::vector<std::string>> argv{};
     Field<std::uint16_t> cols{};
@@ -2970,6 +2984,7 @@ struct CreateTerminalRequest {
     Field<std::string> mutation_id{};
     Field<std::string> name{};
     Field<std::string> origin{};
+    Field<WorkspaceCreatePlace> place{};
     Field<std::uint16_t> rows{};
     Field<std::vector<std::string>> shell_args{};
     Field<std::string> terminal_id{};
@@ -3021,6 +3036,7 @@ struct CreateWorkspaceRequest {
     Field<std::string> name{};
     Field<NameSource> name_source{};
     Field<std::string> origin{};
+    Field<WorkspaceCreatePlace> place{};
     friend bool operator==(const CreateWorkspaceRequest&, const CreateWorkspaceRequest&) = default;
 };
 
@@ -7874,6 +7890,12 @@ struct Codec<NewRowResult> {
 };
 
 template <>
+struct Codec<NewWorkspacePlacement> {
+    static Result<Json> encode(const NewWorkspacePlacement& value);
+    static Result<NewWorkspacePlacement> decode(const Json& value);
+};
+
+template <>
 struct Codec<NoteSizeActivityResult> {
     static Result<Json> encode(const NoteSizeActivityResult& value);
     static Result<NoteSizeActivityResult> decode(const Json& value);
@@ -8789,6 +8811,12 @@ template <>
 struct Codec<Workspace> {
     static Result<Json> encode(const Workspace& value);
     static Result<Workspace> decode(const Json& value);
+};
+
+template <>
+struct Codec<WorkspaceCreatePlace> {
+    static Result<Json> encode(const WorkspaceCreatePlace& value);
+    static Result<WorkspaceCreatePlace> decode(const Json& value);
 };
 
 template <>

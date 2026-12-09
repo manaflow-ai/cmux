@@ -1157,6 +1157,8 @@ export interface CreateTerminalRequest extends CmuxRequestBase {
   "mutation_id"?: (string) | null;
   "name"?: (string) | null;
   "origin"?: (string) | null;
+  /** With create_workspace: where the workspace it makes goes, as create-workspace's place. */
+  "place"?: (T.WorkspaceCreatePlace) | null;
   "rows"?: (number) | null;
   "shell_args"?: (Array<string>) | null;
   "terminal_id"?: (string) | null;
@@ -1179,6 +1181,8 @@ export interface CreateWorkspaceRequest extends CmuxRequestBase {
   /** user: name is exactly what the caller asked for (agents chat new --name), pinned like a rename at name_revision 1 so no automatic name or chat title replaces it. Absent or auto: a starting name the automatic namer may replace. */
   "name_source"?: (T.NameSource) | null;
   "origin"?: (string) | null;
+  /** Where the new workspace goes, as its client knows it at the press: the workspace its window shows (current) and the person's setting (placement). The daemon places the workspace once by them and does not read its own active workspace: top is first in current's group (below the group's pinned members), else first at the top level below a leading Home; after_current is right after current, in its group; bottom is the end of current's group, else after the last loose workspace. Absent: the daemon's active workspace and setting, as before. A client that sends it sends no move after the create. */
+  "place"?: (T.WorkspaceCreatePlace) | null;
 }
 export type CreateWorkspaceResult = T.WorkspaceMutationResult;
 

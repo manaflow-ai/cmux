@@ -27,6 +27,8 @@ public final class CreateTerminalRequest implements WireValue {
     private final Field<String> mutationId;
     private final Field<String> name;
     private final Field<String> origin;
+    /** With create_workspace: where the workspace it makes goes, as create-workspace's place. */
+    private final Field<WorkspaceCreatePlace> place;
     private final Field<Integer> rows;
     private final Field<List<String>> shellArgs;
     private final Field<String> terminalId;
@@ -49,6 +51,7 @@ public final class CreateTerminalRequest implements WireValue {
         this.mutationId = builder.mutationId;
         this.name = builder.name;
         this.origin = builder.origin;
+        this.place = builder.place;
         this.rows = builder.rows;
         this.shellArgs = builder.shellArgs.map(value -> List.copyOf(value));
         this.terminalId = builder.terminalId;
@@ -72,6 +75,7 @@ public final class CreateTerminalRequest implements WireValue {
     public Field<String> mutationId() { return mutationId; }
     public Field<String> name() { return name; }
     public Field<String> origin() { return origin; }
+    public Field<WorkspaceCreatePlace> place() { return place; }
     public Field<Integer> rows() { return rows; }
     public Field<List<String>> shellArgs() { return shellArgs; }
     public Field<String> terminalId() { return terminalId; }
@@ -137,6 +141,10 @@ public final class CreateTerminalRequest implements WireValue {
         if (!Wire.isMissing(rawOrigin)) {
             builder.origin(rawOrigin == null ? null : Wire.string(rawOrigin, "CreateTerminalRequest.origin"));
         }
+        Object rawPlace = Wire.optional(object, "place");
+        if (!Wire.isMissing(rawPlace)) {
+            builder.place(rawPlace == null ? null : WorkspaceCreatePlace.fromWire(rawPlace));
+        }
         Object rawRows = Wire.optional(object, "rows");
         if (!Wire.isMissing(rawRows)) {
             builder.rows(rawRows == null ? null : Wire.uint16(rawRows, "CreateTerminalRequest.rows"));
@@ -177,6 +185,7 @@ public final class CreateTerminalRequest implements WireValue {
         Wire.put(object, "mutation_id", mutationId);
         Wire.put(object, "name", name);
         Wire.put(object, "origin", origin);
+        Wire.put(object, "place", place);
         Wire.put(object, "rows", rows);
         Wire.put(object, "shell_args", shellArgs);
         Wire.put(object, "terminal_id", terminalId);
@@ -188,11 +197,11 @@ public final class CreateTerminalRequest implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof CreateTerminalRequest that)) return false;
-        return Objects.equals(argv, that.argv) && Objects.equals(cols, that.cols) && Objects.equals(command, that.command) && Objects.equals(createWorkspace, that.createWorkspace) && Objects.equals(cwd, that.cwd) && Objects.equals(detached, that.detached) && Objects.equals(env, that.env) && Objects.equals(expectedGeneration, that.expectedGeneration) && Objects.equals(expectedRevision, that.expectedRevision) && Objects.equals(keep, that.keep) && Objects.equals(key, that.key) && Objects.equals(mutationId, that.mutationId) && Objects.equals(name, that.name) && Objects.equals(origin, that.origin) && Objects.equals(rows, that.rows) && Objects.equals(shellArgs, that.shellArgs) && Objects.equals(terminalId, that.terminalId) && Objects.equals(workspace, that.workspace) && Objects.equals(workspaceName, that.workspaceName);
+        return Objects.equals(argv, that.argv) && Objects.equals(cols, that.cols) && Objects.equals(command, that.command) && Objects.equals(createWorkspace, that.createWorkspace) && Objects.equals(cwd, that.cwd) && Objects.equals(detached, that.detached) && Objects.equals(env, that.env) && Objects.equals(expectedGeneration, that.expectedGeneration) && Objects.equals(expectedRevision, that.expectedRevision) && Objects.equals(keep, that.keep) && Objects.equals(key, that.key) && Objects.equals(mutationId, that.mutationId) && Objects.equals(name, that.name) && Objects.equals(origin, that.origin) && Objects.equals(place, that.place) && Objects.equals(rows, that.rows) && Objects.equals(shellArgs, that.shellArgs) && Objects.equals(terminalId, that.terminalId) && Objects.equals(workspace, that.workspace) && Objects.equals(workspaceName, that.workspaceName);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(argv, cols, command, createWorkspace, cwd, detached, env, expectedGeneration, expectedRevision, keep, key, mutationId, name, origin, rows, shellArgs, terminalId, workspace, workspaceName); }
+    public int hashCode() { return Objects.hash(argv, cols, command, createWorkspace, cwd, detached, env, expectedGeneration, expectedRevision, keep, key, mutationId, name, origin, place, rows, shellArgs, terminalId, workspace, workspaceName); }
 
     @Override
     public String toString() { return "CreateTerminalRequest" + toWire(); }
@@ -212,6 +221,7 @@ public final class CreateTerminalRequest implements WireValue {
         private Field<String> mutationId = Field.omitted();
         private Field<String> name = Field.omitted();
         private Field<String> origin = Field.omitted();
+        private Field<WorkspaceCreatePlace> place = Field.omitted();
         private Field<Integer> rows = Field.omitted();
         private Field<List<String>> shellArgs = Field.omitted();
         private Field<String> terminalId = Field.omitted();
@@ -272,6 +282,10 @@ public final class CreateTerminalRequest implements WireValue {
         }
         public Builder origin(String value) {
             this.origin = Field.ofNullable(value);
+            return this;
+        }
+        public Builder place(WorkspaceCreatePlace value) {
+            this.place = Field.ofNullable(value);
             return this;
         }
         public Builder rows(Integer value) {

@@ -11301,6 +11301,58 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "unread_count", true, "1")
 	})
+	t.Run("WorkspaceCreatePlace.Current", func(t *testing.T) {
+		var missing WorkspaceCreatePlace
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Current.IsAbsent() {
+			t.Fatal("Current did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "current", false, "")
+		var nullValue WorkspaceCreatePlace
+		if err := json.Unmarshal([]byte("{\"current\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Current.IsNull() {
+			t.Fatal("Current did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "current", true, "null")
+		var presentValue WorkspaceCreatePlace
+		if err := json.Unmarshal([]byte("{\"current\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Current.Get(); !ok {
+			t.Fatal("Current did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "current", true, "\"value\"")
+	})
+	t.Run("WorkspaceCreatePlace.Placement", func(t *testing.T) {
+		var missing WorkspaceCreatePlace
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Placement.IsAbsent() {
+			t.Fatal("Placement did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "placement", false, "")
+		var nullValue WorkspaceCreatePlace
+		if err := json.Unmarshal([]byte("{\"placement\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Placement.IsNull() {
+			t.Fatal("Placement did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "placement", true, "null")
+		var presentValue WorkspaceCreatePlace
+		if err := json.Unmarshal([]byte("{\"placement\":\"top\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Placement.Get(); !ok {
+			t.Fatal("Placement did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "placement", true, "\"top\"")
+	})
 	t.Run("WorkspaceFirstTabBrowser.Activate", func(t *testing.T) {
 		var missing WorkspaceFirstTabBrowser
 		if err := json.Unmarshal([]byte("{\"engine\":\"value\",\"kind\":\"browser\",\"url\":\"value\"}"), &missing); err != nil {
@@ -21791,6 +21843,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "origin", true, "\"value\"")
 	})
+	t.Run("CreateTerminalRequest.Place", func(t *testing.T) {
+		var missing CreateTerminalRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Place.IsAbsent() {
+			t.Fatal("Place did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "place", false, "")
+		var nullValue CreateTerminalRequest
+		if err := json.Unmarshal([]byte("{\"place\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Place.IsNull() {
+			t.Fatal("Place did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "place", true, "null")
+		var presentValue CreateTerminalRequest
+		if err := json.Unmarshal([]byte("{\"place\":{}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Place.Get(); !ok {
+			t.Fatal("Place did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "place", true, "{}")
+	})
 	t.Run("CreateTerminalRequest.Rows", func(t *testing.T) {
 		var missing CreateTerminalRequest
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -22273,6 +22351,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "origin", true, "\"value\"")
 	})
+	t.Run("CreateTerminalOptions.Place", func(t *testing.T) {
+		var missing CreateTerminalOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Place.IsAbsent() {
+			t.Fatal("Place did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "place", false, "")
+		var nullValue CreateTerminalOptions
+		if err := json.Unmarshal([]byte("{\"place\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Place.IsNull() {
+			t.Fatal("Place did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "place", true, "null")
+		var presentValue CreateTerminalOptions
+		if err := json.Unmarshal([]byte("{\"place\":{}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Place.Get(); !ok {
+			t.Fatal("Place did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "place", true, "{}")
+	})
 	t.Run("CreateTerminalOptions.Rows", func(t *testing.T) {
 		var missing CreateTerminalOptions
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -22611,6 +22715,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "origin", true, "\"value\"")
 	})
+	t.Run("CreateWorkspaceRequest.Place", func(t *testing.T) {
+		var missing CreateWorkspaceRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Place.IsAbsent() {
+			t.Fatal("Place did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "place", false, "")
+		var nullValue CreateWorkspaceRequest
+		if err := json.Unmarshal([]byte("{\"place\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Place.IsNull() {
+			t.Fatal("Place did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "place", true, "null")
+		var presentValue CreateWorkspaceRequest
+		if err := json.Unmarshal([]byte("{\"place\":{}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Place.Get(); !ok {
+			t.Fatal("Place did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "place", true, "{}")
+	})
 	t.Run("CreateWorkspaceOptions.ExpectedGeneration", func(t *testing.T) {
 		var missing CreateWorkspaceOptions
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -22818,6 +22948,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Origin did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "origin", true, "\"value\"")
+	})
+	t.Run("CreateWorkspaceOptions.Place", func(t *testing.T) {
+		var missing CreateWorkspaceOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Place.IsAbsent() {
+			t.Fatal("Place did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "place", false, "")
+		var nullValue CreateWorkspaceOptions
+		if err := json.Unmarshal([]byte("{\"place\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Place.IsNull() {
+			t.Fatal("Place did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "place", true, "null")
+		var presentValue CreateWorkspaceOptions
+		if err := json.Unmarshal([]byte("{\"place\":{}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Place.Get(); !ok {
+			t.Fatal("Place did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "place", true, "{}")
 	})
 	t.Run("CreateWorkspaceGroupRequest.Collapsed", func(t *testing.T) {
 		var missing CreateWorkspaceGroupRequest
@@ -69669,6 +69825,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValues(t *testing.T) {
 			t.Fatal("invalid constrained field name_source decoded successfully")
 		}
 	})
+	t.Run("WorkspaceCreatePlace.Placement", func(t *testing.T) {
+		var decoded WorkspaceCreatePlace
+		if err := json.Unmarshal([]byte("{\"placement\":\"__cmux_invalid__\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field placement decoded successfully")
+		}
+	})
 	t.Run("WorkspaceFirstTabBrowser.Kind", func(t *testing.T) {
 		var decoded WorkspaceFirstTabBrowser
 		if err := json.Unmarshal([]byte("{\"engine\":\"value\",\"kind\":\"__cmux_invalid__\",\"url\":\"value\"}"), &decoded); err == nil {
@@ -70881,6 +71043,16 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 			t.Fatal("invalid constrained field name_source encoded successfully")
 		}
 	})
+	t.Run("WorkspaceCreatePlace.Placement", func(t *testing.T) {
+		var decoded WorkspaceCreatePlace
+		if err := json.Unmarshal([]byte("{}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		decoded.Placement = Value(NewWorkspacePlacement("__cmux_invalid__"))
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field placement encoded successfully")
+		}
+	})
 	t.Run("WorkspaceFirstTabBrowser.Kind", func(t *testing.T) {
 		var decoded WorkspaceFirstTabBrowser
 		if err := json.Unmarshal([]byte("{\"engine\":\"value\",\"kind\":\"browser\",\"url\":\"value\"}"), &decoded); err != nil {
@@ -71619,12 +71791,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2019
-	generatedOptionalNullableFieldCount    = 1401
+	generatedFieldShapeCount               = 2025
+	generatedOptionalNullableFieldCount    = 1407
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 437
 	generatedRequiredFieldCount            = 1685
 	generatedRequiredNonnullableFieldCount = 1504
-	generatedConstrainedFieldCount         = 149
-	generatedEncodedConstrainedFieldCount  = 149
+	generatedConstrainedFieldCount         = 150
+	generatedEncodedConstrainedFieldCount  = 150
 )
