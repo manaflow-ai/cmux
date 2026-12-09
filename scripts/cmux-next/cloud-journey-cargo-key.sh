@@ -10,7 +10,9 @@ inputs="$( {
   (cd cmux-tui && rustc -Vv && cargo -V)
   env | grep -E '^(CARGO_PROFILE_[A-Z_]+|CARGO_INCREMENTAL)=' | LC_ALL=C sort || true
 } | sha256sum | cut -c1-16)"
-workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
+# CARGO_HOME too: a dependency's fingerprint hashes its source path under $CARGO_HOME/registry/src
+# (tests/test_r2_cargo_key_cargo_home.py).
+workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
 prefix="cloud-journey-pr-cargo-v1-$workspace-"
 echo "target-prefix=$prefix"
 echo "target-key=$prefix$inputs"
