@@ -1071,6 +1071,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private var topJump: (() -> Void)?
     /// A seek's page is on its way (`seekIfOverRoom`): the list opens on its first turns when it lands.
     var seekLands = false
+    /// `length`: the session line's height, kept in the room before the rows while the page that
+    /// takes the line waits above for its heights.
+    var lineRoom: CGFloat = 0
 
     /// The reader goes to the chat's first turn (Jump to top) while it is on this phone's disk:
     /// the list becomes the chat's first page at once, laid out before it shows, and `landed` is
@@ -1091,7 +1094,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // list has taken them in, and they then wait for their layouts: the jump is over only
         // when the chat's first turn has a row.
         guard store.hasEarlierHistory else { return steadyWaitingTurns > 0 || !showsFirstTurn }
-        if steadyWaitingTurns == 0 { store.loadEarlier() }
+        if steadyWaitingTurns == 0 {
+            // The turns the jump has passed go to disk before the next page is asked for: page
+            // after page, there is no rest on the way for the spill to run in.
+            if store.turns.count > 2 * AgentChatStore.windowTrigger { spillAroundReader(factor: 2) }
+            store.loadEarlier()
+        }
         return true
     }
 
@@ -1143,17 +1151,21 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// is 1; while the list moves it is 2, so a long fling stays bounded without a reload per page.
     func spillAroundReader(factor: Int = 1, keeping: Int? = nil) {
         guard steady != nil, source.pagesHistory, loaded, !surface.following, !surface.holdsTranscript,
-              steadyWaitingTurns == 0, steadyWaitingBelow == 0, let seen = turnsOnScreen() ?? turnsBesideRoom() else { return }
+              keeping != nil ? steadyWaitingTurns == 0 && steadyWaitingBelow == 0 : true,
+              let seen = turnsOnScreen() ?? turnsBesideRoom() else { return }
         let began = CACurrentMediaTime()
         defer { ChatPerfSignal.count("chat.spillMs", (CACurrentMediaTime() - began) * 1000) }
         let shown = store.shownTurns
         guard let first = shown.firstIndex(where: { $0.id == seen.first }),
               let last = shown.lastIndex(where: { $0.id == seen.last }) else { return }
-        if keeping != nil || shown.endIndex - 1 - last > AgentChatStore.newerTrigger * factor {
+        // Each side waits only for its own turns: a page waiting above for its heights does not
+        // keep the turns far below the reader in memory (a jump to the top of a long chat on a
+        // phone had a page waiting at every reload, and held every turn it passed).
+        if keeping != nil || (steadyWaitingBelow == 0 && shown.endIndex - 1 - last > AgentChatStore.newerTrigger * factor) {
             store.spillNewer(below: seen.last, keeping: keeping ?? AgentChatStore.newerKeep)
         }
         let keepAbove = keeping ?? AgentChatStore.windowKeep
-        if keeping != nil || first - shown.startIndex > AgentChatStore.windowTrigger * factor, first - keepAbove > shown.startIndex {
+        if keeping != nil || (steadyWaitingTurns == 0 && first - shown.startIndex > AgentChatStore.windowTrigger * factor), first - keepAbove > shown.startIndex {
             store.spillOlder(keeping: 0, protecting: shown[first - keepAbove].id)
         }
     }
@@ -1638,9 +1650,20 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // The session line is the first turn's row. An older page that waits above for its heights
         // takes it out of the list until it goes in (the line is that page's then): the row under
         // it, and where it is now.
-        let underLine: (id: String, top: CGFloat)? = steady != nil && length == nil && loaded && shownIDs.first == "session-start"
+        let underLine: (id: String, top: CGFloat)? = steady != nil && loaded && shownIDs.first == "session-start"
             && shownIDs.count > 1 ? layout.top(of: shownIDs[1]).map { (shownIDs[1], $0) } : nil
+        let roomWas = layout.room.before
         layout.setItems(items)
+        if length != nil {
+            // A list as long as the whole chat keeps the line's place in its room the same way: a
+            // fling held at the rows' first (`holdFlingAtRows`) is at the very top too, and the rows
+            // moved up by the line's height for each page that was slow to come from the Mac.
+            if waitingAbove > 0, ids.first != "session-start" {
+                if let underLine, ids.first == underLine.id { lineRoom = max(0, underLine.top - roomWas) }
+            } else {
+                lineRoom = 0
+            }
+        }
         keepRoom(turnsInList: staged.count - waitingAbove - waitingBelow, waitingAbove: waitingAbove, waitingBelow: waitingBelow)
         if steady != nil, length == nil {
             if waitingAbove > 0, ids.first != "session-start" {

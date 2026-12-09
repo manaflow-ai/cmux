@@ -397,6 +397,27 @@ final class ChatScrollBench: NSObject {
                 ]
                 continue
             }
+            if name == "knobstream" {
+                // The same drags beside a turn that streams, in a long chat (Aziz on a phone,
+                // 2026-12-08, about 2,000 turns): the turns in memory, the wait for rows and the
+                // indicator's place, during the drags and after them.
+                steps += [
+                    Step(pass: name, name: "streamOn", drive: .stream(on: true), seconds: 20, quiet: true),
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    Step(pass: name, name: "settle", drive: .rest, seconds: 1, quiet: true),
+                ]
+                for place in [0.5, 0.1, 0.9, 0.3, 0.7, 0.02, 0.6, 0.25, 0.98] {
+                    steps.append(Step(pass: name, name: "knobTo\(Int(place * 100))", drive: .knob(place: place), seconds: 20))
+                    steps.append(Step(pass: name, name: "restAt\(Int(place * 100))", drive: .rest, seconds: 1.5))
+                }
+                steps += [
+                    Step(pass: name, name: "jumpToTop", drive: .jump(toTop: true), seconds: 20),
+                    Step(pass: name, name: "pauseAfterJumpToTop", drive: .rest, seconds: 1),
+                    Step(pass: name, name: "jumpToBottom", drive: .jump(toTop: false), seconds: 8),
+                    Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
+                ]
+                continue
+            }
             if name == "knob" {
                 // The scroll indicator dragged through the whole track (Aziz, 2026-12-07: the knob's
                 // place against the place in the chat): the middle, near each end, and back.

@@ -145,6 +145,7 @@ extension ChatTranscriptList {
         // The app's indicator is placed from the counts alone: the list keeps its own length.
         guard length != nil else { return }
         layout.room = measure.room(older: placeTurns.older, newer: placeTurns.newer)
+        layout.room.before += lineRoom
         ChatPerfSignal.gauge("chat.roomBefore", Double(layout.room.before))
         ChatPerfSignal.gauge("chat.roomAfter", Double(layout.room.after))
     }
