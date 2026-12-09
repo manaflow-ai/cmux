@@ -643,6 +643,14 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/skill_resolve",
+      "params": {
+        "$ref": "#/types/SkillResolveParams"
+      },
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/forum/ack",
       "params": true,
       "result": true
@@ -10442,6 +10450,21 @@
       "required": [
         "signatures"
       ],
+      "type": "object"
+    },
+    "SkillResolveParams": {
+      "additionalProperties": false,
+      "properties": {
+        "_meta": {
+          "$ref": "#/types/RequestMeta"
+        },
+        "action": true,
+        "body": true,
+        "description": true,
+        "name": true,
+        "offerId": true,
+        "sessionId": true
+      },
       "type": "object"
     },
     "StartModeParams": {

@@ -867,8 +867,10 @@ import { ReadOnlyRecapRow } from "./rows/RecapRow";
 import { oneRecap } from "./conversation/oneRecap";
 import { dismissedRecapKeys, subscribeRecapDismissed } from "./conversation/recapDismissed";
 import { ReadOnlyMemoryOfferRow } from "./rows/MemoryOfferRow";
+import { ReadOnlySkillOfferRow } from "./rows/SkillOfferRow";
 import { ReadOnlyPresetApprovalRow } from "./rows/PresetApprovalRow";
 import { MEMORY_OFFER } from "./conversation/memoryInbox";
+import { SKILL_OFFER } from "./conversation/skillOffer";
 import { PRESET_APPROVAL } from "./conversation/presetApproval";
 import { type ScrollAnchor, VirtualTranscript } from "./VirtualTranscript";
 import { NativeTranscript } from "./nativeTranscript/NativeTranscript";
@@ -4589,12 +4591,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   const [registry, setRegistry] = useState<NativeRegistry>(defaultRegistry);
   /// For a transcript acting on nothing live (replay, read-only subagent): recaps draw no × (ReadOnlyRecapRow),
-  /// memory offers no Accept or Dismiss, preset approvals no Approve or Not now.
+  /// memory offers no Accept or Dismiss, skill offers no Save, Edit or Not now, preset approvals no
+  /// Approve or Not now.
   const noDismissRegistry = useMemo(
     () => ({
       ...registry,
       recap: ReadOnlyRecapRow,
       [MEMORY_OFFER]: ReadOnlyMemoryOfferRow,
+      [SKILL_OFFER]: ReadOnlySkillOfferRow,
       [PRESET_APPROVAL]: ReadOnlyPresetApprovalRow,
     }),
     [registry],

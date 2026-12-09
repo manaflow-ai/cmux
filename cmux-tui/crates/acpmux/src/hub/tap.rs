@@ -525,6 +525,7 @@ impl Hub {
                     crate::wrap_up_suggestion::observe(&tap_session.id, &params["update"]);
                     if let Some(update) = params.get("update") {
                         crate::memory_inbox::observe(&tap_session.id, update);
+                        crate::skill_distill::observe(&tap_session.id, update);
                     }
                 }
                 // A predicted next prompt reaches the composer only when likely to be taken

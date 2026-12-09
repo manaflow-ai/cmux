@@ -2339,6 +2339,8 @@ async fn dispatch_method(
                     crate::suggestion_gate::marked_taken(&params),
                 );
                 crate::memory_inbox::note_prompt(&s.id, &sent_text);
+                crate::skill_distill::note_prompt(&s.id, &sent_text);
+                crate::skill_distill::note_prompt(&s.id, &sent_text);
             } else {
                 // Another agent's message answers nothing the person was shown.
                 crate::suggestion_gate::withdraw(&hub.suggestion_gate, &s.id);

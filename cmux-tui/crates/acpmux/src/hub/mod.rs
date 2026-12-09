@@ -457,6 +457,8 @@ mod steer_end;
 mod steer_on_start_tests;
 pub(crate) mod stop_cause;
 pub(crate) mod stop_condition;
+// A task done three times offered as a skill (`skill_distill.rs`).
+mod skill_distill;
 pub(crate) mod stop_if_idle;
 #[cfg(test)]
 mod stop_settles_tests;

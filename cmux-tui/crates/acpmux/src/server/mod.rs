@@ -254,6 +254,7 @@ pub(crate) mod shutdown_drain;
 mod shutdown_drain_tests;
 mod shutdown_reason;
 mod sign_in_follow;
+mod skill_distill;
 #[cfg(test)]
 #[cfg(unix)]
 #[path = "socket_access_tests.rs"]

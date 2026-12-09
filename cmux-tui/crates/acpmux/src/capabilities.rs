@@ -661,6 +661,8 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     // The person's Accept or Dismiss on what a chat learned (`server/memory_inbox.rs`).
     Capability { id: "memory-inbox-v1", wire: &[method::MUX_MEMORY_RESOLVE] },
+    // The person's Save or Not now on a task done three times (`server/skill_distill.rs`).
+    Capability { id: "skill-distill-v1", wire: &[method::MUX_SKILL_RESOLVE] },
     Capability {
         id: "agent-home-v1",
         wire: &[method::MUX_AGENT_HOME, method::MUX_AGENT_HOME_RESOLVE],

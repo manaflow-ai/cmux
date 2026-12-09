@@ -131,6 +131,7 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_SET_TOOLS,
     method::MUX_SHUTDOWN,
     method::MUX_SIDE,
+    method::MUX_SKILL_RESOLVE,
     method::MUX_STASH_DROP,
     method::MUX_STASH_GET,
     method::MUX_STASH_LIST,

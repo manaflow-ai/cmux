@@ -336,6 +336,7 @@ pub fn registry() -> Vec<MethodDecl> {
         keyed::<params::StashDropParams>(method::MUX_STASH_DROP, Request),
         keyed::<params::StashMoveParams>(method::MUX_STASH_MOVE, Request),
         keyed::<params::MemoryResolveParams>(method::MUX_MEMORY_RESOLVE, Request),
+        keyed::<params::SkillResolveParams>(method::MUX_SKILL_RESOLVE, Request),
         keyed::<params::AgentHomeParams>(method::MUX_AGENT_HOME, Request),
         keyed::<params::AgentHomeResolveParams>(method::MUX_AGENT_HOME_RESOLVE, Request),
         keyed::<params::PullRequestActionParams>(method::MUX_PULL_REQUEST_ACTION, Request),

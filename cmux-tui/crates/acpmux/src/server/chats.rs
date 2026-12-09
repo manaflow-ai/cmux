@@ -260,6 +260,9 @@ pub(super) async fn route(
     if let Some(reply) = heap(|| super::memory_inbox::dispatch(hub, conn, m, &params)).await {
         return reply;
     }
+    if let Some(reply) = heap(|| super::skill_distill::dispatch(hub, conn, m, &params)).await {
+        return reply;
+    }
     if let Some(reply) = heap(|| super::pull_request_actions::dispatch(hub, conn, m, &params)).await
     {
         return reply;

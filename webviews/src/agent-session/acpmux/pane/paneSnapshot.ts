@@ -2602,6 +2602,16 @@ export function paneSnapshotEffect({
             Array.isArray(accept) ? accept.map(String) : [],
             Array.isArray(dismiss) ? dismiss.map(String) : [],
           ),
+        // Save or Not now on a skill offer (conversation/SkillOfferCard.tsx), with its draft as
+        // drawn or edited.
+        "chat.skill.resolve": async ({ offerId, action, name, description, body }) =>
+          client.resolveSkill(
+            String(offerId),
+            action === "save" ? "save" : "dismiss",
+            action === "save" && typeof name === "string" && typeof description === "string" && typeof body === "string"
+              ? { name, description, body }
+              : undefined,
+          ),
         // Approve or Not now on a no-prompt preset's card (conversation/PresetApprovalCard.tsx).
         "chat.presetApproval.answer": async ({ rowId, approve }) =>
           client.answerPresetApproval(String(rowId), approve === true),

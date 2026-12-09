@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "skillOffer.invalidName" : {
+      "comment" : "Agent pane: hint under the skill offer card's name field when the name is not a valid skill name",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "أحرف لاتينية صغيرة وأرقام وشرطات، حتى 64"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mala slova, cifre i crtice, najviše 64"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Små bogstaver, tal og bindestreger, højst 64"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kleinbuchstaben, Ziffern und Bindestriche, höchstens 64"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lowercase, digits, hyphens; 64 max"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Minúsculas, dígitos y guiones, hasta 64"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Minuscules, chiffres et tirets, 64 au plus"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Lettere minuscole, cifre e trattini, fino a 64"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "英小文字・数字・ハイフンで 64 文字まで"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "អក្សរតូច លេខ និងសញ្ញាដាច់ រហូតដល់ 64"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "영문 소문자, 숫자, 하이픈으로 최대 64자"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Små bokstaver, sifre og bindestreker, opptil 64"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Małe litery, cyfry i łączniki, do 64"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Minúsculas, dígitos e hifens, até 64"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Строчные латинские буквы, цифры и дефисы, до 64"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ตัวพิมพ์เล็ก ตัวเลข และขีด ไม่เกิน 64"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Küçük harf, rakam ve kısa çizgi, en çok 64"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Малі латинські літери, цифри й дефіси, до 64"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chữ thường, chữ số và gạch nối, tối đa 64"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "小写字母、数字和连字符，最多 64 个"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "小寫字母、數字和連字號，最多 64 個"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
