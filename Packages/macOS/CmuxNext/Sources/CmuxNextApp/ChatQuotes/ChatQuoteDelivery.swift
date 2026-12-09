@@ -59,7 +59,7 @@ struct ChatQuoteDelivery {
             // No live opener (a shell's `cmux open` records none): the chat a person sent a message to last
             // (Lucas, 2026-12-05: "a chat that was last interacted with ... last user message"), in the
             // viewer's workspace first, then anywhere; else the agent chat focused last in that workspace.
-            let pane = viewer.flatMap { services.locateTabOnAnyMachine($0)?.1 }
+            let pane = viewer.flatMap { services.locateTab($0)?.1 }
             let workspace = pane.flatMap { services.daemon(for: $0).store.workspace(containing: $0.handle) }
             if let chat = workspace.flatMap({ lastPromptedChat(services: services, in: [$0]) }) ?? lastPromptedChat(services: services) {
                 return (chat.view, tabs.session(of: chat.tab.id))

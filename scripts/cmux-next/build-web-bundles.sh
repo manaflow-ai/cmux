@@ -190,6 +190,14 @@ if [ "$MODE" = from ]; then
   exit 0
 fi
 
+# The common case, a reload with no web change: the stamp still matches, so neither bun install nor
+# gen-strings runs (about 5 s on a warm tree). gen-strings' tables are made from inputs the source key
+# hashes, and installed node_modules means an earlier build here made them.
+if [ -z "$OUT_ROOT" ] && [ -z "$REPORT_DIR" ] && [ "$MODE" = build ] && [ -d "$ROOT/webviews/node_modules" ] && current; then
+  echo "web bundles are current ($(cut -c1-12 "$STAMP"))"
+  exit 0
+fi
+
 need_bun
 cd "$ROOT/webviews"
 # The lockfile may have changed since node_modules was installed (a merge, a

@@ -45,6 +45,7 @@ import { StyleSwitch } from "../newtab/StyleSwitch";
 import { screenTemplate, shownTemplate, pageStyle, pickNewTabStyle } from "../newtab/templates";
 import { newTabPageSubmit } from "../newtab/pageSubmit";
 import type { ComposerAttachment, DroppedKind, KnownPaths } from "../attachments";
+import { LocalCloneStart, type HeldCloneDraft } from "../localCloneStart";
 import { EmptyState } from "../EmptyState";
 import { projectName } from "../emptyStateModel";
 import { TourStartContext } from "../repoTour/tourBlockModel";
@@ -88,7 +89,6 @@ import { configureQuickActions, quickActions, type QuickActionMode } from "../he
 import { ChatDisplaySettings } from "../ChatDisplaySettings";
 import { afterDeleteDismiss } from "../header/deleteDismiss";
 import { DeleteChatDialog } from "../header/DeleteChatDialog";
-import { readChatMini } from "../header/miniRow";
 import { ToastLayer } from "../ToastLayer";
 import { SubagentClockContext } from "../subagents/subagentGroupModel";
 import { NewProjectUnsupported } from "../newtab/newProjectUnsupported";
@@ -205,6 +205,8 @@ export type PaneBodyDeps = NewTabShown &
     statusIsland: IslandState | undefined;
     needsYou: ReturnType<typeof useNeedsYou>;
     freshView: boolean;
+    /// A prompt sent while its GitHub repository gets ready here (cmux#76281): the chat shows it with that step.
+    heldGitHubDraft: HeldCloneDraft | undefined;
     emptyChatComposerPosition: EmptyChatComposerPosition;
     reviewing: boolean;
     inspectorOpen: boolean;
@@ -246,13 +248,14 @@ export type PaneBodyDeps = NewTabShown &
     cloudHintShown: boolean;
     cloudHint: CloudChatHintState;
     newTabRunMode: RunModeRows | undefined;
+    /// The project the New Tab page shows (its Cloud options are remembered per project).
+    onNewTabProject: (project: string | undefined) => void;
     cloudWaitsForCheck: boolean;
     cloudHeld: "checking" | { refusal: string; prompt: string; cwd?: string | undefined } | undefined;
     setCloudHeld: React.Dispatch<
       React.SetStateAction<"checking" | { refusal: string; prompt: string; cwd?: string | undefined } | undefined>
     >;
     openCloudChatWith: (start: { prompt?: string | undefined; cwd?: string | undefined }) => Promise<unknown>;
-    answerCloudStart: (id: string, button: string) => Promise<boolean>;
     retryCloudStart: () => void;
     cloudSignInRetry: CloudSignInRetry;
     cloudPlanStore: ReturnType<typeof createCloudPlanSubscribe>;
@@ -353,6 +356,7 @@ export type PaneBodyDeps = NewTabShown &
     premountsChatView: boolean;
     chatViewMount: React.RefObject<{ shown: boolean; key: number }>;
     soloUnder: boolean;
+    shellCardUnder?: boolean;
     parkStyle: React.CSSProperties | undefined;
     parked: boolean;
     chatName: string;
@@ -448,6 +452,8 @@ export type PaneBodyDeps = NewTabShown &
     forkPendingLine: React.JSX.Element | undefined;
     composer: false | React.JSX.Element;
     artifact: OpenedArtifact | undefined;
+    /** The open side panel covers the whole pane (a narrow pane, App.tsx `artifactCovers`). */
+    artifactCovers: boolean;
     liveArtifact: Artifact | undefined;
     artifactVersionList: readonly Artifact[] | undefined;
     setArtifact: React.Dispatch<React.SetStateAction<OpenedArtifact | undefined>>;
@@ -547,6 +553,7 @@ export function drawPaneBody({
   needsYou,
   showNewTab,
   freshView,
+  heldGitHubDraft,
   emptyChatComposerPosition,
   reviewing,
   inspectorOpen,
@@ -582,12 +589,12 @@ export function drawPaneBody({
   cloudHintShown,
   cloudHint,
   newTabRunMode,
+  onNewTabProject,
   cloudStart,
   cloudWaitsForCheck,
   cloudHeld,
   setCloudHeld,
   openCloudChatWith,
-  answerCloudStart,
   retryCloudStart,
   cloudSignInRetry,
   cloudPlanStore,
@@ -665,6 +672,7 @@ export function drawPaneBody({
   premountsChatView,
   chatViewMount,
   soloUnder,
+  shellCardUnder = false,
   parkStyle,
   parked,
   chatName,
@@ -752,6 +760,7 @@ export function drawPaneBody({
   forkPendingLine,
   composer,
   artifact,
+  artifactCovers,
   liveArtifact,
   artifactVersionList,
   setArtifact,
@@ -829,6 +838,8 @@ export function drawPaneBody({
         data-tab-row={inTabRow ? "" : undefined}
         data-solo-tab={soloTab ? "" : undefined}
         data-background-pane={ownBackgroundPane ? "" : undefined}
+        // The side panel covers the pane: what it covers is hidden (conversation.css).
+        data-artifact-covers={artifactCovers && liveArtifact ? "" : undefined}
         aria-label={composerSnapshot.summary?.title || t("header.agentChat")}
         style={inTabRow ? tabRowStyle(tabRow) : undefined}
       >
@@ -884,7 +895,9 @@ export function drawPaneBody({
           // Settings' `agentPane.emptyChatComposerPosition`: "center" sits a new chat's composer in the
           // middle of the pane (styles.css); absent, it docks at the bottom as always.
           data-empty-chat-composer={
-            freshView && !showNewTab && emptyChatComposerPosition === "center" ? "center" : undefined
+            freshView && !showNewTab && !heldGitHubDraft && emptyChatComposerPosition === "center"
+              ? "center"
+              : undefined
           }
           // The transcript runs the pane's height under the bottom stack (bottomStack.css) while the
           // stage shows it; a new chat's hero, a handoff review, the diff and the inspector keep it in flow.
@@ -970,12 +983,12 @@ export function drawPaneBody({
                       readChatCommands={readSessionCommands}
                       key={newTabGeneration}
                       environments
-                      {...(newTab.isSplit === true ? { isSplit: true } : {})}
                       onLeaveDraft={leaveNewTabDraft}
                       takeDraft={takeNewTabDraft}
                       initialNewProject={initialNewProject}
                       {...(cloudPickPending ? { cloudPick: takeCloudPick } : {})}
                       {...(cloudHintShown ? { cloudHint: { onClose: cloudHint.close } } : {})}
+                      onProjectShown={onNewTabProject}
                       {...(newTabRunMode
                         ? {
                             runMode: newTabRunMode,
@@ -1019,7 +1032,6 @@ export function drawPaneBody({
                                     <CloudStartView
                                       start={cloudStart}
                                       bubble={cloudStart.state === "starting"}
-                                      onAnswer={answerCloudStart}
                                       onRetry={retryCloudStart}
                                       onSignIn={cloudSignInRetry}
                                       planStore={cloudPlanStore}
@@ -1382,6 +1394,7 @@ export function drawPaneBody({
               <div
                 className={`acpmux-stage${inspectorOpen ? " acpmux-inspecting" : ""}`}
                 data-solo-tab={soloUnder ? "" : undefined}
+                data-shell-card={shellCardUnder ? "" : undefined}
                 // The stack under it ends in the quiet row (the dock's `data-foot`): in flow the stage
                 // keeps the floating stack's floor for it (bottomStack.css), so the composer keeps its height.
                 data-foot={dockFoot ? "" : undefined}
@@ -1393,31 +1406,39 @@ export function drawPaneBody({
                 <header
                   className="acpmux-header"
                   data-tab-row={inTabRow ? "" : undefined}
+                  data-shell-card={shellCardUnder ? "" : undefined}
                   data-tooltip-covered={inTabRow ? "" : undefined}
                 >
-                  <ChatHeaderStatus status={header.status} detail={header.detail}>
-                    {!inTabRow && !showNewTab && snapshot.sessionId && (
-                      <span className="acpmux-header-status-content">
-                        <ThreadTitle
-                          key={snapshot.sessionId}
-                          title={heading.title}
-                          onRename={heading.renamable ? renameFromTitle : undefined}
-                          trail={heading.renamable ? titleTrail : undefined}
-                          icon={heading.renamable ? snapshot.summary?.icon : undefined}
-                          formerNames={heading.renamable ? snapshot.summary?.formerNames : undefined}
-                        />
-                        {/* No rolling summary beside a chat's name: the sidebar's hover card and Expanded rows show it
-                              (Leo, 2026-11-22, on the line here: "im not sure if this is useful ... it's overlapping").
-                              A subagent's own pane says whose it is there instead (Leo, 2026-11-22: "it is prob ok to
-                              somehow denote the \"subagent of\"... at the top i feel like"). */}
-                        {heading.of && (
-                          <span className="acpmux-subagent-of" data-subagent-of="">
-                            {heading.of}
-                          </span>
-                        )}
-                      </span>
-                    )}
-                  </ChatHeaderStatus>
+                  {(!shellCardUnder || heading.of) && (
+                    <ChatHeaderStatus
+                      status={shellCardUnder ? "" : header.status}
+                      detail={shellCardUnder ? undefined : header.detail}
+                    >
+                      {!inTabRow && !showNewTab && snapshot.sessionId && (
+                        <span className="acpmux-header-status-content">
+                          {!shellCardUnder && (
+                            <ThreadTitle
+                              key={snapshot.sessionId}
+                              title={heading.title}
+                              onRename={heading.renamable ? renameFromTitle : undefined}
+                              trail={heading.renamable ? titleTrail : undefined}
+                              icon={heading.renamable ? snapshot.summary?.icon : undefined}
+                              formerNames={heading.renamable ? snapshot.summary?.formerNames : undefined}
+                            />
+                          )}
+                          {/* No rolling summary beside a chat's name: the sidebar's hover card and Expanded rows show it
+                                (Leo, 2026-11-22, on the line here: "im not sure if this is useful ... it's overlapping").
+                                A subagent's own pane says whose it is there instead (Leo, 2026-11-22: "it is prob ok to
+                                somehow denote the \"subagent of\"... at the top i feel like"). */}
+                          {heading.of && (
+                            <span className="acpmux-subagent-of" data-subagent-of="">
+                              {heading.of}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </ChatHeaderStatus>
+                  )}
                   <div
                     className="acpmux-handoff-header-tools"
                     ref={tabRowTools}
@@ -1443,8 +1464,10 @@ export function drawPaneBody({
                         onOpenChange={setShareOpen}
                       />
                     )}
-                    {/* No title in the tab row: the pane's tab already names the chat (Leo, 2026-11-01). */}
-                    {inTabRow && <ChatHeaderInlineStatus status={header.status} detail={header.detail} />}
+                    {/* No title in the tab row or Shell/Tab Sheet card: the pane's tab right above already names the chat. */}
+                    {(inTabRow || shellCardUnder) && (
+                      <ChatHeaderInlineStatus status={header.status} detail={header.detail} />
+                    )}
                     <ChatHeaderTools
                       chat={snapshot.sessionId}
                       nativeRowTools={{
@@ -1565,7 +1588,7 @@ export function drawPaneBody({
                       }
                       summary={sessionInfo.on ? null : (native) => <SummaryButton card={summaryCard} native={native} />}
                       menu={chatMenu}
-                      onMenuOpen={() => Promise.all([readTabState(true), readChatMini()])}
+                      onMenuOpen={() => readTabState(true)}
                       expand={continuing && canContinue ? "continue" : undefined}
                       onExpanded={stopContinuing}
                     />
@@ -1702,10 +1725,11 @@ export function drawPaneBody({
                   />
                 ) : freshView && pastTurns && (!pastWaitsForTrust || trustAsk.ask) ? (
                   <PastChat turns={pastTurns} {...(githubRepository ? { githubRepository } : {})} />
+                ) : heldGitHubDraft && freshView && !snapshot.sessionId ? (
+                  <LocalCloneStart draft={heldGitHubDraft} />
                 ) : cloudStartShown ? (
                   <CloudStartView
                     start={cloudStart}
-                    onAnswer={answerCloudStart}
                     onRetry={retryCloudStart}
                     onSignIn={cloudSignInRetry}
                     planStore={cloudPlanStore}
@@ -1812,6 +1836,7 @@ export function drawPaneBody({
             versions={artifactVersionList}
             pinned={!!artifact.pinned}
             sourceTitle={artifact.sourceTitle}
+            sourceSessionId={artifact.sessionId}
             onPinChange={
               artifact.sessionId
                 ? (pinned) =>

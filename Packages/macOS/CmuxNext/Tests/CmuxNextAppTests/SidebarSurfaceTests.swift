@@ -37,7 +37,7 @@ extension MainPaneGutterSuites {
             MainPaneGutterSuites.pinsCornerFlushOff(true)
             var members = json.objectValue ?? [:]
             var look = members["appearance"]?.objectValue ?? [:]
-            if look["chromeStyle"] == nil { look["chromeStyle"] = .string("default") }
+            if look["chromeStyle"] == nil { look["chromeStyle"] = .string("shell") }
             members["appearance"] = .object(look)
             let snapshot = CmuxConfigSnapshot.parse(.object(members), validDensities: SettingsApplier.validDensities,
                                                     validMetrics: SettingsApplier.validMetrics)
@@ -185,9 +185,8 @@ extension MainPaneGutterSuites {
             #expect(same(mainPaneBackground(root), pane))
         }
 
-        /// Every window style on one surface (all but the shaded ones, `two-tone`, `floating` and
-        /// `blocks`, whose sidebar shares the shaded window chrome) draws the sidebar in the
-        /// window's own color and parts it with a hairline on its edge; `bare` keeps no lines.
+        /// Every window style draws the sidebar on one surface (`flat` with a hairline on its edge;
+        /// `shell` and `connected-tab-sheet` without a straight sidebar line).
         @Test(arguments: ChromeStyle.allCases)
         func everyWindowStyleDrawsTheSidebarOnTheWindowsColor(style: ChromeStyle) async {
             defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false) }
@@ -195,20 +194,13 @@ extension MainPaneGutterSuites {
             let (window, root) = openRoot()
             defer { window.close() }
             let surface = root.themeTokens.surfaceBackground.withAlpha(1)
-            if style == .twoTone || style == .floating || style == .blocks {
-                // The sidebar is the shaded chrome itself: the color of the window's titlebar band.
-                let titlebar = background(at: CGPoint(x: root.contentHost.frame.midX, y: root.bounds.maxY - 1), in: root)
-                await settle(root) { same(sidebarBackground(root), titlebar) }
-                #expect(same(sidebarBackground(root), titlebar), "\(style): the sidebar is \(sidebarBackground(root)), the titlebar \(titlebar)")
-                return
-            }
             await settle(root) { same(sidebarBackground(root), surface) }
             #expect(same(sidebarBackground(root), surface), "\(style): the sidebar is \(sidebarBackground(root)), the window \(surface)")
-            if style == .bare {
-                #expect(Metrics.sidebarBorderWidth == 0, "bare shows a sidebar line")
-            } else {
+            if style == .flat {
                 #expect(Metrics.sidebarBorderWidth > 0, "\(style): the sidebar shows no edge line")
                 #expect(Metrics.sidebarBorderWidth <= 1, "\(style): the sidebar line is \(Metrics.sidebarBorderWidth) pt, not a hairline")
+            } else {
+                #expect(Metrics.sidebarBorderWidth == 0, "\(style) shows a sidebar line")
             }
         }
     }

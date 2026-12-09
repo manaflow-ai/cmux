@@ -50,9 +50,11 @@ extension TabStripView {
         // Only a cell that lost the selection drops its zoomed state (VoiceOver).
         if let lastSelectedID, lastSelectedID != selected, let cell = cells[lastSelectedID] {
             cell.isSelected = false
+            cell.siteChromeARGB = nil
             cell.showsZoom = false
         }
         if let selected, let cell = cells[selected] {
+            cell.siteChromeARGB = activeTabSiteChromeARGB
             cell.isSelected = true
             cell.showsZoom = input.zoomsSelected // VoiceOver's zoomed state follows the selection
         }
@@ -129,9 +131,9 @@ extension TabStripView {
         // is under the pointer: either leaves here with no close (`departures`; review F2 on #37735).
         let departing = model.departures.union(modelOrdered.lazy.filter { $0.id == self.detachedID || ($0.groupID != nil && $0.groupID == self.groups.detachedGroupID) }.map(\.id))
         let closing = cells.keys.contains { !ids.contains($0) && !dying.contains($0) && !departing.contains($0) }
-        // A pane's last tab never shrinks out: its pane (or its workspace) closes as one (close cases B, C, D).
-        let closesLastTab = removing && ordered.isEmpty
-        let structureAnimates = (!adding || Motion.tabs.animates(.newTab, in: window)) && !closesLastTab
+        // Connected Tab Sheet inserts new tabs directly in place so the tab, its x, and + match the instant folder rim.
+        let connectsSheet = isPaneTabRow && CornerFlush.isShellActive && TabLayoutStyle.current.connectsActiveTab && !DesignSettings.shared.gooeyTabs.isOn
+        let structureAnimates = (!adding || (!connectsSheet && Motion.tabs.animates(.newTab, in: window))) && !(removing && ordered.isEmpty)
         let inGesture = drag != nil || groups.drag != nil || pendingDrop != nil
         let animated = hasSynced && !reduceMotion && animating && (structureAnimates || inGesture)
         // Added/closed cells move only outside a gesture; a sync that adds no tab never re-tokens the strip.
@@ -191,16 +193,17 @@ extension TabStripView {
         lastStyle = model.style
         for item in displayed {
             let cell = cells[item.id]
-            cell?.isSelected = item.id == model.selectedID
-            cell?.showsZoom = model.zoomsSelected && item.id == model.selectedID
+            let isSelected = item.id == model.selectedID
+            if isSelected { cell?.siteChromeARGB = activeTabSiteChromeARGB }
+            cell?.isSelected = isSelected
+            if !isSelected { cell?.siteChromeARGB = nil }
+            cell?.showsZoom = model.zoomsSelected && isSelected
             cell?.style = model.style
         }
         applyMultiSelection()
-        if newTabButton.isHidden == model.showsNewTabButton {
-            newTabButton.isHidden = !model.showsNewTabButton
-            needsLayout = true
-        }
-        newTabMenuButton.isHidden = !model.showsNewTabButton || !showsTypeChooser
+        let wasHidden = newTabButton.isHidden
+        syncNewTabControlsVisibility()
+        if newTabButton.isHidden != wasHidden { needsLayout = true }
 
         let selected = model.selectedID
         let revealsSelection = selected.map(added.contains) ?? false

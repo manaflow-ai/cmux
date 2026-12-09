@@ -34,7 +34,9 @@ a usage or git error. A plan never runs the change's own code: only these script
 `look` plans, then puts the change into a copy of APP running beside everything else (side-instance.sh NAME,
 default hot-verify, under $CMUX_SIDE_ROOT), and writes into --out:
 
-  before/light.png, before/dark.png   the copy's main window before the change
+  before/light.png, before/dark.png   the copy's main window before the change, on the screen the change shows: with
+                                      no flow and no --state, the `cmux ui goto` route its paths pick (ui_routes.py)
+                                      is opened first (receipt.route; ui_shot_check.py fails a look left on Chief Home)
   after/light.png, after/dark.png     the same window with the change in
   steps/NAME.png                      the click-through after the change: --state (cmuxterm-hq
                                       build-fleet/pr_capture/nightly_steps.py's steps file), else a default
@@ -118,6 +120,7 @@ sys.path.insert(0, str(HERE))
 from state_wait import StateWaitTimeout, wait_stable, wait_until  # noqa: E402
 import look_flow  # noqa: E402
 import look_page_log  # noqa: E402
+import ui_routes  # noqa: E402
 import control_settings  # noqa: E402
 ROOT = HERE.parents[1]
 BASE_BRANCH = "feat-cmux-next"
@@ -1996,10 +1999,10 @@ LS_REMOTE_SECONDS = 20
 
 
 def origin_heads(repo: Path, head: str, pr: int | None = None) -> list[str]:
-    """The commits origin's branches point at: `git ls-remote` within LS_REMOTE_SECONDS, else the local
-    `refs/remotes/origin/*`, plus a pull request's head when GitHub says it is on origin (not a fork)."""
+    """The commits origin's branches point at. On timeout, use local `refs/remotes/origin/*` and the PR head
+    if GitHub confirms it is on origin. A nonzero `git ls-remote` exit raises Usage."""
     try:
-        return git(repo, "ls-remote", "--heads", "origin", check=False, timeout=LS_REMOTE_SECONDS).split()
+        return git(repo, "ls-remote", "--heads", "origin", timeout=LS_REMOTE_SECONDS).split()
     except subprocess.TimeoutExpired:
         pass
     tips = git(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin", check=False).split()
@@ -2052,6 +2055,10 @@ def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None,
             shutil.rmtree(tree, ignore_errors=True)
     if not (tree / ".git").exists():
         tree.parent.mkdir(parents=True, exist_ok=True)
+        # A pooled tree whose folder went away (a cache sweep, a killed look) stays registered in REPO, and
+        # `worktree add` then refuses it: "is a missing but already registered worktree" (cmux#75271's look on
+        # a gui-01 Mac mini, 2026-12-08). Prune the stale record first.
+        git(repo, "worktree", "prune", check=False)
         git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), head)
         git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
         git(tree, "checkout", "-q", head)
@@ -2300,12 +2307,19 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         widen_sparse(tree)
     if tree is None:
         # A dev server runs the head's own code here: only a head on a branch of origin or already merged.
-        tips = origin_heads(repo, head, planned.get("pr"))
+        origin_query_failed = False
+        try:
+            tips = origin_heads(repo, head, planned.get("pr"))
+        except Usage:
+            origin_query_failed = True
+            tips = []
         merged = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", head, base_tip(repo)],
                                 capture_output=True).returncode == 0
         if head not in tips and not merged:
             merged = squash_landed(repo, planned.get("pr"))
         if head not in tips and not merged:
+            if origin_query_failed:
+                raise LookError(f"could not list origin branches to verify {head[:12]} for local dev server execution")
             raise LookError(f"{head[:12]} is on no branch of origin (a fork?): its dev server would run its code here")
         tree = web_checkout(repo, head, scratch, cache_dir() / "web-trees" / side.name, side.state())
         side.remember(worktree=str(tree), repo=str(repo))
@@ -2786,6 +2800,68 @@ def choose_flow(args, planned: dict, kit, scratch: Path):
     return flow, steps, info
 
 
+def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
+    """The steps that put the copy on the screen the change shows (the `cmux ui goto` route its paths pick,
+    scripts/cmux-next/ui_routes.py), run before the before and the after shots, and the receipt's `route` record
+    {id, matched_paths, arrived, note, passes}. A launch opens Chief Home: without this every look of a sidebar or agent
+    chat change shot Chief (Leo, 2026-12-08: "you guys need to be able to directly go form one place to the other").
+    A flow or --state steps file names its own screens and starts from the launch, so it keeps the launch screen."""
+    info = {"id": None, "matched_paths": [], "arrived": False, "note": None, "passes": []}
+    if not str(flow_info.get("steps_source") or "").startswith("generic walk"):
+        info["note"] = f"the steps ({flow_info.get('steps_source')}) name their own screens"
+        return [], info
+    try:
+        table = ui_routes.load()
+        entry, paths = ui_routes.pick(table, list(planned.get("changed") or []))
+        if entry is None:
+            info["note"] = "no ui goto route shows the change's paths"
+            return [], info
+        shown, steps, skipped = ui_routes.expand(table, entry["id"])
+    except ui_routes.RouteError as error:
+        info["note"] = f"ui goto routes: {error}"
+        return [], info
+    info.update(id=shown, matched_paths=paths[:20])
+    if skipped:
+        info["debug_only"] = skipped  # a NIGHTLY copy is a release build: no debug.* fixtures
+    if entry["id"] == ui_routes.CHIEF:
+        info.update(arrived=True, note="Chief Home is the change's screen, and a launch opens it")
+        return [], info
+    return steps, info
+
+
+def arrive(stage: str, steps: list[dict], sock: str, side: "Side", info: dict) -> bool:
+    """STEPS (route_plan's) on the copy before STAGE's shots, recorded in INFO's passes; stops at the first that
+    fails. INFO["arrived"] says every pass got there: a release copy cannot read back its top page (that is
+    debug.update_surfaces), so the steps answering is the evidence, and the shots show the rest."""
+    cli = side.app() / "Contents/Resources/bin/cmux"
+    env = {**os.environ, **side.env()}
+    done = []
+    for step in steps:
+        started = time.monotonic()
+        name = step.get("rpc") or " ".join(step.get("cmux") or [])
+        try:
+            if step.get("rpc"):
+                answer = rpc(sock, step["rpc"], step.get("params") or {})
+                ok, said = "error" not in answer, json.dumps(answer.get("error"), default=str)[:300]
+            else:
+                ran = subprocess.run([str(cli), "--app-socket", sock, *step["cmux"]], capture_output=True, text=True,
+                                     timeout=STEP_SECONDS, env=env)
+                ok, said = ran.returncode == 0, (ran.stderr or ran.stdout)[-300:].strip()
+        except (OSError, ValueError, LookError, subprocess.SubprocessError) as error:
+            ok, said = False, str(error)[:300]
+        done.append({"step": name, "ok": ok, "ms": round((time.monotonic() - started) * 1000),
+                     **({} if ok else {"error": said})})
+        if not ok:
+            break
+        time.sleep(min(float(step.get("wait") or 0), MAX_WAIT))
+    got = bool(done) and all(d["ok"] for d in done)
+    info["passes"].append({"stage": stage, "ok": got, "steps": done})
+    info["arrived"] = all(p["ok"] for p in info["passes"])
+    if not got:
+        info["note"] = f"{stage}: {done[-1]['step']} failed: {done[-1].get('error')}" if done else f"{stage}: no steps"
+    return got
+
+
 def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> list[dict]:
     """The flow's STEPS once on the copy (STAGE "before" or "after"), recorded as out/flow/STAGE.mp4 (the copy's window)
     and STAGE.gif, its shots as out/flow/STAGE-NAME.png, then the flow's cleanup steps (the copy as the next pass
@@ -2859,6 +2935,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
     flow, steps, flow_info = choose_flow(args, planned, kit, scratch)
     receipt["flow"] = flow_info
+    route_steps, receipt["route"] = route_plan(planned, flow_info)
     engine = steps_engine(args.state)
     receipt["app"]["engine"] = engine
     shoot = Shooter(kit)
@@ -2925,6 +3002,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         with phases("side"):
             pid, sock, repaint = copy_of(the_app)
         with phases("before"):
+            if route_steps:
+                arrive("before", route_steps, sock, side, receipt["route"])
             for index, mode in enumerate(("light", "dark")):
                 set_theme(sock, mode, side, pid)
                 # The first theme may be the one the copy has: only a later switch must show a change.
@@ -2957,6 +3036,9 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         with phases("apply"):
             if built_app is not None:
                 pid, sock, repaint = copy_of(built_app)
+                if route_steps:
+                    # A new copy launched on Chief Home again.
+                    arrive("after", route_steps, sock, side, receipt["route"])
                 applied["app"] = ({"how": "the head's Swift swapped into a copy of NIGHTLY (swap-binary.sh)",
                                    "commit": planned.get("daemon_from") or planned["head"]} if swapped else
                                   {"how": "fleet app build of the head (a fresh side copy)", "commit": planned["head"]})
@@ -3645,11 +3727,19 @@ def command_run(args) -> int:
                     side.run(*make, timeout=600)
                 finally:
                     golden_held.close()
+            now_s = int(time.time())
+            try:
+                idle_ttl_s = int(os.environ.get("CMUX_SIDE_TRY_IDLE_TTL_S", "7200"))
+            except ValueError:
+                idle_ttl_s = 7200
+            owner_pid = os.environ.get("CMUX_SIDE_TRY_OWNER_PID", "").strip()
             side.remember(try_source=args.source, try_repo=str(repo), try_head=planned["head"],
                           try_fork=planned["fork"], try_from=str(the_app),
                           # A copy of a built app never passes for a clone of the golden one (reusable_copy).
                           try_app=app_info(the_app) if built_app is None else {"built": planned["head"]},
-                          try_label=label, try_layers=layers)
+                          try_label=label, try_layers=layers,
+                          started_at=now_s, last_activity_at=now_s, idle_ttl_s=idle_ttl_s,
+                          **({"owner_pid": int(owner_pid)} if owner_pid.isdigit() else {}))
         try:
             handed = None
             # Swap Rust into the stopped copy before launch: the app boots cmux-tui and acpmux

@@ -349,6 +349,10 @@ public protocol AgentSessionSource: AnyObject {
     /// The chat reached the oldest turn it shows: read the page before it, delivered as
     /// ``AgentSessionEvent/earlierPage(_:hasEarlier:)``. Sources that hold the whole history do nothing.
     func loadEarlierHistory()
+    /// How much of the chat the Mac still has before the oldest turn this phone has read, as a
+    /// share of what it has read (records not read over records read; nil: not known, or none).
+    /// A list as long as the whole chat keeps room for those turns by it (`ChatListLength`).
+    var earlierShare: Double? { get }
 
     // Chat polish parity (the Mac's copy rows, Session Info, bookmarks, permissions, Event
     // Inspector and Replay Conversation). Sources without one throw `AgentFeatureUnavailable`.
@@ -372,6 +376,13 @@ public protocol AgentSessionSource: AnyObject {
     func replayRecording() async throws -> AgentReplayRecording
     /// A chat that only shows (a replay): no marks, no retries.
     var isReadOnly: Bool { get }
+    /// The person reads the chat now (on screen, app active, at its newest row): the source tells
+    /// its Mac they saw it through its newest record, so the Mac draws no "new since" line for it.
+    /// Called again as records arrive while they read. Sources with no Mac do nothing.
+    func markSeen()
+    /// The person stopped reading the chat: a read the source still owes its Mac (the link was
+    /// down) is not sent later.
+    func stoppedReading()
 }
 
 extension AgentSessionSource {
@@ -379,6 +390,9 @@ extension AgentSessionSource {
     public func attachmentData(_ attachment: AgentAttachment) async -> Data? { nil }
     public func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate? { nil }
     public func loadEarlierHistory() {}
+    public var earlierShare: Double? { nil }
+    public func markSeen() {}
+    public func stoppedReading() {}
     public var loadsHistory: Bool { false }
     public var isStarting: Bool { false }
     public var awaitsFirstPrompt: Bool { false }

@@ -7,6 +7,7 @@ import {
   cloudStartOpened,
   cloudStartOpenedSettled,
   cloudStartWaitsForFirstPage,
+  watchCloudChatShow,
   withCloudStartClock,
   type ClockedSnapshot,
 } from "./cloudStartOpened";
@@ -214,4 +215,58 @@ test("Working for keeps the Cloud start clock from pending first prompt through 
   });
   const turn2Header = turn2Drawn.find((r) => r.kind === WORKED && r.turnPhase === "running");
   expect(turn2Header?.at).toBe(50_040);
+});
+
+/// A page and a clock the test moves by hand.
+function shownPage(hiddenAtFirst = false) {
+  let hidden = hiddenAtFirst;
+  const listeners = new Set<() => void>();
+  const timers: { run: () => void; ms: number; live: boolean }[] = [];
+  return {
+    page: {
+      hidden: () => hidden,
+      onChange: (run: () => void) => (listeners.add(run), () => void listeners.delete(run)),
+    },
+    schedule: (run: () => void, ms: number) => {
+      const timer = { run, ms, live: true };
+      timers.push(timer);
+      return () => void (timer.live = false);
+    },
+    show: (shown: boolean) => {
+      hidden = !shown;
+      for (const run of Array.from(listeners)) run();
+    },
+    live: () => timers.filter((timer) => timer.live),
+    listeners,
+  };
+}
+
+test("an opened start on a shown page is timed from its open", () => {
+  const p = shownPage();
+  const fired: string[] = [];
+  watchCloudChatShow(opened(), (key) => fired.push(key), 60_000, p.schedule, OPENED_AT + 10_000, p.page);
+  expect(p.live().map((timer) => timer.ms)).toEqual([50_000]);
+  p.live()[0]!.run();
+  expect(fired).toEqual(["k"]);
+});
+
+test("a hidden page is never told its Cloud chat didn't open: the minute starts when it is shown", () => {
+  const p = shownPage(true);
+  const fired: string[] = [];
+  const disarm = watchCloudChatShow(opened(), (key) => fired.push(key), 60_000, p.schedule, OPENED_AT, p.page);
+  // Sent, then the person went elsewhere: nothing is timed while the page draws nothing.
+  expect(p.live()).toEqual([]);
+  p.show(true);
+  expect(p.live().map((timer) => timer.ms)).toEqual([60_000]);
+  // Hidden again before the minute is up: that timer is gone, and a show starts a whole new minute.
+  p.show(false);
+  expect(p.live()).toEqual([]);
+  p.show(true);
+  const [timer] = p.live();
+  // A timer that runs while the page is hidden (no visibility event came) says nothing.
+  p.page.hidden = () => true;
+  timer!.run();
+  expect(fired).toEqual([]);
+  disarm();
+  expect(p.listeners.size).toBe(0);
 });
