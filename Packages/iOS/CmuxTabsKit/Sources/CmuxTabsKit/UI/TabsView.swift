@@ -91,7 +91,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// skipped (`TabsKitContentContext.isOffScreen`) after the frame that opened the dock, which
     /// already copies the screen and lays the dock out.
     @State private var dockPagesAwake = false
-    private static let dockWakeDelay: Duration = .milliseconds(300)
+    private static var dockWakeDelay: Duration { .milliseconds(300) }
     /// The strip's finger is moving the page (`stripMoved`), until the release it ends with
     /// (`stripReleased`), or the strip going before it (`endStranded`).
     @State private var stripDragging = false
