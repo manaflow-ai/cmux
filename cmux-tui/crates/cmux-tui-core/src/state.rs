@@ -62,6 +62,7 @@ pub(crate) mod conductor_import_store;
 mod conductor_import_tests;
 pub(crate) mod conversation_tabs;
 pub(crate) mod conversation_tabs_store;
+pub(crate) mod create_place;
 pub(crate) mod created_by;
 #[cfg(test)]
 mod created_by_tests;

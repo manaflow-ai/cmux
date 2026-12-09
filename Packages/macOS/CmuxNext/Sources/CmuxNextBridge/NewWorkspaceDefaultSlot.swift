@@ -35,6 +35,10 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     public var currentMachine: String?
     /// Its creator named `placement` (`agents chat new --top`): the daemon placed it by the setting, so `move` writes even its top slot.
     public var named = false
+    /// The machine whose daemon places the workspace by this rule, carried on its create (`workspace-create-place-v1`,
+    /// ``carriedPlace``): the create's one write is then its place, so `move` sends nothing and no placement waits
+    /// for the current row (``restsAtDaemonsPlace``). Nil: the daemon places it by its own state, and `move` corrects that.
+    public var placedByDaemon: String?
 
     /// The gaps right below and right above `current` in the window's rows at the press (``gaps(around:in:)``):
     /// where the new workspace goes when `current` closes before it is listed (by its next row, else its previous
@@ -75,7 +79,7 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     /// left out on purpose (a filter, another space, a close) and the slot
     /// falls back as documented.
     public func awaitsCurrentAnchor(section: SectionID, in sections: [SidebarRowSection], home: String? = nil, catchingUp: Bool) -> Bool {
-        guard catchingUp, placement == .afterCurrent, let current, let currentMachine,
+        guard !restsAtDaemonsPlace, catchingUp, placement == .afterCurrent, let current, let currentMachine,
               current != home,
               case let .machine(machine) = section, machine.rawValue == currentMachine,
               !sections.flatMap(\.workspaces).contains(where: { $0.id.rawValue == current }) else { return false }
@@ -126,7 +130,7 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     /// parked one, #32731; under `top` that put it first in the parked workspace's group while its row drew loose at the
     /// top, then the row jumped into the group, Leo 2026-11-22, cmux#50539).
     public func move(for id: String, section: SectionID, in sections: [SidebarRowSection], home: String?, catchingUp: Bool = false) -> WorkspaceSlot? {
-        guard let slot = slot(for: id, section: section, in: sections, home: home, catchingUp: catchingUp) else { return nil }
+        guard !restsAtDaemonsPlace, let slot = slot(for: id, section: section, in: sections, home: home, catchingUp: catchingUp) else { return nil }
         if !named, placement != .afterCurrent, current != nil, slot == Self.top(for: id, section: section, in: sections, home: home) { return nil }
         return slot
     }

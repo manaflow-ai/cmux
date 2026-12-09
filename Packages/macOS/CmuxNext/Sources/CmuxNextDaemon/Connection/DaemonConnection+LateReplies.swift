@@ -108,7 +108,7 @@ extension DaemonConnection {
         guard case .key(let key) = request.workspace, let new = workspacesToMake.removeValue(forKey: key) else {
             return try await requestWaitingForStart(request)
         }
-        return try await requestWaitingForStart(new.applied(to: request))
+        return try await requestWaitingForStart(new.applied(to: request).carryingPlace(of: key))
     }
 
     /// `create-workspace` for workspace `key` that waits through late replies under one mutation identity
@@ -116,7 +116,7 @@ extension DaemonConnection {
     /// end or cancellation (``waitingThroughLateReplies(_:_:)``). For a workspace with a first terminal.
     @discardableResult
     public func createWorkspaceWaitingForReply(name: String? = nil, key: WorkspaceKey) async throws -> WorkspaceMutationResult {
-        let request = CreateWorkspaceRequest(name: name, key: key, mutation: mutation())
+        let request = CreateWorkspaceRequest(name: name, key: key, place: WorkspaceCreatePlace.carried(for: key), mutation: mutation())
         do {
             return try await Self.waitingThroughLateReplies(CreateWorkspaceRequest.command) { try await self.request(request) }
         } catch {
@@ -133,7 +133,7 @@ extension DaemonConnection {
         guard identity?.supports(DaemonCapability.workspaceFirstTab.rawValue) == true else {
             throw DaemonError.missingCapabilities([DaemonCapability.workspaceFirstTab.rawValue])
         }
-        let request = CreateWorkspaceRequest(name: name, key: key, firstTab: firstTab, mutation: mutation())
+        let request = CreateWorkspaceRequest(name: name, key: key, firstTab: firstTab, place: WorkspaceCreatePlace.carried(for: key), mutation: mutation())
         return try await Self.waitingThroughLateReplies(CreateWorkspaceRequest.command) { try await self.request(request) }
     }
 
@@ -173,7 +173,7 @@ extension DaemonConnection {
     @discardableResult
     public func createWorkspaceRetryingLateReplies(name: String? = nil, nameSource: WorkspaceNameSource? = nil, key: WorkspaceKey,
                                                    until giveUp: ContinuousClock.Instant? = nil) async throws -> WorkspaceMutationResult {
-        let request = CreateWorkspaceRequest(name: name, key: key, nameSource: nameSource, mutation: mutation())
+        let request = CreateWorkspaceRequest(name: name, key: key, nameSource: nameSource, place: WorkspaceCreatePlace.carried(for: key), mutation: mutation())
         return try await Self.retryingLateReplies(CreateWorkspaceRequest.command, until: giveUp) { try await self.request(request) }
     }
 }
