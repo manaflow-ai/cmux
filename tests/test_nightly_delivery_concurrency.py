@@ -120,13 +120,6 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
             assert concurrency.get("cancel-in-progress") is not True, name
         if RUN_SCOPED.fullmatch(group):
             continue
-        if name == "admit-nightly-next-source":
-            # Admission serializes the same source. The explicit queue retains its pending jobs.
-            assert concurrency == {
-                "group": "nightly-next-source-admission-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}",
-                "queue": "max",
-            }, concurrency
-            continue
         if name in PUSH_SLOT_JOBS and group == PUSH_SLOT_JOBS[name]:
             continue
         allowed = SHARED_NIGHTLY_GROUPS.get(name)

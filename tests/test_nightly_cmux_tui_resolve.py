@@ -123,23 +123,6 @@ blocks = dict(re.findall(r"^  ([A-Za-z0-9_-]+):\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z
 # build-live-code-variant and sign-live-code-variant run after the feed is
 # written and build nightly-next-one's own build_sha, the commit it published
 # (docs/cmux-next/live-code.md); their checkout is this workflow's tooling.
-# Admission manages a reservation for the resolved SHA. The reel reads signed
-# notes for the published build. Both run tools pinned to the workflow commit.
-tool_only_checkouts = {
-    "admit-nightly-next-source": [("scripts/ci",)],
-    "release-unadopted-nightly-next-source": [("scripts/ci",)],
-    "publish-nightly-reel": [("scripts", ".github/actions/pr-media-publish")] * 2,
-}
-workflow_jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
-for name, expected in tool_only_checkouts.items():
-    checkouts = [
-        step["with"] for step in workflow_jobs[name]["steps"]
-        if step.get("uses", "").startswith(("actions/checkout@", "./.github/actions/mirror-checkout"))
-    ]
-    check(all(step.get("ref") == "${{ github.sha }}" for step in checkouts),
-          f"{name} must use tooling from the workflow commit")
-    check([tuple(step.get("sparse-checkout", step.get("sparse", "")).split()) for step in checkouts] == expected,
-          f"{name} must check out only its workflow tooling")
 exempt = {"early-nightly-webviews", "build-live-code-variant", "sign-live-code-variant","republish-nightly-next", "attest-nightly-remote-daemon", "decide", "runner-preflight", RESOLVE, "route-visual-gate-nightly", "visual-gate-nightly-verdict", "refresh-compilation-cache", "refresh-test-compilation-cache", "probe-nightly-tag-permission",
           "find-nightly-next-recovery", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
           "sign-nightly-identity-legacy", "verify-nightly-identity-legacy", "verify-nightly-identity-legacy-pool",
@@ -147,7 +130,7 @@ exempt = {"early-nightly-webviews", "build-live-code-variant", "sign-live-code-v
           # Builds the deltas after the feed from nightly-next-one's own build_sha (already the resolved commit).
           "nightly-next-deltas",
           # Checks out only scripts/ (the R2 reader); its DMG is nightly-next-one's tested one, by digest.
-          "nightly-next-variant-from-r2", *tool_only_checkouts}
+          "nightly-next-variant-from-r2"}
 # publish-nightly checks out the build it selected: this run's resolved build
 # commit, or a recovered earlier build's own build commit.
 SELECTED_SHA = "${{ steps.source.outputs.build_sha }}"
