@@ -98,6 +98,23 @@ DAEMONS = {"cmux-tui": ("cmux-tui", "cmux-tui"), "acpmux": ("acpmux", "cmux-tui-
 # which lives in the cmux-tui binary crate, a leaf (cmux-tui-core server/identify_reply.rs).
 EDIT_FILE = "cmux-tui/crates/cmux-tui/src/bin/cmux-tui/identify.rs"
 EDIT_ANCHOR = '        "daemon_handoff": 1,\n'
+# CMUX_RUST_LIVE_THIN=1 (macOS, a build on this machine): cmux-tui ships as a small launcher
+# (crates/cmux-tui-live-launcher) beside the daemon as a dylib (crates/cmux-tui-live). macOS scans a
+# new executable on its first exec, about 5 ms per MB (2.6-2.9 s of a daemon_restart swap for the 527 MB
+# debug cmux-tui), and the scan can't overlap the build: cargo writes the file when its link ends. The
+# launcher depends on libc alone, so a daemon edit never rebuilds it, and every build ships the same file.
+# Off by default until scripts/measure/first-exec-dylib.sh and daemon_restart show the dylib skips the scan.
+THIN = sys.platform == "darwin" and os.environ.get("CMUX_RUST_LIVE_THIN") == "1"
+THIN_LAUNCHER = "cmux-tui-live-launcher"
+THIN_DYLIB = "libcmux_tui_live.dylib"
+
+
+def built_files(package: str, thin: bool) -> list[tuple[str, str]]:
+    """(the file cargo writes in its output folder, the name a build ships it under) for `package`; the
+    first is the daemon's executable."""
+    if thin and package == "cmux-tui":
+        return [(THIN_LAUNCHER, "cmux-tui"), (THIN_DYLIB, THIN_DYLIB)]
+    return [DAEMONS[package]]
 
 
 def log(message: str) -> None:
@@ -278,7 +295,8 @@ class Graph:
         dirs.sort(key=lambda d: len(d[0]), reverse=True)
         reaches = {}
         for daemon in DAEMONS:
-            seen, todo = set(), [daemon]
+            # Thin (THIN): the cmux-tui daemon is also the dylib's and the launcher's packages.
+            seen, todo = set(), [daemon] + (["cmux-tui-live", THIN_LAUNCHER] if THIN and daemon == "cmux-tui" else [])
             while todo:
                 name = todo.pop()
                 if name in seen or name not in packages:
@@ -483,17 +501,21 @@ EDITED_CRATES = ("cmux-tui-core", "cmux-tui")
 EXTRA_CONFIG = [c.strip() for c in os.environ.get("CMUX_RUST_LIVE_CARGO_CONFIG", "").split(";") if c.strip()]
 
 
-def cargo_args(daemons: list[str], target: str | None) -> list[str]:
+def cargo_args(daemons: list[str], target: str | None, thin: bool = False) -> list[str]:
     argv = ["cargo", "build", "--message-format=short", "--profile", PROFILE]
     if CODEGEN_UNITS:
-        for crate in EDITED_CRATES:
+        for crate in EDITED_CRATES + (("cmux-tui-live",) if thin else ()):
             argv += ["--config", f'profile.{PROFILE}.package."{crate}".codegen-units={int(CODEGEN_UNITS)}']
     for value in EXTRA_CONFIG:
         argv += ["--config", value]
     if target:
         argv += ["--target", target]
     for package in daemons:
-        argv += ["-p", package, "--bin", DAEMONS[package][0]]
+        if thin and package == "cmux-tui":
+            # --lib picks cmux-tui-live's cdylib; the launcher package has no library.
+            argv += ["-p", "cmux-tui-live", "-p", THIN_LAUNCHER, "--lib", "--bin", THIN_LAUNCHER]
+        else:
+            argv += ["-p", package, "--bin", DAEMONS[package][0]]
     return argv
 
 
@@ -586,6 +608,7 @@ class Builder:
         self.synced = False
         self.outside: list[str] | None = None  # outside_inputs(tree), set by the loop (None: compute it)
         self.current: subprocess.Popen | None = None  # the build running now, if any
+        self.thin = THIN and not host  # a build host keeps the one binary (fetch strips and rsyncs it)
 
     def cancel(self) -> None:
         """End the running build (its own process group: cargo or the ssh that runs it)."""
@@ -712,7 +735,7 @@ class Builder:
         return run(["git", "-C", str(self.tree), "rev-parse", "HEAD"]).stdout.strip() or "0" * 40
 
     def build(self, daemons: list[str]) -> tuple[bool, str]:
-        cargo = shlex.join(cargo_args(daemons, self.target))
+        cargo = shlex.join(cargo_args(daemons, self.target, self.thin))
         head = self.live_head()
         identity = self.live_identity(head)
         if self.host:
@@ -727,12 +750,13 @@ class Builder:
             if not env.get("RUSTC_WRAPPER") and shutil.which("sccache"):
                 env["RUSTC_WRAPPER"] = "sccache"
             done = threading.Event()
-            if PREWARM:
+            # Thin: the launcher is the same file every build, and the dylib's first load is what is left.
+            if PREWARM and not self.thin:
                 target = self.tree / "cmux-tui" / (os.environ.get("CARGO_TARGET_DIR") or "target") / self.out_dir()
                 threading.Thread(target=PREWARMED.watch, args=([target / DAEMONS[d][0] for d in daemons], done),
                                  daemon=True, name="rust-live-prewarm").start()
             try:
-                result = self.run_build(cargo_args(daemons, self.target), cwd=self.tree / "cmux-tui", env=env)
+                result = self.run_build(cargo_args(daemons, self.target, self.thin), cwd=self.tree / "cmux-tui", env=env)
             finally:
                 done.set()
         output = (result.stderr or "") + (result.stdout or "")
@@ -747,36 +771,41 @@ class Builder:
         generation.mkdir(parents=True, exist_ok=True)
         built = {}
         for package in daemons:
-            binary, shipped = DAEMONS[package]
-            staged = self.incoming / shipped
-            if self.host:
-                rsh = " ".join(["ssh", *map(shlex.quote, ssh_options(self.state))])
-                built_file = f"{self.remote}/target/{self.out_dir()}/{binary}"
-                # Without its debug info the debug cmux-tui is 263 MB, not 614 (x86_64 Linux,
-                # 2026-11-05), and rsync then sends only what changed against the last build here.
-                strip = (f"objcopy --strip-debug {built_file} {built_file}.live 2>/dev/null"
-                         f" || strip -S -o {built_file}.live {built_file}")
-                result = run(["ssh", *ssh_options(self.state), self.host, strip])
-                if result.returncode != 0:
-                    raise RuntimeError(f"strip on {self.host}: {result.stderr.strip()}")
-                source = f"{self.host}:{built_file}.live"
-                # No -z: the delta is a few hundred KB, but zlib still reads all 263 MB, which took
-                # 13.7 s of a 1 s copy (scripts/measure/rust-live-fetch.py, 2026-11-27).
-                result = run(["rsync", "-e", rsh, source, str(staged)])
-                if result.returncode != 0:
-                    raise RuntimeError(f"rsync from {self.host}: {result.stderr.strip()}")
-            else:
-                target = self.tree / "cmux-tui" / (os.environ.get("CARGO_TARGET_DIR") or "target")
-                staged = target / self.out_dir() / binary
-            dest = generation / shipped
-            try:
-                # cargo replaces its output with a new file on the next build, so a link keeps this one.
-                os.link(staged, dest)
-            except OSError:
-                shutil.copy2(staged, dest)
-            dest.chmod(0o755)
-            built[package] = dest
+            # Thin: the launcher is the daemon's file, and the dylib it loads goes beside it.
+            for binary, shipped in built_files(package, self.thin):
+                built.setdefault(package, self.fetch_one(binary, shipped, generation))
         return built
+
+    def fetch_one(self, binary: str, shipped: str, generation: Path) -> Path:
+        """`binary` from the build's output folder, as generation/`shipped`."""
+        staged = self.incoming / shipped
+        if self.host:
+            rsh = " ".join(["ssh", *map(shlex.quote, ssh_options(self.state))])
+            built_file = f"{self.remote}/target/{self.out_dir()}/{binary}"
+            # Without its debug info the debug cmux-tui is 263 MB, not 614 (x86_64 Linux,
+            # 2026-11-05), and rsync then sends only what changed against the last build here.
+            strip = (f"objcopy --strip-debug {built_file} {built_file}.live 2>/dev/null"
+                     f" || strip -S -o {built_file}.live {built_file}")
+            result = run(["ssh", *ssh_options(self.state), self.host, strip])
+            if result.returncode != 0:
+                raise RuntimeError(f"strip on {self.host}: {result.stderr.strip()}")
+            source = f"{self.host}:{built_file}.live"
+            # No -z: the delta is a few hundred KB, but zlib still reads all 263 MB, which took
+            # 13.7 s of a 1 s copy (scripts/measure/rust-live-fetch.py, 2026-11-27).
+            result = run(["rsync", "-e", rsh, source, str(staged)])
+            if result.returncode != 0:
+                raise RuntimeError(f"rsync from {self.host}: {result.stderr.strip()}")
+        else:
+            target = self.tree / "cmux-tui" / (os.environ.get("CARGO_TARGET_DIR") or "target")
+            staged = target / self.out_dir() / binary
+        dest = generation / shipped
+        try:
+            # cargo replaces its output with a new file on the next build, so a link keeps this one.
+            os.link(staged, dest)
+        except OSError:
+            shutil.copy2(staged, dest)
+        dest.chmod(0o755)
+        return dest
 
 
 # ---------------------------------------------------------------- swapping
@@ -982,6 +1011,18 @@ class Swapper:
         self.place(new, staged)
         self.marks["staged_placed"] = time.monotonic()
         staged.chmod(0o755)
+        # A thin build (THIN): its launcher loads the dylib beside its own real file, so the build's dylib
+        # takes its name in the app's folder first. The running owner keeps the one it loaded.
+        lib = new.with_name(THIN_DYLIB)
+        lib_target = target.with_name(THIN_DYLIB) if lib.is_file() else None
+        lib_before = target.with_name(f".{THIN_DYLIB}.rust-live-before")
+        if lib_target:
+            lib_before.unlink(missing_ok=True)
+            if lib_target.is_file():
+                self.place(lib_target, lib_before)
+            lib_staged = target.with_name(f".{THIN_DYLIB}.rust-live")
+            self.place(lib, lib_staged)
+            os.replace(lib_staged, lib_target)
         self.swap_in(staged, target)  # the running owner keeps the file it mapped
         self.marks["linked"] = time.monotonic()
         if self.owner_takes_over():
@@ -1001,6 +1042,11 @@ class Swapper:
         self.marks["sigterm"] = time.monotonic()
         if self.wait_for_new_owner(new, pid) is None:
             os.replace(before, target)  # the app's next ensure runs the build that ran before
+            if lib_target:
+                if lib_before.is_file():
+                    os.replace(lib_before, lib_target)
+                else:
+                    lib_target.unlink(missing_ok=True)
             late = self.owner(target, timeout=10)
             if late and late[0] != pid:
                 # An owner that came up after the last poll runs the new build, and while it answers the
@@ -1010,6 +1056,7 @@ class Swapper:
                 self.hand_back(target, late)
             raise RuntimeError(f"no new daemon answered {APP_OWNER_SECS} s after the handoff; {target} is back as it was")
         before.unlink(missing_ok=True)
+        lib_before.unlink(missing_ok=True)
 
     def owner_takes_over(self) -> bool:
         """The running owner's `identify` lists daemon-takeover-v1 (cmux-tui server restart then hands over warm)."""
@@ -1078,6 +1125,8 @@ class Swapper:
             # answers): the marker stays, so the next `stop` hands off again.
             raise RuntimeError(f"{target} is the app's own build again, but no daemon from it answered "
                                f"{APP_OWNER_SECS} s after the handoff; run stop again")
+        # A thin build's dylib (THIN): no app ships a file by that name, so it is rust-live's to remove.
+        target.with_name(THIN_DYLIB).unlink(missing_ok=True)
         marker = self.marker()
         if marker:
             marker.unlink(missing_ok=True)

@@ -155,6 +155,8 @@ members = [
     "crates/cmux-tui-machine-protocol",
     "crates/cmux-tui",
     "crates/cmux-tui-lib",
+    "crates/cmux-tui-live",
+    "crates/cmux-tui-live-launcher",
     "crates/cmux-tui/tests/it/modules",
     "crates/cmux-wg",
     "crates/cmux-wg-tun",

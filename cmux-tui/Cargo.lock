@@ -4188,6 +4188,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-tui-live"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "cmux-build-identity",
+ "cmux-tui-core",
+ "cmux-tui-lib",
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-tui-live-launcher"
+version = "1.0.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "cmux-tui-machine-agent-protocol"
 version = "0.1.0"
 dependencies = [

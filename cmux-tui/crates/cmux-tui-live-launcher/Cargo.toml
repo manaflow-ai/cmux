@@ -1,0 +1,25 @@
+[package]
+name = "cmux-tui-live-launcher"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The `cmux-tui` that `cmux live start --rust` ships on macOS: loads the daemon from libcmux_tui_live.dylib beside it (crates/cmux-tui-live)"
+# Its own package with libc as its only dependency, so a daemon edit (which reruns
+# cmux-build-identity's build script) never rebuilds it: every live build ships the same launcher
+# file, whose first exec macOS has already scanned. Only scripts/cmux-next/rust-live.py builds it.
+autobins = false
+autotests = false
+autobenches = false
+autoexamples = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "cmux-tui-live-launcher"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true

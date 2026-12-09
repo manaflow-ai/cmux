@@ -308,5 +308,73 @@ class AppHandoffTests(unittest.TestCase):
         self.assertEqual(calls, [("server", "restart")])
 
 
+    def thin_build(self, name: str, lib: str) -> Path:
+        # A thin build's folder (CMUX_RUST_LIVE_THIN): the launcher as cmux-tui, the daemon's dylib beside it.
+        folder = self.tmp / name
+        folder.mkdir()
+        (folder / "cmux-tui").write_text("launcher\n")
+        (folder / rust_live.THIN_DYLIB).write_text(lib)
+        return folder / "cmux-tui"
+
+    def test_a_thin_build_puts_its_dylib_beside_the_apps_file_and_stop_removes_it(self):
+        app = FakeApp(self.tmp)
+        self.addCleanup(app.close)
+        swapper = self.swapper(app)
+        swapper.swap({"cmux-tui": self.thin_build("b1", "daemon 1\n")})
+        lib = app.bin / rust_live.THIN_DYLIB
+        self.assertEqual(lib.read_text(), "daemon 1\n")
+        swapper.swap({"cmux-tui": self.thin_build("b2", "daemon 2\n")})
+        self.assertEqual(lib.read_text(), "daemon 2\n")
+        self.assertEqual(app.builds_run, ["base build\n", "launcher\n", "launcher\n"])
+        self.assertEqual(sorted(p.name for p in app.bin.iterdir()), ["cmux", "cmux-tui", rust_live.THIN_DYLIB])
+        swapper.restore_app()
+        self.assertEqual(app.file.read_text(), "base build\n")
+        self.assertEqual(sorted(p.name for p in app.bin.iterdir()), ["cmux", "cmux-tui"])
+
+    def test_a_thin_build_no_new_owner_answers_puts_the_dylib_back_too(self):
+        app = FakeApp(self.tmp)
+        self.addCleanup(app.close)
+        swapper = self.swapper(app)
+        swapper.swap({"cmux-tui": self.thin_build("b1", "daemon 1\n")})
+        app.respawn = False
+        old = rust_live.APP_OWNER_SECS
+        rust_live.APP_OWNER_SECS = 0.5
+        self.addCleanup(setattr, rust_live, "APP_OWNER_SECS", old)
+        with self.assertRaisesRegex(RuntimeError, "back as it was"):
+            swapper.swap({"cmux-tui": self.thin_build("b2", "daemon 2\n")})
+        self.assertEqual((app.bin / rust_live.THIN_DYLIB).read_text(), "daemon 1\n")
+        self.assertEqual(sorted(p.name for p in app.bin.iterdir()), ["cmux", "cmux-tui", rust_live.THIN_DYLIB])
+
+
+class ThinBuildTests(unittest.TestCase):
+    def test_cargo_builds_the_dylib_and_the_launcher_in_place_of_the_cmux_tui_binary(self):
+        argv = rust_live.cargo_args(["cmux-tui", "acpmux"], None, thin=True)
+        self.assertIn("-p cmux-tui-live -p cmux-tui-live-launcher --lib --bin cmux-tui-live-launcher", " ".join(argv))
+        self.assertIn("-p acpmux --bin acpmux", " ".join(argv))
+        self.assertNotIn("--bin cmux-tui ", " ".join(argv) + " ")
+        self.assertIn("-p cmux-tui --bin cmux-tui", " ".join(rust_live.cargo_args(["cmux-tui"], None)))
+
+    def test_fetch_links_the_launcher_as_cmux_tui_with_its_dylib_beside_it(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out = tmp / "tree" / "cmux-tui" / "target" / "debug"
+        out.mkdir(parents=True)
+        (out / rust_live.THIN_LAUNCHER).write_text("launcher\n")
+        (out / rust_live.THIN_DYLIB).write_text("daemon\n")
+        builder = rust_live.Builder(tmp / "tree", tmp / "state", None, None)
+        builder.thin = True
+        with unittest.mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": ""}):
+            built = builder.fetch(["cmux-tui"], tmp / "gen")
+        self.assertEqual(built, {"cmux-tui": tmp / "gen" / "cmux-tui"})
+        self.assertEqual((tmp / "gen" / "cmux-tui").stat().st_ino, (out / rust_live.THIN_LAUNCHER).stat().st_ino)
+        self.assertEqual((tmp / "gen" / rust_live.THIN_DYLIB).read_text(), "daemon\n")
+
+    def test_a_build_host_keeps_the_one_binary(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with unittest.mock.patch.object(rust_live, "THIN", True):
+            self.assertFalse(rust_live.Builder(tmp, tmp / "state", "host", None).thin)
+            self.assertTrue(rust_live.Builder(tmp, tmp / "state", None, None).thin)
+
 if __name__ == "__main__":
     unittest.main()
