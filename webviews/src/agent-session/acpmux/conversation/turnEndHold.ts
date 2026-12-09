@@ -17,6 +17,7 @@ import { messageRunRowId } from "./messageRuns";
 import { isRunning } from "./toolGroups";
 import { hiddenRowFolds, WORKED } from "./turns";
 import { opensTurn } from "../turnStart";
+import { noteRowCopy } from "../rowSources";
 import type { Folds } from "./viewFolds";
 
 /// The folds to open so every row in `inView` that `rows` holds stays drawn in `drawn`, the view
@@ -155,6 +156,8 @@ export function withoutHeldCalls(rows: readonly AcpmuxRow[], held: ReadonlySet<s
       else {
         const items = row.items.filter((item) => !(item.tool && held.has(item.tool.id)));
         next = items.length ? { ...row, items, version: row.version + 0.5 } : null;
+        // The bypass (liveCallLine.ts `turnOf`) reads the copy as this row.
+        if (next) noteRowCopy(next, row);
         withoutCache.set(row, { held, row: next });
       }
     }

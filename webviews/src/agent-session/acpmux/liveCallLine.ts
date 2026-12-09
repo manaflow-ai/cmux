@@ -25,6 +25,8 @@ import { sameButRows } from "./liveToolOutput";
 import { drewUnderClosedFold, hiddenUnderFold } from "./drawnRows";
 import { isThought } from "./conversation/thoughts";
 import { acpmuxPerf } from "./perf";
+import { isGroupLine, rowCopyOf } from "./rowSources";
+import { isSubagentGroup } from "./subagents/subagentRows";
 
 /// The line the transcript drew (`from`) and the line as the calls since have it (`to`).
 type Entry = { readonly from: AcpmuxRow; readonly to: AcpmuxRow; readonly seq: number };
@@ -101,6 +103,9 @@ export const liveCallLine = {
     const at = was ? drawn.shape.turn.lastIndexOf(was) : -1;
     if (!was || !now) return void ((drawn = undefined), (lost = "follow-multi"));
     if (at < 0) {
+      // A row the turn draws a copy of, or a subagent group its lines are made of (`turnOf`): the
+      // turn's rows are older than the snapshot's now.
+      if (drawsFrom(drawn.shape.turn, was)) return void ((drawn = undefined), (lost = "follow-copied"));
       // A row not in the turn's rows (an earlier turn's, a held one): the turn is as it was.
       drawn = { ...drawn, basis: next };
       return;
@@ -136,11 +141,19 @@ function tailLine(rows: readonly AcpmuxRow[]): AcpmuxRow | undefined {
 
 /// Whether each of `turn`'s rows is one of `rows`' own objects, in order, after its last prompt:
 /// the turn was shaped from the pane's snapshot as the client gave it, not from older rows or
-/// rows a pass made of its own.
+/// rows a pass made of its own. A row the transcript draws in place of a snapshot row stands for
+/// it (rowSources.ts: a row with its held calls left out, a subagent's report with its line), and a
+/// line made of the subagent groups (a start or done line) has no row to be: a change to what they
+/// are made of lets the turn go (`follow`, `drawsFrom`). Before, a running turn with a subagent or
+/// a held call never counted as the pane's rows, and each call under its open fold redrew the whole
+/// pane: 465 of 1,093 pane renders a replay window under load (bench replay-under-load RENDERS=1,
+/// `nodrawn(open:open:turnOf)`; goal renderer-main-busy).
 function turnOf(turn: readonly AcpmuxRow[], rows: readonly AcpmuxRow[]): boolean {
   let at = rows.length - 1;
   for (let index = turn.length - 1; index >= 0; index -= 1) {
-    const row = turn[index]!;
+    const drew = turn[index]!;
+    if (isGroupLine(drew)) continue;
+    const row = rowCopyOf(drew) ?? drew;
     while (at >= 0 && rows[at] !== row) {
       if (rows[at]!.kind === "user" && row.kind !== "user") return false;
       at -= 1;
@@ -149,6 +162,13 @@ function turnOf(turn: readonly AcpmuxRow[], rows: readonly AcpmuxRow[]): boolean
     at -= 1;
   }
   return true;
+}
+
+/// Whether `turn` draws `row` other than as it is: a copy of it, or, for a subagent group, a line
+/// made of the groups (`turnOf`).
+function drawsFrom(turn: readonly AcpmuxRow[], row: AcpmuxRow): boolean {
+  const group = isSubagentGroup(row);
+  return turn.some((drew) => rowCopyOf(drew) === row || (group && isGroupLine(drew)));
 }
 
 /// What the transcript drew of the running turn (VirtualTranscript, after liveThought.ts
