@@ -6449,7 +6449,15 @@ jobs:
             published
             exit 0
           fi
-          python3 scripts/ci/nightly_next_signer_admission.py acquire --wait-seconds 21600 --public-owner-status &
+          # A forced build waits its turn; any other run whose source another live run is building is a
+          # duplicate: that run publishes this source, so this one ends now instead of holding a runner and
+          # the feed alarm until it can find the source published. published=true skips the build and retry.
+          # A plain string, not an array: bash 3.2 (a macOS runner's /bin/bash) treats an empty array as unbound under set -u.
+          duplicate=''
+          [[ "$FORCE_BUILD" == 'true' ]] || duplicate='--exit-if-building'
+          # The script's copy comes from cmux-infra by pin bump; until that copy has the flag, wait as before.
+          grep -q -- '--exit-if-building' scripts/ci/nightly_next_signer_admission.py || duplicate=''
+          python3 scripts/ci/nightly_next_signer_admission.py acquire --wait-seconds 21600 --public-owner-status ${duplicate:+"$duplicate"} &
           acquire=$!
           every=${ADMIT_PUBLISHED_EVERY_S:-300}
           while kill -0 "$acquire" 2>/dev/null; do
@@ -6462,7 +6470,14 @@ jobs:
               exit 0
             fi
           done
-          wait "$acquire"
+          rc=0
+          wait "$acquire" || rc=$?
+          if [[ "$rc" == 4 ]]; then
+            echo "::notice::Another live run is building source $BUILD_SHA and publishes it; this run ends as a duplicate"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$rc" == 0 ]] || exit "$rc"
           if same; then
             published
           else
