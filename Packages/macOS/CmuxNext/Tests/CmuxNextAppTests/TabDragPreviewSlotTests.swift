@@ -8,9 +8,11 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// A tab dragged over another pane's tab bar previews where it lands: in a gap of its own width, its ghost drawn in
-/// that gap. In a crowded bar the gap took the squeezed width of the bar's tabs, so the ghost's picture was squeezed
-/// too; and over a bar at the top of a screen the ghost hung below the bar.
+/// A tab dragged over another pane's tab bar previews where it lands: in a gap as wide as that bar's tabs, its ghost
+/// drawn in that gap as a tab of that width. The ghost's picture used to be scaled into the gap, squeezed in a crowded
+/// bar; then the gap kept the dragged tab's own width, which hid the narrower tabs it passed and left the bar a second
+/// layout for the drop. Now the gap is one of the bar's tabs and the ghost is drawn again for the width it shows at
+/// (`TabDragIsATabOfItsStripTests`). And over a bar at the top of a screen the ghost hung below the bar.
 @MainActor @Suite(.serialized, .closesItsWindows,
                  .enabled(if: !NSScreen.screens.isEmpty || ProcessInfo.processInfo.environment["CMUX_TEST_REQUIRE_GUI"] == "1",
                           "the drag tests need a display"))
@@ -27,20 +29,20 @@ struct TabDragPreviewSlotTests {
         return (shown, strip)
     }
 
-    @Test func aDraggedTabOpensAGapOfItsOwnWidthInACrowdedBar() throws {
+    @Test func aDraggedTabOpensAGapAsWideAsTheBarsTabsInACrowdedBar() throws {
         let (shown, strip) = try Self.crowded(24)
         defer { shown.end() }
         let point = shown.window.convertPoint(toScreen: strip.convert(CGPoint(x: strip.bounds.midX, y: strip.bounds.midY), to: nil))
-        let squeezed = try #require(strip.dropHitTest(screenPoint: point, payload: .tab(id: "incoming", sourceStripID: UUID()))?.ghostFrame)
-        strip.dropExited()
         let width: CGFloat = 180
-        try #require(squeezed.width < width - 1, "the bar is not crowded: an unsized gap is \(squeezed.width) wide")
-        let sized = try #require(strip.dropHitTest(screenPoint: point, payload: .tab(id: "incoming", sourceStripID: UUID(), width: width))?.ghostFrame)
-        #expect(abs(sized.width - width) <= 0.5, "the gap is \(sized.width) wide, not the dragged tab's \(width)")
+        let gap = try #require(strip.dropHitTest(screenPoint: point, payload: .tab(id: "incoming", sourceStripID: UUID(), width: width))?.ghostFrame)
+        try #require(gap.width < width - 1, "SETUP: the bar is not crowded: its gap is \(gap.width) wide, the dragged tab \(width)")
         let laidOut = try #require(strip.result.slot(TabStripView.placeholderID), "the bar shows no gap")
-        #expect(abs(laidOut.width - width) <= 0.5, "the bar lays its gap out \(laidOut.width) wide, not \(width)")
+        #expect(abs(laidOut.width - gap.width) <= 0.5, "the bar lays its gap out \(laidOut.width) wide and proposes \(gap.width)")
+        let tabs = strip.result.slots.filter { $0.isFlexible && $0.id != TabStripView.placeholderID }
+        let beside = try #require(tabs.first, "SETUP: the bar has no tab")
+        #expect(abs(laidOut.width - beside.width) <= 1, "the gap is \(laidOut.width) wide, the bar's tabs \(beside.width)")
         strip.dropExited()
-        #expect(strip.groups.phantomTabWidth == nil, "the gap's width outlived the drag")
+        #expect(strip.result.slot(TabStripView.placeholderID) == nil, "the gap outlived the drag")
     }
 
     /// The ghost's panel stays where it is put when its shadow room reaches above the screen's visible area (a tab bar

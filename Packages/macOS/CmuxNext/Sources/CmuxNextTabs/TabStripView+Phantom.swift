@@ -20,9 +20,15 @@ extension TabStripView {
     /// Opens (or moves) a spring-animated gap for an external tab drag at
     /// `screenPoint` and returns the target. Closes the gap and returns nil
     /// when the point is not over this strip. Call on every pointer move.
+    ///
+    /// The gap is a tab of this strip: as wide as the strip's tabs are with one more, whatever width the dragged tab
+    /// had in the strip it came from (as the common browsers do). So the drop moves and resizes no tab but the dropped
+    /// one, and a wide tab's card never hides the narrower tabs it passes. The gap used to keep the dragged tab's own
+    /// width: the strip laid its tabs out a second time at the drop, and a card far wider than the tabs under it
+    /// covered the one it passed whole.
     @discardableResult
-    public func updatePhantom(atScreenPoint screenPoint: CGPoint, width: CGFloat? = nil) -> TabStripDropTarget? {
-        showPhantom(atScreenPoint: screenPoint, groupWidth: nil, tabWidth: width)
+    public func updatePhantom(atScreenPoint screenPoint: CGPoint) -> TabStripDropTarget? {
+        showPhantom(atScreenPoint: screenPoint, groupWidth: nil)
     }
 
     /// Call when the session commits a tab drop on this strip, before or
@@ -34,9 +40,9 @@ extension TabStripView {
     }
 
     /// `card`: where the drag's card of the tab stands at the release, in the tabs' clip (nil: no card). The arriving
-    /// tab then starts at the card's left edge and width, not at the gap's. The card is the tab's own picture at the
-    /// width it had in its old strip: let go beside the gap, or over a slot of another width, a start at the gap showed
-    /// one tab at two places and two widths, the card on its way to the gap and the tab under it on its way from there.
+    /// tab then starts at the card's left edge and width, not at the gap's. The card follows the pointer and takes the
+    /// gap's width over frames: let go beside the gap, or before it has that width, a start at the gap showed one tab
+    /// at two places and two widths, the card on its way to the gap and the tab under it on its way from there.
     func commitPhantom(tabID: TabID, from card: CGRect?) {
         phantomPoint = nil
         guard let index = dropPlaceholderIndex, let slot = result.slot(Self.placeholderID) else { return }
@@ -75,7 +81,6 @@ extension TabStripView {
         dropPlaceholderIndex = nil
         dropPlaceholderGroup = nil
         groups.phantomWidth = nil
-        groups.phantomTabWidth = nil
         sync(fromModel: false)
     }
 
@@ -86,14 +91,13 @@ extension TabStripView {
         dropPlaceholderIndex = nil
         dropPlaceholderGroup = nil
         groups.phantomWidth = nil
-        groups.phantomTabWidth = nil
         relayout(animated: !reduceMotion)
     }
 
     // MARK: - Shared
 
-    func showPhantom(atScreenPoint screenPoint: CGPoint, groupWidth: CGFloat?, tabWidth: CGFloat? = nil) -> TabStripDropTarget? {
-        guard let target = target(atScreenPoint: screenPoint, verticalSlop: nil, groupWidth: groupWidth, tabWidth: tabWidth) else {
+    func showPhantom(atScreenPoint screenPoint: CGPoint, groupWidth: CGFloat?) -> TabStripDropTarget? {
+        guard let target = target(atScreenPoint: screenPoint, verticalSlop: nil, groupWidth: groupWidth) else {
             hidePhantom()
             return nil
         }
@@ -101,12 +105,10 @@ extension TabStripView {
         setHovered(nil)
         setHoveredChip(nil)
         hoverCards.dismiss(.action)
-        if target.index != dropPlaceholderIndex || target.groupID != dropPlaceholderGroup || groupWidth != groups.phantomWidth
-            || tabWidth != groups.phantomTabWidth {
+        if target.index != dropPlaceholderIndex || target.groupID != dropPlaceholderGroup || groupWidth != groups.phantomWidth {
             dropPlaceholderIndex = target.index
             dropPlaceholderGroup = target.groupID
             groups.phantomWidth = groupWidth
-            groups.phantomTabWidth = tabWidth
             relayout(animated: !reduceMotion)
         }
         return target
@@ -122,7 +124,7 @@ extension TabStripView {
         }
     }
 
-    func target(atScreenPoint screenPoint: CGPoint, verticalSlop: CGFloat?, groupWidth: CGFloat?, tabWidth: CGFloat? = nil) -> TabStripDropTarget? {
+    func target(atScreenPoint screenPoint: CGPoint, verticalSlop: CGFloat?, groupWidth: CGFloat?) -> TabStripDropTarget? {
         let verticalSlop = verticalSlop ?? Metrics.space4
         guard let window, !isHiddenOrHasHiddenAncestor else { return nil }
         let point = convert(window.convertPoint(fromScreen: screenPoint), from: nil)
@@ -131,7 +133,7 @@ extension TabStripView {
         }
         let resolved = resolvePhantom(at: point, groupWidth: groupWidth)
         var items = baseLayoutItems()
-        let placeholder = TabLayoutItem(id: Self.placeholderID, groupID: resolved.groupID, fixedWidth: groupWidth ?? tabWidth)
+        let placeholder = TabLayoutItem(id: Self.placeholderID, groupID: resolved.groupID, fixedWidth: groupWidth)
         items.insertPlaceholder(placeholder, atTabIndex: resolved.index)
         let layout = TabLayoutEngine.layout(items: items, availableWidth: viewportWidth, style: model.style, metrics: metrics)
         guard let slot = layout.slot(Self.placeholderID) else { return nil }

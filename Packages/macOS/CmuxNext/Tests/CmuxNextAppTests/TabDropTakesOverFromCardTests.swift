@@ -49,14 +49,13 @@ import Testing
         Drop(count: 3, index: 3, carried: 120, offset: 0),
     ]
 
-    /// Opens the gap of a tab `carried` wide at `index`, as a drag over the strip does; the card's rect in the tabs'
-    /// clip when it is let go `offset` from the gap.
+    /// Opens the gap at `index`, as a drag over the strip does (a tab of the strip, as wide as its tabs); the rect, in
+    /// the tabs' clip, of a card `carried` wide let go `offset` from the gap: a card still on its way from the width
+    /// its tab had in its old strip, or let go beside the gap.
     static func gap(at index: Int, carried: CGFloat, offset: CGFloat, in strip: TabStripView) throws -> CGRect {
         strip.dropPlaceholderIndex = index
-        strip.groups.phantomTabWidth = carried
         strip.relayout(animated: false)
         let slot = try #require(strip.result.slot(TabStripView.placeholderID), "SETUP: the strip holds no gap")
-        try #require(abs(slot.width - carried) < edge, "SETUP: the gap is \(slot.width) wide, not the carried \(carried)")
         try #require(TabCloseMotionTests.moveKeys(strip).isEmpty, "SETUP: a strip move runs before the drop")
         return CGRect(x: strip.scrollMapping.viewX(slot.x, isPinned: false) + offset, y: 0, width: carried, height: 30)
     }
