@@ -488,10 +488,17 @@ final class ChatScrollBench: NSObject {
     // MARK: Frames
 
     @objc private func tick(_ link: CADisplayLink) {
+        // The `reopen` pass's rest: the chat is left and opened again, so the transcript the bench
+        // drove is gone or off screen. The bench only listens (the `block` lines) until the step's time is up.
+        if stepIndex >= 0, steps[stepIndex].name == "leaveAndComeBack",
+           port.scrollView?.window == nil, link.timestamp - stepStart < steps[stepIndex].seconds {
+            return
+        }
         guard let scrollView = port.scrollView, let list = port.list, let surface = port.surface else {
-            return finish(error: "the transcript went away")
+            return finish(error: stepIndex >= 0 && steps[stepIndex].name == "leaveAndComeBack" ? nil : "the transcript went away")
         }
         guard scrollView.window != nil else {
+            if stepIndex >= 0, steps[stepIndex].name == "leaveAndComeBack" { return finish(error: nil) }
             offScreenFrames += 1
             if offScreenFrames > 600 { finish(error: "the transcript left the screen") }
             return
