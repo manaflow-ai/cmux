@@ -125,9 +125,9 @@ jobs:
         run: |
           [ -f .cmux-infra-sha ] && exit 0
           d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
-          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
-            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
-          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b ci-infra/stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux.git --reference-if-able /var/lib/cmux-git/cmux.git https://github.com/manaflow-ai/cmux.git "$d" 2>/dev/null; then
+            python3 -I "$d/scripts/ci/infra_overlay.py" --src "$d"
+          else echo "::warning::ci-infra/stable unreachable: using the host last copy"; python3 -I "$o/last/scripts/ci/infra_overlay.py" --src "$o/last" --no-save; fi
 
       # The push base is not in a depth-2 clone; fetch it alone (an unknown one runs everything). `all` runs every
       # subarea with nothing to fetch (web_subareas.EVERY_SUBAREA).
@@ -427,9 +427,9 @@ jobs:
         run: |
           [ -f .cmux-infra-sha ] && exit 0
           d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
-          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
-            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
-          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b ci-infra/stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux.git --reference-if-able /var/lib/cmux-git/cmux.git https://github.com/manaflow-ai/cmux.git "$d" 2>/dev/null; then
+            python3 -I "$d/scripts/ci/infra_overlay.py" --src "$d"
+          else echo "::warning::ci-infra/stable unreachable: using the host last copy"; python3 -I "$o/last/scripts/ci/infra_overlay.py" --src "$o/last" --no-save; fi
 
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
@@ -582,9 +582,9 @@ jobs:
         run: |
           [ -f .cmux-infra-sha ] && exit 0
           d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
-          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
-            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
-          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b ci-infra/stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux.git --reference-if-able /var/lib/cmux-git/cmux.git https://github.com/manaflow-ai/cmux.git "$d" 2>/dev/null; then
+            python3 -I "$d/scripts/ci/infra_overlay.py" --src "$d"
+          else echo "::warning::ci-infra/stable unreachable: using the host last copy"; python3 -I "$o/last/scripts/ci/infra_overlay.py" --src "$o/last" --no-save; fi
 
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
@@ -702,7 +702,7 @@ jobs:
     # (pr-pipeline.yml); a push, dispatch, the post-merge batch and a pull request into any other base still run it
     # here. Web status counts the skip as fine only on such a pull request.
     if: ${{ inputs.web == 'true' && needs.web-subarea-scope.outputs.production_build == 'true' && (inputs.only == '' || inputs.only == 'web-production-build') && (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_XL || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     defaults:
       run:
@@ -718,9 +718,9 @@ jobs:
         run: |
           [ -f .cmux-infra-sha ] && exit 0
           d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
-          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
-            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
-          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b ci-infra/stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux.git --reference-if-able /var/lib/cmux-git/cmux.git https://github.com/manaflow-ai/cmux.git "$d" 2>/dev/null; then
+            python3 -I "$d/scripts/ci/infra_overlay.py" --src "$d"
+          else echo "::warning::ci-infra/stable unreachable: using the host last copy"; python3 -I "$o/last/scripts/ci/infra_overlay.py" --src "$o/last" --no-save; fi
 
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
@@ -820,9 +820,9 @@ jobs:
         run: |
           [ -f .cmux-infra-sha ] && exit 0
           d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
-          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
-            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
-          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b ci-infra/stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux.git --reference-if-able /var/lib/cmux-git/cmux.git https://github.com/manaflow-ai/cmux.git "$d" 2>/dev/null; then
+            python3 -I "$d/scripts/ci/infra_overlay.py" --src "$d"
+          else echo "::warning::ci-infra/stable unreachable: using the host last copy"; python3 -I "$o/last/scripts/ci/infra_overlay.py" --src "$o/last" --no-save; fi
 
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
@@ -940,9 +940,9 @@ jobs:
         run: |
           [ -f .cmux-infra-sha ] && exit 0
           d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
-          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
-            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
-          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b ci-infra/stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux.git --reference-if-able /var/lib/cmux-git/cmux.git https://github.com/manaflow-ai/cmux.git "$d" 2>/dev/null; then
+            python3 -I "$d/scripts/ci/infra_overlay.py" --src "$d"
+          else echo "::warning::ci-infra/stable unreachable: using the host last copy"; python3 -I "$o/last/scripts/ci/infra_overlay.py" --src "$o/last" --no-save; fi
 
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
@@ -1095,7 +1095,7 @@ jobs:
     # web-browser job); a push, dispatch, the post-merge batch and a pull request into any other base still run them
     # here. Web status counts the skip as fine only on such a pull request.
     if: ${{ inputs.web == 'true' && needs.web-subarea-scope.outputs.instant == 'true' && (inputs.only == '' || inputs.only == 'web-instant-navigation') && (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_XL || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     defaults:
       run:
@@ -1111,9 +1111,9 @@ jobs:
         run: |
           [ -f .cmux-infra-sha ] && exit 0
           d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
-          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
-            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
-          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b ci-infra/stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux.git --reference-if-able /var/lib/cmux-git/cmux.git https://github.com/manaflow-ai/cmux.git "$d" 2>/dev/null; then
+            python3 -I "$d/scripts/ci/infra_overlay.py" --src "$d"
+          else echo "::warning::ci-infra/stable unreachable: using the host last copy"; python3 -I "$o/last/scripts/ci/infra_overlay.py" --src "$o/last" --no-save; fi
 
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
@@ -1309,9 +1309,9 @@ jobs:
         run: |
           [ -f .cmux-infra-sha ] && exit 0
           d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
-          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
-            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
-          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b ci-infra/stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux.git --reference-if-able /var/lib/cmux-git/cmux.git https://github.com/manaflow-ai/cmux.git "$d" 2>/dev/null; then
+            python3 -I "$d/scripts/ci/infra_overlay.py" --src "$d"
+          else echo "::warning::ci-infra/stable unreachable: using the host last copy"; python3 -I "$o/last/scripts/ci/infra_overlay.py" --src "$o/last" --no-save; fi
 
       # The run's one manifest, from web-subarea-scope. No fallback: a shard
       # that split without it would disagree with its siblings.
@@ -2339,9 +2339,9 @@ jobs:
         run: |
           [ -f .cmux-infra-sha ] && exit 0
           d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
-          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
-            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
-          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b ci-infra/stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux.git --reference-if-able /var/lib/cmux-git/cmux.git https://github.com/manaflow-ai/cmux.git "$d" 2>/dev/null; then
+            python3 -I "$d/scripts/ci/infra_overlay.py" --src "$d"
+          else echo "::warning::ci-infra/stable unreachable: using the host last copy"; python3 -I "$o/last/scripts/ci/infra_overlay.py" --src "$o/last" --no-save; fi
 
       - name: Download the base reds
         continue-on-error: true
@@ -2586,9 +2586,9 @@ jobs:
         run: |
           [ -f .cmux-infra-sha ] && exit 0
           d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
-          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
-            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
-          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b ci-infra/stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux.git --reference-if-able /var/lib/cmux-git/cmux.git https://github.com/manaflow-ai/cmux.git "$d" 2>/dev/null; then
+            python3 -I "$d/scripts/ci/infra_overlay.py" --src "$d"
+          else echo "::warning::ci-infra/stable unreachable: using the host last copy"; python3 -I "$o/last/scripts/ci/infra_overlay.py" --src "$o/last" --no-save; fi
 
       # Each head shard's artifact in a folder of its own name (no merge-multiple: every shard has the same file names).
       - name: Download head webview results
@@ -3222,9 +3222,9 @@ jobs:
         run: |
           [ -f .cmux-infra-sha ] && exit 0
           d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
-          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
-            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
-          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b ci-infra/stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux.git --reference-if-able /var/lib/cmux-git/cmux.git https://github.com/manaflow-ai/cmux.git "$d" 2>/dev/null; then
+            python3 -I "$d/scripts/ci/infra_overlay.py" --src "$d"
+          else echo "::warning::ci-infra/stable unreachable: using the host last copy"; python3 -I "$o/last/scripts/ci/infra_overlay.py" --src "$o/last" --no-save; fi
 
       - name: Download the run's durations
         id: durations-download
@@ -3300,9 +3300,9 @@ jobs:
         run: |
           [ -f .cmux-infra-sha ] && exit 0
           d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
-          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
-            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
-          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b ci-infra/stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux.git --reference-if-able /var/lib/cmux-git/cmux.git https://github.com/manaflow-ai/cmux.git "$d" 2>/dev/null; then
+            python3 -I "$d/scripts/ci/infra_overlay.py" --src "$d"
+          else echo "::warning::ci-infra/stable unreachable: using the host last copy"; python3 -I "$o/last/scripts/ci/infra_overlay.py" --src "$o/last" --no-save; fi
 
       - name: Download this push's results
         id: history-download
@@ -3455,9 +3455,9 @@ jobs:
         run: |
           [ -f .cmux-infra-sha ] && exit 0
           d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
-          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
-            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
-          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b ci-infra/stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux.git --reference-if-able /var/lib/cmux-git/cmux.git https://github.com/manaflow-ai/cmux.git "$d" 2>/dev/null; then
+            python3 -I "$d/scripts/ci/infra_overlay.py" --src "$d"
+          else echo "::warning::ci-infra/stable unreachable: using the host last copy"; python3 -I "$o/last/scripts/ci/infra_overlay.py" --src "$o/last" --no-save; fi
 
       - name: Install Rust
         run: ./scripts/install-rust-ci.sh
@@ -3590,9 +3590,9 @@ jobs:
         run: |
           [ -f .cmux-infra-sha ] && exit 0
           d="${RUNNER_TEMP:-/tmp}/cmux-infra-stable"; o="$HOME/.cache/cmux-infra-overlay"; rm -rf "$d"
-          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux-infra.git --reference-if-able /var/lib/cmux-git/cmux-infra.git https://github.com/manaflow-ai/cmux-infra.git "$d" 2>/dev/null; then
-            python3 -I "$d/cmux/infra_overlay.py" --src "$d"
-          else echo "::warning::cmux-infra stable unreachable: using the host last copy"; python3 -I "$o/$(cat "$o/last-stable")/cmux/infra_overlay.py" --no-network; fi
+          if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 -b ci-infra/stable --reference-if-able /Users/Shared/cmux-build-fleet/git/cmux.git --reference-if-able /var/lib/cmux-git/cmux.git https://github.com/manaflow-ai/cmux.git "$d" 2>/dev/null; then
+            python3 -I "$d/scripts/ci/infra_overlay.py" --src "$d"
+          else echo "::warning::ci-infra/stable unreachable: using the host last copy"; python3 -I "$o/last/scripts/ci/infra_overlay.py" --src "$o/last" --no-save; fi
 
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
