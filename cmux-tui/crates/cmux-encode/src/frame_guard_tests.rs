@@ -219,6 +219,74 @@ fn in_motion_a_floor_a_qp_or_two_off_stays_and_each_frame_still_fits() {
     assert!(changes <= 6, "the floor changed on {changes} of 60 frames");
 }
 
+/// Sends `n` frames of 1080p churn through `guard` against an encoder that, unbound, codes at
+/// `natural` QP and fills 90% of `budget` there (the regular encoder at a generous rate); a
+/// floor only raises its QP. Returns each frame's share of the budget and the floors set.
+fn churn(guard: &mut FrameGuard, budget: usize, natural: i32, n: usize) -> (Vec<f64>, Vec<i32>) {
+    const P1080: u64 = 1920 * 1080;
+    let k = 0.9 * budget as f64 * 2f64.powf(f64::from(natural) / 6.0) / P1080 as f64;
+    let mut shares = Vec::new();
+    let mut floors = Vec::new();
+    for _ in 0..n {
+        let floor = guard.before(P1080, budget);
+        let qp = floor.max(natural);
+        let bytes = P1080 as f64 * k * 2f64.powf(-f64::from(qp) / 6.0);
+        guard.after(P1080, bytes.round() as usize);
+        shares.push(bytes / budget as f64);
+        floors.push(floor);
+    }
+    (shares, floors)
+}
+
+#[test]
+fn ultra_at_a_generous_budget_spends_most_of_it_with_a_steady_floor() {
+    // 1080p at 100 Mbps and 60 fps: a 208 KB budget. The regular encoder wants QP 1-8 on
+    // churn there. Standard's model (unbound at QP 24, a floor of 12-18 held) kept those
+    // frames at a quarter to two fifths of the budget: about 20 Mbps against the target.
+    let budget = 208_333;
+    for natural in [1, 3, 6, 8] {
+        let mut guard = FrameGuard::new(Tuning::ULTRA);
+        let (shares, floors) = churn(&mut guard, budget, natural, 60);
+        let settled = &shares[20..];
+        let mean = settled.iter().sum::<f64>() / settled.len() as f64;
+        assert!(mean >= 0.5, "QP {natural}: {mean:.2} of the budget, floors {:?}", &floors[50..]);
+        assert!(shares.iter().all(|&s| s <= 1.0), "QP {natural}: {shares:?}");
+        // Each MinAllowedFrameQP change costs an encode about 3 ms: the floor settles.
+        let changes = floors[20..].windows(2).filter(|w| w[0] != w[1]).count();
+        assert!(changes <= 2, "QP {natural}: {changes} floor changes, {:?}", &floors[20..]);
+    }
+}
+
+#[test]
+fn standards_tuning_is_the_guard_as_it_was() {
+    let standard = FrameGuard::default().tuning();
+    assert_eq!(standard, Tuning::STANDARD);
+    assert_eq!(
+        (standard.unbound_qp, standard.min_floor, standard.hold_floor_max),
+        (24, MIN_FLOOR, HOLD_FLOOR_MAX)
+    );
+    assert_eq!(FrameGuard::for_profile(false).tuning(), Tuning::STANDARD);
+    assert_eq!(FrameGuard::for_profile(true).tuning(), Tuning::ULTRA);
+    // Standard's low-latency encoder never codes under about QP 16, so its held floor costs
+    // it nothing; only ultra's regular encoder lost rate to it.
+    let (shares, _) = churn(&mut FrameGuard::default(), 208_333, 16, 60);
+    let mean = shares[20..].iter().sum::<f64>() / 40.0;
+    assert!(mean >= 0.5, "{mean:.2}");
+}
+
+#[test]
+fn ultra_still_fits_noise_in_motion_and_after_a_still_screen() {
+    let mut guard = FrameGuard::new(Tuning::ULTRA);
+    let budget = 208_333;
+    // Full-screen noise wants about QP 30 at this budget: every frame within it.
+    let (shares, _) = churn(&mut guard, budget, 30, 20);
+    assert!(shares.iter().all(|&s| s <= 1.0), "{shares:?}");
+    // The first changed frame after a still screen is sized from the high side, as on standard.
+    guard.still();
+    let first = guard.before(1920 * 1080, budget);
+    assert!(first >= 28, "{first}");
+}
+
 #[test]
 fn a_floor_one_under_the_wanted_stays_and_two_under_rises() {
     let mut guard = FrameGuard::default();

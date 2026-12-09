@@ -49,6 +49,44 @@ pub const PEAK_DECAY: f64 = 0.7;
 const UNBOUND_QP: i32 = 24;
 /// How much of the running `k` the newest frame sets (the rest is the running value).
 const LEARN: f64 = 0.8;
+/// Ultra's QP for a frame no floor bound: the regular hardware encoder an ultra session runs
+/// codes screen content at QP 11-15 at a generous rate (videotoolbox.rs), not standard's 24.
+/// Taking 24 read its `k` about 4x too large, and the next floor came out about 12 QP high.
+pub const ULTRA_UNBOUND_QP: i32 = 12;
+
+/// How a profile's encoder behaves, for the guard's model. Standard's (the [`Default`]): its
+/// low-latency encoder codes unbound frames near QP 24, and a floor under [`MIN_FLOOR`] is
+/// none. Ultra's ([`Tuning::ULTRA`]): the regular encoder codes them near
+/// [`ULTRA_UNBOUND_QP`], any predicted floor is set, and no floor holds when it should fall.
+/// On a loopback churn run at a 53-150 Mbps target, ultra encoded about 20 Mbps: a floor of
+/// 12-18 held against an encoder that wanted QP 6-8, and a frame came out at a quarter to
+/// two fifths of its budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tuning {
+    /// The QP a frame is taken to have been coded at when no floor bound it.
+    pub unbound_qp: i32,
+    /// Below this the guard sets no floor.
+    pub min_floor: i32,
+    /// A floor at or under this stays when the next frame wants a lower one (or none).
+    pub hold_floor_max: i32,
+}
+
+impl Tuning {
+    /// Standard's low-latency encoder (the guard as it was).
+    pub const STANDARD: Self =
+        Self { unbound_qp: UNBOUND_QP, min_floor: MIN_FLOOR, hold_floor_max: HOLD_FLOOR_MAX };
+    /// Ultra's regular encoder. Its frame budget (DataRateLimits) is what bounds the rate, so
+    /// the guard only trims a frame the model says passes [`FILL`] of it: the predicted floor
+    /// is set even when low (a stable low floor costs no MinAllowedFrameQP change, where
+    /// falling to none and back flapped every frame), and none is held.
+    pub const ULTRA: Self = Self { unbound_qp: ULTRA_UNBOUND_QP, min_floor: 1, hold_floor_max: 0 };
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self::STANDARD
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct FrameGuard {
@@ -64,15 +102,28 @@ pub struct FrameGuard {
     /// The screen was still before the next changed frame (none came yet, a frame with no
     /// damage, or [`Self::still`]).
     still: bool,
+    /// The profile's encoder model ([`Tuning`]).
+    tuning: Tuning,
 }
 
 impl Default for FrameGuard {
     fn default() -> Self {
-        Self { k: FIRST_K, peak: FIRST_K, floor: 0, learned: false, still: true }
+        Self::new(Tuning::STANDARD)
     }
 }
 
 impl FrameGuard {
+    /// A guard for a profile's encoder: [`Tuning::STANDARD`] (the [`Default`]) or
+    /// [`Tuning::ULTRA`].
+    pub fn new(tuning: Tuning) -> Self {
+        Self { k: FIRST_K, peak: FIRST_K, floor: 0, learned: false, still: true, tuning }
+    }
+
+    /// The guard for a session: ultra's tuning when `ultra`, else standard's.
+    pub fn for_profile(ultra: bool) -> Self {
+        Self::new(if ultra { Tuning::ULTRA } else { Tuning::STANDARD })
+    }
+
     /// The QP floor for the next frame: `changed` pixels of damage, `budget` bytes. 0 is none.
     /// A frame with no damage marks the screen still. A floor rises at once; one at or under
     /// [`HOLD_FLOOR_MAX`] holds rather than falling (a floor only makes a frame smaller).
@@ -84,7 +135,7 @@ impl FrameGuard {
         }
         let k = self.sizing_k();
         self.still = false;
-        self.floor = self.held(floor_for(k, changed, budget));
+        self.floor = self.held(floor_for(k, changed, budget, self.tuning.min_floor));
         self.floor
     }
 
@@ -96,7 +147,7 @@ impl FrameGuard {
         if self.floor == 0 || wanted == self.floor {
             return wanted;
         }
-        if wanted < self.floor && self.floor <= HOLD_FLOOR_MAX {
+        if wanted < self.floor && self.floor <= self.tuning.hold_floor_max {
             return self.floor;
         }
         if wanted > 0 && (wanted - RISE_SLACK..=wanted + FALL_SLACK).contains(&self.floor) {
@@ -117,7 +168,7 @@ impl FrameGuard {
         if changed == 0 || bytes == 0 {
             return;
         }
-        let qp = if self.floor > 0 { self.floor } else { UNBOUND_QP };
+        let qp = if self.floor > 0 { self.floor } else { self.tuning.unbound_qp };
         let observed = bytes as f64 / changed as f64 * 2f64.powf(f64::from(qp) / 6.0);
         if self.learned {
             self.k = LEARN * observed + (1.0 - LEARN) * self.k;
@@ -155,11 +206,16 @@ impl FrameGuard {
     pub fn peak(&self) -> f64 {
         self.peak
     }
+
+    /// The profile's encoder model this guard sizes frames with.
+    pub fn tuning(&self) -> Tuning {
+        self.tuning
+    }
 }
 
 /// The lowest QP at which `changed` pixels of content `k` fit [`FILL`] of `budget`, 0 when that
-/// is under [`MIN_FLOOR`].
-fn floor_for(k: f64, changed: u64, budget: usize) -> i32 {
+/// is under `min_floor` ([`MIN_FLOOR`] on standard).
+fn floor_for(k: f64, changed: u64, budget: usize, min_floor: i32) -> i32 {
     if changed == 0 {
         return 0;
     }
@@ -169,7 +225,7 @@ fn floor_for(k: f64, changed: u64, budget: usize) -> i32 {
         return 0;
     }
     let qp = (6.0 * (at_zero / target).log2()).ceil() as i32;
-    if qp < MIN_FLOOR { 0 } else { qp.min(MAX_QP) }
+    if qp < min_floor.max(1) { 0 } else { qp.min(MAX_QP) }
 }
 
 /// The most bytes a keyframe of `pixels` should take: 15/32 of a byte per pixel, 972 KB at

@@ -936,7 +936,8 @@ impl VideoToolbox {
         }
         self.ultra = on;
         self.refine_next = false;
-        self.guard = FrameGuard::default();
+        // Each profile's encoder codes an unbound frame at its own QP (frame_guard::Tuning).
+        self.guard = FrameGuard::for_profile(on);
         self.last_guarded_pts = None;
         self.idr_floor = ULTRA_IDR_MIN_QP;
         self.name = session_name(self.baseline, on);
