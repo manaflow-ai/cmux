@@ -104,14 +104,14 @@ class TimelineTests(unittest.TestCase):
             broken.write_text("{not json")
             for args in (["--log-json", str(broken)], ["--xcresult", str(Path(temp) / "none.xcresult")]):
                 result = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/xcode_build_timeline.py"), *args],
-                                        capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
+                                        capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, stdin=subprocess.DEVNULL)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("no timeline", result.stderr)
             good = Path(temp) / "good.json"
             good.write_text(json.dumps(LOG))
             out = Path(temp) / "metrics/build-timeline.json"
             subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/xcode_build_timeline.py"),
-                            "--log-json", str(good), "--json", str(out)], check=True, capture_output=True)
+                            "--log-json", str(good), "--json", str(out)], check=True, capture_output=True, stdin=subprocess.DEVNULL)
             self.assertEqual(json.loads(out.read_text())["kinds"]["swift-compile (real)"]["tasks"], 1)
 
     def test_the_scheme_compile_writes_a_result_bundle_and_prints_the_timeline(self):

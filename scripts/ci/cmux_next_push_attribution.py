@@ -422,6 +422,11 @@ def main(argv: list[str]) -> int:
     """
     try:
         return attribute(argv)
+    except pr_status.QuotaSpent as error:
+        print(f"Attribution skipped: GitHub's API rate limit refused a read ({error}); "
+              "the next push run attributes this red.")
+        git_only_suspects(argv)
+        return 0
     except subprocess.CalledProcessError as error:
         if not rate_limited(error):
             raise

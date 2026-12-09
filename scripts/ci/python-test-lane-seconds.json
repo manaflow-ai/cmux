@@ -11,7 +11,6 @@
   "tests/test_claude_wrapper_mutual_shim_loop.py": 7.8,
   "tests/test_claude_wrapper_node_options_survives_tmpdir_purge.py": 0.6,
   "tests/test_claude_wrapper_shim_root_survives_tmpdir_change.py": 1.1,
-  "tests/test_claude_wrapper_subrouter_resume_marker.py": 6.7,
   "tests/test_claude_wrapper_user_binary_resolution.py": 2.5,
   "tests/test_cli_claude_teams_env.py": 2.3,
   "tests/test_cli_claude_teams_existing_shim.py": 1.1,

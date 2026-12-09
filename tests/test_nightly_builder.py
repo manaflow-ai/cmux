@@ -82,7 +82,7 @@ class GateRoleTest(unittest.TestCase):
         return subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_builder.py"), "admit", *args],
                               env={**env, "PATH": os.environ.get("PATH", ""),
                                    "NIGHTLY_BUILDER_LOG": os.devnull},
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_admits_the_gate_daemon_tests(self):
         ok, reason = nb.admit(gate_env(), free_bytes=100 * GIB, role="next-gate")
