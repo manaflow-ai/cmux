@@ -3016,6 +3016,138 @@
         }
       }
     },
+    "remote.failed.chatNeedsComputerWorkspace": {
+      "comment": "Refusal: New Chat beside a terminal of another computer in a workspace of this Mac; the argument is that computer’s name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A new chat on %@ opens only in a workspace on that computer for now."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تُفتح الدردشة الجديدة على %@ حاليًا في مساحة عمل على ذلك الكمبيوتر فقط."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Novi chat na %@ se za sada otvara samo u radnom prostoru na tom računaru."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En ny chat på %@ åbner indtil videre kun i et arbejdsområde på den computer."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein neuer Chat auf %@ öffnet sich vorerst nur in einem Workspace auf diesem Computer."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Por ahora, un chat nuevo en %@ solo se abre en un espacio de trabajo de ese ordenador."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pour l’instant, une nouvelle discussion sur %@ s’ouvre uniquement dans un espace de travail de cet ordinateur."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Per ora una nuova chat su %@ si apre solo in un workspace su quel computer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ の新しいチャットは、現在はそのコンピュータ上のワークスペースでのみ開けます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការជជែកថ្មីនៅលើ %@ បើកបានតែក្នុងកន្លែងធ្វើការនៅលើកុំព្យូទ័រនោះប៉ុណ្ណោះសម្រាប់ពេលនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@의 새 채팅은 현재 그 컴퓨터의 작업 공간에서만 열립니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En ny chat på %@ åpnes foreløpig bare i et arbeidsområde på den datamaskinen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nowy czat na %@ otwiera się na razie tylko w obszarze roboczym na tym komputerze."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Por enquanto, um novo chat em %@ só abre em um espaço de trabalho nesse computador."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Новый чат на %@ пока открывается только в рабочем пространстве на этом компьютере."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แชทใหม่บน %@ เปิดได้เฉพาะในพื้นที่ทำงานบนคอมพิวเตอร์เครื่องนั้นในตอนนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ üzerindeki yeni bir sohbet şimdilik yalnızca o bilgisayardaki bir çalışma alanında açılır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Новий чат на %@ поки що відкривається лише в робочому просторі на цьому комп’ютері."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiện tại, cuộc trò chuyện mới trên %@ chỉ mở trong không gian làm việc trên máy tính đó."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前，%@ 上的新聊天只能在该电脑上的工作区中打开。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前，%@ 上的新聊天只能在該電腦上的工作區中開啟。"
+          }
+        }
+      }
+    },
     "remote.failed.notConnected": {
       "extractionState": "manual",
       "localizations": {

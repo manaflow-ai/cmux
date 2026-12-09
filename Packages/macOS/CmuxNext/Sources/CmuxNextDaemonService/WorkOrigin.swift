@@ -1,0 +1,31 @@
+public import CmuxNextDaemon
+
+/// A connected computer other than the pane's own (remote-spaces-DESIGN.md D3): it exists only for a daemon that is
+/// connected and named, and the spawns of new work beside a tab take only this, so an unresolved or offline computer
+/// cannot get a terminal or a chat.
+public struct ConnectedMachine {
+    public let daemon: DaemonService
+    public let connection: DaemonConnection
+    public let session: String
+    @MainActor public init?(_ daemon: DaemonService?) {
+        guard let daemon, let connection = daemon.connection, let session = daemon.identity?.sessionID else { return nil }
+        self.daemon = daemon
+        self.connection = connection
+        self.session = session
+    }
+}
+
+/// The computer new work beside a tab starts on (remote-spaces-DESIGN.md D3, S13): the pane's own (`home`, whose
+/// folder rules are NewTerminalStart's), another connected one in the tab's folder there, or one not connected (refused,
+/// never This Mac instead).
+public enum WorkOrigin {
+    case home
+    case machine(ConnectedMachine, name: String, folder: String?)
+    case notConnected(name: String)
+
+    /// The connected computer's daemon and the tab's folder there, for ``machine(_:name:folder:)``; nil otherwise.
+    public var remote: (daemon: DaemonService, folder: String?)? {
+        guard case .machine(let machine, _, let folder) = self else { return nil }
+        return (machine.daemon, folder)
+    }
+}

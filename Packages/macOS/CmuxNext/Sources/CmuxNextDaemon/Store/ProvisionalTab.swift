@@ -62,6 +62,15 @@ public struct ProvisionalTab: Sendable, Hashable {
         TabSnapshot(surface: surface, tabResourceID: ResourceID(rawValue: id), terminalID: terminal, kind: .pty, cwd: cwd)
     }
 
+    /// The stand-in of a new tab of another computer's terminal in a split (`new-remote-terminal-tab {split}`,
+    /// `remote-terminal-tab-split-v1`): it names `ref`, a terminal id the client chose, so its pane shows at once and
+    /// attaches when that computer has made the terminal.
+    public func remoteTerminal(_ ref: RemoteTerminalRef, title: String) -> TabSnapshot {
+        var snapshot = TabSnapshot(surface: surface, tabResourceID: ResourceID(rawValue: id), kind: .remoteTerminal, title: title)
+        snapshot.remote = ref
+        return snapshot
+    }
+
     public static func isProvisional(_ id: String) -> Bool { id.hasPrefix(idPrefix) }
 
     /// Whether `surface` is a provisional tab's (never a daemon surface).

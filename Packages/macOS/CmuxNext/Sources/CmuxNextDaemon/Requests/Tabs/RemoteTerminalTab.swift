@@ -12,10 +12,10 @@ extension NewRemoteTerminalTabRequest {
         }
     }
 
-    public init(_ ref: RemoteTerminalRef, pane: PaneID? = nil, title: String? = nil, size: CellSize? = nil) {
+    public init(_ ref: RemoteTerminalRef, pane: PaneID? = nil, title: String? = nil, size: CellSize? = nil, split: ConversationTabSplit? = nil) {
         self.init(
             sessionID: ref.sessionID, terminalID: ref.terminalID, sessionName: ref.sessionName,
-            pane: pane, title: title, cols: size?.cols, rows: size?.rows
+            pane: pane, title: title, cols: size?.cols, rows: size?.rows, split: split
         )
     }
 }

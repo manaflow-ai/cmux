@@ -24,6 +24,9 @@ public struct BrowserTabSplitCommand: Sendable {
     public let engine: String?
     /// Its browser profile id (with `engine`); nil is `default`.
     public let profile: String?
+    /// Set: the tab is another computer's terminal `remote` (`new-remote-terminal-tab {pane, split}`,
+    /// `remote-terminal-tab-split-v1`), not a page, and its stand-in shows `url` as its title.
+    public private(set) var remote: RemoteTerminalRef?
 
     /// - Parameters:
     ///   - pane: the pane the split is made from.
@@ -39,6 +42,18 @@ public struct BrowserTabSplitCommand: Sendable {
         self.insertion = insertion
         self.engine = engine
         self.profile = profile
+    }
+
+    /// A tab of another computer's terminal `ref` straight in a new split of `pane`, its stand-in titled `title`: the
+    /// split shows in the caller's turn, before that computer has made the terminal (``isServed(remoteTerminalsBy:)``).
+    public init(pane: CmuxNextDaemon.PaneID, direction: SplitDirection, remote ref: RemoteTerminalRef, title: String) {
+        self.init(pane: pane, direction: direction, url: title)
+        remote = ref
+    }
+
+    /// Whether `daemon` makes a remote-terminal tab straight in a split, under the client's pane id.
+    @MainActor public static func isServed(remoteTerminalsBy daemon: DaemonService) -> Bool {
+        daemon.supports(DaemonCapability.remoteTerminalTabSplit.rawValue) && daemon.supports(DaemonCapability.splitClientKeys.rawValue)
     }
 
     /// Whether `daemon` opens a browser tab straight into a split; else the caller makes it in
@@ -77,7 +92,7 @@ public struct BrowserTabSplitCommand: Sendable {
             : (insertion?.sizing ?? layout?.splitSizingChanges(splitting: shown, axis: direction == .right ? .horizontal : .vertical) ?? [])
         let sizing = changes.isEmpty ? nil : layout?.showSplitSizing(changes)
         let tab = ProvisionalTab(), handOver = engine == nil ? nil : handOver
-        let provisional = ProvisionalPane(holding: tab.browser(url, engine: engine, profile: profile))
+        let provisional = ProvisionalPane(holding: remote.map { tab.remoteTerminal($0, title: url) } ?? tab.browser(url, engine: engine, profile: profile))
             .wrapping(insertion?.around)
             .sized(atomicPolicy)
         minted?(provisional.paneID)
