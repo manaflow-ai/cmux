@@ -48,9 +48,6 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     private var handler: PageHostHandler?
     /// Messages of the ``fireAndForget`` handlers. The host checks the sender's page origin.
     public var onMessage: ((PageHostMessage, String, Any) -> Void)?
-    /// Called once, when the first trusted message arrives: the page reached the host.
-    public var onFirstMessage: (() -> Void)?
-    private var reachedHost = false
     /// What waits to run in the page, in order.
     private var scripts: [Push] = []
     /// False once a page call could not be sent or was not answered: this bridge pushes over DevTools from then on.
@@ -83,8 +80,6 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// The sender asks out now, one per context: the messages of a context that arrive while its
     /// ask is out wait for that ask instead of each sending its own.
     private var senderAsks: [Int: Task<ChromiumPageHostWire.Sender?, Never>] = [:]
-    /// Test hook after a second caller has joined an in-flight sender ask.
-    var onSenderAskJoined: (() -> Void)?
     /// Which documents the kept senders are of: a commit or a renderer's end starts a new one, and an
     /// ask that answers after that keeps nothing (a new renderer may number its contexts again).
     private var senderEpoch = 0
@@ -388,12 +383,10 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         let request = PageHostMessage(frameURL: sender.url, isMainFrame: sender.isTop, body: message.body, json: message.json)
         if message.name != PageHostTrust.handlerName {
             guard fireAndForget.contains(message.name), request.isMainFrame else { return }
-            noteReached()
             onMessage?(request, message.name, message.body)
             return
         }
         guard let handler, let seq = message.seq else { return }
-        noteReached()
         let reply = await handler(request)
         guard self.handler != nil else { return }
         let expression = ChromiumPageHostWire.resolveExpression(seq: seq, reply: reply)
@@ -410,7 +403,6 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         if let known = senders[context] { return known }
         let epoch = senderEpoch
         if let out = senderAsks[context] {
-            onSenderAskJoined?()
             let sender = await out.value
             return epoch == senderEpoch ? sender : nil
         }
@@ -479,10 +471,4 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     var fireAndForgetRounds = 3
     /// The spacing of those rounds: about 250 ms, 1 s, then 4 s, jittered, so pages that failed together never re-ask together.
     var fireAndForgetBackoff = Backoff(initial: .milliseconds(250), maximum: .seconds(4), multiplier: 4)
-
-    private func noteReached() {
-        guard !reachedHost else { return }
-        reachedHost = true
-        onFirstMessage?()
-    }
 }
