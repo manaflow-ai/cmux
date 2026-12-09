@@ -177,7 +177,8 @@ fn long_chat(id: &str, turns: usize, markers: bool) -> (Arc<Hub>, Arc<Session>) 
         if markers {
             hub.append(&session, "mux", "turn_started", json!({"turnId": format!("t{turn}")}));
         }
-        for _ in 0..300 {
+        // 200 records a turn: one turn fits a watch's 256-record page, five do not.
+        for _ in 0..200 {
             hub.append(&session, "in", "tool_call_update", json!({"params": {"update": {}}}));
         }
         let mut reply = chunk(&format!("reply {turn}"), 0);
@@ -199,8 +200,9 @@ fn first_marker(hub: &Hub, id: &str, kind: &str) -> u64 {
 
 /// A new watch on a long chat reads from its last turn, not its first record: a watch armed
 /// on a 100k-record chat walked 400 pages, each with a watch-file write, on a core worker,
-/// and kept ls and hello waiting under the duress bench's bigchat leg. Its first verdict is
-/// still the last turn's, with that turn's reply.
+/// and kept ls and hello waiting under the duress bench's bigchat leg. It reads one page and
+/// still holds the last turn's reply and mark; an old turn wakes nothing (the first verdict is
+/// the session summary's, here a running chat's).
 #[tokio::test]
 async fn a_new_watch_on_a_long_chat_reads_only_its_last_turn() {
     for markers in [true, false] {
@@ -221,9 +223,10 @@ async fn a_new_watch_on_a_long_chat_reads_only_its_last_turn() {
         };
         let (rows, more) = collect(&hub, &mut watch, &session.id).await.unwrap();
         assert!(!more, "the last turn fits one page");
-        assert_eq!(rows.len(), 1, "{rows:?}");
-        assert!(rows[0].contains("is ready") && rows[0].contains("reply 4"), "{rows:?}");
-        assert!(!rows[0].contains("reply 3"), "{rows:?}");
+        assert!(rows.is_empty(), "{rows:?}");
+        let read = &watch.cursors[&session.id];
+        assert_eq!(read.reply, "reply 4", "markers {markers}");
+        assert!(read.turn_mark.contains("t4"), "{}", read.turn_mark);
     }
 }
 
