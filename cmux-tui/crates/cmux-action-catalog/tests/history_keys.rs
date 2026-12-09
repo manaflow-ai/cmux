@@ -53,8 +53,12 @@ fn cmd_brackets_never_run_go_back_or_go_forward() {
         assert!(history.is_empty(), "Cmd-{key} runs location history: {history:?}");
         for (id, _) in &on_key {
             let action = find(id).unwrap_or_else(|| panic!("{id} is a binding, not a catalog key"));
-            assert!(action.requires.contains(&"browserFocused") || *id == "nextSurface" || *id == "prevSurface",
-                "Cmd-{key} = {id} must be browser-scoped history or pane switching");
+            assert!(
+                action.requires.contains(&"browserFocused")
+                    || *id == "nextSurface"
+                    || *id == "prevSurface",
+                "Cmd-{key} = {id} must be browser-scoped history or pane switching"
+            );
         }
     }
 }
@@ -62,9 +66,16 @@ fn cmd_brackets_never_run_go_back_or_go_forward() {
 #[test]
 fn cmd_brackets_switch_surfaces_only_for_content_outside_browser_pages() {
     for (key, id) in [("[", "prevSurface"), ("]", "nextSurface")] {
-        let binding = bindings::TAB_CYCLE_ALIASES.iter().find(|binding| {
-            binding.command == id && binding.keys.first().is_some_and(|shortcut| shortcut.key == key && shortcut.modifiers == CMD)
-        }).expect("plain Cmd bracket surface alias");
+        let binding = bindings::TAB_CYCLE_ALIASES
+            .iter()
+            .find(|binding| {
+                binding.command == id
+                    && binding
+                        .keys
+                        .first()
+                        .is_some_and(|shortcut| shortcut.key == key && shortcut.modifiers == CMD)
+            })
+            .expect("plain Cmd bracket surface alias");
         assert_eq!(binding.when, Some("focus == content && !browserFocused"));
     }
 }
