@@ -34,7 +34,10 @@ type Entry = { readonly from: AcpmuxRow; readonly to: AcpmuxRow; readonly seq: n
 /// `moved`: another bypass changed a row of `shape.turn` since `shape.shaped` was made of it.
 type Drawn = {
   readonly shape: LiveTurnShape;
-  readonly line: AcpmuxRow;
+  /// Undefined when the turn's work is drawn open with no live line under it (the concluding shape
+  /// once the final answer came, `liveTurnShapes`): a change then must leave every shaped row the
+  /// same or move only rows the transcript drew (`callOnly`).
+  readonly line: AcpmuxRow | undefined;
   readonly basis: AcpmuxSnapshot;
   readonly moved?: boolean;
   /// The turn's work drawn open: the running turn's rows the transcript drew, by id (`drewLiveLine`).
@@ -152,7 +155,9 @@ export function drewLiveLine(rows: readonly AcpmuxRow[] | undefined): void {
   const closed = drewUnderClosedFold();
   const open = closed || !rows ? undefined : runningTurnRows(rows);
   if (ahead) {
-    if (line && line === entry?.from && (closed ? !drawn?.open : drawn?.open && sameRows(drawn.open, open))) return;
+    // With no line drawn, only open rows went ahead (`setOpenRows`): the same open rows still stand.
+    const sameLine = line ? line === entry?.from : drawn !== undefined && drawn.line === undefined;
+    if (sameLine && (closed ? !drawn?.open : drawn?.open && sameRows(drawn.open, open))) return;
     drawn = undefined;
     lost = `ahead-flush(${!line ? "noline" : line !== entry?.from ? "line" : "open"})`;
     ahead = false;
@@ -173,16 +178,18 @@ export function drewLiveLine(rows: readonly AcpmuxRow[] | undefined): void {
     // transcript drew each of its shaped rows. Before, such a draw (another row, the connection)
     // let the turn go, and the next call under the open fold redrew the pane: 61 of 613 pane
     // commits a replay window under load (replay-under-load RENDERS=1, `nodrawn(open:stamp)`).
+    // With no live line under the open work (the turn's concluding shape: its final answer came),
+    // the turn's rows still are the transcript's own. Before, each thought chunk or call then redrew
+    // the whole pane: 232 of 687 pane renders a replay window under load (bench replay-under-load
+    // RENDERS=1, `nodrawn(open:open:noline)`; goal renderer-main-busy).
     drawn =
-      line && basis && shape && drewShaped(shape.shaped, open) && turnOf(shape.turn, basis.rows)
+      basis && shape && drewShaped(shape.shaped, open) && turnOf(shape.turn, basis.rows)
         ? { shape, line, basis, open }
         : undefined;
     if (acpmuxPerf.enabled && drawn && shape!.stamp !== stamp) acpmuxPerf.render("open:kept-stale-stamp");
     if (!drawn)
       lost = `open:${
-        !line
-          ? "noline"
-          : !basis
+        !basis
             ? "nobasis"
             : !shape
               ? "noshape"
@@ -354,7 +361,7 @@ export function callOnly(
   previous: AcpmuxSnapshot,
   next: AcpmuxSnapshot,
   followed = false,
-): { line: AcpmuxRow; rows: readonly (readonly [AcpmuxRow, AcpmuxRow])[] } | undefined {
+): { line: AcpmuxRow | undefined; rows: readonly (readonly [AcpmuxRow, AcpmuxRow])[] } | undefined {
   if (!drawn) return missed(`nodrawn(${closedNow() ? "closed" : "open"}:${lost})`);
   if (drawn.open && !followed) return missed("open/unfollowed");
   if (drawn.basis !== previous) return missed("basis");
@@ -387,7 +394,8 @@ export function callOnly(
   const shaped = liveTurnShapes.reshape(shape, turn);
   const old = drawn.moved ? liveTurnShapes.reshape(shape, shape.turn) : shape.shaped;
   if (shaped.length !== old.length) return missed("shapedlen");
-  const last = shaped.length - 1;
+  // With no line drawn every shaped row is compared, the last too: nothing draws a line.
+  const last = drawn.line ? shaped.length - 1 : shaped.length;
   // Every other row the same in each value, as `steadyRows` keeps a drawn row: a renderer may draw
   // from fields its version does not cover (transcript/RowFrame.tsx `RowContent`), so the same
   // version is not enough. Under the open fold a row may change in place: the row the transcript
@@ -399,8 +407,8 @@ export function callOnly(
     if (!drew) return missed(`row${row}/${last}:${shaped[row]!.kind}`);
     rows.push([drew, shaped[row]!]);
   }
-  const line = shaped[last]!;
-  if (line.id !== LIVE_THINKING || line.kind !== THINKING) return missed("noline");
+  const line = drawn.line ? shaped[last]! : undefined;
+  if (line && (line.id !== LIVE_THINKING || line.kind !== THINKING)) return missed("noline");
   drawn = { ...drawn, shape: { ...shape, turn, shaped }, basis: next, moved: false };
   return { line, rows };
 }
@@ -439,17 +447,19 @@ export function callMiss(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): string
 
 /// The pane kept its snapshot for a hidden call: the line the transcript drew is `line` now.
 export function setLiveLine(line: AcpmuxRow): void {
-  if (!drawn) return;
-  const kept = entry?.from === drawn.line ? entry : undefined;
+  // No line drawn (the open work's concluding shape): nothing draws one.
+  const from = drawn?.line;
+  if (!from) return;
+  const kept = entry?.from === from ? entry : undefined;
   // A call that leaves the line's words, counts and look as they are (a read's end under one that runs
   // on, its status only) draws nothing new: the line keeps its render and reads `line` at its next one.
   // Before, every hidden call drew the line again (`content` 1 a tool_call record).
-  if (drawsSame(kept?.to ?? drawn.line, line)) {
-    entry = { from: drawn.line, to: line, seq: kept?.seq ?? 0 };
+  if (drawsSame(kept?.to ?? from, line)) {
+    entry = { from, to: line, seq: kept?.seq ?? 0 };
     ahead = true;
     return;
   }
-  entry = { from: drawn.line, to: line, seq: (seq += 1) };
+  entry = { from, to: line, seq: (seq += 1) };
   ahead = true;
   whenSettled("call-line", () => {
     for (const listener of listeners) listener();
