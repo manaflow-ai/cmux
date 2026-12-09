@@ -14,14 +14,18 @@ import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { AppleMark } from "@/app/[locale]/components/apple-mark";
 import { GitHubButton } from "@/app/[locale]/components/github-button";
-import {
-  ctaButtonBase,
-  ctaButtonDefaultSize,
-  ctaButtonStyle,
-} from "@/app/[locale]/components/cta-styles";
 import { NextShot } from "./next-shot";
 import { LiveDemo } from "./live-demo/live-demo";
+import {
+  ClaudeMark,
+  GeminiMark,
+  OpenAIMark,
+  OpenCodeMark,
+} from "./live-demo/brand-marks";
 import { DemoSlides } from "./demo-slides";
+import { FeatureShowcases } from "./feature-showcases";
+import { UseCasesBand } from "./use-cases-band";
+import "./next-landing.css";
 
 export async function generateMetadata({
   params,
@@ -58,10 +62,6 @@ export async function generateMetadata({
   };
 }
 
-// The order follows the cmux 1.0 launch pitch: everything you use in one app
-// (terminals, browser, extensions, sidebar and Spaces, layout, agent chats,
-// the iPhone app, open source), then the layout details, notification rings
-// and programmability; everything else is one line near the bottom.
 const ONE_APP = [
   "ghostty",
   "chromium",
@@ -72,6 +72,7 @@ const ONE_APP = [
   "phone",
   "open",
 ] as const;
+
 const LAYOUT = [
   "workspaces",
   "tabs",
@@ -83,6 +84,7 @@ const LAYOUT = [
   "docks",
   "templates",
 ] as const;
+
 const RINGS = ["jump", "any", "clear"] as const;
 const PROGRAMMABLE = ["cli", "socket", "mcp", "scripts", "config"] as const;
 const MORE = [
@@ -95,12 +97,8 @@ const MORE = [
   "sidebar",
 ] as const;
 
-// Each demo is a real capture of cmux NEXT NIGHTLY (light and dark) from the
-// fleet capture rig; `shot` is the file stem under /public/next.
 const DEMOS = [
   { key: "browser", shot: "browser" },
-  // Real use, from the team's own screenshots: agents beside their terminals,
-  // a chat beside the diff it makes, and the New Tab box.
   { key: "agentsSide", shot: "agents-side" },
   { key: "diff", shot: "diff" },
   { key: "newTab", shot: "newtab" },
@@ -158,10 +156,9 @@ function internal(href: string) {
   };
 }
 
-/** Every tag a FAQ answer may use. */
 const faqTags = {
   code: (chunks: ReactNode) => (
-    <code className="text-xs bg-code-bg px-1.5 py-0.5 rounded">{chunks}</code>
+    <code className="text-xs bg-code-bg px-1.5 py-0.5 rounded font-mono">{chunks}</code>
   ),
   ghosttyLink: external("https://github.com/ghostty-org/ghostty"),
   layoutLink: internal(nextEditionHref("/docs/layout")),
@@ -188,45 +185,120 @@ const faqTags = {
   ),
 };
 
-function SectionTitle({ children }: { children: ReactNode }) {
+function BrowserChipIcon() {
   return (
-    <h2 className="text-xs font-medium text-muted tracking-tight mb-3">{children}</h2>
+    <svg width="17" height="17" viewBox="0 0 135.47 135.47" aria-hidden="true">
+      <path
+        d="m67.733 67.733 29.33 16.933-29.33 50.8c37.408 0 67.733-30.325 67.733-67.733 0-12.341-3.3168-23.901-9.0837-33.867h-58.65z"
+        fill="#afccf9"
+      />
+      <path
+        d="m67.733-1e-6c-25.07 0-46.942 13.63-58.654 33.875l29.324 50.792 29.33-16.933v-33.867h58.65c-11.714-20.24-33.583-33.867-58.65-33.867z"
+        fill="#1767d1"
+      />
+      <path
+        d="m0 67.733c0 37.408 30.324 67.733 67.733 67.733l29.33-50.8-29.33-16.933-29.33 16.933-29.324-50.792c-5.7637 9.9632-9.0794 21.519-9.0794 33.858"
+        fill="#679ef5"
+      />
+      <path
+        d="m101.6 67.733c0 18.704-15.163 33.867-33.867 33.867-18.704 0-33.867-15.163-33.867-33.867s15.163-33.867 33.867-33.867c18.704 0 33.867 15.163 33.867 33.867"
+        fill="#fff"
+      />
+      <path
+        d="m95.25 67.733c0 15.197-12.32 27.517-27.517 27.517-15.197 0-27.517-12.32-27.517-27.517 0-15.197 12.32-27.517 27.517-27.517 15.197 0 27.517 12.32 27.517 27.517"
+        fill="#1a74e7"
+      />
+    </svg>
   );
 }
 
-function Bullets({ items }: { items: { key: string; title: string; body: string }[] }) {
+function HeroSubtitle({ isEnglish, fallback }: { isEnglish: boolean; fallback: string }) {
+  if (!isEnglish) {
+    return <p className="next-subtitle text-pretty">{fallback}</p>;
+  }
   return (
-    <ul className="space-y-3 text-[15px]" style={{ lineHeight: 1.275 }}>
+    <p className="next-subtitle">
+      Ghostty{" "}
+      <span className="next-chip next-chip-ghostty next-chip-tilt-l" aria-hidden="true">
+        <img
+          src="/next/live/ghostty-icon.png"
+          alt=""
+          width={31}
+          height={31}
+          className="next-chip-ghostty-img"
+          draggable={false}
+        />
+      </span>{" "}
+      terminals, a Chromium{" "}
+      <span className="next-chip next-chip-chromium next-chip-tilt-r" aria-hidden="true">
+        <BrowserChipIcon />
+      </span>{" "}
+      browser,
+      <br className="hidden sm:inline" /> and the agents{" "}
+      <span className="next-chip-stack" aria-hidden="true">
+        <span className="next-chip next-chip-tilt-l">
+          <ClaudeMark size={14} />
+        </span>
+        <span className="next-chip next-chip-tilt-s">
+          <OpenAIMark size={14} className="text-foreground" />
+        </span>
+        <span className="next-chip next-chip-tilt-r">
+          <GeminiMark size={14} idSuffix="hero" />
+        </span>
+        <span className="next-chip next-chip-tilt-s">
+          <OpenCodeMark size={12} className="text-foreground" />
+        </span>
+      </span>{" "}
+      you already use, side by side.
+    </p>
+  );
+}
+
+function SectionBand({
+  id,
+  title,
+  children,
+}: {
+  id?: string;
+  title: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section id={id} className="next-band next-band-grid">
+      <div className="next-band-aside">
+        <h2 className="next-band-title">{title}</h2>
+      </div>
+      <div className="min-w-0">{children}</div>
+    </section>
+  );
+}
+
+function EditorialGrid({
+  items,
+}: {
+  items: { key: string; title: string; body: string }[];
+}) {
+  return (
+    <ul className="next-editorial-grid">
       {items.map(({ key, title, body }) => (
-        <li key={key} className="flex gap-3">
-          <span className="text-muted shrink-0">-</span>
-          <span>
-            <strong className="font-medium">{title}</strong>{" "}
-            <span className="text-muted">{body}</span>
-          </span>
+        <li key={key} className="next-editorial-item">
+          <strong className="next-editorial-heading">{title}</strong>
+          <p className="next-editorial-body">{body}</p>
         </li>
       ))}
     </ul>
   );
 }
 
-/**
- * cmux NEXT landing page, the home page of the cmux NEXT copy of the site
- * (app/lib/next-edition.ts). It keeps the cmux.com home page layout (one text
- * column, bullet one-liners, wide product shots) and leads with everything
- * cmux puts in one app, then layout, notification rings and programmability.
- */
 export default function NextLandingPage() {
   const t = useTranslations("next");
+  const tagline = t("landing.tagline");
+  const isEnglish = tagline === "The workspace for coding with agents.";
 
-  const download = (
-    <a
-      href={CMUX_NEXT_DOWNLOAD_PATH}
-      className={`${ctaButtonBase} ${ctaButtonDefaultSize}`}
-      style={ctaButtonStyle}
-    >
+  const downloadCta = (
+    <a href={CMUX_NEXT_DOWNLOAD_PATH} className="next-cta-primary">
       <AppleMark />
-      {t("download")}
+      <span>{t("download")}</span>
     </a>
   );
 
@@ -245,98 +317,85 @@ export default function NextLandingPage() {
   };
 
   return (
-    <div className="min-h-screen overflow-x-clip">
+    <div className="next-page min-h-screen overflow-x-clip bg-background text-foreground">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
           __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      <SiteHeader section={nextEditionShortName()} edition="next" />
+      <SiteHeader section={nextEditionShortName()} edition="next" editorial />
 
-      <main className="w-full max-w-2xl mx-auto px-6 py-16 sm:py-24">
-        <div className="flex items-center gap-4 mb-10">
-          <img
-            src="/next/icon-96.webp"
-            // Decorative: the heading beside it already names the app.
-            alt=""
-            width={48}
-            height={48}
-            className="rounded-xl"
-          />
-          <h1 className="text-2xl font-semibold tracking-tight">{`cmux ${nextEditionShortName()}`}</h1>
-        </div>
+      <main className="next-frame">
+        {/* Editorial centered hero matched to Radius's restraint & breathing room */}
+        <section className="next-hero">
+          <div className="next-hero-copy">
+            <h1 className="next-h1">{tagline}</h1>
 
-        <p className="text-lg leading-relaxed mb-3 text-foreground text-balance">
-          {t("landing.tagline")}
-        </p>
-        <p
-          className="text-base text-muted text-pretty lg:-mr-32 xl:-mr-48"
-          style={{ lineHeight: 1.5 }}
-        >
-          {t("landing.subtitle")}
-        </p>
-        <p className="mt-3 text-[15px] font-medium text-foreground">{t("landing.proof")}</p>
+            <HeroSubtitle isEnglish={isEnglish} fallback={t("landing.subtitle")} />
 
-        <div
-          className="flex flex-wrap items-center gap-3"
-          style={{ marginTop: 21, marginBottom: 10 }}
-        >
-          {download}
-          <GitHubButton location="next" />
-        </div>
-        <p className="text-[13px] text-muted mb-4">
-          {t("landing.requirements")} ·{" "}
-          <Link href={nextEditionHref("/docs")} className={linkClass}>
-            {t("landing.docsLink")}
-          </Link>
-        </p>
+            <div className="next-hero-actions">{downloadCta}</div>
 
-        {/* Wide live demo: bleeds past the text column like the home page
-            screenshot, capped at the capture's native 1100px width. It is
-            the hero capture, drawn live and animated; without JavaScript the
-            capture itself shows. */}
-        <div className="mt-10 mb-12 relative left-1/2 -translate-x-1/2 w-[min(1100px,100vw_-_3rem)]">
-          <LiveDemo label={withNextEditionName(t("landing.heroAlt"))} />
-          <noscript>
-            <div className="absolute inset-0">
-              <NextShot name="hero" alt={withNextEditionName(t("landing.heroAlt"))} eager />
+            <p className="next-hero-meta">
+              <span className="text-foreground/85 font-medium">{t("landing.proof")}</span>
+              {" · "}
+              <Link href={nextEditionHref("/docs")} className={linkClass}>
+                {t("landing.docsLink")}
+              </Link>
+            </p>
+          </div>
+
+          {/* Scenic Bierstadt painterly stage framing the interactive, animated cmux NEXT window */}
+          <div className="next-hero-stage">
+            <div className="next-hero-art" aria-hidden="true" />
+            <div className="next-hero-art-bottom" aria-hidden="true" />
+            <div className="next-hero-window-wrap">
+              <LiveDemo label={withNextEditionName(t("landing.heroAlt"))} />
+              <noscript>
+                <div className="absolute inset-0">
+                  <NextShot name="hero" alt={withNextEditionName(t("landing.heroAlt"))} eager />
+                </div>
+              </noscript>
             </div>
-          </noscript>
-        </div>
+          </div>
+        </section>
 
-        <section className="mb-10">
-          <SectionTitle>{t("landing.oneApp.title")}</SectionTitle>
-          <Bullets
+        <FeatureShowcases />
+
+        <UseCasesBand />
+
+        <SectionBand title={t("landing.oneApp.title")}>
+          <EditorialGrid
             items={ONE_APP.map((key) => ({
               key,
               title: t(`landing.oneApp.items.${key}.title`),
               body: t(`landing.oneApp.items.${key}.body`),
             }))}
           />
-        </section>
+        </SectionBand>
 
-        <section className="mb-12">
-          <SectionTitle>{t("landing.layout.title")}</SectionTitle>
-          <Bullets
+        <SectionBand title={t("landing.layout.title")}>
+          <EditorialGrid
             items={LAYOUT.map((key) => ({
               key,
               title: t(`landing.layout.items.${key}.title`),
               body: t(`landing.layout.items.${key}.body`),
             }))}
           />
-        </section>
+        </SectionBand>
 
-        <section className="mb-16">
+        <section className="next-band py-16 sm:py-20">
           <DemoSlides
-            title={<SectionTitle>{t("landing.demosTitle")}</SectionTitle>}
+            title={<h2 className="next-band-title">{t("landing.demosTitle")}</h2>}
             previousLabel={t("landing.demosPrevious")}
             nextLabel={t("landing.demosNext")}
           >
             {DEMOS.map(({ key, shot }) => (
               <figure key={key}>
-                <NextShot name={shot} alt={t(`landing.demos.${key}.alt`)} />
-                <figcaption className="mt-3 text-[15px] text-muted">
+                <div className="next-shot-mat">
+                  <NextShot name={shot} alt={t(`landing.demos.${key}.alt`)} />
+                </div>
+                <figcaption className="mt-3.5 text-[14.5px] leading-[1.5] text-muted">
                   {t(`landing.demos.${key}.caption`)}
                 </figcaption>
               </figure>
@@ -344,73 +403,87 @@ export default function NextLandingPage() {
           </DemoSlides>
         </section>
 
-        <section className="mb-10">
-          <SectionTitle>{t("landing.rings.title")}</SectionTitle>
-          <p className="text-[15px] mb-3" style={{ lineHeight: 1.5 }}>
+        <SectionBand title={t("landing.rings.title")}>
+          <p className="max-w-[60ch] text-[15.5px] leading-[1.6] text-foreground/90 text-pretty">
             {t("landing.rings.body")}
           </p>
-          <ul className="space-y-2 text-[15px] text-muted" style={{ lineHeight: 1.4 }}>
+          <ul className="next-rings-grid">
             {RINGS.map((key) => (
-              <li key={key} className="flex gap-3">
-                <span className="shrink-0">-</span>
-                <span>{t(`landing.rings.items.${key}`)}</span>
+              <li key={key} className="next-ring-card">
+                <p className="next-editorial-body">{t(`landing.rings.items.${key}`)}</p>
               </li>
             ))}
           </ul>
-        </section>
+        </SectionBand>
 
-        <section className="mb-10">
-          <SectionTitle>{t("landing.programmable.title")}</SectionTitle>
-          <Bullets
+        <SectionBand title={t("landing.programmable.title")}>
+          <EditorialGrid
             items={PROGRAMMABLE.map((key) => ({
               key,
               title: t(`landing.programmable.items.${key}.title`),
               body: t(`landing.programmable.items.${key}.body`),
             }))}
           />
-        </section>
+        </SectionBand>
 
-        <section className="mb-12">
-          <SectionTitle>{withNextEditionName(t("landing.featuresTitle"))}</SectionTitle>
-          <ul className="grid gap-x-8 gap-y-3 text-[14px] sm:grid-cols-2" style={{ lineHeight: 1.35 }}>
-            {MORE.map((key) => (
-              <li key={key}>
-                <strong className="font-medium">{t(`landing.features.${key}.title`)}</strong>{" "}
-                <span className="text-muted">{t(`landing.features.${key}.body`)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <SectionBand title={withNextEditionName(t("landing.featuresTitle"))}>
+          <EditorialGrid
+            items={MORE.map((key) => ({
+              key,
+              title: t(`landing.features.${key}.title`),
+              body: t(`landing.features.${key}.body`),
+            }))}
+          />
+        </SectionBand>
 
-        <section id="faq" className="mb-12">
-          <SectionTitle>{t("landing.faqTitle")}</SectionTitle>
-          <div className="space-y-5 text-[15px]" style={{ lineHeight: 1.5 }}>
+        <SectionBand id="faq" title={t("landing.faqTitle")}>
+          <dl className="next-faq-list">
             {FAQ.map((key) => (
-              <div key={key}>
-                <p className="font-medium mb-1">{withNextEditionName(t(`landing.faq.${key}.q`))}</p>
-                <p className="text-muted">{t.rich(`landing.faq.${key}.a`, faqTags)}</p>
+              <div key={key} className="next-faq-row">
+                <dt className="next-faq-q">
+                  {withNextEditionName(t(`landing.faq.${key}.q`))}
+                </dt>
+                <dd className="next-faq-a">{t.rich(`landing.faq.${key}.a`, faqTags)}</dd>
               </div>
             ))}
-          </div>
-        </section>
+          </dl>
+        </SectionBand>
 
-        <section id="download" className="mb-10">
-          <SectionTitle>{t("landing.nightlyTitle")}</SectionTitle>
-          <div className="space-y-3 text-[15px] text-muted" style={{ lineHeight: 1.5 }}>
-            <p>{t("landing.nightlyBody")}</p>
-            <p>{t("description")}</p>
-            <p>
-              {t.rich("warning", {
-                githubLink: faqTags.issuesLink,
-                discordLink: faqTags.discordLink,
-              })}
+        <section
+          id="download"
+          className="next-band px-6 py-16 sm:px-10 sm:py-20"
+        >
+          <div className="mx-auto flex max-w-[640px] flex-col items-center text-center">
+            <img
+              src="/next/icon-96.webp"
+              alt=""
+              width={52}
+              height={52}
+              className="mb-4 rounded-xl shadow-[0_2px_10px_rgba(0,0,0,0.16)]"
+            />
+            <h2 className="text-[24px] font-semibold tracking-[-0.03em] text-foreground">
+              {`cmux ${nextEditionShortName()}`}
+            </h2>
+            <p className="mt-1 text-xs font-medium uppercase tracking-[0.08em] text-muted">
+              {t("landing.nightlyTitle")}
             </p>
+            <div className="mt-5 space-y-2.5 text-[14.5px] leading-[1.6] text-muted text-pretty">
+              <p>{t("landing.nightlyBody")}</p>
+              <p>{t("description")}</p>
+              <p>
+                {t.rich("warning", {
+                  githubLink: faqTags.issuesLink,
+                  discordLink: faqTags.discordLink,
+                })}
+              </p>
+            </div>
+            <p className="mt-4 text-[12.5px] text-muted">{t("landing.requirements")}</p>
+            <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+              {downloadCta}
+              <GitHubButton location="next" />
+            </div>
           </div>
         </section>
-
-        <div className="flex flex-wrap items-center justify-center gap-3 mt-12">
-          {download}
-        </div>
       </main>
     </div>
   );
