@@ -181,9 +181,15 @@ AFTER_STEP_RAN = re.compile(r"always\(\)\s*&&\s*steps\.([\w-]+)\.outcome\s*!=\s*
 SPARKLE_KEY = re.compile(r"\w*SPARKLE\w*PRIVATE_KEY")
 
 
+# #78289: most nightly.yml jobs read this one to fetch cmux-infra's scripts/ci at its ci-stable ref. It reads that one
+# private repo and nothing else, so it is no signing or routing secret and holds no step to a trusted ref.
+READ_ONLY_SECRETS = frozenset({'CI_INFRA_READ_TOKEN'})
+
+
 def reads_any_secret(value: Any) -> bool:
-    """value names a secret in any form (tests/workflow_jobs.py: secrets.X, secrets['X'], any case, toJSON(secrets))."""
-    return bool(workflow_jobs.secret_names(value))
+    """value names a secret in any form (tests/workflow_jobs.py: secrets.X, secrets['X'], any case, toJSON(secrets)),
+    other than the read-only ones."""
+    return bool(workflow_jobs.secret_names(value) - READ_ONLY_SECRETS)
 
 
 def reads_sparkle_key(value: Any) -> bool:

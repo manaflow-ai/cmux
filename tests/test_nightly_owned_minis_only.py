@@ -244,6 +244,16 @@ def sample(source: str, rng: random.Random) -> dict:
     return context
 
 
+# #78289: most nightly.yml jobs read CI_INFRA_READ_TOKEN to fetch cmux-infra's scripts/ci at its ci-stable ref. It is
+# read-only for that one private repo, so it is neither a secret that makes a job a JIT job nor one a claim must
+# precede (test_ci_signing_owned_mac.READ_ONLY_SECRETS).
+READ_ONLY_SECRETS = frozenset({"CI_INFRA_READ_TOKEN"})
+
+
+def secret_names(value) -> set:
+    return workflow_jobs.secret_names(value) - READ_ONLY_SECRETS
+
+
 def steps(name: str) -> list[dict]:
     return [step for step in JOBS[name].get("steps") or [] if isinstance(step, dict)]
 
@@ -258,11 +268,11 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 continue
             if name in HOSTED_DISPATCH_JOBS:
                 if (workflow_jobs.runs_on_cells(job) != [HOSTED_DISPATCH_RUNS_ON]
-                        or not workflow_jobs.secret_names(job) <= HOSTED_DISPATCH_SECRETS):
+                        or not secret_names(job) <= HOSTED_DISPATCH_SECRETS):
                     failures[name] = "a post-feed dispatch takes the one-job JIT VM and holds only the dispatch keys"
                 continue
             if name in VM_HOST_JOBS:
-                if job.get("runs-on") != VM_HOST_RUNS_ON[name] or workflow_jobs.secret_names(job):
+                if job.get("runs-on") != VM_HOST_RUNS_ON[name] or secret_names(job):
                     failures[name] = "a matrix cell runs only on the preflight's picked VM host and holds no secret"
                 continue
             if name in NIGHTLY_PINNED_CREDENTIALED_JOBS or name in MATRIX_CONTROL_JOBS:
@@ -271,14 +281,14 @@ class EveryJobOnOurMinis(unittest.TestCase):
                     failures[name] = "a credentialed pinned control takes the reserved label, then the nightly-only minis"
                 continue
             if name in RESERVED_MEMORY_JOBS:
-                if workflow_jobs.runs_on_cells(job) != [RESERVED_MEMORY_RUNS_ON] or workflow_jobs.secret_names(job):
+                if workflow_jobs.runs_on_cells(job) != [RESERVED_MEMORY_RUNS_ON] or secret_names(job):
                     failures[name] = "a memory-heavy control takes the reserved nightly Linux label and holds no secret"
                 continue
             if name in CMUX_LINUX_JOBS:
                 expected = NIGHTLY_PINNED_RUNS_ON if name in NIGHTLY_PINNED_JOBS else CMUX_LINUX_RUNS_ON
                 # #60803: the ghostty helper lookup reads on its own one-repo read token before github.token.
                 allowed = CMUX_LINUX_READ_SECRETS.get(name, set())
-                if workflow_jobs.runs_on_cells(job) != [expected] or not workflow_jobs.secret_names(job) <= allowed:
+                if workflow_jobs.runs_on_cells(job) != [expected] or not secret_names(job) <= allowed:
                     failures[name] = "a cmux-linux control takes only cmux-linux and holds no secret"
                 continue
             # Each matrix cell (`${{ matrix.pool }}` read as its values) is a route of its own.
@@ -348,14 +358,14 @@ class EveryJobOnOurMinis(unittest.TestCase):
                         self.assertIn(f"'{JIT_LABEL}'", route)
         for name in HOSTED_PREFLIGHT_JOBS:
             with self.subTest(job=name):
-                self.assertEqual(workflow_jobs.secret_names(JOBS[name]), set(), "the preflight holds no secret")
+                self.assertEqual(secret_names(JOBS[name]), set(), "the preflight holds no secret")
                 # issues: write only, for the nightly-next-failure notice (the job's GITHUB_TOKEN; no secret).
                 self.assertEqual(JOBS[name].get("permissions"), {"issues": "write"})
         for name in (*HOSTED_TAIL_JOBS, *HOSTED_LOOP_JOBS, *HOSTED_DISPATCH_JOBS):
             with self.subTest(job=name):
                 permissions = JOBS[name].get("permissions")
                 writes = isinstance(permissions, dict) and "write" in permissions.values()
-                self.assertTrue(workflow_jobs.secret_names(JOBS[name]) or writes,
+                self.assertTrue(secret_names(JOBS[name]) or writes,
                                 "a JIT job without a secret or a write token moves to the light runners")
 
     def test_the_hosted_loop_upload_never_reaches_a_mini(self) -> None:
@@ -466,13 +476,15 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
 
     def test_claim_gate_first_then_claim_and_clean_workdir_before_any_secret(self) -> None:
         for name in EXCLUSIVE_PUBLISHERS:
+            if name == REPUBLISH_ON_NIGHTLY_LINUX:
+                continue  # #75351: its uploads need no Mac; it takes a one-job VM, so there is no Mac to claim
             with self.subTest(job=name):
                 job_steps = steps(name)
                 gate = job_steps[0]
                 self.assertEqual(gate.get("id"), CLAIM_GATE_ID)
                 self.assertEqual(str(gate.get("run", "")).strip(), claim_gate_for("nightly.yml").strip())
                 self.assertFalse(set(gate) - {"name", "run", "shell", "id"})
-                first_secret = next(i for i, step in enumerate(job_steps) if workflow_jobs.secret_names(step))
+                first_secret = next(i for i, step in enumerate(job_steps) if secret_names(step))
                 claim = next((i for i, step in enumerate(job_steps) if CLAIM in str(step.get("run", ""))), None)
                 # Second, before any checkout: the workspace an earlier job left is emptied on an owned Mac.
                 clean = job_steps[1]
@@ -481,7 +493,7 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
                 self.assertRegex(str(clean.get("run", "")), r'find "\$ws" -mindepth 1 -maxdepth 1 -exec rm -rf')
                 self.assertIsNotNone(claim)
                 self.assertLess(claim, first_secret)
-                self.assertEqual(workflow_jobs.secret_names(JOBS[name].get("env") or {}), set())
+                self.assertEqual(secret_names(JOBS[name].get("env") or {}), set())
 
     def test_credentials_are_wiped_after_the_job(self) -> None:
         for name in EXCLUSIVE_PUBLISHERS:
