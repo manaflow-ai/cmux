@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ClaudeMark, GeminiMark, OpenAIMark, OpenCodeMark, TerminalGlyph } from "./brand-marks";
-import { Copy, Globe, Mic, Plus } from "./icons";
+import { Globe, Plus } from "./icons";
 import {
   type ChatMessage,
   type ChatWorkingState,
@@ -38,17 +38,36 @@ type Props = {
 };
 
 function ProviderInlineMark({ provider }: { provider: ModelOption["provider"] }) {
-  if (provider === "openai") return <OpenAIMark size={12} />;
-  if (provider === "gemini") return <GeminiMark size={12} idSuffix="chat" />;
-  if (provider === "opencode") return <OpenCodeMark size={11} />;
-  return <ClaudeMark size={12} />;
+  if (provider === "openai") return <OpenAIMark size={16} />;
+  if (provider === "gemini") return <GeminiMark size={16} idSuffix="chat" />;
+  if (provider === "opencode") return <OpenCodeMark size={15} />;
+  return <ClaudeMark size={16} />;
+}
+
+/** The agent pane's 24-unit action glyphs (data-icon action.copy, media.audio): 16 px, 1.875 stroke. */
+function ActionGlyph({ children }: { children: React.ReactNode }) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.875"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
 }
 
 function StepTerminalIcon() {
   return (
     <svg
-      width="13.5"
-      height="13.5"
+      width="16"
+      height="16"
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
@@ -67,18 +86,18 @@ function StepTerminalIcon() {
 function StepChevron({ open = false }: { open?: boolean }) {
   return (
     <svg
-      width="10"
-      height="10"
-      viewBox="0 0 10 10"
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.4"
+      strokeWidth="1.875"
       strokeLinecap="round"
       strokeLinejoin="round"
       className={`cm-worked-chev${open ? " open" : ""}`}
       aria-hidden="true"
     >
-      <path d="M3.5 2 6.7 5 3.5 8" />
+      <path d="M9.5 4.75 16.5 12l-7 7.25" />
     </svg>
   );
 }
@@ -358,35 +377,42 @@ export function ChatPane({
                   }}
                 >
                   {copiedId === msg.id ? (
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-                      <path d="M2 6.2 4.7 8.8 10 3.2" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
+                    <ActionGlyph>
+                      <path d="M5 12.4 9.6 17 19 7" />
+                    </ActionGlyph>
                   ) : (
-                    <Copy size={12} strokeWidth={1.6} />
+                    <ActionGlyph>
+                      <path d="M5.625 3.375H13.5c1.243 0 2.25 1.007 2.25 2.25V13.5c0 1.243-1.007 2.25-2.25 2.25H5.625a2.25 2.25 0 0 1-2.25-2.25V5.625c0-1.243 1.007-2.25 2.25-2.25Z" />
+                      <path d="M15.75 8.25h2.625c1.035 0 1.875.84 1.875 1.875v8.25c0 1.035-.84 1.875-1.875 1.875h-8.25a1.875 1.875 0 0 1-1.875-1.875V15.75" />
+                    </ActionGlyph>
                   )}
                 </button>
                 <span className="cm-act-ic" aria-hidden="true">
-                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
-                    <circle cx="4" cy="4" r="1.5" />
-                    <circle cx="12" cy="4" r="1.5" />
-                    <circle cx="8" cy="12" r="1.5" />
-                    <path d="M4 5.5v1.8a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V5.5M8 9.3v1.2" />
-                  </svg>
+                  <ActionGlyph>
+                    <circle cx="6" cy="5.5" r="2.25" />
+                    <circle cx="18" cy="5.5" r="2.25" />
+                    <circle cx="12" cy="18.5" r="2.25" />
+                    <path d="M6 7.75v1.5a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-1.5M12 12.25v4" />
+                  </ActionGlyph>
                 </span>
                 <span className="cm-act-ic" aria-hidden="true">
-                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
-                    <circle cx="8" cy="8" r="5.5" />
-                    <path d="M8 5v3.2l2 1.2" strokeLinecap="round" />
-                  </svg>
+                  <ActionGlyph>
+                    <circle cx="12" cy="12" r="8.25" />
+                    <path d="M12 7.5V12l3 1.75" />
+                  </ActionGlyph>
                 </span>
                 <span className="cm-act-ic" aria-hidden="true">
-                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
-                    <path d="M3 6.5h2.4l3-2.5v8l-3-2.5H3v-3Z" strokeLinejoin="round" />
-                    <path d="M11 6a2.8 2.8 0 0 1 0 4" strokeLinecap="round" />
-                  </svg>
+                  <ActionGlyph>
+                    <path d="M4 9.25v5.5c0 .414.336.75.75.75H7.5l4.25 3.75V4.75L7.5 8.5H4.75a.75.75 0 0 0-.75.75Z" />
+                    <path d="M14.83 9.17a4 4 0 0 1 0 5.66M17.48 6.52a7.75 7.75 0 0 1 0 10.96" />
+                  </ActionGlyph>
                 </span>
                 <span className="cm-act-ic" aria-hidden="true">
-                  ···
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="5.5" cy="12" r="1.6" />
+                    <circle cx="12" cy="12" r="1.6" />
+                    <circle cx="18.5" cy="12" r="1.6" />
+                  </svg>
                 </span>
               </div>
             </div>
@@ -398,7 +424,9 @@ export function ChatPane({
       <div className="cm-chat-composer-wrap">
         <div className="cm-chat-pill">
           <button type="button" className="cm-pill-ic-btn" aria-label="Attach context" onClick={onOpenNewTab}>
-            <Plus size={14} strokeWidth={1.7} />
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" aria-hidden="true">
+              <path d="M8 1.9v12.2M1.9 8h12.2" />
+            </svg>
           </button>
           <input
             type="text"
@@ -426,7 +454,10 @@ export function ChatPane({
             </span>
           ) : (
             <span className="cm-pill-ic-btn" aria-hidden="true">
-              <Mic size={13} strokeWidth={1.7} />
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="5.7" y="1.9" width="4.6" height="7.6" rx="2.3" />
+                <path d="M3.5 7.4a4.5 4.5 0 0 0 9 0M8 11.9v2.2" />
+              </svg>
             </span>
           )}
         </div>
@@ -450,8 +481,8 @@ export function ChatPane({
                 aria-expanded={modelPickerOpen}
               >
                 <ProviderInlineMark provider={selectedModel.provider} />
-                <b>{selectedModel.name}</b>
-                <span>{reasoning}</span>
+                <span className="cm-foot-model-name">{selectedModel.name}</span>
+                <span className="cm-foot-model-detail">{reasoning}</span>
               </button>
               <ModelPickerPopover
                 open={modelPickerOpen}

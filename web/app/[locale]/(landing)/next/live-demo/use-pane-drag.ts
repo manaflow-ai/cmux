@@ -70,8 +70,8 @@ type Params = {
   onResizeSplit: (splitId: string, ratio: number) => void;
 };
 
-const TAB_BAR_PAD_L = 6;
-const TAB_BAR_GAP = 4;
+const TAB_BAR_PAD_L = 4;
+const TAB_BAR_GAP = 3;
 
 function readTabMetrics(tabbarEl: HTMLElement): TabMetric[] {
   return Array.from(tabbarEl.querySelectorAll<HTMLElement>(".cm-tab[data-tab-id]")).map((el) => ({
@@ -229,7 +229,7 @@ function resolveBodyDropTarget(
     }
     const paneId = el.dataset.paneId;
     if (!paneId) continue;
-    const zone = computeDropZone(clientX, clientY, rect, 36 * scale);
+    const zone = computeDropZone(clientX, clientY, rect, 42 * scale);
     if (zone === "tabbar") continue;
     if (paneId === sourcePaneId) {
       const sourcePane = findPane(layout, sourcePaneId);
@@ -363,7 +363,7 @@ export function usePaneDrag({
     const s = scaleRef.current || 1;
     const tabEl = e.currentTarget;
     const tabRect = tabEl.getBoundingClientRect();
-    const tabWidth = Math.max(84, Math.min(214, tabEl.offsetWidth || tabRect.width / s));
+    const tabWidth = Math.max(64, Math.min(198, tabEl.offsetWidth || tabRect.width / s));
     const grabOffsetX = Math.max(10, Math.min(tabWidth - 10, (e.clientX - tabRect.left) / s));
     const tabbarEl = tabEl.closest<HTMLElement>(".cm-tabbar");
     const sourceTabs = tabbarEl ? readTabMetrics(tabbarEl) : [];

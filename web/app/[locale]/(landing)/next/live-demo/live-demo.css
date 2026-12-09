@@ -41,7 +41,8 @@
     system-ui, sans-serif;
   --mono: "Term Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --cm-bg: #0c0c0e;
-  --cm-pane: #0e0e10;
+  /* cmux NEXT pane and Ghostty background (hero-dark.png: 13,17,22). */
+  --cm-pane: #0d1116;
   --cm-fg: #e8eaef;
   --cm-muted: #8b8e96;
   --cm-dim: #666972;
@@ -554,46 +555,75 @@
 }
 
 .cmux-demo .cm-tabbar {
+  /* cmux NEXT pane tab strip (hero-dark.png): 30 pt pills 6 pt under the pane top, 4 pt end gap,
+     3 pt between pills (tabGap), no line under the strip. */
   position: relative;
-  height: 36px;
+  height: 42px;
   flex: none;
-  padding: 4px 6px;
+  padding: 0 4px;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 0;
   overflow: hidden;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
-}
-
-.cmux-demo .cm-chat-pane .cm-tabbar {
-  border-bottom-color: transparent;
 }
 
 .cmux-demo .cm-tab-spark {
   color: #a0a4ac;
 }
 
-.cmux-demo .cm-window.is-monet .cm-tabbar {
-  border-bottom-color: rgba(255, 255, 255, 0.08);
-}
-
 .cmux-demo .cm-tab {
-  height: 27px;
-  max-width: 214px;
+  /* TabStripMetrics at Default: 201 pt slot (198 pt pill + 1.5 pt each side), 9 pt corners,
+     16.5 pt icon box ~7.75 pt in, 7 pt icon-title gap, 14 pt title. Crowded tabs shrink evenly. */
+  position: relative;
+  box-sizing: border-box;
+  height: 30px;
+  flex: 0 1 198px;
+  width: 198px;
+  min-width: 64px;
+  margin-right: 3px;
   border: 0;
-  border-radius: 7.5px;
-  padding: 0 10px;
+  border-radius: 9px;
+  padding: 0 5px 0 7.75px;
   background: transparent;
-  color: #93969e;
+  color: #a1a4aa;
   display: inline-flex;
   align-items: center;
   gap: 7px;
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 480;
+  font-size: 14px;
+  font-weight: 400;
   cursor: pointer;
-  min-width: 0;
   transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+/* tabs.separators: a 15 pt line centered in the gap between pills and before +, hidden beside the
+   selected or hovered tab (groups-dark.png x 604). */
+.cmux-demo .cm-tab::after {
+  content: "";
+  position: absolute;
+  top: 7.5px;
+  right: -2px;
+  width: 1px;
+  height: 15px;
+  background: rgba(255, 255, 255, 0.175);
+  pointer-events: none;
+}
+
+.cmux-demo .cm-tab.on::after,
+.cmux-demo .cm-tab:hover::after,
+.cmux-demo .cm-tab.is-rail-dragging::after,
+.cmux-demo .cm-tab:has(+ .cm-tab.on)::after,
+.cmux-demo .cm-tab:has(+ .cm-tab:hover)::after,
+.cmux-demo .cm-tab:has(+ .cm-tab.is-rail-dragging)::after {
+  opacity: 0;
+}
+
+.cmux-demo .cm-tab-icbox {
+  width: 16.5px;
+  height: 16.5px;
+  flex: none;
+  display: grid;
+  place-items: center;
 }
 
 .cmux-demo .cm-tab-compact {
@@ -601,14 +631,13 @@
 }
 
 .cmux-demo .cm-tab:hover:not(.on) {
-  background: rgba(255, 255, 255, 0.045);
+  background: rgba(255, 255, 255, 0.025);
   color: #d6d9e0;
 }
 
 .cmux-demo .cm-tab.on {
-  background: rgba(255, 255, 255, 0.075);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.06);
-  color: #f0f2f6;
+  background: rgba(255, 255, 255, 0.038);
+  color: #f1f4fa;
 }
 
 .cmux-demo .cm-window.is-monet .cm-tab.on {
@@ -620,18 +649,34 @@
 }
 
 .cmux-demo .cm-tab-title {
+  flex: 1 1 auto;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
+  /* A clipped title fades out (titleFadeWidth) instead of an ellipsis. */
+  mask-image: linear-gradient(to left, transparent 0, #000 16px);
+  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 16px);
+}
+
+.cmux-demo .cm-tab .cm-tab-ic {
+  color: #74787e;
+}
+
+.cmux-demo .cm-tab.on .cm-tab-ic {
+  color: #b4b7bf;
 }
 
 .cmux-demo .cm-tab-plus {
-  width: 24px;
-  height: 24px;
+  /* The strip's + is a tab-tall square (tabBarControlSide), 6 pt after the last pill. */
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  margin-left: 3px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 9px;
   background: transparent;
-  color: #82868e;
+  color: #999ca2;
   display: grid;
   place-items: center;
   flex: none;
@@ -676,14 +721,33 @@
   background: rgba(255, 255, 255, 0.07);
 }
 
+/* The agent pane sizes every box border-box; its measured widths include padding. */
+.cmux-demo .cm-chat-scroll *,
+.cmux-demo .cm-chat-composer-wrap *,
+.cmux-demo .cm-perm-pop,
+.cmux-demo .cm-perm-pop *,
+.cmux-demo .mp-popover,
+.cmux-demo .mp-popover *,
+.cmux-demo .cm-chief-pane * {
+  box-sizing: border-box;
+}
+
+/* Agent chat transcript: the real agent pane's metrics (webviews acpmux, feat-cmux-next), measured
+   from the gallery at this pane's width: 16 px thread inset, 14/22.75 prose, 12 px block rhythm. */
+.cmux-demo .cm-chat-pane {
+  --cm-chat-fg: #e6e9ee;
+  --cm-chat-fg-rgb: 230, 233, 238;
+  --cm-chat-secondary: #94999f;
+}
+
 .cmux-demo .cm-chat-scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 20px 18px;
+  padding: 16px 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 32px;
   user-select: text;
 }
 
@@ -693,13 +757,13 @@
 }
 
 .cmux-demo .cm-msg-user-bubble {
-  max-width: 78%;
-  padding: 7px 13px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.085);
-  color: #f0f2f6;
-  font-size: 13px;
-  line-height: 1.45;
+  max-width: 70%;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: rgba(var(--cm-chat-fg-rgb), 0.14);
+  color: var(--cm-chat-fg);
+  font-size: 14px;
+  line-height: 22.75px;
 }
 
 .cmux-demo .cm-window.is-monet .cm-msg-user-bubble {
@@ -710,75 +774,81 @@
 .cmux-demo .cm-msg-assistant {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
 .cmux-demo .cm-worked-wrap {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  margin-bottom: -6px;
 }
 
 .cmux-demo .cm-worked-rule {
   width: 100%;
-  padding-bottom: 7px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  height: 34px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid rgba(var(--cm-chat-fg-rgb), 0.07);
   display: flex;
   align-items: center;
 }
 
 .cmux-demo .cm-worked-btn {
-  align-self: flex-start;
+  align-self: center;
   border: 0;
   padding: 0;
   background: transparent;
-  color: #9398a3;
+  color: rgba(var(--cm-chat-fg-rgb), 0.58);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 2px;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 14px;
+  line-height: 20px;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition: color 120ms ease-out;
 }
 
 .cmux-demo .cm-worked-btn:hover {
-  color: #dcdfe6;
+  color: var(--cm-chat-fg);
 }
 
 .cmux-demo .cm-worked-chev {
   color: currentColor;
-  opacity: 0.72;
   flex: none;
-  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), opacity 120ms ease-out;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cmux-demo .cm-worked-chev.open {
   transform: rotate(90deg);
-  opacity: 0.85;
 }
 
 .cmux-demo .cm-worked-steps {
+  /* The expanded group's tool rows (cv-tool): 32 px rows, a 16 px icon, 13/20 text, 16 px above the reply. */
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  padding: 2px 0 4px;
+  margin-bottom: 10px;
 }
 
 .cmux-demo .cm-worked-step {
+  height: 32px;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   max-width: 100%;
-  font-size: 12.2px;
-  line-height: 1.35;
-  color: #9aa0ab;
+  font-size: 13px;
+  line-height: 20px;
+  color: rgba(var(--cm-chat-fg-rgb), 0.58);
 }
 
 .cmux-demo .cm-step-ic {
-  color: #888d98;
+  color: currentColor;
   flex: none;
+}
+
+.cmux-demo .cm-worked-step > .cm-worked-chev {
+  color: var(--cm-chat-secondary);
 }
 
 .cmux-demo .cm-step-label {
@@ -790,56 +860,59 @@
 
 .cmux-demo .cm-msg-text {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.55;
-  color: #e4e6ec;
+  font-size: 14px;
+  line-height: 22.75px;
+  color: var(--cm-chat-fg);
 }
 
 .cmux-demo .cm-msg-text-gap {
-  margin-top: 2px;
+  margin-top: 0;
 }
 
 .cmux-demo .cm-inline-code {
-  display: inline-flex;
-  align-items: center;
+  display: inline;
   border: 0;
-  padding: 1px 6px;
-  margin: 0 2px;
+  padding: 0.75px 5px;
+  margin: 0;
   border-radius: 5px;
-  background: rgba(255, 255, 255, 0.09);
-  color: #f0f2f6;
+  background: rgba(var(--cm-chat-fg-rgb), 0.08);
+  color: var(--cm-chat-fg);
   font-family: var(--mono);
-  font-size: 11.8px;
+  font-size: 13px;
+  line-height: inherit;
   cursor: pointer;
   transition: background-color 120ms ease-out;
 }
 
 .cmux-demo .cm-inline-code:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(var(--cm-chat-fg-rgb), 0.14);
 }
 
 .cmux-demo .cm-msg-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 4px;
-  color: #7c8088;
+  gap: 0;
+  margin-left: -4px;
+  color: rgba(148, 153, 159, 0.72);
 }
 
 .cmux-demo .cm-act-ic {
+  width: 24px;
+  height: 24px;
   border: 0;
-  padding: 2px;
+  border-radius: 8px;
+  padding: 0;
   background: transparent;
   color: inherit;
   display: inline-grid;
   place-items: center;
-  font-size: 12px;
   cursor: pointer;
-  transition: color 120ms ease-out;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
 .cmux-demo .cm-act-ic:hover {
-  color: #e4e6ec;
+  background: rgba(var(--cm-chat-fg-rgb), 0.08);
+  color: var(--cm-chat-fg);
 }
 
 /* Interactive Permission Card (Liquid Glass Port to cmux) */
@@ -920,21 +993,22 @@
   color: #8ee39b;
 }
 
-/* Bottom 2-layer chat composer (exact Screenshots 2 & 3) */
+/* Bottom composer: the agent pane's floating box (48 px, 16 px radius, no ring) and its footer of
+   28 px pill buttons, 14 px below it and 18 px above the pane's bottom edge. */
 .cmux-demo .cm-chat-composer-wrap {
   flex: none;
-  padding: 8px 16px 10px;
+  padding: 0 16px 18px;
 }
 
 .cmux-demo .cm-chat-pill {
-  height: 39px;
-  border-radius: 11px;
-  padding: 0 10px;
+  height: 48px;
+  border-radius: 16px;
+  padding: 0 8px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  background: rgba(255, 255, 255, 0.06);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.075);
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.042);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
 }
 
 .cmux-demo .cm-window.is-monet .cm-chat-pill {
@@ -943,19 +1017,20 @@
 }
 
 .cmux-demo .cm-pill-ic-btn {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
+  flex: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
-  color: #8e919a;
+  color: rgba(var(--cm-chat-fg-rgb), 0.68);
   display: grid;
   place-items: center;
   cursor: pointer;
 }
 
 .cmux-demo .cm-pill-ic-btn:hover {
-  color: #e4e6ec;
+  color: var(--cm-chat-fg);
 }
 
 .cmux-demo .cm-chat-input {
@@ -963,20 +1038,22 @@
   min-width: 0;
   height: 100%;
   border: 0;
+  padding: 0;
   background: transparent;
-  color: #f0f2f6;
+  color: var(--cm-chat-fg);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   outline: none;
 }
 
 .cmux-demo .cm-chat-input::placeholder {
-  color: #7c8088;
+  color: rgba(var(--cm-chat-fg-rgb), 0.7);
 }
 
 .cmux-demo .cm-send-disc {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
+  flex: none;
   border: 0;
   border-radius: 50%;
   background: #eceef2;
@@ -987,47 +1064,48 @@
 }
 
 .cmux-demo .cm-chat-foot {
-  height: 26px;
-  margin-top: 5px;
-  padding: 0 4px;
+  height: 28px;
+  margin-top: 14px;
+  padding: 0 10px 0 15px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11.8px;
+  font-size: 13px;
+  line-height: 18px;
 }
 
 .cmux-demo .cm-foot-perm {
+  height: 28px;
   border: 0;
-  padding: 2px 5px;
-  border-radius: 6px;
+  padding: 0 8px;
+  border-radius: 999px;
   background: transparent;
-  color: #8c9098;
+  color: var(--cm-chat-secondary, #94999f);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font: inherit;
   cursor: pointer;
   transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
-.cmux-demo .cm-foot-perm:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #d8dae0;
+.cmux-demo .cm-foot-perm:hover,
+.cmux-demo .cm-foot-perm.active {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.cmux-demo .cm-foot-perm > span {
+  margin-left: 1px;
 }
 
 .cmux-demo .cm-foot-chev {
-  opacity: 0.7;
+  flex: none;
 }
 
 .cmux-demo .cm-foot-right {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.cmux-demo .cm-ctx-ring {
-  display: grid;
-  place-items: center;
+  gap: 10px;
 }
 
 .cmux-demo .cm-mp-anchor {
@@ -1035,14 +1113,15 @@
 }
 
 .cmux-demo .cm-foot-model {
+  height: 28px;
   border: 0;
-  padding: 3px 7px;
-  border-radius: 6px;
+  padding: 0 8px;
+  border-radius: 999px;
   background: transparent;
-  color: #e4e6ec;
+  color: var(--cm-chat-secondary, #94999f);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font: inherit;
   cursor: pointer;
   transition: background-color 120ms ease-out;
@@ -1050,150 +1129,328 @@
 
 .cmux-demo .cm-foot-model:hover,
 .cmux-demo .cm-foot-model.active {
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.08);
 }
 
-.cmux-demo .cm-foot-model b {
-  font-weight: 500;
-  color: #eceef2;
-}
-
-.cmux-demo .cm-foot-model span {
-  color: #8c9098;
+.cmux-demo .cm-foot-model-detail {
+  color: rgba(148, 153, 159, 0.88);
 }
 
 /* ---------- Browser Pane (Screenshots 2 & 3) ---------- */
-.cmux-demo .cm-browser-bar {
-  height: 33px;
+/* cmux NEXT's browser toolbar row (BrowserPane and NewTabPane), measured off a dark capture of the
+   real app (1100x720) with the rest from OmnibarStyle / OmnibarMetrics on feat-cmux-next. The row is
+   the tab strip's own surface (no band of its own, no hairline, no dividers) and 32 px tall: 30 px
+   square buttons 3 px apart (buttonSize, buttonSpacing), a 30 px omnibar a tonal step over the
+   chrome with a tab's 10 px corners, More's center 24 px from the pane's edge. */
+.cmux-demo .cm-browser-bar,
+.cmux-demo .cm-nt-omnibar {
+  height: 32px;
   flex: none;
-  padding: 0 6px;
+  box-sizing: border-box;
+  padding: 0 9px 0.5px 4.5px;
   display: flex;
   align-items: center;
-  gap: 4px;
-  background: #0e0e10;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.cmux-demo .cm-window.is-monet .cm-browser-bar {
-  background: #000000;
-  border-bottom-color: rgba(255, 255, 255, 0.08);
-}
-
-.cmux-demo .cm-browser-nav {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.cmux-demo .px-ic {
-  display: block;
-  background: currentColor;
-  -webkit-mask-size: 100% 100%;
-  mask-size: 100% 100%;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-  flex: none;
-}
-
-.cmux-demo .cm-bar-ic {
-  color: #d6d9e0;
-}
-
-.cmux-demo .cm-bar-ic.dim {
-  color: #5d616a;
-}
-
-.cmux-demo .cm-omnibar {
-  flex: 1;
-  min-width: 0;
-  height: 25px;
-  padding: 0 2px 0 6px;
-  border-radius: 7px;
   background: transparent;
-  display: flex;
-  align-items: center;
-  gap: 7px;
 }
 
-.cmux-demo .cm-omni-ic {
-  color: #aeb2ba;
+.cmux-demo .cm-nt-omnibar {
+  position: relative;
+  z-index: 16;
 }
 
-.cmux-demo .cm-omni-star {
-  color: #c6cad2;
-  margin-left: -6px;
-  margin-right: -3px;
-}
-
-.cmux-demo .cm-omni-url {
-  flex: 1;
-  min-width: 0;
-  padding-right: 14px;
-  font-size: 11.4px;
-  letter-spacing: -0.014em;
-  color: #e6e8ee;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: clip;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
-}
-
-.cmux-demo .cm-omni-right {
-  display: flex;
-  align-items: center;
-  flex: none;
-}
-
+.cmux-demo .cm-browser-nav,
 .cmux-demo .cm-browser-trail {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   flex: none;
 }
 
-.cmux-demo .cm-shield-ext {
-  position: relative;
+.cmux-demo .cm-bar-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #f1f5fa;
   display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  flex: none;
+  cursor: pointer;
+  transition: background-color 110ms ease-out;
 }
 
-.cmux-demo .cm-shield-badge {
+.cmux-demo .cm-bar-btn:hover {
+  background: rgba(255, 255, 255, 0.085);
+}
+
+/* Disabled buttons: the same ink at 35% (toolbarDisabledAlpha), and no hover plate. */
+.cmux-demo .cm-bar-btn.dim > svg {
+  opacity: 0.35;
+}
+
+.cmux-demo .cm-bar-btn.dim:hover {
+  background: transparent;
+  cursor: default;
+}
+
+.cmux-demo .cm-omnibar,
+.cmux-demo .cm-nt-omni-anchor {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  margin: 0 5px 0 4.5px;
+  display: flex;
+  align-items: center;
+}
+
+/* At rest a tonal step over the toolbar: the capture's bar is the chrome +9 in each channel. */
+.cmux-demo .cm-omnibar {
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.037);
+  transition: background-color 110ms ease-out;
+}
+
+.cmux-demo .cm-omnibar:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* Page-info chip: a 24 px plate whose 16.5 px glyph sits on a tab icon's column, 0.75 px under the
+   bar's center line (chipCenterShift). */
+.cmux-demo .cm-bar-btn.cm-omni-chip {
   position: absolute;
-  right: -2px;
-  bottom: 0;
-  min-width: 12px;
-  height: 10px;
-  padding: 0 2px;
-  border-radius: 3px;
-  background: #5c5f66;
-  color: #fff;
-  font-size: 7.5px;
-  font-weight: 700;
-  line-height: 10px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
+  left: 4px;
+  top: 3.75px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
 }
 
-.cmux-demo .cm-ext-ic {
-  margin: 0 -4px;
+/* The URL starts on the tab title's column, 31 px into the bar, in the tab title's 14 px. */
+.cmux-demo .cm-omni-url {
+  flex: 1;
+  min-width: 0;
+  padding: 0 60px 0 31px;
+  font-size: 14px;
+  line-height: 30px;
+  color: #f5f8fe;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 78px), transparent calc(100% - 60px));
+  mask-image: linear-gradient(to right, #000 calc(100% - 78px), transparent calc(100% - 60px));
 }
-.cmux-demo .cm-more-ic {
-  margin-left: -3px;
+
+/* Annotate and the star: 26 px plates (starPlateSize, the bar less 2 px each side) at the bar's end. */
+.cmux-demo .cm-omni-right {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  display: flex;
+  gap: 0.5px;
+}
+
+.cmux-demo .cm-bar-btn.cm-omni-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6.5px;
+}
+
+.cmux-demo .cm-bar-btn.cm-omni-btn:hover {
+  background: rgba(255, 255, 255, 0.128);
 }
 
 .cmux-demo .cm-profile-badge {
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
-  color: #d8dae0;
-  font-size: 9.5px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #d5d9df;
+  font-size: 11px;
   font-weight: 600;
+  line-height: 1;
   display: grid;
   place-items: center;
+  transition: background-color 110ms ease-out, color 110ms ease-out;
+}
+
+.cmux-demo .cm-bar-btn.cm-profile-btn:hover {
+  background: transparent;
+}
+
+.cmux-demo .cm-profile-btn:hover .cm-profile-badge {
+  background: rgba(255, 255, 255, 0.14);
+  color: #f4f6fa;
+}
+
+/* New Tab: half-muted ink (Palette.newTabMutedInk), back and forward at 32% and reload at 40%
+   (toolbarDisabledAlpha), a clear omnibar with the search glyph where the page-info chip sits. */
+.cmux-demo .cm-nt-omnibar .cm-bar-btn {
+  color: #9da1a6;
+}
+
+.cmux-demo .cm-nt-omnibar .cm-bar-btn.dim > svg {
+  opacity: 0.32;
+}
+
+.cmux-demo .cm-nt-omnibar .cm-bar-btn.cm-reload > svg {
+  opacity: 0.4;
+}
+
+.cmux-demo .cm-nt-omnibar .cm-profile-badge {
+  color: #9da1a6;
+}
+
+.cmux-demo .cm-nt-omni-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 12px 0 31px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  cursor: text;
+  transition: background-color 110ms ease-out;
+}
+
+.cmux-demo .cm-nt-omni-field:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.cmux-demo .cm-nt-search-ic {
+  position: absolute;
+  left: 8px;
+  top: 7.75px;
+  color: #9da1a6;
+}
+
+.cmux-demo .cm-nt-omni-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #f5f8fe;
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+
+.cmux-demo .cm-nt-omni-input::placeholder {
+  color: #9da1a6;
+}
+
+/* The open card is the bar grown downward (cardSideOutset 0, the bar's corners): its first row is
+   the field, then 30 px rows inset 4 px with concentric 6 px corners (rowSideInset, rowCornerRadius). */
+.cmux-demo .cm-nt-omni-pop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 30;
+  border-radius: 10px;
+  background: #1d1f21;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.11),
+    0 18px 44px rgba(0, 0, 0, 0.72),
+    0 4px 12px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+  animation: cm-pop-in 120ms var(--cm-ease) both;
+}
+
+.cmux-demo .cm-nt-omni-pop-head {
+  position: relative;
+  height: 30px;
+  padding: 0 12px 0 31px;
+  display: flex;
+  align-items: center;
+}
+
+.cmux-demo .cm-nt-omni-pop-ic {
+  position: absolute;
+  left: 8px;
+  top: 7.75px;
+  color: #c9ccd1;
+}
+
+.cmux-demo .cm-nt-omni-pop-val {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.cmux-demo .cm-nt-omni-typed {
+  color: #f5f8fe;
+}
+
+.cmux-demo .cm-nt-omni-suffix {
+  background: rgba(255, 255, 255, 0.17);
+  color: #e2e5ec;
+  padding: 1.5px 2px 1.5px 1px;
+  border-radius: 2px;
+}
+
+.cmux-demo .cm-omni-caret {
+  height: 16px;
+}
+
+.cmux-demo .cm-nt-omni-ph {
+  color: #9da1a6;
+}
+
+.cmux-demo .cm-nt-omni-list {
+  padding: 0 4px 4px;
+  display: flex;
+  flex-direction: column;
+}
+
+.cmux-demo .cm-nt-omni-row {
+  width: 100%;
+  height: 30px;
+  flex: none;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #f5f8fe;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.cmux-demo .cm-nt-omni-row:hover,
+.cmux-demo .cm-nt-omni-row.on {
+  background: rgba(255, 255, 255, 0.095);
+}
+
+/* Suggestion glyphs: Chrome's results-icon tone, the primary text at 83%. */
+.cmux-demo .cm-nt-omni-row-ic {
+  color: #c9ccd1;
+}
+
+.cmux-demo .cm-nt-omni-row-txt {
+  min-width: 0;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmux-demo .cm-nt-omni-row-domain {
+  color: #82868f;
 }
 
 .cmux-demo .cm-browser-viewport {
@@ -1638,25 +1895,38 @@
 }
 
 .cmux-demo .cm-term-body {
+  /* Ghostty in cmux NEXT (hero-dark.png): JetBrains Mono on an 8 x 17 pt cell grid (Term Mono
+     bakes the 17 pt row and a whole-pixel baseline in at 13.33 px), 3 pt padding. */
+  --term-fg: #e8ecf1;
+  --term-cursor: #5e7eaa;
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  padding: 7px 10px;
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
   font-family: var(--mono);
-  font-size: 9.8px;
-  line-height: 11.7px;
-  color: #d8dce4;
+  font-size: 13.33px;
+  line-height: 17px;
+  color: var(--term-fg);
   user-select: text;
 }
 
+.cmux-demo .cm-term-lines {
+  flex: none;
+  overflow: hidden;
+}
+
+/* Long lines wrap at the last column, as `less` does in a terminal. */
 .cmux-demo .cm-term-line {
-  white-space: pre;
+  white-space: pre-wrap;
+  word-break: break-all;
   overflow: hidden;
 }
 
 .cmux-demo .cm-diff-meta {
-  color: #e6e8ec;
-  font-weight: 500;
+  color: var(--term-fg);
+  font-weight: 700;
 }
 
 .cmux-demo .cm-diff-hunk {
@@ -1672,26 +1942,26 @@
 }
 
 .cmux-demo .cm-diff-ctx {
-  color: #c8ccd4;
+  color: var(--term-fg);
 }
 
 .cmux-demo .cm-term-pager {
-  margin-top: 2px;
+  flex: none;
   display: flex;
   align-items: center;
-  color: #d8dce4;
+  color: var(--term-fg);
 }
 
+/* Ghostty's block cursor fills one cell; an unfocused pane draws it hollow. */
 .cmux-demo .cm-term-cursor {
   display: inline-block;
-  width: 6.5px;
-  height: 12.5px;
-  margin-left: 1px;
-  box-shadow: inset 0 0 0 1px #d9823b;
+  width: 8px;
+  height: 17px;
+  box-shadow: inset 0 0 0 1px var(--term-cursor);
 }
 
 .cmux-demo .cm-term-cursor.is-focused {
-  background: #e6b34c;
+  background: var(--term-cursor);
   box-shadow: none;
   animation: cm-term-blink 1.06s steps(1, end) infinite;
 }
@@ -1712,58 +1982,6 @@
 }
 
 /* ---------- New Tab Pane (Screenshots 4, 5, 6) ---------- */
-.cmux-demo .cm-nt-omnibar {
-  height: 32px;
-  flex: none;
-  padding: 0 10px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.cmux-demo .nt-dim {
-  color: #8f939b;
-  opacity: 0.34;
-}
-
-.cmux-demo .nt-dim-reload {
-  color: #8f939b;
-  opacity: 0.44;
-}
-
-.cmux-demo .cm-nt-omni-field {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.cmux-demo .cm-nt-search-ic {
-  color: #8f939b;
-  opacity: 0.62;
-}
-
-.cmux-demo .cm-nt-omni-input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: #d6d9e0;
-  font: inherit;
-  font-size: 12.5px;
-  outline: none;
-}
-
-.cmux-demo .cm-nt-omni-input::placeholder {
-  color: #858890;
-}
-
-.cmux-demo .nt-trail-dim {
-  color: #8f939b;
-  opacity: 0.65;
-}
-
 .cmux-demo .nt-profile {
   background: transparent;
   color: #969aa2;
@@ -1985,32 +2203,43 @@
   color: #0e0e10;
 }
 
-/* ---------- 3-Column Model Picker Popover (Exact Screenshot 6) ---------- */
+/* ---------- 3-Column Model Picker Popover ----------
+   The agent pane's acpmux-cols picker (ComposerPickers, feat-cmux-next) measured in the gallery:
+   384 x 252, 8 px radius glass, a 48 px provider rail, a 224 px model list and a 112 px Reasoning
+   column; 40 px header row; 28 px rows with 4 px radius; 32 px rail tabs with 8 px radius. */
 .cmux-demo .mp-popover {
+  --mp-fg: #e6e9ee;
+  --mp-fg-rgb: 230, 233, 238;
   position: absolute;
   right: 0;
-  width: 410px;
-  height: 254px;
-  border-radius: 10px;
-  background: #1a1a1e;
+  width: 384px;
+  height: 252px;
+  border-radius: 8px;
+  background:
+    linear-gradient(rgba(var(--mp-fg-rgb), 0.04), rgba(var(--mp-fg-rgb), 0.04)),
+    rgba(14, 14, 16, 0.78);
+  -webkit-backdrop-filter: blur(32px) saturate(1.6);
+  backdrop-filter: blur(32px) saturate(1.6);
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.1),
-    0 20px 56px rgba(0, 0, 0, 0.72),
-    0 4px 12px rgba(0, 0, 0, 0.42);
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.19),
+    0 2px 6px rgba(0, 0, 0, 0.16);
   display: flex;
   overflow: hidden;
   z-index: 20;
-  color: #e6e8ec;
+  color: var(--mp-fg);
+  font-size: 13px;
+  line-height: 18.2px;
   animation: cm-pop-in 140ms var(--cm-ease) both;
 }
 
 .cmux-demo .mp-popover.mp-below {
-  top: calc(100% + 8px);
+  top: calc(100% + 6px);
   transform-origin: top right;
 }
 
 .cmux-demo .mp-popover.mp-above {
-  bottom: calc(100% + 10px);
+  bottom: calc(100% + 6px);
   right: 0;
   transform-origin: bottom right;
 }
@@ -2023,37 +2252,48 @@
 }
 
 .cmux-demo .mp-rail {
-  width: 42px;
+  width: 48px;
   flex: none;
-  padding: 6px 4px;
-  border-right: 1px solid rgba(255, 255, 255, 0.075);
+  padding: 0 0 4px;
+  box-shadow: inset -1px 0 0 rgba(var(--mp-fg-rgb), 0.11);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .cmux-demo .mp-rail-btn {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
+  flex: none;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
+  padding: 0;
   background: transparent;
-  color: #b4b8c2;
+  color: rgba(var(--mp-fg-rgb), 0.68);
   display: grid;
   place-items: center;
   cursor: pointer;
   transition: background-color 110ms ease-out, color 110ms ease-out;
 }
 
-.cmux-demo .mp-rail-btn:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #f0f2f6;
+/* The account sits in the 48 x 40 corner above the header hairline, as in the picker's corner cell. */
+.cmux-demo .mp-rail-btn.mp-rail-corner {
+  width: 48px;
+  height: 41px;
+  border-radius: 0;
+  margin-bottom: 0;
+  box-shadow: inset 0 -1px 0 rgba(var(--mp-fg-rgb), 0.11);
 }
 
-.cmux-demo .mp-rail-btn.on {
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
+.cmux-demo .mp-rail-btn:hover:not(.mp-rail-corner) {
+  background: rgba(var(--mp-fg-rgb), 0.06);
+  color: var(--mp-fg);
+}
+
+.cmux-demo .mp-rail-btn.on:not(.mp-rail-corner) {
+  background: rgba(var(--mp-fg-rgb), 0.08);
+  color: var(--mp-fg);
 }
 
 .cmux-demo .mp-avatar-wrap {
@@ -2063,10 +2303,11 @@
 }
 
 .cmux-demo .mp-avatar-disc {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
-  background: #c7a95f;
+  background: rgb(155, 132, 66);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
   display: grid;
   place-items: center;
 }
@@ -2074,11 +2315,14 @@
 .cmux-demo .mp-avatar-badge {
   position: absolute;
   right: -3px;
-  bottom: -2px;
+  bottom: -3px;
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #1c1c20;
+  background: #24252a;
+  box-shadow:
+    0 0 0 1.5px #24252a,
+    inset 0 0 0 1px rgba(var(--mp-fg-rgb), 0.18);
   display: grid;
   place-items: center;
 }
@@ -2091,14 +2335,14 @@
 }
 
 .cmux-demo .mp-search {
-  height: 34px;
+  height: 41px;
   flex: none;
-  padding: 0 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.075);
+  padding: 0 8px 1px 12px;
+  box-shadow: inset 0 -1px 0 rgba(var(--mp-fg-rgb), 0.11);
   display: flex;
   align-items: center;
-  gap: 7px;
-  color: #848890;
+  gap: 4px;
+  color: rgba(var(--mp-fg-rgb), 0.68);
 }
 
 .cmux-demo .mp-search-ic {
@@ -2113,77 +2357,72 @@
 }
 
 .cmux-demo .mp-caret {
-  height: 13px;
+  height: 14px;
 }
 
 .cmux-demo .mp-search-input {
   flex: 1;
   min-width: 0;
   border: 0;
+  padding: 0;
   background: transparent;
-  color: #e8eaef;
+  color: var(--mp-fg);
   font: inherit;
-  font-size: 12.2px;
+  font-size: 13px;
   outline: none;
 }
 
 .cmux-demo .mp-search-input::placeholder {
-  color: #7c8088;
+  color: rgba(var(--mp-fg-rgb), 0.68);
 }
 
 .cmux-demo .mp-list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 5px;
+  padding: 4px 0 4px 4px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
   scrollbar-width: none;
 }
 
 .cmux-demo .mp-row {
-  height: 27px;
+  height: 28px;
   flex: none;
   width: 100%;
   border: 0;
-  border-radius: 6px;
-  padding: 0 9px;
+  border-radius: 4px;
+  padding: 0 8px;
   background: transparent;
-  color: #d6d9e0;
+  color: var(--mp-fg);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
+  line-height: 18.2px;
   text-align: left;
   cursor: pointer;
-  transition: background-color 100ms ease-out, color 100ms ease-out;
+  transition: background-color 100ms ease-out;
 }
 
 .cmux-demo .mp-row:hover {
-  background: rgba(255, 255, 255, 0.065);
-  color: #ffffff;
+  background: rgba(var(--mp-fg-rgb), 0.08);
 }
 
 .cmux-demo .mp-row.on {
-  background: rgba(255, 255, 255, 0.11);
-  color: #ffffff;
-}
-
-.cmux-demo .mp-row.on-text {
-  color: #ffffff;
+  background: rgba(var(--mp-fg-rgb), 0.14);
 }
 
 .cmux-demo .mp-check {
-  color: #e6e8ec;
+  color: var(--mp-fg);
   display: inline-grid;
   place-items: center;
 }
 
 .cmux-demo .mp-check-right {
   margin-left: auto;
-  color: #e6e8ec;
+  color: var(--mp-fg);
   display: inline-grid;
   place-items: center;
 }
@@ -2191,40 +2430,39 @@
 .cmux-demo .mp-empty {
   padding: 16px 10px;
   font-size: 12px;
-  color: #7c8088;
+  color: rgba(var(--mp-fg-rgb), 0.68);
 }
 
 .cmux-demo .mp-right {
-  width: 118px;
+  width: 112px;
   flex: none;
-  border-left: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow: inset 1px 0 0 rgba(var(--mp-fg-rgb), 0.11);
   display: flex;
   flex-direction: column;
 }
 
 .cmux-demo .mp-right-head {
-  height: 34px;
+  height: 41px;
   flex: none;
-  padding: 0 11px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.075);
+  padding: 0 12px 1px;
+  box-shadow: inset 0 -1px 0 rgba(var(--mp-fg-rgb), 0.11);
   display: flex;
   align-items: center;
-  font-size: 12.2px;
-  color: #8c9098;
+  font-size: 13px;
+  color: rgba(var(--mp-fg-rgb), 0.68);
 }
 
 .cmux-demo .mp-reasoning-list {
   flex: 1;
-  padding: 5px;
+  padding: 4px 0 4px 4px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
 }
 
 .cmux-demo .mp-fast-foot {
   flex: none;
-  border-top: 1px solid rgba(255, 255, 255, 0.075);
-  padding: 6px 10px;
+  box-shadow: inset 0 1px 0 rgba(var(--mp-fg-rgb), 0.11);
+  padding: 6px 8px 6px 12px;
 }
 
 .cmux-demo .mp-fast-btn {
@@ -2232,12 +2470,12 @@
   border: 0;
   padding: 0;
   background: transparent;
-  color: #d6d9e0;
+  color: var(--mp-fg);
   display: flex;
   align-items: center;
   justify-content: space-between;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -2245,7 +2483,7 @@
   width: 28px;
   height: 16px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(var(--mp-fg-rgb), 0.18);
   padding: 2px;
   display: flex;
   align-items: center;
@@ -2867,10 +3105,11 @@
 }
 
 .cmux-demo .cm-divider-handle {
+  /* Split divider (hero-dark.png x 516-517): 2 px of white at 6.2% over the pane. */
   position: relative;
   flex: none;
   z-index: 4;
-  background: var(--cm-hair);
+  background: rgba(255, 255, 255, 0.062);
   transition: background-color 140ms ease-out;
 }
 
@@ -2879,7 +3118,7 @@
 }
 
 .cmux-demo .cm-divider-handle.is-v {
-  width: 1px;
+  width: 2px;
   cursor: col-resize;
 }
 
@@ -2890,7 +3129,7 @@
 }
 
 .cmux-demo .cm-divider-handle.is-h {
-  height: 1px;
+  height: 2px;
   cursor: row-resize;
 }
 
@@ -2927,16 +3166,15 @@
 }
 
 .cmux-demo .cm-tab-close {
-  width: 14px;
-  height: 14px;
-  margin-left: 2px;
-  margin-right: -3px;
+  /* closeButtonSize: 2/3 of the 30 pt tab, 5 pt from the pill's end, 4 pt after the title. */
+  width: 20px;
+  height: 20px;
+  margin-left: -3px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 0;
   background: transparent;
-  color: #8b8f97;
-  font-size: 12px;
+  color: #a1a4aa;
   line-height: 1;
   display: inline-grid;
   place-items: center;
@@ -3022,52 +3260,67 @@
 
 /* ---------- Floating Live Tab Drag Ghost Card (Lucas's 5.15.47 PM screenshot) ---------- */
 .cmux-demo .cm-drag-ghost {
+  /* Card 264 x 204 pt: 6 + 30 (tab) + 6 + 156 (252 x 0.62 thumbnail) + 6; corner 15 pt, concentric
+     with the 9 pt tab pill 6 pt inside it. Regular glass over the window. */
   position: absolute;
   top: 0;
   left: 0;
   z-index: 40;
-  width: 208px;
-  height: 152px;
-  border-radius: 10px;
+  box-sizing: border-box;
+  width: 264px;
+  height: 204px;
+  padding: 6px;
+  border-radius: 15px;
   overflow: hidden;
-  background: rgba(24, 25, 29, 0.94);
-  backdrop-filter: blur(18px);
+  background: rgba(32, 35, 41, 0.72);
+  backdrop-filter: blur(24px) saturate(1.4);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
-    0 22px 48px rgba(0, 0, 0, 0.68),
-    0 4px 12px rgba(0, 0, 0, 0.45);
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.16),
+    0 12px 32px rgba(0, 0, 0, 0.42),
+    0 2px 8px rgba(0, 0, 0, 0.3);
   pointer-events: none;
   display: flex;
   flex-direction: column;
+  gap: 6px;
   will-change: transform;
 }
 
 .cmux-demo .cm-drag-ghost-head {
-  height: 28px;
+  box-sizing: border-box;
+  width: 198px;
+  height: 30px;
   flex: none;
-  padding: 0 9px;
+  padding: 0 5px 0 7.75px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  background: rgba(255, 255, 255, 0.055);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  color: #f0f2f6;
-  font-size: 11px;
-  font-weight: 500;
+  gap: 7px;
+  color: #f1f4fa;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.cmux-demo .cm-drag-ghost-head .cm-tab-ic {
+  color: #b4b7bf;
 }
 
 .cmux-demo .cm-drag-ghost-title {
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
+  mask-image: linear-gradient(to left, transparent 0, #000 16px);
+  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 16px);
 }
 
 .cmux-demo .cm-drag-ghost-body {
   flex: 1;
+  min-height: 0;
   padding: 9px;
+  border-radius: 9px;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  background: #0e0e11;
+  background: var(--cm-pane);
 }
 
 .cmux-demo .cm-ghost-mini-gh,
@@ -3283,6 +3536,14 @@
 .cmux-demo .cm-chief-pane {
   position: relative;
   background: #0d0d0f;
+  container-type: inline-size;
+  /* Home's palette from the theme (HomePalette.themed: page mixed toward the text colour). */
+  --chief-incoming: #242426;
+  --chief-incoming-text: #c7c8cd;
+  --chief-secondary: #828387;
+  --chief-outgoing: color(display-p3 0.294 0.582 0.969);
+  --chief-field: #292a2c;
+  --chief-placeholder: #919295;
 }
 
 .cmux-demo .cm-window.is-monet .cm-chief-pane {
@@ -3295,18 +3556,14 @@
   left: 0;
   right: 0;
   z-index: 6;
-  padding: 8px 0 22px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
+  height: 80px;
+  pointer-events: none;
   background: linear-gradient(
     to bottom,
     rgba(13, 13, 15, 0.98) 0%,
-    rgba(13, 13, 15, 0.9) 62%,
+    rgba(13, 13, 15, 0.9) 70%,
     rgba(13, 13, 15, 0) 100%
   );
-  pointer-events: none;
 }
 
 .cmux-demo .cm-chief-head::before {
@@ -3321,45 +3578,54 @@
 }
 
 .cmux-demo .cm-chief-head-av {
-  width: 30px;
-  height: 30px;
+  /* PaneHeaderView: a 36 pt avatar 4 pt from the top; Messages' grey monogram disc. */
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  width: 36px;
+  height: 36px;
+  margin-left: -18px;
   border-radius: 50%;
-  background: linear-gradient(180deg, #7f838c 0%, #646870 100%);
-  color: #f4f5f8;
-  font-size: 11.5px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
+  background: linear-gradient(180deg, #a6aab4 0%, #868a94 100%);
+  color: #ffffff;
+  font-size: 14.4px;
+  font-weight: 600;
   display: grid;
   place-items: center;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 
 .cmux-demo .cm-chief-head-pill {
-  height: 20px;
-  padding: 0 8px 0 9px;
+  /* The name pill: 28 pt glass capsule centred 58 pt from the top, 13 pt bold, an 8 pt chevron. */
+  position: absolute;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 28px;
+  padding: 0 11px 0 12px;
   border-radius: 999px;
-  background: rgba(26, 28, 33, 0.9);
+  background: rgba(40, 41, 44, 0.82);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   box-shadow:
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.12),
-    0 2px 8px rgba(0, 0, 0, 0.34);
-  color: #eceef2;
-  font-size: 11px;
-  font-weight: 550;
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.18),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.1),
+    0 2px 8px rgba(0, 0, 0, 0.3);
+  color: #f2f3f5;
+  font-size: 13px;
+  font-weight: 700;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
 .cmux-demo .cm-chief-scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 40px 18px 12px;
+  /* Rows: the avatar column at 12 pt, incoming bubbles at 48 pt, outgoing ones 20 pt from the right. */
+  padding: 80px 20px 12px 12px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
   scrollbar-width: none;
   user-select: text;
 }
@@ -3372,7 +3638,8 @@
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  max-width: 68%;
+  max-width: 100%;
+  margin-top: 8px;
 }
 
 .cmux-demo .cm-chief-in-row.faded {
@@ -3380,41 +3647,44 @@
 }
 
 .cmux-demo .cm-chief-av {
-  width: 21px;
-  height: 21px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   flex: none;
-  background: linear-gradient(180deg, #6e727b 0%, #565a62 100%);
-  color: #eef0f5;
-  font-size: 8.5px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
+  background: linear-gradient(180deg, #a6aab4 0%, #868a94 100%);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
   display: grid;
   place-items: center;
-  margin-bottom: 1px;
 }
 
 .cmux-demo .cm-chief-in-col {
   display: flex;
   flex-direction: column;
-  gap: 3px;
   min-width: 0;
 }
 
 .cmux-demo .cm-chief-sender {
-  font-size: 10.5px;
-  color: #848890;
-  padding-left: 10px;
+  height: 14px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--chief-secondary);
+  padding-left: 12px;
 }
 
 .cmux-demo .cm-chief-bubble-in {
+  /* Fixture: 13 pt body on 16 pt lines, 12 x 7 pt padding, 15 pt radius; the text column is
+     358.4 pt at a 628 pt pane plus 0.654 pt per point of width (Metrics.maxTextWidth). */
   position: relative;
-  padding: 6px 12px;
-  border-radius: 16px;
-  background: #2b2c30;
-  color: #eceef2;
-  font-size: 11.4px;
-  line-height: 1.36;
+  max-width: calc(65.4cqw - 28.3px);
+  padding: 7px 12px;
+  border-radius: 15px;
+  background: var(--chief-incoming);
+  color: var(--chief-incoming-text);
+  font-size: 13px;
+  line-height: 16px;
+  letter-spacing: -0.0028em;
 }
 
 .cmux-demo .cm-imsg-tail {
@@ -3427,13 +3697,13 @@
 
 .cmux-demo .cm-imsg-tail-in {
   left: 0;
-  color: #2b2c30;
+  color: var(--chief-incoming);
   transform: scaleX(-1);
 }
 
 .cmux-demo .cm-imsg-tail-out {
   right: 0;
-  color: #1c8dff;
+  color: var(--chief-outgoing);
 }
 
 .cmux-demo .cm-chief-p {
@@ -3470,37 +3740,45 @@
 
 .cmux-demo .cm-chief-out-wrap {
   align-self: flex-end;
-  max-width: 58%;
+  max-width: 100%;
+  margin-top: 8px;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 3px;
 }
 
 .cmux-demo .cm-chief-bubble-out {
   position: relative;
-  padding: 6px 12px;
-  border-radius: 16px;
-  background: #1c8dff;
+  max-width: calc(65.4cqw - 28.3px);
+  padding: 7px 12px;
+  border-radius: 15px;
+  background: var(--chief-outgoing);
   color: #ffffff;
-  font-size: 11.4px;
-  line-height: 1.36;
+  font-size: 13px;
+  line-height: 16px;
+  letter-spacing: -0.0028em;
 }
 
 .cmux-demo .cm-chief-receipt {
+  /* A 16 pt receipt row, its baseline 14 pt down, right-aligned 15.8 pt inside the bubble edge. */
+  height: 16px;
+  padding: 3px 15.8px 0 0;
   font-size: 10px;
-  color: #7c8088;
-  padding-right: 11px;
-  margin-top: 2px;
+  line-height: 12px;
+  letter-spacing: -0.03px;
+  color: var(--chief-secondary);
   font-variant-numeric: tabular-nums;
 }
 
 .cmux-demo .cm-chief-ts {
+  /* The separator row: 31.5 pt, the caption's baseline 8 pt above its bottom, the bubble below at 0. */
   align-self: center;
-  margin: 4px 0 1px;
+  height: 31.5px;
+  padding-top: 17.5px;
   font-size: 10px;
-  font-weight: 500;
-  color: #7c8088;
+  line-height: 12px;
+  letter-spacing: -0.03px;
+  color: var(--chief-secondary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -3510,23 +3788,47 @@
   color: #b4b8c0;
 }
 
+/* Home's row gaps (Layout.swift): 8 pt between senders, 3 pt inside a run, 0 under a time separator,
+   4 pt under a receipt and 3 pt under an "N Replies" label. */
+.cmux-demo .cm-chief-in-row + .cm-chief-in-row,
+.cmux-demo .cm-chief-out-wrap:not(:has(.cm-chief-receipt, .cm-chief-replies)) + .cm-chief-out-wrap {
+  margin-top: 3px;
+}
+
+.cmux-demo .cm-chief-scroll > * {
+  flex: none;
+}
+
+.cmux-demo .cm-chief-ts + * {
+  margin-top: 0;
+}
+
+.cmux-demo .cm-chief-out-wrap:has(.cm-chief-receipt) + * {
+  margin-top: 4px;
+}
+
+.cmux-demo .cm-chief-ts b,
+.cmux-demo .cm-chief-receipt b {
+  font-weight: 600;
+}
+
 /* Exact macOS Messages bottom bar */
 .cmux-demo .cm-chief-composer {
-  height: 46px;
+  /* ComposeChromeLayout: 10.5 pt margins, 31 pt buttons 9.5 pt from the 31 pt field, 10.75 pt above the bottom. */
   flex: none;
-  padding: 0 14px 8px;
+  padding: 6px 10.5px 10.75px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9.5px;
 }
 
 .cmux-demo .cm-chief-plus {
-  width: 28px;
-  height: 28px;
+  width: 31px;
+  height: 31px;
   flex: none;
   border: 0;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--chief-field);
   color: #d6d9e0;
   display: grid;
   place-items: center;
@@ -3542,10 +3844,10 @@
   flex: 1;
   min-width: 0;
   height: 31px;
-  padding: 0 10px 0 12px;
+  padding: 0 12px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.035);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.13);
+  background: var(--chief-field);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.1);
   display: flex;
   align-items: center;
   gap: 4px;
@@ -3565,14 +3867,14 @@
   min-width: 0;
   border: 0;
   background: transparent;
-  color: #f0f2f6;
+  color: var(--chief-incoming-text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   outline: none;
 }
 
 .cmux-demo .cm-chief-input::placeholder {
-  color: #7c8088;
+  color: var(--chief-placeholder);
 }
 
 .cmux-demo .cm-chief-mic {
@@ -3686,34 +3988,40 @@
 
 /* ---------- Chief Typing Indicator, Grouped Bubbles & Stop Button (5.48.04 / 5.49.37 PM) ---------- */
 .cmux-demo .cm-chief-av-spacer {
-  width: 21px;
+  width: 28px;
   flex: none;
 }
 
 .cmux-demo .cm-chief-replies {
+  /* "N Replies": 10 pt semibold in the link tint, a 22 pt row with its baseline 14 pt down. */
+  height: 22px;
+  padding: 3px 15.8px 0 0;
   font-size: 10px;
-  font-weight: 500;
-  color: #1c8dff;
-  padding-right: 11px;
-  margin-top: 2px;
+  font-weight: 600;
+  line-height: 12px;
+  letter-spacing: -0.03px;
+  color: #58a6ff;
 }
 
 .cmux-demo .cm-chief-typing-row {
+  /* The typing bubble: 44 x 27 pt at the 20 pt left edge, the row's 8 pt above. */
   display: flex;
   align-items: center;
-  padding-left: 29px;
-  margin-top: 2px;
+  padding-left: 8px;
+  margin-top: 8px;
 }
 
 .cmux-demo .cm-chief-typing-bubble {
   position: relative;
-  height: 28px;
-  padding: 0 11px;
-  border-radius: 14px;
-  background: #36373c;
+  width: 44px;
+  height: 27px;
+  padding: 0;
+  border-radius: 13.5px;
+  background: #232325;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  gap: 3.5px;
 }
 
 .cmux-demo .cm-chief-typing-bubble::before {
@@ -3724,7 +4032,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #36373c;
+  background: #232325;
 }
 
 .cmux-demo .cm-chief-typing-bubble::after {
@@ -3735,14 +4043,14 @@
   width: 4.5px;
   height: 4.5px;
   border-radius: 50%;
-  background: #36373c;
+  background: #232325;
 }
 
 .cmux-demo .cm-chief-typing-bubble span {
-  width: 5.5px;
-  height: 5.5px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: #8e929b;
+  background: #6a6b6f;
   animation: cm-chief-dot 1.2s ease-in-out infinite;
 }
 
@@ -3768,13 +4076,12 @@
 }
 
 .cmux-demo .cm-chief-stop {
-  width: 28px;
-  height: 28px;
+  width: 31px;
+  height: 31px;
   flex: none;
   border: 0;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  background: var(--chief-field);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -4282,7 +4589,7 @@
 }
 
 .cmux-demo .cm-chief-pill {
-  padding: 0 8px 0 13px;
+  padding: 0 8px 0 12px;
   gap: 6px;
 }
 
@@ -4813,213 +5120,6 @@
   margin-left: auto;
 }
 
-
-/* ---------- Slim Browser Toolbar (6.37.29 PM) + Floating Omnibar Popup (6.36.11 / 6.36.19 PM) ---------- */
-.cmux-demo .cm-browser-bar {
-  height: 32px;
-  padding: 0 8px 0 10px;
-  gap: 8px;
-  background: #09090b;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.065);
-}
-
-.cmux-demo .cm-browser-nav {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-}
-
-.cmux-demo .cm-bar-ic {
-  color: #aeb2ba;
-  flex: none;
-}
-
-.cmux-demo .cm-bar-ic.dim {
-  color: #4f535b;
-}
-
-.cmux-demo .cm-bar-sep {
-  width: 1px;
-  height: 13px;
-  flex: none;
-  background: rgba(255, 255, 255, 0.13);
-}
-
-.cmux-demo .cm-omnibar {
-  padding: 0 2px;
-  gap: 8px;
-}
-
-.cmux-demo .cm-omni-ic {
-  color: #8f949e;
-  flex: none;
-}
-
-.cmux-demo .cm-omni-url {
-  font-size: 12px;
-  font-weight: 430;
-  letter-spacing: -0.01em;
-  color: #e6e8ee;
-}
-
-.cmux-demo .cm-omni-right {
-  gap: 11px;
-  margin-left: auto;
-}
-
-.cmux-demo .cm-browser-trail {
-  gap: 10px;
-}
-
-.cmux-demo .cm-trail-ic {
-  color: #989ca6;
-}
-
-.cmux-demo .cm-profile-badge {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.06);
-  color: #9a9ea6;
-  font-size: 9.5px;
-  font-weight: 600;
-}
-
-.cmux-demo .cm-nt-omnibar {
-  position: relative;
-  z-index: 16;
-  height: 32px;
-  padding: 0 10px;
-  gap: 10px;
-}
-
-.cmux-demo .cm-nt-omni-anchor {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  display: flex;
-  align-items: center;
-}
-
-.cmux-demo .cm-nt-omni-field {
-  flex: 1;
-  min-width: 0;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: 7px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  cursor: text;
-}
-
-.cmux-demo .cm-nt-omni-pop {
-  position: absolute;
-  left: -2px;
-  right: -2px;
-  top: 2px;
-  z-index: 30;
-  border-radius: 10px;
-  background: #1d1f21;
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-    0 18px 44px rgba(0, 0, 0, 0.72),
-    0 4px 12px rgba(0, 0, 0, 0.42);
-  overflow: hidden;
-  animation: cm-pop-in 120ms var(--cm-ease) both;
-}
-
-.cmux-demo .cm-nt-omni-pop-head {
-  height: 30px;
-  padding: 0 10px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.cmux-demo .cm-nt-omni-pop-ic {
-  color: #8f949e;
-  flex: none;
-}
-
-.cmux-demo .cm-nt-omni-pop-val {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  font-size: 12.2px;
-  line-height: 1;
-  white-space: nowrap;
-  overflow: hidden;
-}
-
-.cmux-demo .cm-nt-omni-typed {
-  color: #f0f2f6;
-}
-
-.cmux-demo .cm-nt-omni-suffix {
-  background: rgba(255, 255, 255, 0.17);
-  color: #e2e5ec;
-  padding: 1.5px 2px 1.5px 1px;
-  border-radius: 2px;
-}
-
-.cmux-demo .cm-omni-caret {
-  height: 14px;
-}
-
-.cmux-demo .cm-nt-omni-ph {
-  color: #7c8088;
-}
-
-.cmux-demo .cm-nt-omni-list {
-  padding: 2px 5px 5px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.cmux-demo .cm-nt-omni-row {
-  width: 100%;
-  height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6.5px;
-  background: transparent;
-  color: #d8dce4;
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-}
-
-.cmux-demo .cm-nt-omni-row:hover,
-.cmux-demo .cm-nt-omni-row.on {
-  background: rgba(255, 255, 255, 0.095);
-  color: #f4f6fa;
-}
-
-.cmux-demo .cm-nt-omni-row-ic {
-  color: #90949d;
-  flex: none;
-}
-
-.cmux-demo .cm-nt-omni-row-txt {
-  min-width: 0;
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.cmux-demo .cm-nt-omni-row-domain {
-  color: #82868f;
-}
 
 /* ---------- Photorealistic X Dark v2 (6.36.45 PM) — shared by Hero & Showcase 3 ---------- */
 :is(.cmux-demo, .cmux-demo-embed) .x-page.x-v2 {
@@ -6125,11 +6225,10 @@
 .cmux-demo .cm-working-head {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 12.5px;
-  font-weight: 450;
-  line-height: 1.35;
-  color: #9398a3;
+  gap: 2px;
+  font-size: 14px;
+  line-height: 20px;
+  color: rgba(230, 233, 238, 0.58);
   font-variant-numeric: tabular-nums;
 }
 
@@ -6167,14 +6266,14 @@
 }
 
 .cmux-demo .cm-working-activity {
-  font-size: 12.2px;
-  line-height: 1.35;
-  color: #9aa0ab;
+  font-size: 14px;
+  line-height: 20px;
+  color: rgba(230, 233, 238, 0.58);
 }
 
 .cmux-demo .cm-working-stop {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.14);
   display: grid;
@@ -6218,100 +6317,7 @@
 }
 
 
-/* ---------- Omnibar Hover States (7.13.26 PM), Equal Trail Icon Sizes (7.13.43 PM), Aligned Sidebar Titlebar (7.14.30 PM), Ghostty Prompt (7.12.48 PM) ---------- */
-.cmux-demo .cm-browser-bar {
-  padding: 0 6px 0 6px;
-  gap: 5px;
-}
-
-.cmux-demo .cm-browser-nav,
-.cmux-demo .cm-browser-trail,
-.cmux-demo .cm-omni-right {
-  gap: 2px;
-}
-
-.cmux-demo .cm-omnibar {
-  height: 25px;
-  padding: 0 3px;
-  gap: 4px;
-  border-radius: 7px;
-  transition: background-color 110ms ease-out;
-}
-
-.cmux-demo .cm-omnibar:hover {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.cmux-demo .cm-nt-omni-field {
-  height: 25px;
-  padding: 0 7px;
-  border-radius: 7px;
-  cursor: text;
-  transition: background-color 110ms ease-out;
-}
-
-.cmux-demo .cm-nt-omni-field:hover {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.cmux-demo .cm-bar-btn {
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: #aeb2ba;
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  cursor: pointer;
-  transition: background-color 110ms ease-out, color 110ms ease-out;
-}
-
-.cmux-demo .cm-bar-btn.dim {
-  color: #545861;
-}
-
-.cmux-demo .cm-bar-btn.cm-omni-btn {
-  color: #8f949e;
-}
-
-.cmux-demo .cm-bar-btn:hover {
-  background: rgba(255, 255, 255, 0.085);
-  color: #f0f2f6;
-}
-
-.cmux-demo .cm-bar-btn.dim:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #8d929c;
-}
-
-/* Equal visual size for Extensions puzzle (14.5px), D badge (15px), and 3-dots (14.5px) */
-.cmux-demo .cm-profile-badge {
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.09);
-  color: #b4b8c2;
-  font-size: 8.5px;
-  font-weight: 650;
-  line-height: 1;
-  display: grid;
-  place-items: center;
-  transition: background-color 110ms ease-out, color 110ms ease-out;
-}
-
-.cmux-demo .cm-profile-btn:hover .cm-profile-badge {
-  background: rgba(255, 255, 255, 0.16);
-  color: #f4f6fa;
-}
-
-.cmux-demo .cm-nt-omnibar {
-  padding: 0 6px;
-  gap: 5px;
-}
-
+/* ---------- Aligned Sidebar Titlebar (7.14.30 PM), Ghostty Prompt (7.12.48 PM) ---------- */
 /* Sidebar collapse motion; with the sidebar hidden, the lights and the toggle keep their places in the strip. */
 .cmux-demo .cm-sidebar {
   overflow: hidden;
@@ -6359,16 +6365,7 @@
 
 /* Generic macOS Ghostty zsh Shell Prompt */
 .cmux-demo .cm-term-prompt-view {
-  padding: 9px 11px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: 10.6px;
-  line-height: 1.42;
-}
-
-.cmux-demo .cm-term-login {
-  color: #9ba1ad;
+  display: block;
 }
 
 .cmux-demo .cm-term-cmd-row {
@@ -6376,26 +6373,20 @@
   align-items: center;
 }
 
-.cmux-demo .cm-term-prompt-prefix {
-  color: #aeb4c0;
-  white-space: pre;
-}
-
+.cmux-demo .cm-term-prompt-prefix,
 .cmux-demo .cm-term-typed {
-  color: #f0f2f7;
   white-space: pre;
 }
 
 .cmux-demo .cm-term-block-cursor {
   display: inline-block;
-  width: 6.5px;
-  height: 13px;
-  margin-left: 1px;
-  box-shadow: inset 0 0 0 1px #d9823b;
+  width: 8px;
+  height: 17px;
+  box-shadow: inset 0 0 0 1px var(--term-cursor);
 }
 
 .cmux-demo .cm-term-block-cursor.is-focused {
-  background: #e6b34c;
+  background: var(--term-cursor);
   box-shadow: none;
   animation: cm-term-blink 1.06s steps(1, end) infinite;
 }
@@ -6503,36 +6494,40 @@
   outline-offset: 1px;
 }
 
-.cmux-demo .cm-foot-perm.active,
 .cmux-demo .cm-nt-perm.active {
   background: rgba(255, 255, 255, 0.095);
   color: #f0f2f6;
 }
 
+/* Permission mode menu: the agent pane's access menu (ui-menu glass: 8 px radius, 4 px inset,
+   44 px rows of a 13/18 label over a 12/15 description, 4 px row radius, key hints at the right). */
 .cmux-demo .cm-perm-pop {
   position: absolute;
   left: 0;
   z-index: 44;
-  padding: 5px;
-  border-radius: 12px;
-  background: #1b1c20;
+  padding: 4px;
+  border-radius: 8px;
+  background: rgba(14, 14, 16, 0.78);
+  -webkit-backdrop-filter: blur(32px) saturate(1.6);
+  backdrop-filter: blur(32px) saturate(1.6);
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-    0 18px 44px rgba(0, 0, 0, 0.62),
-    0 4px 12px rgba(0, 0, 0, 0.36);
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.19),
+    0 2px 6px rgba(0, 0, 0, 0.16);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  font-size: 13px;
+  line-height: 18px;
   animation: cm-pop-in 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .cmux-demo .cm-perm-pop.is-above {
-  bottom: calc(100% + 7px);
+  bottom: calc(100% + 6px);
   transform-origin: left bottom;
 }
 
 .cmux-demo .cm-perm-pop.is-below {
-  top: calc(100% + 7px);
+  top: calc(100% + 6px);
   transform-origin: left top;
 }
 
@@ -6546,36 +6541,33 @@
 
 .cmux-demo .cm-perm-row {
   width: 100%;
+  min-height: 44px;
   border: 0;
-  border-radius: 8px;
-  padding: 7px 10px;
+  border-radius: 4px;
+  padding: 5px 4px;
   background: transparent;
-  color: #eceef3;
+  color: #e6e9ee;
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
   text-align: left;
   font: inherit;
   cursor: pointer;
-  transition: background-color 110ms ease-out;
-}
-
-.cmux-demo .cm-perm-pop.is-claude .cm-perm-row {
-  padding: 7px 9px;
 }
 
 .cmux-demo .cm-perm-row:hover {
-  background: rgba(255, 255, 255, 0.075);
+  background: rgba(230, 233, 238, 0.14);
 }
 
 .cmux-demo .cm-perm-row-ic {
   width: 16px;
   height: 16px;
-  margin-top: 2px;
+  align-self: flex-start;
+  margin-top: 1px;
   display: grid;
   place-items: center;
   flex: none;
-  color: #8b909a;
+  color: rgba(230, 233, 238, 0.68);
 }
 
 .cmux-demo .cm-perm-row-ic.is-warn {
@@ -6587,7 +6579,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .cmux-demo .cm-perm-row-head {
@@ -6597,32 +6589,35 @@
 }
 
 .cmux-demo .cm-perm-row-title {
-  font-size: 12.2px;
-  font-weight: 500;
-  line-height: 1.3;
-  color: #f0f2f6;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+  color: #e6e9ee;
 }
 
 .cmux-demo .cm-perm-badge {
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.085);
-  color: #9ea3ae;
-  font-size: 10.5px;
-  font-weight: 450;
-  line-height: 1.35;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(230, 233, 238, 0.08);
+  color: rgba(230, 233, 238, 0.68);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
 }
 
 .cmux-demo .cm-perm-row-desc {
-  font-size: 11px;
-  line-height: 1.35;
-  color: #888c96;
+  font-size: 12px;
+  line-height: 15px;
+  color: rgba(230, 233, 238, 0.68);
+}
+
+.cmux-demo .cm-perm-row.on .cm-perm-row-desc {
+  color: #e6e9ee;
 }
 
 .cmux-demo .cm-perm-row-trail {
   width: 16px;
-  min-height: 16px;
-  align-self: center;
+  min-height: 14px;
   display: grid;
   place-items: center;
   flex: none;
@@ -6630,12 +6625,13 @@
 
 .cmux-demo .cm-perm-key {
   font-size: 11px;
-  color: #7c808a;
+  line-height: 14px;
+  color: rgba(230, 233, 238, 0.68);
   font-variant-numeric: tabular-nums;
 }
 
 .cmux-demo .cm-perm-check {
-  color: #eceef4;
+  color: #e6e9ee;
 }
 
 /* ---------- Context Window Ring Hover Card (7.38.10 PM) ---------- */
@@ -6650,8 +6646,9 @@
   height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 50%;
   background: transparent;
+  color: #94999f;
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -7842,7 +7839,7 @@
 .cmux-demo .cm-tab.is-rail-adopted {
   position: absolute;
   left: 0;
-  top: 4px;
+  top: 6px;
   margin: 0;
 }
 
