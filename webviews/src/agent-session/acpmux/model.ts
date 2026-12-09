@@ -792,6 +792,10 @@ export type AcpmuxRow = {
   /// (conversation/turnEndKeep.ts, thoughts.ts `withTurnEndKept`): a thought row keeps its last
   /// thought, and a footer that would be empty (turns.ts isEmptyFooter) keeps the live line's slot.
   turnEndKept?: true;
+  /// An ended turn's work row the live turn never drew, held out of sight until the turn's end is off
+  /// screen (conversation/turnEndKeep.ts `withoutTurnEndHidden`): it stays in its turn, so the turn's
+  /// fold and its header stay, and it lays out and draws at zero height.
+  turnEndHidden?: true;
   /// A running turn's status line: the title of the call in flight (WorkingFor.tsx).
   doing?: string;
   /// Status line before the turn's first output: "Thinking" beside the turn's time (WorkingFor.tsx).
@@ -4426,6 +4430,8 @@ export function layoutConversation(
         if (entry) known!.set(row, entry);
       }
     }
+    // Held out of sight by a turn's end (turnEndKeep.ts): no height and no gap.
+    if (row.turnEndHidden) height = 0;
     if (carried)
       carried[index] =
         entry !== undefined && entry.height === height && !entry.older?.length && entry.width > 0 ? entry.width : 0;

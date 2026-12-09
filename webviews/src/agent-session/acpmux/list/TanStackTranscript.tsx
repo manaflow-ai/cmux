@@ -427,6 +427,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     anchorNow,
     placeNow,
     inViewNow,
+    onScreenNow,
     promptAuthor,
   } = props;
 
@@ -2510,6 +2511,22 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     });
     return () => fillRef(inViewNow, undefined);
   }, [inViewNow, virtualApi]);
+  // The rows the reader sees, with height: the turn's end keeps what they saw where they saw it.
+  useEffect(() => {
+    if (!onScreenNow) return;
+    fillRef(onScreenNow, () => {
+      const node = scroller.current;
+      if (!node || node.clientHeight === 0) return null;
+      const view = node.getBoundingClientRect();
+      const ids: string[] = [];
+      for (const row of node.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")) {
+        const box = row.getBoundingClientRect();
+        if (box.height > 0 && box.bottom > view.top && box.top < view.bottom) ids.push(row.dataset.rowId!);
+      }
+      return ids;
+    });
+    return () => fillRef(onScreenNow, undefined);
+  }, [onScreenNow]);
 
   useImperativeHandle(
     placeNow,

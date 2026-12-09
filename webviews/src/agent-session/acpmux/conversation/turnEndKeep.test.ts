@@ -10,7 +10,14 @@
 import { expect, test } from "bun:test";
 import { layoutConversation, type AcpmuxRow } from "../model";
 import { shapeThoughts, withTurnEndKept } from "./thoughts";
-import { liveCallRows, liveThoughtRows, stoppedFoldClosed, TurnEndKeep, withoutTurnEndHidden } from "./turnEndKeep";
+import {
+  cutCalls,
+  liveCallRows,
+  liveThoughtRows,
+  stoppedFoldClosed,
+  TurnEndKeep,
+  withoutTurnEndHidden,
+} from "./turnEndKeep";
 
 const THOUGHT =
   "The user wants the jump gone. The thought stays where it was drawn until it leaves the screen, so nothing under it moves.";
@@ -167,7 +174,12 @@ test("the end draws no work row the live turn never drew, until what was on scre
   const end = [...live, summary];
   keep.keptFor("chat", false, end, ["p1", "c1", "a1"]);
   expect([...keep.hidden]).toEqual(["think"]);
-  expect(ids(withoutTurnEndHidden(end, keep.hidden))).toEqual(["p1", "c1", "a1", "s1"]);
+  expect(ids(withoutTurnEndHidden(end, keep.hidden).filter((each) => !each.turnEndHidden))).toEqual([
+    "p1",
+    "c1",
+    "a1",
+    "s1",
+  ]);
   // Still on screen: held. Off screen: let go, and the thought draws again.
   expect(keep.release(["a1", "s1"])).toBe(false);
   expect(keep.release(["later"])).toBe(true);
@@ -181,10 +193,10 @@ test("with no rows on screen to read, the end hides nothing", () => {
   expect(keep.hidden.size).toBe(0);
 });
 
-test("a Stop over work the live turn never drew keeps the turn's fold, closed, instead of hiding it all", () => {
+test("a Stop over work the live turn never drew holds it at zero height in its turn, which keeps the fold's header", () => {
   // As the live app runs a turn stopped mid-call: the reader saw the prompt and "Working for" over the
-  // live line, never the thought or the call; hiding both would leave the fold empty and take its
-  // header off the screen, so the stopped turn's closed fold keeps them out of sight instead.
+  // live line, never the thought or the call. Dropping both would leave the fold empty and take its
+  // header off the screen; held in the turn at zero height, they keep the fold, and draw nothing.
   const run = (status: string) =>
     row("c4", "activity", 2_000, {
       items: [{ kind: "tool", text: "Run", tool: { id: "c4", kind: "execute", title: "Run", status } }],
@@ -192,7 +204,65 @@ test("a Stop over work the live turn never drew keeps the turn's fold, closed, i
   const stopped = row("s1", "turnSummary", 6_000, { status: "cancelled", durationMs: 6_000 });
   const keep = new TurnEndKeep();
   keep.keptFor("chat", true, [prompt, thinking(false), run("in_progress")], ["p1"]);
-  keep.keptFor("chat", false, [prompt, thinking(false), run("failed"), stopped], ["p1"]);
-  expect(keep.hidden.size).toBe(0);
+  const end = [prompt, thinking(false), run("failed"), stopped];
+  keep.keptFor("chat", false, end, ["p1"]);
+  expect(keep.hidden.has("c4")).toBe(true);
+  const drawn = withoutTurnEndHidden(end, keep.hidden, keep.cut);
+  expect(ids(drawn)).toEqual(ids(end));
+  expect(drawn.find((each) => each.id === "c4")?.turnEndHidden).toBe(true);
   expect([...keep.folds]).toEqual(["closed:worked-p1"]);
+});
+
+test("a Stop mid-call draws the cut call as the live turn did, in no line, until it is off screen", () => {
+  // As acpmux sends it to the live app: the thought and the call it runs in one row, the call left
+  // in_progress under the cancelled turn end. The live line named the call; no row drew it.
+  const turn = row("a51", "activity", 1_000, {
+    items: [
+      { kind: "thought", text: THOUGHT },
+      {
+        kind: "tool",
+        text: "Run cargo test",
+        tool: { id: "c5", kind: "execute", title: "Run cargo test", status: "in_progress" },
+      },
+    ],
+  });
+  const stopped = row("s1", "turnSummary", 6_000, { status: "cancelled", durationMs: 6_000 });
+  expect([...cutCalls([prompt, turn, stopped])]).toEqual(["c5"]);
+  expect(cutCalls([prompt, thinking(false), summary]).size).toBe(0);
+  const keep = new TurnEndKeep();
+  keep.keptFor("chat", true, [prompt, turn], ["p1", "a51"]);
+  keep.keptFor("chat", false, [prompt, turn, stopped], ["p1", "a51"]);
+  expect([...keep.cut]).toEqual(["c5"]);
+  const drawn = withoutTurnEndHidden([prompt, turn, stopped], keep.hidden, keep.cut);
+  const items = drawn.find((each) => each.id === "a51")?.items ?? [];
+  expect(items.map((item) => item.kind)).toEqual(["thought"]);
+  // A new version, so the memoized row draws the shorter row, and the whole one once it lets go.
+  expect(drawn.find((each) => each.id === "a51")?.version).not.toBe(turn.version);
+  // A row of nothing but cut calls keeps them: dropping it could empty its turn's fold.
+  const lone = row("c9", "activity", 2_000, {
+    items: [{ kind: "tool", text: "Run", tool: { id: "c9", kind: "execute", title: "Run", status: "in_progress" } }],
+  });
+  expect(withoutTurnEndHidden([prompt, lone], new Set(), new Set(["c9"]))[1]).toBe(lone);
+  expect(keep.release(["s1"])).toBe(false);
+  expect(keep.release(["later"])).toBe(true);
+  expect(keep.cut.size).toBe(0);
+});
+
+test("a live row the reader never saw drawn is not kept: at Normal the live line drew its thought", () => {
+  const turn = row("a51", "activity", 1_000, {
+    items: [
+      { kind: "thought", text: THOUGHT },
+      {
+        kind: "tool",
+        text: "Run cargo test",
+        tool: { id: "c5", kind: "execute", title: "Run cargo test", status: "in_progress" },
+      },
+    ],
+  });
+  const stopped = row("s1", "turnSummary", 6_000, { status: "cancelled", durationMs: 6_000 });
+  const keep = new TurnEndKeep();
+  keep.keptFor("chat", true, [prompt, turn], ["p1", "thinking-live"]);
+  const kept = keep.keptFor("chat", false, [prompt, turn, stopped], ["p1", "thinking-live"]);
+  expect(kept.has("a51")).toBe(false);
+  expect(kept.has("s1")).toBe(true);
 });

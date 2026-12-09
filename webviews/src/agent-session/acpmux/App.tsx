@@ -2939,7 +2939,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // the reader saw while it ran, until they are off screen (turnEndKeep.ts `undrawnTurnRows`).
     const keep = turnEndKeep.current!;
     const kept = keep.keptFor(shownSessionId, rowsWorking, recapped, transcriptOnScreen.current?.());
-    return shapeThoughts(withTurnEndKept(withoutTurnEndHidden(recapped, keep.hidden), kept), rowsWorking, chatThoughts);
+    return shapeThoughts(
+      withTurnEndKept(withoutTurnEndHidden(recapped, keep.hidden, keep.cut), kept),
+      rowsWorking,
+      chatThoughts,
+    );
   }, [
     snapshot.rows,
     snapshot.permissionGroups,

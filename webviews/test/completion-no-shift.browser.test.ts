@@ -100,7 +100,7 @@ window.__completion = {
       .map((node) => node.getAttribute("data-row-id"));
     const kept = turnEndKeep.keptFor(SESSION, working, rows, onScreen.length > 0 ? onScreen : undefined);
     const shaped = shapeThoughts(
-      withTurnEndKept(withoutTurnEndHidden(rows, turnEndKeep.hidden), kept),
+      withTurnEndKept(withoutTurnEndHidden(rows, turnEndKeep.hidden, turnEndKeep.cut), kept),
       working,
       showsThoughts(detail),
     );
@@ -257,6 +257,11 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
 
   const prompt = row(PROMPT, "user", START, { text: "Now fix the jump at the end of a turn" });
   const typing = row("typing", "typing", START + 100);
+  const AGENT_ASK = "Run the tests and tell me what fails";
+  const agentPrompt = row(PROMPT, "user", START, {
+    text: AGENT_ASK,
+    incoming: { kind: "message", message: { name: "cli", text: AGENT_ASK, raw: AGENT_ASK } },
+  });
   const reply = (text: string, streaming: boolean) =>
     row(REPLY_ID, "assistant", START + 10_000, { text, streaming, version: streaming ? 1 : 2 });
   const summary = (status: string, extra: Record<string, unknown> = {}) =>
@@ -306,6 +311,28 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
     foldId: 7,
   });
 
+  /// A Stop mid-call as acpmux sends it to the live app (read off a running DEV build's transcript):
+  /// one activity row holds the turn's thought and the call it runs. The live line names the call, so
+  /// no row draws it while it runs; the Stop leaves the call in_progress (its record never ends) under
+  /// the cancelled turn end.
+  const stoppedTurn = (status: string) =>
+    row("a51", "activity", START + 500, {
+      items: [
+        { kind: "thought", text: THOUGHT },
+        {
+          kind: "tool",
+          text: "Run cargo test -p acpmux",
+          tool: {
+            id: "c5",
+            kind: "execute",
+            title: "Run cargo test -p acpmux",
+            command: "cargo test -p acpmux",
+            status,
+          },
+        },
+      ],
+    });
+
   /// Each completion: the live turn's rows (the turn still working) and the rows of the commit that
   /// ends it (the chat stops working in the same commit, as App's next snapshot does).
   const KINDS: Record<string, { live: Row[]; end: Row[] }> = {
@@ -346,13 +373,28 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
     },
     cancelled: {
       live: [prompt, typing, c1, tool("c2", "bun test", "bun test", START + 2_000, "in_progress")],
-      end: [prompt, c1, tool("c2", "bun test", "bun test", START + 2_000, "failed"), summary("cancelled")],
+      // As acpmux ends it: the call the Stop cut keeps its in_progress record under the cancelled turn end.
+      end: [prompt, c1, tool("c2", "bun test", "bun test", START + 2_000, "in_progress"), summary("cancelled")],
     },
-    // As the live app runs a Stop mid-call: the thought, then a call still running in the live line;
-    // the end stops the call and brings the "You stopped" footer.
+    // As the live app runs a Stop mid-call: the thought, then a call still running in the live line.
+    // The end brings the "You stopped" footer, and acpmux leaves the cut call in_progress (its record
+    // never gets an end), as the live app draws it.
     "thinking-cancelled": {
       live: [prompt, daemonThought, daemonRun("in_progress")],
-      end: [prompt, daemonThought, daemonRun("failed"), summary("cancelled")],
+      end: [prompt, daemonThought, daemonRun("in_progress"), summary("cancelled")],
+    },
+    // The live app's Stop mid-call (`stoppedTurn`): the end drew the cut call, which grew the thought's
+    // row by a line at Thinking and added a row at Normal (32 and 43 px on a DEV build).
+    // Typed by the person: the turn's fold holds only its work.
+    "stop-mid-call": {
+      live: [prompt, stoppedTurn("in_progress")],
+      end: [prompt, stoppedTurn("in_progress"), summary("cancelled")],
+    },
+    // Sent by another agent (as `cmux agents chat send` does): the turn's "Working for" folds the
+    // message itself (turns.ts `foldsPrompt`).
+    "stop-mid-call-agent": {
+      live: [agentPrompt, stoppedTurn("in_progress")],
+      end: [agentPrompt, stoppedTurn("in_progress"), summary("cancelled")],
     },
     interrupt: {
       live: [prompt, c1, reply(CUT, true)],

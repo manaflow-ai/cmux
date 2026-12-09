@@ -105,22 +105,53 @@ export function undrawnTurnRows(
   return { hidden, seen };
 }
 
-/// The last turn's work rows (activity rows after its prompt): bounded by the turn, never the chat.
-function turnWorkIds(rows: readonly AcpmuxRow[]): Set<string> {
+/// The calls still running in the last turn when it ended (`in_progress`, never `pending`: a call
+/// waiting on its permission draws its own row): a Stop, or an error, cut them. While the turn ran,
+/// the live line named each call and no row drew it (turns.ts `codexRuns`, `lineCall`), so the end
+/// draws them as it did (as no line) until they are off screen (`TurnEndKeep.cut`). The walk stops at
+/// the turn's prompt.
+export function cutCalls(rows: readonly AcpmuxRow[]): Set<string> {
   const ids = new Set<string>();
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
     if (row.kind === "user") break;
-    if (row.kind === "activity") ids.add(row.id);
+    if (row.kind !== "activity") continue;
+    for (const item of row.items ?? []) if (item.tool?.status === "in_progress") ids.add(item.tool.id);
   }
   return ids;
 }
 
-/// `rows` without the rows in `hidden`: an ended turn draws only the rows its live turn drew until
-/// they are off screen (`TurnEndKeep.hidden`).
-export function withoutTurnEndHidden(rows: AcpmuxRow[], hidden: ReadonlySet<string>): AcpmuxRow[] {
-  if (hidden.size === 0) return rows;
-  return rows.filter((row) => !hidden.has(row.id));
+/// The version a row takes while the end leaves its cut calls out, past any acpmux gives it, so the
+/// memoized row draws the shorter row, and draws the whole one again once the end lets go.
+const CUT_VERSION = 1_000_000_000;
+
+/// `rows` with the rows in `hidden` held at zero height (`turnEndHidden`), and without the calls in `cut` (`cutCalls`): an ended turn
+/// draws only what its live turn drew until it is off screen (`TurnEndKeep.hidden`, `TurnEndKeep.cut`).
+/// A row that had only cut calls keeps them: dropping it could leave its turn's fold empty, and the
+/// fold's header with it.
+export function withoutTurnEndHidden(
+  rows: AcpmuxRow[],
+  hidden: ReadonlySet<string>,
+  cut: ReadonlySet<string> = new Set(),
+): AcpmuxRow[] {
+  if (hidden.size === 0 && cut.size === 0) return rows;
+  const out: AcpmuxRow[] = [];
+  for (const row of rows) {
+    // Kept in its turn at zero height, not dropped: the turn's fold, and the header the live turn
+    // drew over it, stay where they were.
+    if (hidden.has(row.id)) {
+      out.push({ ...row, turnEndHidden: true, version: row.version + CUT_VERSION });
+      continue;
+    }
+    const items = cut.size > 0 && row.kind === "activity" ? row.items : undefined;
+    const kept = items?.filter((item) => item.tool === undefined || !cut.has(item.tool.id));
+    out.push(
+      items && kept && kept.length > 0 && kept.length < items.length
+        ? { ...row, items: kept, version: row.version + CUT_VERSION }
+        : row,
+    );
+  }
+  return out;
 }
 
 /// What one chat's turn end keeps on screen, until it is off it.
@@ -145,6 +176,9 @@ export class TurnEndKeep {
   /// Ended turns' work rows the reader never saw while they ran (`undrawnTurnRows`), drawn as the
   /// live turn drew them (as no row) until what was on screen is off it.
   hidden: ReadonlySet<string> = new Set();
+  /// Calls the turn's end cut (`cutCalls`): the live line named them and no row drew them, so the
+  /// ended turn leaves them out until what was on screen is off it.
+  cut: ReadonlySet<string> = new Set();
 
   /// The rows to draw as the live turn drew them in this pass, given whether the chat works. The
   /// pass that sees the turn end keeps the rows the live turn drew a thought in, and its footer.
@@ -176,16 +210,27 @@ export class TurnEndKeep {
       this.working = false;
       this.ended = true;
       this.footerDue = true;
-      if (this.live.size > 0) this.kept = new Set([...this.kept, ...this.live]);
       if (onScreen) for (const id of onScreen) this.drawn.add(id);
+      // A live row keeps its thought only where the reader saw it drawn: at Normal the live line
+      // named the thought and no row drew it, so the end draws none either.
+      const seenLive = this.drawn.size > 0 ? new Set([...this.live].filter((id) => this.drawn.has(id))) : this.live;
+      if (seenLive.size > 0) this.kept = new Set([...this.kept, ...seenLive]);
       // Only a pass that knows what was on screen hides anything: with no transcript to read, the
       // end draws as it shapes.
       const { hidden, seen } =
         this.drawn.size > 0
-          ? undrawnTurnRows(rows, this.drawn, this.live)
+          ? undrawnTurnRows(rows, this.drawn, seenLive)
           : { hidden: new Set<string>(), seen: new Set<string>() };
       if (hidden.size > 0) {
         this.hidden = new Set([...this.hidden, ...hidden]);
+        this.watched = new Set([...this.watched, ...seen]);
+      }
+      // The call a Stop cut stays as the live turn drew it, in no line: drawing it now grew its row
+      // under the reader (Thinking, the thought's row), or added one (Normal) (Leo, 2026-12-09: "we
+      // need to prevent layout shifts on all manner of completions").
+      const cut = cutCalls(rows);
+      if (cut.size > 0) {
+        this.cut = new Set([...this.cut, ...cut]);
         this.watched = new Set([...this.watched, ...seen]);
       }
       this.live = new Set();
@@ -200,12 +245,6 @@ export class TurnEndKeep {
         const closed = stoppedFoldClosed(rows);
         if (closed !== undefined) {
           this.folds = new Set([...this.folds, closed]);
-          // Hiding every work row the turn has would leave its fold empty, taking the header the live
-          // turn drew off the screen with it; the closed fold keeps those rows out of sight instead
-          // (Leo, 2026-12-09: "we need to prevent layout shifts on all manner of completions").
-          const work = turnWorkIds(rows);
-          if (work.size > 0 && [...work].every((id) => this.hidden.has(id)))
-            this.hidden = new Set([...this.hidden].filter((id) => !work.has(id)));
         }
       }
     }
@@ -228,7 +267,7 @@ export class TurnEndKeep {
 
   /// Whether anything is kept.
   get holding(): boolean {
-    return this.kept.size > 0 || this.folds.size > 0 || this.hidden.size > 0;
+    return this.kept.size > 0 || this.folds.size > 0 || this.hidden.size > 0 || this.cut.size > 0;
   }
 
   /// Lets go of what is kept once no kept or watched row is on screen (`onScreen`, the rows truly in
@@ -245,5 +284,6 @@ export class TurnEndKeep {
     this.folds = new Set();
     this.watched = new Set();
     this.hidden = new Set();
+    this.cut = new Set();
   }
 }

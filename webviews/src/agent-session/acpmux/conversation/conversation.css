@@ -9821,3 +9821,8 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   border-radius: var(--surface-card-radius);
   background: var(--ds-surface-card);
 }
+
+/* An ended turn's work row the live turn never drew: in its turn, out of sight (turnEndKeep.ts). */
+.acpmux-row.acpmux-row--turn-end-hidden {
+  display: none;
+}
