@@ -101,8 +101,11 @@ class ShardSize(unittest.TestCase):
         for name in WEBVIEW_JOBS:
             runs_on = self.jobs[name]["runs-on"]
             self.assertNotIn("linux_16", runs_on, name)
-            # The React shards take the one label; a Freestyle react runner is the scheduler relabeling, not a variable.
+            # The React shards take the one label, behind the overflow switch (#75392); a Freestyle react runner is the
+            # scheduler relabeling, not a variable.
             self.assertEqual(runs_on, one_linux_label.CANONICAL, name)
+            overflow = dict(EVENTS["push"], **{"vars.CI_OVERFLOW_LINUX": "overflow-linux"})
+            self.assertEqual(evaluate(runs_on, overflow), "overflow-linux", name)
             self.assertEqual(evaluate(runs_on, EVENTS["push"]), "cmux-linux", name)
             self.assertEqual(evaluate(runs_on, EVENTS["same-repository pull request"]), "cmux-linux", name)
             self.assertEqual(evaluate(runs_on, EVENTS["fork pull request"]), "ubuntu-24.04", name)
