@@ -23,7 +23,7 @@ permissions: {}
 # group of its own, so a label, review-ready or close event never cancels a push's calls in flight.
 concurrency:
   group: docs-only-fallback-${{ github.event.pull_request.number }}${{ !contains(fromJSON('["opened","synchronize","reopened"]'), github.event.action) && format('-{0}-{1}', github.event.action, github.run_id) || '' }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).

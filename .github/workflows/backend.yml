@@ -140,7 +140,7 @@ concurrency:
   # a pending promote in the shared dispatch group (2026-12-06); the production jobs still queue on cmux-next-deploy-production.
   # A pull request's newer push supersedes its running tests (CI cut 2026-11-24: 12 api-workerd shards kept running for
   # every superseded head); pushes to the base branches each finish. A label that runs nothing gets its own group.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' && vars.CMUX_NEXT_PREVIEW_BROKER_ENABLED != '1' }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' && github.event.action != 'closed' && vars.CMUX_NEXT_PREVIEW_BROKER_ENABLED != '1') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
 
 env:
   VERCEL_ORG_ID: team_KndpHsJ15gO2OoAP2SO0thYn
