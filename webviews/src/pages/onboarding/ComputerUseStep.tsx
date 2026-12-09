@@ -83,7 +83,7 @@ export function ComputerUseStep({ computerUse }: { computerUse: ComputerUseState
     const primary = root.current?.querySelector<HTMLElement>("[data-primary-control]:not([aria-hidden])");
     primary?.focus({ preventScroll: true });
   }, [computerUse.comebacks]);
-  const note = computerUseNote(strings, computerUse.note);
+  const note = computerUseNote(strings, computerUse.note, computerUse.appName);
   const done = strings.t("onboarding.computerUse.done");
   const restart = strings.t("onboarding.computerUse.restart");
   return (

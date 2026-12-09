@@ -115,6 +115,12 @@ final class AppOnboardingServices: OnboardingServices {
     }
 
     func openExternal(_ url: URL) { _ = NSWorkspace.shared.openInForeground(url) } // in front: onboarding steps aside for it
+    // Banners picked: macOS asks now, through the banners' own center (a launch that never asks has none).
+    func requestNotificationPermission() {
+        if let center = try? services.notifications.desktop.permission() {
+            Task { _ = try? await center.request() }
+        }
+    }
     func signInToCmux() { _ = services.registry.perform("palette.auth.signIn", invocation: ActionInvocation(origin: .user)) }
     func openBilling(plan: String?) { _ = services.registry.perform(plan == nil ? "billing.openPortal" : "palette.pro.upgrade", invocation: ActionInvocation(arguments: plan.map { ["plan": .string($0), "source": .string("onboarding")] } ?? [:], origin: .user)) }
     func importFromFiles(into profile: String?) { BrowserFileImport(services: services).run(profile: profile ?? BrowserProfileRecord.defaultID) }

@@ -710,11 +710,6 @@ export function QuickModelMenu({
           <span className="acpmux-menu-label">{shown.logInLabel ?? t("harness.logIn")}</span>
         </MenuItem>
       )}
-      {!query && shown?.cloudSoon && (
-        <MenuItem disabled className="acpmux-quick-item acpmux-quick-note" data-cloud-coming-soon="">
-          {t("picker.cloud.comingSoon")}
-        </MenuItem>
-      )}
       {!query && shown?.note && shown.setUp && (
         <MenuItem className="acpmux-quick-item" onSelect={() => shown.setUp?.()}>
           <span className="acpmux-menu-label">{t("harnesses.install")}</span>

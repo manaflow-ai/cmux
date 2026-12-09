@@ -326,9 +326,8 @@ for (const full of [false, true]) {
     expect(popup().textContent).not.toContain("Router model");
     const connect = action("Connect OpenRouter")!;
     expect(connect).toBeDefined();
-    // The cause is the Connect row's second line, spaced as "Not connected" is.
-    expect(connect.contains(popup().querySelector("[data-cloud-coming-soon]"))).toBe(true);
-    expect(popup().textContent).toContain("Runs on Cloud soon");
+    expect(popup().querySelector("[data-cloud-coming-soon]")).toBeNull();
+    expect(popup().textContent).not.toContain("Runs on Cloud soon");
     await act(async () => connect.click());
     expectSettingsOpened(picker, "openrouter");
   });
