@@ -92,7 +92,9 @@ pub mod shared_servers;
 mod upstreams;
 
 pub use claude_plugin_dirs::{CLAUDE_PLUGIN_DIRS_ENV, without_cmux_tui_plugins};
-pub use codex_aliases::{AGENT_HARNESS_ENV, AGENT_SESSION_ENV, AGENT_SESSION_ID_ENV, INHERITED_CALLER_ENV};
+pub use codex_aliases::{
+    AGENT_HARNESS_ENV, AGENT_SESSION_ENV, AGENT_SESSION_ID_ENV, INHERITED_CALLER_ENV,
+};
 pub use upstreams::{HTTP_FIELD, SHARED_FIELD, takes_http};
 
 /// Directory that overrides where the cmux binaries are looked up.
