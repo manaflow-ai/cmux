@@ -157,8 +157,11 @@ class WrapperTests(unittest.TestCase):
         golden = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(golden)
         sha = "a" * 40
+        # Patch only this module's clock so subprocess polling uses its own sleep.
+        nap = unittest.mock.Mock()
+        clock = unittest.mock.Mock(wraps=golden.time, sleep=nap)
         with unittest.mock.patch.dict(os.environ, env, clear=True), \
-                unittest.mock.patch.object(golden.time, "sleep") as nap, \
+                unittest.mock.patch.object(golden, "time", clock), \
                 unittest.mock.patch.object(golden, "move_golden", return_value=True) as move:
             self.assertEqual(golden.record("o/r", sha, "success", "", "https://example.com/run"), 0)
         nap.assert_called_once_with(121)
