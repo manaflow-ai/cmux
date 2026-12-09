@@ -1765,6 +1765,16 @@
               "key" : "settings.group.agentTools",
               "text" : "cmux Tools"
             }
+          },
+          {
+            "key" : "settings.group.mcpServers",
+            "rows" : [
+              "agents.mcpServers.enabled"
+            ],
+            "title" : {
+              "key" : "settings.group.mcpServers",
+              "text" : "Agent Chats"
+            }
           }
         ],
         "id" : "agents",
@@ -1950,7 +1960,7 @@
         "symbol" : "folder",
         "title" : {
           "key" : "settings.category.projects",
-          "text" : "Projects & Setup"
+          "text" : "Environments"
         },
         "trail" : [
 
@@ -2457,16 +2467,7 @@
 
         ],
         "groups" : [
-          {
-            "key" : "settings.group.mcpServers",
-            "rows" : [
-              "agents.mcpServers.enabled"
-            ],
-            "title" : {
-              "key" : "settings.group.mcpServers",
-              "text" : "Agent Chats"
-            }
-          }
+
         ],
         "id" : "mcpServers",
         "lead" : [
@@ -92857,7 +92858,7 @@
       },
       "help" : {
         "key" : "settings.sidebar.profileMenu.style.help",
-        "text" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out."
+        "text" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out."
       },
       "kept_on_reset_all" : false,
       "key" : "sidebar.profileMenu.style",
@@ -92869,7 +92870,6 @@
         "switching",
         "sign out",
         "log out",
-        "usage",
         "menu",
         "claude",
         "codex"

@@ -7215,7 +7215,7 @@
     },
     "sidebar.profileMenu.style" : {
       "default" : "app",
-      "description" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out.",
+      "description" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out.",
       "enum" : [
         "app",
         "account"
