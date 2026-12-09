@@ -169,8 +169,8 @@ def notes_prs(notes: dict[str, Any]) -> list[dict[str, Any]]:
 # Discovery
 
 
-def gh(args: list[str]) -> str:
-    done = subprocess.run(["gh", *args], capture_output=True, text=True)
+def gh(args: list[str], *, timeout: int | None = None) -> str:
+    done = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=timeout)
     if done.returncode != 0:
         raise RuntimeError(f"gh {' '.join(args[:2])}: {done.stderr.strip()}")
     return done.stdout
@@ -275,11 +275,15 @@ def count_clips(repo: str, prs: list[int]) -> int:
     """Read only the three path levels where a clip can exist, in one query."""
     if not prs:
         return 0
-    entries = "entries { name type }"
-    for _ in range(2):
-        entries = f"entries {{ name type object {{ ... on Tree {{ {entries} }} }} }}"
+    entries = """entries {
+      name type
+      object { ... on Tree { entries {
+        name type
+        object { ... on Tree { entries { name type } } }
+      } } }
+    }"""
     queries = " ".join(
-        f'p{pr}: object(expression: "{pr_media.BRANCH}:{pr}") {{ ... on Tree {{ {entries} }} }}'
+        f'p{pr}: object(expression: "{pr_media.BRANCH}:{pr}") {{ __typename ... on Tree {{ {entries} }} }}'
         for pr in prs
     )
     query = f'''query($owner: String!, $name: String!) {{
@@ -289,7 +293,10 @@ def count_clips(repo: str, prs: list[int]) -> int:
       }}
     }}'''
     owner, name = repo.split("/", 1)
-    result = json.loads(gh(["api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}"]))
+    result = json.loads(gh(
+        ["api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}"],
+        timeout=15,
+    ))
     repository = result["data"]["repository"]
     if result.get("errors") or not repository or not repository.get("ref"):
         raise RuntimeError("could not verify the complete clip listing")
@@ -304,8 +311,12 @@ def count_clips(repo: str, prs: list[int]) -> int:
                 found.extend(paths(entry["object"], path, depth - 1))
         return found
 
-    return sum(pick_clip(pr, paths(repository[f"p{pr}"], str(pr), 2), None) is not None
-               for pr in prs if repository[f"p{pr}"] is not None)
+    count = 0
+    for pr in prs:
+        tree = repository[f"p{pr}"]
+        if tree is not None and tree["__typename"] == "Tree":
+            count += pick_clip(pr, paths(tree, str(pr), 2), None) is not None
+    return count
 
 
 def discover(args: argparse.Namespace, prs: list[dict[str, Any]]) -> tuple[dict[int, dict[str, Any]], bool]:

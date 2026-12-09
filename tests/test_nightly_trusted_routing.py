@@ -672,7 +672,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                                    'vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER': 'on'}
                         allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS
-                                   else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS
+                                   else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS or name == 'decide'
                                    else OUR_LABELS - {HOSTED} | {RESERVED_LINUX} if name in NIGHTLY_NEXT_ONLY_OWNED
                                    else OUR_LABELS - {HOSTED})
                         with self.subTest(job=name, runner=runner, attempt=attempt, primary=primary):
@@ -1310,14 +1310,15 @@ CONTROL_SCOPES = {
 }
 
 
-def control_select(doc, job, pool='', attempt=1, owner='manaflow-ai', variable='', runs_on=None):
+def control_select(doc, job, pool='', attempt=1, owner='manaflow-ai', variable='', runs_on=None,
+                   ref='refs/heads/nightly-next'):
     runs_on = runs_on_text(doc['jobs'][job], job) if runs_on is None else runs_on
     if not runs_on.strip().startswith('${{'):
         return runs_on.strip()
     source = runs_on.strip().removeprefix('${{').removesuffix('}}')
     return evaluate(parse_expression(source), {
         'github.repository_owner': owner, 'github.repository': f'{owner}/cmux',
-        'github.ref': 'refs/heads/nightly-next', 'needs.decide.outputs.track': 'nightly-next',
+        'github.ref': ref, 'needs.decide.outputs.track': 'nightly-next',
         'github.run_attempt': attempt, 'vars.RUNNER_POOLS': pool, 'vars.CI_NIGHTLY_ONLY_RUNNER': variable,
     })
 
@@ -1326,7 +1327,6 @@ def control_route_failures(doc):
     """Each credentialed control whose route can leave the nightly-only pool, with the reason."""
     failures = {}
     for job in sorted(credentialed_control_jobs(doc) - set(CONTROL_ROUTE_EXEMPT)):
-        expected = RESERVED_LINUX if job in RESERVED_LINUX_CONTROLS else NIGHTLY_ONLY
         cells = workflow_jobs.runs_on_cells(doc['jobs'][job])
         if not cells:
             failures[job] = 'runs-on has a matrix value nothing resolves' if cells is None else 'no runs-on'
@@ -1337,14 +1337,17 @@ def control_route_failures(doc):
                     failures[job] = f'runs-on reads {needle}'
             if job in failures:
                 break
-            # Every attempt takes the nightly-only pool: its minis run only nightly.yml from nightly-next or main
-            # (glaeda-nightly-only-admit), so a credentialed control never shares a mini with PR code.
-            for pool in ('', '{}', '{"linux":"blacksmith-16vcpu-ubuntu-2404"}', '{"linux":"cmux-fleet-linux-x64"}'):
-                for attempt in (1, 2, 3):
-                    for variable in ('', NIGHTLY_ONLY):
-                        got = control_select(doc, job, pool, attempt, variable=variable, runs_on=runs_on)
-                        if got != expected and job not in failures:
-                            failures[job] = f'attempt {attempt} with RUNNER_POOLS={pool!r} takes {got!r}'
+            # Both routes are reserved for Nightly. Keep checking main and RC separately from NEXT.
+            refs = ('refs/heads/nightly-next', 'refs/heads/main', 'refs/heads/rc') if job == 'decide' else ('refs/heads/nightly-next',)
+            for ref in refs:
+                reserved = job in RESERVED_LINUX_CONTROLS or (job == 'decide' and ref == 'refs/heads/nightly-next')
+                expected = RESERVED_LINUX if reserved else NIGHTLY_ONLY
+                for pool in ('', '{}', '{"linux":"blacksmith-16vcpu-ubuntu-2404"}', '{"linux":"cmux-fleet-linux-x64"}'):
+                    for attempt in (1, 2, 3):
+                        for variable in ('', NIGHTLY_ONLY):
+                            got = control_select(doc, job, pool, attempt, variable=variable, runs_on=runs_on, ref=ref)
+                            if got != expected and job not in failures:
+                                failures[job] = f'{ref} attempt {attempt} with RUNNER_POOLS={pool!r} takes {got!r}'
             got = control_select(doc, job, 'not json', owner='someone', runs_on=runs_on)
             if got != HOSTED and job not in failures:
                 failures[job] = f'a fork takes {got!r}, not {HOSTED!r}'
@@ -1354,7 +1357,7 @@ def control_route_failures(doc):
 class CredentialedControls(unittest.TestCase):
     """Every credentialed Linux control (credentialed_control_jobs: a secret, an environment or a write token, outside
     the hosted secret jobs and the signer route) never reads RUNNER_POOLS or another Blacksmith route (nightlies never
-    use Blacksmith): every attempt takes the nightly-only pool, and a fork takes hosted Ubuntu."""
+    use Blacksmith): every attempt takes a reserved Nightly route, and a fork takes hosted Ubuntu."""
 
     def test_the_derived_set_holds_its_anchors(self):
         self.assertLessEqual(CONTROL_ANCHORS, set(CREDENTIALED_CONTROL_JOBS))
@@ -1410,16 +1413,17 @@ class CredentialedControls(unittest.TestCase):
     def test_a_matrix_control_on_the_nightly_pool_stays_green(self):
         doc = copy.deepcopy(DOC)
         doc['jobs']['matrix-pool-control-fixture-nightly'] = {
-            'runs-on': '${{ matrix.runner }}', 'strategy': {'matrix': {'runner': [runs_on_text(DOC['jobs']['decide'], 'decide')]}},
+            'runs-on': '${{ matrix.runner }}',
+            'strategy': {'matrix': {'runner': [runs_on_text(DOC['jobs']['retry-nightly-next'], 'retry-nightly-next')]}},
             'permissions': {'issues': 'write'}, 'steps': [{'run': 'true'}]}
         self.assertIn('matrix-pool-control-fixture-nightly', credentialed_control_jobs(doc))
         self.assertEqual(control_route_failures(doc), {})
 
     def test_a_new_credentialed_control_on_the_nightly_pool_stays_green(self):
-        """The positive half: a bracket-secret control on decide's route takes no failure."""
+        """The positive half: a bracket-secret control on the nightly-only pool passes."""
         doc = copy.deepcopy(DOC)
         doc['jobs']['bracket-control-fixture-nightly'] = {
-            'runs-on': runs_on_text(DOC['jobs']['decide'], 'decide'), 'steps': [{'run': 'true'}],
+            'runs-on': runs_on_text(DOC['jobs']['retry-nightly-next'], 'retry-nightly-next'), 'steps': [{'run': 'true'}],
             'env': {'K': "${{ secrets['GLAEDA_ROUTE_APP_KEY'] }}"}}
         self.assertIn('bracket-control-fixture-nightly', credentialed_control_jobs(doc))
         self.assertEqual(control_route_failures(doc), {})
