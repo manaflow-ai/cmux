@@ -28,14 +28,9 @@ mkdir -p "$CMUX_SEED_LOCAL_CACHE"
 t=$SECONDS
 measure_quiet seed "$out/seed.log" env CMUX_LIVE_CODE_SEED_DERIVED_DATA="$out/dd-seed" CMUX_LIVE_CODE_SEED_OUT="$out/seed" bash scripts/live-code/seed.sh build HEAD live-code debug; rc=$?
 echo "seed_job_s $((SECONDS - t)) rc=$rc" >> "$res"
-# Three 17 GB DerivedData trees do not fit a fleet Mac (cmux38 ran out of disk in the seeded build, 2026-12-08):
-# the seed is kept in CMUX_SEED_LOCAL_CACHE, so its build tree goes before the cold build.
-rm -rf "$out/dd-seed"
-echo "disk_free_gib_after_seed $(df -g "$out" | awk 'NR==2{print $4}')" >> "$res"
 t=$SECONDS
 measure_quiet cold "$out/cold.log" env CMUX_LIVE_CODE_SEED=0 CMUX_LIVE_CODE_DERIVED_DATA="$out/dd-cold" ./scripts/live-code/build.sh "$out/cold" live-code debug; rc=$?
 echo "cold_first_build_s $((SECONDS - t)) rc=$rc" >> "$res"
-rm -rf "$out/dd-cold"
 t=$SECONDS
 measure_quiet seeded "$out/seeded.log" env CMUX_LIVE_CODE_DERIVED_DATA="$out/dd-seeded" ./scripts/live-code/build.sh "$out/seeded" live-code debug; rc=$?
 echo "seeded_first_build_s $((SECONDS - t)) rc=$rc" >> "$res"

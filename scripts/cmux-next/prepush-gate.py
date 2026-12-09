@@ -2607,29 +2607,6 @@ INFRA_MANIFEST = ".github/ci-infra.manifest"
 INFRA_PIN = ".github/ci-infra.pin"
 
 
-def _infra_copy_digest(repo: Path, head: str, path: str) -> str | None:
-    """head's copy of path as .github/ci-infra.manifest writes it (sha256, or link:TARGET for a symlink)."""
-    tree = subprocess.run(["git", "-C", str(repo), "ls-tree", head, "--", path], capture_output=True)
-    if tree.returncode != 0 or not tree.stdout:
-        return None
-    mode = tree.stdout.split(b" ", 1)[0]
-    blob = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{path}"], capture_output=True)
-    if blob.returncode != 0:
-        return None
-    if mode == b"120000":
-        return "link:" + blob.stdout.decode(errors="replace")
-    return hashlib.sha256(blob.stdout).hexdigest()
-
-
-def _same_blob(repo: Path, head: str, other: str | None, path: str) -> bool:
-    """head holds the same bytes at path as other does (False when either lacks it or other is None)."""
-    if not other:
-        return False
-    ids = [subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", f"{rev}:{path}"],
-                          capture_output=True, text=True).stdout.strip() for rev in (head, other)]
-    return bool(ids[0]) and ids[0] == ids[1]
-
-
 def infra_copy_drift(repo: Path, base: str, head: str) -> list[str]:
     """What head adds to INFRA_COPY_CHECK: an edit or deletion of a file the manifest lists, or a new file under
     scripts/ci/, when base..head does not also rewrite the manifest or pin (the pin bump itself does)."""
@@ -2641,25 +2618,10 @@ def infra_copy_drift(repo: Path, base: str, head: str) -> list[str]:
     done = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{INFRA_MANIFEST}"], capture_output=True)
     if done.returncode != 0:
         return []
-    listed = {}
-    for line in done.stdout.decode(errors="replace").splitlines():
-        if line and not line.startswith("#"):
-            digest, _, listed_path = line.partition("  ")
-            listed[listed_path] = digest
-    upstream = None
-    for ref in DEFAULT_BASE_REFS:
-        mb = subprocess.run(["git", "-C", str(repo), "merge-base", head, ref], capture_output=True, text=True)
-        if mb.returncode == 0 and mb.stdout.strip():
-            upstream = mb.stdout.strip()
-            break
+    listed = {line.partition("  ")[2] for line in done.stdout.decode(errors="replace").splitlines()
+              if line and not line.startswith("#")}
     problems = []
     for path in changed:
-        if path in listed and (_infra_copy_digest(repo, head, path) == listed[path]
-                               or _same_blob(repo, head, upstream, path)):
-            # Back to the manifest's bytes, or to feat-cmux-next's own copy (a revert of an earlier hand edit on this
-            # branch): test_listed_files_match_their_digest judges only what the pull request changes against its
-            # base, so neither is this push's edit. cmux#77506 restored two edited guard tests and was refused.
-            continue
         if path in listed:
             problems.append(f"{path}: edited here; edit cmux/{path} in manaflow-ai/cmux-infra and land it there, "
                             "the pin bump (cmux/sync_to_cmux.py) brings it here")

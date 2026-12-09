@@ -37,12 +37,7 @@ case "${1:-}" in
     rm -rf "$dd"
     $seed record "$PWD" "$dd"
     CMUX_LIVE_CODE_SEED=0 CMUX_LIVE_CODE_DERIVED_DATA="$dd" ./scripts/live-code/build.sh "${CMUX_LIVE_CODE_SEED_OUT:-${TMPDIR:-/tmp}/cmux-live-code-seed-out}" "$tag" "$config"
-    # The prune with a larger bound than compile admission's 12 GiB (seed_derived_data.py MAX_RAW_BYTES, a copy of
-    # cmux-infra): the live code debug DerivedData is 17.4 GB after the prune against a 25 min cold build
-    # (cmux38, 2026-12-08), so at 12 GiB it was never saved. CMUX_LIVE_CODE_SEED_MAX_GIB sets it (default 24).
-    saved="$(python3 -I -c 'import pathlib, sys; sys.path.insert(0, sys.argv[1]); import seed_derived_data as s
-s.MAX_RAW_BYTES = int(float(sys.argv[3]) * 1024**3); s.write_outputs(s.prune(pathlib.Path(sys.argv[2])))' \
-      "$PWD/scripts/ci" "$dd" "${CMUX_LIVE_CODE_SEED_MAX_GIB:-24}" | tail -n 1)"; echo "live-code seed: $saved"
+    saved="$($seed prune "$dd" | tail -n 1)"; echo "live-code seed: $saved"
     [[ "$saved" == *'"save": "true"'* ]] || exit 1
     key="$($seed scope "$(prefix x "$tag" "$config")")$rev"
     $seed keep "$dd" "$key" "$(prefix x "$tag" "$config")"
