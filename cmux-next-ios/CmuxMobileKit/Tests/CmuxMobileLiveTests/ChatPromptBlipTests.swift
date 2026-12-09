@@ -114,10 +114,19 @@ import Testing
 
         // The Mac comes back later: the stale message is not sent behind the person's back.
         await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
+        await settle { store.clientError == nil }
+        #expect(store.clientError == nil, "the current short offline notice is stale on reconnect")
         for _ in 0..<300 { await Task.yield() }
         #expect(mac.prompts.isEmpty)
     }
     #endif
+
+    @Test func linkNotSentMatcherCoversCurrentAndLegacyNoticesOnly() {
+        #expect(AgentChatStore.isLinkNotSentNotice("Not sent: mini is offline."))
+        #expect(AgentChatStore.isLinkNotSentNotice("Not sent: mini was unreachable for more than 10 seconds. Send again when it's back."))
+        #expect(!AgentChatStore.isLinkNotSentNotice(AgentChatStore.fullAccessOffPromptNotice))
+        #expect(!AgentChatStore.isLinkNotSentNotice(AgentChatStore.terminalNotTakingPromptNotice))
+    }
 
     /// Leo, 2026-11-23: "things just work". The not-sent notice asks the person to wait for the
     /// Mac, so it goes once the Mac is back (the draft stays in the composer), and when the
