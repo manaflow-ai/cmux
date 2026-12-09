@@ -124,9 +124,11 @@ class RetryExhausted(unittest.TestCase):
             done = self._retry_with_fake_gh(tmp, dispatch_failures=1, backoff="0 0")
             calls = (Path(tmp) / "calls").read_text().splitlines()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        # Read the head and check for a publisher before each dispatch. Ask about the tip only once.
-        self.assertEqual([c.split()[0] for c in calls], ["api", "api", "api", "workflow", "api", "api", "workflow"])
-        self.assertTrue(all("/actions/workflows/nightly.yml/runs?" in calls[i] for i in (2, 5)), calls)
+        # Read the head, then ask the same-commit check (nightly_next_same_sha_run.py) and the retry guard, one runs
+        # read each, before each dispatch. Ask about the tip only once.
+        self.assertEqual([c.split()[0] for c in calls],
+                         ["api", "api", "api", "api", "workflow", "api", "api", "api", "workflow"])
+        self.assertTrue(all("/actions/workflows/nightly.yml/runs?" in calls[i] for i in (2, 3, 6, 7)), calls)
         self.assertIn("trying again in 0 s", done.stdout)
 
     def test_dispatch_failures_past_the_backoff_fail_the_job(self):

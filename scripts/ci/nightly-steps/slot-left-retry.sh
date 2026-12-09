@@ -25,7 +25,7 @@ if [[ "$head" =~ ^[0-9a-f]{40}$ && "$head" != "$TIP_SHA" ]]; then
   exit 0
 fi
 # A retry of a commit another run already published (or is building) builds it twice on the signer.
-if same="$(python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_same_sha.py" "$REPOSITORY" "$TIP_SHA" "${GITHUB_RUN_ID:-}" --building 2>/dev/null)"; then
+if same="$(python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_same_sha_run.py" "$REPOSITORY" "$TIP_SHA" "${GITHUB_RUN_ID:-}" --building 2>/dev/null)"; then
   echo "run ${same##* } (${same% *}) already has this commit: no retry"
   exit 0
 fi

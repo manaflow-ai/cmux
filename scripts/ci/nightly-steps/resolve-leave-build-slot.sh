@@ -85,8 +85,9 @@ if moved "$current" && [[ -n "${LOOP_RETRY:-}" || "${SUPERSEDE_SKIP:-}" == 1 ]];
 fi
 # Another run at this commit already published it, or is building it past its own leave step: a second build of
 # the same commit holds the signer and publishes nothing new (e32a221ab, 517fad3d8 on 2026-12-07;
-# scripts/ci/nightly_next_same_sha.py). Unread counts as not published: the run builds as before.
-if same="$(python3 "$here/../nightly_next_same_sha.py" "$REPOSITORY" "$TIP_SHA" "${GITHUB_RUN_ID:-}" --building 2>/dev/null)"; then
+# scripts/ci/nightly_next_same_sha_run.py; nightly_next_same_sha.py is the sha-only appcast proof since
+# cmux-infra#1777). Unread counts as not published: the run builds as before.
+if same="$(python3 "$here/../nightly_next_same_sha_run.py" "$REPOSITORY" "$TIP_SHA" "${GITHUB_RUN_ID:-}" --building 2>/dev/null)"; then
   echo "superseded=true" >> "$GITHUB_OUTPUT"
   if [[ -n "${IN_SLOT:-}" ]]; then echo "LEFT_SLOT=1" >> "$GITHUB_ENV"; fi
   {

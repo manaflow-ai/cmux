@@ -35,7 +35,9 @@ LANE = "linux-guard"
 INPUTS = "ci/test-reads.txt"
 HEAD_OUT_ENV = "CMUX_NEW_RED_ONLY_HEAD_OUT"
 SHARD_ENV = "CMUX_PYTHON_CHANGED_SHARD"
-MAX_JOBS = 16
+# Four duration-balanced shards share a Linux runner; keep each lane's worker fanout bounded so the shards do not
+# contend with one another for the same host.
+MAX_JOBS = 8
 _HEADER_RE = re.compile(r"^==> (\S+) (ok|FAILED \(exit -?\d+\)) in [0-9.]+s$")
 _SUMMARY_HEADER_RE = re.compile(r"^==> \d+ tests in [0-9.]+s ")
 _FAILED_SUMMARY_RE = re.compile(r"^FAILED: (\S+) \(exit -?\d+\)$")

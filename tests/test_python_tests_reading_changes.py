@@ -178,6 +178,9 @@ class ShardTests(unittest.TestCase):
             self.assertEqual(self.step.main(["--list", *args]), 0)
         return [line.split()[0] for line in out.getvalue().splitlines() if " <- " in line]
 
+    def test_worker_fanout_is_bounded_for_each_shard(self) -> None:
+        self.assertEqual(self.step.worker_jobs(64), 8)
+
     def test_listed_shards_partition_the_selection_by_recorded_duration(self) -> None:
         self.assertEqual(self.listed(), self.paths)
         self.assertEqual(self.listed("--shard", "1/2"), [self.paths[0]])
