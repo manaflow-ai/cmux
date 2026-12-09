@@ -10,7 +10,9 @@ import Testing
 /// rows, so the rows under a tall group come into the window in the lift's turn. Each took its own parked view or a
 /// spare, else a new one: the views parked for other rows (rows that left the window: a fold, an earlier drag, a
 /// space left) waited unused while the lift made new ones, every time another group
-/// was lifted. A row the look brings in now takes a parked view of its kind first, as a row a scroll brings in does.
+/// was lifted. A row the look brings in now takes a view the list already holds, as a row a scroll brings in does:
+/// at a group's lift the view of a lifted row the card does not show (`SidebarLiftRowsThereTests`), else a parked
+/// view of its kind.
 /// Counts and identities, not times: they never flake. Prints `DRAG-LOOK-REUSE` lines.
 @MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(5))) struct SidebarDragLookRowReuseTests {
     static let group = GroupID("lr-big")
@@ -79,6 +81,9 @@ import Testing
         let list = sidebar.list
         let parked = Self.park(list.rowPool.limit, in: list)
         let before = Set(list.rowViews.keys)
+        // Every row view the list holds before the lift, shown or parked: a view that is not one of them was made
+        // in the lift's turn.
+        let held = Set(list.subviews.compactMap { $0 as? SidebarRowView }.map(ObjectIdentifier.init))
         let made = SidebarPerfCounters.count(.rowViewsMade)
         try Self.lift(list)
         defer { Self.end(list) }
@@ -87,8 +92,8 @@ import Testing
         let nowMade = SidebarPerfCounters.count(.rowViewsMade) - made
         let rows = Self.reached(list)
         let entered = rows.filter { !before.contains($0.key) }
-        let taken = entered.filter { row in parked.contains { $0 === list.rowViews[row.key] } }
-        print("DRAG-LOOK-REUSE parked=\(parked.count) entered=\(entered.count) took parked=\(taken.count) made in the turn=\(nowMade)")
+        let taken = entered.filter { row in list.rowViews[row.key].map { held.contains(ObjectIdentifier($0)) } ?? false }
+        print("DRAG-LOOK-REUSE parked=\(parked.count) entered=\(entered.count) took a view the list held=\(taken.count) made in the turn=\(nowMade)")
         try #require(entered.count >= 8, "the lift brought only \(entered.count) rows into the window")
         try #require(entered.count <= parked.count, "\(entered.count) rows came in, \(parked.count) views waited")
         #expect(taken.count == entered.count,
@@ -98,13 +103,14 @@ import Testing
         }
     }
 
-    /// A view that waited for another row shows the row it took: its key, whole, in the list, at the row's slot.
+    /// A view that drew or waited for another row shows the row it took: its key, whole, in the list, at the row's slot.
     @Test func aViewItTakesShowsItsNewRowInPlace() throws {
         let (sidebar, window) = Self.make(members: 40, under: 80)
         defer { window.close() }
         let list = sidebar.list
-        let parked = Self.park(list.rowPool.limit, in: list)
+        _ = Self.park(list.rowPool.limit, in: list)
         let before = Set(list.rowViews.keys)
+        let held = Set(list.subviews.compactMap { $0 as? SidebarRowView }.map(ObjectIdentifier.init))
         try Self.lift(list)
         defer { Self.end(list) }
         let entered = Self.reached(list).filter { !before.contains($0.key) }
@@ -112,12 +118,12 @@ import Testing
         var rebound = 0
         for row in entered {
             let view = try #require(list.rowViews[row.key], "\(row.key) has no view")
-            if parked.contains(where: { $0 === view }) { rebound += 1 }
+            if held.contains(ObjectIdentifier(view)) { rebound += 1 }
             #expect(view.key == row.key, "\(row.key) is drawn by the view of \(view.key)")
             #expect(view.superview === list && !view.isHidden, "\(row.key)'s view does not show in the list")
             #expect(view.frame == list.drawnFrame(for: row), "\(row.key)'s view is at \(view.frame), its slot is \(list.drawnFrame(for: row))")
         }
-        #expect(rebound >= 5, "only \(rebound) of \(entered.count) rows took a view that waited for another row")
+        #expect(rebound >= 5, "only \(rebound) of \(entered.count) rows took a view the list held for another row")
     }
 
     /// With no view waiting the look is the same: every row it brings in is drawn, in a spare or a new view.

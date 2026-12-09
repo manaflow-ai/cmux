@@ -52,7 +52,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     var isBandActive: Bool { !bandPins.isEmpty }
     private var reportedChrome: (header: CGFloat, footer: CGFloat, leading: CGFloat, framed: Bool) = (-1, -1, -1, true)
     let paintHold = PanePaintHold(owner: "pane.paint-hold", journal: { InputJournal.shared.append(window: nil, .content(tab: "-", event: $0)) }), stripHold = PaneStripHold(owner: "pane.strip-hold")
-    var holdKeepsStrip = false
+    var holdKeepsStrip = false, browserPageStays: ((BrowserChromeView) -> Bool)? // asked before a paint hold keeps a browser's view; true: its tab's page is still on screen under it (its hide is owed, `OwedPageHides`)
     var launchImageView: NSView?
     var launchImageSizes: [CGSize] = []
     var launchImageInvokesResizeCallback = true
@@ -283,12 +283,12 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         let hosted = previous.flatMap { $0.superview === contentHost ? $0 : nil }
         // An agent page draws nothing until it paints: what this pane showed stays until then
         // (`beginPaintHold`), not an empty pane. Not a browser whose header band the strip leaves
-        // now (its header would jump while it stays). While an earlier switch waits, what shows is the content it keeps.
+        // now (its header would jump while it stays), nor one whose page was withdrawn (its toolbar over an emptied page): it stays only with its page (`browserPageStays`). While an earlier switch waits, what shows is the content it keeps.
         let kept = paintHold.kept.flatMap { $0.superview === contentHost ? $0 : nil }
         let shown = kept ?? hosted
         if let terminal = view as? TerminalHostView { terminal.prepareTargetForHoldCheck(targetRect: paneTargetHostBounds(for: terminal, in: self), scale: targetBackingScale) }; defer { (view as? TerminalHostView)?.clearPendingRevealTarget() }
         let wasBandActive = isBandActive
-        let holds = !wasBandActive && !(shown is BrowserChromeView) && PanePaintHold.holds(view, replacing: shown)
+        let holds = !wasBandActive && (shown as? BrowserChromeView).map({ browserPageStays?($0) == true }) != false && PanePaintHold.holds(view, replacing: shown)
         // The strip's band pins end before the browser leaves (R109).
         if hosted !== view { releaseBand() }
         if holds, kept != nil {
@@ -305,7 +305,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         content = view // before `beginPaintHold` so synchronous `whenFirstPainted` sees `outgoing !== content` and retires `outgoing`
         // Lay out a New Tab page synchronously inside the swap transaction so its native omnibar renders on frame 0.
         if let agent = view as? AgentPaneView, agent.model.newTab != nil, agent.superview === contentHost { agent.needsLayout = true; agent.layoutSubtreeIfNeeded() }
-        if holds || (kept == nil && !wasBandActive && !(hosted is BrowserChromeView) && PanePaintHold.holds(view, replacing: hosted)), let shown, let view { leaving = nil; beginPaintHold(outgoing: shown, incoming: view) } // asked again once in: a chat back from drawn parking learns its move here (`AgentPaneView.movedPageWaits`)
+        if holds || (kept == nil && !wasBandActive && (hosted as? BrowserChromeView).map({ browserPageStays?($0) == true }) != false && PanePaintHold.holds(view, replacing: hosted)), let shown, let view { leaving = nil; beginPaintHold(outgoing: shown, incoming: view) } // asked again once in: a chat back from drawn parking learns its move here (`AgentPaneView.movedPageWaits`)
         // A terminal's theme scope inherits this pane's workspace theme.
         view?.reparentRootedThemeScope()
         // Another pane may own `previous` now and have taken its callback.

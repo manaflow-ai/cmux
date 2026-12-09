@@ -694,13 +694,29 @@ fn a_push_registers_its_folders_gc_root_naming_every_blob_it_keeps() {
 
 /// `cmux link seed ARGS` against `machine`'s state: exit status and its answer line.
 fn seed_cli(machine: &Machine, args: &[&str]) -> (bool, Value) {
-    let output = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
+    seed_cli_with(machine, args, None)
+}
+
+/// [`seed_cli`] with `--store ORIGIN` and the credential on stdin when `origin` is given.
+fn seed_cli_with(machine: &Machine, args: &[&str], origin: Option<&str>) -> (bool, Value) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cmux-tui"));
+    command
         .env("CMUX_TUI_STATE_DIR", machine.socket.parent().unwrap().join("state"))
         .args(["link", "seed"])
         .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(origin) = origin {
+        command.args(["--store", origin]);
+    }
+    let mut child = command.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    if origin.is_some() {
+        writeln!(stdin, "{CREDENTIAL}").unwrap();
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
     let answer = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
         panic!(
             "one JSON answer: {}{}",
@@ -728,9 +744,9 @@ fn root_kept_stamp(state: &Path) -> PathBuf {
 }
 
 /// RFD 0206 option 3, step 4 end to end: a folder whose source is gone and whose Cloud copy the
-/// person kept (`seed promote`) never pushes again, yet its store root stays alive: each refused
-/// push registers it again, at most once a day. After `promote --undo`, nothing does, so a
-/// folder nobody uses expires on the usual 90-day clock.
+/// person kept (`seed promote --store`) never pushes again, yet its store root stays alive: the
+/// promote registers it, and each refused push registers it again, at most once a day. After
+/// `promote --undo`, nothing does, so a folder nobody uses expires on the usual 90-day clock.
 #[test]
 fn a_promoted_folders_store_root_is_kept_alive_until_undo() {
     let root = tempfile::tempdir().unwrap();
@@ -774,24 +790,26 @@ fn a_promoted_folders_store_root_is_kept_alive_until_undo() {
     let (socket, local, machine_folder) =
         (machine.socket.to_str().unwrap(), repo.to_str().unwrap(), remote.to_str().unwrap());
 
-    // Promote: `seed promote` takes no store, so it names none.
-    let (ok, promoted) =
-        seed_cli(&machine, &["promote", "--socket", socket, local, machine_folder]);
+    // Promote with the store a push names: the promote itself registers the root.
+    let promote = ["promote", "--socket", socket, local, machine_folder];
+    let (ok, promoted) = seed_cli_with(&machine, &promote, Some(&origin));
     assert!(ok, "{promoted}");
     assert_eq!(promoted["promoted"], json!(true), "{promoted}");
-    assert_eq!(promoted["root"], json!("no_store"), "{promoted}");
-    assert_eq!(posts(), pushed);
-
-    // A push of the promoted pair with the store configured is refused and keeps the root alive.
+    assert_eq!(promoted["root"], json!("registered"), "{promoted}");
+    assert_eq!(posts(), pushed + 1, "the promote did not keep the root alive");
+    assert_eq!(only_root(&store).0, pair);
+    // Without `--store` there is no store to keep it in, and it says so.
+    let (ok, again) = seed_cli(&machine, &promote);
+    assert!(ok, "{again}");
+    assert_eq!(again["root"], json!("no_store"), "{again}");
+    // Once a day at most: a promote or a refused push the same day asks nothing.
+    let (ok, again) = seed_cli_with(&machine, &promote, Some(&origin));
+    assert!(ok, "{again}");
+    assert_eq!(again["root"], json!("fresh"), "{again}");
     let refused_line = |output: std::process::Output| -> Value {
         assert!(!output.status.success());
         serde_json::from_slice(&output.stdout).unwrap()
     };
-    let refused = refused_line(run_push(&machine, &repo, Some(&origin)));
-    assert_eq!(refused["error_code"], json!("seed.promoted"), "{refused}");
-    assert_eq!(posts(), pushed + 1, "the refused push did not keep the root alive");
-    assert_eq!(only_root(&store).0, pair);
-    // Once a day at most: the next refusal the same day asks nothing.
     let refused = refused_line(run_push(&machine, &repo, Some(&origin)));
     assert_eq!(refused["error_code"], json!("seed.promoted"), "{refused}");
     assert_eq!(posts(), pushed + 1);
