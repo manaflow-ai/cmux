@@ -71,7 +71,6 @@ pub(super) async fn run_heartbeat(
         // After a network change the old route may be gone with a write stuck on it: the
         // probe queues behind that write and never goes out. Waiting the full answer window
         // for it held a blocked link up to 4 s past the change; give it the short one.
-        let probe_started = tokio::time::Instant::now();
         let change_window = network_change_window(route.direct, fast_fallback);
         let timeout = if network_moved { timeout.min(change_window) } else { timeout };
         let mut deadline = tokio::time::Instant::now() + timeout;
@@ -136,9 +135,6 @@ pub(super) async fn run_heartbeat(
         };
         let Ok(live) = answered else { return };
         let live = live.unwrap_or(false);
-        if live {
-            connection.ack_clock.measured(probe_started.elapsed());
-        }
         if connection.closed.load(Ordering::Acquire)
             || connection.session.read().await.generation() != generation
         {
@@ -193,7 +189,7 @@ impl ClientConnection {
     /// not abandoned and keeps carrying; the round's commit publishes the new link and only
     /// then retires the old one. A round that fails changes nothing, and the heartbeat's own
     /// verdict still recovers (after this round, on the lock). `true`: a new link carries.
-    pub(super) async fn race_ahead(&self, generation: u64) -> bool {
+    async fn race_ahead(&self, generation: u64) -> bool {
         let Some(source) = self.reconnect_groups.as_ref() else { return false };
         let Ok(_reconnecting) = self.reconnecting.clone().try_lock_owned() else { return false };
         if self.closed.load(Ordering::Acquire)
