@@ -316,9 +316,6 @@ def test_lane_wide_inputs_do_not_turn_the_lane_into_a_full_sweep() -> None:
         "scripts/download-prebuilt-ghosttykit.sh",
         ".xcode-version",
         "ghostty",
-        # An unowned scripts/ci helper forces every other area open; the
-        # package lane is the one area where fail-open means a full sweep.
-        "scripts/ci/queue_janitor.py",
     ):
         assert path in set(select_package_tests.GLOBAL_INPUTS) or path.startswith("scripts/ci/"), path
         assert module.classify_files([path]).swift_packages is False, path
@@ -363,11 +360,8 @@ def test_ci_script_only_change_keeps_linux_guards() -> None:
     # Linux guards run.
     changed = [
         ".github/workflows/ci-guards.yml",
-        ".github/workflows/ci-queue-janitor.yml",
-        "scripts/ci/queue_janitor.py",
         "scripts/ci/workflow_guard_groups.py",
         "tests/test-execution.toml",
-        "tests/test_ci_queue_janitor.py",
     ]
     with tempfile.TemporaryDirectory() as temp_dir:
         files_path = Path(temp_dir) / "files.txt"
@@ -527,7 +521,6 @@ def test_operational_ci_helpers_skip_product_areas() -> None:
     # workflows and are never read by the Xcode product.
     for path in (
         "scripts/ci/actions_artifact_prune.py",
-        "scripts/ci/queue_janitor.py",
         "scripts/ci/triage-radar.py",
         "scripts/ci/notify-indexnow.py",
         "scripts/ci/r2_cache_census.py",
@@ -2885,10 +2878,6 @@ def test_repository_helpers_route_by_where_they_run() -> None:
 
     # Runs only in reload-build.yml and the Iroh release gate, which no area gates.
     assert_routes("scripts/ci/xcodebuild_noninteractive.py", areas())
-    # Runs only in its own dispatched workflow; pr_runner_pool.py names it
-    # in a docstring and .github/single-host-fallbacks.json in a fallback's
-    # prose, neither of which is a call.
-    assert_routes("scripts/ci/owned_pool_rescue.py", areas())
     # compile admission runs it: macOS.
     assert_routes("scripts/ci/owned_build_state.py", areas(macos=True))
     # job_input_fingerprint.py lists it as a Mac job input (the seed replay in

@@ -223,9 +223,7 @@ class CmuxBotTokenWorkflowShape(unittest.TestCase):
     """High-volume bot jobs use the dedicated installation budget when configured."""
 
     JOBS = {
-        "ci-queue-janitor.yml": ("sweep",),
         "ci-compile-attribution.yml": ("analyze", "report", "fix"),
-        "ci-owned-pool-rescue.yml": ("rescue",),
     }
     PERMISSIONS = {
         "permission-actions": "write",
@@ -257,10 +255,7 @@ class CmuxBotTokenWorkflowShape(unittest.TestCase):
                     token_envs = [(step_id, value) for step_id, value in token_envs if value is not None]
                     self.assertTrue(token_envs)
                     for step_id, value in token_envs:
-                        if filename == "ci-queue-janitor.yml" and step_id == "fresh":
-                            self.assertEqual(value, "${{ github.token }}")
-                        else:
-                            self.assertIn("steps.cmux-bot-token.outputs.token", value)
+                        self.assertIn("steps.cmux-bot-token.outputs.token", value)
 
 
 if __name__ == "__main__":
