@@ -352,6 +352,12 @@ struct SidebarPassSectionsByChangeTests {
     /// Only the workspaces' own values are probed (`probes`): the stores, the document and the settings a pass reads
     /// once are not in the count. A probe writes a value and puts it back, which leaves the list as it was; the end of
     /// the test changes one key and one resource id for good, and each must wake the pass (`PASS-WOKEN`).
+    ///
+    /// `pinned` is counted by itself. A window whose layout nothing owns (this fixture's: no daemon answers for the
+    /// layout) lists pinned workspaces in the legacy Pinned section, and that projection asks every workspace's
+    /// `pinned` on every pass (`SidebarTopProjection.apply`): there the count is one read for each workspace, no more.
+    /// A window whose layout is owned reads the layout's top items instead, and the count is 0. The line names which
+    /// (`projection=`). The four other values are 0 under both.
     @Test(arguments: sizes)
     func aPassWithNoChangeReadsNoRowUnderObservation(n: Int) async throws {
         let fixture = try await Fixture(n)
@@ -383,11 +389,20 @@ struct SidebarPassSectionsByChangeTests {
         fixture.settle()
 
         let values = read.reduce(0) { $0 + $1.rows }
+        // The projection this window's pass takes, asked as the pass asks it (`SidebarBridge.passSections`).
+        let legacy = SidebarTopProjection.make(fixture.services.sidebarLayout, machines: fixture.services.machines,
+                                               room: fixture.state.profileID.rawValue) == .legacy
+        let projection = legacy ? "legacy" : "layout"
+        let pinned = read.first(where: { $0.name == "pinned" })?.rows ?? 0
+        let others = values - pinned
+        let pinnedExpected = legacy ? probed.count : 0
         print("PASS-OBSERVED rows=\(n) pass=none probed_rows=\(probed.count) " + read.map { "read_\($0.name)=\($0.rows)" }.joined(separator: " ")
-            + " row_values_read=\(values) registrations_scaled=\(values * n / max(1, probed.count)) build=\(Self.build)")
+            + " row_values_read=\(values) registrations_scaled=\(values * n / max(1, probed.count)) projection=\(projection) build=\(Self.build)")
         // One literal: an expectation's comment is a `Comment`, and a `String` put together with `+` is not one.
         let byName = read.map { "\($0.name) \($0.rows)" }.joined(separator: ", ")
-        #expect(values == 0, "rows \(n): a pass with no change read \(values) values of \(probed.count) workspaces under observation: \(byName)")
+        #expect(others == 0, "rows \(n): a pass with no change read \(others) values of \(probed.count) workspaces under observation besides pinned: \(byName)")
+        #expect(pinned == pinnedExpected,
+                "rows \(n): a pass with no change read pinned of \(pinned) of \(probed.count) workspaces under the \(projection) projection, which reads \(pinnedExpected): \(byName)")
 
         // The pass reads no workspace's key or resource id itself, and a real change of one must still reach it: the
         // table hears the change in its own turn and moves the counter the pass read.
