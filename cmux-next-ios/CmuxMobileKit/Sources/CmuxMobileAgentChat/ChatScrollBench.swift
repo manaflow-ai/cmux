@@ -416,6 +416,17 @@ final class ChatScrollBench: NSObject {
                 }
                 continue
             }
+            if name == "reopen" {
+                // Turns go to this phone's disk (to the chat's first turn and back), then the bench rests
+                // while whoever drives the simulator leaves the chat and comes back: the list that opens
+                // then prints its `block` line (what it opens with).
+                steps += [
+                    Step(pass: name, name: "flingUpToTop", drive: .flingToEdge(up: true), seconds: edgeSeconds),
+                    Step(pass: name, name: "flingDownToBottom", drive: .flingToEdge(up: false), seconds: edgeSeconds),
+                    Step(pass: name, name: "leaveAndComeBack", drive: .rest, seconds: 60),
+                ]
+                continue
+            }
             if name == "jumptop" {
                 // Jump to top from the newest row while older pages are still on the Mac: the jump goes on
                 // through each page to the chat's first turn.
