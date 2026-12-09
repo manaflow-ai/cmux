@@ -34,8 +34,11 @@ STATIC_EXEMPT = {
     ("swift-acpmux-protocol.yml", "ratchet"): "reusable: on pull requests started only by pr-router.yml's swift-logic-ratchet job, agent-only",
 }
 # Required contexts that are normal CI (or the CLA, which every contributor signs).
+# `web / Web status`: ci.yml calls ci-web.yml on every pull request with no if:, so it reports for everyone and
+# passes in seconds with no web change (required on main since #76797, 2026-12-07).
 NORMAL_REQUIRED = {"CLA Assistant", "CLA policy guard", "backend migrations applied",
-                   "clippy (changed cmux-tui packages)", "React Doctor (changed React projects)"}
+                   "clippy (changed cmux-tui packages)", "React Doctor (changed React projects)",
+                   "web / Web status"}
 AGENT_STATUSES = ("cmux/land-tier", "cmux/ui-proof", "cmux/ios-fast", "risk evidence", "private-names",
                   "language-boundaries", "merge freeze", "Swift logic", "ratchet", "size budget", "next-autoland")
 

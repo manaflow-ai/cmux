@@ -59,6 +59,12 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(len(out), 1)
         self.assertIn("cmux/ui-proof", out[0])
 
+    def test_required_web_status_is_normal_ci(self):
+        rules = {"main": [{"type": "required_status_checks", "parameters": {"required_status_checks": [
+            {"context": "CLA Assistant"}, {"context": "CLA policy guard"}, {"context": "backend migrations applied"},
+            {"context": "web / Web status"}]}}]}
+        self.assertEqual(human_gate_detector.required_findings(rules), [])
+
     def test_pending_agent_status_on_person_head_is_flagged(self):
         pr = {"number": 1, "user": {"login": "lawrencecchen", "type": "User"}, "head": {"ref": "fix/x"}}
         st = [{"context": "cmux/land-tier", "state": "pending"}, {"context": "CI / tests", "state": "pending"}]
