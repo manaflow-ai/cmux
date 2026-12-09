@@ -114,7 +114,9 @@ jobs:
       - name: Install xcodegen
         run: |
           set -euo pipefail
-          command -v xcodegen >/dev/null || brew install xcodegen
+          # No Homebrew: cmux-next-ios-sim.sh fetches its own pinned, checksum-verified xcodegen
+          # (fetch-xcodegen.sh). A `brew install` here failed run 48220008091 before anything ran,
+          # on a runner user whose /opt/homebrew is not writable ("Permission denied ... download.lock").
           xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
       # One phone, so runs compare: iPhone 17 Pro on the newest runtime that has it (a host's newest
       # runtime is not always one with the phone: iOS 27.2's iPhone19,4 runtime lists only the
