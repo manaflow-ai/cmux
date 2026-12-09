@@ -802,6 +802,7 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
             if case let .threadPreview(pv) = spec.kind, pv.isText {
                 var again = ThreadPreview.make(root: pv.root, part: pv.part, count: pv.count, outgoing: pv.outgoing, width: width)
                 again.cmuxGroup = pv.cmuxGroup; again.cmuxSender = pv.cmuxSender; again.cmuxLineBelow = pv.cmuxLineBelow
+                again.cmuxSkipStub = pv.cmuxSkipStub
                 spec.kind = .threadPreview(again)
                 spec.height = again.height(scale: renderScale)
             }
@@ -1899,7 +1900,7 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
                     if p.connectorRoot != nil {
                         let draw = p.outgoing ? Springs.connectorDraw : Springs.connectorDrawOnReceive
                         ledger.add(key, .connector, "strokeEnd", from: 0, to: 1, draw, begin: begin)
-                        if p.connectorStyle == .topLeft {
+                        if p.connectorStyle != .bottomLeft {
                             ledger.add(key, .connectorLine, "transform.scale.y", from: 0, to: 1, draw, begin: begin)
                         }
                     }

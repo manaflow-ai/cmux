@@ -258,6 +258,35 @@ import Testing
         #expect(p.connectorStyle == .bottomLeft)
     }
 
+    /// Correctness: continuing an incoming-root thread after my outgoing reply must NOT draw a
+    /// `.topLeftLoop` across the incoming quote; it anchors cleanly to my outgoing bubble above.
+    @Test func continuingIncomingRootThreadDoesNotSlashIncomingQuote() throws {
+        let chiefRoot = MessageID("msg_chief_root_2")
+        let myReply = MessageID("msg_my_reply_2")
+        let items = [
+            TranscriptItem(key: IdempotencyKey("k1"), seq: 1, author: Self.chief,
+                           parts: [.text("LEAP is back, and it's a real deal.")],
+                           createdAt: Self.date(2), delivery: .committed, messageID: chiefRoot),
+            TranscriptItem(key: IdempotencyKey("k2"), seq: 2, author: Self.me, parts: [.text("unrelated")],
+                           createdAt: Self.date(3), delivery: .committed, messageID: MessageID("msg_mid_2")),
+            TranscriptItem(key: IdempotencyKey("k3"), seq: 3, author: Self.me, parts: [.text("bug austin")],
+                           createdAt: Self.date(4), delivery: .committed,
+                           replyTo: PartRef(message: chiefRoot), threadRoot: chiefRoot, messageID: myReply),
+            TranscriptItem(key: IdempotencyKey("k4"), seq: 4, author: Self.chief, parts: [.text("On it — pinging Austin now.")],
+                           createdAt: Self.date(5), delivery: .committed,
+                           replyTo: PartRef(message: myReply), threadRoot: chiefRoot, messageID: MessageID("msg_chief_follow_2")),
+        ]
+        var core = ProjectionCore(me: Self.me)
+        let (conv, _) = core.install(Self.id, items: items, summary: Self.summary)
+        let rows = Fixture.withRenderScale(2) {
+            RowBuilder.rows(AppState(conversation: conv), messages: conv.messages, now: Self.date(60), width: Self.width, scale: 2)
+        }
+        let chiefFollow = try #require(rows.last { if case .part = $0.kind { true } else { false } })
+        guard case let .part(p) = chiefFollow.kind else { throw CancellationError() }
+        #expect(p.connectorStyle == .topLeft)
+        #expect(p.connectorRoot?.hasPrefix("part:") == true)
+    }
+
     @Test func theReplySits48AndAHalfPointsUnderTheQuoteTop() throws {
         let rows = Self.rows()
         var tops: [String: CGFloat] = [:], y: CGFloat = 0

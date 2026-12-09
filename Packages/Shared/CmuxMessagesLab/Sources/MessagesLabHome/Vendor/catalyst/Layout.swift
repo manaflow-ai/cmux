@@ -1170,6 +1170,7 @@ enum RowBuilder {
             var gap: CGFloat
             var connector: String?
             var connectorStyle: PartRow.ConnectorStyle = .topLeft
+            var hadSeparator = false
             // cmux: the index of this message's group quote row (its line is set once the reply's rows are placed).
             var groupQuote: Int?
             if prev.map({ m.date.timeIntervalSince($0.date) > separatorGap }) ?? true { // no force unwrap
@@ -1181,6 +1182,7 @@ enum RowBuilder {
                 rows.append(RowSpec(key: "sep:\(m.id)", kind: .separator(bold: Format.day(m.date, now: now), rest: Format.time(m.date)),
                                     gap: prev == nil ? 12 : 0, height: underReply ? 35.5 : 31.5))
                 gap = 0
+                hadSeparator = true
             } else if let r = m.replyTo, let p = prev, p.id == r.messageId {
                 // Measured: 2.5 pt right under the root bubble, 3.5 pt under a
                 // label row, 4 pt under a receipt.
@@ -1194,13 +1196,13 @@ enum RowBuilder {
                 }
                 // My reply right under my own root draws no connector: Messages draws thread lines on the
                 // incoming side only. Incoming replies under either side draw the top-left elbow; an outgoing
-                // reply under an incoming root draws the bottom-left elbow (macOS Messages, 2026-12-08).
+                // reply under an incoming 1:1 root draws the bottom-left elbow (macOS Messages, 2026-12-08).
                 // The Chief's agent asides (its pills) hang under its words, not as a reply of their own.
-                if !threadMode, m.cmuxAside != true {
+                if !threadMode, m.cmuxAside != true, m.retractedAt == nil, p.retractedAt == nil, !p.parts.isEmpty {
                     if !outgoing {
                         connector = "part:\(r.messageId):\(r.partIndex)"
                         connectorStyle = .topLeft
-                    } else if p.senderId != me {
+                    } else if p.senderId != me, !group {
                         connector = "part:\(r.messageId):\(r.partIndex)"
                         connectorStyle = .bottomLeft
                     }
@@ -1239,7 +1241,7 @@ enum RowBuilder {
             if case .receipt = rows.last?.kind ?? previousRow, gap > 4 { gap = 4 }
             // A reply whose root is not directly above (and that does not
             // continue the same thread) gets a preview of the root, as in iMessage.
-            if let r = m.replyTo, !threadMode, connector == nil, m.cmuxAside != true, let p = prev, p.id != r.messageId, p.replyTo != r {
+            if let r = m.replyTo, !threadMode, connector == nil, m.cmuxAside != true, m.retractedAt == nil, let p = prev, p.id != r.messageId, p.replyTo != r {
                 let root = rootMessage(r.messageId)
                 // cmux: an agent's Markdown quotes as its words, not its syntax (HomeQuotePreview, Lawrence 2026-11-20).
                 let part = HomeQuotePreview.part(root.flatMap { r.partIndex < $0.parts.count ? $0.parts[r.partIndex] : nil },
@@ -1271,29 +1273,44 @@ enum RowBuilder {
                     connector = "preview:\(m.id)"
                     connectorStyle = .bottomLeft
                 }
-            } else if let r = m.replyTo, !threadMode, connector == nil, m.cmuxAside != true, let p = prev, p.replyTo == r {
+            } else if let r = m.replyTo, !threadMode, !hadSeparator, connector == nil, m.cmuxAside != true, m.retractedAt == nil,
+                      let p = prev, p.replyTo == r, p.retractedAt == nil, !p.parts.isEmpty {
                 // cmux (2026-12-08, macOS Messages reply parity): continuing a thread across sides.
                 if !outgoing, p.senderId == me {
-                    // Incoming reply following an outgoing reply in the same thread: draw the looped
-                    // connector from the row that opened this contiguous thread run (preview or root).
+                    // Walk back across contiguous outgoing replies in this same thread (never crossing a
+                    // separator, an aside, a retracted row, or an incoming bubble) to find the opening anchor.
                     var firstIdx = prevIndex
                     var scan = prevIndex - 1
                     while scan >= 0 {
                         guard let cand = messages[checked: scan] else { break }
-                        if cand.deletedAt != nil || cand.cmuxAside == true { scan -= 1; continue }
-                        if cand.replyTo == r { firstIdx = scan; scan -= 1 } else { break }
+                        if cand.deletedAt != nil { scan -= 1; continue }
+                        guard let nextMsg = messages[checked: firstIdx],
+                              nextMsg.date.timeIntervalSince(cand.date) <= separatorGap,
+                              cand.cmuxAside != true, cand.retractedAt == nil,
+                              cand.senderId == me, cand.replyTo == r else { break }
+                        firstIdx = scan
+                        scan -= 1
                     }
+                    let first = messages[checked: firstIdx]
                     let beforeFirst = messages.prefix(max(0, firstIdx)).last { $0.deletedAt == nil }
-                    if beforeFirst?.id == r.messageId {
+                    let rootIsOutgoing = rootMessage(r.messageId)?.senderId == me
+                    if let first, let beforeFirst, beforeFirst.id == r.messageId, beforeFirst.senderId == me,
+                       beforeFirst.retractedAt == nil, !beforeFirst.parts.isEmpty,
+                       first.date.timeIntervalSince(beforeFirst.date) <= separatorGap {
                         connector = "part:\(r.messageId):\(r.partIndex)"
-                    } else if let first = messages[checked: firstIdx] {
+                        connectorStyle = .topLeftLoop
+                    } else if let first, let beforeFirst, beforeFirst.id != r.messageId, beforeFirst.replyTo != r,
+                              first.cmuxAside != true, first.retractedAt == nil, rootIsOutgoing {
                         connector = "preview:\(first.id)"
+                        connectorStyle = .topLeftLoop
                     } else {
-                        connector = "part:\(p.id):\(max(0, p.parts.count - 1))"
+                        // Fallback when the thread opened on an incoming bubble/quote or before the window:
+                        // clean top-left arc from the outgoing reply right above (never slashes across incoming text).
+                        connector = "part:\(p.id):\(p.parts.count - 1)"
+                        connectorStyle = .topLeft
                     }
-                    connectorStyle = .topLeftLoop
-                } else if outgoing, p.senderId != me {
-                    connector = "part:\(p.id):\(max(0, p.parts.count - 1))"
+                } else if outgoing, p.senderId != me, !group {
+                    connector = "part:\(p.id):\(p.parts.count - 1)"
                     connectorStyle = .bottomLeft
                 }
             }
