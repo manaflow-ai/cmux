@@ -22,7 +22,8 @@ import Testing
 
         let reopened = rig.open(runtime)
 
-        #expect(ClosingSpyShim.added.map(\.anchor) == [third.browserID], "joined next to the browser that stays")
+        #expect(third.browserID == 101)
+        #expect(ClosingSpyShim.added.map(\.anchor) == [101], "joined next to the browser that stays")
         #expect(ClosingSpyShim.refused == 0)
         #expect(reopened.browserID != nil)
         #expect(!Self.failed(reopened))
@@ -66,7 +67,7 @@ import Testing
         let (runtime, root) = try Self.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         let rig = try Self.liveHost(runtime, tabs: 1)
-        var delayed: [@MainActor () -> Void] = []
+        var delayed: [@MainActor @Sendable () -> Void] = []
         rig.host.afterDelay = { _, run in delayed.append(run) }
         rig.tabs[0].close()
 

@@ -136,13 +136,9 @@ final class CEFPaneHost {
     /// How long a tab waits for a closing window to end before it makes a window of its own anyway (Chromium
     /// closes a browser in tens of milliseconds; this bound only covers a close it never reports).
     var closingWindowWaitBound: Duration = .seconds(2)
-    /// Runs a block after a delay on the main actor; tests run it when they choose.
-    var afterDelay: (Duration, @escaping @MainActor () -> Void) -> Void = { delay, run in
-        Task { @MainActor in
-            try? await Task.sleep(for: delay)
-            run()
-        }
-    }
+    private let closingWindowDeadline = DemandTimer(owner: "CEFPaneHost.closingWindow")
+    /// Tests run the bound's block when they choose; nil: `closingWindowDeadline`.
+    var afterDelay: ((Duration, @escaping @MainActor @Sendable () -> Void) -> Void)?
 
     /// Runs a block at the end of this run-loop turn (`CEFLayerHosting.atEndOfTurn`); tests run it when they choose.
     var endOfTurn: CEFLayerHosting.Scheduler = { CEFLayerHosting.atEndOfTurn($0) }
@@ -436,9 +432,14 @@ final class CEFPaneHost {
         guard waitingForClosingWindow.count == 1 else { return }
         closingWindowWait += 1
         let wait = closingWindowWait
-        afterDelay(closingWindowWaitBound) { [weak self] in
+        let atBound: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self, self.closingWindowWait == wait else { return }
             self.endClosingWindowWait()
+        }
+        if let afterDelay {
+            afterDelay(closingWindowWaitBound, atBound)
+        } else {
+            closingWindowDeadline.schedule(after: closingWindowWaitBound) { @MainActor in atBound() }
         }
     }
 
@@ -449,6 +450,7 @@ final class CEFPaneHost {
         let waiting = waitingForClosingWindow.compactMap(\.tab)
         waitingForClosingWindow.removeAll()
         closingWindowWait += 1
+        closingWindowDeadline.cancel()
         if case .live = window, liveAnchor == nil { window = .none }
         recreateWindow(for: waiting)
     }
