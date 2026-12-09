@@ -20,10 +20,9 @@ final class SidebarListDrag {
     let lift: DragLiftView
     /// A lifted group's rows on the card (`SidebarLiftBlockView`): each gets its view when it can first be seen.
     var liftBlock: SidebarLiftBlockView?
-    /// When the drag lifted (`CACurrentMediaTime`).
-    let liftedAt = CACurrentMediaTime()
-    /// How long after the lift a cut card may still show rows past its cut (the cut runs on the move spring).
-    static let liftSettles: CFTimeInterval = 1
+    /// Rows the drag's look brought into the window still wait for a view (`SidebarListView.showLookRows`), and the
+    /// pass that gives the drag's waiting rows their views is on its way (`SidebarListView.fillDragRows`).
+    var lookRowsWait = false, fillScheduled = false
     /// A workspace card's head row height (`head`, its first lifted row):
     /// the card may carry more rows below it, but drops resolve against the
     /// head alone, as for a one-row card, so its centre can still reach a
@@ -82,11 +81,15 @@ final class SidebarListDrag {
     private(set) var docTargetChangedUp: Bool?
     /// The drag looked for its own place once (`SidebarListView.holdOrigin`), found or not.
     var askedOrigin = false
+    /// The place the rows came from, as `hold(origin:)` took it. The hit geometry is made again when the rows change
+    /// under the held drag, and is named this place again (`SidebarListView.keepHome`).
+    private(set) var home: SidebarDocTarget?
     /// Holds the place the rows came from as the drag's document target before its first move. It is no change of
     /// target: nothing has turned back yet, so the first move meets no turning-back margin.
     func hold(origin target: SidebarDocTarget) {
         docTarget = target
         docTargetChangedUp = nil
+        home = target
     }
     /// The pointer is beside the sidebar with an item the App removes there (`holdsDragOut`): a release removes it.
     var removesOnDrop = false

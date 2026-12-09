@@ -126,7 +126,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         stripModel.intentHandler = { [weak self] intent in self?.handle(intent) }
         stripModel.closeSuccessor = { [weak state] in state?.selection.closeRule.successor(of: $0, old: $1, surviving: $2, shown: $3, groups: $4) } // the window's one close rule
         view.stripView.contextMenuProvider = { [weak self] target in self?.contextMenu(for: target) }
-        view.stripView.hoverCards = services.hoverCards
+        view.stripView.hoverCards = services.hoverCards; view.browserPageStays = { [weak self] chrome in self.map { pane in pane.stripModel.tabs.contains { tab in pane.services.cache.owedHides.owes(tab.id.rawValue) && pane.services.cache.browsers[tab.id.rawValue].map { chrome.shows($0.state) } == true } } ?? false } // the browser's view a switch leaves: kept until the next tab paints only while its own page's hide is owed (`showSelected`)
         view.stripView.onHoverTab = { [weak self] id in self?.noteHover(id) }
 
         view.keepsClosedPage = { [weak services] in services?.newTabSpares.keepInWindow($0, leaving: $1) ?? false }; view.rowField.makeOwnRow = { [weak self] in self.map(NewTabPage.makeOwnOmnibarRow(in:)) }; view.rowField.onHideOwnRow = { [weak self] row in if let self { NewTabPage.hideOwnOmnibarRow(row, in: self) } } // the pane's own address field row, for a tab with none (`OmnibarPlacement.compact`)

@@ -573,6 +573,7 @@ mod read_barrier;
 mod reply_value;
 mod resource_attach;
 mod resource_waits;
+mod restore_preview_refusal;
 mod send_expect_agent_replay;
 mod send_typed_submit;
 mod session_streams;
