@@ -266,9 +266,8 @@ function roleRevocationFromRequest(
  * team network, not only the selected team's. The route's own verification
  * resolves only the selected team (`X-Cmux-Team-Id`), so enrollment re-lists
  * the complete membership from Stack. Enrollment is rare, so the extra Stack
- * call is cheap. When that listing fails, the tunnel still joins the teams the
- * route did verify, and nothing is detached, because the missing teams might
- * be ones the caller still belongs to.
+ * call is cheap. When that listing fails, the partial list can describe
+ * matching existing attachments. Only a complete list can change them.
  */
 async function tunnelTeamMembership(
   request: Request,
