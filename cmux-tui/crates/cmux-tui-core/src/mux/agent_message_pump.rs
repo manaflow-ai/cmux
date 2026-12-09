@@ -68,10 +68,11 @@ pub(crate) struct AgentMessagePump {
     in_flight: Mutex<HashMap<String, String>>,
 }
 
-/// How one hand-over to acpmux went.
-/// A removed phone's refused hand-over, as a delivery's error says it.
-pub(crate) const PHONE_REMOVED: &str = "this phone was removed from this Mac (device.revoked)";
+/// A removed phone's refused hand-over, as a delivery's error says it: the phone's words, with no
+/// reason code (acpmux's `device.revoked` stays in the reply's `data.reason`).
+pub(crate) const PHONE_REMOVED: &str = "this phone was removed from this Mac";
 
+/// How one hand-over to acpmux went.
 pub(crate) enum Handover {
     Delivered,
     /// acpmux refused the prompt: its error.

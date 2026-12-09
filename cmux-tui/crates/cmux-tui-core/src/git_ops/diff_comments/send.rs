@@ -36,7 +36,7 @@ use super::{
 use crate::Mux;
 use crate::git_ops::checkpoint::ledger;
 use crate::git_ops::checkpoint::store::{hex, private_directory, read_json, write_json};
-use crate::mux::agent_message_pump::{Handover, PhoneWait};
+use crate::mux::agent_message_pump::{Handover, PHONE_REMOVED, PhoneWait};
 use crate::resource::ResourceError;
 use crate::resource_router::ParsedResourceRequest;
 
@@ -137,8 +137,7 @@ pub(super) fn send_with(
             }
             Handover::PhoneRemoved => {
                 release(&reservation);
-                let message = "nothing was sent: this phone was removed from this Mac";
-                return Err(failed("send_failed", message.to_owned()));
+                return Err(failed("send_failed", format!("nothing was sent: {PHONE_REMOVED}")));
             }
             // The key stays bound to this request: only the same send may retry it.
             Handover::Unsettled(why) => {

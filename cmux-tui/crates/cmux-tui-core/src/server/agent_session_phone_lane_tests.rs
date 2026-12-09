@@ -715,21 +715,26 @@ fn a_drive_grant_from_a_connection_not_the_owners_own_is_not_trusted() {
 /// An acpmux older than the daemon serves no phone lane (method-not-found on its first line): a
 /// phone's start and mobile chat send are refused at once with a reason the phone can show
 /// (`agent_session.not_trusted` / `not_trusted`, `data.reason: acpmux.outdated`), and nothing runs
-/// on the daemon's own link instead.
+/// on the daemon's own link instead. The daemon is newer than its acpmux only while the app's
+/// update hands over to a new one, so the refusal says so and is retryable, as hostd's
+/// `daemon.updating` is.
 #[test]
 fn an_outdated_acpmux_refuses_a_phones_lane_with_its_reason() {
+    let updating = "cmux on this Mac is finishing an update; try again in a moment";
+    let data = json!({"reason": "acpmux.outdated", "retryable": true});
     let mut mac = mac("lane-outdated", Served::Outdated);
     mac.mark_phone(PHONE);
     let surface = mac.tab();
     let started = mac.answered_promptly(json!({"cmd": "agent-session-start", "app_host": APP,
         "surface": surface, "cwd": folder("outdated")}));
     assert_code(&started, "agent_session.not_trusted");
-    assert_eq!(started["data"]["reason"], json!("acpmux.outdated"), "{started}");
-    assert!(started["error"].as_str().is_some_and(|e| e.contains("older cmux")), "{started}");
+    assert_eq!(started["data"], data, "{started}");
+    assert_eq!(started["error"], json!(updating), "{started}");
     let sent = mac.answered_promptly(json!({"cmd": "mobile-chat-send", "session_id": SESSION,
         "text": "from the phone", "prompt_id": "outdated-1"}));
     assert_eq!(sent["error_code"], json!("not_trusted"), "{sent}");
-    assert_eq!(sent["data"]["reason"], json!("acpmux.outdated"), "{sent}");
+    assert_eq!(sent["data"], data, "{sent}");
+    assert_eq!(sent["error"], json!(updating), "{sent}");
     let frames = mac.sent();
     assert!(!lanes(&frames).is_empty(), "{frames:?}");
     for method in ["session/new", "session/prompt"] {
@@ -848,6 +853,9 @@ fn a_phones_own_link_verbs_say_why_acpmux_does_not_serve_its_lane() {
             let reply = mac.client.request(request.clone());
             assert_eq!(reply["error_code"], json!(format!("{verb}.unavailable")), "{reply}");
             assert_eq!(reply["data"]["reason"].as_str(), reason, "{reply}");
+            // An acpmux older than the lane is the app's update handing over: it clears.
+            let retryable = reason.map(|_| json!(true)).unwrap_or(Value::Null);
+            assert_eq!(reply["data"]["retryable"], retryable, "{reply}");
         }
         // The lane's question, and for the update the pairing store's read on the daemon's own
         // link: nothing runs.

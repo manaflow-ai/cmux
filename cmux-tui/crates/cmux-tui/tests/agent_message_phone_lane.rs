@@ -89,13 +89,16 @@ fn full_access_off_holds_a_phones_message_to_the_web_rules() {
 }
 
 /// A removed phone's message never reaches the chat: acpmux refuses the phone's link, and the
-/// daemon does not hand it over on its own link instead.
+/// daemon does not hand it over on its own link instead. The delivery says so in the phone's
+/// words, never naming acpmux or its reason code.
 #[test]
 fn a_removed_phones_message_never_reaches_the_chat() {
     let daemon = mac("phone-msg-removed");
     daemon.phone(PHONE, "removed");
     let message = from_phone(&daemon, "from a removed phone");
     assert_eq!(state(&message), "failed", "{message}");
+    let error = &delivery(&message, "acp:b")["error"];
+    assert_eq!(error, &json!("this phone was removed from this Mac"), "{message}");
     assert_eq!(prompts_with(&daemon, "from a removed phone"), Vec::<Value>::new());
 }
 

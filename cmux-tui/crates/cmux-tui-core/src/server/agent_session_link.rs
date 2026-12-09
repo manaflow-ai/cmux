@@ -138,7 +138,8 @@ pub(crate) enum NotMac {
     /// acpmux holds the phone's lane to the Web's rules, or the phone was removed: refused as any
     /// client acpmux does not serve as the Mac is (`*.not_trusted`).
     Refused,
-    /// acpmux is older than the lane (`acpmux.outdated`): unavailable until it updates.
+    /// acpmux is older than the lane (`acpmux.outdated`): the app's update is still handing over
+    /// to a new one; unavailable until it has, retryable.
     Outdated,
     /// The phone has no pairing record here yet (`device.pending`): unavailable, retryable.
     Pending,
@@ -172,10 +173,11 @@ impl NotMac {
     }
 }
 
-/// A refusal's `data`: its `reason`, with `retryable: true` for `device.pending` (the phone's
-/// pairing record comes in seconds; the phone asks again quietly).
+/// A refusal's `data`: its `reason`, with `retryable: true` for one that clears by itself in
+/// seconds, which the phone asks again quietly: `device.pending` (the phone's pairing record is
+/// on its way) and `acpmux.outdated` (the app's update is handing over to a new acpmux).
 pub(crate) fn reason_data(reason: &str) -> Value {
-    if reason == "device.pending" {
+    if matches!(reason, "device.pending" | "acpmux.outdated") {
         return json!({"reason": reason, "retryable": true});
     }
     json!({"reason": reason})
@@ -311,10 +313,12 @@ pub(crate) fn lane_refusal(error: &std::io::Error) -> Option<super::Refusal> {
     })
 }
 
-/// What a phone is told while this Mac's acpmux is older than its daemon and serves no phone lane
-/// (until the app replaces it, normally seconds after an update).
+/// What a phone is told while this Mac's acpmux is older than its daemon and serves no phone lane:
+/// the app's update is still handing over to a new acpmux (normally seconds), so the Mac needs no
+/// update. hostd says the same of a daemon older than it (cmux-mobile-host `lane_mark.rs`
+/// `daemon.updating`).
 pub(crate) const PHONE_LANE_OUTDATED: &str =
-    "this Mac's agent service is from an older cmux and takes this phone's chats once it updates";
+    "cmux on this Mac is finishing an update; try again in a moment";
 
 /// What a phone is told in the seconds before this Mac's app gives it its pairing record.
 pub(crate) const PHONE_LANE_PENDING: &str =
@@ -336,7 +340,7 @@ pub(crate) enum LaneRefused {
 impl std::fmt::Display for LaneRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Removed => "this phone was removed from this Mac (device.revoked)",
+            Self::Removed => crate::mux::agent_message_pump::PHONE_REMOVED,
             Self::Pending => PHONE_LANE_PENDING,
             Self::Outdated => PHONE_LANE_OUTDATED,
             Self::Other => "acpmux refused this phone's lane",
