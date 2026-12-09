@@ -1106,6 +1106,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
     #if DEBUG
     private static let benchNamesRows = ChatScrollBench.isRequested
+    /// The bench's control (`CMUX_MOBILE_CHAT_SPILL_CONTROL=1`): the window is kept as it was before
+    /// each side spilled on its own and Jump to top went by one seek, to measure what those changed.
+    static let spillWaitsForAll = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_SPILL_CONTROL"] == "1"
+    #else
+    static let spillWaitsForAll = false
     #endif
     /// `length`: the session line's height, kept in the room before the rows while the page that
     /// takes the line waits above for its heights.
@@ -1124,7 +1129,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // The Mac has turns before the oldest on this phone's disk: the window goes to the oldest
         // there in one seek (the rows on screen stay until its page is in), not through every
         // page on the way, and the jump goes on to the Mac's from there (`readOlderForTop`).
-        guard !surface.holdsTranscript, !seekLands, steadyWaitingTurns == 0, steadyWaitingBelow == 0,
+        guard !Self.spillWaitsForAll, !surface.holdsTranscript, !seekLands, steadyWaitingTurns == 0, steadyWaitingBelow == 0,
               store.turnsOnDisk > 2 * Self.seekPageTurns, store.seek(toHeld: 0) else { return false }
         seekLands = true
         placeSeeks = true
@@ -1146,7 +1151,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if steadyWaitingTurns == 0 {
             // The turns the jump has passed go to disk before the next page is asked for: page
             // after page, there is no rest on the way for the spill to run in.
-            if store.turns.count > 2 * AgentChatStore.windowTrigger { spillAroundReader(factor: 2) }
+            if store.turns.count > 2 * AgentChatStore.windowTrigger, !Self.spillWaitsForAll { spillAroundReader(factor: 2) }
             store.loadEarlier()
         }
         return true
@@ -1200,7 +1205,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// is 1; while the list moves it is 2, so a long fling stays bounded without a reload per page.
     func spillAroundReader(factor: Int = 1, keeping: Int? = nil) {
         guard steady != nil, source.pagesHistory, loaded, !surface.following, !surface.holdsTranscript,
-              keeping != nil ? steadyWaitingTurns == 0 && steadyWaitingBelow == 0 : true,
+              keeping != nil || Self.spillWaitsForAll ? steadyWaitingTurns == 0 && steadyWaitingBelow == 0 : true,
               let seen = turnsOnScreen() ?? turnsBesideRoom() else { return }
         let began = CACurrentMediaTime()
         defer { ChatPerfSignal.count("chat.spillMs", (CACurrentMediaTime() - began) * 1000) }
