@@ -916,8 +916,8 @@ pub enum Command {
     /// Everything else about one session: info, cancel, stop, rename, fork, set, allow, deny, answer, export, import, tail, queue.
     #[command(subcommand, aliases = aliases::SESSION)]
     Session(SessionCmd),
-    /// This machine as a hand of a Cloud Chief: pair, run, status.
-    #[command(subcommand)]
+    /// This machine as a hand of a Cloud Chief: pair, run, status. Internal for now (not in help).
+    #[command(subcommand, hide = true)]
     Hand(crate::hand::HandCmd),
     /// This Mac's share host: the daemon serves screen shares with no app running. status, on, off, link.
     #[command(subcommand)]

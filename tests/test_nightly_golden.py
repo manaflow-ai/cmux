@@ -429,7 +429,13 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertNotIn("needs", compile_job)
         self.assertEqual(verdict["runs-on"], "cmux-need-secret-nightly")
         self.assertIs(workflow["concurrency"]["cancel-in-progress"], False)
-        self.assertEqual(compile_job["permissions"], {"contents": "read", "statuses": "write"})
+        # actions: write only for the golden wake: one dispatch of main's nightly-next tick with this commit.
+        self.assertEqual(compile_job["permissions"], {"actions": "write", "contents": "read", "statuses": "write"})
+        actions_uses = [step.get("name") for step in compile_job["steps"] if "gh workflow run" in step.get("run", "")]
+        self.assertEqual(actions_uses, ["Wake main's nightly-next tick for the golden commit"])
+        wake = next(step for step in compile_job["steps"] if step.get("name") == actions_uses[0])
+        self.assertIn("--ref main -f ready_sha=\"$BUILD_SHA\"", wake["run"])
+        self.assertTrue(wake.get("continue-on-error"))
         for step in compile_job["steps"]:
             self.assertNotIn("nightly_golden.py record", step.get("run", ""))
             self.assertNotIn("create-github-app-token", step.get("uses", ""))

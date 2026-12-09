@@ -11,7 +11,7 @@ public nonisolated enum HomeChiefAvatar: Hashable, Sendable, Codable {
 
     /// The text the default Chief ("Chief") shows with no avatar of its own: its iMessage-style
     /// monogram (Lawrence 2026-10-30: "just maybe CH for chief? like in imessage. no profile pic by
-    /// default"), never a pet character or 🫡.
+    /// default"), never 🫡.
     public static let defaultText = "CH"
     /// The avatar the default Chief shows with no avatar of its own: its monogram (drawn as text, so
     /// it is sharp at every size and in light and dark).

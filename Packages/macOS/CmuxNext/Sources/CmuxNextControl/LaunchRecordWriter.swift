@@ -14,6 +14,8 @@ public final class LaunchRecordWriter {
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "launch-record")
     private var requested = false
     private var drain: Task<Void, Never>?
+    /// The saves of this launch, counted where each one ends.
+    public private(set) var saves = LaunchRecordSaves()
 
     public init(url: URL, work: BackgroundWork,
                 clock: any Clock<Duration> = ContinuousClock(),
@@ -48,7 +50,12 @@ public final class LaunchRecordWriter {
                     let written = try await work.run(.bestEffort, mayBlock: .files, shutdown: .blockShutdown) {
                         write(value, url)
                     }
-                    if !written { logger.error("launch record write failed") }
+                    if written {
+                        saves.written += 1
+                    } else {
+                        saves.refused += 1
+                        logger.error("launch record write failed (\(self.saves.refused, privacy: .public) refused since launch)")
+                    }
                 } catch {
                     logger.error("launch record write skipped: \(String(describing: error), privacy: .public)")
                 }

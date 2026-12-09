@@ -283,8 +283,6 @@ export type HostLists = {
   web_updates?: WebUpdatesState | null;
   /** Updates > App Update: status, download progress, buttons; host-localized. */
   app_update?: AppUpdateState | null;
-  /** Settings > Chief > Voice input: Debug toggle home.voiceInput; null in Release. */
-  voice_input?: { on: boolean } | null;
   /** Settings > Menus: each right-click menu's rows and the person's arrangement. */
   context_menus?: ContextMenusHostState;
   /**
@@ -2903,8 +2901,6 @@ export type SettingsOps = {
   "cmux.settings.web_updates.rollback": [Record<string, never>, Record<string, never>];
   /** Native: General > Language's Relaunch: relaunches so menus take app.language (person's gesture only). */
   "cmux.settings.language.relaunch": [Record<string, never>, Record<string, never>];
-  /** Native: Settings > Chief > Voice input switch writes home.voiceInput (person's gesture only). */
-  "cmux.settings.voice_input.set": [{ on: boolean }, Record<string, never>];
   /** Native: Settings > Menus saves a menu's arrangement; null (Reset) removes it (person's gesture only). */
   "cmux.settings.context_menus.set": [{ menu: string; layout: MenuLayout | null }, Record<string, never>];
   /** Native: Settings > Menus toggles Customize Menu… at the end of every menu. */
@@ -3036,11 +3032,15 @@ export type SettingsOps = {
   /** Native, person's click: a local key's value is deleted (record stays, revoked); a provider
    * key is deleted at the provider. */
   "cmux.settings.keys.revoke": [{ id: string }, unknown];
-  /** Native: Settings > Agents > Worktree Setup: session host's `project.list`, `git.worktree.setup`
-   * and (on click) `project.update` field `worktree`, on the app's own connection; a page can't reach them. */
+  /** Native: Settings > Agents > Worktree Setup & Settings > Environments: session host's `project.list`,
+   * `git.worktree.setup`, (on click) `project.update` field `worktree`, project/GitHub icon lookup,
+   * native macOS folder picker, and connected GitHub repositories list. */
   "cmux.settings.worktree.list": [{ limit?: number }, unknown];
   "cmux.settings.worktree.read": [{ path: string }, unknown];
   "cmux.settings.worktree.save": [Mutation<{ path: string; worktree: WorktreeRecipe | null }>, unknown];
+  "cmux.settings.worktree.icon": [{ path?: string; repo?: string }, { src?: string; glyph?: string }];
+  "cmux.settings.worktree.pick_folder": [Record<string, never>, unknown];
+  "cmux.settings.worktree.github_repos": [{ query?: string }, unknown];
   /** Native: Settings > Extensions: daemon `apps.settings.list` and (on click or key)
    * `apps.settings.set {app, values}`. A `null` value resets the setting; the daemon refuses
    * values the manifest disallows (`cmux.apps.settings.invalid`). */

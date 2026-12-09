@@ -2093,6 +2093,11 @@ job that asks for it out of Freestyle demand, so it is neither queue nor overflo
 asks for the same pair for the same reason. The "Stop on a Freestyle runner whose link cannot finish this job" step
 stays as a backstop. The timeout stays 30 min: Leo, "fix that today, not in a writeup".
 
+2026-12-08: few runners carry `cmux-has-netem` now, and a pull request's fast tier queued for hours waiting on
+them (cmux#76218). The job uses no tc netem, so it asks for `cmux-owned-build-x64`: a label only our own hosts
+serve, one runner per job, never an overflow runner. Leo, 2026-12-07: "or just use ANY OF THE
+M6 OR M4 BASE MAC MINIS?????" (ask-e403e68776: use the capacity we own).
+
 ## note-207
 
 Above `fast-tier-cargo: env` in `.github/workflows/cmux-next.yml`.

@@ -119,13 +119,21 @@ public final class AgentPaneShell {
     ) {
         let candidate = shell ?? ""
         self.shell = candidate.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: candidate) ? candidate : "/bin/zsh"
-        var environment = environment
+        var environment = Self.scrubbedEnvironment(environment)
         // Output is shown as text: no colors or cursor movement, and no pager waiting for keys.
         environment["TERM"] = "dumb"
         environment["PAGER"] = "cat"
         environment["GIT_PAGER"] = "cat"
         self.environment = environment
         self.home = home
+    }
+
+    /// Strips all internal `CMUX_*` and `ACPMUX_*` environment variables so shell runs never
+    /// inherit host daemon auth tokens, socket hooks, or debug overrides.
+    nonisolated static func scrubbedEnvironment(_ environment: [String: String]) -> [String: String] {
+        environment.filter { key, _ in
+            !key.hasPrefix("ACPMUX_") && !key.hasPrefix("CMUX_")
+        }
     }
 
     /// Starts `command` in `cwd` (the home folder when nil) and returns its id.

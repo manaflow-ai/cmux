@@ -145,7 +145,9 @@ import Testing
     }
 
     @Test func liveTunableToggleUpdatesRenderedRowsGroupsAndPinnedItems() throws {
-        try Self.withMark(.dotInSpinner) {
+        // The closure says that it throws: each `try` in it is an argument of an expectation macro, and a closure's
+        // effects are worked out before a macro expands, so without the signature it is taken as one that cannot throw.
+        try Self.withMark(.dotInSpinner) { () throws -> Void in
             let sidebar = Self.makeSidebar()
             #expect(try Self.badge(sidebar, Self.programBusyUnread).unreadOverlay == .centerDot)
             #expect(try Self.groupIndicator(sidebar, Self.collapsedGroup).unreadOverlay == .centerDot)
@@ -167,7 +169,7 @@ import Testing
     }
 
     @Test func pausedUnreadPinnedRowDrawsOneDotNeverTwo() {
-        let pair = SidebarMapping.bandMark(unread: true, activity: .paused)
+        let pair = SidebarMapping.bandMark(unread: true, activity: .paused(progress: nil))
         #expect(pair.dot == true && pair.activity == .idle)
     }
 
