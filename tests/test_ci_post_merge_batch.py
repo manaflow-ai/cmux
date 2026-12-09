@@ -1730,6 +1730,116 @@ class DeeperReachTest(unittest.TestCase):
         self.assertIn("&created=%3C2026-11-26T08:00:00Z", calls[0])
 
 
+class KWayBisectTest(unittest.TestCase):
+    """A k-way bisect (POST_MERGE_BISECT_WAYS): each round probes ways-1 points of good..bad at once."""
+
+    def test_ways_default_and_bounds(self) -> None:
+        for raw, want in (("", pmb.DEFAULT_BISECT_WAYS), ("2", 2), ("4", 4), ("1", 2), ("64", pmb.MAX_BISECT_WAYS), ("x", pmb.DEFAULT_BISECT_WAYS)):
+            with self.subTest(raw=raw), mock.patch.dict(pmb.os.environ, {"POST_MERGE_BISECT_WAYS": raw}):
+                self.assertEqual(pmb.bisect_ways(), want)
+
+    def test_two_ways_is_the_binary_mid(self) -> None:
+        for n in range(2, 40):
+            commits = [f"{i:040x}" for i in range(n + 1)]  # commits[0] good, commits[-1] bad
+            span = pmb.commits_between(commits, commits[0], commits[-1])
+            self.assertEqual(pmb.round_points(commits, commits[0], commits[-1], 2), [span[(len(span) - 1) // 2]])
+
+    def test_points_cut_the_range_evenly_and_never_take_bad(self) -> None:
+        commits = [c * 40 for c in "abcdefghij"]  # a good, j bad: 9 commits
+        self.assertEqual(pmb.round_points(commits, commits[0], commits[-1], 3), ["d" * 40, "g" * 40])  # b-d, e-g, h-j
+        self.assertEqual(pmb.round_points(commits, commits[0], commits[-1], 4), ["d" * 40, "f" * 40, "h" * 40])
+        self.assertEqual(pmb.round_points(commits, commits[0], "d" * 40, 8), ["b" * 40, "c" * 40])  # fewer commits than ways
+        self.assertEqual(pmb.round_points(commits, "c" * 40, "d" * 40, 3), [])
+        for ways in range(2, 9):
+            for n in range(2, 10):
+                points = pmb.round_points(commits, commits[0], commits[n], ways)
+                self.assertNotIn(commits[n], points)
+                self.assertEqual(len(points), len(set(points)))
+                self.assertEqual(len(points), min(ways - 1, n - 1))
+
+    def test_combine_takes_the_oldest_red_and_the_green_before_it(self) -> None:
+        pts = ["c", "f", "h"]
+        self.assertEqual(pmb.combine_round(pts, {"c": "success", "f": "failure", "h": "failure"}, "a", "j"), ("c", "f"))
+        self.assertEqual(pmb.combine_round(pts, {"c": "failure", "f": "success"}, "a", "j"), ("a", "c"))
+        self.assertEqual(pmb.combine_round(pts, {"c": "success", "f": "success", "h": "success"}, "a", "j"), ("h", "j"))
+        self.assertEqual(pmb.combine_round(pts, {"c": "success", "f": "", "h": "failure"}, "a", "j"), ("c", "h"))  # f lost
+        self.assertEqual(pmb.combine_round(pts, {"c": "skipped"}, "a", "j"), ("a", "j"))
+
+    def test_the_judge_started_last_combines(self) -> None:
+        self.assertEqual(pmb.round_combiner({"c": "2026-12-01T10:00:00Z", "f": ""}, "c"), "wait")
+        self.assertEqual(pmb.round_combiner({"c": "2026-12-01T10:00:00Z", "f": "2026-12-01T10:05:00Z"}, "c"), "yield")
+        self.assertEqual(pmb.round_combiner({"c": "2026-12-01T10:00:00Z", "f": "2026-12-01T10:05:00Z"}, "f"), "combine")
+        tie = {"c": "2026-12-01T10:00:00Z", "f": "2026-12-01T10:00:00Z"}
+        self.assertEqual([pmb.round_combiner(tie, sha) for sha in "cf"], ["yield", "combine"])
+
+    def test_ways_travel_as_an_input_and_key_the_concurrency_group(self) -> None:
+        probe = pmb.Probe("web", "web / Web tests (2/4)", "web-tests", "c" * 40, "a" * 40, "e" * 40, "60")
+        self.assertNotIn("ways", probe.inputs())
+        self.assertEqual(pmb.Probe(**{**probe.__dict__, "ways": 3}).inputs()["ways"], "3")
+        self.assertEqual(pmb.probe_title(pmb.Probe(**{**probe.__dict__, "ways": 3})), pmb.probe_title(probe))
+        doc = yaml.safe_load(WORKFLOW.read_text())
+        self.assertIn("ways", doc[True]["workflow_dispatch"]["inputs"])
+        self.assertIn("inputs.ways && format('-{0}', inputs.sha)", doc["concurrency"]["group"])
+        self.assertIn('--ways "$WAYS"', WORKFLOW.read_text())
+        self.assertIn("POST_MERGE_BISECT_WAYS: ${{ vars.POST_MERGE_BISECT_WAYS }}", WORKFLOW.read_text())
+
+    JOB = "web / Web tests (2/4)"
+
+    def judge(self, me: str, mine: str, my_start: str, other: str, other_job: dict, other_start: str, status: str = "in_progress"):
+        """A 3-way round of a..e (points c and d): this run (70) probed me with verdict mine; the other point's run (101)
+        had other_job and its judge started at other_start ("" not yet)."""
+        commits = [c * 40 for c in "abcde"]
+        title = pmb.probe_title(pmb.Probe("web", self.JOB, "web-tests", other * 40, "a" * 40, "e" * 40, "60"))
+        judge = lambda at: [{"name": "judge", "status": "in_progress" if at else "queued", "started_at": at or None}]
+        jobs = {70: [{"name": self.JOB, "status": "completed", "conclusion": mine}] + judge(my_start),
+                101: [other_job] + judge(other_start)}
+        runs = [{"id": 101, "display_title": title, "status": status, "created_at": "2026-12-01T09:00:00Z"}]
+        args = Namespace(mode=pmb.PROBE, manifest=str(pmb.MANIFEST), repo="o/r", branch="feat-cmux-next", run_id="70",
+                         sha=me * 40, suite="web", job=self.JOB, only="web-tests", probe_sha=me * 40, good="a" * 40, bad="e" * 40,
+                         origin="60", tries="0", pieces="", ways="3", dry_run=False, summary=None, github_output=None)
+        sent: list = []
+        out: dict = {}
+        with mock.patch.object(pmb, "run_jobs", lambda repo, rid: jobs.get(int(rid), [])), \
+                mock.patch.object(pmb, "gh_api", lambda *a, **k: {"id": 60}), \
+                mock.patch.object(pmb, "list_runs", return_value=runs), \
+                mock.patch.object(pmb, "probe_refusal", return_value=""), \
+                mock.patch.object(pmb, "suite_verdicts", lambda js, suites: {j["name"]: ("web", j["conclusion"]) for j in js if " / " in j["name"] and j.get("status") == "completed"}), \
+                mock.patch.object(pmb, "dispatch_probe", lambda repo, branch, probe: sent.append(probe)), \
+                mock.patch.object(pmb, "write_outputs", lambda path, values: out.update(values)), \
+                mock.patch.object(pmb, "first_parent_range", return_value=commits), \
+                mock.patch.dict(pmb.os.environ, {pmb.CONFIRM_STAGED_ENV: "0"}):
+            self.assertEqual(pmb.cmd_judge(args), 0)
+        return sent, out
+
+    def done(self, conclusion: str) -> dict:
+        return {"name": self.JOB, "status": "completed", "conclusion": conclusion}
+
+    def test_a_point_waits_for_the_others_judge(self) -> None:
+        sent, out = self.judge("c", "success", "2026-12-01T10:05:00Z", "d", {"name": self.JOB, "status": "in_progress"}, "")
+        self.assertEqual((sent, out["culprit"]), ([], ""))
+
+    def test_a_point_judged_first_leaves_the_round_to_the_last(self) -> None:
+        sent, _ = self.judge("c", "success", "2026-12-01T10:00:00Z", "d", self.done("failure"), "2026-12-01T10:05:00Z")
+        self.assertEqual(sent, [])
+
+    def test_the_last_judge_names_the_culprit_and_confirms_it(self) -> None:
+        # c green, d red: d is the culprit, c its parent; its confirm round runs as after a binary bisect.
+        sent, out = self.judge("c", "success", "2026-12-01T10:05:00Z", "d", self.done("failure"), "2026-12-01T10:00:00Z")
+        self.assertEqual(sorted((p.confirm, p.sha, p.good, p.bad, p.ways) for p in sent),
+                         sorted((f"{side}-{n}", sha * 40, "c" * 40, "d" * 40, 0) for n in range(1, pmb.CONFIRM_RUNS + 1)
+                                for side, sha in (("red", "d"), ("green", "c"))))
+        self.assertEqual(out["culprit"], "")  # named once the confirm round agrees
+
+    def test_the_last_judge_starts_the_next_round(self) -> None:
+        # c red too: the culprit is in a..c, so the next round probes b alone (c is known red).
+        sent, _ = self.judge("d", "failure", "2026-12-01T10:05:00Z", "c", self.done("failure"), "2026-12-01T10:00:00Z", status="completed")
+        self.assertEqual([(p.sha, p.good, p.bad, p.ways) for p in sent], [("b" * 40, "a" * 40, "c" * 40, 3)])
+
+    def test_a_round_with_no_verdict_runs_again(self) -> None:
+        sent, _ = self.judge("c", "cancelled", "2026-12-01T10:05:00Z", "d", self.done("cancelled"), "2026-12-01T10:00:00Z", status="completed")
+        self.assertEqual([(p.sha, p.tries) for p in sent], [("c" * 40, 1), ("d" * 40, 1)])
+
+
 class KnownVerdictTest(unittest.TestCase):
     commits = [c * 40 for c in "abcdefghi"]  # a good ... i bad
 
@@ -1757,9 +1867,12 @@ class KnownVerdictTest(unittest.TestCase):
         return sent, out
 
     def test_no_earlier_probe_dispatches_the_next_one(self) -> None:
-        sent, out = self.judge({})
+        with mock.patch.dict(pmb.os.environ, {"POST_MERGE_BISECT_WAYS": "2"}):
+            sent, out = self.judge({})
         self.assertEqual([p.sha for p in sent], ["c" * 40])  # b..e, its middle
         self.assertEqual(out["culprit"], "")
+        sent, out = self.judge({})  # the default 3-way bisect: b..e's two thirds at once
+        self.assertEqual([(p.sha, p.good, p.bad, p.ways) for p in sent], [("c" * 40, "a" * 40, "e" * 40, 3), ("d" * 40, "a" * 40, "e" * 40, 3)])
 
     def test_earlier_verdicts_are_read_instead_of_probed_again(self) -> None:
         # e failed (this run); c passed and d failed earlier: d is the culprit with no new probe.
@@ -1775,8 +1888,11 @@ class KnownVerdictTest(unittest.TestCase):
                                 for side, sha in (("red", "d"), ("green", "c"))))
 
     def test_an_earlier_probe_without_verdict_is_probed_again(self) -> None:
-        sent, _ = self.judge({"c": "cancelled"})
+        with mock.patch.dict(pmb.os.environ, {"POST_MERGE_BISECT_WAYS": "2"}):
+            sent, _ = self.judge({"c": "cancelled"})
         self.assertEqual([p.sha for p in sent], ["c" * 40])
+        sent, _ = self.judge({"c": "cancelled"})
+        self.assertEqual([p.sha for p in sent], ["c" * 40, "d" * 40])
 
     def test_an_earlier_skipped_probe_is_not_probed_again(self) -> None:
         sent, out = self.judge({"c": "skipped"})

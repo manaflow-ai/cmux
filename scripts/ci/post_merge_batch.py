@@ -60,6 +60,7 @@ import fnmatch
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import subprocess
@@ -1276,6 +1277,7 @@ class Probe:
     step: str = ""  # the origin red's failing step names (STEP_SEP-joined): a probe is red only if it fails one of them
     reuse: str = ""  # an earlier run of this same probe whose suite jobs give this run's verdict (no suite runs again)
     states: str = ""  # gallery-health: the origin's red states (entry#variant, comma-joined), the only ones rendered
+    ways: int = 0  # k-way bisect (bisect_ways): this probe is one of a round's ways-1 points of good..bad; 0: binary
 
     @property
     def states_key(self) -> str:
@@ -1288,6 +1290,7 @@ class Probe:
         extra |= {"step": self.step} if self.step else {}
         extra |= {"reuse": self.reuse} if self.reuse else {}
         extra |= {"states": self.states, "states_key": self.states_key} if self.states else {}
+        extra |= {"ways": str(self.ways)} if self.ways > 1 else {}
         return extra | {
             "mode": PROBE,
             "suite": self.suite,
@@ -1733,6 +1736,131 @@ def commits_between(commits: list[str], good: str, bad: str) -> list[str]:
     except ValueError:
         return [bad]
     return commits[start:end]
+
+
+# A k-way bisect: each round probes ways-1 evenly spaced commits of good..bad at once, so a range of n commits takes
+# about log_ways(n) rounds instead of log2(n). The binary bisect ran one probe a round, each probe's judge dispatching
+# the next: a red's culprit came about 6 h after its batch, about 2.6 h of it one-at-a-time probes of ~11 min over ~6
+# rounds. scripts/measure/post_merge_kway_bisect.py replays a window's chains at k = 2, 3, 4 and 8 (rounds, hours,
+# runner-minutes); 3 halves the rounds' count less than 8 does but costs a fraction of the runner time, since a round
+# takes as long as its slowest probe. Repository variable POST_MERGE_BISECT_WAYS sets k; 2 is the binary bisect.
+DEFAULT_BISECT_WAYS = 3
+MAX_BISECT_WAYS = 8
+
+
+def bisect_ways() -> int:
+    """k, the ways a bisect round splits its range: POST_MERGE_BISECT_WAYS, else DEFAULT_BISECT_WAYS, within 2..8."""
+    raw = os.environ.get("POST_MERGE_BISECT_WAYS", "").strip()
+    try:
+        ways = int(raw) if raw else DEFAULT_BISECT_WAYS
+    except ValueError:
+        ways = DEFAULT_BISECT_WAYS
+    return max(2, min(MAX_BISECT_WAYS, ways))
+
+
+def kway_eligible(probe: Probe) -> bool:
+    """A bisect probe a k-way round can stand for: not a confirm, piece or lone-job probe (a lone job that does not
+    run alone is probed again as the whole suite, under another title), with a known bad end."""
+    return bool(probe.bad) and not probe.confirm and not probe.pieces and not probe.only.startswith(LONE_PREFIX)
+
+
+def round_points(commits: list[str], good: str, bad: str, ways: int) -> list[str]:
+    """A k-way round's probe commits in good..bad, oldest first: the ways-1 commits that cut the range into ways
+    near-equal parts (bad itself is known red, so never one). At ways 2 it is next_step's mid."""
+    span = commits_between(commits, good, bad)
+    if len(span) <= 1:
+        return []
+    if len(span) <= ways:
+        return span[:-1]
+    points = [span[math.ceil(i * len(span) / ways) - 1] for i in range(1, ways)]
+    return [sha for n, sha in enumerate(points) if sha != bad and sha not in points[:n]]
+
+
+def combine_round(points: list[str], verdicts: dict[str, str], good: str, bad: str) -> tuple[str, str]:
+    """The (good, bad) a finished round leaves: bad is its oldest red point, good the newest green point older than
+    that. A point with no verdict (lost, skipped) narrows nothing."""
+    for sha in points:
+        if verdicts.get(sha) == "failure":
+            bad = sha
+            break
+        if verdicts.get(sha) == "success":
+            good = sha
+    return good, bad
+
+
+def round_combiner(started: dict[str, str], me: str) -> str:
+    """Which of a round's probe judges combines it: 'wait' while some point's judge has not started (its suite still
+    runs), else 'combine' for the judge that started last (ties: the larger sha), 'yield' for the rest. That judge
+    started after every other one, so it always sees them all started: one combine per round, never none.
+    started: point sha -> its run's judge job started_at ("" when not started)."""
+    if not started or any(not at for at in started.values()):
+        return "wait"
+    last = max(started, key=lambda sha: (started[sha], sha))
+    return "combine" if last == me else "yield"
+
+
+def judge_started(jobs: list[dict]) -> str:
+    """When a run's judge job started ("" when it has not): every job the judge needs had finished by then."""
+    return next((str(j.get("started_at") or "") for j in jobs if j.get("name") == "judge"
+                 and j.get("status") in ("in_progress", "completed")), "")
+
+
+def round_states(probe: Probe, points: list[str], runs: list[dict], conclusion: str, mine: str, jobs_of, steps_of,
+                 raw_of) -> tuple[dict[str, str], dict[str, str]]:
+    """A k-way round's verdicts and judge starts by point, read from each point's newest run of its title (a retry
+    replaces its run); this probe's own from its conclusion and mine. A point with no run of its own title but a known
+    verdict (known_verdict: a whole-render or whole-suite run there) counts as started long ago. raw_of(run id): the
+    run's jobs."""
+    verdicts: dict[str, str] = {probe.sha: conclusion}
+    started: dict[str, str] = {probe.sha: mine}
+    for sha in points:
+        if sha == probe.sha:
+            continue
+        point = Probe(**{**probe.__dict__, "sha": sha, "tries": 0, "reuse": ""})
+        title = probe_title(point)
+        run = next((r for r in runs if (r.get("display_title") or "") == title), None)
+        if run is None:
+            known = known_verdict(runs, point, jobs_of, steps_of)
+            verdicts[sha], started[sha] = (known[0], "0") if known else ("", "")
+            continue
+        at = judge_started(raw_of(run["id"]))
+        if not at and run.get("status") == "completed":
+            at = str(run.get("updated_at") or "0")  # finished with no judge (cancelled, judge skipped): settled all the same
+        started[sha] = at
+        got = probe_conclusion(jobs_of(run["id"])[0], point, steps_of(run["id"])) if at else ""
+        if at and not got:  # a run that reused an earlier one's verdict ran no suite itself
+            known = known_verdict(runs, point, jobs_of, steps_of)
+            got = known[0] if known else ""
+        verdicts[sha] = got
+    return verdicts, started
+
+
+def start_round(template: Probe, commits: list[str], runs: list[dict], jobs_of, steps_of) -> tuple[str, object, list[str]]:
+    """The next k-way round of template's good..bad: ('round', its points to dispatch), ('culprit', the Probe whose
+    good..bad is one commit) or ('lost', None) when every point of a round was already skipped. Points with a known
+    verdict (known_verdict) are not probed again; a round of known points only is combined at once."""
+    notes: list[str] = []
+    for _ in range(len(commits) + 1):  # each combined round narrows the range, so this ends
+        if len(commits_between(commits, template.good, template.bad)) <= 1:
+            return "culprit", template, notes
+        points = round_points(commits, template.good, template.bad, template.ways)
+        known: dict[str, str] = {}
+        todo: list[Probe] = []
+        for sha in points:
+            point = Probe(**{**template.__dict__, "sha": sha, "reuse": ""})
+            got = known_verdict(runs, point, jobs_of, steps_of)
+            if got:
+                known[sha] = got[0]
+                notes.append(f"`{point.job}` was already {got[0]} at `{sha[:11]}` (probe run {got[1]['id']}); not probing it again.")
+            else:
+                todo.append(point)
+        if todo:
+            return "round", todo, notes
+        good, bad = combine_round(points, known, template.good, template.bad)
+        if (good, bad) == (template.good, template.bad):
+            return "lost", None, notes
+        template = Probe(**{**template.__dict__, "good": good, "bad": bad})
+    return "lost", None, notes
 
 
 def probe_refusal(probe: Probe, branch: str, origin: dict | None, found: list[tuple[str, str, str]], covered) -> str:
@@ -2253,6 +2381,7 @@ def cmd_judge(args: argparse.Namespace) -> int:
         return job_log(args.repo, job_id)
 
     step_memo: dict[int, dict[str, frozenset]] = {args.run_id: failing_steps(jobs, log)}
+    raw_memo: dict[int, list[dict]] = {}  # each run's jobs as read (a k-way round reads its points' judge starts)
 
     def jobs_of(rid: int) -> tuple[dict[str, tuple[str, str]], bool]:
         # new_reds and stuck_reds walk the same earlier runs: read each run's jobs once.
@@ -2267,6 +2396,7 @@ def cmd_judge(args: argparse.Namespace) -> int:
                     raise
                 print(f"::warning::earlier run {rid} unreadable, passed over as unjudged: {str(e)[-200:]}", file=sys.stderr)
                 earlier = []
+            raw_memo[rid] = earlier
             step_memo[rid] = failing_steps(earlier, log)
             judged = any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in earlier)
             memo[rid] = (suite_verdicts(earlier, suites), judged)
@@ -2366,7 +2496,8 @@ def cmd_judge(args: argparse.Namespace) -> int:
 
     probe = Probe(args.suite, args.job, args.only, args.probe_sha, args.good, args.bad, args.origin, int(args.tries or 0),
                   args.pieces or "", getattr(args, "confirm", "") or "", getattr(args, "step", "") or "",
-                  reuse if reuse.isdigit() else "", getattr(args, "states", "") or "")
+                  reuse if reuse.isdigit() else "", getattr(args, "states", "") or "",
+                  int(getattr(args, "ways", "") or 0) if str(getattr(args, "ways", "") or "0").isdigit() else 0)
     found: list[tuple[str, str, str]] = []
     try:
         origin = gh_api(f"repos/{args.repo}/actions/runs/{probe.origin}") if probe.origin.isdigit() else None
@@ -2486,18 +2617,71 @@ def cmd_judge(args: argparse.Namespace) -> int:
         return 0
     head = probe.bad or probe.sha
     commits = first_parent_range(probe.good, head)
-    step, value = next_step(probe, conclusion, commits)
-    try:
-        runs = list_runs(args.repo, args.branch) if step == "probe" else []
-    except RuntimeError:
-        runs = []
-    for _ in range(len(commits)):  # each known verdict narrows the range, so this ends
-        known = known_verdict(runs, value, jobs_of, steps_of) if step == "probe" and isinstance(value, Probe) else None
-        if not known:
-            break
-        summary(args.summary, f"`{value.job}` was already {known[0]} at `{value.sha[:11]}` (probe run {known[1]['id']}); not probing it again.")
-        conclusion, probe = known[0], value
-        step, value = next_step(value, known[0], commits)
+    if probe.ways > 1 and kway_eligible(probe) and not is_anchor(probe):
+        # One point of a k-way round: the judge that started last combines the round's verdicts (round_combiner).
+        runs = list_runs(args.repo, args.branch)
+        points = round_points(commits, probe.good, probe.bad, probe.ways)
+        own = jobs if not reuse.isdigit() else run_jobs(args.repo, int(args.run_id))
+        mine = judge_started(own) or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        verdicts, started = round_states(probe, points, runs, conclusion, mine, jobs_of, steps_of,
+                                         lambda rid: (jobs_of(rid), raw_memo.get(rid, []))[1])
+        decision = round_combiner(started, probe.sha)
+        if decision != "combine":
+            how = ("waits for " + ", ".join(f"`{sha[:11]}`" for sha, at in started.items() if not at) if decision == "wait"
+                   else "leaves the round to the point judged last")
+            summary(args.summary, f"`{probe.job}` was {conclusion or 'unfinished'} at `{probe.sha[:11]}`, one of {len(points)} points of "
+                                  f"`{probe.good[:11]}`..`{probe.bad[:11]}`; this judge {how}.")
+            write_outputs(args.github_output, out)
+            return 0
+        good, bad = combine_round(points, verdicts, probe.good, probe.bad)
+        summary(args.summary, f"`{probe.job}` round over `{probe.good[:11]}`..`{probe.bad[:11]}`: "
+                              + ", ".join(f"`{sha[:11]}` {verdicts.get(sha) or 'no verdict'}" for sha in points) + ".")
+        tries = 0
+        if (good, bad) == (probe.good, probe.bad):  # no point gave a verdict: the round runs again, as a lost probe does
+            if probe.tries >= MAX_PROBE_RETRIES:
+                summary(args.summary, f"No point of `{probe.job}`'s round gave a verdict, {probe.tries + 1} times; the bisect stops here.")
+                write_outputs(args.github_output, out)
+                return 0
+            tries = probe.tries + 1
+        step, value = "round", Probe(**{**probe.__dict__, "good": good, "bad": bad, "tries": tries, "reuse": ""})
+    else:
+        step, value = next_step(probe, conclusion, commits)
+        try:
+            runs = list_runs(args.repo, args.branch) if step == "probe" else []
+        except RuntimeError:
+            runs = []
+        for _ in range(len(commits)):  # each known verdict narrows the range, so this ends
+            known = known_verdict(runs, value, jobs_of, steps_of) if step == "probe" and isinstance(value, Probe) else None
+            if not known:
+                break
+            summary(args.summary, f"`{value.job}` was already {known[0]} at `{value.sha[:11]}` (probe run {known[1]['id']}); not probing it again.")
+            conclusion, probe = known[0], value
+            step, value = next_step(value, known[0], commits)
+        ways = bisect_ways()
+        if (step == "probe" and isinstance(value, Probe) and ways > 2 and kway_eligible(value) and not is_anchor(value)
+                and len(commits_between(commits, value.good, value.bad)) > 2):
+            step, value = "round", Probe(**{**value.__dict__, "ways": ways})
+    if step == "round":
+        assert isinstance(value, Probe)
+        step, value, notes = start_round(value, commits, runs, jobs_of, steps_of)
+        for note in notes:
+            summary(args.summary, note)
+        if step == "culprit":  # the round's range is one commit: the existing culprit and confirm path names it
+            assert isinstance(value, Probe)
+            probe, conclusion, value = Probe(**{**value.__dict__, "sha": value.bad, "ways": 0}), "failure", value.bad
+        elif step == "round":
+            assert isinstance(value, list)
+            summary(args.summary, f"`{value[0].job}`: probing {', '.join(f'`{p.sha[:11]}`' for p in value)} at once "
+                                  f"({value[0].ways}-way round of `{value[0].good[:11]}`..`{value[0].bad[:11]}`).")
+            if not args.dry_run:
+                for point in value:
+                    dispatch_probe(args.repo, args.branch, point)
+            write_outputs(args.github_output, out)
+            return 0
+        else:
+            summary(args.summary, f"`{probe.job}`: every point of its round was skipped; the bisect stops here.")
+            write_outputs(args.github_output, out)
+            return 0
     if step in ("probe", "retry"):
         assert isinstance(value, Probe)
         summary(args.summary, f"`{probe.job}` was {conclusion or 'unfinished'} at `{probe.sha[:11]}`; next probe `{value.sha[:11]}` (good `{value.good[:11]}`, bad `{value.bad[:11]}`).")
@@ -2848,6 +3032,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--step", default="")
         p.add_argument("--reuse", default="", help="probe: an earlier run of this probe whose verdict is read instead of running the suite")
         p.add_argument("--states", default="", help="probe: gallery-health's red states on the origin run, the only ones it renders")
+        p.add_argument("--ways", default="", help="probe: a k-way bisect round's ways (bisect_ways); empty: a binary probe")
         p.add_argument("--reds-dir", default="", help="batch: gallery-health's red states per shard (reds-N.txt), for its probes")
 
     p = sub.add_parser("tick")

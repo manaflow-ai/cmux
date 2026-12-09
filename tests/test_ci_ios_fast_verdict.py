@@ -913,6 +913,7 @@ class WorkflowTest(unittest.TestCase):
         "CMUX_NEXT_TOOL_PACKS",
         "FIXIT_HANDOFF",
         "IOS_BASE_BISECT",
+        "POST_MERGE_EARLY_JUDGE",
     })
 
     def test_no_new_switch_reads_unset_as_zero(self) -> None:
