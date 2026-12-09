@@ -41,11 +41,18 @@
 //! Every other workspace or group is an unpinned row, an unmarked member of a
 //! pinned group too (pinning-DESIGN rule 6: "a member of a pinned tree is not
 //! pinned itself"): it lands in the list and inside any group, pinned or not,
-//! and never at the top level of a top section. A member carrying the mark
-//! lands in the list and its groups too, as before: in another group it keeps
-//! its mark, at a list's top level the reducer drops it. Any other drag that
-//! holds a pinned row and an unpinned one, or pinned rows of two top sections,
-//! refuses everywhere. Links, tabs and apps are not in the tier.
+//! and never at the top level of a top section.
+//!
+//! A drag never unpins. A member carrying the mark, in a group of the list or
+//! of the band, goes into any other group and keeps its mark there. The top
+//! level of a list holds no pin, and a move there drops the mark (`place`), so
+//! no row beside a list's top level takes it, nor a machine section's header
+//! (`pinned`): it leaves its group for the list by Unpin. A drag that holds a
+//! marked member and plain rows is refused there too.
+//!
+//! Any other drag that holds a pinned row and an unpinned one, or pinned rows
+//! of two top sections, refuses everywhere. Links, tabs and apps are not in
+//! the tier.
 //!
 //! A drag does not change whether a row is archived either. An archived item
 //! lists after its unarchived siblings, and the reducer keeps the two runs
@@ -98,6 +105,9 @@ struct Dragged {
     /// Every dragged workspace or group is a pinned workspace of the Pinned band ([`band_pin`]): the drag moves
     /// between the band's top level and its groups.
     band_pins: bool,
+    /// Some dragged workspace carries the pin mark inside its group ([`Item::pinned_in_group`]): the top level
+    /// of a list, where the mark would be dropped, does not take the drag.
+    marked: bool,
     /// Some dragged item is archived: the drag is taken only where an archived row rests (see the module doc).
     archived: bool,
     /// Some dragged item is not archived (an unplaced live workspace counts).
@@ -129,6 +139,7 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
         top_sections: HashSet::new(),
         below: false,
         band_pins: false,
+        marked: false,
         archived: false,
         unarchived: false,
     };
@@ -145,6 +156,7 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
             if item.body.is_group() || item.body.workspace().is_some() {
                 tiered += 1;
                 band_pins += usize::from(band_pin(item));
+                result.marked |= item.body.workspace().is_some() && item.pinned_in_group();
                 if is_top(doc, item) {
                     result.top = true;
                     result.top_sections.insert(item.section.clone());
@@ -218,7 +230,7 @@ fn can_place<'a>(
     let Some(target) = doc.section(section) else {
         // A stand-in machine section (no stored section yet).
         return match section.strip_prefix(MACHINE_SECTION_PREFIX) {
-            Some(_) if dragged.top => Err(Refusal::Pinned),
+            Some(_) if dragged.top || dragged.marked => Err(Refusal::Pinned),
             Some(session) if dragged.machines.iter().all(|m| m == session) => Ok(()),
             Some(_) => Err(Refusal::CrossMachine),
             None => Err(Refusal::UnknownSection),
@@ -233,6 +245,10 @@ fn can_place<'a>(
     let into_top = matches!(target.region, Region::Top) && parent.is_none();
     let within_band = dragged.band_pins && target.id == PINNED_SECTION_ID;
     if !within_band && ((into_top && dragged.below) || (!into_top && dragged.top)) {
+        return Err(Refusal::Pinned);
+    }
+    // A drag never unpins: the top level of a list holds no pin, so it takes no member carrying the mark.
+    if dragged.marked && parent.is_none() && !into_top {
         return Err(Refusal::Pinned);
     }
     // A top drag stays in its own top section: Pinned and Top never trade a workspace by a drag.

@@ -6,7 +6,8 @@
 //! out of its tier: pinned rows reorder among the pinned rows of their section, and unpinned rows land wherever
 //! unpinned rows rest, the list and the inside of any group, pinned or not. Inside the Pinned band a pinned
 //! workspace also joins the band's groups, pinned there by the member's mark, and a member carrying the mark comes
-//! back out to the band's top level.
+//! back out to the band's top level. A member carrying the mark never lands at the top level of a list, where it
+//! would lose it: a drag never unpins.
 
 use std::collections::BTreeMap;
 
@@ -348,10 +349,10 @@ fn a_pinned_member_of_a_pinned_group_comes_out_to_the_bands_top_level() {
     cell(&table, &ws("m2"), true, false, "pinned member -> between its group's members");
     gaps(&table, &ws("w2"), (true, false), "pinned member -> its group's last member");
     gaps(&table, &ws("n1"), (true, false), "pinned member -> another pinned group's last member");
-    // The list takes it as before (there the reducer drops the mark): this change opens no place below the band
-    // and closes none.
-    cell(&table, &ws("w1"), true, false, "pinned member -> the list");
-    cell(&table, GROUP, true, true, "pinned member -> a group of the list");
+    // The list's top level would drop its mark, so no row there takes it; a group of the list does, and the
+    // member keeps the mark in it.
+    cell(&table, &ws("w1"), false, false, "pinned member -> the list");
+    cell(&table, GROUP, false, true, "pinned member -> into a group of the list, never beside it");
 
     // A pinned workspace and a pinned member of a band group in one drag: both are the band's pins, so they move
     // inside the band and nowhere else.
@@ -373,6 +374,63 @@ fn a_pinned_member_of_a_pinned_group_comes_out_to_the_bands_top_level() {
     for row in [ws("w1"), ws("g2"), GROUP.to_string()] {
         cell(&both, &row, false, false, "pinned workspace + pinned member -> the list");
     }
+}
+
+/// A drag never unpins: a member pinned inside a group of the list is taken by no place at a list's top level,
+/// where a move drops the mark. It moves among its group's members and into any other group, and keeps the mark.
+#[test]
+fn a_member_pinned_in_a_group_of_the_list_is_not_taken_by_the_lists_top_level() {
+    let doc = fixture_with_pins_in_the_band();
+    let table = table(&doc, &[ws("g1")]);
+    for row in ["w1", "w3"] {
+        cell(&table, &ws(row), false, false, "pinned list member -> beside a plain workspace");
+    }
+    let header = &table[&machine_section_id(A)];
+    assert!(!header.into, "its machine section's header unpins nothing: {header:?}");
+    assert_eq!(header.refusal.as_deref(), Some("pinned"), "the header says why");
+    // Beside a group of the list is the list's top level too; onto the header it joins the group.
+    for group in [GROUP, EMPTY, FOLDED] {
+        cell(&table, group, false, true, "pinned list member -> into a group, never beside");
+    }
+    cell(&table, &ws("g2"), true, false, "pinned list member -> beside its sibling");
+    cell(&table, &ws("m2"), true, false, "pinned list member -> beside a pinned group's member");
+
+    // With a plain member of its group in the same drag the list's top level refuses both.
+    let both = self::table(&doc, &[ws("g1"), ws("g2")]);
+    cell(&both, &ws("w1"), false, false, "pinned member + plain member -> the list");
+    assert!(!both[&machine_section_id(A)].into, "pinned + plain member -> the section header");
+
+    // A plain member of the same group still leaves it for the list.
+    let plain = self::table(&doc, &[ws("g2")]);
+    cell(&plain, &ws("w1"), true, false, "plain member -> the list");
+    assert!(plain[&machine_section_id(A)].into, "plain member -> the section header");
+}
+
+/// The same drag as the pointer asks it: over a plain row of the list the release is refused with the pin
+/// words' reason and nothing names a place; over another group's header the member joins it, pinned there.
+#[test]
+fn a_pinned_member_released_over_the_list_stays_and_released_on_a_group_keeps_its_pin() {
+    let doc = fixture_with_pins_in_the_band();
+    let held = drag_geometry(&doc, &[ws("g1")]);
+    let w3 = row_top(&held, &ws("w3"));
+    for y in [w3 + 5.0, w3 + 15.0] {
+        let hit = held.hit(100.0, y).expect("a row is under the pointer");
+        assert_eq!(hit.target, None, "over w3 at +{}: {hit:?}", y - w3);
+        assert_eq!(hit.refusal.as_deref(), Some("pinned"), "over w3 at +{}", y - w3);
+    }
+
+    let into_empty = geometry::Target {
+        section: machine_section_id(A),
+        parent: Some(EMPTY.into()),
+        ..geometry::Target::default()
+    };
+    assert_eq!(drop_at(&held, row_top(&held, EMPTY) + 10.0), Some(into_empty.clone()));
+    let mut after = doc;
+    apply(&mut after, &[Op::Move { items: vec![ws("g1")], to: move_to(&into_empty) }]);
+    check(&after).expect("the document passes the invariants");
+    let item = after.item(&ws("g1")).expect("g1 is placed");
+    assert_eq!(item.parent.as_deref(), Some(EMPTY));
+    assert!(item.pinned_in_group(), "it is pinned in the group it joined");
 }
 
 /// What this change leaves refused: every way across the line between the pinned rows and the list.
