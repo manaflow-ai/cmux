@@ -289,6 +289,11 @@ fi
 # An --out-root build (the PR-time compile preflight) writes its own inspector page and
 # skipped the in-tree --check above; compare that page with the committed one, so a
 # change to its inputs (sources, styles, webviews/bun.lock's esbuild) cannot merge stale.
+# A checkout without the committed page (a sparse one) is not a stale page: say which it is.
+if [ -n "$OUT_ROOT" ] && [ ! -f "$ROOT/$INSPECTOR/index.html" ]; then
+  echo "error: this checkout has no $INSPECTOR/index.html to compare the built page with (a sparse checkout must include it)" >&2
+  exit 1
+fi
 if [ -n "$OUT_ROOT" ] && ! cmp -s "$OUT_ROOT/$INSPECTOR/index.html" "$ROOT/$INSPECTOR/index.html"; then
   echo "error: generated file is stale; run scripts/cmux-next/build-optchat-inspector-web.sh and commit: $INSPECTOR/index.html" >&2
   exit 1

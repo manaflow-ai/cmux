@@ -2,7 +2,9 @@
 """Run the source-key expansion step after fresh and reused actions/checkout sparse setup.
 
 Detector for job 140405412467: local core.sparseCheckout=true cannot override a previous
-job's config.worktree=false. Exercise real git and the workflow's shell, including input
+job's config.worktree=false. Detector for run 48399188330: build-web-bundles.sh --out-root compares
+its inspector page with the committed one, so that page must be in the sparse checkout (it is no
+source-key input). Exercise real git and the workflow's shell, including input
 discovery across multiple passes; never replace the sparse checkout with a full tree.
 """
 from __future__ import annotations
@@ -41,6 +43,8 @@ class SourceKeySparseTest(unittest.TestCase):
         files = {
             "webviews/main.ts": "export {};\n",
             "outside/first.ts": "imports the next input\n",
+            # Compared, not hashed: build-web-bundles.sh --out-root cmp's it with the page it builds.
+            "Native/OptChat/optchat-chief/inspector/index.html": "<!doctype html>\n",
             "outside/second.ts": "a discovered dependency\n",
             "unrelated/large.bin": "must stay outside the checkout\n",
             "scripts/cmux-next/web-bundle-key.py": (
@@ -78,7 +82,8 @@ class SourceKeySparseTest(unittest.TestCase):
         result = subprocess.run(["bash", "-e", "-c", EXPAND["run"]], cwd=self.root,
                                 env=self.env, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for name in ("webviews/main.ts", "scripts/cmux-next/web-bundle-key.py", "outside/first.ts", "outside/second.ts"):
+        for name in ("webviews/main.ts", "scripts/cmux-next/web-bundle-key.py", "outside/first.ts", "outside/second.ts",
+                     "Native/OptChat/optchat-chief/inspector/index.html"):
             self.assertTrue((self.root / name).is_file(), name)
         self.assertFalse((self.root / "unrelated/large.bin").exists())
         self.assertEqual(self.git("config", "--bool", "core.sparseCheckoutCone"), "false")
