@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { DEFAULT_LOCK_PATH, parseInputsLock, withFingerprint } from "../scripts/cmux-vm-image/lock";
 import { decideRelock, parseObservation } from "../scripts/cmux-vm-image/relock";
 import { runChild } from "./helpers/run-child";
@@ -16,7 +17,7 @@ const SHA_B = "b".repeat(64);
 const same = { kernelRelease: fp.kernelRelease, dpkgListSha256: fp.dpkgListSha256, dpkgPackageCount: fp.dpkgPackageCount };
 const drifted = { kernelRelease: fp.kernelRelease, dpkgListSha256: SHA_A, dpkgPackageCount: fp.dpkgPackageCount + 1 };
 
-const REPO_ROOT = path.resolve(import.meta.dir, "../..");
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const dirs: string[] = [];
 afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
