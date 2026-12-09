@@ -107,13 +107,12 @@ await requireBrowserLane("composer-narrow-no-overlap.browser.test.ts", async () 
       logLevel: "error",
     });
     await vite.listen();
+    // One warm-up, in Chromium as every gallery test's: the server's modules are then transformed and its optimizer
+    // settled for every engine.
     const entries = Object.values(SURFACES).map((surface) => surface.entry);
-    for (const [name, engine] of engines) {
-      const browser = await engine.launch({ headless: true });
-      browsers.set(name, browser);
-      if ((await warmGalleryFrame(vite, entries, { browser })) === 0)
-        throw new Error(`warmGalleryFrame: ${entries.join(", ")} loaded nothing; are they served?`);
-    }
+    if ((await warmGalleryFrame(vite, entries)) === 0)
+      throw new Error(`warmGalleryFrame: ${entries.join(", ")} loaded nothing; are they served?`);
+    for (const [name, engine] of engines) browsers.set(name, await engine.launch({ headless: true }));
   });
   afterAll(async () => {
     for (const browser of browsers.values()) await browser.close();
