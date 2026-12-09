@@ -966,17 +966,28 @@ pub(super) fn push_sparing(
 }
 
 /// [`push`] of the head's files at `subpath` (`cmux_git::harness_head::in_head`), its links
-/// and targets, before the head is marked (`seed_cli`); lists only their folders.
+/// and targets, before the head is marked (`seed_cli`); lists only their folders. With
+/// `spare_gone` it deletes nothing on the machine, as [`push_sparing`].
 pub(super) fn push_head(
     socket: &Path,
     local: &Path,
     remote_root: &str,
     subpath: &str,
+    spare_gone: bool,
 ) -> anyhow::Result<Summary> {
     let mut printer = progress_printer();
     let in_head = |relative: &str| cmux_git::harness_head::in_head(relative, subpath);
     let head = |relative: &str, _: bool| in_head(relative);
-    push_inner(socket, local, remote_root, &head, false, false, Some(&in_head), Some(&mut printer))
+    push_inner(
+        socket,
+        local,
+        remote_root,
+        &head,
+        false,
+        spare_gone,
+        Some(&in_head),
+        Some(&mut printer),
+    )
 }
 
 /// The heavy folder holding untracked `relative` under `top`, and why it stays here
