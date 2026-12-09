@@ -83,6 +83,8 @@ struct CmuxMobileApp: App {
         DevSwitches.prepareAtLaunch()
         // The live performance dashboard's sampler (`perf.dashboard` switch; off does nothing).
         PerfDashboardSampler.shared.startIfRequested()
+        // Each Mac's Workspaces list loads, phase by phase, in the container (verify/workspaces-list-speed.md).
+        ListLoadReceipt.start()
         #endif
         // No audio messages while voice is hidden (UnfinishedFeature.voice, off in Release): Chief's
         // composers draw no record button. Read after the switches above, before any composer exists.

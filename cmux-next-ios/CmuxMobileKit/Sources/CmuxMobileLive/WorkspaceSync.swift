@@ -417,12 +417,15 @@ public final class WorkspaceSync {
     /// the rest are read (`firstList`). A tree that fits the page comes whole, as before.
     public nonisolated static func prepare(
         _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false, known: Bool? = nil,
+        compressed: Bool? = nil,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
         let preparedAt = ContinuousClock.now
-        // The list's channel is opened with `DeflatedMessage.channelArgs` (LiveCoordinator+Links).
-        let client = DaemonClient(channel: channel, orderedEvents: true, compressed: true)
+        // `compressed`: the channel was opened with `DeflatedMessage.channelArgs` (`channelArgs`, LiveCoordinator+Links);
+        // with `workspaces.deflate` off it was opened plain, and a line starting with 0x00 is text, not an envelope.
+        // nil: the channel was opened with `channelArgs()` as it reads now.
+        let client = DaemonClient(channel: channel, orderedEvents: true, compressed: compressed ?? !channelArgs().isEmpty)
         await client.start()
         let replies = Task.detached { () -> [Result<DaemonClient.ReceivedLine, any Error>] in
             let replies = await client.requestsOrdered([
@@ -434,11 +437,10 @@ public final class WorkspaceSync {
                     // (`DaemonTree`); `list-workspaces-slim-v1` also leaves out the fields the phone never
                     // reads (every tab stays). A daemon that knows only the first sends that shape; an older
                     // one drops both names and sends the whole shape.
-                    "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1",
-                                     Self.omitEmptyCapability, Self.slimRowsCapability,
-                                     // Reads a long list as snapshot pages: a whole-tree reply past the
-                                     // frame cap comes as `too_large` (`WholeListPages.isTooLarge`).
-                                     Self.snapshotCapability],
+                    // Reads a long list as snapshot pages: a whole-tree reply past the frame cap comes as
+                    // `too_large` (`WholeListPages.isTooLarge`).
+                    "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1"] + Self.listCapabilities()
+                        + [Self.snapshotCapability],
                 ]),
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
@@ -1524,6 +1526,20 @@ public final class WorkspaceSync {
             throw DaemonReplyError(message: error?["message"] as? String ?? "request failed", code: error?["code"] as? String)
         }
         return object
+    }
+
+    /// The list capabilities this phone asks for: each unless its developer switch turns it off
+    /// (`workspaces.omitEmpty`, `workspaces.slim`), to compare the same phone and Mac without it.
+    nonisolated static func listCapabilities(_ defaults: UserDefaults = .standard) -> [String] {
+        var words: [String] = []
+        if defaults.string(forKey: "devswitch.workspaces.omitEmpty") != "off" { words.append(omitEmptyCapability) }
+        if defaults.string(forKey: "devswitch.workspaces.slim") != "off" { words.append(slimRowsCapability) }
+        return words
+    }
+
+    /// The daemon channel's open args: deflate unless `workspaces.deflate` is off.
+    nonisolated static func channelArgs(_ defaults: UserDefaults = .standard) -> [String: String] {
+        defaults.string(forKey: "devswitch.workspaces.deflate") == "off" ? [:] : DeflatedMessage.channelArgs
     }
 
     /// The client capability that asks for `list-workspaces` rows without their empty fields.
