@@ -35,9 +35,11 @@ if [ "${#missing[@]}" -gt 0 ] && [ -n "$sudo" ] && ! sudo -n true 2>/dev/null; t
   missing=()
 fi
 if [ "${#missing[@]}" -gt 0 ]; then
+  # scripts/ci/timeout.sh, never a bare `timeout` (macOS has none; test_cmux_next_fast_gates.py CiScriptsCallPortableTimeout).
+  bound=(bash "$(dirname "${BASH_SOURCE[0]}")/timeout.sh")
   for try in 1 2 3; do
-    timeout 80 $sudo apt-get update -qq -o Acquire::Retries=3 && \
-      timeout 300 $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}" && break
+    "${bound[@]}" 80 $sudo apt-get update -qq -o Acquire::Retries=3 && \
+      "${bound[@]}" 300 $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}" && break
     [ "$try" = 3 ] && { echo "::error::ensure-swift: could not install ${missing[*]}" >&2; exit 1; }
     sleep $((try * 5))
   done
