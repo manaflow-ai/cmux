@@ -59,7 +59,9 @@ def test_linux_job_rebuilds_the_variant_from_r2() -> None:
     assert names == ["cmux-nightly-feed-files-arm64", "cmux-nightly-tested-arm64", "cmux-nightly-variant-arm64", "cmux-nightly-variant-arm64"]  # first try, retry
     upload = job["steps"][-1]["with"]
     assert upload["compression-level"] == 0 and upload["if-no-files-found"] == "error"
-    assert "variant-from-r2.sh" in step(job, "Rebuild the variant artifact from R2")["run"]
+    raw_jobs = yaml.safe_load(nightly_workflow_text.NIGHTLY_YML.read_text())["jobs"]
+    raw_rebuild = step(raw_jobs["nightly-next-variant-from-r2"], "Rebuild the variant artifact from R2")
+    assert "variant-from-r2.sh" in raw_rebuild["run"]
     assert "nightly-next-variant-from-r2" in j["nightly-next-deltas"]["needs"]
     assert "nightly-next-variant-from-r2" not in j["published-build"]["needs"]
     mirror = j["publish-nightly-next-github"]
