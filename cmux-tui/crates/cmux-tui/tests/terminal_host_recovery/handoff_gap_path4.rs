@@ -243,6 +243,40 @@ fn phases(stderr: &Path) -> serde_json::Value {
     serde_json::Value::Array(all)
 }
 
+/// The owners' own startup laps (`startup-timings.jsonl`, one line per start): each start's
+/// total and the steps over 40 ms, so a slow restore names its step.
+fn startups(dir: &Path) -> serde_json::Value {
+    let mut lines = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(at) = stack.pop() {
+        for entry in fs::read_dir(&at).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.file_name().is_some_and(|name| name == "startup-timings.jsonl") {
+                lines.extend(
+                    fs::read_to_string(&path)
+                        .unwrap_or_default()
+                        .lines()
+                        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok()),
+                );
+            }
+        }
+    }
+    lines.sort_by_key(|line| line["at_ms"].as_u64().unwrap_or(0));
+    let slow = |line: &serde_json::Value| {
+        let steps: Vec<_> = line["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|step| step["ms"].as_f64().unwrap_or(0.0) > 40.0)
+            .map(|step| format!("{} {:.0}", step["step"].as_str().unwrap_or("?"), step["ms"]))
+            .collect();
+        serde_json::json!({"total_ms": line["total_ms"], "slow_steps": steps})
+    };
+    serde_json::Value::Array(lines.iter().map(slow).collect())
+}
+
 fn wait_running(socket: &Path, terminals: &[String], n: usize) -> bool {
     let deadline = Instant::now() + test_timeout(Duration::from_secs(60));
     let mut pending: Vec<&String> = terminals.iter().collect();
@@ -368,6 +402,7 @@ fn handoff_gap_path4_across_owner_replacements_under_load() {
     });
     let mut result = result;
     result["phases_ms"] = phases(&harness.dir.join("daemon.stderr"));
+    result["startups"] = startups(&harness.dir);
     println!("HANDOFF_GAP_PATH4 {result}");
     if let Some(dir) = std::env::var_os("ACPMUX_HANDOFF_GAP_OUT") {
         let dir = PathBuf::from(dir);

@@ -180,6 +180,7 @@ pub(super) fn release(path: &Path) -> bool {
         lock(&HANDOVERS).remove(path);
         return false;
     }
+    trace::mark("release");
     if let Phase::Handed { side } = &*lock(&handover.phase) {
         let _ = descriptor::send(side, RELEASED_TAG, handover.listener.as_raw_fd());
     }
@@ -190,6 +191,7 @@ pub(super) fn release(path: &Path) -> bool {
     while !lock(&handover.fresh).is_empty() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
     }
+    trace::mark("fresh-settled");
     true
 }
 
