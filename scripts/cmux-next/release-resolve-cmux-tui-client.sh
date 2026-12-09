@@ -33,7 +33,7 @@ fi
 # them to the step summary.
 resolved="$(CMUX_TUI_TREE_PUBLISHER_SHA="$sha" bash "$pin" resolve-exact)"
 printf '%s\n' "$resolved"
-grep -Eq '^commit=[0-9a-f]{40}$' <<<"$resolved"
-grep -Eq '^key=[0-9a-f]{40}$' <<<"$resolved"
-grep -Fxq "source_commit=$sha" <<<"$resolved"
+grep -Eq '^commit=[0-9a-f]{40}$' < <(printf '%s\n' "$resolved")
+grep -Eq '^key=[0-9a-f]{40}$' < <(printf '%s\n' "$resolved")
+grep -Fxq "source_commit=$sha" < <(printf '%s\n' "$resolved")
 printf '%s\n' "$resolved" >> "${GITHUB_OUTPUT:-/dev/null}"
