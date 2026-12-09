@@ -74,7 +74,9 @@ public final class RemoteSpaceCoordinator {
         /// connect, not disconnected by the person, not waiting for one), nil when it does not.
         public var arrivalDeadline: @MainActor (String) -> Duration?
         public var closeTemporaryLocalWorkspace: @MainActor (String) -> Void
-        public var onSpaceReady: @MainActor (ProfileID, DaemonService, String?) -> Void
+        /// Shows a space whose computer is up: `(space, daemon, window, makesWorkspace)`. `makesWorkspace` false when a
+        /// waiting new workspace (``RemoteSpaceCoordinator/refusal(_:waits:onItsWay:offline:again:)``) owns the first one.
+        public var onSpaceReady: @MainActor (ProfileID, DaemonService, String?, Bool) -> Void
 
         public init(localDaemon: @escaping @MainActor () -> DaemonService,
                     daemonForSession: @escaping @MainActor (String) -> DaemonService?,
@@ -85,7 +87,7 @@ public final class RemoteSpaceCoordinator {
                     reconnectMachine: @escaping @MainActor (String) -> Void,
                     arrivalDeadline: @escaping @MainActor (String) -> Duration?,
                     closeTemporaryLocalWorkspace: @escaping @MainActor (String) -> Void,
-                    onSpaceReady: @escaping @MainActor (ProfileID, DaemonService, String?) -> Void) {
+                    onSpaceReady: @escaping @MainActor (ProfileID, DaemonService, String?, Bool) -> Void) {
             self.localDaemon = localDaemon
             self.daemonForSession = daemonForSession
             self.daemonForMachine = daemonForMachine
@@ -104,6 +106,9 @@ public final class RemoteSpaceCoordinator {
     public private(set) var pending: [ProfileID: PendingHost] = [:]
     @ObservationIgnored private var bindTasks: [ProfileID: Task<Void, Never>] = [:]
     @ObservationIgnored private var waitTasks: [ProfileID: Task<Void, Never>] = [:]
+    /// Spaces whose next ready belongs to a new workspace that waits for the host (``refusal``): that run makes the
+    /// workspace, and the ready only shows the space, so one Cmd-N while the host connects makes exactly one.
+    @ObservationIgnored private var retriesOwnReady: [ProfileID: Int] = [:]
 
     public init(host: Host) {
         self.host = host
@@ -171,10 +176,24 @@ public final class RemoteSpaceCoordinator {
     public func refusal(_ space: ProfileID?, waits: Bool, onItsWay: @escaping @MainActor (String) -> String, offline: String,
                         again: @escaping @MainActor () -> Void) -> ActionWork {
         let deadline = space.flatMap { waits ? arrivalDeadline(of: $0) : nil }
+        if let space, deadline != nil { retriesOwnReady[space, default: 0] += 1 }
         return Task { [weak self] in
             if let space, let deadline, await self?.arrives(space, within: deadline) == true { again(); return nil }
+            if let space, deadline != nil { self?.releaseReady(space) } // the host did not come: its later ready makes the first one again
             return ActionWorkFailure(space.flatMap { self?.hostOnItsWay($0) }.map(onItsWay) ?? offline)
         }
+    }
+
+    /// Notifies ``Host/onSpaceReady``, which makes the first workspace unless waiting new workspaces own it (every
+    /// one of them runs again on this same arrival).
+    private func ready(_ space: ProfileID, _ daemon: DaemonService, _ windowID: String?) {
+        host.onSpaceReady(space, daemon, windowID, retriesOwnReady.removeValue(forKey: space) == nil)
+    }
+
+    /// One waiting new workspace gave up (its host did not come in time).
+    private func releaseReady(_ space: ProfileID) {
+        guard let count = retriesOwnReady[space] else { return }
+        retriesOwnReady[space] = count > 1 ? count - 1 : nil
     }
 
     private func arrivalDeadline(of space: ProfileID) -> Duration? {
@@ -247,7 +266,7 @@ public final class RemoteSpaceCoordinator {
             self.bindTasks[space] = nil
             self.waitTasks.removeValue(forKey: space)?.cancel()
             if let temporaryLocalWorkspace { self.host.closeTemporaryLocalWorkspace(temporaryLocalWorkspace) }
-            if showsWhenReady { self.host.onSpaceReady(space, daemon, windowID) }
+            if showsWhenReady { self.ready(space, daemon, windowID) }
         }
     }
 
@@ -258,6 +277,7 @@ public final class RemoteSpaceCoordinator {
         bindTasks[space] = nil
         waitTasks[space]?.cancel()
         waitTasks[space] = nil
+        retriesOwnReady[space] = nil
         if pending[space] != nil { pending[space] = nil } // a quiet write would re-run every observer of `pending`
         host.localDaemon().send("update-profile") { connection in
             _ = try await connection.request(UpdateProfileRequest(profile: space, defaultSessionID: .clear))
@@ -272,7 +292,7 @@ public final class RemoteSpaceCoordinator {
         switch resolution(for: space) {
         case .local, .cloud: return
         case .remote(let daemon):
-            host.onSpaceReady(space, daemon, windowID)
+            ready(space, daemon, windowID)
             return
         case .connecting(_, let machineID):
             // Who asked decides once, here, for every Space path: a host the person disconnected connects again only for
@@ -291,7 +311,7 @@ public final class RemoteSpaceCoordinator {
                 guard !Task.isCancelled else { return }
                 if let ready {
                     self.waitTasks[space] = nil
-                    self.host.onSpaceReady(space, ready, windowID)
+                    self.ready(space, ready, windowID)
                     return
                 }
             }
@@ -302,6 +322,7 @@ public final class RemoteSpaceCoordinator {
     public func forget(space: ProfileID) {
         bindTasks.removeValue(forKey: space)?.cancel()
         waitTasks.removeValue(forKey: space)?.cancel()
+        retriesOwnReady[space] = nil
         if pending[space] != nil { pending[space] = nil }
     }
 

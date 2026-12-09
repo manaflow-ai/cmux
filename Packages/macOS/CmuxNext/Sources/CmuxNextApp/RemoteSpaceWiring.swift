@@ -150,9 +150,9 @@ final class RemoteSpaceWiring {
             guard let services else { return }
             RemoteSpaceWindows(windows: services.windows).closeTemporaryLocalWorkspace(id)
         },
-        onSpaceReady: { [weak services] space, daemon, windowID in
+        onSpaceReady: { [weak services] space, daemon, windowID, makesWorkspace in
             guard let services else { return }
-            RemoteSpaceWindows(windows: services.windows).showReady(space: space, daemon: daemon, preferredWindowID: windowID)
+            RemoteSpaceWindows(windows: services.windows).showReady(space: space, daemon: daemon, preferredWindowID: windowID, makesWorkspace: makesWorkspace)
         }
     ))
 }

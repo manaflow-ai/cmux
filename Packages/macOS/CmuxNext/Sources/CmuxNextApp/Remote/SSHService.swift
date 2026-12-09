@@ -217,10 +217,7 @@ final class SSHService {
         return matches.first { $0.host.session == RemoteSessionName.defaultName } ?? matches.first
     }
 
-    private func nonEmpty(_ text: String?) -> String? {
-        guard let text = text?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
-        return text
-    }
+    private func nonEmpty(_ text: String?) -> String? { (text?.trimmingCharacters(in: .whitespaces)).flatMap { $0.isEmpty ? nil : $0 } }
 
     func reconnect(_ session: SSHMachineSession, byPerson: Bool = true) {
         guard !policyDisabled, byPerson || !session.waitsForUser else { return } // only a person takes over a session in use (G5)

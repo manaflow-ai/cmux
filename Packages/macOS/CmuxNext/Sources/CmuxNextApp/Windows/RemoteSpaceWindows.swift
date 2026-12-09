@@ -11,13 +11,14 @@ struct RemoteSpaceWindows {
 
     /// Brings a Remote Space online once its computer connects and its binding is saved: the window showing
     /// `space` takes the space's workspaces no other window showing it holds (never another space's), selects
-    /// one on that computer, or makes the first one on `daemon`.
-    func showReady(space: ProfileID, daemon: DaemonService, preferredWindowID: String?) {
-        let windowState = preferredWindowID.flatMap { windows.states[$0] }.flatMap { $0.profileID == space ? $0 : nil }
-            ?? windows.states.values.first { $0.profileID == space }
+    /// one on that computer, or makes the first one on `daemon`. `makesWorkspace` false: a Cmd-N that waited for the
+    /// host makes and selects the workspace itself, so this only takes the workspaces (one Cmd-N, one workspace).
+    func showReady(space: ProfileID, daemon: DaemonService, preferredWindowID: String?, makesWorkspace: Bool) {
+        let windowState = preferredWindowID.flatMap { windows.states[$0] }.flatMap { $0.profileID == space ? $0 : nil } ?? windows.states.values.first { $0.profileID == space }
         guard let windowState else { return }
         let adoptable = windows.adoptableWorkspaces(in: space, for: windowState.id)
         if !adoptable.isEmpty { windows.transition { $0.move(adoptable, to: windowState.id) } }
+        guard makesWorkspace else { return }
         let visible = WindowProfiles.visible(windows.registry.members(of: windowState.id), profile: space, machines: windows.services.machines)
         if let pick = visible.first(where: { daemon.store.workspace(id: $0) != nil }) {
             windows.select(pick, in: windowState)
