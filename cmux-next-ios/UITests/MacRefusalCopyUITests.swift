@@ -150,8 +150,15 @@ final class MacRefusalCopyUITests: XCTestCase {
             field.tap()
             _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)], timeout: 2)
         }
+        // A workspace tab keeps its draft on disk across launches (ComposerDraftStore), and every
+        // test of the suite opens the same tab: an earlier test's draft is cleared first.
+        if let left = field.value as? String, !left.isEmpty, left != (field.placeholderValue ?? "") {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: left.count))
+        }
         field.typeText(message)
-        app.buttons["Send"].firstMatch.tap()
+        let send = app.buttons["Send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 10), "the Send button\n\(app.debugDescription)")
+        send.tap()
     }
 
     /// The composer's text, opening the composer when the chat shows it collapsed.
