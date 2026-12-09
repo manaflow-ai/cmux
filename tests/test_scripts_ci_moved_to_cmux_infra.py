@@ -93,8 +93,8 @@ class CopyOfCmuxInfra(unittest.TestCase):
         self.assertEqual(bad, [], "\n".join(bad))
 
     def test_manifest_lists_only_ci_paths(self) -> None:
-        other = [p for p in self.listed if not re.match(r"^(scripts/ci/|tests/[^/]+$)", p)]
-        self.assertEqual(other, [], f"{GUARD} the manifest owns scripts/ci/** and tests/ guard files only")
+        other = [p for p in self.listed if not re.match(r"^(scripts/ci/|tests/[^/]+$|tests/fixtures/[^/]+$)", p)]
+        self.assertEqual(other, [], f"{GUARD} the manifest owns scripts/ci/**, tests/ guard files and their tests/fixtures/ files only")
 
 
 if __name__ == "__main__":

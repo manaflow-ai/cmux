@@ -61,6 +61,10 @@ WEB_DOWNLOAD = "Download the web bundles built beside the app (cmux-next)"
 WEB_BUILD = "Build the web bundles (cmux-next)"
 RELEASE = "Build nightly app (Release)"
 BUNDLE = "Bundle the OptChat Chief and the iPhone host"
+# "Shadow: compare with the golden Release compile", the one step allowed between RELEASE and BUNDLE.
+GOLDEN_SHADOW = "golden-shadow"
+# "Mint the golden shadow's read token", the one step allowed between PUBLISH_CHECK and RELEASE.
+GOLDEN_SHADOW_TOKEN = "golden-shadow-token"
 NOTICES_DOWNLOAD = "Download the third-party notices generated beside the app (cmux-next)"
 NOTICES = "Generate third-party notices (cmux-next)"
 STOP = "Stop the helper builds still running"
@@ -127,7 +131,12 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertEqual(self.index(WEB_BUILD) + 1, self.index(CEF_JOIN))
         self.assertEqual(self.index(CEF_JOIN) + 1, self.index(ACPMUX_JOIN))
         self.assertEqual(self.index(ACPMUX_JOIN) + 1, self.index(PUBLISH_CHECK))
-        self.assertEqual(self.index(PUBLISH_CHECK) + 1, self.index(RELEASE))
+        # Only the golden shadow's read-token mint may sit between them (continue-on-error): it is minted before the
+        # Release build so nothing stands between that build and the bundle step.
+        between = self.app["steps"][self.index(PUBLISH_CHECK) + 1:self.index(RELEASE)]
+        self.assertIn([s.get("id") for s in between], ([], [GOLDEN_SHADOW_TOKEN]))
+        for mint in between:
+            self.assertIs(mint.get("continue-on-error"), True)
         run = self.step(WEB_BUILD)["run"]
         self.assertIn("nightly_inputs.py install-web", run)
         self.assertIn("scripts/cmux-next/build-web-bundles.sh --force", run)
@@ -224,11 +233,12 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn('background_build.py join --state "$state" acpmux', script)
 
     def test_helpers_are_joined_and_bundled_right_after_the_release_build(self):
-        # A "Shadow: ..." step only observes (cmux 2026-12-08 put the golden compile compare here); the bundle is
-        # still the first step that acts after the release build.
-        names = [s.get("name", "") for s in self.app["steps"]]
-        after = [n for n in names[self.index(RELEASE) + 1:] if not n.startswith("Shadow")]
-        self.assertEqual(after[0], BUNDLE)
+        # Only the golden shadow may sit between them: a measurement (continue-on-error) that compares the
+        # unbundled app, so it runs before the bundle step.
+        between = self.app["steps"][self.index(RELEASE) + 1:self.index(BUNDLE)]
+        self.assertIn([s.get("id") for s in between], ([], [GOLDEN_SHADOW]))
+        for shadow in between:
+            self.assertIs(shadow.get("continue-on-error"), True)
         run = self.step(BUNDLE)["run"]
         for helper, script, require in (("optchat-chief", "bundle-optchat-chief.sh", "CMUX_NEXT_REQUIRE_OPTCHAT_CHIEF=1"),
                                         ("mobile-host", "bundle-mobile-host.sh", "CMUX_NEXT_REQUIRE_MOBILE_HOST=1"),

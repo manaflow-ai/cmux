@@ -124,6 +124,15 @@ class PickTests(unittest.TestCase):
         self.assert_pin(pin, "ultra1-glaeda")
         self.assertIn("drains ultra1-glaeda-trusted-main", why)
 
+    def test_a_free_signer_that_must_drain_loses_to_a_host_whose_build_is_finishing(self):
+        """Run 48190382536 (2026-12-08): the pick drained one Mac for 43 min; a finishing build ends in minutes."""
+        finishing_host = pick_mod.DEFAULT_HOSTS[0]
+        runners = fleet(**{f"{finishing_host}_glaeda": runner(f"{finishing_host}-glaeda", busy=True),
+                           "other_trusted_main": runner("ultra1-glaeda-trusted-main", busy=True, signer=False)})
+        host, _, why = pick_mod.pick(runners, [one("in_progress", f"{finishing_host}-glaeda", steps=FINISHING)])
+        self.assertEqual(host, finishing_host, why)
+        self.assertIn("notarizing or publishing", why)
+
     def test_both_macs_busy_beside_their_free_signers_keeps_cmux15_first(self):
         runners = fleet(cmux15_glaeda_trusted_main=runner("cmux15-glaeda-trusted-main", busy=True, signer=False),
                         ultra1_glaeda_trusted_main=runner("ultra1-glaeda-trusted-main", busy=True, signer=False))
@@ -487,8 +496,13 @@ class EvaluateTests(unittest.TestCase):
             out.unlink()
             with mock.patch.object(pick_mod, "evaluate_all", return_value=(("evil", '["macos-26"]', "x"), ("cmux15", cmux, "free"))):
                 pick_mod.main({"GITHUB_OUTPUT": str(out)})
-            self.assertIn(f"host=cmux15\npin={LABEL_ONLY}\n", out.read_text())
+            # The label alone names no Mac, so it names no slot: host is empty and nightly-next-one's group is its run's.
+            self.assertIn(f"host=\npin={LABEL_ONLY}\n", out.read_text())
             self.assertIn("hedge_host=\nhedge_pin=\n", out.read_text(), "a refused pick has no hedge")
+            out.unlink()
+            with mock.patch.object(pick_mod, "evaluate_all", return_value=((pick_mod.FALLBACK_HOST, LABEL_ONLY, "pick failed"), ("", "", "none"))):
+                pick_mod.main({"GITHUB_OUTPUT": str(out)})
+            self.assertIn(f"host=\npin={LABEL_ONLY}\n", out.read_text(), "a fallback pick never claims a shared host slot")
             out.unlink()
             # A hedge on the primary's own host, or one that is not a signer pin, is refused.
             for bad in (("ultra1", ultra, "same"), ("cmux15", '["macos-26"]', "wide")):
@@ -580,6 +594,14 @@ class GuestPinTests(unittest.TestCase):
         pin = '["glaeda-trusted-next-signing","glaeda-runner-ultra1-glaeda"]'
         self.assertEqual(pick_mod.guest_pin_for("ultra1", pin),
                          '["glaeda-trusted-next-compile-guest","glaeda-host-ultra1-compile-guest"]')
+
+    def test_no_guest_pin_when_no_runner_carries_the_guest_label(self):
+        pin = pick_mod.pin_for("ultra1-glaeda") if False else '["glaeda-trusted-next-signing","glaeda-runner-ultra1-glaeda"]'
+        have = {"glaeda-host-ultra1-compile-guest"}
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin, have),
+                         '["glaeda-trusted-next-compile-guest","glaeda-host-ultra1-compile-guest"]')
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin, set()), "")
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin, {"glaeda-host-other-compile-guest"}), "")
 
     def test_no_guest_for_the_label_alone_fallback_or_an_unknown_host(self):
         self.assertEqual(pick_mod.guest_pin_for("cmux15", LABEL_ONLY), "")

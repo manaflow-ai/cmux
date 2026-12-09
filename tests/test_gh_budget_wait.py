@@ -741,6 +741,9 @@ def shared_token_only_steps(jobs: dict, names=PUBLISH_PATH) -> list[tuple[str, s
 # that be a blocking step"); they post on the cmux-bot App's token and give up after 60 s of refusals.
 BOUNDED_WAIT_STEPS = {
     ("published-in", "Comment the build on its PRs"): "scripts/ci/nightly-steps/published-in-comment-prs.sh",
+    # Measurement only (continue-on-error): its two GitHub reads never wait out a budget past a minute.
+    ("build-nightly-app", "Shadow: compare with the golden Release compile"):
+        "scripts/ci/nightly-steps/shadow-compare-golden.sh",
 }
 
 
