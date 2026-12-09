@@ -54,8 +54,13 @@ final class SidebarListView: NSView {
     var sections: [SectionID: SidebarSection] = [:]
     /// The sections the list draws in their own arrangement (tiles, a grid, a line, item rows) on the sidebar document.
     var blocks: SidebarListBlocks? {
-        // A held drag hit-tests a geometry built at its begin: new blocks rebuild it at the next move.
-        didSet { if blocks != oldValue { drag?.docGeometry = nil } }
+        // A held drag hit-tests a geometry built at its begin: new blocks rebuild it at the next move, on a base laid
+        // out with them (the drag's kept base holds the old blocks' heights, and no reload has to follow new blocks).
+        didSet {
+            guard blocks != oldValue else { return }
+            drag?.docGeometry = nil
+            drag?.base = nil
+        }
     }
     /// Each block's height in the shown layout, as the last reload made it (its options' `blockHeights`): an in-place
     /// block patch keeps exactly these (`patchBlocks`). Nil after a reload under a drag, whose layout is the drag's own.
@@ -219,6 +224,7 @@ final class SidebarListView: NSView {
     var reportedGooeyLanded = false
     /// The anchor step moves the offset; rows wait for the new layout.
     var isShiftingViewport = false
+    var scrollTick = SidebarScrollTick() // what one clip move has already done (SidebarListView+ScrollTick.swift)
     /// The clip has had a height (`revealFirstViewport`): the first one goes to the selection before any row is realized.
     var hasViewport = false
     /// The rect a list outside a scroll view shows (a space page, `SidebarSpacePaging`): rows are
@@ -438,16 +444,12 @@ final class SidebarListView: NSView {
     // MARK: - Hover
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(
-            rect: .zero,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self
-        ))
+        keepHoverArea()
     }
-    override func mouseMoved(with event: NSEvent) { updateHover(event.locationInWindow) }
-    override func mouseEntered(with event: NSEvent) { updateHover(event.locationInWindow) }
+    override func mouseMoved(with event: NSEvent) { pointerEvent(event) }
+    override func mouseEntered(with event: NSEvent) { pointerEvent(event) }
     override func mouseExited(with event: NSEvent) {
+        forgetStillPointer()
         setHovered(nil)
         hoverCards.pointerMoved(to: window.map { $0.convertPoint(toScreen: event.locationInWindow) })
         // Onto the row's hover card: rows hold still until the pointer leaves the card too.

@@ -88,8 +88,8 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     @ObservationIgnored var pageBackdropARGB: UInt32?
     /// The website's top chrome/theme color, 0xAARRGGBB, observable by `BrowserChromeView` so the omnibar matches the page.
     public internal(set) var pageChromeARGB: UInt32?
-    /// True once the current committed document has been sampled with a laid-out viewport (width >= 60).
-    @ObservationIgnored var pageChromeSampledWhileVisible = false
+    /// Per-tab origin and visibility state for live website header sampling (`PageChromeSamplingState`).
+    @ObservationIgnored var pageChromeSampling = PageChromeSamplingState()
     @ObservationIgnored var pageBackdropDocument = 0
     /// The last read found no background of the document's own and a dark color scheme: WebKit paints its dark canvas.
     @ObservationIgnored var pageCanvasDark = false
@@ -214,7 +214,7 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     public func setContentVisible(_ visible: Bool) {
         if visible {
             reloadOwedAfterExit()
-            if !isClosed, !PageBackground.isBlank(webView.url), !pageChromeSampledWhileVisible {
+            if !isClosed, !PageBackground.isBlank(webView.url), !pageChromeSampling.sampledWhileVisible {
                 samplePageBackdrop()
             }
         }
