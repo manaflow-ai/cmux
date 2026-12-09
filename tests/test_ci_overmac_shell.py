@@ -2,6 +2,7 @@
 import importlib.util
 import io
 import os
+import re
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -52,8 +53,10 @@ class OvermacShell(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/cmux-next.yml").read_text()
         for job in ("swift-test", "daemon-test", "generated-files"):
             start = workflow.index(f"  {job}:\n")
-            next_job = workflow.find("\n  ", start + 1)
-            block = workflow[start:next_job if next_job >= 0 else len(workflow)]
+            after_header = start + len(f"  {job}:\n")
+            next_match = re.search(r"\n  [A-Za-z0-9][A-Za-z0-9_-]*:\n", workflow[after_header:])
+            next_job = after_header + next_match.start() if next_match else len(workflow)
+            block = workflow[start:next_job]
             runs_on = next(line for line in block.splitlines() if "runs-on:" in line)
             self.assertIn("contains(needs.macos-placement.outputs.overmac_jobs", runs_on)
             self.assertLess(
