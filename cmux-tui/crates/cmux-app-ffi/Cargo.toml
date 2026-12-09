@@ -128,15 +128,14 @@ debug = "line-tables-only"
 debug = false
 
 [profile.release]
-# Size first, like the cmux-tui workspace: the FFI doubled 23 -> 44 MB in two
-# days of Swift-to-Rust moves (bundle-size-falls). The per-frame and per-key
-# crates below stay at 3.
+# Optimize for size but compile in parallel, like the cmux-tui workspace.
+# The per-frame and per-key crates below stay at 3.
 opt-level = "z"
-codegen-units = 1
+codegen-units = 16
 debug = false
 strip = "debuginfo"
 # Machine code from rustc's own LTO: scripts/cmux-next/build-app-ffi.sh.
-lto = "fat"
+lto = "thin"
 
 # Proc-macro and build-script dylibs keep their symbols: Rust before 1.98 strips a
 # Mach-O without padding its LINKEDIT string pool to 8 bytes (rust-lang/rust#157750),

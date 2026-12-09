@@ -256,12 +256,8 @@ fi
 
 command -v cargo >/dev/null 2>&1 || { echo "error: cargo is required to build acpmux" >&2; exit 1; }
 
-# CARGO_PROFILE_RELEASE_CODEGEN_UNITS does not reach acpmux: cmux-tui/Cargo.toml holds it at one unit
-# with a [profile.release.package.acpmux] entry, and cargo reads no environment variable for a package
-# entry (cmuxterm-hq docs/handbook/release-build-is-one-thread.md). A `--config` argument does. Without
-# it every fast build that set the variable (tools/devbuild, the pool's dev builds, the app compiles'
-# miss builds) still compiled the 1M-line acpmux crate as one unit on one thread. The variable is in
-# profile_spec above, so the cache entry and target dir already name it.
+# This script may build a separate source checkout, including one with a package-specific unit count.
+# Carry the caller's override to the package too; the same override keys the cache via profile_spec.
 acpmux_units_config=()
 if [[ -n "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-}" ]]; then
   acpmux_units_config=(--config "profile.release.package.acpmux.codegen-units=$CARGO_PROFILE_RELEASE_CODEGEN_UNITS")
@@ -331,7 +327,7 @@ for arch in $archs; do
     target_dir="$(fleet_rust_target_dir "acpmux$profile_suffix" "$target" "$source_root/cmux-tui")"
     mkdir -p "$target_dir"
   fi
-  echo "==> building acpmux ($source_mode $source_commit, $target)"
+  echo "==> building acpmux ($source_mode $source_commit, $target): ${profile_spec:-Cargo release profile}"
   (cd "$source_root/cmux-tui" && CARGO_TARGET_DIR="$target_dir" cargo build \
     --locked --release --package acpmux --target "$target" \
     ${acpmux_units_config[@]+"${acpmux_units_config[@]}"} $shipping_features)

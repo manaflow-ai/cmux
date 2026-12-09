@@ -812,9 +812,16 @@ smoltcp = { path = "vendor/smoltcp" }
 # (cmux-api-compat). acpmux (19.1 MiB of .text, the largest crate) goes to "z".
 # A crate joins the hot list only with a bench that shows "z" costs it more
 # than noise.
+# Nightly and regular release builds use parallel codegen. A full stable rebuild can
+# opt into one codegen unit and fat LTO with `cargo build --profile release-stable`.
 [profile.release]
 opt-level = "z"
 lto = "thin"
+codegen-units = 16
+
+[profile.release-stable]
+inherits = "release"
+lto = "fat"
 codegen-units = 1
 
 # Proc-macro and build-script dylibs keep their symbols: Rust before 1.98 strips a
@@ -828,11 +835,9 @@ strip = false
 
 [profile.release.package.cmux-tui]
 opt-level = "z"
-codegen-units = 1
 
 [profile.release.package.cmux-tui-core]
 opt-level = 3
-codegen-units = 1
 
 [profile.release.package.ghostty-vt]
 opt-level = 3
@@ -871,36 +876,16 @@ codegen-units = 1
 
 # The agent service v2 gates (god against small, 1.2x) in `acpmux`'s own tests
 # build here: `cargo test --profile gate -p acpmux --lib NAME -- --ignored`. It is release's
-# code generation without its link-time cost. A release test build of `acpmux`
-# does not end on an 8-vCPU CI runner: with one codegen unit rustc for the test
-# library was killed (signal 9) after 16 minutes under fat LTO, and with LTO off
-# by environment it still ran past 40 minutes, because the package override
-# above keeps `acpmux` at one unit. A gate is a ratio of two sides measured in
-# one build, so it does not need the shipped binary's size settings. Nothing
-# ships from this profile, so it keeps opt-level 3: the gates time optimized
-# code, and release's "z" would change what they time.
+# parallel code generation without its link-time cost. Nothing ships from this
+# profile; the gates time optimized code and release's "z" would change what they time.
 [profile.gate]
 inherits = "release"
 opt-level = 3
 lto = "off"
 codegen-units = 16
 
-[profile.gate.package.acpmux]
-codegen-units = 16
-
-# A custom profile inherits its parent's package overrides too, so every
-# `[profile.release.package.X]` above that sets codegen-units = 1 needs its
-# line here. cmux-tui-core at one unit (from #47836) made its gate test build
-# take 35 minutes, and the v2 gate step ran out its limit before the last group
-# (acpmux-v2-connection, the `v2.pr04.*` rows) started. cmux-tui gets opt-level
-# 3 too: the gates time optimized code, not release's "z".
-# test_gate_profile_overrides_every_single_unit_release_package keeps this whole.
-[profile.gate.package.cmux-tui-core]
-codegen-units = 16
-
 [profile.gate.package.cmux-tui]
 opt-level = 3
-codegen-units = 16
 
 # Debug builds are what mux-dev dogfood runs; opt-level 0 makes the
 # per-frame render/diff path visibly laggy. Light optimization for our

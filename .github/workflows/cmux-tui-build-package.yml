@@ -184,10 +184,10 @@ on:
       # build's 13 minutes (867 s -> 288 s cold on a 128-thread host; the stripped x86_64 acpmux grows
       # 79 -> 99 MB, its turn overhead bench does not move). Leo, 2026-12-01: "cant we get builds faster
       # too?"; "ok well idrc dev build or nightly build we just have to fix the situation".
-      # cmux-tui-artifacts.yml passes `nightly` everywhere but main and rc/**
-      # (scripts/cmux-next/cmux-tui-build-profiles.json). lto: thin legs ignore it.
+      # cmux-tui-artifacts.yml passes `nightly` on every ref, including main and rc/**
+      # (scripts/cmux-next/cmux-tui-build-profiles.json). Cloud machine-channel legs ignore it.
       release_profile:
-        description: "Shipped legs' release build profile: release (cmux-tui/Cargo.toml as written) or nightly (16 codegen units for the four giant crates)"
+        description: "Shipped legs use parallel release codegen; nightly also explicitly pins the four largest packages to 16 units"
         required: false
         default: release
         type: string
@@ -1400,7 +1400,7 @@ jobs:
           if [[ "$DEV_PROFILE" == "true" ]]; then
             export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
             echo "dev_profile: LTO off, 16 codegen units (a lane's dogfood artifact, never shipped)"
-            # The crates Cargo.toml holds at one unit by package take arguments, not that variable.
+            # Also pin the largest packages to 16 units through Cargo configuration.
             RELEASE_PROFILE=nightly
           fi
           # release_profile's arguments for the cmux-tui workspace's groups (macos-cross.sh all reads

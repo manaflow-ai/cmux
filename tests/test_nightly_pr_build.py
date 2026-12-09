@@ -41,7 +41,7 @@ class HelpersMatchBuildScripts(unittest.TestCase):
                 self.assertTrue((ROOT / helper["dir"] / "Cargo.toml").is_file(), helper["dir"])
                 for name, value in helper["profile"].items():
                     self.assertIn(f"{name}={value}", script)
-                profile = re.search(r"^size_profile=\(([^)]*)\)", script, re.M)
+                profile = re.search(r"^release_profile=\(([^)]*)\)", script, re.M)
                 if profile:
                     self.assertEqual(sorted(profile.group(1).split()),
                                      sorted(f"{k}={v}" for k, v in helper["profile"].items()))
