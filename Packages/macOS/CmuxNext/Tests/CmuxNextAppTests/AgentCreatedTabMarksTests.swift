@@ -42,6 +42,39 @@ import Testing
         }
     }
 
+    /// The CLI's and MCP's `openBrowser` opens a script's tab in the background: its page mounted (and claimed, unmarked)
+    /// before the opener's `then` marked its surface, so it was never `opened` and never discarded (cmux#76601).
+    @Test func aMarkAfterThePageMountedStillOpensTheTab() {
+        var marks = TabAgentMarks()
+        let surface = SurfaceID(rawValue: 6)
+        marks.claim(surface: surface, key: "tab-late", pane: nil, machine: "", hasPage: false)
+        #expect(!marks.opened.contains("tab-late"))
+        marks.mark(surface: surface, session: "sess-late")
+        #expect(marks.opened.contains("tab-late"))
+        #expect(!marks.surfaces.contains(surface))
+        // Claimed again (the tab mounts once more): still the agent's, and the mark is not left waiting.
+        marks.claim(surface: surface, key: "tab-late", pane: nil, machine: "", hasPage: true)
+        #expect(marks.opened.contains("tab-late"))
+    }
+
+    @Test func anotherSurfacesMarkNeverOpensThePersonsTab() {
+        var marks = TabAgentMarks()
+        marks.claim(surface: SurfaceID(rawValue: 7), key: "tab-person", pane: nil, machine: "", hasPage: false,
+                    createdBy: WorkspaceCreator(kind: .person))
+        marks.mark(surface: SurfaceID(rawValue: 8), session: nil)
+        #expect(marks.opened.isEmpty)
+        #expect(marks.surfaces == [SurfaceID(rawValue: 8)])
+    }
+
+    @Test func aClosedTabsSurfaceIsNotOpenedByALateMark() {
+        var marks = TabAgentMarks()
+        let surface = SurfaceID(rawValue: 9)
+        marks.claim(surface: surface, key: "tab-gone", pane: nil, machine: "", hasPage: false)
+        marks.forget("tab-gone")
+        marks.mark(surface: surface, session: nil)
+        #expect(marks.opened.isEmpty)
+    }
+
     @Test func anAgentOpenedSurfaceKeepsItsOwnSession() {
         var marks = TabAgentMarks()
         let surface = SurfaceID(rawValue: 5)
