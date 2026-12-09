@@ -143,14 +143,14 @@ export const liveBuffer = (ctx: object): LiveBuffer => {
 export const liveSocketFrame = (ctx: object, ws: WebSocket, frame: { readonly t?: string; readonly type?: unknown }, conversation: string | undefined, member: boolean, maySend: () => boolean): boolean => {
   const get = frame.t === "run.live.get" || (frame.t === undefined && frame.type === "run.live.get")
   if (frame.t !== "subscribe" && !get) return false
-  const send = (text: string) => {
-    if (!maySend()) return
+  const send = (text: string, sensitive = true) => {
+    if (sensitive && !maySend()) return
     try {
       ws.send(text)
     } catch {}
   }
   if (!conversation || !member) {
-    if (get) send(JSON.stringify({ t: "error", code: "auth.forbidden", message: "not a participant" }))
+    if (get) send(JSON.stringify({ t: "error", code: "auth.forbidden", message: "not a participant" }), false)
     return get
   }
   const snapshot = liveBuffer(ctx).snapshot(conversation)
