@@ -286,7 +286,7 @@ class Server:
         with conn:
             try:
                 conn.settimeout(1)
-                data = conn.recv(65536)
+                data = self.read_request(conn)
                 if not data:
                     return
                 self.requests.append((time.monotonic(), data))
@@ -301,6 +301,33 @@ class Server:
                     conn.sendall(bytes([byte]))
             except OSError:
                 return
+
+    @staticmethod
+    def read_request(conn: socket.socket) -> bytes:
+        """The whole request: its headers and its Content-Length body. One recv() can return only the headers of a
+        POST whose body comes in a second segment (a loaded runner), and a close with request bytes still unread
+        sends RST, not FIN: the client then reads ConnectionResetError, not the short answer the case sent. cmux land
+        gates on #75799 and #77055 (2026-12-09, owned-datapacket-1): test_a_write_broken_off_is_not_sent_again
+        errored on the head and passed on the base, so python-tests-reading-changes called it the PR's own red."""
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = conn.recv(65536)
+            if not chunk:
+                return data
+            data += chunk
+        head, _, body = data.partition(b"\r\n\r\n")
+        length = 0
+        for line in head.split(b"\r\n")[1:]:
+            name, _, value = line.partition(b":")
+            if name.strip().lower() == b"content-length" and value.strip().isdigit():
+                length = int(value.strip())
+        while len(body) < length:
+            chunk = conn.recv(65536)
+            if not chunk:
+                break
+            body += chunk
+            data += chunk
+        return data
 
     def stop(self) -> None:
         self.done.set()
