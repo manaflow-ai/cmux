@@ -91,8 +91,9 @@ function render(source: TrustSource, runs: boolean, view: View, canAnswer = true
 test("viewing a running chat in a folder with no answer asks nothing", async () => {
   const { source, state } = unanswered();
   const view: View = {};
+  const firstRead = state.read;
   await act(async () => root!.render(render(source, true, view)));
-  await act(async () => state.read);
+  await act(async () => firstRead);
   expect(state.reads).toBe(1);
   expect(view.ask).toBeUndefined();
   expect(view.blocked).toBeUndefined();
@@ -101,8 +102,9 @@ test("viewing a running chat in a folder with no answer asks nothing", async () 
 test("a running chat on a peer that cannot answer here shows no remote lock either", async () => {
   const { source, state } = unanswered();
   const view: View = {};
+  const firstRead = state.read;
   await act(async () => root!.render(render(source, true, view, false)));
-  await act(async () => state.read);
+  await act(async () => firstRead);
   expect(view.ask).toBeUndefined();
   expect(view.blocked).toBeUndefined();
 });
@@ -110,8 +112,9 @@ test("a running chat on a peer that cannot answer here shows no remote lock eith
 test("a chat with no turn yet still asks before its first prompt", async () => {
   const { source, state } = unanswered();
   const view: View = {};
+  const firstRead = state.read;
   await act(async () => root!.render(render(source, false, view)));
-  await act(async () => state.read);
+  await act(async () => firstRead);
   expect(view.ask?.state).toBe("ask");
   expect(view.ask?.cwd).toBe("/Users/agent");
   expect(view.blocked).toBeDefined();
@@ -120,8 +123,9 @@ test("a chat with no turn yet still asks before its first prompt", async () => {
 test("acpmux refusing a running chat's prompt asks again", async () => {
   const { source, state } = unanswered();
   const view: View = {};
+  const firstRead = state.read;
   await act(async () => root!.render(render(source, true, view)));
-  await act(async () => state.read);
+  await act(async () => firstRead);
   expect(view.ask).toBeUndefined();
   const reread = state.read;
   let taken = false;
