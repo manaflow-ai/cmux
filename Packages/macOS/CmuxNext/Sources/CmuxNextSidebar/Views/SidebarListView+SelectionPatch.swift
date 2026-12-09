@@ -79,7 +79,8 @@ extension SidebarListViewComponents {
     /// Scrolls the selection's reveal (`selectionReveal`) into view now when
     /// it is not wholly in view, whether or not the selection changed: the
     /// one reveal a selection change uses, and Cmd-`n` pressed again on the
-    /// item it already selected (`SidebarView.revealSelection`).
+    /// item it already selected (`SidebarView.revealSelection`). A reveal shorter than the rows in sight slides; one
+    /// as long, or longer, jumps in this turn (`scrollClip`).
     func revealSelectionNow() {
         guard drag == nil, let clip = enclosingScrollView?.contentView, case let height = clip.bounds.height, height > 0,
               let item = selectionReveal(in: displayed, height: height) else { return }

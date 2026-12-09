@@ -1,5 +1,6 @@
 import AppKit
 import CmuxAgentBrands
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextIcons
 import Observation
@@ -173,8 +174,9 @@ class SidebarItemRowView: NSView {
     private var didDrag = false
     /// The press's modifiers, which the release acts with (Option opens a workspace).
     private var pressModifiers: NSEvent.ModifierFlags = []
-    /// One observation of the Notifications glyph look is registered at a time.
-    private var observesNotificationIcon = false
+    /// The one registration of the Notifications glyph look: armed again by the layout after it fired, cancelled when the
+    /// row is released.
+    private var notificationIconTracking: CancellableTracking.Held?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -613,16 +615,14 @@ class SidebarItemRowView: NSView {
     /// Reads the Notifications glyph look and lays the row out again once
     /// when Debug Settings changes it (no polling).
     private func observedNotificationIcon() -> NotificationIconLook {
-        guard !observesNotificationIcon else { return NotificationIconLook.tunable.value }
-        observesNotificationIcon = true
-        return withObservationTracking {
+        if let notificationIconTracking, !notificationIconTracking.registration.isEnded { return NotificationIconLook.tunable.value }
+        let (look, registration) = CancellableTracking.track {
             NotificationIconLook.tunable.value
         } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.observesNotificationIcon = false
-                self?.needsLayout = true
-            }
+            Task { @MainActor [weak self] in self?.needsLayout = true }
         }
+        notificationIconTracking = registration.held
+        return look
     }
 
     /// An icon-only item's glyph (the footer's avatar and gear): drawn so its

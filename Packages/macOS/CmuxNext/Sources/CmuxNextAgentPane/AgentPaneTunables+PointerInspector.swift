@@ -1,4 +1,5 @@
 import Observation
+import CmuxNextCompat
 public import CmuxNextDesign
 public import CmuxNextPages
 
@@ -17,7 +18,9 @@ extension AgentPaneTunables {
     /// built): a read of an inactive store registers no Observation dependency, so a watch armed
     /// earlier never fires (#36058).
     @MainActor public static func whenPointerInspectorTurnsOff(_ off: @escaping @MainActor () -> Void) {
-        withObservationTracking { _ = pointerInspector.value } onChange: {
+        // App-lifetime, so the registration is not held: a ``CancellableTracking`` calls back once per arming, where one
+        // write could call a plain tracking's `onChange` twice and arm two.
+        _ = CancellableTracking.track { _ = pointerInspector.value } onChange: {
             Task { @MainActor in
                 if !pointerInspector.value { off() }
                 whenPointerInspectorTurnsOff(off)

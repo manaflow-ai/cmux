@@ -296,6 +296,19 @@ impl Mux {
             self.capture_shutdown_checkpoint();
         }
         lap("shutdown.screen_checkpoint");
+        // An older daemon that opens this registry next reads only a window
+        // record's head row (`state/window_record_parts.rs`).
+        // A registry whose lock is held (a commit that does not end) or that
+        // a panic poisoned is left as it is: a shutdown waits for nothing
+        // here, and this runs in a drop, where a second panic would end the
+        // process.
+        if let Some(Ok(registry)) = self.workspace_registry.try_lock_free()
+            && let Some(Err(error)) =
+                registry.try_read_state(crate::state::window_record_parts::write_whole_copies)
+        {
+            eprintln!("cmux-tui: write whole window records during {context}: {error:#}");
+        }
+        lap("shutdown.window_records");
         if let Err(error) = self.journal_ingress.close_and_join() {
             eprintln!("cmux-tui: stop session journal writer during {context}: {error:#}");
         }
