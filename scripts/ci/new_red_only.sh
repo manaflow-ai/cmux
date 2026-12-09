@@ -28,9 +28,6 @@ shift
 # red_lines FILE ROOT: the failure lines of one run's output, one per line, normalized. In order of preference:
 #  1. structured: lines "red: path: key" (a checker prints one per failure; the key is the identity);
 #  2. test ids: unittest "FAIL: test (mod.Class)" / "ERROR: ...", pytest "FAILED path::test", TAP "not ok N name";
-#     a runner's per-file result "FAILED tests/x.sh (exit N)" (shell_guards_reading_changes.py) or "FAILED: path
-#     (exit N)" (run_python_test_lane.py), so its setup chatter (submodule init, simulator UDIDs) is not read as a
-#     failure (cmux#70150 failed on it twice; cmux#78334: the colon form was compared line by line);
 #  3. otherwise every output line (digits masked, so a count is not an identity).
 # Normalized away: colors, the checkout's path (ROOT and the working directory), temp dirs, line:column numbers,
 # "line N" and a subTest's "line=N" (cmux#76955, 2026-12-09: two lines added above a base red at cmux-next.yml:5845
@@ -40,8 +37,8 @@ red_lines() {
   local f="$1" root="$2" pick mask=cat
   if grep -q -E '^red: ' "$f"; then
     pick() { grep -E '^red: ' "$f" | sed -E 's/^red: //'; }
-  elif grep -q -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f"; then
-    pick() { grep -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/; s/^FAILED: /FAILED /'; }
+  elif grep -q -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+' "$f"; then
+    pick() { grep -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+' "$f" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/'; }
   else
     mask=masknum
     pick() { grep -v -E '^[[:space:]]*$|^(-+|=+)$|^Ran [0-9]+ test|^OK( |$)|^---|^::(warning|notice)' "$f"; }

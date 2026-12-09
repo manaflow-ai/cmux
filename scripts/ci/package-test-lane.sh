@@ -313,6 +313,8 @@ select_packages() {
     GlassHost
     CmuxLiveCode
     CmuxAgentCursorKit
+    CmuxTelemetryUplink
+    CmuxSurfaceLatency
   )
 
   changed="$work/changed-files.txt"
@@ -906,7 +908,7 @@ swift_filter() {
 
 # require_display_screen: a display step (cmux-ci run --display marks it CMUX_CI_DISPLAY_ROUTED=1) is on-screen
 # evidence only when its session has a screen, so it asserts one before it builds and fails without one: it never
-# reads as a pass with its screen tests skipped. 2026-10-31: P0 display run 20b78078 reached a cloud Mac with no
+# reads as a pass with its screen tests skipped. 2026-10-31: P0 display run 20b78078 reached aws-m4pro-2 with no
 # console session; TitlebarDoubleClickTests skipped on `NSScreen.main == nil` and the step exited 0. The check is
 # AppKit's own screen list read by osascript (JavaScript for Automation) in this step's session, the session the
 # test process inherits; at most 30 s.
@@ -1100,7 +1102,7 @@ run_suite() {
   # A suite none of whose tests ran (a trait skipped them: no display, no
   # pasteboard) reads "skipped", never "passed": Swift Testing's own summary
   # counts skipped tests, so a headless worker printed "passed" for suites
-  # that never ran (a cloud Mac, 2026-10-26). CMUX_TEST_REQUIRE_GUI=1 (a job
+  # that never ran (aws-m4pro-6, 2026-10-26). CMUX_TEST_REQUIRE_GUI=1 (a job
   # that asked for a GUI session) fails on any skip.
   # A suite the lane named that ran none of its tests is no result, and a test
   # skipped because this tree's cmux-tui is missing ("needs the same-tree

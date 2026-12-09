@@ -39,13 +39,12 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from github_refusal import describe, refusal  # noqa: E402
+from github_refusal import describe  # noqa: E402
 import gh_http  # noqa: E402
 
 CONSUMER_JOB = "nightly-next-one"
@@ -73,11 +72,6 @@ RUN_WAIT_SECONDS = 25 * 60
 # (see download-run-artifact.py) and must leave time for the signer to compile if it stalls.
 DOWNLOAD_WAIT_SECONDS = 120
 POLL_SECONDS = 15
-# A failed API read (a 5xx, a spent token bucket's 403, a timeout) is asked again until reads have failed this long
-# in a row; only then does nightly-next-one compile itself. One failed read used to end the wait at once: run
-# 48230210811 (a 403, the bucket spent) and run 48234275559 (one 500) each compiled on the signer for 17 and 22 min
-# while their prebuild uploaded its app 10 and 15 min into the wait.
-API_ERROR_WAIT_SECONDS = 15 * 60
 
 
 def artifact_name(run_id: str) -> str:
@@ -87,114 +81,13 @@ def artifact_name(run_id: str) -> str:
 Fetch = Callable[[str], dict]
 
 
-class QuotaWait(Exception):
-    """Every token's hour is spent (or GitHub is down): wait and poll again, never compile on it while time is left.
-
-    Why: run 48218940652 (2026-12-09) compiled on the signer at 03:29Z because github.token answered "API rate limit
-    exceeded for installation" (reset 04:02Z). github.token draws on the repository's one installation bucket that
-    every workflow run in manaflow-ai/cmux shares, not on a per-run budget; the prebuild it was waiting for finished
-    10 min later. Handbook: cmuxterm-hq docs/handbook/own-run-state-read-over-the-shared-rest-bucket.md."""
-
-    def __init__(self, reset_at: float, why: str):
-        super().__init__(why)
-        self.reset_at = reset_at
-        self.why = why
-
-
-def rate_limited(code: int, headers, body: bytes) -> bool:
-    """A spent hour (429, a 403 with Remaining 0) or a secondary limit (a 403 that says "rate limit")."""
-    if code == 429:
-        return True
-    if code != 403:
-        return False
-    return (headers.get("X-RateLimit-Remaining") == "0") or b"rate limit" in (body or b"").lower()
-
-
-def reset_at(headers, now: float) -> float:
-    """When the refused token may try again: Retry-After, else X-RateLimit-Reset, else a minute."""
-    retry_after = (headers.get("Retry-After") or "").strip()
-    if retry_after.isdigit():
-        return now + max(1, int(retry_after))
-    reset = (headers.get("X-RateLimit-Reset") or "").strip()
-    if reset.isdigit():
-        return max(now + 1, float(reset) + 1)
-    return now + 60
-
-
-def open_json(path: str, token: str) -> dict:
+def api_fetch(path: str) -> dict:
     request = urllib.request.Request(
         os.environ.get("GITHUB_API_URL", "https://api.github.com") + path,
-        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+        headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"},
     )
     # One read a poll: the wait loop asks again, so gh_http does not (tries=1, budget_s=0).
     return json.loads(gh_http.request(request, 30, raise_errors=True, tries=1, budget_s=0)[1])
-
-
-class Tokens:
-    """The take's REST reads, spread over the CI pool App tokens first (each its own hourly bucket) and github.token
-    last. A token refused for a spent hour sits out until its reset; one that cannot read (401, a 403 that is no
-    limit) is dropped. When none is left to try, fetch raises QuotaWait with the earliest reset, and makes no call
-    until then."""
-
-    def __init__(self, tokens: list[str], opener=open_json, now=time.time):
-        self.tokens = list(dict.fromkeys(t for t in tokens if t))
-        self.opener = opener
-        self.now = now
-        self.spent_until: dict[str, float] = {}
-        self.dead: set[str] = set()
-        self.last = "no token"
-
-    @classmethod
-    def from_env(cls) -> "Tokens":
-        spares = (os.environ.get("GH_TOKEN_SPARES") or "").split()
-        job = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
-        return cls([*[t for t in spares if t != job], job])
-
-    def _waiting(self) -> QuotaWait | None:
-        resets = [self.spent_until[t] for t in self.tokens if t not in self.dead and t in self.spent_until]
-        if len(self.dead) == len(self.tokens):
-            return None
-        return QuotaWait(min(resets) if resets else self.now() + POLL_SECONDS, self.last)
-
-    def __call__(self, path: str) -> dict:
-        now = self.now()
-        live = [t for t in self.tokens if t not in self.dead and self.spent_until.get(t, 0) <= now]
-        for token in live:
-            try:
-                return self.opener(path, token)
-            except urllib.error.HTTPError as error:
-                try:
-                    body = error.read() or b""
-                except Exception:  # noqa: BLE001 - an unreadable body still names the status and headers
-                    body = b""
-                headers = error.headers or {}
-                self.last = f"HTTP {error.code} ({refusal(body, headers)})"
-                if rate_limited(error.code, headers, body):
-                    self.spent_until[token] = reset_at(headers, self.now())
-                elif error.code in (401, 403):
-                    self.dead.add(token)  # a pool token that expired or cannot read Actions: the next one tries
-                elif error.code >= 500:
-                    raise QuotaWait(self.now() + POLL_SECONDS, self.last) from error
-                else:
-                    raise
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
-                self.last = describe(error)
-                raise QuotaWait(self.now() + POLL_SECONDS, self.last) from error
-        waiting = self._waiting()
-        if waiting is None:
-            raise RuntimeError(f"every token was refused: {self.last}")
-        raise waiting
-
-
-_tokens: Tokens | None = None
-
-
-def api_fetch(path: str) -> dict:
-    """One Tokens for the whole step, so a spent token stays out until its reset across polls."""
-    global _tokens
-    if _tokens is None:
-        _tokens = Tokens.from_env()
-    return _tokens(path)
 
 
 def jobs(fetch: Fetch, repo: str, run_id: str) -> dict[str, dict]:
@@ -249,13 +142,8 @@ def decide(fetch: Fetch, repo: str, run_id: str, waited: float, saw_start: bool)
         if has_artifact(fetch, repo, run_id):
             return "ready", saw_start
         _, job = producer_job(jobs(fetch, repo, run_id))
-    except QuotaWait as wait:
-        # A spent hour or a GitHub outage says nothing about the build: keep waiting for it, to the same bound.
-        if waited >= RUN_WAIT_SECONDS:
-            return f"compile:the API stayed refused for {int(waited)}s ({wait.why})", saw_start
-        return "wait:quota", saw_start
-    except Exception as error:  # noqa: BLE001 - take_wait asks again, bounded by API_ERROR_WAIT_SECONDS
-        return f"error:the API failed ({describe(error)})", saw_start
+    except Exception as error:  # noqa: BLE001
+        return f"compile:the API failed ({describe(error)})", saw_start
     if job is None:
         return "compile:no prebuild job in this run", saw_start
     status = job.get("status")
@@ -271,28 +159,13 @@ def decide(fetch: Fetch, repo: str, run_id: str, waited: float, saw_start: bool)
 
 def take_wait(fetch: Fetch, repo: str, run_id: str, sleep=time.sleep, clock=time.monotonic) -> tuple[str, str]:
     start = clock()
-    last_read = start
     saw_start = False
-    told = False
     while True:
-        now = clock()
-        verdict, saw_start = decide(fetch, repo, run_id, now - start, saw_start)
-        if verdict.startswith("error:"):
-            why = verdict[len("error:"):]
-            if now - last_read >= API_ERROR_WAIT_SECONDS or now - start >= RUN_WAIT_SECONDS:
-                return "compile", f"{why}; no read for {int(now - last_read)}s"
-            print(f"::warning title=nightly prebuild::{why}; asking again in {POLL_SECONDS}s", file=sys.stderr)
-            sleep(POLL_SECONDS)
-            continue
-        last_read = now
+        verdict, saw_start = decide(fetch, repo, run_id, clock() - start, saw_start)
         if verdict == "ready":
             return "ready", ""
         if verdict.startswith("compile:"):
             return "compile", verdict[len("compile:"):]
-        if verdict == "wait:quota" and not told:
-            told = True
-            print("::notice title=nightly prebuild::GitHub refused the handoff read (spent hour or outage); "
-                  f"waiting for its reset, at most {RUN_WAIT_SECONDS}s in all, before compiling here")
         sleep(POLL_SECONDS)
 
 

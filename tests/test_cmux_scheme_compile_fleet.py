@@ -39,8 +39,7 @@ class Workflow(unittest.TestCase):
         cls.mac = cls.jobs["cmux-scheme-compile"]
 
     def step(self, job, name):
-        # A compile step may end its name with its cache receipt: "Compile the cmux scheme (${{ ... }} DerivedData)".
-        return next(s for s in job["steps"] if s.get("name") == name or str(s.get("name") or "").startswith(name + " ("))
+        return next(s for s in job["steps"] if s.get("name") == name)
 
     def test_the_fleet_job_holds_no_mac(self):
         # A Linux build-fleet label, or the same label behind the Linux overflow switch (cmux#77009 shape):

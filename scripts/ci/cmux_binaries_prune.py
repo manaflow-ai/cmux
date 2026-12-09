@@ -160,7 +160,7 @@ def keep_machine_copy(group: Group, ctx: Context) -> str:
     Only the channel names it, and the channel moves to a newer commit on every feat-cmux-next push
     that builds, so nothing asks for one after a few days. No pin, latest manifest, tree or app
     installs it (they read the shipped cmux-tui/<sha>/ beside it, its own family), and it is never a
-    cold copy: kept TRUNK_DAYS, then deleted.
+    cold snapshot: kept TRUNK_DAYS, then deleted.
     """
     age = census.age_days(group.newest, ctx.now)
     if age is None or age < TRUNK_DAYS:

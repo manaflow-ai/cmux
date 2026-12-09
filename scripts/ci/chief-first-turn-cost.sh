@@ -10,8 +10,8 @@
 #     [--arg=force_full_tools=1] [--arg=turns=N] [--arg=real=1 --arg=min_hit=PCT] --timeout 6000
 # count_url= is a Claude route that needs no credential (a router that signs
 # requests itself); only count_tokens goes there, never a turn (except real=1).
-# Use the model pool gateway by its tailnet IP on port 4016 (fleet workers do not resolve
-# its name); the old account gateway on :31415 answers 502 to every Claude request.
+# Use SR2, http://100.120.48.119:4016 (by IP: fleet workers do not resolve
+# sr2-gateway); the old account gateway on :31415 answers 502 to every Claude request.
 # real=1 sends one tiny request first and stops (exit 3) when it gets a 5xx.
 # force_full_tools=1 proves the guard red: Claude Code gets a --settings file
 # with ENABLE_TOOL_SEARCH=false (it wins over the turn's project

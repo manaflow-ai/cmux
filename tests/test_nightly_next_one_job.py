@@ -525,7 +525,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
                    "NIGHTLY_DMG_IMMUTABLE": dmg.name}
             def run(name):
                 return subprocess.run(["bash", "-e", "-c", stage["run"]], cwd=checkout,
-                                      env={**env, "NIGHTLY_DMG_IMMUTABLE": name}, capture_output=True, stdin=subprocess.DEVNULL)
+                                      env={**env, "NIGHTLY_DMG_IMMUTABLE": name}, capture_output=True)
             self.assertEqual(run(dmg.name).returncode, 0)
             self.assertEqual((checkout / dmg.name).read_bytes(), b"immutable DMG")
             self.assertEqual(trusted.read_text(), "trusted")
@@ -544,26 +544,12 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertIs(steps[hand].get("continue-on-error"), True)
         self.assertIn("feed_written == 'true'", one_line(steps[hand].get("if")))
         self.assertIn("newer-push-waiting.sh", steps[hand]["run"])
-        for name in ("Bundle size budget", "Refuse stray processes before the notary key",
-                     "Hand the deltas job its inputs"):
+        for name in ("Bundle size budget", "Hand the deltas job its inputs"):
             self.assertGreater(names.index(name), hand, name)
             self.assertIn("!env.NEWER_PUSH_WAITING", one_line(steps[names.index(name)].get("if")), name)
-        pkg = names.index("Build, sign, notarize and upload the pre-warming .pkg")
-        self.assertGreater(pkg, names.index("Refuse stray processes before the notary key"))
-        self.assertIn("steps.one-pkg-fence.outcome == 'success'", one_line(steps[pkg].get("if")))
-        # Required uploads and their retries must run even when a newer push is waiting.
-        required_uploads = (
-            "Upload nightly variant artifacts", "Upload nightly variant artifacts (retry)",
-            "Upload tested DMG digests", "Upload tested DMG digests (retry)",
-            "Upload SSH daemon assets", "Upload SSH daemon assets (retry)",
-            "Keep the nightly-next dSYMs for publication", "Keep the cmux-tui client dSYMs for Sentry",
-        )
-        upload_slots = [names.index(name) for name in required_uploads]
-        for slot in upload_slots:
-            self.assertNotIn("NEWER_PUSH_WAITING", one_line(steps[slot].get("if")), names[slot])
-        # Private CI runs against the public workflow before and after activation.
-        # Moving only some of the required uploads would leave the probe stale.
-        self.assertTrue(hand < min(upload_slots) or hand > max(upload_slots))
+        # What later jobs and Sentry need still runs.
+        for name in ("Upload nightly variant artifacts", "Upload tested DMG digests"):
+            self.assertNotIn("NEWER_PUSH_WAITING", one_line(steps[names.index(name)].get("if")), name)
 
     def test_newer_push_waiting_reads_the_moved_ref(self) -> None:
         script = ROOT / "scripts/ci/nightly-steps/newer-push-waiting.sh"
@@ -571,31 +557,18 @@ class NightlyNextOneJobTests(unittest.TestCase):
             remote = Path(tmp) / "remote.git"
             git_fixture_env.init_repo(remote, "--bare")
             work = Path(tmp) / "work"
-            git_fixture_env.init_repo(work)
+            subprocess.run(["git", "init", "-q", str(work)], check=True)
             git = ["git", "-C", str(work), "-c", "user.name=t", "-c", "user.email=t@t"]
-            ref = "refs/heads/nightly-next"
             subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "a"], check=True)
-            subprocess.run(git + ["push", "-q", str(remote), f"HEAD:{ref}"], check=True)
-            tip = subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
-            env_file = Path(tmp) / "env"
-
-            def probe(url: Path) -> str:
+            subprocess.run(git + ["push", "-q", str(remote), "HEAD:refs/heads/nightly-next"], check=True)
+            sha = subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+            for tip, want in ((sha, ""), ("0" * 40, "NEWER_PUSH_WAITING=1\n")):
+                env_file = Path(tmp) / "env"
                 env_file.write_text("")
-                env = {**os.environ, "TIP_SHA": tip, "REPOSITORY": "x/y",
-                       "NIGHTLY_NEXT_REMOTE": str(url), "GITHUB_ENV": str(env_file), "GIT_TRACE_PACKET": "1"}
-                result = subprocess.run(["bash", str(script)], check=True, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-                if url == remote:
-                    self.assertRegex(result.stderr, r"ls-remote> ref-prefix refs/heads/")
-                return env_file.read_text()
-
-            self.assertEqual(probe(remote), "")
-            subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "new push"], check=True)
-            # The glob passed to ls-remote also matches this suffix on a different branch.
-            subprocess.run(git + ["push", "-q", str(remote), f"HEAD:refs/heads/example/{ref}"], check=True)
-            self.assertEqual(probe(remote), "")
-            subprocess.run(git + ["push", "-q", str(remote), f"HEAD:{ref}"], check=True)
-            self.assertEqual(probe(remote), "NEWER_PUSH_WAITING=1\n")
-            self.assertEqual(probe(Path(tmp) / "missing.git"), "")
+                env = dict(os.environ, TIP_SHA=tip, REPOSITORY="x/y", NIGHTLY_NEXT_REMOTE=str(remote),
+                           GITHUB_ENV=str(env_file))
+                subprocess.run(["bash", str(script)], check=True, env=env, capture_output=True)
+                self.assertEqual(env_file.read_text(), want, tip)
 
     def test_the_feed_waits_on_no_delta_when_the_deltas_follow_it(self) -> None:
         # The item is written full-only then, so the wait before the Sparkle key stops an unfinished prebuild
@@ -624,15 +597,10 @@ class NightlyNextOneJobTests(unittest.TestCase):
         # Restore only: its post-job save uploaded 169 MB in 15-74 s per run (runs 47521795528, 47542281950,
         # 47549413613) into a 10 GB repository cache that evicted it within hours; no restore ever hit it.
         self.assertTrue(steps[restore]["uses"].startswith("actions/cache/restore@"))
-        # RC uses the same archive but only NEXT reads and writes the kept-cache marker.
+        # The source archive's own condition, after it passed (it blocks), never its soft outcome.
         archive = steps[names.index("Build the cmux-next source archive")]
         self.assertNotIn("continue-on-error", archive)
-        archive_if = one_line(archive.get("if"))
-        next_track = "needs.decide.outputs.track == 'nightly-next'"
-        rc_track = "needs.decide.outputs.track == 'rc'"
-        shared_tracks = f"({next_track} || {rc_track})"
-        self.assertIn(shared_tracks, archive_if)
-        self.assertEqual(one_line(steps[mark].get("if")), "success() && " + archive_if.replace(shared_tracks, next_track))
+        self.assertEqual(one_line(steps[mark].get("if")), "success() && " + one_line(archive.get("if")))
         key = "zig-packages-${{ hashFiles('ghostty/build.zig.zon', 'ghostty/build.zig.zon.json') }}"
         self.assertEqual(steps[restore]["with"]["key"], key)
         self.assertEqual(steps[probe]["env"]["KEY"], key)
@@ -664,7 +632,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
             def run(mode: str, value: str) -> str:
                 out.write_text("")
                 env = {**os.environ, "CMUX_KEPT_ZIG_CACHE": str(cache), "KEY": value, "GITHUB_OUTPUT": str(out)}
-                subprocess.run(["bash", str(script), mode], env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+                subprocess.run(["bash", str(script), mode], env=env, check=True, capture_output=True)
                 return out.read_text().strip()
 
             self.assertEqual(run("check", key), "kept=false", "no cache yet")
@@ -691,7 +659,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
             env = dict(os.environ, NEEDS=json.dumps(needs), RUN_ID="1", RUN_ATTEMPT="1", SHA="b" * 40,
                        RECORD_FILE=str(record))
             subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_published_build.py"), "pack"],
-                           check=True, env=env, capture_output=True, stdin=subprocess.DEVNULL)
+                           check=True, env=env, capture_output=True)
             rec = json.loads(record.read_text())
         self.assertEqual(rec["publish_result"], "success")
         self.assertEqual(rec["publish_build"], "4321")

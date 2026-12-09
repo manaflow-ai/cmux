@@ -19,7 +19,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import types
 import unittest
 import unittest.mock
 import urllib.error
@@ -78,13 +77,13 @@ class Harness:
         }
         install_env = {**self.env, "GH_APP_TOKEN": app_token, "GH_FALLBACK_TOKEN": FALLBACK}
         self.installed = subprocess.run(["bash", str(SCRIPT), "--install"], env=install_env,
-                                        capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
+                                        capture_output=True, text=True, check=True)
         self.shim = real / "gh"
         if self.github_path.exists():
             self.shim = Path(self.github_path.read_text().strip().splitlines()[-1]) / "gh"
         if budget:  # gh_budget_wait.sh installs after this wrapper, as in nightly.yml, and wraps it
             self.env["PATH"] = f"{self.shim.parent}:{self.env['PATH']}"
-            subprocess.run(["bash", str(BUDGET), "--install"], env=self.env, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
+            subprocess.run(["bash", str(BUDGET), "--install"], env=self.env, capture_output=True, text=True, check=True)
             self.shim = Path(self.github_path.read_text().strip().splitlines()[-1]) / "gh"
 
     def refuse(self, token: str, times: int, error: str) -> None:
@@ -158,13 +157,8 @@ class WrapperTests(unittest.TestCase):
         golden = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(golden)
         sha = "a" * 40
-        # Only nightly_golden's own time.sleep: patching the shared time module also counted subprocess's own wait
-        # polls (Python 3.12 on Linux sleeps 0.001 s doubling to 0.05 s in Popen.wait(timeout)), 157 calls in CI.
-        nap = unittest.mock.Mock()
-        own_time = types.SimpleNamespace(**{k: getattr(golden.time, k) for k in dir(golden.time) if not k.startswith("_")})
-        own_time.sleep = nap
         with unittest.mock.patch.dict(os.environ, env, clear=True), \
-                unittest.mock.patch.object(golden, "time", own_time), \
+                unittest.mock.patch.object(golden.time, "sleep") as nap, \
                 unittest.mock.patch.object(golden, "move_golden", return_value=True) as move:
             self.assertEqual(golden.record("o/r", sha, "success", "", "https://example.com/run"), 0)
         nap.assert_called_once_with(121)

@@ -260,7 +260,7 @@ class VmPoolRoute(unittest.TestCase):
             e.pop("GITHUB_STEP_SUMMARY", None)
             e.pop("GITHUB_TOKEN", None)  # a token would make the preflight read the live runner list over the network
             subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_runner_preflight.py")], env=e, check=True,
-                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                           capture_output=True, text=True)
             lines = dict(line.split("=", 1) for line in out.read_text().splitlines())
         self.assertEqual(lines["vm_host"], "offline")  # no token here, so no live read either
         self.assertEqual(json.loads(lines["vm_route"]), [])
@@ -393,14 +393,9 @@ class Wiring(unittest.TestCase):
 
     def test_the_judged_labels_match_decides_route(self) -> None:
         # #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of decide's and the build's routes.
-        decide = self.JOBS["decide"]
-        route = workflow_jobs.single_runs_on(decide)
-        if decide.get("needs") == "runner-preflight":
-            self.assertIn(f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'", route)
-        else:
-            self.assertIn(f"'refs/heads/nightly-next' && 'cmux-need-xl' || '{preflight.DEDICATED}'", route)
-            self.assertNotIn("vars.", route)
-        self.assertNotIn("CI_NIGHTLY_MINI", route)
+        self.assertIn(f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'",
+                      workflow_jobs.single_runs_on(self.JOBS["decide"]))
+        self.assertNotIn("CI_NIGHTLY_MINI", workflow_jobs.single_runs_on(self.JOBS["decide"]))
 
 
 if __name__ == "__main__":

@@ -284,7 +284,7 @@ def main():
             env = {key: str(expression(value, context) or "") for key, value in target["env"].items()}
             env.update(PATH=f"{tmp}:{os.environ['PATH']}", GITHUB_OUTPUT=output, GH_LOG=log,
                        GITHUB_REPOSITORY=REPO)
-            result = subprocess.run(["bash", "-e", "-c", target["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            result = subprocess.run(["bash", "-e", "-c", target["run"]], env=env, capture_output=True, text=True)
             out = dict(l.split("=", 1) for l in open(output).read().splitlines() if "=" in l)
             calls = len(open(log).read().splitlines())
             _check(result.returncode == 0 and out.get("pr") == want_pr and out.get("sha") == want_sha
@@ -327,7 +327,7 @@ def main():
             env.update(PATH=os.environ["PATH"], RUNNER_TEMP=os.path.join(tmp, "temp"),
                        GITHUB_REPOSITORY=REPO)
             result = subprocess.run(["bash", "-e", "-c", upload["with"]["command"]], cwd=tmp, env=env,
-                                    capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                                    capture_output=True, text=True)
             args = json.load(open(argv_log)) if os.path.exists(argv_log) else []
             note = args[args.index("--note") + 1] if "--note" in args else None
             ok = result.returncode == 0 and note is not None

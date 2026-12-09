@@ -38,7 +38,7 @@ def run(home: Path, temp: Path) -> dict[str, str]:
     env_file = temp / "github_env"
     env_file.write_text("")
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "RUNNER_TEMP": str(temp), "GITHUB_ENV": str(env_file)}
-    done = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
+    done = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
     return dict(line.split("=", 1) for line in env_file.read_text().splitlines() if line)
 

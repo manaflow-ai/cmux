@@ -456,6 +456,9 @@ NATIVE_SCRIPT_INPUTS = (
     # The app's daemon capability list, which a build phase checks the bundled daemon against (also a
     # daemon input), and the Rust cache helper the Chief build phase runs.
     "plans/cmux-next/daemon-capabilities.json", "scripts/ci/fleet-rust-cache.sh",
+    # The acpmux build reload.sh runs for the dev app's bundled acpmux: its shipping feature list and the
+    # Go toolchain it sources.
+    "scripts/ci/acpmux-build-features.sh", "scripts/ci/tailnet-go.sh",
     # The Screen Sharing helper identity check sign-cmux-bundle.sh runs, and the stall bound
     # ensure-cef.sh wraps its CEF download in.
     "scripts/ci/check-screen-share-identity.sh", "scripts/ci/timeout.sh",
@@ -469,6 +472,10 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
     # build-screen-sharing-helper.sh reads the helper's release (and its machine channel) to bundle it.
     "scripts/ci/screen_sharing_helper_release.py", "scripts/ci/cmux-machine-channel.py",
+    # build-acpmux.sh initializes ghostty-next (init-submodule.sh, its R2 cache) and installs its Zig
+    # (install-zig-ci.sh, its pinned tarballs and R2 fetch) for libghostty-vt (#69122).
+    "scripts/ci/init-submodule.sh", "scripts/ci/r2-cache.sh",
+    "scripts/ci/zig-tarball-r2.sh", "scripts/ci/zig-tarballs.sha256",
 )
 # The CI files that route themselves (the router reads them; the replay checks them).
 CI_SELF = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py", "scripts/ci/select_package_tests.py")

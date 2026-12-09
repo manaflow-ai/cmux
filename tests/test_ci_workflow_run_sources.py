@@ -67,6 +67,11 @@ PINNED_JOB_NAMES = (
         ".github/workflows/test-ios.yml",
         "runner",
     ),
+    (
+        "scripts/ci/owned_pool_rescue.py",
+        ".github/workflows/ios-screenshots.yml",
+        "runner",
+    ),
 )
 
 # `repos/:owner/:repo/actions/workflows/<file>/runs` is the identity-based way

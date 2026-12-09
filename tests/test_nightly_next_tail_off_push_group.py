@@ -267,7 +267,7 @@ if SCRIPT.exists():
     def run(mode: str, extra: dict[str, str]) -> tuple[int, dict[str, str], str]:
         with tempfile.NamedTemporaryFile("r", suffix=".out") as out:
             proc = subprocess.run([sys.executable, str(SCRIPT), mode], env={**env, **extra, "GITHUB_OUTPUT": out.name},
-                                  capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                                  capture_output=True, text=True)
             return proc.returncode, parse_outputs(out.read()), proc.stdout
 
     code, _, stdout = run("pack", {"RECORD_FILE": str(record_file)})

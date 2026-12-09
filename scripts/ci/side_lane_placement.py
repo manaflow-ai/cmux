@@ -721,7 +721,7 @@ def light_side_label(label: str) -> str:
 def _family(label: str) -> str:
     """`<class>-xcode-<version>` for any glaeda label naming a class, whatever its role or namespace
     (side, fast, trusted, nightly, promote, signing, aws), else "". Wider than pool.OWNED_LABEL alone:
-    the nightly builder's pool (glaeda-trusted-light-xcode-26.6, one host) is a light mini, and its queue must
+    the nightly builder's pool (glaeda-trusted-light-xcode-26.6, cmux22) is a light mini, and its queue must
     hold the light minis too."""
     parts = (label or "").split("-")
     if not parts or parts[0] != "glaeda":
@@ -737,7 +737,7 @@ def light_fast_route(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]
 
     Leo, 2026-11-08, on the PR verdict taking p50 31 minutes against 10: "Ci it's fine to start stuff in
     parallel sometimes the light minis are largely idling rn". Over the 7 days to 2026-11-08 the light
-    minis (seven of them, 16 GB, glaeda class light) averaged 16 to 28% CPU and held 0.1 to 0.3 of their
+    minis (cmux17 to cmux23, 16 GB, glaeda class light) averaged 16 to 28% CPU and held 0.1 to 0.3 of their
     12 capacity units, while the std minis averaged 63 to 80% and glaeda-side-std-xcode-26.6 queued its
     jobs p50 4.7 min and p90 34 min (ci-dash speed.json). On the fast lane the light minis already run
     the fast tier (1,371 runs in 4 days, p50 8.8 min against 10.1 min on the std minis), but only on

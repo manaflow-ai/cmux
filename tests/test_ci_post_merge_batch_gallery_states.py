@@ -162,7 +162,7 @@ class WorkflowWiringTest(unittest.TestCase):
 
 
 def run_step(step: dict, env: dict[str, str], cwd: Path) -> subprocess.CompletedProcess:
-    return subprocess.run(["bash", "-c", step["run"]], cwd=cwd, env={**os.environ, **env}, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return subprocess.run(["bash", "-c", step["run"]], cwd=cwd, env={**os.environ, **env}, capture_output=True, text=True)
 
 
 class GalleryStepsTest(unittest.TestCase):
@@ -242,7 +242,7 @@ class BunTmpdirTest(unittest.TestCase):
         env |= {"RUNNER_TEMP": tmp, "GITHUB_ENV": str(env_file), "RUNNER_NAME": "hetzner-1-14", "HOME": tmp,
                 "GITHUB_ACTIONS": "true", **extra}
         done = subprocess.run(["bash", str(ROOT / "scripts/ci/toolchain-r2.sh"), "restore", "bun", "1.4.4"],
-                              env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                              env=env, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         return env_file.read_text()
 

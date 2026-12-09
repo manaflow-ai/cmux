@@ -97,7 +97,7 @@ for attempt in 1 2; do
   rm -f "${out:?}/report.json" || cannot_run "an old report in $out cannot be removed"
   status=0
   "$ci/frame-pacing/console-session.sh" python3 -I "$ci/fresh_home_launch_smoke.py" \
-    "${source_args[@]}" --out "$out" --arms empty,seeded --daemon &
+    --dmg "$dmg" --out "$out" --arms empty,seeded --daemon &
   pid=$!
   # The watchdog bounds an attempt, so a hung harness never holds the job until its step timeout
   # (which would fail it like a crash). It sends SIGTERM, which the harness handles by stopping the
@@ -176,7 +176,7 @@ if silent:
     # the update's restart (cmux#65717). A stall or a hung call holds the build; a soak that could not run does not.
     soak=0
     if [ -f "$ci/acpmux_soak.py" ]; then
-      python3 -I "$ci/acpmux_soak.py" "${soak_args[@]}" --out "$dir/acpmux-soak" || soak=$?
+      python3 -I "$ci/acpmux_soak.py" --dmg "$dmg" --out "$dir/acpmux-soak" || soak=$?
     else
       soak=3
     fi

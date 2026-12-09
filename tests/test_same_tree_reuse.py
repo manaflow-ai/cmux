@@ -139,14 +139,14 @@ class Decide(unittest.TestCase):
         out = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/same_tree_reuse.py"), "decide",
                               "--keys", json.dumps({"kit-tests": self.key}), "--hits", "kit-tests=true",
                               "--receipts", str(self.receipts), "--audit-percent", "0"],
-                             capture_output=True, text=True, check=True, env=git_fixture_env.fixture_env({"PATH": "/usr/bin:/bin"}), stdin=subprocess.DEVNULL).stdout
+                             capture_output=True, text=True, check=True, env=git_fixture_env.fixture_env({"PATH": "/usr/bin:/bin"})).stdout
         self.assertTrue(out.startswith("same_tree="), out)
         self.assertTrue(json.loads(out.split("=", 1)[1])["kit-tests"]["reuse"])
 
     def test_cli_receipt_refuses_another_jobs_key(self):
         result = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/same_tree_reuse.py"), "receipt",
                                  "--job", "other", "--key", self.key, "--out", str(self.receipts / "x")],
-                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                                capture_output=True, text=True)
         self.assertEqual(result.returncode, 1)
 
 

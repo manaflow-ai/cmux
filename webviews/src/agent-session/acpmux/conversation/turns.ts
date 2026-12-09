@@ -161,10 +161,43 @@ export function spanDuration(t: Translate, ms: number): string | undefined {
 export const toolCalls = (t: Translate, count = 0) => t("turn.toolCalls", { n: count });
 
 /// How a turn's time reads by how it ended: a turn killed by an API error (429, capacity refusal) says so, never "Worked for" (a coordinator looped on 429s for hours and every dead turn read as work). `turnTimeKey` is the same choice for labels that draw the time themselves (TurnRows.tsx WorkedLabel's TimedLabel).
-export function turnTimeKey(row: AcpmuxRow): "turn.failedAfter" | "turn.stopped" | "turn.worked" {
+export function turnTimeKey(row: AcpmuxRow): TurnTimeKey {
+  // A turn a daemon restart cut off is settled failed (`outcome_unknown`) and goes on by itself.
+  if (row.stopCause === "restart") return "turn.interruptedByRestart";
   if (row.status === "failed" || row.status === "error") return "turn.failedAfter";
-  if (row.status === "cancelled" || row.status === "interrupted") return "turn.stopped";
+  if (row.status === "cancelled" || row.status === "interrupted") return stoppedKey(row.stopCause);
   return "turn.worked";
+}
+
+export type TurnTimeKey =
+  | "turn.failedAfter"
+  | "turn.stopped"
+  | "turn.stoppedAfter"
+  | "turn.interruptedByRestart"
+  | "turn.interruptedByQuit"
+  | "turn.interruptedByMove"
+  | "turn.interruptedByMessage"
+  | "turn.worked";
+
+/// A stopped turn's words by what stopped it (`stopCause`, hub/stop_cause.rs). "You stopped after"
+/// only for the person's own Stop or Esc (Leo, 2026-12-08: "it shouldnt really say "you stopped""):
+/// a restart, a quit, a move or a message says so, and another agent's Stop, a stall, the agent's own
+/// end or an older record that names none reads "Stopped after".
+export function stoppedKey(cause: string | undefined): TurnTimeKey {
+  switch (cause) {
+    case "person":
+      return "turn.stopped";
+    case "restart":
+      return "turn.interruptedByRestart";
+    case "quit":
+      return "turn.interruptedByQuit";
+    case "moved":
+      return "turn.interruptedByMove";
+    case "message":
+      return "turn.interruptedByMessage";
+    default:
+      return "turn.stoppedAfter";
+  }
 }
 
 const turnTimeLabel = (t: Translate, row: AcpmuxRow, time: string) => t(turnTimeKey(row), { time });

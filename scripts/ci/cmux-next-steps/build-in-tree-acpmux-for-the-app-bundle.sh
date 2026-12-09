@@ -1,14 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Alias bundles take acpmux provenance from the bundled cmux-tui.
-# Keep the standalone build for older bundle scripts that copy the binary.
-if grep -Fxq 'mode=alias-to-cmux' scripts/cmux-next/bundle-acpmux.sh 2>/dev/null; then
-  echo "acpmux will use the bundled cmux-tui alias"
-  printf 'CMUX_NEXT_ACPMUX_BIN=\n' >> "$GITHUB_ENV"
-  exit 0
-fi
-
 acpmux_bin="$(scripts/cmux-next/pin-cmux-tui.sh acpmux-path)"
 # Why: note-499
 if [[ -x "$acpmux_bin" && ( -z "${CMUX_TUI_TREE_KEY:-}" ||
