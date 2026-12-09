@@ -527,7 +527,7 @@ fn answering_rows<'a>(summaries: &'a [Value], found: Vec<&'a Value>, own: &str) 
 /// A bare `query` that a live session of this machine has as its whole name or its
 /// `session.alias`: those sessions only, never peers' namesakes (`reply_to.rs`). With none here,
 /// the live peers' sessions that have it (`HOST/query`), never a stale or unreachable copy: a
-/// bare `chief` reached cmux33's unreachable Chief while cmux31's answered (2026-12-09).
+/// bare `chief` reached one peer's unreachable Chief while another peer's answered (2026-12-09).
 fn prefer_live_local<'a>(found: Vec<&'a Value>, query: &str) -> Vec<&'a Value> {
     if found.len() < 2 || query.contains('/') {
         return found;
