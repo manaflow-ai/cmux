@@ -80,6 +80,7 @@ jobs:
             scripts/cmux-next/ui-preview-worker.py
             scripts/ci/ui-shell-shoot.sh
             tests/test_check_ui_shell_scenes.py
+            tests/test_ui_gallery_scenes.py
           sparse-checkout-cone-mode: false
 
       - name: Check every scene has a host and every host is built
@@ -87,6 +88,7 @@ jobs:
         run: |
           python3 scripts/cmux-next/check-ui-shell-scenes.py
           python3 tests/test_check_ui_shell_scenes.py
+          python3 tests/test_ui_gallery_scenes.py
 
   build-fleet:
     name: ui shells build (build fleet)

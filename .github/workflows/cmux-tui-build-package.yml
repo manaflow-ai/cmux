@@ -690,7 +690,9 @@ jobs:
       - name: Test the cargo groups runner
         if: ${{ (runner.os == 'Linux') && steps.stored.outputs.hit != 'true' }}
         shell: bash
-        run: bash tests/test_cargo_groups.sh
+        run: |
+          bash tests/test_cargo_groups.sh
+          python3 -m unittest tests/test_r2_cargo_key_cargo_home.py
 
       - name: Install cargo-zigbuild
         if: ${{ (matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
@@ -881,7 +883,10 @@ jobs:
           set -euo pipefail
           inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' 'first-party-apps/cloud/server/Cargo.lock' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; printf '%s\n' "$TOOLCHAIN"; } | sha256sum | cut -c1-16)"
-          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
+          # The checkout and CARGO_HOME: cargo's fingerprint of a third-party crate hashes its source's absolute
+          # path under $CARGO_HOME/registry/src, so an entry saved under another CARGO_HOME restored as an exact
+          # hit and then recompiled every dependency (tests/test_r2_cargo_key_cargo_home.py).
+          workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
           prefix="cmux-tui-cargo-v1-$LEG-$workspace-"
           {
             echo "target-prefix=$prefix"

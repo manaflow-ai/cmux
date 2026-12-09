@@ -1103,8 +1103,11 @@ check_no_github_hosted_runners() {
   # Leo permits declared lightweight jobs to use hosted Ubuntu after live fleet.
   # Resolve exact YAML job locations from the central table; an identical route
   # copied into an undeclared or signing job gets no exception.
-  local light_locations
-  if ! light_locations="$(python3 "$ROOT_DIR/scripts/ci/runner_routing_table.py" hosted-light-lines)"; then
+  # The policy lives in scripts/ci/hosted_light_policy.py (RFD 0106 row R3 moves it out of the routing table
+  # before the table is deleted); the routing table's own command answers until the ci-infra pin carries it.
+  local light_locations light_policy="$ROOT_DIR/scripts/ci/hosted_light_policy.py"
+  [[ -f "$light_policy" ]] || light_policy="$ROOT_DIR/scripts/ci/runner_routing_table.py"
+  if ! light_locations="$(python3 "$light_policy" hosted-light-lines)"; then
     echo "FAIL: central hosted-light runner policy is invalid"
     return 1
   fi

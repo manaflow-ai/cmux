@@ -61,8 +61,11 @@ extension PageWebView: ParkingObserver {
 extension PageWebView {
     /// Whether the page lies out of sight in its window: wholly outside the window's content, or in an
     /// off-screen parking (``PageOffscreenParking``).
-    var inOffscreenParking: Bool {
-        sequence(first: self as NSView, next: \.superview).dropFirst().contains { $0 is PageOffscreenParking }
+    var inOffscreenParking: Bool { offscreenParking != nil }
+
+    /// The off-screen parking the page waits in, if any.
+    var offscreenParking: PageOffscreenParking? {
+        sequence(first: self as NSView, next: \.superview).dropFirst().lazy.compactMap { $0 as? PageOffscreenParking }.first
     }
 
     /// Whether a page out of sight draws now: until it painted and drew at the size it waits at, while
