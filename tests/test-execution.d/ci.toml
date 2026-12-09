@@ -168,8 +168,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_changed_tests_full_tree.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_changed_tests_full_tree.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_check_huge_files.py"
@@ -804,6 +803,10 @@ path = "tests/test_ci_nightly_push_throttle.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_nightly_shelf_warm_target.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_nightly_source.py"
 lane = "linux-guard"
 
@@ -1071,6 +1074,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_pr_size.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_slow_checks.py"
 lane = "linux-guard"
 
 [[test]]

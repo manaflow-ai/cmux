@@ -155,5 +155,37 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.assertIn("leased", json.loads(buf.getvalue())["error"])
 
 
+class UnreachableHost(unittest.TestCase):
+    """One slot Mac ssh cannot reach is reported and skipped; it no longer takes `status` down for the whole pool."""
+
+    def setUp(self):
+        self.real_run = loop.subprocess.run
+
+    def tearDown(self):
+        loop.subprocess.run = self.real_run
+
+    def fake(self, down):
+        def run(argv, *a, **kw):
+            host = argv[argv.index("ssh") + 1 + len(loop.SSH_OPTS)] if "ssh" in argv else ""
+            if host in down:
+                return loop.subprocess.CompletedProcess(argv, 255, b"", b"ssh: connect to host: Operation timed out")
+            if kw.get("text"):
+                return loop.subprocess.CompletedProcess(argv, 0, json.dumps({"slots": [{"slot": "a", "ready": True}],
+                                                                             "load": [1.0]}), "")
+            return loop.subprocess.CompletedProcess(argv, 0, b"", b"")
+        loop.subprocess.run = run
+
+    def test_status_keeps_the_reachable_host(self):
+        self.fake({"down"})
+        slots = loop.all_slots(["down", "up"])
+        self.assertEqual([(s["host"], s.get("slot")) for s in slots], [("down", None), ("up", "a")])
+        self.assertIn("timed out", slots[0]["error"])
+
+    def test_check_still_raises(self):
+        self.fake({"down"})
+        with self.assertRaises(loop.subprocess.CalledProcessError):
+            loop.remote("down", ["status"], check=True)
+
+
 if __name__ == "__main__":
     unittest.main()

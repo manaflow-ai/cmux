@@ -30,8 +30,6 @@ enum PaletteLayout {
         // List (5).
         static let rowHeight: CGFloat = 38
         static let rowText: CGFloat = 13.5
-        static let rowCornerRadius: CGFloat = 10
-        static let tileCornerRadius: CGFloat = 5
         static let tileGlyph: CGFloat = 14
         static let favicon: CGFloat = 18
         static let headerText: CGFloat = 12
@@ -148,8 +146,23 @@ enum PaletteLayout {
     static var listInset: CGFloat { length(Spec.inset) }
     /// The list's band: the body less the foot.
     static var listHeight: CGFloat { bodyHeight - footerHeight }
-    /// A row highlight's corner (the selected row, a hovered one, an Actions panel row): 10 pt, continuous.
-    static var rowCornerRadius: CGFloat { corner(Spec.rowCornerRadius) }
+    /// The concentric corner radius of a shape `inset` points inside a shape of radius `outer`
+    /// (`outer - inset`, clamped to `0`, and at most half the shorter side of `size` when given).
+    static func nestedCornerRadius(in outer: CGFloat = cornerRadius, inset: CGFloat, fitting size: CGSize? = nil) -> CGFloat {
+        Metrics.cornerRadius(nestedIn: outer, inset: inset, size: size)
+    }
+    /// The scope chip's inset from the card's top and leading edges: matches the list inset so the chip
+    /// aligns with the rows below and nests concentrically inside the card's corner.
+    static var scopeChipInset: CGFloat { listInset }
+    /// A scope or token chip's corner: concentric with the card's corner across its inset.
+    static func scopeChipCornerRadius(fitting size: CGSize? = nil) -> CGFloat {
+        nestedCornerRadius(inset: scopeChipInset, fitting: size)
+    }
+    /// A row highlight's corner (the selected row, a hovered one, a rail row): concentric with the card's
+    /// corner across the list inset, continuous, clamped to half the row height.
+    static var rowCornerRadius: CGFloat {
+        nestedCornerRadius(inset: listInset, fitting: CGSize(width: max(0, listWidth - listInset * 2), height: rowHeight))
+    }
     /// The card's corner: 26 pt, continuous.
     static var cornerRadius: CGFloat { corner(Spec.cornerRadius) }
     /// Today's panel height (every experiment off).
@@ -167,11 +180,18 @@ enum PaletteLayout {
     static var iconBox: CGFloat { length(Spec.slot) }
     /// The icon column to the text, and between a row's items: 12 pt.
     static var iconGap: CGFloat { length(Spec.gap) }
-    /// An icon tile's corner: 5 pt.
-    static var tileCornerRadius: CGFloat { corner(Spec.tileCornerRadius) }
-    /// A page's favicon in its tile: 18 pt, its corner 0.22 of it.
+    /// The icon tile's inset inside its row highlight: the smaller of its horizontal and vertical gaps.
+    static var tileInset: CGFloat { max(0, min(gutter - listInset, (rowHeight - iconBox) / 2)) }
+    /// An icon tile's corner: concentric with its row highlight across ``tileInset``.
+    static var tileCornerRadius: CGFloat {
+        nestedCornerRadius(in: rowCornerRadius, inset: tileInset, fitting: CGSize(width: iconBox, height: iconBox))
+    }
+    /// A page's favicon in its tile: 18 pt, concentric with the tile across its inset.
     static var faviconSize: CGFloat { length(Spec.favicon) }
-    static var faviconCornerRadius: CGFloat { corner(Spec.favicon * 0.22) }
+    static var faviconCornerRadius: CGFloat {
+        nestedCornerRadius(in: tileCornerRadius, inset: max(0, (iconBox - faviconSize) / 2),
+                           fitting: CGSize(width: faviconSize, height: faviconSize))
+    }
     /// A row glyph's box in its tile: 14 pt.
     static var tileGlyph: CGFloat { length(Spec.tileGlyph) }
 
@@ -221,6 +241,8 @@ enum PaletteLayout {
 
     static var actionsMenuWidth: CGFloat { length(Spec.menuWidth) }
     static var actionsMenuCornerRadius: CGFloat { corner(Spec.menuCornerRadius) }
+    /// An Actions panel row's corner: concentric with the Actions panel across the list inset.
+    static var actionsMenuRowCornerRadius: CGFloat { nestedCornerRadius(in: actionsMenuCornerRadius, inset: listInset) }
     static var actionsMenuRowHeight: CGFloat { length(Spec.menuRowHeight) + textGrowth(rowFont) }
     static var actionsMenuSearchHeight: CGFloat { length(Spec.menuSearchHeight) + textGrowth(rowFont) }
     /// The subject line: 10 above its text, 4 below.
