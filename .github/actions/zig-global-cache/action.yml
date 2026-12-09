@@ -22,6 +22,21 @@ inputs:
       the weekly save does not grow without bound (setup-zig's own default).
     required: false
     default: "2048"
+  save:
+    description: >-
+      `false` restores only, even where this action would save; the caller then saves `save-key` (empty when
+      nothing should be saved) to `dir` with ./.github/actions/cache-save after its build succeeded, so a run whose
+      build failed never keeps the week's entry (tests/test_ci_cache_saves_only_built_output.py).
+    required: false
+    default: "true"
+
+outputs:
+  dir:
+    description: The Zig global cache directory.
+    value: ${{ steps.probe.outputs.dir }}
+  save-key:
+    description: With `save` false, the key to save after a good build; empty when this run should not save.
+    value: ${{ inputs.save == 'false' && steps.probe.outputs.saves == 'true' && steps.restore.outputs.cache-hit != 'true' && steps.probe.outputs.key || '' }}
 
 runs:
   using: composite
@@ -31,6 +46,10 @@ runs:
     - name: Find the Zig global cache
       id: probe
       shell: bash
+      env:
+        # The output's value cannot read the runner context, so the probe writes the week's key.
+        KEY_PREFIX: zig-global-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}${{ inputs.key }}-zig
+        SAVING_EVENT: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') || ((github.event_name == 'push' || github.event_name == 'schedule') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) }}
       run: |
         set -euo pipefail
         env_out="$(zig env)"
@@ -46,15 +65,17 @@ runs:
         {
           echo "dir=$dir"
           echo "kept=$kept"
+          if [[ "$SAVING_EVENT" == true && "$kept" != true ]]; then echo "saves=true"; else echo "saves=false"; fi
           echo "zig=$(zig version)"
           echo "week=$(date -u +%G-W%V)"
+          echo "key=${KEY_PREFIX}$(zig version)-$(date -u +%G-W%V)"
         } >> "$GITHUB_OUTPUT"
 
     # feat-cmux-next pushes, and the default branch's pushes and schedules (a scheduled workflow such as
     # cloud-journey-prod.yml runs only on main): restore, and save at the job's end when the week's key missed.
     - name: Restore and later save the Zig global cache
       id: seed
-      if: ${{ steps.probe.outputs.kept != 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') || ((github.event_name == 'push' || github.event_name == 'schedule') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) }}
+      if: ${{ steps.probe.outputs.saves == 'true' && inputs.save != 'false' }}
       uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
       with:
         path: ${{ steps.probe.outputs.dir }}
@@ -63,7 +84,7 @@ runs:
           zig-global-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}${{ inputs.key }}-zig${{ steps.probe.outputs.zig }}-
 
     - name: Start the Zig global cache over when it is too large
-      if: ${{ steps.seed.outcome == 'success' && steps.seed.outputs.cache-hit != 'true' }}
+      if: ${{ steps.probe.outputs.saves == 'true' && (steps.seed.outcome == 'success' || steps.restore.outcome == 'success') && steps.seed.outputs.cache-hit != 'true' && steps.restore.outputs.cache-hit != 'true' }}
       shell: bash
       env:
         DIR: ${{ steps.probe.outputs.dir }}
@@ -79,9 +100,10 @@ runs:
         fi
 
     # Everything else: pull requests read feat-cmux-next's entry (a pull request's base scope);
-    # other branches read their own and the default branch's. Never saves.
+    # other branches read their own and the default branch's; and with `save: false`, every run. Never saves.
     - name: Restore the Zig global cache
-      if: ${{ steps.probe.outputs.kept != 'true' && !((github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') || ((github.event_name == 'push' || github.event_name == 'schedule') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) }}
+      id: restore
+      if: ${{ steps.probe.outputs.kept != 'true' && (inputs.save == 'false' || steps.probe.outputs.saves != 'true') }}
       continue-on-error: true
       uses: ./.github/actions/cache-restore
       with:

@@ -80,6 +80,13 @@ unpack() { # <extension> <archive>
 
 restore_key() { # <key>; returns 0 when the directory was restored
   local candidate="$1" work extension
+  # A directory the host mounted over the synced read-only toolchain store (an overlay target, see
+  # oer-toolchain-store) already holds the pinned crates. A restore would unpack a second copy beside it
+  # (registry.r2-restoring.*, ~600 MiB in the slot's private upper layer) and cannot rename over a mount.
+  if command -v mountpoint >/dev/null 2>&1 && mountpoint -q "$dir" 2>/dev/null; then
+    echo "r2-cache: $dir is mounted from the synced toolchain store; not restoring a second copy"
+    return 1
+  fi
   work="$(mktemp -d)"
   for extension in tar.zst tar.gz; do
     if [[ "$extension" == "tar.zst" ]] && ! command -v zstd >/dev/null 2>&1; then
