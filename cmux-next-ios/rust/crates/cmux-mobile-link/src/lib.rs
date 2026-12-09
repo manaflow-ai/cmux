@@ -5,20 +5,27 @@
 //! - [`signaling`]: the backend signaling WebSocket client.
 //! - [`api`]: the backend HTTP API.
 //! - [`build_space`]: a dev build's `x-cmux-build-space` header.
+//! - [`egress`]: how the link's own TCP connections leave this device: the
+//!   system's proxy (PAC included) and the OS trust store.
 //! - [`dial`]: the WebRTC and WireGuard dialers behind one [`dial::Dialer`]
 //!   trait, selected by [`TransportKind`].
 //! - [`hybrid`]: the phone's WebRTC media session beside a WireGuard link.
 //! - [`keepalive`]: the phone's one keepalive clock (Align Keepalives).
 //! - [`link_stat`]: the phone's path report (`link_stat` on the signaling socket).
+//! - [`link_proof`]: what a transport change should move, measured on the link for the app's
+//!   latency records and the person's report.
 
 pub mod api;
 pub mod build_space;
 pub mod class_queue;
 pub mod dial;
+pub mod egress;
 pub mod frame;
 pub mod hybrid;
 pub mod keepalive;
 pub mod link;
+pub mod link_proof;
+pub mod link_report;
 pub mod link_stat;
 pub mod media;
 mod send_queue;

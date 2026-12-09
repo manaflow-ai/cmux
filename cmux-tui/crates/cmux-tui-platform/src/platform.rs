@@ -1521,6 +1521,8 @@ mod codex_daemon;
 pub use codex_daemon::descends_from_codex_app_server_daemon;
 mod job_launch;
 pub use job_launch::{JobLaunch, foreground_job_launch, process_launch};
+mod open_files;
+pub use open_files::open_file_paths;
 
 #[cfg(test)]
 mod tests;

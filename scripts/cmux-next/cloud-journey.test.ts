@@ -10,7 +10,7 @@ import { execProbe, execProbeCommand, execProbeHop, execProbeMarkdown, machineSt
 import { rpcFailureReason } from "./cloud-journey";
 import { Api, clientPlatformOrigin, Journey, preclaimDeployFields, preclaimGuestFacts, preclaimHoldMinutes, meteredMachineTime, preclaimMetMarkdown, preclaimRefillImage, preclaimRefillToReady, runPreclaimBurst, runPreclaimChat, warmSpareRefusal } from "./cloud-journey";
 import { saveSendTrace, SEND_TRACE_SETTLE_MS } from "./cloud-journey";
-import { startMarks, claudeLoginPrograms, credentialSeen, judgeStubCredentials, launchCredentialStartProgram, loginBearer, loginPathAfterClaim, loginPrograms, MODEL_PLANE_PLACEHOLDER, startsOnLaunchCredential, preclaimPublicMeta, preclaimPublicStep, stubCodexAuth, validLogin, INSTALLER_SWIFT, JOURNEY_STUB_SCRIPT, journeyReadFileCommand, journeyChatFileCommand, journeyReadPrompt,
+import { startMarks, claudeLoginPrograms, credentialSeen, judgeStubCredentials, launchCredentialStartProgram, loginBearer, loginPathAfterClaim, stubBesideLogin, loginPrograms, MODEL_PLANE_PLACEHOLDER, startsOnLaunchCredential, preclaimPublicMeta, preclaimPublicStep, stubCodexAuth, validLogin, INSTALLER_SWIFT, JOURNEY_STUB_SCRIPT, journeyReadFileCommand, journeyChatFileCommand, journeyReadPrompt,
   journeyTextPrompt,
   journeyTextReply, MODEL_STUB_PY, newReds, capacityOnly, probeRow, readEnvFile, readyMs, resolveBackend, scrub, summaryMarkdown, swiftRawString, agentReady, milestoneLines, spareTaken } from "./cloud-journey";
 import { oidcSignIn, ownerKindGated, startAfterOwnerKind, START_RESENT_ENV, waitOwnerKind, waitPreflight, CODEX_STUB_CONFIG, OWNER_KIND_GATE_EXIT, OWNER_KIND_PROGRAM, PREFLIGHT_PROBE } from "./cloud-journey";
@@ -19,7 +19,7 @@ import { deleteJourneyMachines, journeyMachineEligible, leakProof, machineLine, 
 import { desktopLinkDial, desktopLinkVerdict, maskAddresses, rdFrame, teamIdsIn, RD_FEEDBACK } from "./cloud-journey";
 import { carrierScrollProbe, parseScrollReport, scrollDetail, scrollNotes } from "./cloud-journey";
 import { sessionModelVerdict } from "./cloud-journey";
-import { canonicalKey, carrierDial, carrierTicketProblem, claimToBoundSplit, classifyLeaseHit, cloudSpareReadyFrame, dialDetail, dialPhases, guestTimeline, JOURNAL_FIELD, hopSpans, hopTimes, machineIds, newMachineIds, opaquePreclaimLeaseId, opRetryable, deleteRetryable, requestTimedOut, IDLE_JOURNEY_MS, listAllMachines, listPageRetryable, listedMachine, preclaimClaimRecord, preclaimFailureRecord, preclaimHealthSnapshot, preclaimLoginMode, preclaimRunComplete, preclaimSummary, preclaimSummaryMarkdown, waitForReadySpare, waitForSpareReady, spareRecordReady, claimTookSpare, anyCloudSpareReady, installTokenTeam, staleJourneyInstalls, staleJourneyMachines, machinesByState, FAILED_JOURNEY_MS, STALE_JOURNEY_MS, SHORT_JOURNEY_MS, LONG_JOURNEY_MS, KEPT_JOURNEY_MS, DAY_JOURNEY_MS, autoMachineName } from "./cloud-journey";
+import { canonicalKey, carrierDial, carrierTicketProblem, claimToBoundSplit, classifyLeaseHit, cloudSpareReadyFrame, dialDetail, dialPhases, guestTimeline, JOURNAL_FIELD, hopSpans, hopTimes, machineIds, newMachineIds, opaquePreclaimLeaseId, opRetryable, deleteRetryable, deleteAnswerRetryable, deleteAnswerGone, requestTimedOut, IDLE_JOURNEY_MS, listAllMachines, listPageRetryable, listedMachine, preclaimClaimRecord, preclaimFailureRecord, preclaimHealthSnapshot, preclaimLoginMode, preclaimRunComplete, preclaimSummary, preclaimSummaryMarkdown, waitForReadySpare, waitForSpareReady, spareRecordReady, claimTookSpare, anyCloudSpareReady, installTokenTeam, staleJourneyInstalls, staleJourneyMachines, machinesByState, FAILED_JOURNEY_MS, STALE_JOURNEY_MS, SHORT_JOURNEY_MS, LONG_JOURNEY_MS, KEPT_JOURNEY_MS, DAY_JOURNEY_MS, autoMachineName } from "./cloud-journey";
 import { http as journeyHttp, socketDropped } from "./cloud-journey";
 import { sameSurgeSlots, surgeMachineIds, SURGE_PROOF_REQUEST } from "./cloud-journey";
 import { idleHeldBy, idlePauseDeadlineMs, machineIdleSeconds } from "./cloud-journey";
@@ -480,6 +480,20 @@ describe("cloud journey", () => {
     await expect(oidcSignIn("https://cloud-api.cmux.dev", env, [], ghOk(404) as never)).rejects.toThrow("has no POST /v1/auth/github-actions yet");
     await expect(oidcSignIn("https://cloud-api.cmux.dev", env, [], ghOk(401) as never)).rejects.toThrow("no valid CI_SESSION_TRUST row matches it");
   });
+  test("--sign-in oidc retries a transient GitHub token endpoint failure", async () => {
+    const statuses = [504, 502, 200];
+    let calls = 0;
+    const fake = async (_method: string, url: string) => {
+      calls++;
+      if (url.startsWith("https://gh.example/")) return { status: statuses.shift()!, body: calls < 3 ? {} : { value: "gh-jwt" } };
+      return { status: 200, body: { access_token: "stack-token", user: "user", session_expires_at: "later" } };
+    };
+    await expect(oidcSignIn("https://cloud-api.cmux.dev", {
+      ACTIONS_ID_TOKEN_REQUEST_URL: "https://gh.example/token",
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: "request-bearer",
+    }, [], fake as never)).resolves.toMatchObject({ token: "stack-token" });
+    expect(calls).toBe(4);
+  });
   test("backend names map to the cmux API Worker of each environment", () => {
     expect(resolveBackend("staging").api).toBe("https://cloud-api-staging.cmux.dev");
     expect(resolveBackend("prod")).toEqual({ name: "prod", api: "https://cloud-api.cmux.dev", stack: "prod" });
@@ -759,6 +773,16 @@ describe("cloud journey: Claude login route (cmux#40159)", () => {
     // Codex, --gateway or --start-via app: no launch credential path, so the copy stays.
     expect(loginPathAfterClaim({ receipt: false, launchCredential: false, launchOnMiss: false })).toBe("copy");
   });
+
+  test("the model stub never runs beside a login copy, whose installer refuses the stub's base URL", () => {
+    // 2026-12-07: 3 of 4 hourly prod Claude stub journeys failed "pass Claude login :: installer exit 72".
+    expect(stubBesideLogin({ provider: "claude", loginMayCopy: true })).toBe(false);
+    expect(stubBesideLogin({ provider: "claude", loginMayCopy: false })).toBe(true);
+    expect(stubBesideLogin({ provider: "codex", loginMayCopy: false })).toBe(false);
+    const installer = readFileSync(INSTALLER_SWIFT, "utf8");
+    expect(installer).toContain("'ANTHROPIC_BASE_URL'");
+    expect(installer).toContain("sys.exit(72)");
+  });
 });
 
 describe("cloud journey: login preflight", () => {
@@ -950,8 +974,8 @@ describe("cloud journey: leaked machine sweep", () => {
       }
     }
     expect(seen).toContain("cmux-vm.yml");
-    expect(long).toContain("cloud-resume-matrix.yml");
-    expect(dayJobs).toEqual(["cloud-resume-matrix.yml"]);
+    expect(long).toEqual([]);
+    expect(dayJobs).toEqual([]);
   });
 
   test("a day run (a pause past LONG_PAUSE_MAX_S, RFD 0071's 24 h cell) is named ` day` and held to DAY_JOURNEY_MS", () => {
@@ -1309,6 +1333,76 @@ describe("deleteRetryable", () => {
     expect(deleteRetryable({ ok: false, error: { code: "owner.unreachable", retryable: false } })).toBe(false);
     expect(deleteRetryable({ ok: false, error: { code: "cloud.machine.not_found", retryable: false } })).toBe(false);
     expect(deleteRetryable({ ok: true, value: {} })).toBe(false);
+  });
+});
+
+describe("deleteMachine on a Cloud machine delete that fails transiently", () => {
+  const api = () => Object.assign(new Api("https://api.invalid"), { bearer: "t" });
+  const noWait = async () => undefined;
+  /** Answers each request with the next of `answers` (an Error throws, as a dropped connection does) and keeps the bodies sent. */
+  async function withAnswers<T>(answers: Array<{ status: number; body: unknown } | Error>, run: (sent: any[]) => Promise<T>): Promise<T> {
+    const sent: any[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (_url: string, init: RequestInit = {}) => {
+      sent.push(JSON.parse(String(init.body)));
+      const a = answers[Math.min(sent.length - 1, answers.length - 1)]!;
+      if (a instanceof Error) throw a;
+      return new Response(JSON.stringify(a.body), { status: a.status });
+    }) as typeof fetch;
+    try {
+      return await run(sent);
+    } finally {
+      globalThis.fetch = real;
+    }
+  }
+  const ok = { status: 200, body: { ok: true, value: { id: "vm_1", status: "deleting" } } };
+
+  test("which answers are retried, and which mean the machine is already gone", () => {
+    expect(deleteAnswerRetryable(503, { ok: false, error: { code: "cloud.provider.unavailable", retryable: true } })).toBe(true);
+    expect(deleteAnswerRetryable(502, { raw: "Bad Gateway" })).toBe(true);
+    expect(deleteAnswerRetryable(429, { ok: false, error: { code: "rate_limited" } })).toBe(true);
+    expect(deleteAnswerRetryable(500, { ok: false, error: { code: "x", retryable: false } })).toBe(false);
+    expect(deleteAnswerRetryable(403, { ok: false, error: { code: "auth.forbidden" } })).toBe(false);
+    expect(deleteAnswerRetryable(200, { ok: false, error: { code: "mutation.indeterminate", retryable: true } })).toBe(true);
+    expect(deleteAnswerGone(404, {})).toBe(true);
+    expect(deleteAnswerGone(400, { ok: false, error: { code: "cloud.machine.not_found" } })).toBe(true);
+    expect(deleteAnswerGone(503, { ok: false, error: { code: "cloud.provider.unavailable" } })).toBe(false);
+  });
+
+  test("5xx, 429 and a dropped connection are sent again under the same key until the delete lands", async () => {
+    const unavailable = { status: 503, body: { ok: false, error: { code: "cloud.provider.unavailable", retryable: true } } };
+    await withAnswers([unavailable, { status: 502, body: { raw: "Bad Gateway" } }, { status: 429, body: {} }, new Error("connect ECONNREFUSED"), ok], async (sent) => {
+      expect(await api().deleteMachine("vm_1", "jr-a-cleanup-delete", 60_000, noWait)).toEqual({ id: "vm_1", status: "deleting" });
+      expect(sent.length).toBe(5);
+      expect(new Set(sent.map((b) => b.idempotency_key))).toEqual(new Set(["jr-a-cleanup-delete"]));
+      expect(sent.every((b) => b.params.machine === "vm_1")).toBe(true);
+    });
+  });
+
+  test("a 404 counts as deleted", async () => {
+    await withAnswers([{ status: 503, body: {} }, { status: 404, body: { ok: false, error: { code: "cloud.machine.not_found" } } }], async (sent) => {
+      expect(await api().deleteMachine("vm_1", "k", 60_000, noWait)).toBeNull();
+      expect(sent.length).toBe(2);
+    });
+  });
+
+  test("a refusal fails at once; a delete still failing past its budget logs the machine id and throws", async () => {
+    await withAnswers([{ status: 403, body: { ok: false, error: { code: "auth.forbidden" } } }], async (sent) => {
+      await expect(api().deleteMachine("vm_1", "k", 60_000, noWait)).rejects.toThrow("HTTP 403");
+      expect(sent.length).toBe(1);
+    });
+    const logged: string[] = [];
+    const log = console.log;
+    console.log = (...a: unknown[]) => { logged.push(a.join(" ")); };
+    try {
+      await withAnswers([{ status: 503, body: {} }], async (sent) => {
+        await expect(api().deleteMachine("vm_leak", "k", 0, noWait)).rejects.toThrow("HTTP 503");
+        expect(sent.length).toBe(1);
+      });
+    } finally {
+      console.log = log;
+    }
+    expect(logged.some((l) => l.includes("vm_leak") && l.includes("not deleted"))).toBe(true);
   });
 });
 
@@ -2123,11 +2217,23 @@ describe("clean-room provider key probe", () => {
       // counted; a key found by its context (a refresh token's field) counts there too.
       "opt/tool/bin/blob": `\0\0ELF${PROJ}\0\0`,
       "home/cmux/.codex/.tmp/plugins/p/skills/api.md": `call it with ${PROJ}\n`,
+      // A plugin's own state folder (CLAUDE_PLUGIN_DATA) is not installed software: a key saved there counts.
+      "home/cmux/.claude/plugins/data/q/cache.json": `{"key": "${PROJ}"}\n`,
       // An installed Python library's own source names the refresh token field (an OAuth client's grants): shipped. A
       // key's name given a value in that same tree, and the field in a tool's config outside one, still count.
       "opt/venv/lib/python3.12/site-packages/authlib/grants.py": `doc = '{"refresh_token": "${tok("", 24)}"}'\n`,
       "opt/venv/lib/python3.12/site-packages/tool/.env": `MISTRAL_API_KEY=${MISTRAL}\n`,
       "opt/tool/token.json": `{"refresh_token": "${tok("", 24)}"}\n`,
+      // A harness plugin's skill docs show the field with a sample value (gateway-e2e 46604514752): shipped. The field
+      // in that plugin's own JSON, and a key's name given a value in its docs, still count.
+      "home/cmux/.codex/.tmp/plugins/p/skills/oauth/SKILL.md": `  "refresh_token": "${tok("", 24)}",\n`,
+      "home/cmux/.codex/.tmp/plugins/p/state.json": `{"refresh_token": "${tok("", 24)}"}\n`,
+      "home/cmux/.claude/plugins/q/README.md": `MISTRAL_API_KEY=${MISTRAL}\n`,
+      // Only skill Markdown is exempt: a plugin's own state folder (CLAUDE_PLUGIN_DATA) can hold a real OAuth reply in
+      // any file, even under a `skills/` name, and a doc outside `skills/` is not a skill's sample.
+      "home/cmux/.claude/plugins/data/q/session.txt": `{"refresh_token": "${tok("", 24)}"}\n`,
+      "home/cmux/.claude/plugins/data/q/skills/notes.md": `  "refresh_token": "${tok("", 24)}",\n`,
+      "home/cmux/.codex/.tmp/plugins/p/notes.md": `  "refresh_token": "${tok("", 24)}",\n`,
       // AWS's documented stand-in is not a key anywhere; a real-shaped id is.
       "home/cmux/aws.txt": "id AKIAIOSFODNN7EXAMPLE\nid AKIA2E0A8F3B244C9986\n",
       "home/cmux/.claude/.credentials.json": JSON.stringify({ claudeAiOauth: { accessToken: OAUTH } }),
@@ -2155,6 +2261,12 @@ describe("clean-room provider key probe", () => {
         "file /home/cmux/.bashrc:2: GEMINI_API_KEY",
         "file /home/cmux/.claude/.credentials.json: a Claude login file",
         "file /home/cmux/.claude/.credentials.json:1: an Anthropic OAuth token",
+        "file /home/cmux/.claude/plugins/[a name]/README.md:1: MISTRAL_API_KEY",
+        "file /home/cmux/.claude/plugins/data/[a name]/[a name].json:1: an OpenAI project key",
+        "file /home/cmux/.claude/plugins/data/[a name]/[a name].txt:1: an OAuth refresh token",
+        "file /home/cmux/.claude/plugins/data/[a name]/skills/[a name].md:1: an OAuth refresh token",
+        "file /home/cmux/.codex/.tmp/plugins/[a name]/[a name].json:1: an OAuth refresh token",
+        "file /home/cmux/.codex/.tmp/plugins/[a name]/[a name].md:1: an OAuth refresh token",
         "file /home/cmux/.codex/auth.json: a Codex login file",
         "file /home/cmux/.codex/auth.json:1: an OAuth refresh token",
         "file /home/cmux/[a name].txt:2: an AWS access key id",
@@ -2170,11 +2282,12 @@ describe("clean-room provider key probe", () => {
       ]);
       expect((probe.shipped ?? []).map((f) => `${f.place} ${f.where}: ${f.what}`).sort()).toEqual([
         "file /home/cmux/.codex/.tmp/plugins/[a name]/skills/[a name].md:1: an OpenAI project key",
+        "file /home/cmux/.codex/.tmp/plugins/[a name]/skills/[a name]/[a name].md:1: an OAuth refresh token",
         "file /opt/[a name]/bin/[a name]: an OpenAI project key",
         "file /opt/[a name]/lib/[a name]/site-packages/[a name]/[a name].py:1: an OAuth refresh token",
       ]);
-      expect(keyProbeDetail(probe)).toStartWith("25 findings: ");
-      expect(keyProbeDetail(probe)).toContain("3 key shapes in installed software, not counted");
+      expect(keyProbeDetail(probe)).toStartWith("31 findings: ");
+      expect(keyProbeDetail(probe)).toContain("4 key shapes in installed software, not counted");
       expect(keyProbeStatus(probe, true)).toBe("fail");
       expect(keyProbeStatus(probe, false)).toBe("skip");
     } finally {
@@ -4671,17 +4784,6 @@ describe("wake-echo own-run cleanup", () => {
     })).rejects.toThrow("mutation.indeterminate");
   }));
 
-  test("workflow cleans its record on failure or cancellation before artifact upload", () => {
-    const workflow = readFileSync(new URL("../../.github/workflows/cloud-wake-echo.yml", import.meta.url), "utf8");
-    const cleanup = workflow.indexOf("- name: Delete this run's machine");
-    expect(cleanup).toBeGreaterThan(workflow.indexOf("--wake-echo 50"));
-    const step = workflow.slice(cleanup, workflow.indexOf("uses: actions/upload-artifact", cleanup));
-    expect(step).toContain("if: always()");
-    expect(step).toContain("timeout-minutes: 6");
-    expect(step).toContain('--cleanup-wake-record "$out/created-machine.json"');
-    expect(workflow).toContain('--wake-cleanup-record "$out/created-machine.json"');
-    expect(workflow).toContain("wake-echo-${{ github.run_id }}-${{ github.run_attempt }}");
-  });
 });
 
 describe("first turn split", () => {
@@ -4837,6 +4939,35 @@ describe("stubSettingsKeepProgram: the start reads the stub's base URL (incident
   });
 });
 
+describe("stubManagedRouteProgram: the image's managed edge route outranks the stub (prod run 46594030523)", () => {
+  const run = (text: string | null) => {
+    const dir = mkdtempSync(join(tmpdir(), "claude-managed-"));
+    const file = join(dir, "managed-settings.json");
+    if (text !== null) writeFileSync(file, text);
+    const r = spawnSync("sh", ["-c", journey.stubManagedRouteProgram("4321", file, "")], { encoding: "utf8" });
+    const after = text === null ? null : JSON.parse(readFileSync(file, "utf8"));
+    rmSync(dir, { recursive: true, force: true });
+    return { said: journey.stubManagedRouteDetail(r.stdout, "4321"), after };
+  };
+  test("the image's edge route is pointed at the stub, the rest kept", () => {
+    const { said, after } = run(JSON.stringify({ cleanupPeriodDays: 99999, env: { ANTHROPIC_BASE_URL: "https://coderouter.cmux.internal" }, apiKeyHelper: "printf %s 'cmux-vm-edge-placeholder'" }));
+    expect(said.ok).toBe(true);
+    expect(said.detail).toContain("routed Claude to coderouter.cmux.internal");
+    expect(after).toEqual({ cleanupPeriodDays: 99999, env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:4321" }, apiKeyHelper: "printf %s 'cmux-vm-edge-placeholder'" });
+  });
+  test("no managed file, or one with no base URL, is left alone and says nothing", () => {
+    expect(run(null).said).toEqual({ ok: true, detail: null });
+    const plain = run(JSON.stringify({ cleanupPeriodDays: 99999 }));
+    expect(plain.said).toEqual({ ok: true, detail: null });
+    expect(plain.after).toEqual({ cleanupPeriodDays: 99999 });
+  });
+  test("already the stub passes; a write that does not take fails the step", () => {
+    expect(run(JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:4321" } })).said.detail).toContain("already name the stub");
+    expect(journey.stubManagedRouteDetail("@@managed-stuck coderouter.cmux.internal", "4321").ok).toBe(false);
+    expect(journey.stubManagedRouteDetail("sudo: a password is required", "4321").ok).toBe(false);
+  });
+});
+
 describe("daemon restart step: where the killed daemon ran (staging chaos run 46312014298)", () => {
   test("a daemon in acpmux.service, one outside it, and a gone pid read apart", () => {
     const unit = "ActiveState=active SubState=running Result=success MainPID=20901 NRestarts=1";
@@ -4866,5 +4997,16 @@ describe("meteredMachineTime", () => {
     expect(meteredMachineTime({ usage: { vm_hours_used: 0 } }).metered).toBe(false);
     expect(meteredMachineTime({ usage: { active: 1 } }).detail).toMatch(/^not metered: cloud.plan.get usage names no machine-hours/);
     expect(meteredMachineTime(null).metered).toBe(false);
+  });
+});
+
+describe("idlePauseNotAllowed", () => {
+  // A machine the idle rules never pause on their own: the idle walk skips there.
+  test("reads idle_kept's not_allowed and nothing else", () => {
+    expect(journey.idlePauseNotAllowed({ idle_kept: { why: "not_allowed" } })).toBe(true);
+    expect(journey.idlePauseNotAllowed({ idle_kept: { why: "sessions" } })).toBe(false);
+    expect(journey.idlePauseNotAllowed({ idle_kept: null })).toBe(false);
+    expect(journey.idlePauseNotAllowed({})).toBe(false);
+    expect(journey.idlePauseNotAllowed(null)).toBe(false);
   });
 });

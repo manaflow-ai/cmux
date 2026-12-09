@@ -330,7 +330,7 @@ fn a_restored_bash_has_the_state_the_person_left() {
 fn a_restored_zsh_has_the_state_the_person_left() {
     let check = "print -r -- \"V=[$plain]X=[${(t)shipped}]\"; greet x; hello; \
                  alias ll >/dev/null || echo no-ll; [[ -o extendedglob ]] && echo extglob-on; \
-                 print -r -- \"DIRS=${(j/:/)${(D)dirstack}}\"; echo \"UMASK=$(umask)\"; \
+                 print -r -- \"DIRS=${(j/:/)${(@D)dirstack}}\"; echo \"UMASK=$(umask)\"; \
                  echo \"HIST=$(fc -ln 1 | grep -c '[m]arker-in-history')\"; trap; \
                  echo \"ARR=${arr[2]}\"; echo \"RC=$from_rc\"; print -r -- \"PWD=${(D)PWD}\"";
     state_comes_back(

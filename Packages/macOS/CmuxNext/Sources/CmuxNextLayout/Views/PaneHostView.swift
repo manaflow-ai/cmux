@@ -314,7 +314,7 @@ final class PaneHostView: NSView, RestingPlacement {
 
     /// The radius with which the content rounds its own content area (`PaneContentChrome`, ``roundedRect``) while the
     /// clip stays square; 0 when the clip rounds or nothing does. A move of the clip rounds its moving corners with it
-    /// (`PaneCommitMotion+ClipMask`).
+    /// (`PaneCommitMotion/roundMovingClip(of:)`).
     private(set) var contentRoundsItselfWith: CGFloat = 0
 
     /// Applies the pane padding and corner radius (live style values).

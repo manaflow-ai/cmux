@@ -81,6 +81,60 @@ public enum WorkspaceListGrouping: String, CaseIterable, Hashable, Sendable {
         return result
     }
 
+    /// `sections` (Group by None, in the Mac's order) with the groups that show no row here put
+    /// where the Mac's sidebar draws them: `waiting` holds each Mac's groups that have no row in
+    /// the list (none yet, or every one needs you), each placed right before the first row of its
+    /// Mac whose `sidebarIndex` is at or past its slot (`topIndex`), else after its Mac's last row.
+    /// A run of loose rows a group falls inside is split around it. Each such group is a section
+    /// of its own with no workspaces, id `empty.<group id>`.
+    public static func place(_ waiting: [String: [MacWorkspaceGroup]], in sections: [Section]) -> [Section] {
+        var queues = waiting.mapValues { groups in
+            groups.enumerated().sorted { ($0.element.topIndex ?? .max, $0.offset) < ($1.element.topIndex ?? .max, $1.offset) }.map(\.element)
+        }
+        guard queues.values.contains(where: { !$0.isEmpty }) else { return sections }
+        var out: [Section] = []
+        // Puts out `macID`'s waiting groups whose slot is at or before `place` (nil: all of them).
+        func flush(_ macID: String, before place: Int?) {
+            guard var queue = queues[macID], !queue.isEmpty else { return }
+            while let first = queue.first, place.map({ (first.topIndex ?? .max) <= $0 }) ?? true {
+                out.append(Section(id: "empty.\(first.id)", macID: macID, group: first, folder: nil, workspaces: []))
+                queue.removeFirst()
+            }
+            queues[macID] = queue
+        }
+        var lastMac: String?
+        for section in sections {
+            if let lastMac, lastMac != section.macID { flush(lastMac, before: nil) }
+            lastMac = section.macID
+            guard section.group == nil, section.folder == nil else {
+                if let place = section.workspaces.first?.sidebarIndex { flush(section.macID, before: place) }
+                out.append(section)
+                continue
+            }
+            var run: [Workspace] = []
+            var pieces = 0
+            for ws in section.workspaces {
+                if let place = ws.sidebarIndex, let next = queues[section.macID]?.first, (next.topIndex ?? .max) <= place {
+                    if !run.isEmpty {
+                        out.append(Section(id: pieces == 0 ? section.id : "\(section.id).\(pieces)", macID: section.macID,
+                                           group: nil, folder: nil, workspaces: run))
+                        pieces += 1
+                        run = []
+                    }
+                    flush(section.macID, before: place)
+                }
+                run.append(ws)
+            }
+            if !run.isEmpty {
+                out.append(Section(id: pieces == 0 ? section.id : "\(section.id).\(pieces)", macID: section.macID,
+                                   group: nil, folder: nil, workspaces: run))
+            }
+        }
+        if let lastMac { flush(lastMac, before: nil) }
+        for macID in queues.keys.sorted() { flush(macID, before: nil) }
+        return out
+    }
+
     /// A folder header's title, as the Mac's `SidebarFolderTitle`: the folder's last component,
     /// `~` and `/` as they are, "No Folder" for none.
     public static func title(_ folder: String) -> String {

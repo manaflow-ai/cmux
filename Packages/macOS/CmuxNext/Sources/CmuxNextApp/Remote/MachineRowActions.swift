@@ -33,7 +33,7 @@ extension AcpmuxPersonLine: JoinedDialLine {}
     static func fileOpener(_ services: AppServices) -> MachineFileOpener<PaneController> {
         let machines = services.machines, windows = services.windows, daemon = { (id: String) in machines.daemon(machine: id) }
         return MachineFileOpener(
-            connected: { (machines.cloud.map(\.machineID) + machines.ssh.map(\.machineID) + machines.servers.map(\.machineID)).map { (id: $0, name: machines.machineName($0)) } },
+            connected: { (machines.ssh.map(\.machineID) + machines.servers.map(\.machineID)).map { (id: $0, name: machines.machineName($0)) } },
             joined: { (services.joinedMachines.machines, services.serverReach.signedIn.joinedByMachine) }, refreshJoined: { await services.joinedMachines.refresh() },
             dial: { await signedInDial(services, newWorkspace: { _ in true }).open($0) },
             shownPane: { daemon($0)?.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).compactMap { services.paneController(for: $0) }.first },

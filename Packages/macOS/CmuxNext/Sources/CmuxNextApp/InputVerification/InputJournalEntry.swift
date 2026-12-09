@@ -155,7 +155,7 @@ nonisolated struct InputJournalEntry: Hashable, Sendable, Codable {
 
     struct Attach: Hashable, Sendable, Codable {
         var surface: String
-        /// `start`, `opened`, `openFailed`, `replay`, `input`, `resize:CxR`, `grid:CxR`, `focused`,
+        /// `start`, `opened`, `openFailed`, `openRefused`, `replay`, `input`, `resize:CxR`, `grid:CxR`, `focused`,
         /// `visible`, `hidden`, `ended:<reason>`, `close`.
         var event: String
         /// Link identity (per process), when the event names one.

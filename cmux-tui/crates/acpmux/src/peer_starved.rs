@@ -136,10 +136,19 @@ fn gate() -> &'static Gate {
 
 /// A link loop wants the meter until the guard drops. Starts the canary on this runtime, once
 /// per process. Outside a runtime, nothing: the meter reads zero and no silence is discounted.
+///
+/// Nor in this crate's unit tests. The meter is process-wide and runs on wall-clock time. A test
+/// binary runs its ~11,600 tests in parallel, each on its own runtime, the link tests on a paused
+/// clock. The canary, on whichever test's runtime started it, would record the whole binary's
+/// load. Every other test's link would then take that real starvation off its virtual silence.
+/// On a loaded runner, a dead quiet link was dropped 3.5 s after a request instead of within 2 s
+/// (`a_request_on_a_dead_quiet_link_drops_it_within_2_s`). The canary's own tests drive
+/// [`canary`] with their own meter (`peer_starved_tests.rs`).
 pub fn watch() -> Watch {
     static STARTED: AtomicBool = AtomicBool::new(false);
     let watch = gate().watch();
-    if let Ok(handle) = tokio::runtime::Handle::try_current()
+    if !cfg!(test)
+        && let Ok(handle) = tokio::runtime::Handle::try_current()
         && !STARTED.swap(true, Relaxed)
     {
         handle.spawn(canary(global(), gate()));

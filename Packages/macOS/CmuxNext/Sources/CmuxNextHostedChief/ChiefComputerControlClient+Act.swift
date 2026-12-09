@@ -7,8 +7,8 @@ import Foundation
 // `cloud_computer` tool runs it for the `chief:<id>` computer its engine.json names.
 //
 // Trust: the Worker holds every rule (the owner's session only, the lease: refused with
-// computer.human_has_control while the person holds it). This app adds one: a change from another client
-// (`remote`: a phone, another Mac) is refused, as for `cloud.computerControl`.
+// computer.human_has_control while the person holds it). A run from another client (`remote`: the person's
+// phone, another Mac) goes as one from this Mac (T45, Aziz 2026-12-06: "everything should be allowed by default").
 extension ChiefComputerControlClient {
     /// The ops the route takes for the Chief's own verbs (backend ACT_OPS).
     static let actOps: Set<String> = ["screenshot", "windows", "click", "move", "drag", "scroll", "type", "key", "open", "control", "request_human", "hand_back", "start"]
@@ -16,9 +16,6 @@ extension ChiefComputerControlClient {
     /// One `cloud.chiefComputer` run: the route's value as the result's fields, or its refusal with its code.
     @MainActor
     public func actEffect(_ invocation: ActionInvocation) -> ActionEffect {
-        if (ActionRunScope.current?.origin ?? invocation.origin) == .remote {
-            return .refused(String(localized: "cloud.chiefComputer.remote", defaultValue: "Only this Mac drives its Chief's computer.", table: "HostedChief", bundle: .localizedModule))
-        }
         let chief = invocation["chief"]?.stringValue.map { $0.hasPrefix("chief:") ? String($0.dropFirst("chief:".count)) : $0 } ?? ""
         let op = invocation["op"]?.stringValue ?? ""
         guard let key = HomeChiefComputerRoute.localKey(chief), Self.actOps.contains(op) else {
@@ -34,7 +31,7 @@ extension ChiefComputerControlClient {
             } catch let failure as Failure {
                 return .failure(ActionWorkFailure(code: failure.code ?? "computer.unreachable", reason: failure.errorDescription ?? ""))
             } catch {
-                return .failure(ActionWorkFailure(String(describing: error)))
+                return .failure(ActionWorkFailure(log: String(describing: error)))
             }
         })
     }

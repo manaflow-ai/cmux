@@ -89,7 +89,7 @@ extension BrowserChromeView {
                 hideCookieImportOffer()
             } else {
                 card.waitsForFocus = waits
-                if !waits, card.isMeasured, !card.isHidden { card.wasSeen = true }
+                if !waits, !card.isHidden { card.wasSeen = true }
             }
         }
         pageOverlays.sync()

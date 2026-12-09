@@ -609,7 +609,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* A workflow agent's transcript state line: Loading, or why it is short. */
+/* A workflow agent's transcript state line: why it is short, or a read that keeps failing (no Loading words, #62227). */
 .acpmux-bg__notice {
   margin: 0;
   padding: 0 var(--ds-space-1);

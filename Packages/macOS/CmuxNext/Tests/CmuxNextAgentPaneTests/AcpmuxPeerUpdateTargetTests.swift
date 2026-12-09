@@ -194,7 +194,7 @@ import Testing
         #expect(await targets[1].update(to: local, whileBusy: false) == .failed(reason: "ssh exited 255"))
     }
 
-    /// The production default (Leo: "OUR SHIT IS HARDLY EVER GOING TO GO IDLE ... IT RESUMES
+    /// The production default (Leo: "Our stuff is hardly ever going to go idle ... IT RESUMES
     /// WHATEVER IT INTERRUPTED"): through the policy, the first `host update` already drops
     /// `--if-idle`, so a peer where an agent works is updated mid-turn at once.
     @Test func theFirstHostUpdateDropsIfIdle() async throws {

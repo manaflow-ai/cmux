@@ -51,6 +51,13 @@ public final class MainWorkScheduler {
             self.budget.tickOwnsWindow = running
             if running { self.renderPasses?.start() } else { self.renderPasses?.stop() }
         }
+        // In headless mode (no display link), wake deferred budgeted clients as soon as a motion hold ends.
+        if renderPasses != nil {
+            budget.motionHold.onSchedulerWake = { [weak frames] in
+                guard let frames, !frames.clients.isEmpty, !frames.hasLink else { return }
+                MainRunLoopBlock.perform { [weak frames] in frames?.frameDidFire(timestamp: nil) }
+            }
+        }
     }
 
     /// Notes keys, scroll and drags for the Rust interactivity policy; owned for the app's life.

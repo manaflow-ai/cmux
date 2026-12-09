@@ -42,7 +42,8 @@ enum AgentCursorWiring {
             // Who drives and where, for a session whose caller is known
             // (user, 2026-10-20); else the agent's name.
             label: { [weak services] session in
-                services?.agentCursorTagLinks.label(for: session) ?? AgentCursorSessionLabel(sessionID: session).text
+                if session == "cmux" { return "cmux" }
+                return services?.agentCursorTagLinks.label(for: session) ?? AgentCursorSessionLabel(sessionID: session).text
             }
         ) { [weak controller] in (controller?.window as? ShellWindow)?.overlayLayer.agentCursorLayer ?? CALayer()
         }

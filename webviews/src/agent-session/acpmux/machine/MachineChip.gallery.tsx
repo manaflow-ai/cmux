@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures (machine names, plan names and move reasons), not shipped UI.
 //
 // The composer's machine chip (MachineChip.tsx), centered in the composer's bottom row: on a device,
-// setting up a move to Cloud, on Cloud with its card, Move to a device, paused, a failed move with
+// setting up a move to Cloud, on Cloud with its card, Move to a device, asleep, a failed move with
 // Retry, and moving back (Capturing, Restoring); then three placements of the chip (center ships).
 // Leo, 2026-12-01: "that area is where we can have our machine sort of drop down thing", "maybe we
 // can put it in the middle? of our composer area".
@@ -224,7 +224,7 @@ export default componentEntry<StageProps>({
       play: open,
     },
     "on-cloud": {
-      note: "On Cloud: the machine's name and a green dot.",
+      note: "On Cloud: the machine's name.",
       props: ON_CLOUD,
     },
     "on-cloud-card": {
@@ -238,7 +238,7 @@ export default componentEntry<StageProps>({
       play: openDevices,
     },
     paused: {
-      note: "Paused while idle: a grey dot and Paused; the card offers Wake machine.",
+      note: "Asleep while idle: a grey dot and Asleep; the card offers Wake machine.",
       props: { ...ON_CLOUD, place: { ...CLOUD, status: { ...STATUS, phase: "sleeping" } } },
       play: open,
     },
@@ -296,7 +296,8 @@ export default componentEntry<StageProps>({
             stepIndex: 3,
             canCancel: false,
             canRetry: true,
-            reason: "Couldn't move the chat. acpmux refused the request: transfer.busy: the chat is in the middle of a turn",
+            reason:
+              "Couldn't move the chat. acpmux refused the request: transfer.busy: the chat is in the middle of a turn",
             failure: { cause: "refused", code: "transfer.busy", said: "the chat is in the middle of a turn" },
           },
         },
@@ -422,7 +423,7 @@ export default componentEntry<StageProps>({
       play: open,
     },
     "machine-asleep": {
-      note: "The account says the machine is asleep and the app sends no status: the chip is grey and says Paused, as its card says Asleep and offers Wake machine.",
+      note: "The account says the machine is asleep and the app sends no status: the chip is grey and says Asleep, as its card does, and the card offers Wake machine.",
       props: {
         ...ON_CLOUD,
         place: { mode: "cloud", at: "cloud", cloudName: "atlas-box" },
@@ -432,7 +433,7 @@ export default componentEntry<StageProps>({
       play: open,
     },
     "machine-waking": {
-      note: "The machine is on its way up: the dot pulses and the chip says Waking.",
+      note: "The machine is on its way up: an amber dot and the chip says Waking.",
       props: {
         ...ON_CLOUD,
         place: { mode: "cloud", at: "cloud", cloudName: "atlas-box" },

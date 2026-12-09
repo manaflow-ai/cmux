@@ -74,7 +74,11 @@ type KeySample = {
 };
 
 type CpuProfile = {
-  nodes: { id: number; callFrame: { functionName: string; url: string; lineNumber: number; columnNumber: number }; children?: number[] }[];
+  nodes: {
+    id: number;
+    callFrame: { functionName: string; url: string; lineNumber: number; columnNumber: number };
+    children?: number[];
+  }[];
   samples: number[];
   timeDeltas: number[];
 };
@@ -103,7 +107,10 @@ function printProfile(page: string, profile: CpuProfile) {
     }
   });
   const top = (map: Map<string, number>, count: number) =>
-    [...map].sort((a, b) => b[1] - a[1]).slice(0, count).map(([key, ms]) => `${ms.toFixed(1).padStart(8)} ${key}`);
+    [...map]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, count)
+      .map(([key, ms]) => `${ms.toFixed(1).padStart(8)} ${key}`);
   console.log(`profile ${page} self:\n${top(self, 45).join("\n")}`);
   console.log(`profile ${page} total:\n${top(total, 70).join("\n")}`);
 }
@@ -210,7 +217,8 @@ await requireBrowserLane("search-field-keystroke.bench.ts", async () => {
     ["webkit", webkit],
     ["chromium", chromium],
   ] as const)
-    if (process.env.SEARCH_KEYSTROKE_ENGINES && !process.env.SEARCH_KEYSTROKE_ENGINES.split(",").includes(name)) continue;
+    if (process.env.SEARCH_KEYSTROKE_ENGINES && !process.env.SEARCH_KEYSTROKE_ENGINES.split(",").includes(name))
+      continue;
     else if (await probeEngineOrSkip(`search-field-keystroke-${name}`, name, engine)) engines.push([name, engine]);
   const webviews = path.resolve(import.meta.dir, "..");
   const out = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "search-field-keystroke-"));
@@ -330,22 +338,28 @@ await requireBrowserLane("search-field-keystroke.bench.ts", async () => {
       const samples: KeySample[] = [];
       await typeAll(page, surface, samples, cdp ? async () => ((await metrics()).TaskDuration ?? 0) * 1000 : null);
       const end = await metrics();
-      if (profiling) printProfile(surface.page, ((await cdp!.send("Profiler.stop")) as { profile: CpuProfile }).profile);
+      if (profiling)
+        printProfile(surface.page, ((await cdp!.send("Profiler.stop")) as { profile: CpuProfile }).profile);
       const quantum = await page.evaluate(() =>
         (window as unknown as { __keyProbe: { quantum(): number } }).__keyProbe.quantum(),
       );
       // Chromium's own totals per key (ms; counts per key), cleared queries included.
       const phases = cdp
         ? Object.fromEntries(
-            ["ScriptDuration", "RecalcStyleDuration", "LayoutDuration", "TaskDuration", "RecalcStyleCount", "LayoutCount"].map(
-              (metric) => [
-                metric,
-                Math.round(
-                  (((end[metric] ?? 0) - (start[metric] ?? 0)) * (metric.endsWith("Count") ? 100 : 100_000)) /
-                    samples.length,
-                ) / 100,
-              ],
-            ),
+            [
+              "ScriptDuration",
+              "RecalcStyleDuration",
+              "LayoutDuration",
+              "TaskDuration",
+              "RecalcStyleCount",
+              "LayoutCount",
+            ].map((metric) => [
+              metric,
+              Math.round(
+                (((end[metric] ?? 0) - (start[metric] ?? 0)) * (metric.endsWith("Count") ? 100 : 100_000)) /
+                  samples.length,
+              ) / 100,
+            ]),
           )
         : undefined;
       return { samples, phases, quantum };
@@ -361,7 +375,11 @@ await requireBrowserLane("search-field-keystroke.bench.ts", async () => {
   const round = (value: number) => Math.round(value * 10) / 10;
   const summary = (samples: KeySample[], metric: "busy_ms" | "block_ms" | "results_ms") => {
     const values = samples.map((sample) => sample[metric]);
-    return { p50: round(percentile(values, 0.5)), p95: round(percentile(values, 0.95)), max: round(Math.max(...values)) };
+    return {
+      p50: round(percentile(values, 0.5)),
+      p95: round(percentile(values, 0.95)),
+      max: round(Math.max(...values)),
+    };
   };
 
   for (const surface of SURFACES) {

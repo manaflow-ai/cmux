@@ -56,7 +56,7 @@ final class HomeNewMessageView: NSView {
         field.idleSuggestions = { [weak home, weak field] in field.flatMap { home?.newMessageChiefs($0.draft) } ?? [] }
         field.suggestions.look = { [weak home] in home?.recipientLook($0) ?? HomeRecipientLook() }
         // The list's New Chief and Invite rows run the same actions as the Home menu and the palette.
-        field.onNewChief = { [weak services] in _ = services?.registry.perform("home.newChief", invocation: ActionInvocation(origin: .user)) }
+        field.onNewChief = { [weak services] in _ = services?.registry.perform("home.newChief", invocation: ActionInvocation(origin: .user)) }; field.allowsNewChief = { [weak services] in services?.registry.unavailableReason(for: "home.newChief") == nil }
         field.onInvite = { [weak services] in _ = services?.registry.perform("home.invite", invocation: ActionInvocation(origin: .user)) }
         // A typed email address offers Invite to Team under it: the action's confirmation dialog, prefilled.
         field.inviteTeam = { [weak services] in

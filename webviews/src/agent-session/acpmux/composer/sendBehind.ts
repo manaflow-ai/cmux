@@ -1,5 +1,5 @@
-// A file still attaching never holds the person's Send (Leo, 2026-11-17: "I DRAG AND DROP IT IN WTF
-// ARE YOU FUCKING ENCODING", "JUST MAKE IT LOOK LIKE IT'S SENT OR JUST SEND IT"). A dropped, pasted
+// A file still attaching never holds the person's Send (Leo, 2026-11-17: "I drag and drop it in
+// are you encoding", "Just make it look like it's sent or just send it"). A dropped, pasted
 // or picked file that is not yet a chip (its path still being asked of the host, or its bytes still
 // streaming to the chat's machine) goes with the prompt as a stand-in chip: the prompt leaves the
 // composer and shows as sent at once, and the chat's client hands it to the agent once every

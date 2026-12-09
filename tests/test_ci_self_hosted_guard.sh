@@ -66,9 +66,7 @@ check_macos_runner() {
     # request picker named for a run on an owned pool (pr_retry_runner), or
     # the owned label on attempts 1 and 2. The
     # gui label (pr_gui_runner) names the GUI runners of that owned pick.
-    # It may first take the label late-placement chose in this attempt (an owned
-    # root runner found idle once admission finished; late_placement.py).
-    in_job && /runs-on:[[:space:]]*\$\{\{ (needs\.late-placement\.outputs\.attempt == github\.run_attempt && fromJSON\(needs\.late-placement\.outputs\.runners \|\| .\{\}.\)\[format\(.shard-\{0\}., matrix\.shard\)\] \|\| )?(\(github\.run_attempt > 2 && \(contains\(fromJSON\(.\[.github-actions\[bot\].,.cmux-bot\[bot\].\].\), github\.triggering_actor\) \|\| github\.event_name != .pull_request.\) \|\| !contains\(inputs\.pr_owned_jobs, format\(. shard-\{0\} ., matrix\.shard\)\)\) && inputs\.pr_retry_runner \|\| )?(inputs\.pr_shard_runner \|\| )?(inputs\.pr_gui_runner \|\| )?needs\.macos-compile-admission\.outputs\.runner \}\}/ { saw=1 }
+    in_job && /runs-on:[[:space:]]*\$\{\{ (\(github\.run_attempt > 2 && \(contains\(fromJSON\(.\[.github-actions\[bot\].,.cmux-bot\[bot\].\].\), github\.triggering_actor\) \|\| github\.event_name != .pull_request.\) \|\| !contains\(inputs\.pr_owned_jobs, format\(. shard-\{0\} ., matrix\.shard\)\)\) && inputs\.pr_retry_runner \|\| )?(inputs\.pr_shard_runner \|\| )?(inputs\.pr_gui_runner \|\| )?needs\.macos-compile-admission\.outputs\.runner \}\}/ { saw=1 }
     in_job && /os:.*(vars\.MACOS_RUNNER|blacksmith-[0-9]+vcpu-macos-|warp-macos-[0-9]+-arm64|depot-macos-)/ { saw=1 }
     END { exit !(saw) }
   ' "$file"; then
@@ -1031,7 +1029,7 @@ check_no_github_hosted_runners() {
   local one_job_mark='^[[:space:]]+runs-on:.*[[:space:]]#[[:space:]]+ephemeral-required:[[:space:]]*[^[:space:]]'
   local trusted_list='fromJSON[(]'"'"'[[]"blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"[]]'"'"'[)], vars[.]CI_TRUSTED_RUNNER'
   # The nightly's secret-holding Linux jobs (signer, publication, promotion, release notes, dSYMs, deltas,
-  # notarization polls, the tag permission probe) take the one-job cmux-gcp-nightly-jit-x64 label on every
+  # notarization polls, the tag permission probe) take the one-job cmux-need-secret-nightly label on every
   # attempt: ephemeral for the signing secrets (rule 7), never Blacksmith, and never GitHub-hosted, which starts
   # nothing in manaflow-ai (Leo, 2026-11-21: "the ci must flow"). They need no exception.
   # "<workflow>:<line content>" -> why it stays GitHub-hosted. Exact lines only.
@@ -1062,7 +1060,7 @@ check_no_github_hosted_runners() {
     # the nightly-next train): they hold signing secrets, so they need an ephemeral runner, and nightlies never
     # run on Blacksmith (Lawrence, 2026-10-30), so they take the same hosted Ubuntu route. Until 2026-11-19 they
     # read vars.LINUX_RUNNER, which now names our own Linux runners.
-    # republish-nightly-deltas: nightly-next takes the trusted signing runner (the whole Mac); the other tracks
+    # republish-nightly-deltas: nightly-next uses the shared nightly build route; the other tracks
     # keep the signer route's hosted Ubuntu, as their release uploads may wait out the rate limit for up to 6 h,
     # which must not hold the signing Mac.
     # The visual gate's runner pick holds secrets and has no claim gate: the reserved nightly-only mini on a
@@ -1072,10 +1070,10 @@ check_no_github_hosted_runners() {
     # GitHub retired macos-14, so it is no longer an exception (#17068).
     "ci-macos-compat.yml:          - os: macos-15-intel"
     # The nightly publishers' operator switch: `vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04'` only compares the
-    # variable with that word (cmux#40221); equal, the publishers take the one-job cmux-gcp-nightly-jit-x64 VM. No
+    # variable with that word (cmux#40221); equal, the publishers take the one-job cmux-need-secret-nightly VM. No
     # branch picks a GitHub-hosted label (scripts/ci/check_no_hosted_runs_on.py reads the expression).
-    "nightly.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref != 'refs/heads/nightly-next' && 'cmux-gcp-nightly-jit-x64' || vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-gcp-nightly-jit-x64' || vars.CI_NIGHTLY_MINI != '' && 'glaeda-trusted-next-signing' || 'glaeda-trusted-next-signing' }}"
-    "nightly.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-gcp-nightly-jit-x64' || vars.CI_NIGHTLY_MINI != '' && 'glaeda-trusted-next-signing' || 'glaeda-trusted-next-signing' }}"
+    "nightly.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref != 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-need-secret-nightly' || vars.CI_NIGHTLY_MINI != '' && 'glaeda-trusted-next-signing' || 'glaeda-trusted-next-signing' }}"
+    "nightly.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-need-secret-nightly' || vars.CI_NIGHTLY_MINI != '' && 'glaeda-trusted-next-signing' || 'glaeda-trusted-next-signing' }}"
     # The operator's hosted signing switch on nightly.yml's six signing and publishing jobs (Leo, 2026-11-10:
     # "It's fine to sign on GitHub hosted tonight"). Unset, they keep the trusted signer.
   )
@@ -1105,8 +1103,11 @@ check_no_github_hosted_runners() {
   # Leo permits declared lightweight jobs to use hosted Ubuntu after live fleet.
   # Resolve exact YAML job locations from the central table; an identical route
   # copied into an undeclared or signing job gets no exception.
-  local light_locations
-  if ! light_locations="$(python3 "$ROOT_DIR/scripts/ci/runner_routing_table.py" hosted-light-lines)"; then
+  # The policy lives in scripts/ci/hosted_light_policy.py (RFD 0106 row R3 moves it out of the routing table
+  # before the table is deleted); the routing table's own command answers until the ci-infra pin carries it.
+  local light_locations light_policy="$ROOT_DIR/scripts/ci/hosted_light_policy.py"
+  [[ -f "$light_policy" ]] || light_policy="$ROOT_DIR/scripts/ci/runner_routing_table.py"
+  if ! light_locations="$(python3 "$light_policy" hosted-light-lines)"; then
     echo "FAIL: central hosted-light runner policy is invalid"
     return 1
   fi
@@ -1207,7 +1208,7 @@ jobs:
         ${{ vars.X || 'ubuntu-24.04' }}
   h:
     # A placement script's label inputs become runs-on: a hosted ubuntu-24.04
-    # hid here until 2026-11-19 (Leo: "Fuck GitHub"). A fork's literal is the fork branch, not this.
+    # hid here until 2026-11-19 (Leo: "Forget GitHub"). A fork's literal is the fork branch, not this.
     env:
       SIDE_LABEL: ${{ github.event_name == 'push' && 'ubuntu-24.04' || vars.X }}
       FLEET_LINUX: ${{ github.event_name == 'push' && 'ubuntu-24.04' || vars.X }}
@@ -1439,6 +1440,27 @@ PYTHON
     fi
   done
 
+  # CI v2 (RFD 0106 steps 8/9): a Mac job names its own per-run grant label and the units it needs, which the
+  # controller's grant reads (hq build-fleet/internal/sched grant.go SizeOf): cmux-<run>-<attempt>-mac from
+  # github.run_id and github.run_attempt, beside cmux-size-<N>c, cmux-mem-<N>g, cmux-sim-<N> and cmux-disk-<N>g.
+  # None of them names a host, so none is a fleet label; a fleet label put beside them still is.
+  for probe in "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-sim-1\",\"cmux-size-6c\",\"cmux-mem-16g\"]', github.run_id, github.run_attempt)) }}" \
+               "runs-on: \${{ format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) }}" \
+               '- cmux-size-12c' '- cmux-mem-32g' '- cmux-sim-2' '- cmux-disk-80g'; do
+    if printf '%s\n' "$probe" | sed -E "s/$fork_branch//g; s/($allowed)//g" | grep -Eiq "($forbidden)"; then
+      echo "FAIL: fleet-runner guard self-test refused a per-run grant label or a grant size unit: $probe"
+      exit 1
+    fi
+  done
+  for probe in "runs-on: \${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"glaeda-mini-7\"]', github.run_id, github.run_attempt)) }}" \
+               "runs-on: \${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux\"]', github.run_id, github.run_attempt)) }}" \
+               "runs-on: \${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"self-hosted\"]', github.run_id, github.run_attempt)) }}"; do
+    if ! printf '%s\n' "$probe" | sed -E "s/$fork_branch//g; s/($allowed)//g" | grep -Eq "($forbidden)"; then
+      echo "FAIL: fleet-runner guard self-test let a fleet label through beside a per-run grant label: $probe"
+      exit 1
+    fi
+  done
+
   probe="runs-on: \${{ vars.USE_TART == '1' && 'tart-canary' || 'blacksmith-6vcpu-macos-15' }}"
   if ! printf '%s\n' "$probe" | sed -E "s/($allowed)//g" | grep -Eq "($forbidden)"; then
     echo "FAIL: fleet-runner guard self-test let an allowed fallback mask a forbidden label: $probe"
@@ -1537,7 +1559,7 @@ PYTHON
   done
 
   # The signer label is the whole owned route of nightly.yml's signing jobs that take any signer Mac (#70590
-  # sign-live-code-variant, #70704 nightly-next-one and nightly-next-deltas; Leo, 2026-11-30: no single-host
+  # sign-live-code-variant and #70704 nightly-next-one; Leo, 2026-11-30: no single-host
   # bottleneck): no picker or variable stands in front of it. It is a pool label that every trusted signer mini
   # carries, never one host. Like the nightly-only tail above, it is removed only as the last operand of a
   # nightly.yml line; bare, elsewhere on the line, or in another workflow it stays refused.
@@ -2102,11 +2124,11 @@ from pathlib import Path
 import yaml
 
 
-# Compile admission may take the pinned labels of admission-placement (this
-# attempt's) or pr_admission_runner (attempt 1's), a JSON array; the env
+# Compile admission may take the pinned labels of pr_admission_runner
+# (attempt 1's), a JSON array; the env
 # restates the first, the root label. The side lane's capability array
 # (CI_SIDE_LANE_LABELS) restates its first too, the side pool label.
-WARM_RUNS_ON = ("fromJSON(needs.admission-placement.outputs.runner)", "fromJSON(inputs.pr_admission_runner)",
+WARM_RUNS_ON = ("fromJSON(inputs.pr_admission_runner)",
                 "fromJSON(vars.CI_SIDE_LANE_LABELS)")
 
 

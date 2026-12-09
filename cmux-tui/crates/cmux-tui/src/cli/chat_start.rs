@@ -709,7 +709,9 @@ where
             return Err(refused(&refusal));
         }
         let listed = (reads.cloud_machines)()?;
-        return if on == "cloud" { cloud_vm(&listed) } else { my_vm(&listed) }.map(Route::Cloud);
+        let auto_cloud = acpmux::placement::auto_cloud_on();
+        return if on == "cloud" { cloud_vm(&listed, auto_cloud) } else { my_vm(&listed) }
+            .map(Route::Cloud);
     }
     if let Some(vm) = on.strip_prefix("vm:") {
         if vm == "new" {

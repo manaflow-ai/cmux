@@ -86,8 +86,8 @@ import CmuxNextTestSupport
         control.layoutSubtreeIfNeeded()
         let track = try #require(control.layer?.sublayers?.first)
         #expect(track.frame.height == Metrics.smallIconSize)
-        #expect(control.label.font?.pointSize == Typography.body.pointSize)
-        #expect(SidebarUpdateToggle.height >= ceil(Typography.body.boundingRectForFont.height))
+        #expect(control.label.font?.pointSize == Typography.cardBody.pointSize)
+        #expect(SidebarUpdateToggle.height >= ceil(Typography.cardBody.boundingRectForFont.height))
     }
 
     @Test func automaticUpdatesIsAThemedSwitchInFrontOfItsLabel() throws {

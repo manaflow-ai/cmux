@@ -1,5 +1,5 @@
 // Before/after evidence for Leo's stray transcript animation (ask-d88d4c90f7, 2026-11-22 13:18Z):
-// "i scroll down, some bullshit ABOVE folds...? and plays an animation!?"
+// "i scroll down, some nonsense ABOVE folds...? and plays an animation!?"
 //
 // Drives the agent-pane.stray-animation gallery entry (conversation/strayAnimation.gallery.ts) in
 // real headless Chromium on the gallery dev server: each variant loads with `hold=1` (the play

@@ -9,7 +9,8 @@ The pull requests come from the build's signed release notes (release-notes.py
 `build`: each item is {title, author, pr}), in notes order, once each. Their
 clips come from the `pr-media` branch, where publish.py uploads each tour at
 <pr>/<sha8>/next-<tour>/tour.mp4 and capture_paths.py names the head capture
-`<tour>-after`. One `git/trees` listing finds them all; a pull request with
+`<tour>-after`. The branch's top-level `git/trees` listing and one listing per
+pull request folder find them; a pull request with
 several captures takes the one at its current head (one GraphQL query), and a
 hand-posted <pr>/<name>.mp4 is used only when no tour clip exists.
 
@@ -30,11 +31,13 @@ redirects.
 `--clips FILE` (a JSON map of pr to a local path or pr-media URL) skips discovery;
 `--tree FILE` and `--heads FILE` (a saved trees response, a map of pr to head
 sha) stand in for the GitHub calls.
+`--clip-count` verifies the notes and reports counts from one metadata query.
 """
 
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import html
 import importlib.util
 import json
@@ -166,18 +169,42 @@ def notes_prs(notes: dict[str, Any]) -> list[dict[str, Any]]:
 # Discovery
 
 
-def gh(args: list[str]) -> str:
-    done = subprocess.run(["gh", *args], capture_output=True, text=True)
+def gh(args: list[str], *, timeout: int | None = None) -> str:
+    done = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=timeout)
     if done.returncode != 0:
         raise RuntimeError(f"gh {' '.join(args[:2])}: {done.stderr.strip()}")
     return done.stdout
 
 
-def load_tree(args: argparse.Namespace) -> dict[str, Any]:
-    """The pr-media branch's full listing: one REST call, or --tree."""
+def load_tree(args: argparse.Namespace, wanted: set[int] | None = None) -> dict[str, Any]:
+    """The pr-media listing of the wanted pull request folders, or --tree.
+
+    The branch's whole recursive listing outgrew GitHub's 10 s limit (HTTP 500,
+    "unexpected end of JSON input", every reel from 2026-12-03 on), so this reads
+    the top level once and then each wanted folder's own subtree, joining them
+    into one listing of full paths. Any truncated piece marks the whole truncated."""
     if args.tree:
         return json.loads(args.tree.read_text(encoding="utf-8"))
-    return json.loads(gh(["api", f"repos/{args.repo}/git/trees/pr-media?recursive=1"]))
+    top = json.loads(gh(["api", f"repos/{args.repo}/git/trees/{pr_media.BRANCH}"]))
+    folders = []
+    for node in top.get("tree") or []:
+        name = node.get("path") if isinstance(node, dict) else None
+        if not isinstance(name, str) or node.get("type") != "tree" or not name.isdigit():
+            continue
+        if wanted is None or int(name) in wanted:
+            folders.append((name, node["sha"]))
+    # One read per folder, eight at a time: a build names up to a few dozen pull requests.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        subs = list(pool.map(lambda folder: json.loads(gh(
+            ["api", f"repos/{args.repo}/git/trees/{folder[1]}?recursive=1"])), folders))
+    nodes: list[dict[str, Any]] = []
+    truncated = bool(top.get("truncated"))
+    for (name, _), sub in zip(folders, subs):
+        truncated = truncated or bool(sub.get("truncated"))
+        for child in sub.get("tree") or []:
+            if isinstance(child, dict) and isinstance(child.get("path"), str):
+                nodes.append({**child, "path": f"{name}/{child['path']}"})
+    return {"truncated": truncated, "tree": nodes}
 
 
 def load_heads(args: argparse.Namespace, prs: list[int]) -> dict[int, str]:
@@ -244,10 +271,58 @@ def pick_clip(pr: int, paths: list[str], head: str | None) -> dict[str, Any] | N
     return None
 
 
+def count_clips(repo: str, prs: list[int]) -> int:
+    """Read only the three path levels where a clip can exist, in one query."""
+    if not prs:
+        return 0
+    entries = """entries {
+      name type
+      object { ... on Tree { entries {
+        name type
+        object { ... on Tree { entries { name type } } }
+      } } }
+    }"""
+    queries = " ".join(
+        f'p{pr}: object(expression: "{pr_media.BRANCH}:{pr}") {{ __typename ... on Tree {{ {entries} }} }}'
+        for pr in prs
+    )
+    query = f'''query($owner: String!, $name: String!) {{
+      repository(owner: $owner, name: $name) {{
+        ref(qualifiedName: "refs/heads/{pr_media.BRANCH}") {{ name }}
+        {queries}
+      }}
+    }}'''
+    owner, name = repo.split("/", 1)
+    result = json.loads(gh(
+        ["api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}"],
+        timeout=15,
+    ))
+    repository = (result.get("data") or {}).get("repository")
+    if result.get("errors") or not repository or not repository.get("ref"):
+        raise RuntimeError("could not verify the complete clip listing")
+
+    def paths(tree: dict[str, Any], prefix: str, depth: int) -> list[str]:
+        found = []
+        for entry in tree["entries"]:
+            path = f"{prefix}/{entry['name']}"
+            if entry["type"] == "blob":
+                found.append(path)
+            elif depth and entry["type"] == "tree":
+                found.extend(paths(entry["object"], path, depth - 1))
+        return found
+
+    count = 0
+    for pr in prs:
+        tree = repository[f"p{pr}"]
+        if tree is not None and tree["__typename"] == "Tree":
+            count += pick_clip(pr, paths(tree, str(pr), 2), None) is not None
+    return count
+
+
 def discover(args: argparse.Namespace, prs: list[dict[str, Any]]) -> tuple[dict[int, dict[str, Any]], bool]:
     """Clips by pull request from the pr-media listing, and whether it was truncated."""
-    tree = load_tree(args)
     wanted = {entry["pr"] for entry in prs}
+    tree = load_tree(args, wanted)
     paths: dict[int, list[str]] = {}
     for node in tree.get("tree") or []:
         path = node.get("path") if isinstance(node, dict) and node.get("type") == "blob" else None
@@ -491,8 +566,9 @@ def main(argv: list[str] | None = None) -> int:
     notes.add_argument("--notes-url", help=f"default: {NOTES_BASE}/<build>.json")
     notes.add_argument("--notes", type=Path, help="a local notes file (checked when FILE.sig exists)")
     parser.add_argument("--public-key", default=CONTENT_PUBLIC_KEY, help="content-signing Ed25519 key, base64")
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--repo", default="manaflow-ai/cmux")
+    parser.add_argument("--clip-count", action="store_true", help="print only the pull request and clip counts")
     parser.add_argument("--clips", type=Path, help="JSON map of pr to a local path or URL; skips discovery")
     parser.add_argument("--tree", type=Path, help="a saved git/trees response for pr-media")
     parser.add_argument("--heads", type=Path, help="JSON map of pr to head sha")
@@ -503,15 +579,24 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.publish and args.dry_run:
         parser.error("--publish uploads a built reel; it cannot go with --dry-run")
+    if args.clip_count and (args.publish or args.dry_run or args.clips or args.tree or args.heads):
+        parser.error("--clip-count reads the live clip listing and only reports counts")
+    if not args.clip_count and args.out is None:
+        parser.error("--out is required to build a reel or write a plan")
     if not re.fullmatch(r"[0-9]+", args.build):
         raise SystemExit(f"--build must be digits, not {args.build!r}")
 
-    if not args.dry_run and not shutil.which("ffmpeg"):
+    if not args.clip_count and not args.dry_run and not shutil.which("ffmpeg"):
         raise SystemExit("ffmpeg is required (or pass --dry-run)")
-    args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as scratch:
         notes_doc, source = load_notes(args, Path(scratch))
     prs = notes_prs(notes_doc)
+    if args.clip_count:
+        count = count_clips(args.repo, [entry["pr"] for entry in prs])
+        print(json.dumps({"pull_requests": len(prs), "with_clips": count}))
+        return 0
+
+    args.out.mkdir(parents=True, exist_ok=True)
     truncated = False
     if args.clips:
         clips = given_clips(args.clips)

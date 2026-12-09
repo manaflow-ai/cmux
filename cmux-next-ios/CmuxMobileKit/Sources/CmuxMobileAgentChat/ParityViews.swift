@@ -90,7 +90,7 @@ struct SubagentStateGlyph: View {
     var body: some View {
         Group {
             switch state {
-            case .running: CmuxSpinner().controlSize(.small)
+            case .running: CmuxSpinner(role: .thinking).controlSize(.small)
             case .completed: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cmuxMobileSuccess)
             case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.cmuxMobileDanger)
             case .cancelled: Image(systemName: "stop.circle").foregroundStyle(.secondary)
@@ -166,27 +166,8 @@ struct SubagentsScreen: View {
     var body: some View {
         List {
             ForEach(order.ordered(store.subagents), id: \.agent.id) { entry in
-                Button { selected = entry.agent.id } label: {
-                    HStack(spacing: 12) {
-                        SubagentStateGlyph(state: entry.agent.state)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.agent.name).font(.body).lineLimit(1)
-                            Text(subtitle(entry.agent)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        Spacer(minLength: 4)
-                        Text(Duration.seconds(entry.agent.duration).formatted(.units(allowed: [.minutes, .seconds], width: .narrow)))
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.tertiary)
-                        // Drill-down affordance, as on every pushed row.
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.leading, CGFloat(entry.depth) * 24)
-                    .frame(minHeight: 52)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.cmuxPressFill)
+                SubagentListRow(agent: entry.agent, depth: entry.depth) { selected = $0 }
+                    .equatable()
             }
         }
         .listStyle(.plain)
@@ -203,6 +184,40 @@ struct SubagentsScreen: View {
         .navigationDestination(item: $selected) { id in
             SubagentTranscriptScreen(store: store, surface: surface, subagentID: id)
         }
+    }
+}
+
+/// A Subagents row. Equatable on what it draws, so a change to one subagent redraws its row only
+/// (the list follows a live chat's subagents several times a second).
+struct SubagentListRow: View, Equatable {
+    let agent: AgentSubagent
+    let depth: Int
+    let select: (String) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.agent == rhs.agent && lhs.depth == rhs.depth }
+
+    var body: some View {
+        Button { select(agent.id) } label: {
+            HStack(spacing: 12) {
+                SubagentStateGlyph(state: agent.state)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(agent.name).font(.body).lineLimit(1)
+                    Text(subtitle(agent)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Text(Duration.seconds(agent.duration).formatted(.units(allowed: [.minutes, .seconds], width: .narrow)))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                // Drill-down affordance, as on every pushed row.
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.leading, CGFloat(depth) * 24)
+            .frame(minHeight: 52)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.cmuxPressFill)
     }
 
     private func subtitle(_ agent: AgentSubagent) -> String {
@@ -223,6 +238,9 @@ struct SubagentTranscriptScreen: View {
     /// DEBUG rig: measures how far from the end a following reader gets (`FollowProbe`).
     let probe: FollowProbe?
     @State private var nested: String?
+    @State private var filePreview: FilePreviewRequest?
+    /// The "↓ N new" pill: counted and jumped by the transcript host, drawn here.
+    @State private var newRows = SubagentNewRows()
 
     init(store: AgentChatStore, surface: AgentChatSurface, subagentID: String, probe: FollowProbe? = nil) {
         self.store = store
@@ -231,10 +249,21 @@ struct SubagentTranscriptScreen: View {
         self.probe = probe
     }
 
+    /// A file link in a subagent's answer opens its preview, as in the chat (#69265).
+    private var openFile: OpenFileAction {
+        let source = store.source.artifactSource
+        return OpenFileAction { path, line in
+            filePreview = FilePreviewRequest(reference: path, source: source, line: line)
+        }
+    }
+
     var body: some View {
         if let agent = store.subagent(subagentID) {
-            SubagentTranscriptRepresentable(store: store, subagentID: subagentID, probe: probe) { nested = $0 }
+            SubagentTranscriptRepresentable(store: store, subagentID: subagentID, probe: probe, openFile: openFile, newRows: newRows) { nested = $0 }
                 .ignoresSafeArea(.container, edges: .bottom)
+                // Over the transcript's bottom, above the home indicator (the overlay keeps the
+                // safe area the transcript reaches under).
+                .overlay(alignment: .bottom) { SubagentNewRowsPill(model: newRows) }
                 .overlay(alignment: .topLeading) {
                     if let probe {
                         Text(probe.summary)
@@ -244,6 +273,7 @@ struct SubagentTranscriptScreen: View {
                 }
                 .background(Color.cmuxMobileBackground)
                 .chatDemoReceiver(store: store, surface: surface)
+                .filePreview($filePreview)
                 .navigationTitle(agent.name)
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(item: $nested) { id in
@@ -358,7 +388,7 @@ struct CheckpointsScreen: View {
         Group {
             switch load {
             case .loading:
-                CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message):
                 ContentUnavailableView {
                     Label("Checkpoints unavailable", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90")
@@ -473,7 +503,7 @@ struct CheckpointsScreen: View {
                 restoredTrigger += 1
                 await reload()
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: UserFacingError.message(error, fallback: "Couldn't restore the checkpoint. Try again."))
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: UserFacingError.message(error, fallback: "Couldn't restore the checkpoint. Try again."))
             }
             restoring = nil
         }
@@ -496,7 +526,7 @@ struct HandoffScreen: View {
         Group {
             switch load {
             case .loading:
-                CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message):
                 ContentUnavailableView {
                     Label("Can't continue elsewhere", systemImage: "arrow.triangle.branch")
@@ -567,28 +597,11 @@ struct HandoffScreen: View {
     }
 }
 
-/// A round agent mark: the harness glyph on a raised circle (as Feed avatars).
+/// A round agent mark, as the Feed's avatars (`AgentAvatarMark`): the agent's own mark on its tinted circle.
 struct AgentGlyph: View {
     let harness: String
 
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14, weight: .medium))
-            .frame(width: 32, height: 32)
-            .background(Color.cmuxMobileSurfaceRaised, in: .circle)
-            .accessibilityHidden(true)
-    }
-
-    private var symbol: String {
-        switch harness {
-        case "claude": "asterisk"
-        case "codex": "chevron.left.forwardslash.chevron.right"
-        case "cursor": "cursorarrow.rays"
-        case "gemini": "sparkles"
-        case "opencode": "curlybraces"
-        default: "sparkle"
-        }
-    }
+    var body: some View { AgentAvatar(harness: harness, side: 32) }
 }
 
 /// Review of one continuation: what it carries, the capsule text, the checkpoint attestation.
@@ -612,7 +625,7 @@ struct HandoffReviewScreen: View {
             switch load {
             case .loading:
                 VStack(spacing: 12) {
-                    CmuxSpinner()
+                    CmuxSpinner(role: .page)
                     Text("Preparing the summary…").font(.footnote).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -722,7 +735,7 @@ struct HandoffReviewScreen: View {
                 start(draft)
             } label: {
                 HStack(spacing: 8) {
-                    if starting { CmuxSpinner(tint: Color.cmuxMobileOnAccent) }
+                    if starting { CmuxSpinner(tint: Color.cmuxMobileOnAccent, role: .button) }
                     Text(starting ? "Starting…" : "Continue in \(target.name)")
                 }
                 .frame(maxWidth: .infinity)
@@ -780,7 +793,9 @@ struct SessionArtifactsSheet: View {
     let surface: AgentChatSurface
 
     var body: some View {
-        let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd)
+        // MEM-CAP: the browser lists at most `TerminalArtifact.heldLimit`; the composer's `@` picker searches the whole chat.
+        let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd,
+                                                 limit: TerminalArtifact.heldLimit)
         ArtifactsBrowser(
             title: "Files and Artifacts",
             artifacts: collected.artifacts,

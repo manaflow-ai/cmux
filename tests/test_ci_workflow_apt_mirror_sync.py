@@ -16,6 +16,7 @@ file that loses one must lower its number here (the test says so), so the list o
 from __future__ import annotations
 
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -29,15 +30,9 @@ LEGACY = {
     ".github/actions/pr-media-publish/action.yml": 1,
     ".github/workflows/app-ffi-release.yml": 1,
     ".github/workflows/app-store-shelf.yml": 1,
-    ".github/workflows/backend.yml": 1,
     ".github/workflows/cloud-capture-provision.yml": 1,
-    ".github/workflows/cloud-chat-proof.yml": 1,
     ".github/workflows/cloud-chief-machine.yml": 1,
-    ".github/workflows/cloud-chief-start.yml": 1,
-    ".github/workflows/cloud-harness-matrix.yml": 1,
     ".github/workflows/cloud-journey-pr.yml": 2,
-    ".github/workflows/cloud-journey-prod.yml": 2,
-    ".github/workflows/cloud-resume-matrix.yml": 1,
     ".github/workflows/cloudflare-relay.yml": 1,
     ".github/workflows/cmux-browser-host-chromium.yml": 1,
     ".github/workflows/cmux-duress.yml": 1,
@@ -58,8 +53,6 @@ LEGACY = {
     ".github/workflows/cmux-vm-secrets-seal.yml": 1,
     ".github/workflows/fast-checks.yml": 1,
     ".github/workflows/gateway-e2e.yml": 1,
-    ".github/workflows/internal-token-staging.yml": 1,
-    ".github/workflows/machine-vault-e2e.yml": 1,
     ".github/workflows/migrate-journey-pr.yml": 1,
     ".github/workflows/nightly.yml": 1,
     ".github/workflows/pool-build-path.yml": 1,
@@ -136,6 +129,7 @@ exit 0
             write_stub(stubs, "sudo", 'shift; exec "$@"\n')
             write_stub(stubs, "id", 'echo 0\n')
             write_stub(stubs, "sleep", "exit 0\n")
+            write_stub(stubs, "dpkg", "exit 0\n")  # never the host's own dpkg
             env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "APT_RETRY_PAUSE_S": "0"}
             result = subprocess.run(["bash", str(SCRIPT), "-y", "python3"], env=env, text=True,
                                     capture_output=True, check=False)
@@ -186,6 +180,7 @@ exit 0
 """)
             write_stub(stubs, "id", "echo 0\n")
             write_stub(stubs, "sleep", "exit 0\n")
+            write_stub(stubs, "dpkg", "exit 0\n")
             env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "APT_RETRY_PAUSE_S": "0", "APT_RETRY_UPDATE_S": "2",
                    "APT_RETRY_SOURCES_DIR": str(apt), "APT_RETRY_MIRRORS": mirrors}
             result = subprocess.run(["bash", str(SCRIPT), "-y", "python3"], env=env, text=True,
@@ -216,6 +211,109 @@ exit 0
     def test_no_mirror_answers_stays_red(self) -> None:
         rc, _, _ = self.run_script(self.REFUSED, mirrors="http://m1.example/ubuntu")
         self.assertEqual(rc, 100)
+
+
+class AptRetryInterruptedDpkg(unittest.TestCase):
+    """2026-12-05, "Swift to Rust FFI on Linux": a deadline cut dpkg mid-unpack (this script's install bound in one job,
+    the workflow's pre-checkout `timeout 40 apt-get install git` in another), and the next apt-get refused with "E: dpkg
+    was interrupted, you must manually run 'dpkg --configure -a'": exit 100 both times, every package downloaded."""
+
+    UNPACK = ('  echo "Unpacking libssl3t64:amd64 (3.0.13-0ubuntu3.18) over (3.0.13-0ubuntu3.16) ..."\n'
+              '  echo "Setting up python3.12 (3.12.3-1ubuntu0.18) ..."\n')
+
+    def run_script(self, *, slow_installs: int = 0, interrupted: bool = False, configure_failures: int = 0,
+                   stall_download: bool = False) -> tuple[int, int, int, str, str]:
+        """Returns (exit, apt-get installs, dpkg --configure -a runs, the archive source after, stderr)."""
+        with tempfile.TemporaryDirectory() as tmp_name:
+            tmp = Path(tmp_name)
+            stubs, apt = tmp / "bin", tmp / "apt"
+            stubs.mkdir()
+            (apt / "sources.list.d").mkdir(parents=True)
+            sources = apt / "sources.list.d" / "ubuntu.sources"
+            sources.write_text("Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: noble noble-updates\n",
+                               encoding="utf-8")
+            pending, installs, configures = tmp / "dpkg-pending", tmp / "installs", tmp / "configures"
+            installs.write_text("", encoding="utf-8")
+            configures.write_text("", encoding="utf-8")
+            if interrupted:
+                pending.touch()
+            # apt-get refuses while dpkg's run is pending, as apt does. The first SLOW installs unpack, leave the run
+            # pending and stall until the deadline cuts them; STALL_DOWNLOAD stalls before dpkg, on the archive only.
+            write_stub(stubs, "apt-get", f"""
+[ "$1" = update ] && exit 0
+echo install >> {installs}
+[ -e {pending} ] && {{ echo "E: dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem." >&2; exit 100; }}
+[ {int(stall_download)} = 1 ] && grep -q archive.ubuntu.com {sources} && exec /bin/sleep 300
+if (( $(wc -l < {installs}) <= {slow_installs} )); then
+{self.UNPACK}  : > {pending}
+  exec /bin/sleep 300
+fi
+exit 0
+""")
+            # dpkg --configure -a finishes the pending run, except the first FAILURES times (cut by its own deadline).
+            write_stub(stubs, "dpkg", f"""
+echo "$*" >> {configures}
+(( $(wc -l < {configures}) <= {configure_failures} )) && exit 124
+rm -f {pending}
+exit 0
+""")
+            write_stub(stubs, "id", "echo 0\n")
+            write_stub(stubs, "sleep", "exit 0\n")
+            env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "APT_RETRY_PAUSE_S": "0", "APT_RETRY_UPDATE_S": "5",
+                   "APT_RETRY_INSTALL_S": "2", "APT_RETRY_SOURCES_DIR": str(apt),
+                   "APT_RETRY_MIRRORS": "http://m1.example/ubuntu"}
+            result = subprocess.run(["bash", str(SCRIPT), "-y", "python3"], env=env, text=True,
+                                    capture_output=True, check=False, timeout=90)
+            runs = configures.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(set(runs) - {"--configure -a"}, set(), "dpkg is only ever asked to finish a run")
+            return (result.returncode, len(installs.read_text(encoding="utf-8").splitlines()), len(runs),
+                    sources.read_text(encoding="utf-8"), result.stderr)
+
+    def test_a_deadline_that_cut_dpkg_installs_again_from_the_same_archive(self) -> None:
+        rc, installs, configures, sources, err = self.run_script(slow_installs=1)
+        self.assertEqual((rc, installs, configures), (0, 2, 2), err)
+        self.assertIn("cut dpkg mid-install", err)
+        self.assertNotIn("did not answer", err, "the packages downloaded: the archive answered")
+        self.assertIn("URIs: http://archive.ubuntu.com/ubuntu/", sources)
+
+    def test_dpkg_an_earlier_step_left_interrupted_is_finished_before_the_first_try(self) -> None:
+        rc, installs, configures, _, err = self.run_script(interrupted=True)
+        self.assertEqual((rc, installs, configures), (0, 1, 1), err)
+
+    def test_dpkg_was_interrupted_is_retried_once_dpkg_is_finished(self) -> None:
+        rc, installs, configures, _, err = self.run_script(interrupted=True, configure_failures=1)
+        self.assertEqual((rc, installs, configures), (0, 2, 2), err)
+        self.assertIn("dpkg was left mid-run", err)
+
+    def test_dpkg_that_never_finishes_stays_red(self) -> None:
+        rc, installs, _, _, _ = self.run_script(interrupted=True, configure_failures=99)
+        self.assertEqual((rc, installs), (100, 4))
+
+    def test_a_download_cut_before_dpkg_still_moves_to_the_next_mirror(self) -> None:
+        rc, installs, _, sources, err = self.run_script(stall_download=True)
+        self.assertEqual((rc, installs), (0, 2), err)
+        self.assertIn("URIs: http://m1.example/ubuntu/", sources)
+
+
+class PreCheckoutGitInstall(unittest.TestCase):
+    """ios-link-ffi-linux.yml installs git before its checkout, so not through apt-retry.sh: its own loop finishes a
+    dpkg run its 40 s bound cut before the retry, and every bound in the loop fits the step's timeout-minutes."""
+
+    def test_the_retry_finishes_dpkg_and_both_tries_fit_the_step(self) -> None:
+        text = (ROOT / ".github" / "workflows" / "ios-link-ffi-linux.yml").read_text(encoding="utf-8")
+        steps = [step for step in re.split(r"\n      - name: ", text) if step.startswith("Install git")]
+        self.assertEqual(len(steps), 2, "the linkage and pair-skew jobs each install git before the checkout")
+        for step in steps:
+            loop = next(line for line in step.splitlines() if "for try in" in line)
+            tries = len(re.search(r"for try in ([\d ]+);", loop).group(1).split())
+            configure = re.search(r"timeout (\d+) dpkg --configure -a", loop)
+            self.assertIsNotNone(configure, f"a retry must finish a dpkg run the bound cut, bounded: {loop}")
+            per_try = sum(int(n) for n in re.findall(r"timeout (\d+) apt-get", loop))
+            between = int(configure.group(1)) + sum(int(n) for n in re.findall(r"\bsleep (\d+)", loop))
+            budget = int(re.search(r"timeout-minutes: (\d+)", step).group(1)) * 60
+            worst = tries * per_try + (tries - 1) * between
+            self.assertLessEqual(worst, budget, f"{tries} tries of {per_try} s plus {between} s between them "
+                                                f"exceed the step's {budget} s")
 
 
 if __name__ == "__main__":

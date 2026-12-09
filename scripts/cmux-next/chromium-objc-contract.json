@@ -1,5 +1,5 @@
 {
- "reviewed_for": "cef-157.0.0-cmux.61",
+ "reviewed_for": "cef-159.0.0-cmux.2",
  "selectors": [
   {
    "receiver": "NSApp",
@@ -831,7 +831,7 @@
   "CrApplication": "NSApp",
   "MockCrApp": "ignored: test-only NSApp class"
  },
- "reviewed_sha256": "bceff1bc5d297dacd067db730593e37273dbe53ac60de0bf28234ff24b4bd97e",
+ "reviewed_sha256": "ecde8d31812891f2f1c15a16e663d6f413f0e25e8f8224f6e207beb13b1b22db",
  "assumptions": [
   "+[AppController sharedController] never runs in cmux: on its first call it installs Chromium's AppController as NSApp.delegate (cef-154.0.28-cmux.28: setDelegate: at 0x47da1c8) and later calls CHECK that the delegate is unchanged. The not-reachable AppController verdicts rely on that path; it is not checked here."
  ]

@@ -32,6 +32,19 @@ public final class MockMacLink: MacLink, @unchecked Sendable {
 
     public var connectedPath: LinkPathKind? { .direct }
 
+    private var reading: LinkReading?
+    /// What ``linkReading`` returns (nil until set): a test's stand-in for the Rust link's report.
+    public func setReading(_ reading: LinkReading?) { lock.withLock { self.reading = reading } }
+    public var linkReading: LinkReading? { lock.withLock { reading } }
+
+    private var proofSamples: [LinkProofSample] = []
+    /// What ``takeLinkProof()`` hands out next, oldest first (nil once empty): a test's stand-in
+    /// for what the Rust link measured.
+    public func queueLinkProof(_ sample: LinkProofSample) { lock.withLock { proofSamples.append(sample) } }
+    public func takeLinkProof() -> LinkProofSample? {
+        lock.withLock { proofSamples.isEmpty ? nil : proofSamples.removeFirst() }
+    }
+
     public func close() async {
         stateContinuation.yield(.disconnected(reason: "closed"))
         stateContinuation.finish()

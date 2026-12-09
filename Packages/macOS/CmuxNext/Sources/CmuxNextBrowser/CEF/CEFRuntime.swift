@@ -139,6 +139,8 @@ final class CEFRuntime {
     private(set) lazy var extensionStores = CEFExtensionStores(runtime: self)
     /// Extension prompts on screen (fork API 12).
     private(set) lazy var extensionPrompts = CEFExtensionPrompts(runtime: self)
+    /// Closes an open extension action popup on a press outside it (CMUX-1271).
+    lazy var extensionPopupDismissal = CEFExtensionPopupDismissal()
     /// chrome.omnibox keyword sessions (fork API 12).
     let omniboxKeywords = CEFOmniboxKeywords()
     /// Holds a cmux page's Cmd-V while a TIFF-only picture on the pasteboard gets its PNG (#41016).
@@ -203,10 +205,7 @@ final class CEFRuntime {
     /// `ChromiumWindowGuard`).
     private(set) lazy var windowGuard: ChromiumWindowGuard = {
         let guard_ = ChromiumWindowGuard(logger: logger) { [weak self] window in self?.isPlacedDevToolsWindow(window) ?? false }
-        guard_.onBecameKey = { [weak self] window in
-            self?.keyReturn.windowBecameKey(window)
-            self?.windowBecameKey(window)
-        }
+        guard_.onBecameKey = { [weak self] window in self?.keyReturn.windowBecameKey(window); self?.windowBecameKey(window) }
         guard_.onOcclusionChanged = { [weak self] window in
             ChromiumPageWindowVisibility.parentOcclusionChanged(window)
             self?.windowOcclusionChanged(window)
@@ -671,7 +670,7 @@ final class CEFRuntime {
             gate: pumpGate
         )
         self.pump = pump
-        pump.start()
+        pump.start(shim: shim, environment: environment)
 
         // The profile root, the kept log, the person's ad blocker and the built-in manifest were read ahead off the
         // main thread (`prep`): no disk read here.
@@ -681,7 +680,7 @@ final class CEFRuntime {
             forkAPIVersion: shim.forkAPIVersion(), rendererPaths: CEFForkFeatures(shim).rendererPaths,
             bundleIdentifier: Bundle.main.bundleIdentifier,
             environment: environment,
-            builtInExtensions: builtInPlan.folders, keepsUnpackedEnabled: builtInPlan.keepsUnpackedEnabled,
+            builtInExtensions: builtInPlan.folders,
             // Debug Settings (DEV and NIGHTLY), read when Chromium starts: on the first page, well after
             // the override file loaded; Release keeps the default.
             asyncLiveResize: true,
@@ -697,7 +696,7 @@ final class CEFRuntime {
         if !Self.applyKeychainItem(keychainItem, to: &switchSet, set: shim.setKeychainItem), !switchSet.useMockKeychain {
             logger.error("keychain item refused")
         }
-        chromiumUsesMockKeychain = switchSet.useMockKeychain
+        chromiumUsesMockKeychain = switchSet.useMockKeychain; _ = CEFUnexportableKeyGroup.configureIfSupported(useMockKeychain: switchSet.useMockKeychain, forkAPIVersion: forkAPIVersion, set: shim.dbsc.setUnexportableKeyAccessGroup)
         // What this launch actually used, for `debug.cef` (a bench arm reads it to prove its switch landed).
         launchSwitches = (switchSet.noFrameRateLimit ? CEFFramePacing.switches.sorted() : [])
             + (switchSet.forcesRendererAccessibility ? [CEFSwitches.forceRendererAccessibility] : [])

@@ -411,8 +411,12 @@ pub(in crate::cli) fn run_turn(port: &mut dyn Port, begin: &Begin, timeout: Dura
                     .then(|| failed_turn_message(&ended, &chat));
                 answer.set("reply", ended.reply.map_or(Value::Null, Value::String));
                 if let Some(message) = failed {
+                    // The cause as a code, so a reader need not parse the text (ask-0d22d5d8ea).
+                    let cause =
+                        answer["turn"]["error"].as_str().map_or("unknown", acpmux::failure_cause);
                     return Outcome::Failed {
                         error: json!({"code": "chat.turn_failed",
+                                      "cause": cause,
                                       "message": message,
                                       "details": answer, "retryable": false}),
                         exit: 1,

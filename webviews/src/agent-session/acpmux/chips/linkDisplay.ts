@@ -1,4 +1,4 @@
-// How a link in a reply reads (Leo 2026-10-20, "did we fix this bullshit yet"): an agent's bare
+// How a link in a reply reads (Leo 2026-10-20, "did we fix this nonsense yet"): an agent's bare
 // `http://127.0.0.1:47811?token=…` printed its secret in full in a full-width card. A link now reads
 // as text, its secret-looking query values as `•••`; the href keeps the real address, so a click
 // still opens it. A local or private address is never dressed as a site (no chip, no preview).

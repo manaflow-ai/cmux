@@ -53,6 +53,9 @@ struct FileOpenRun {
             if request.asText { args["asText"] = true }
             var params: [String: JSONValue] = ["action": "file.open", "args": .object(args), "wait": true, "focus": .bool(request.focus)]
             if let paneID { params["target"] = .string("pane:" + paneID) }
+            // The agent that asked rides along: its chat becomes the file's opener, so a quote or an
+            // annotation from the file's viewer goes back to it (ChatQuoteOpeners).
+            if let caller = call.params["caller"], !caller.isNull { params["caller"] = caller }
             if let origin = request.origin { params["origin"] = .string(origin) }
             if let key = request.idempotencyKey { params["idempotency_key"] = .string("\(key).\(index)") }
             // The first run claims the call's progress; the rest run against the current snapshot.

@@ -21,7 +21,7 @@
     "sidebar.showProjects": true,
     "sidebar.showChats": true,
     "sidebar.sections.hidden": ["sec_top"],
-    "sidebar.controlsOnHover": true,
+    "sidebar.controlsOnHover": false,
     "sidebar.nav": [
       "palette.newAgentChat | New session | plus",
       "search.chats | Search | magnifyingglass",

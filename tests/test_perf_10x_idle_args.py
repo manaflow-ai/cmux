@@ -5,6 +5,7 @@ The CI controller refuses JSON in a step argument, so settings={...} cannot carr
 built-in uBlock Origin's first-launch writes from the app's own (goal idle-gpu-disk); adblock=off is that A/B.
 """
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -74,6 +75,72 @@ class Report(unittest.TestCase):
             {"pid": 9, "kind": "app", "command": "cmux"}]}])
         self.assertEqual(rows, ['PERF-IDLE-WRITER app-agents idle-10 kind=acpmux-daemon pid=7 disk_write_mb_per_h=7.3 '
                                 'logical_write_mb_per_h=21.1 command="acpmux daemon"'])
+
+    def test_missing_report_after_success_is_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            repo = tmp / "repo"
+            stub = tmp / "stub"
+            repo.joinpath("scripts/cmux-next").mkdir(parents=True)
+            stub.mkdir()
+            repo.joinpath("scripts/cmux-next/check-no-bench-hooks.sh").write_text(
+                "#!/usr/bin/env bash\nexit 0\n"
+            )
+            repo.joinpath("scripts/cmux-next/check-no-bench-hooks.sh").chmod(0o755)
+            app_zip = tmp / "app.zip"
+            app_zip.write_bytes(b"fake app archive")
+            runner_marker = tmp / "runner-called"
+
+            (stub / "git").write_text(
+                "#!/usr/bin/env bash\n"
+                "case \"$*\" in\n"
+                f"  'rev-parse --show-toplevel') printf '%s\\n' '{repo}' ;;\n"
+                "  'rev-parse HEAD') printf '%s\\n' test-head ;;\n"
+                "  *) exec /usr/bin/git \"$@\" ;;\n"
+                "esac\n"
+            )
+            (stub / "ditto").write_text(
+                "#!/usr/bin/env bash\n"
+                "dest=\"${@: -1}\"\n"
+                "mkdir -p \"$dest/Fake.app/Contents/Resources/bin\"\n"
+                ": > \"$dest/Fake.app/Contents/Resources/bin/cmux-tui\"\n"
+                "chmod +x \"$dest/Fake.app/Contents/Resources/bin/cmux-tui\"\n"
+            )
+            (stub / "shasum").write_text(
+                "#!/usr/bin/env bash\nprintf '%s  %s\\n' expected-digest \"${@: -1}\"\n"
+            )
+            (stub / "python3").write_text(
+                "#!/usr/bin/env bash\n"
+                "if [[ \"${1:-}\" == scripts/cmux-next/memory-agents-cron.py ]]; then\n"
+                f"  : > '{runner_marker}'\n"
+                "  exit 0\n"
+                "fi\n"
+                "exec \"$REAL_PYTHON\" \"$@\"\n"
+            )
+            for command in ("git", "ditto", "shasum", "python3"):
+                (stub / command).chmod(0o755)
+
+            env = {
+                **os.environ,
+                "PATH": f"{stub}:{os.environ['PATH']}",
+                "REAL_PYTHON": sys.executable,
+                "CMUX_CI_TOOL_APPZIP": str(app_zip),
+                "CMUX_CI_TOOL_APPZIP_SHA256": "sha256:expected-digest",
+                "CMUX_CI_TOOL_APPZIP_SOURCE_SHA": "source-sha",
+                "CMUX_CI_TOOL_APPZIP_PRODUCER_JOB": "producer-job",
+            }
+            done = subprocess.run(
+                ["bash", str(SCRIPT), "suite=memory-agents", "agents=1", "measure=1", "settled=0"],
+                cwd=repo,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertTrue(runner_marker.exists())
+
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("memory-agents wrote no report", done.stderr)
 
 
 if __name__ == "__main__":

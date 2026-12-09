@@ -235,8 +235,12 @@ struct HybridScreenModel {
         case "J" where number(0, 0) == 2:
             cells = Array(repeating: Array(repeating: Self.blank(style), count: columns), count: rows)
         case "X":
-            let count = max(number(0, 1), 1)
-            for column in x..<min(columns, x + count) {
+            // Erasing half of a wide glyph erases all of it, as ghostty-vt does: an ECH that
+            // starts on a wide glyph's right half or ends on its left half blanks the other half.
+            let end = min(columns, x + max(number(0, 1), 1))
+            unwide(x)
+            unwide(end - 1)
+            for column in x..<end {
                 cells[y][column] = Self.blank(style)
             }
         case "T":

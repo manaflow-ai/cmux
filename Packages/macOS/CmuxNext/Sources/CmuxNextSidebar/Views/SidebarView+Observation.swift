@@ -19,6 +19,9 @@ extension SidebarViewComponents {
         var activeProfile: ProfileKey?
         var filter: String
         var layout: SidebarLayoutDocument
+        /// Each band's items and groups in document order (`SidebarDocProjection.bandOrder`): a group moved among a
+        /// band's items changes neither `layout` nor the rows, and the blocks are cut by it (`SidebarBandRuns`).
+        var bandOrder: [String: [String]]
         var itemInfo: [LayoutItemID: SidebarItemInfo]
         var transientTopItems: [SidebarTransientItem]
         var collapsedSections: Set<LayoutSectionID>
@@ -68,6 +71,8 @@ extension SidebarViewComponents {
         var leadingColumn: SidebarLeadingColumnLook
         /// What a pinned row with its own icon leads with (`sidebar.pinnedRowLeading`): every row lays out again.
         var pinnedRowLeading: SidebarPinnedRowLeading
+        /// How a working + unread row or collapsed group draws (`sidebar.busyUnreadMark`).
+        var busyUnreadMark: SidebarBusyUnreadMark
         /// The Sidebar Row Tuner's overrides (`SidebarRowTuning`): a change lays every row out again, live.
         var rowTuning: [String]
         /// A waiting row's badge or glow (`notifications.attention.mark`) and whether the glow breathes (loops on):
@@ -103,6 +108,7 @@ extension SidebarViewComponents {
             activeProfile = model.activeProfileID
             filter = model.filterText
             layout = model.layout
+            bandOrder = model.bandOrders
             itemInfo = model.resolvedItemInfo
             transientTopItems = model.transientTopItems
             collapsedSections = model.collapsedLayoutSections
@@ -132,6 +138,7 @@ extension SidebarViewComponents {
             noColorBlocks = SidebarNoColorGroupLook.tunable.value != .plain
             leadingColumn = SidebarLeadingColumnLook.tunable.value
             pinnedRowLeading = SidebarPinnedRowLeading.tunable.value
+            busyUnreadMark = SidebarBusyUnreadMark.tunable.value
             rowTuning = SidebarRowTuning.signature
             needsYouMark = design.attention.mark
             animatesLoops = Motion.indicators.animatesLoops
@@ -205,7 +212,7 @@ extension SidebarViewComponents {
         guard state != lastState else { return }
         let chromeChanged = lastState?.metrics != state.metrics || lastState?.fontSize != state.fontSize
             || lastState?.titlebarHeight != state.titlebarHeight || lastState?.leadingColumn != state.leadingColumn
-            || lastState?.pinnedRowLeading != state.pinnedRowLeading
+            || lastState?.pinnedRowLeading != state.pinnedRowLeading || lastState?.busyUnreadMark != state.busyUnreadMark
             || lastState?.rowTuning != state.rowTuning
             || lastState?.needsYouMark != state.needsYouMark || lastState?.animatesLoops != state.animatesLoops
             || lastState?.tabShape != state.tabShape || lastState?.rowFlows != state.rowFlows
@@ -217,7 +224,7 @@ extension SidebarViewComponents {
         if let last = lastState, last.topRow != state.topRow, let window { WindowTitlebar.layOutTopRowAgain(in: window) }
         let profileChanged = lastState?.activeProfile != state.activeProfile
         let profilesChanged = lastState?.profiles != state.profiles || profileChanged
-            || lastState?.layout != state.layout || lastState?.itemInfo != state.itemInfo
+            || lastState?.layout != state.layout || lastState?.bandOrder != state.bandOrder || lastState?.itemInfo != state.itemInfo
             || lastState?.transientTopItems != state.transientTopItems
             || lastState?.collapsedSections != state.collapsedSections || lastState?.look != state.look
             || lastState?.drawsLines != state.drawsLines || lastState?.preferences != state.preferences || lastState?.suppressedApps != state.suppressedApps
@@ -268,6 +275,10 @@ extension SidebarViewComponents {
         // next layout pass they were a second change of the list: a second full layout that moved every row on a
         // spring after a click, or one that waited for the pointer to leave the rows after a key.
         if lastState != nil, profileChanged, model.docDrag != nil { updateBands(reloadsList: false) }
+        // A band's runs are cut where the list's groups sit (`SidebarBandRuns`): a group that starts or stops listing
+        // rows here cuts them again, with the rows.
+        if rowsChanged, model.docDrag != nil, let blocks = list.givenBlocks, !(state.bandOrder.isEmpty && blocks.bands.isEmpty),
+           !blocks.cutIsCurrent(orders: state.bandOrder, groups: model.bandGroups) { updateBands(reloadsList: false) }
         if listChanged {
             if profileChanged {
                 showSpace(leaving: lastState?.activeProfile, entering: state.activeProfile)

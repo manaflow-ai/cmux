@@ -66,11 +66,11 @@ pub(crate) fn command(cmd: &str, args: &[String]) -> anyhow::Result<Value> {
         (Some(name), [path]) if wants_path => (name.clone(), None, Some(path.as_str())),
         (Some(name), []) if !wants_path => (name.clone(), None, None),
         (None, [folder, path]) if wants_path => {
-            let found = found(Path::new(folder), at)?;
+            let found = found(socket, Path::new(folder), at)?;
             (found.0, Some(found.1), Some(path.as_str()))
         }
         (None, [folder]) if !wants_path => {
-            let found = found(Path::new(folder), at)?;
+            let found = found(socket, Path::new(folder), at)?;
             (found.0, Some(found.1), None)
         }
         _ => bail!("{}", usage()),
@@ -112,8 +112,8 @@ pub(crate) fn usage() -> &'static str {
 }
 
 /// The projection name and this Mac's folder recorded for `folder` at `at`.
-fn found(folder: &Path, at: &str) -> anyhow::Result<(String, PathBuf)> {
-    let found = recorded(folder, at)
+fn found(socket: &Path, folder: &Path, at: &str) -> anyhow::Result<(String, PathBuf)> {
+    let found = recorded(socket, folder, at)
         .with_context(|| format!("{} is not a projected folder at {at}", folder.display()))?;
     Ok((found.name, found.local))
 }

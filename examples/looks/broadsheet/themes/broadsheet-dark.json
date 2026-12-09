@@ -53,7 +53,7 @@
   // Layout: flat, groups made by tone, spacing and one hairline between the margin and the page
   // (never a card or a gutter); the tab strip in the margin's tone, so the selected tab, in the
   // page's tone, reads as the top of the page it opens.
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "subtleTone",
   "appearance.focusIndicator": "tabs",

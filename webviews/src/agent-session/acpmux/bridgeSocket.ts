@@ -5,7 +5,7 @@
 // uses, so the protocol code is the same over the bridge, the dev slot's real socket and mock mode.
 // The page never sees an endpoint or a token.
 import { postNative } from "./native";
-import { takeEarlyOpen, EARLY_RECEIVER, takeEarlyWire } from "./chatSnapshot/earlyOpen";
+import { takeEarlyOpen, EARLY_RECEIVER, keepEarlyPush, takeEarlyWire } from "./chatSnapshot/earlyOpen";
 import { EarlyFrames } from "./chatSnapshot/earlyWire";
 import { nativeTimedOut } from "./nativeError";
 import { AcpmuxRpcError } from "./handoff/protocol";
@@ -84,6 +84,8 @@ export function receiveTransportEvent(event: TransportEvent): void {
     socket.receive(event);
     return;
   }
+  // The early socket's push before the bundle's socket took its open: kept for that socket.
+  if (keepEarlyPush(event)) return;
   // A connection can close between the native host's announcement and its local refusal.
   // Recover only that paired question-key error; never revive a socket or route other stale
   // frames to a new client.
@@ -202,6 +204,8 @@ export class BridgeSocket {
         // Closed meanwhile (by the page, or the open's deadline): the host's late connection is
         // closed, never left running with no page to read it.
         if (this.readyState === CLOSED) {
+          // The early socket's kept pushes have no reader.
+          this.early?.takeInbox();
           void this.post("transport.close", { connection }).catch(() => undefined);
           return;
         }

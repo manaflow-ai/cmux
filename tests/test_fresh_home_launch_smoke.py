@@ -411,6 +411,22 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         if report.get("pid"):
             self.assertFalse(smoke.alive(report["pid"]), "the app outlived the run")
 
+    def test_home_docked_at_a_visible_windows_edge_is_shown(self):
+        # Fresh install, startup-matrix rerun at dc3cf1be: Home is the store's home workspace docked at the window's
+        # left edge, the stage holds a terminal tab, and a stage-only check missed Home for 150 s.
+        topology = {"windows": [{"id": "win_1", "key": "W", "visible": True, "workspace": "ws_stage"}],
+                    "workspaces": [{"id": "ws_stage", "key": "S", "screens": [{"panes": [
+                                       {"selected_tab": "tab_t", "tabs": [{"id": "tab_t", "kind": "terminal", "page": None}]}]}]},
+                                   {"id": "ws_home", "key": "H", "screens": [{"panes": [
+                                       {"selected_tab": "tab_h", "tabs": [{"id": "tab_h", "kind": "page", "page": "home-dock"}]}]}]}]}
+        docked = {"topology": topology, "window_docks": [{"window": "W", "edge": "left", "workspace": "H", "hidden": False}]}
+        self.assertEqual(smoke.home_tab(docked)["id"], "tab_h")
+        self.assertIsNone(smoke.home_tab({"topology": topology}))
+        hidden = {"topology": topology, "window_docks": [{"window": "W", "edge": "left", "workspace": "H", "hidden": True}]}
+        self.assertIsNone(smoke.home_tab(hidden))
+        elsewhere = {"topology": topology, "window_docks": [{"window": "other", "edge": "left", "workspace": "H", "hidden": False}]}
+        self.assertIsNone(smoke.home_tab(elsewhere))
+
     def test_app_launch_reading_uses_the_newest_persisted_reveal_mark(self):
         home = self.dir / "h"
         path = home / "Library" / "Application Support" / BUNDLE / "launch-times.jsonl"

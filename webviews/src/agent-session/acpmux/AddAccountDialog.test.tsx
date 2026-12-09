@@ -260,7 +260,9 @@ test("a one-login CLI's Add account runs its own sign-in and adds no route", asy
 test("a sign-in with no login command or no terminal says so in the sheet", async () => {
   const none = await render("gemini", [], [], undefined, { harnessName: "Gemini CLI", logIn: async () => "none" });
   await submit(none);
-  expect(none.querySelector('[role="alert"]')?.textContent).toContain("Sign in to Gemini CLI in a terminal, then check again.");
+  expect(none.querySelector('[role="alert"]')?.textContent).toContain(
+    "Sign in to Gemini CLI in a terminal, then check again.",
+  );
   act(() => root?.unmount());
   root = undefined;
   const refused = await render("copilot", [], [], undefined, { harnessName: "Copilot", logIn: async () => "refused" });

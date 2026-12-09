@@ -229,8 +229,6 @@ class GalleryStepsTest(unittest.TestCase):
             self.assertEqual((root / "reds/reds-4.txt").read_text(), "a#one\nb#two\n")
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class BunTmpdirTest(unittest.TestCase):
@@ -254,3 +252,7 @@ class BunTmpdirTest(unittest.TestCase):
             self.assertTrue((Path(tmp) / "bun-tmp").is_dir())
             # One already set is kept.
             self.assertEqual(self.run_restore(tmp, BUN_TMPDIR="/somewhere"), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

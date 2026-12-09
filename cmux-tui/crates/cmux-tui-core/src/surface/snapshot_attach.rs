@@ -106,13 +106,18 @@ pub(crate) struct LocalReadySnapshot {
 }
 
 /// The idle digest: sha256 of [`ghostty_vt::snapshot_digest_input`] of the
-/// host's READY encoding.
+/// host's READY encoding, and the policy-free screen digest of the same
+/// terminal state (`screen`, taken under the same lock), which a mirror that
+/// applies its own colors and cursor can compare with its own screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TerminalSnapshotDigest {
     pub generation: u64,
     pub offset: u64,
     pub version: u16,
     pub sha256: [u8; 32],
+    /// `None` when libghostty-vt could not compute it; the event then goes
+    /// without `screen`, as from an older host.
+    pub screen: Option<ghostty_vt::ScreenDigest>,
 }
 
 /// A snapshot viewer's live queue plus the handle that requests a resync.
@@ -341,6 +346,8 @@ impl Surface {
         };
         let term = pty.term.lock().unwrap();
         let ready = term.encode_snapshot(SnapshotPhase::Ready)?;
+        // The same terminal state as READY: nothing runs between the two.
+        let screen = term.screen_digest();
         let (generation, offset) = pty.snapshot_position.load();
         drop(term);
         Ok(TerminalSnapshotDigest {
@@ -348,6 +355,7 @@ impl Surface {
             offset,
             version: ghostty_vt::snapshot_version(),
             sha256: Sha256::digest(ghostty_vt::snapshot_digest_input(&ready)).into(),
+            screen,
         })
     }
 

@@ -3,6 +3,8 @@ import {
   RISKY_STEP,
   checkpointKept,
   notFound,
+  retrySameKey,
+  sendKeyed,
   dirtyCommand,
   facts,
   parity,
@@ -144,5 +146,78 @@ describe("--merge (RFD 0168 row 7)", () => {
     expect(mergeApplyCommand("fork/p/c", "QUJD")).toContain("acp fork-merge apply");
     expect(() => mergeApplyCommand("fork/p/c", "x'; rm -rf /")).toThrow();
     expect(() => mergeApplyCommand("fork/p c;x", "QUJD")).toThrow();
+  });
+});
+
+describe("keyed fork resend (handbook keyed-call-sent-once; run 46648485339)", () => {
+  const pending = { status: 503, body: { _tag: "MachineUnavailable", code: "mutation.indeterminate", message: "the machine is still pending; retry with the same client key" } };
+  const unavailable = { status: 503, body: { _tag: "MachineUnavailable", code: "machine.unavailable", message: "machine service unavailable" } };
+  const missing = { status: 404, body: { code: "machine.not_found" } };
+  const ok = { status: 200, body: { id: "vm_child" } };
+  /** A clock that moves only when the code sleeps or a send takes time. */
+  function rig(answers: { status: number; body: any }[], sendMs = 0) {
+    let t = 0;
+    const sent: number[] = [];
+    return {
+      sent,
+      opts: { now: () => t, sleep: async (ms: number) => { t += ms; }, pauseMs: 1_000 },
+      send: async () => { sent.push(t); t += sendMs; return answers[Math.min(sent.length - 1, answers.length - 1)]; },
+    };
+  }
+
+  test("pending is a retry, other 5xx codes are the platform's answer", () => {
+    expect(retrySameKey(503, pending.body)).toBe(true);
+    expect(retrySameKey(502, { code: "owner.unreachable" })).toBe(true);
+    expect(retrySameKey(503, unavailable.body)).toBe(false);
+    expect(retrySameKey(409, { code: "mutation.indeterminate" })).toBe(false);
+  });
+
+  test("a pending fork is sent again until it answers, timed from its first send", async () => {
+    const r = rig([pending, pending, ok], 90_000);
+    const k = await sendKeyed(r.send, r.opts);
+    expect(k.answer).toBe(ok);
+    expect(k.pending_retries).toBe(2);
+    expect(r.sent.length).toBe(3);
+    expect(k.call_ms).toBe(3 * 90_000 + 2 * 1_000);
+  });
+
+  test("not_found then pending: the clock starts at the first admitted send", async () => {
+    const r = rig([missing, missing, pending, ok], 10_000);
+    const k = await sendKeyed(r.send, r.opts);
+    expect(k.not_found_retries).toBe(2);
+    expect(k.pending_retries).toBe(1);
+    expect(k.call_ms).toBe(2 * 10_000 + 1_000);
+  });
+
+  test("machine.unavailable is sent again for a short bound, timed from the send that was admitted (run 47170033032 run 1)", async () => {
+    const r = rig([unavailable, unavailable, ok], 5_000);
+    const k = await sendKeyed(r.send, r.opts);
+    expect(k.answer).toBe(ok);
+    expect(k.unavailable_retries).toBe(2);
+    expect(k.pending_retries).toBe(0);
+    expect(k.call_ms).toBe(5_000);
+  });
+
+  test("pending, then machine.unavailable, then ok: still asked again, timed from the first send (run 47220091671 run 1)", async () => {
+    const r = rig([pending, unavailable, ok], 30_000);
+    const k = await sendKeyed(r.send, r.opts);
+    expect(k.answer).toBe(ok);
+    expect(k.pending_retries).toBe(1);
+    expect(k.unavailable_retries).toBe(1);
+    expect(k.call_ms).toBe(3 * 30_000 + 1_000 + 10_000);
+  });
+
+  test("machine.unavailable past its bound is the platform's answer", async () => {
+    const r = rig([unavailable], 50_000);
+    const k = await sendKeyed(r.send, { ...r.opts, unavailableMs: 120_000 });
+    expect(k.answer).toBe(unavailable);
+    expect(r.sent.length).toBeLessThanOrEqual(4);
+  });
+
+  test("a fork pending past the bound stops with the pending answer", async () => {
+    const r = rig([pending], 60_000);
+    const k = await sendKeyed(r.send, { ...r.opts, pendingMs: 300_000 });
+    expect(k.answer).toBe(pending);
+    expect(r.sent.length).toBeLessThan(10);
   });
 });

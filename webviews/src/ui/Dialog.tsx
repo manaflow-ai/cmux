@@ -27,8 +27,8 @@ export interface DialogProps {
   backdropClassName?: string;
   /** The popup's own style (a custom property it reads). */
   style?: CSSProperties;
-  initialFocus?: React.RefObject<HTMLElement | null> | boolean;
-  finalFocus?: React.RefObject<HTMLElement | null>;
+  initialFocus?: React.ComponentProps<typeof BaseDialog.Popup>["initialFocus"];
+  finalFocus?: React.ComponentProps<typeof BaseDialog.Popup>["finalFocus"];
   /** Keys of the dialog's own content. The popup takes focus when a press inside lands on no
    * focusable element, so a handler on an inner element would miss them. */
   onKeyDown?: (event: React.KeyboardEvent<HTMLElement>) => void;

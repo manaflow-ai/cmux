@@ -32,7 +32,7 @@
 //! `blocked` with `dialog` and `reason` (exit 4), `timeout` (exit 124),
 //! `exited` (exit 1), or `started` under `--no-wait` (exit 0).
 
-pub(in crate::cli) mod agy_model;
+pub(in crate::cli) use cmux_tui_core::agy_model;
 mod dialog_options;
 pub(in crate::cli) mod launch;
 pub(in crate::cli) mod placement;

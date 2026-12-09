@@ -1,0 +1,17 @@
+{
+  "id": "workspaces-first-load-no-blank-frame",
+  "title": "On first launch Workspaces never shows an empty rows area once its placeholder rows are drawn: the page's placeholder rows hand over to the list's own placeholder rows and Mac lines, then to the rows, with something drawn in the rows' band in every display frame (no blank frame, no fade in from white), light and dark, on the 6.9\" iPhone and the 16e",
+  "source": ["regression:75343", "aziz:2026-12-05"],
+  "kit": ["CmuxMobileWorkspacesTests/WorkspacesApplyPerFrameTests"],
+  "ui": ["WorkspacesLaunchStatesUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesLaunchState.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceInbox.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/LaunchBandMeter.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver.swift",
+    "cmux-next-ios/UITests/WorkspacesLaunchStatesUITests.swift"
+  ]
+}

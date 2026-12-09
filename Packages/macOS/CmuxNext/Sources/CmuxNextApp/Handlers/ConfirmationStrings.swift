@@ -30,6 +30,10 @@ enum ConfirmationStrings {
         String(localized: "confirm.stillRunning", defaultValue: "Still running: \(programs).", table: "Handlers", bundle: .module.inAppLanguage)
     }
 
+    /// A pinned workspace's close question: "This workspace is pinned.", or "Pinned: api, web." naming several.
+    static var workspaceIsPinned: String { String(localized: "confirm.workspacePinned", defaultValue: "This workspace is pinned.", table: "Handlers", bundle: .module.inAppLanguage) }
+    static func pinnedWorkspaces(_ names: String) -> String { String(localized: "confirm.pinnedWorkspaces", defaultValue: "Pinned: \(names).", table: "Handlers", bundle: .module.inAppLanguage) }
+
     /// "build logs may still be running a program.", naming closing terminals that did not answer by their tab titles.
     static func noAnswer(_ terminals: String) -> String {
         String(localized: "confirm.noAnswer", defaultValue: "\(terminals) may still be running a program.", table: "Handlers", bundle: .module.inAppLanguage)

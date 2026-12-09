@@ -198,6 +198,17 @@ impl HubCarrier {
                         tracing::debug!(
                             "hub carrier: the machine takes no acpmux streams: {refusal}"
                         );
+                        if refusal.reason == mux::HANDED_OVER {
+                            // The daemon is moving. A fresh circuit now still reaches it (the
+                            // relay holds its registration until the next daemon's replaces it)
+                            // and is bridged through a process about to exit, so the dial waits
+                            // for its kept circuit to close: the next daemon registered, or the
+                            // hand-over's bound passed.
+                            let live = slot.lock().await.live.clone();
+                            if let Some(live) = live {
+                                live.closed_within(handover::HANDOVER_BOUND).await;
+                            }
+                        }
                         if refusal.reason == "service.unknown" {
                             slot.lock().await.no_acpmux_until =
                                 Some(Instant::now() + mux::NO_MUX_ASK_AGAIN);

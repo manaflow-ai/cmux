@@ -78,6 +78,10 @@ async fn paused_and_resumed(
     first.store.flush_session(&session.id).unwrap();
     first.shutdown_all().await;
     drop(first);
+    // A daemon that ends keeps the chat's credential in the kernel keyring (#68092), and the next
+    // one holds it again. This is the restart that lost the keyring too (a reboot, a new
+    // machine): only the Mac's re-send can bring the credential back.
+    crate::kept_credential::forget(&session.id);
     let resumed = hub_at(dir.path());
     let restored = resumed.resolve(&session.id).unwrap();
     assert!(

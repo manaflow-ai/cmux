@@ -116,5 +116,7 @@ test("a route to a row of the same section ends a search the field still holds",
   // The host opens a row of the section the search was typed on (`?focus=`), the text not written.
   await run(() => page!.history.push("/settings/general?focus=window.titlebar"));
   expect(field.value).toBe("");
-  expect(page.container.querySelector('[data-category-page][data-shown] [data-row-key="window.titlebar"]')).not.toBeNull();
+  expect(
+    page.container.querySelector('[data-category-page][data-shown] [data-row-key="window.titlebar"]'),
+  ).not.toBeNull();
 });

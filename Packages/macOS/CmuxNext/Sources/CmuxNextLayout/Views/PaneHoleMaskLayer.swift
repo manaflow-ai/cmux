@@ -9,8 +9,10 @@ import AppKit
 /// over an extent that holds every hole of the move, so a part that moves from one hole to the other is the part
 /// of the hole between them at each point of the spring: a hole cut to the mask's bounds would not be.
 nonisolated final class PaneHoleMaskLayer: CALayer {
-    /// The extent that the parts fill: the mask's bounds and each hole of the move.
-    private var extent: CGRect = .zero
+    /// The moving pane host whose hole this mask cuts, so interrupted acts reuse the same layer and additive moves.
+    var cutterID: ObjectIdentifier?
+    /// The extent that the parts fill: monotonically unioned across acts so reused additive moves never drift.
+    private(set) var extent: CGRect = .zero
 
     override init() {
         super.init()
@@ -23,7 +25,9 @@ nonisolated final class PaneHoleMaskLayer: CALayer {
 
     override init(layer: Any) {
         super.init(layer: layer)
-        extent = (layer as? PaneHoleMaskLayer)?.extent ?? .zero
+        let source = layer as? PaneHoleMaskLayer
+        cutterID = source?.cutterID
+        extent = source?.extent ?? .zero
     }
 
     required init?(coder: NSCoder) { super.init(coder: coder) }
@@ -34,7 +38,8 @@ nonisolated final class PaneHoleMaskLayer: CALayer {
     /// with the hole at `old` (both in the mask's coordinates). The caller disables implicit actions.
     func place(_ bounds: CGRect, hole: CGRect, from old: CGRect) {
         frame = bounds
-        extent = CGRect(origin: .zero, size: bounds.size).union(hole).union(old).insetBy(dx: -1, dy: -1)
+        let needed = CGRect(origin: .zero, size: bounds.size).union(hole).union(old).insetBy(dx: -1, dy: -1)
+        extent = extent.isEmpty ? needed : extent.union(needed)
         for (part, rect) in zip(parts, Self.rects(around: hole, in: extent)) { part.frame = rect }
     }
 

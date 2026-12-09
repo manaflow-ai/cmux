@@ -212,8 +212,21 @@ if curl -fsSL --proto '=https' "$tree/cmux-tui-aarch64-apple-darwin" -o "$work/c
   [[ "$(shasum -a 256 "$work/cmux" | awk '{print $1}')" == "$sum" ]] || { echo "ACPMUX-OVERHEAD cmux sha256 mismatch ($key)" >&2; exit 1; }
 else
   need_tools "the cmux build (no published cmux-tui tree for $key)" cargo
-  (cd cmux-tui && CARGO_TARGET_DIR="$work/target" cargo build --release --locked -p cmux-tui)
-  cp "$work/target/release/cmux-tui" "$work/cmux"
+  # One target dir and one triple for this build and acpmux's: two cold release builds in two dirs
+  # (50 + 30 min on a loaded worker) ran the parity nightly past its 90 min step (run 48285313168,
+  # exit 124) before a harness ran. A managed worker's warm fleet dir when it has one; build-acpmux.sh
+  # then builds in that same dir (its own slot pick could land in another).
+  shared_target="$work/target"
+  if [[ "${CMUX_FLEET_WORKER_TRUSTED:-0}" == 1 && -r scripts/ci/fleet-rust-cache.sh ]]; then
+    # shellcheck disable=SC1091
+    . scripts/ci/fleet-rust-cache.sh
+    shared_target="$(fleet_rust_target_dir acpmux aarch64-apple-darwin "$root/cmux-tui")" || shared_target="$work/target"
+  fi
+  mkdir -p "$shared_target"
+  (cd cmux-tui && CARGO_TARGET_DIR="$shared_target" cargo build --release --locked -p cmux-tui --target aarch64-apple-darwin)
+  cp "$shared_target/aarch64-apple-darwin/release/cmux-tui" "$work/cmux"
+  export CMUX_NEXT_ACPMUX_TARGET_DIR="$shared_target"
+  export CMUX_FLEET_WORKER_TRUSTED=0
 fi
 chmod 755 "$work/cmux"
 cp "$work/cmux" "$work/after/cmux"
@@ -304,9 +317,14 @@ SH
 fi
 [[ "$bench" == hibernate ]] && mode=hibernate
 [[ "$bench" == procs ]] && mode=procs
+# CMUX_ACPMUX_TRACE_BENCH=1 (a ci-step bench toggle: the controller passes CMUX_<NAME>_BENCH): the stand-in model
+# writes every request it gets, with its time and body, to $work/requests-<label>.jsonl, so a hop of a turn (a
+# tool's round trip, a side request acpmux adds) can be read per request. Bring it back with
+# --artifact .build/acpmux-overhead/requests-after.jsonl.
 run() {
-  local label="$1" bin="$2"
-  python3 -I scripts/cmux-next/acpmux-overhead-bench.py --acpmux "$bin" --harness "$harness" -n "$n" --mode "$mode" --tool-calls "$tool_calls" \
+  local label="$1" bin="$2" trace=()
+  [[ "${CMUX_ACPMUX_TRACE_BENCH:-0}" == 1 ]] && trace=(env "ACPMUX_BENCH_LOG=$work/requests-$label.jsonl")
+  ${trace[@]+"${trace[@]}"} python3 -I scripts/cmux-next/acpmux-overhead-bench.py --acpmux "$bin" --harness "$harness" -n "$n" --mode "$mode" --tool-calls "$tool_calls" \
     ${daemon_env[@]+"${daemon_env[@]}"} --label "$label" --json "$work/$label.json" --md "$work/table.md" 2> "$work/$label.log" | sed "s/^/ACPMUX-OVERHEAD /"
 }
 if [[ "$bench" == hibernate ]]; then
@@ -347,12 +365,30 @@ PY
   exit "$status"
 fi
 [[ -n "$before" ]] && run before "$work/before/acpmux"
-run after "$work/after/acpmux"
+# The daemon's log of the after side: its pool and spare lines say why a session/new started cold
+# (the parity red's cold-start gap, ACPMUX-START-POOL).
+BENCH_KEEP_LOG="$work/daemon-after.log" run after "$work/after/acpmux"
+if [[ -f "$work/daemon-after.log" ]]; then
+  grep -i -E 'spare|pool|claim|warming' "$work/daemon-after.log" | tail -n 80 | cut -c1-400 | sed 's/^/ACPMUX-OVERHEAD-POOLLOG /' || true
+fi
 [[ -n "$before" ]] && run before-again "$work/before/acpmux"
 echo "ACPMUX-OVERHEAD-LOAD end $(sysctl -n vm.loadavg)"
-python3 -I - "$work/after.json" "$guard_ms" scripts/measure/acpmux-overhead-budgets.json <<'PY' || status=1
+# A noisy host (hq docs/handbook/background-indexer-skews-a-measurement.md): the worker marks a step it
+# started on a loaded Mac with CMUX_CI_HOST_NOISY=1, and load can also arrive during the runs (12-03 run
+# 47209200441: cmux9 load1 23 at start, 104 at the end on 14 cores, and acpmux came out 299 ms *faster* than
+# raw claude at ready, 1080 ms faster than raw gemini). A millisecond delta from such a host is noise, so it is
+# printed as ACPMUX-OVERHEAD-NOISY and not judged; counts, bytes, priority and failed runs still gate.
+noisy="${CMUX_CI_HOST_NOISY:-0}"
+load_bound="${CMUX_CI_MEASURE_NOISE_LOAD:-0.5}"
+end_load1="$(sysctl -n vm.loadavg | awk '{print $2}')"
+if awk -v l="$end_load1" -v c="$(sysctl -n hw.ncpu)" -v b="$load_bound" 'BEGIN{exit !(l > c * b)}'; then
+  noisy=1
+fi
+[[ "$noisy" == 1 ]] && echo "ACPMUX-OVERHEAD-NOISY host: start ${CMUX_CI_HOST_NOISE:-${CMUX_CI_HOST_NOISY:-0}}, load1 $end_load1 at the end on $(sysctl -n hw.ncpu) cores (bound $load_bound a core): millisecond deltas are not judged"
+python3 -I - "$work/after.json" "$guard_ms" scripts/measure/acpmux-overhead-budgets.json "$noisy" <<'PY' || status=1
 import json, statistics, sys
 d, guard = json.load(open(sys.argv[1])), float(sys.argv[2])
+noisy = len(sys.argv) > 4 and sys.argv[4] == "1"
 # A known gap's allowance per harness and metric, over guard and noise (each names its issue).
 budgets = json.load(open(sys.argv[3])).get("budgets", {})
 bad = []
@@ -375,7 +411,10 @@ for h, s in d.items():
         unit = {"requests": "requests", "request_kb_each": "KB a request"}.get(m, "ms")
         print(f"ACPMUX-OVERHEAD-DELTA {h} {m} {delta} {unit} (limit {limit:.1f} {unit})")
         if guard and (delta is None or delta > limit):
-            bad.append(f"{h} {m}: acpmux adds {delta} {unit} at p50 (limit {limit:.1f} {unit})")
+            if noisy and unit == "ms" and delta is not None:
+                print(f"ACPMUX-OVERHEAD-NOISY {h} {m}: acpmux adds {delta} ms at p50 (limit {limit:.1f} ms), not judged on a noisy host")
+            else:
+                bad.append(f"{h} {m}: acpmux adds {delta} {unit} at p50 (limit {limit:.1f} {unit})")
     # Priority (cmux#55856, Lawrence 2026-11-26: "remember the nice issue or process priority in
     # acpmux? how to make sure it never happens again?"): every tool call an agent makes through
     # acpmux runs at the priority it gets run directly, at any guard. The highest nice and the

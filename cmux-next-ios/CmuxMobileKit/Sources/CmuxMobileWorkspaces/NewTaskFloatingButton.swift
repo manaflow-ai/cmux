@@ -85,13 +85,14 @@ private struct NewTaskButtonHost: ViewModifier {
     @State private var composing = false
     @State private var macText = MacFilterMemo()
 
-    /// Some Mac can start agents now (none: no button; New Workspace still starts terminals).
-    private var canStart: Bool { !creator.taskMacs.isEmpty }
-    private var shows: Bool { canStart && atRoot }
+    /// On every root page (I37, 2026-12-03: the button no longer vanishes when no Mac offers an
+    /// agent). With none, New Task opens and says why it can't start (``TaskStartBlocker``:
+    /// set up an agent in cmux on the Mac, or no Mac is online).
+    private var shows: Bool { atRoot }
 
     func body(content: Content) -> some View {
         content
-            .environment(\.cmuxMobileFloatingBottomRoom, canStart ? NewTaskFloatingButton.room : 0)
+            .environment(\.cmuxMobileFloatingBottomRoom, NewTaskFloatingButton.room)
             .overlay {
                 // A full-size layer that ignores the keyboard (so its bottom stays the tab bar's
                 // edge with a keyboard up), the button at its bottom trailing corner. Only the
@@ -111,7 +112,7 @@ private struct NewTaskButtonHost: ViewModifier {
             #if DEBUG
             // `-cmux-mobile-open-new-task`: New Task opens at launch (its captures at Accessibility sizes).
             .task {
-                guard CommandLine.arguments.contains("-cmux-mobile-open-new-task"), !DebugLaunch.openedNewTask, canStart else { return }
+                guard CommandLine.arguments.contains("-cmux-mobile-open-new-task"), !DebugLaunch.openedNewTask else { return }
                 DebugLaunch.openedNewTask = true
                 composing = true
             }

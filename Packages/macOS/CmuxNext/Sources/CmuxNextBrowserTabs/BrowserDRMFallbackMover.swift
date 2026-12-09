@@ -38,10 +38,10 @@ public protocol BrowserDRMFallbackHost: AnyObject {
     func drmShows(_ page: any BrowserTab, in key: String) -> Bool
     /// Replaces the tab's page.
     func drmSwap(_ key: String, to page: any BrowserTab)
-    /// Shows a note on the tab's page.
-    func drmNotice(_ notice: String, in key: String)
+    /// Shows a note on the tab's page (the learned note with its Settings button).
+    func drmNotice(_ notice: BrowserProtectedMedia.Notice, in key: String)
     /// Opens the address in a WebKit tab after the tab (behind it when `background`) with the note, and closes the tab.
-    func drmReopen(_ key: String, url: URL, background: Bool, notice: String)
+    func drmReopen(_ key: String, url: URL, background: Bool, notice: BrowserProtectedMedia.Notice)
 }
 
 /// Moves a Chromium tab whose protected (DRM) media cannot play to WebKit (``BrowserDRMFailureMove``),
@@ -79,7 +79,7 @@ public final class BrowserDRMFallbackMover {
         BrowserSiteEngineFollower(rules: { [weak self] in self?.host()?.drmRules ?? .fallback }, mode: mode, tab: { [weak self] page in
             guard let host = self?.host(), let key = host.drmTabKey(of: page), !key.hasPrefix(ProvisionalTab.idPrefix) else { return nil }
             return .init(enginePinned: host.drmEnginePinned(key), alreadyReopened: host.drmMoved(key), shown: host.drmShown(key))
-        }, reopen: { [weak self] page, url, background in self?.move(page, to: url, background: background, notice: BrowserProtectedMedia.reopenedNotice) })
+        }, reopen: { [weak self] page, url, background in self?.move(page, to: url, background: background, notice: .reopened) })
     }
 
     /// `page` reported protected media it could not play.
@@ -97,7 +97,7 @@ public final class BrowserDRMFallbackMover {
                                          offTheRecord: host.drmOffTheRecord(key, profile: page.profileID), siteEngine: host.drmRules.engine(for: url), url: url)
         logger.notice("protected media failed (\(media.reason, privacy: .public)): moves \(move.swaps), learns \(move.learnedHost != nil)")
         let moving = move.swaps ? url.flatMap {
-            self.move(page, to: $0, background: false, notice: move.learnedHost == nil ? BrowserProtectedMedia.reopenedNotice : BrowserProtectedMedia.learnedNotice)
+            self.move(page, to: $0, background: false, notice: move.learnedHost == nil ? .reopened : .learned)
         } : nil
         let before = learning
         // task-owner: the learning write (after the one before it) and the in-place move it waits for (tests and logs read it).
@@ -118,7 +118,7 @@ public final class BrowserDRMFallbackMover {
     ///
     /// - Returns: The task of an in-place move, nil for a new tab or nothing.
     @discardableResult
-    public func move(_ page: any BrowserTab, to url: URL, background: Bool, notice: String) -> Task<Void, Never>? {
+    public func move(_ page: any BrowserTab, to url: URL, background: Bool, notice: BrowserProtectedMedia.Notice) -> Task<Void, Never>? {
         guard let host = host(), let key = host.drmTabKey(of: page), !host.drmMoved(key), !moving.contains(key) else { return nil }
         guard mode().swapsInPlace, host.drmMovesInPlace(key) else {
             host.drmReopen(key, url: url, background: background, notice: notice)

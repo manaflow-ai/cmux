@@ -134,14 +134,6 @@ enum HomeStrings {
         case .askFocus: chiefIntroFocus
         }
     }
-    /// The first-run row that shows the floating Chief pet (`home.toggleChiefPet`).
-    static var firstRunShowPet: String {
-        String(localized: "home.firstRun.showPet", defaultValue: "Show Chief Pet", bundle: .localizedModule)
-    }
-    /// The same row while the pet shows.
-    static var firstRunHidePet: String {
-        String(localized: "home.firstRun.hidePet", defaultValue: "Hide Chief Pet", bundle: .localizedModule)
-    }
     /// The heading of the first-run "Switching" card (`HomeFirstRunSwitchCard`).
     static var switchKeysHeader: String {
         String(localized: "home.firstRun.switchKeys.header", defaultValue: "Switching", bundle: .localizedModule)

@@ -256,7 +256,9 @@ if jq -e 'any(.labels[]?; .name == "exploration")' < <(printf '%s\n' "$pr_json")
     'remove the exploration label only after Leo or the team decides to merge'
 fi
 # Advisory only: a bug-fix PR should carry an Observed / Not run proof
-# section. The checker always exits 0 and a missing python3 is ignored.
+# section, and a PR citing a bench or percentile a `perf` title and a
+# before -> after numbers line first. The checker always exits 0 and a
+# missing python3 is ignored.
 if [ -f "$script_dir/ci/pr_proof_section.py" ]; then
   python3 "$script_dir/ci/pr_proof_section.py" < <(printf '%s\n' "$pr_json") || true
 fi
@@ -783,7 +785,7 @@ if ! patches=$(gh_list "repos/$repo/pulls/$num/files" --field patch 2>/dev/null)
   fi
   echo "note: used verified Git fallback to inspect the diff for $ref" >&2
 fi
-if grep -qE '^\+(<<<<<<<|>>>>>>>|=======$)' < <(printf '%s\n' "$patches"); then
+if grep -qE '^\+(<{7}|>{7}|={7}$)' < <(printf '%s\n' "$patches"); then
   refuse \
     "not green: conflict markers are present in $ref" \
     'resolve the conflict markers, push the repaired head, and rerun the checks'
@@ -1011,14 +1013,16 @@ merged_head_checks() {
 # two `pick` parameters (2026-12-03). When GitHub's merge commit is old it makes one
 # in the helper checkout. scripts/ci/merged_compile_gate.py: exit 1 the merge commit
 # does not compile (or does not merge), 3 stale (run again), 4 an unreviewed fork,
-# 75 no verdict (warn and go on: the post-merge check still runs).
+# 75 no verdict after the gate's own retries (not merged: run it again later).
+# 2026-12-07: #76452, #76597 and #76603 each merged past a 75 with an override; the
+# gate now retries an infra no-verdict itself, and no verdict is no merge.
 # GH_MERGE_GREEN_MERGED_COMPILE=0 turns it off; GH_MERGE_GREEN_CMUX_CI names the client.
 merged_compile_check() {
   [ "${GH_MERGE_GREEN_MERGED_COMPILE:-1}" != 0 ] || return 0
   local verdict status=0
   local -a trust=()
   # Compiling an unreviewed fork's merge commit runs its code (build plugins, macros, build.rs) on the fleet.
-  if jq -e '.isCrossRepository == true' <<<"$pr_json" >/dev/null 2>&1 &&
+  if jq -e '.isCrossRepository == true' < <(printf '%s\n' "$pr_json") >/dev/null 2>&1 &&
      [ "$fork_trusted" -ne 1 ] && [ -z "$trust_fork_head" ]; then
     trust=(--untrusted-fork)
   fi
@@ -1033,7 +1037,7 @@ merged_compile_check() {
   case "$status" in
     1)
       refuse \
-        "not merged: the merge commit of $ref with $base does not compile or merge: $(jq -r '.why' <<<"$verdict" 2>/dev/null)" \
+        "not merged: the merge commit of $ref with $base does not compile or merge: $(jq -r '.why' < <(printf '%s\n' "$verdict") 2>/dev/null)" \
         'fix the break on the pull request (merge the base in, build), push, and retry'
       ;;
     4)
@@ -1043,12 +1047,21 @@ merged_compile_check() {
       ;;
     3)
       refuse \
-        "not merged: the merge commit of $ref is stale: $(jq -r '.why' <<<"$verdict" 2>/dev/null)" \
+        "not merged: the merge commit of $ref is stale: $(jq -r '.why' < <(printf '%s\n' "$verdict") 2>/dev/null)" \
         'run gh-merge-green again on the current head and tip'
       ;;
     *)
-      printf 'warning: the merge commit was not compiled (exit %s): %s\n' "$status" \
-        "$(jq -r '.why' <<<"$verdict" 2>/dev/null || true)" >&2
+      local why
+      # The gate's why ends in "(after N tries)" when it retried.
+      why=$(jq -r '.why // ""' < <(printf '%s\n' "$verdict") 2>/dev/null || true)
+      if [ "$why" = "no cmux-ci client on PATH" ]; then
+        refuse \
+          "not merged: the merge commit of $ref was not compiled: this lander has no cmux-ci client" \
+          'install the cmux-ci client or name it in GH_MERGE_GREEN_CMUX_CI, and retry'
+      fi
+      refuse \
+        "not merged: the merge commit of $ref was not compiled (exit $status, no verdict): $why" \
+        'run gh-merge-green again later; no verdict is an infra fault for the build fleet owner (cmux-ci-feedback), never a reason to override'
       ;;
   esac
 }

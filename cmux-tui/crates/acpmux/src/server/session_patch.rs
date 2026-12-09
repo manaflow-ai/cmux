@@ -84,7 +84,13 @@ fn hash_value(v: &Value, h: &mut impl Hasher) {
     match v {
         Value::Null => 0u8.hash(h),
         Value::Bool(b) => (1u8, b).hash(h),
-        Value::Number(n) => (2u8, n.to_string()).hash(h),
+        // A number by its value, not its text: `to_string` allocated once per number of every row.
+        // Equal numbers hash alike (`Number`'s `==` compares the same three forms).
+        Value::Number(n) => match (n.as_u64(), n.as_i64()) {
+            (Some(u), _) => (2u8, 0u8, u).hash(h),
+            (None, Some(i)) => (2u8, 1u8, i).hash(h),
+            (None, None) => (2u8, 2u8, n.as_f64().map_or(0, f64::to_bits)).hash(h),
+        },
         Value::String(s) => (3u8, s).hash(h),
         Value::Array(a) => {
             (4u8, a.len()).hash(h);
@@ -103,9 +109,32 @@ fn hash_value(v: &Value, h: &mut impl Hasher) {
 }
 
 fn hash_of(v: &Value) -> u64 {
+    #[cfg(test)]
+    HASHED.with(|n| n.set(n.get() + 1));
     let mut h = std::collections::hash_map::DefaultHasher::new();
     hash_value(v, &mut h);
     h.finish()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many values `hash_of` hashed on this thread (the tests' count of the work per change).
+    static HASHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `Value::Null`'s hash, which a held field that was null has (absent and null are the same row).
+fn null_hash() -> u64 {
+    static NULL: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *NULL.get_or_init(|| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        hash_value(&Value::Null, &mut h);
+        h.finish()
+    })
+}
+
+#[cfg(all(test, acpmux_tests_server))]
+fn hashed() -> usize {
+    HASHED.with(std::cell::Cell::get)
 }
 
 fn shape_of(v: &Value) -> Shape {
@@ -118,26 +147,32 @@ fn shape_of(v: &Value) -> Shape {
     }
 }
 
-/// What takes `old` to `new`, as a merge patch; None when nothing changed.
-fn diff(old: &Shape, new: &Value) -> Option<Value> {
-    match (old, new) {
-        (Shape::Object(held), Value::Object(now)) => {
+/// What takes `old` to `new`, as a merge patch; None when nothing changed. `shape` is `new`'s
+/// (`shape_of`), which the connection keeps next: compared hash to hash, so a row is hashed once
+/// per change, not again here (each watcher hashed every row twice, about half of `send_row` with
+/// 25 chats streaming).
+fn diff(old: &Shape, shape: &Shape, new: &Value) -> Option<Value> {
+    match (old, shape, new) {
+        (Shape::Object(held), Shape::Object(shapes), Value::Object(now)) => {
             let mut patch = Map::new();
             for (k, v) in now {
-                match held.get(k) {
-                    Some(was) => {
-                        if let Some(p) = diff(was, v) {
+                match (held.get(k), shapes.get(k)) {
+                    (Some(was), Some(is)) => {
+                        if let Some(p) = diff(was, is, v) {
                             patch.insert(k.clone(), p);
                         }
                     }
+                    (Some(_), None) => {
+                        patch.insert(k.clone(), v.clone());
+                    }
                     // Absent and null are the same row.
-                    None if v.is_null() => {}
-                    None => {
+                    (None, _) if v.is_null() => {}
+                    (None, _) => {
                         patch.insert(k.clone(), v.clone());
                     }
                 }
             }
-            let null = hash_of(&Value::Null);
+            let null = null_hash();
             for (k, was) in held {
                 let was_null = matches!(was, Shape::Leaf(h) if *h == null);
                 if !now.contains_key(k) && !was_null {
@@ -146,14 +181,13 @@ fn diff(old: &Shape, new: &Value) -> Option<Value> {
             }
             (!patch.is_empty()).then_some(Value::Object(patch))
         }
-        (Shape::Array(held), Value::Array(now)) => {
-            let hashes: Vec<u64> = now.iter().map(hash_of).collect();
-            if *held == hashes {
+        (Shape::Array(held), Shape::Array(hashes), Value::Array(now)) => {
+            if held == hashes {
                 return None;
             }
-            Some(splice(held, &hashes, now).unwrap_or_else(|| new.clone()))
+            Some(splice(held, hashes, now).unwrap_or_else(|| new.clone()))
         }
-        (Shape::Leaf(h), v) if !v.is_object() && !v.is_array() && *h == hash_of(v) => None,
+        (Shape::Leaf(h), Shape::Leaf(is), _) if h == is => None,
         _ => Some(new.clone()),
     }
 }
@@ -234,8 +268,10 @@ impl SentRows {
                 && !now.contains_key(KEPT_WHEN_LEFT_OUT)
                 && let Some(chart) = held.remove(KEPT_WHEN_LEFT_OUT)
             {
-                let patch = diff(&sent.shape, row);
-                now.insert(KEPT_WHEN_LEFT_OUT.to_owned(), chart);
+                let patch = diff(&sent.shape, &shape, row);
+                if let Shape::Object(now) = &mut shape {
+                    now.insert(KEPT_WHEN_LEFT_OUT.to_owned(), chart);
+                }
                 sent.row_seq += 1;
                 sent.shape = shape;
                 sent.used = used;
@@ -244,7 +280,7 @@ impl SentRows {
                     row_seq: sent.row_seq,
                 };
             }
-            let patch = diff(&sent.shape, row).unwrap_or_else(|| json!({}));
+            let patch = diff(&sent.shape, &shape, row).unwrap_or_else(|| json!({}));
             sent.row_seq += 1;
             sent.shape = shape;
             sent.used = used;

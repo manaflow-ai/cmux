@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '92b7293ac6a562399452fd3771491bc6d14bdf1533034662bcc0b9cd9267c580'
+IR_SHA256 = '275ce22ae7599b4946280ea15c3356751d4ca20d5a17d023df412fe1ba4d3750'
 
 
 @dataclass(frozen=True)
@@ -395,6 +395,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'close_sizing': CommandFieldMetadata(None, 'close-sizing-policy-v1'),
             'end_terminals': CommandFieldMetadata(12, 'batch-close-v1'),
             'pane': CommandFieldMetadata(None, None),
         },
@@ -444,6 +445,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'close_sizing': CommandFieldMetadata(None, 'close-sizing-policy-v1'),
             'surface': CommandFieldMetadata(None, None),
         },
     ),
@@ -455,6 +457,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'close_sizing': CommandFieldMetadata(None, 'close-sizing-policy-v1'),
             'end_terminals': CommandFieldMetadata(12, 'batch-close-v1'),
             'group': CommandFieldMetadata(None, None),
         },
@@ -467,6 +470,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'close_sizing': CommandFieldMetadata(None, 'close-sizing-policy-v1'),
             'end_terminals': CommandFieldMetadata(None, None),
             'expected_generation': CommandFieldMetadata(None, None),
             'expected_revision': CommandFieldMetadata(None, None),
@@ -2253,6 +2257,7 @@ COMMANDS = {
             'group': CommandFieldMetadata(None, None),
             'pane': CommandFieldMetadata(None, None),
             'ratio': CommandFieldMetadata(None, None),
+            'sizing': CommandFieldMetadata(None, 'split-sizing-policy-v1'),
             'transaction': CommandFieldMetadata(None, None),
         },
     ),
@@ -2302,8 +2307,10 @@ COMMANDS = {
             'edge': CommandFieldMetadata(None, None),
             'keep_focus': CommandFieldMetadata(12, 'tab-split-keep-focus-v1'),
             'pane': CommandFieldMetadata(None, None),
+            'pane_id': CommandFieldMetadata(12, 'tab-split-client-pane-v1'),
             'ratio': CommandFieldMetadata(None, None),
             'respawn': CommandFieldMetadata(12, 'tab-split-respawn-v1'),
+            'sizing': CommandFieldMetadata(None, 'split-sizing-policy-v1'),
             'surface': CommandFieldMetadata(None, None),
             'transaction': CommandFieldMetadata(None, None),
         },
@@ -3450,6 +3457,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'expected_layout_revision': CommandFieldMetadata(None, 'layout-revision-fence-v1'),
             'transaction': CommandFieldMetadata(None, None),
             'values': CommandFieldMetadata(None, None),
         },
@@ -3518,6 +3526,7 @@ COMMANDS = {
         None,
         {
             'column': CommandFieldMetadata(None, None),
+            'expected_layout_revision': CommandFieldMetadata(None, 'layout-revision-fence-v1'),
             'fit': CommandFieldMetadata(None, None),
             'heights': CommandFieldMetadata(None, None),
             'transaction': CommandFieldMetadata(None, None),
@@ -3597,6 +3606,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'expected_layout_revision': CommandFieldMetadata(None, 'layout-revision-fence-v1'),
             'ratio': CommandFieldMetadata(None, None),
             'split': CommandFieldMetadata(None, None),
             'transaction': CommandFieldMetadata(9, 'layout-undo-v1'),
@@ -3673,6 +3683,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'expected_layout_revision': CommandFieldMetadata(None, 'layout-revision-fence-v1'),
             'pane': CommandFieldMetadata(None, None),
             'transaction': CommandFieldMetadata(9, 'layout-undo-v1'),
             'width': CommandFieldMetadata(None, None),
@@ -3760,6 +3771,7 @@ COMMANDS = {
             'end_terminals': CommandFieldMetadata(12, 'terminal-reap-v1'),
             'force': CommandFieldMetadata(10, 'daemon-handoff-force-v1'),
             'generation': CommandFieldMetadata(None, None),
+            'hand_listener_to': CommandFieldMetadata(12, 'daemon-takeover-v1'),
             'if_idle': CommandFieldMetadata(12, 'daemon-stop-if-idle-v1'),
             'keep_layout': CommandFieldMetadata(12, 'end-terminals-keep-layout-v1'),
             'pid': CommandFieldMetadata(None, None),
@@ -3813,6 +3825,7 @@ COMMANDS = {
             'pane_id': CommandFieldMetadata(12, 'split-client-keys-v1'),
             'rows': CommandFieldMetadata(None, None),
             'shell_args': CommandFieldMetadata(12, 'terminal-shell-args-v1'),
+            'sizing': CommandFieldMetadata(None, 'split-sizing-policy-v1'),
             'split_id': CommandFieldMetadata(12, 'split-client-split-id-v1'),
             'tab_id': CommandFieldMetadata(12, 'split-client-keys-v1'),
             'terminal_id': CommandFieldMetadata(12, 'terminal-placement-env-v1'),

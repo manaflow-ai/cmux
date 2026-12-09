@@ -50,7 +50,7 @@ export function SubagentStartedLine({ row }: { row: AcpmuxRow }) {
       fallback={SUBAGENT_FALLBACK}
     />
   );
-  // Three or more at once (startedLineCrowd.experiment.ts; Leo, 2026-11-22: "this is so fucking
+  // Three or more at once (startedLineCrowd.experiment.ts; Leo, 2026-11-22: "this is so
   // awkward as ui"): seven chips on one line were a letter or two each, so the crowd reads as a count.
   if (agents.length >= STARTED_CROWD_FROM && crowdArm !== "chips") {
     const sentence = t(lineKey, { name: list.format(allNames) });

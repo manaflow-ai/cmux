@@ -264,11 +264,60 @@ export class ProviderUnfinished extends Error {
  */
 export const PROVIDER_STALL_MS = 5_000;
 
+/**
+ * A create call this slow means the provider is overloaded (a healthy create returns in about 0.5 s), and a guest
+ * restored under that load may miss the listen poll and the ready wait with nothing wrong in the image. Rolls
+ * 46720613237 and 46766938096 (2026-12-01) each failed daemon-listening on one such clone (creates of 134 s and 74 s,
+ * first exec 2.5 s and 2.1 s after), while every clone from a create under 30 s in those rolls listened. Such a clone is
+ * replaced like a stalled one, and the replacement must pass.
+ */
+export const PROVIDER_SLOW_CREATE_MS = 30_000;
+
+/** How often keepClonesAwake sends each kept clone's network some traffic: well inside the provider's 300 s idle pause. */
+export const CLONE_KEEPALIVE_MS = 60_000;
+
+/** One short outbound request: the provider's idle pause counts network traffic, not execs (inventory.ts, #63475). */
+export const CLONE_KEEPALIVE_COMMAND = "curl -sS -o /dev/null --max-time 10 -I https://github.com || true";
+
+/**
+ * Keeps the smoke's kept clones off the provider's network-idle pause (HARNESS_IDLE_TIMEOUT_SECONDS, at most 300 s)
+ * until stop() is called. Under a slow provider the clone loop alone outlasts it: roll 46731406561's clone 1 was last
+ * used at 20:54:44 and next at 21:01:45, roll 46720613237's at 19:08:10 and 19:19:22. Each found its clone paused, and
+ * the start that the identity exec needed was refused ("placement rejected: storage start admission ..." and "cold
+ * backing start capacity reached"), failing the image on the provider's capacity. Clones in `skip` (clone 1 during
+ * its measured idle window) get nothing. A failed keepalive is logged, never thrown: the check that uses the clone
+ * judges it.
+ */
+export function keepClonesAwake(
+  clones: readonly Clone[],
+  skip: ReadonlySet<string>,
+  deps: { exec?: (vm: Vm, command: string) => Promise<unknown>; everyMs?: number; log?: (line: string) => void } = {},
+): { stop: () => Promise<void> } {
+  const exec = deps.exec ?? ((vm: Vm, command: string) => run(vm, command, 30_000));
+  const log = deps.log ?? ((line: string) => console.log(line));
+  let stopped = false;
+  let wake: () => void = () => {};
+  const loop = (async () => {
+    while (!stopped) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, deps.everyMs ?? CLONE_KEEPALIVE_MS);
+        wake = () => { clearTimeout(timer); resolve(); };
+      });
+      if (stopped) break;
+      await Promise.all(clones.filter((c) => !skip.has(c.vmId)).map((c) =>
+        exec(c.vm, CLONE_KEEPALIVE_COMMAND).catch((error: unknown) => log(`WARN keepalive ${c.vmId}: ${String(error).slice(0, 200)}`))));
+    }
+  })();
+  return { stop: async () => { stopped = true; wake(); await loop; } };
+}
+
 /** Why a clone whose daemon missed the listen poll is the provider's stall, or undefined when it is the image's. */
 export function providerStall(createApiMs: number, createToFirstExecMs: number, listenCode: number): string | undefined {
+  if (listenCode === 0) return undefined;
   const firstExecAfterCreate = createToFirstExecMs - createApiMs;
-  if (listenCode === 0 || firstExecAfterCreate <= PROVIDER_STALL_MS) return undefined;
-  return `guest stalled: first exec ${firstExecAfterCreate} ms after the create returned, then no daemon listening in the 30 s poll`;
+  if (firstExecAfterCreate > PROVIDER_STALL_MS) return `guest stalled: first exec ${firstExecAfterCreate} ms after the create returned, then no daemon listening in the 30 s poll`;
+  if (createApiMs > PROVIDER_SLOW_CREATE_MS) return `provider overloaded: the create call took ${createApiMs} ms, then no daemon listening in the 30 s poll`;
+  return undefined;
 }
 
 const providerUnfinished =(clone: Clone | undefined, step: string) => (error: unknown): never => {
@@ -690,11 +739,14 @@ export async function smoke(options: { snapshotId: string; tag: string; clones: 
   const report: Report = { snapshotId: options.snapshotId, checks: {}, pending: PENDING_BIND_AGENT_CHECKS };
   const kept: Clone[] = [];
   const rows: Array<Record<string, number | string>> = [];
+  const idleSkip = new Set<string>();
+  let keepalive: { stop: () => Promise<void> } | undefined;
   try {
     // One at a time: creating them at once made every create wait about 13 s at the provider (run
     // 42012003953, against about 0.5 s each one by one), and create latency is what this measures.
     const budget = { left: PROVIDER_RETRIES, unfinished: [] as string[] };
     report.providerUnfinished = budget.unfinished;
+    keepalive = keepClonesAwake(kept, idleSkip);
     for (let i = 1; i <= options.clones; i++) {
       const { clone, row } = await measureCloneRetrying(
         (attempt) => measureClone(fs, ledger, `cmuxnp-dev-vmimg-${options.tag}-smoke-${i}${attempt ? `r${attempt}` : ""}`, options.snapshotId),
@@ -779,7 +831,15 @@ export async function smoke(options: { snapshotId: string; tag: string; clones: 
         check(report, "edge-rule-resolve", false, `edge-rule clone failed: ${String(error).slice(0, 400)}`);
       });
     };
-    await Promise.all([timed("idleClone1Ms", () => idlePhase(kept[0].vm, report, options.idleSeconds))(), timed("checksClone2Ms", onClone2)(),
+    await Promise.all([timed("idleClone1Ms", async () => {
+      // Its idle window measures wakeups with nothing touching the clone; the keepalive resumes after it.
+      idleSkip.add(kept[0].vmId);
+      try {
+        await idlePhase(kept[0].vm, report, options.idleSeconds);
+      } finally {
+        idleSkip.delete(kept[0].vmId);
+      }
+    })(), timed("checksClone2Ms", onClone2)(),
       ...(rebindClone ? [timed("rebindClone3Ms", () => daemonRebindHold(rebindClone.vm, report))()] : []),
       ...(options.agentProbe ? [timed("edgeRuleCloneMs", edgeRule)()] : [])]);
     report.phasesMs = phases;
@@ -797,6 +857,7 @@ export async function smoke(options: { snapshotId: string; tag: string; clones: 
     report.error = String(error);
     console.error(`SMOKE FAILED: ${report.error}`);
   } finally {
+    await keepalive?.stop();
     for (const c of kept) await deleteVm(c.vm, c.vmId, c.name, ledger);
     // A clone whose worker failed after its create is in the ledger but not in `kept`.
     for (const row of ledger.live().filter((r) => r.kind === "vm" && r.name.startsWith(`cmuxnp-dev-vmimg-${options.tag}-smoke-`))) {

@@ -56,7 +56,7 @@ pub fn run(a: &ForkMergeArgs) -> anyhow::Result<()> {
             if let Some(bytes) = fork_merge::pack(&a.checkout, &need(&a.base, "base")?, &branch)
                 .map_err(anyhow::Error::msg)?
             {
-                std::fs::write(&out, bytes)?;
+                crate::home_fs::write(&out, bytes)?;
                 println!("{branch}");
             }
         }

@@ -176,6 +176,8 @@ impl AcpmuxOwner {
             sources: Some(Sources {
                 npm: format!("{}/npm", registry.url),
                 brew: format!("{}/brew", registry.url),
+                antigravity: format!("{}/antigravity", registry.url),
+                claude: format!("{}/claude", registry.url),
             }),
             ..Settings::default()
         });

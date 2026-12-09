@@ -17,9 +17,39 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "acpmux")
 @MainActor
 @Observable
 public final class AcpmuxHub {
-    /// Every chat the watch reported, newest page first (`AcpmuxHub+SessionPages.swift`): ready
-    /// with the first page, the rest read after it.
-    public internal(set) var sessions: [String: AcpmuxSession] = [:]
+    /// The chats the watch reported, newest page first (`AcpmuxHub+SessionPages.swift`): ready
+    /// with the first page, the rest read after it. At most ``AcpmuxSessionCap/limit`` of them
+    /// (`AcpmuxHub+SessionCap.swift`): open, pinned and waiting chats, then the newest.
+    public internal(set) var sessions: [String: AcpmuxSession] = [:] {
+        didSet {
+            // Rows let go for the cap are no change of any chat (``capSessions(protecting:)``).
+            guard !evicting else { return }
+            listRevision &+= 1
+            sessionChanges.note(listRevision, noting)
+            noting = nil
+        }
+    }
+    /// Moves on every change of `sessions`: a list of the hub's chats (Agent Chats) asks
+    /// ``changedSessions(since:)`` which ones changed.
+    public private(set) var listRevision = 0
+    /// Which chat each `listRevision` was about (``changedSessions(since:)``).
+    @ObservationIgnored private var sessionChanges = AcpmuxSessionChanges()
+    /// The one chat the write of `sessions` under way is about (``setSession(_:_:)``); nil: a page
+    /// or a whole list.
+    @ObservationIgnored private var noting: String?
+
+    /// Writes one chat's row (nil: lets it go), noted as a change of that chat alone.
+    func setSession(_ id: String, _ session: AcpmuxSession?) {
+        noting = id
+        sessions[id] = session
+    }
+
+    /// The chats `sessions` changed for after `revision` (a past ``listRevision``): what a list that
+    /// shows them patches by id. Nil when that can't be said (a page or a whole list landed since,
+    /// or it is older than what is kept): the list takes every row it shows again.
+    public func changedSessions(since revision: Int) -> Set<String>? {
+        sessionChanges.since(revision)
+    }
     public private(set) var isReady = false
     /// A failure binding the channel (shown in diagnostics).
     public private(set) var lastError: String?
@@ -31,8 +61,16 @@ public final class AcpmuxHub {
     /// coordinator opens a fresh `acpmux` channel on the same link and binds it. Nil: no recovery,
     /// a stalled read fails at its deadline as before.
     @ObservationIgnored public var onStall: (@MainActor () async -> Void)?
+    /// The channel failed to bind or closed under a link that may still be up (I62: agents stayed
+    /// "not connected" until the person retried or the link redialed). The live coordinator opens a
+    /// fresh `acpmux` channel on the same link, again with backoff, until one is ready. Not said for
+    /// an unbind, a newer bind, a cancelled bind, or a pairing that failed. Nil: nothing reopens it.
+    @ObservationIgnored public var onDown: (@MainActor () -> Void)?
     /// The one recovery running now; every stalled read waits on it rather than starting its own.
     @ObservationIgnored var recovering: Task<Void, Never>?
+    /// The probe of a stalled channel under way (`AcpmuxHub+Steady.swift`), shared by every read
+    /// that stalled on that channel.
+    @ObservationIgnored var probing: (channel: ObjectIdentifier, task: Task<Bool, Never>)?
     /// Requests ride out a reconnect (wait for the next ready channel) and retry an idempotent read
     /// once on a fresh channel. False: the old behavior, failing at once (the bench's baseline).
     @ObservationIgnored var steadyReads = true
@@ -50,6 +88,10 @@ public final class AcpmuxHub {
     @ObservationIgnored private(set) var startedHere: [String] = []
 
     func forgetStartedHere(_ sessionID: String) { startedHere.removeAll { $0 == sessionID } }
+    /// The Mac's refusals of picks for chats not open here yet (``noteRefusedPicks(_:session:)``).
+    @ObservationIgnored var refusedPicks: [(session: String, messages: [String])] = []
+    /// Whether a chat of `sessionID` is open now (one of its sources has a reader).
+    func isOpen(_ sessionID: String) -> Bool { (sources[sessionID] ?? []).contains { $0.source?.hasReaders == true } }
 
     /// Sessions whose first message this phone is sending (New Task), until that send ends
     /// (its turn finished, or it failed). Observed: the chat leaves its starting state with it.
@@ -62,8 +104,9 @@ public final class AcpmuxHub {
     }
     func endFirstPrompt(_ sessionID: String) { firstPromptsInFlight.removeAll { $0 == sessionID } }
 
-    /// Notes a session this phone started (`session/new`); the newest 32 are kept.
-    func noteStartedHere(_ sessionID: String) {
+    /// Notes a session this phone started (`session/new`, or the Mac's app-tab start); the newest
+    /// 32 are kept. A message sent to it before its attach catches up shows at once (I62).
+    public func noteStartedHere(_ sessionID: String) {
         startedHere.removeAll { $0 == sessionID }
         startedHere.append(sessionID)
         if startedHere.count > 32 { startedHere.removeFirst(startedHere.count - 32) }
@@ -77,9 +120,31 @@ public final class AcpmuxHub {
     /// acpmux dropped notices since this connection's watch began (`_acpmux/lagged` with
     /// `dropped`): a chat's notice may be lost, so the rest's end lets no chat go on its account.
     @ObservationIgnored var droppedSinceWatch = false
-    /// Every chat of the Mac is in `sessions` (the whole list was read on this connection). A
-    /// chat not in `sessions` before then may be one of the older ones still being read.
+    /// Every chat of the Mac is in `sessions` (the whole list was read on this connection, and
+    /// none let go for the cap since). A chat not in `sessions` otherwise may be one of the older
+    /// ones still being read, or one the cap let go (``isMissing(_:)`` says it is gone).
     public internal(set) var listWhole = false
+    /// The hub holds at most ``AcpmuxSessionCap/limit`` chats (MEM-CAP). Off for a Cloud machine's
+    /// hub, whose Cloud chats list draws every row it holds.
+    @ObservationIgnored public var capsSessions = true
+    /// The list's later pages are being read on this connection (``readRest(after:on:firstPage:timeout:)``):
+    /// pinned chats wait for its end, which reads the ones it did not list.
+    @ObservationIgnored var readingRest = false
+    /// The write of `sessions` under way only lets rows go for the cap (``capSessions(protecting:)``).
+    @ObservationIgnored var evicting = false
+    /// Rows let go for the cap since launch (tests, telemetry).
+    @ObservationIgnored var evictedCount = 0
+    /// When a notice last told the hub of each held chat: the cap keeps what it heard of last.
+    @ObservationIgnored var heard: [String: Date] = [:]
+    /// The ids screens pin (``pin(_:for:)``).
+    @ObservationIgnored var pins = AcpmuxSessionPins()
+    /// Pinned ids the Mac has no chat for (``isMissing(_:)``); observed: a screen says so.
+    var missingIDs: Set<String> = []
+    /// Pinned ids being read by id (``isResolving(_:)``); observed: a screen waits on them.
+    var resolvingIDs: Set<String> = []
+    /// Pinned ids whose last read by id failed, and when: a pass waits
+    /// ``AcpmuxSessionCap/unreadRetry`` before asking again.
+    @ObservationIgnored var unreadSince: [String: Date] = [:]
     /// Where each chat keeps its newest records on this phone (nil: none kept, as in tests and
     /// Cloud chats). Set by the live coordinator before any chat opens.
     @ObservationIgnored public var transcriptCache: AgentTranscriptCache?
@@ -90,12 +155,6 @@ public final class AcpmuxHub {
     @ObservationIgnored public var approver: Approver?
     /// The daemon run that approvals bind (`initialize` `_meta.acpmux.personInstance`).
     @ObservationIgnored private var personInstance: String?
-    /// This phone's Full-access setting (Settings > Devices on the Mac) covers this connection
-    /// (`initialize` `_meta.acpmux.fullAccess`; false when the Mac's acpmux does not say). The
-    /// mode menus then offer the harness's Full access mode too; acpmux still decides each
-    /// switch. acpmux sends no notice when the setting changes: a refusal turns it off here,
-    /// and the next connection reads it again.
-    public private(set) var fullAccess = false
     /// The protocol surfaces the Mac's acpmux serves (`initialize` `_meta.acpmux.capabilities`,
     /// acpmux `capabilities.rs`); empty until this connection initializes.
     @ObservationIgnored private(set) var capabilities: Set<String> = []
@@ -142,12 +201,16 @@ public final class AcpmuxHub {
         case permissionResolved(sessionID: String)
         /// Every session, as the watch reported them on (re)connecting.
         case sessionsLoaded([AcpmuxSession])
+        /// Sessions read by id because a screen pinned them (``AcpmuxHub/pin(_:for:)``): their rows
+        /// as the Mac has them now. Not news about them (the Feed adds no card); every other
+        /// session stands.
+        case sessionsRead([AcpmuxSession])
     }
 
     private struct WeakSource { weak var source: AcpmuxSessionSource? }
     /// A chat with an expired replay cache may still have an open reader. Keep routing
     /// to it while a new reader loads its own complete snapshot from the Mac.
-    private var liveSources: [AcpmuxSessionSource] {
+    var liveSources: [AcpmuxSessionSource] {
         sources.values.flatMap { $0.compactMap(\.source) }
     }
 
@@ -167,11 +230,17 @@ public final class AcpmuxHub {
         purgedSinceWatch = []
         droppedSinceWatch = false
         listWhole = false
+        readingRest = false
+        // Reads by id under way belong to the old connection: this one reads its pins again.
+        if !resolvingIDs.isEmpty { resolvingIDs = [] }
+        // What the old connection found missing may have come back while the phone was away:
+        // this connection's list read (or a read by id) says again.
+        if !missingIDs.isEmpty { missingIDs = [] }
+        unreadSince = [:]
         if let old = connection { Task { await old.close() } }
         connection = nil
         isReady = false
         lastError = nil
-        fullAccess = false
         for source in liveSources { source.linkDown() }
         guard let channel else { return }
         let connection = AcpmuxConnection(channel: channel, held: gate != nil)
@@ -188,11 +257,11 @@ public final class AcpmuxHub {
             guard !Task.isCancelled, let self, self.connection === connection else { return }
             self.connection = nil
             self.isReady = false
-            self.fullAccess = false
             self.lastError = self.lastError ?? "acpmux channel closed"
             ConnectivityTelemetry.shared.record(.hub, "channel_closed", outcome: .failure,
                                                 fields: ["last_error": .text(self.lastError ?? "")])
             for source in self.liveSources { source.linkDown() }
+            self.onDown?()
         }
         do {
             // `initialize` and the first page go out together: acpmux answers a connection's
@@ -216,7 +285,6 @@ public final class AcpmuxHub {
             await connection.admit()
             let initialized = try await Self.reply(connection, initializeID, "initialize", timeout: requestTimeout)
             personInstance = initialized["_meta"]?["acpmux"]?["personInstance"]?.stringValue
-            fullAccess = initialized["_meta"]?["acpmux"]?["fullAccess"] == .bool(true)
             capabilities = Set((initialized["_meta"]?["acpmux"]?["capabilities"]?.arrayValue ?? []).compactMap(\.stringValue))
             let page = try await Self.reply(connection, pageID, "_acpmux/watch", timeout: requestTimeout)
             let first = (rows: try AcpmuxConnection.pageRows(page), cursor: try AcpmuxConnection.nextCursor(page))
@@ -231,15 +299,21 @@ public final class AcpmuxHub {
             log.info("acpmux ready, \(next.count, privacy: .public) sessions")
             ConnectivityTelemetry.shared.record(.hub, "ready", outcome: .success, fields: [
                 "sessions": .number(Double(next.count)),
-                "full_access": .flag(fullAccess),
+                // The Mac's own Full-access setting for this phone, for diagnosis only: the phone
+                // filters nothing by it (T45); the Mac decides each request.
+                "full_access": .flag(initialized["_meta"]?["acpmux"]?["fullAccess"] == .bool(true)),
                 "capabilities": .number(Double(capabilities.count)),
             ], detail: capabilities.sorted().joined(separator: ","))
             for source in liveSources { source.linkUp() }
             onWatchEvent?(.sessionsLoaded(Array(next.values)))
             if let cursor = first.cursor {
+                readingRest = true
                 restOfList = Task { [weak self] in
                     await self?.readRest(after: cursor, on: connection, firstPage: firstIDs, timeout: requestTimeout)
                 }
+            } else {
+                // The whole list: a pinned chat it does not hold is missing.
+                resolvePins()
             }
             // With a cursor, only the page's chats: older rows kept from the last connection carry
             // a stale `lastSeq`; the rest seeds the others once read.
@@ -248,8 +322,9 @@ public final class AcpmuxHub {
         } catch {
             guard self.connection === connection else { return }
             self.connection = nil
+            readingRest = false
+            restOfList?.cancel()
             isReady = false
-            fullAccess = false
             lastError = LinkController.reason(error)
             for source in liveSources { source.linkDown() }
             await connection.close()
@@ -260,6 +335,7 @@ public final class AcpmuxHub {
                 ConnectivityTelemetry.shared.record(.hub, "bind_failed", outcome: .failure,
                                                     fields: ["error_code": code, "reason": .text(lastError ?? "")],
                                                     detail: String(describing: error))
+                onDown?()
             }
         }
     }
@@ -268,8 +344,11 @@ public final class AcpmuxHub {
     /// notifies `permission_pending` only for new ones, so read each waiting
     /// session's permission records and report those with no decision.
     /// `among`: only those chats (nil: every chat).
+    /// In list order, newest first (``seedOrder(_:)``): the Feed puts each ask it is told of above
+    /// the ones before it, so the same chats make the same Feed on every launch.
     func seedPending(_ connection: AcpmuxConnection, requestTimeout: Duration, among: Set<String>? = nil) async {
-        for session in sessions.values where session.pendingPermissions > 0 && among.map({ $0.contains(session.id) }) != false {
+        let waiting = sessions.values.filter { session in session.pendingPermissions > 0 && among.map({ $0.contains(session.id) }) != false }
+        for session in Self.seedOrder(waiting) {
             guard !Task.isCancelled, self.connection === connection else { return }
             guard let page = try? await connection.request("_acpmux/events", .object([
                 "sessionId": .string(session.id),
@@ -286,6 +365,16 @@ public final class AcpmuxHub {
                       let request = record["msg"]?["request"] else { continue }
                 onWatchEvent?(.permissionPending(sessionID: session.id, permissionID: id, request: request))
             }
+        }
+    }
+
+    /// Chats in the order acpmux lists them, newest first (`updatedAt`, then the turn's end; ties
+    /// by id). The hub holds its rows in a dictionary, whose order changes from launch to launch.
+    static func seedOrder(_ sessions: [AcpmuxSession]) -> [AcpmuxSession] {
+        sessions.sorted { lhs, rhs in
+            let l = lhs.updatedAt ?? lhs.lastTurnEndedAt ?? .distantPast
+            let r = rhs.updatedAt ?? rhs.lastTurnEndedAt ?? .distantPast
+            return l != r ? l > r : lhs.id < rhs.id
         }
     }
 
@@ -367,12 +456,14 @@ public final class AcpmuxHub {
         if let source = existing.last(where: { !$0.replay.requiresResync }) { return source }
         let source = AcpmuxSessionSource(hub: self, sessionID: sessionID, summary: summary)
         sources[sessionID] = (existing + [source]).map { WeakSource(source: $0) }
+        // An open chat stays held (MEM-CAP): one the hub does not hold is read by id.
+        if sessions[sessionID] == nil { resolvePins() }
         return source
     }
 
     // A retained source can have readers using a freshly attached replay generation.
     // Session actions must reach them as well as readers of the original generation.
-    fileprivate func emitLocal(_ event: AgentSessionEvent, sessionID: String) {
+    func emitLocal(_ event: AgentSessionEvent, sessionID: String) {
         for entry in sources[sessionID] ?? [] { entry.source?.receiveLocal(event) }
     }
 
@@ -512,6 +603,21 @@ public final class AcpmuxHub {
         text.count <= max ? text : String(text.prefix(max - 1)) + "…"
     }
 
+    /// Records the person's Trust Folder for `cwd` (acpmux `acp.trust.set`, level `trusted`), the
+    /// answer to the trust question the Mac's pane asks before an agent starts in a folder nobody
+    /// answered for. The phone answers it itself (T45); a refusal the Mac sends is thrown as it comes.
+    public func trustFolder(_ cwd: String) async throws {
+        _ = try await request("acp.trust.set", .object(["cwd": .string(cwd), "level": .string("trusted")]))
+    }
+
+    /// Whether the person marked `cwd` Don't Trust (acpmux `acp.trust.get`: its own decision,
+    /// `untrusted`); the phone then asks no trust question over that answer (T45 review).
+    public func isMarkedUntrusted(_ cwd: String) async throws -> Bool {
+        let answer = try await request("acp.trust.get", .object(["cwd": .string(cwd)]))
+        guard case .bool(true)? = answer["decided"] else { return false }
+        return answer["level"]?.stringValue == "untrusted"
+    }
+
     /// Declines a question (its reject option). A phone may always decline,
     /// while an answer needs the Mac's person proof.
     public func decline(_ question: AgentQuestion) async throws {
@@ -520,14 +626,6 @@ public final class AcpmuxHub {
         }
         let params = try AcpmuxRecords.convert(reply.params, to: JSONValue.self)
         _ = try await request("_acpmux/permission_respond", params)
-    }
-
-    /// acpmux refused a request for this phone's Full-access setting (`remote.full_access_required`:
-    /// turned off on the Mac since this connection's `initialize`): every chat's menu hides the
-    /// Full access mode again.
-    func fullAccessRefused() {
-        fullAccess = false
-        for source in liveSources { source.fullAccessChanged(false) }
     }
 
     private func handle(_ notification: AcpmuxConnection.Notification) {
@@ -540,15 +638,32 @@ public final class AcpmuxHub {
             }
         case "_acpmux/session_changed":
             guard let value = params["session"], let session = AcpmuxSession(value) else { return }
-            sessions[session.id] = session
+            let changed = sessions[session.id] != session
+            let added = sessions[session.id] == nil
+            setSession(session.id, session)
             toldSinceWatch.insert(session.id)
+            heard[session.id] = Date()
+            if missingIDs.contains(session.id) { missingIDs.remove(session.id) }
+            // A chat the hub did not hold (new, or one the cap let go): the oldest go past the cap.
+            // Not for a purge: its row leaves below, so the held rows did not grow.
+            if added, params["kind"]?.stringValue != "purged" { capSessions() }
             let kind = params["recordKind"]?.stringValue ?? params["kind"]?.stringValue ?? ""
             let seq = Int(params["seq"]?.numberValue ?? 0)
+            // A title generated after the chat opened names it in the open chat too.
+            if changed, let name = session.chatName { emitLocal(.update(.sessionInfo(title: name)), sessionID: session.id) }
+            // The mode the chat runs in, as its row says (what the Mac's composer shows): a pick from
+            // this phone, the Mac or a policy writes a `mode` record, which the chat's own stream never
+            // carries (acpmux leaves it out of `transcript`); its row comes here.
+            if let mode = Self.rowModeID(value) {
+                for entry in sources[session.id] ?? [] { entry.source?.follow(modeID: mode) }
+            }
             onWatchEvent?(.sessionChanged(session, recordKind: kind, seq: seq))
             if params["kind"]?.stringValue == "permission_resolved" { onWatchEvent?(.permissionResolved(sessionID: session.id)) }
             if params["kind"]?.stringValue == "purged" {
-                sessions[session.id] = nil
+                setSession(session.id, nil)
+                heard[session.id] = nil
                 purgedSinceWatch.insert(session.id)
+                if kept.contains(session.id) { missingIDs.insert(session.id) }
             }
         case "_acpmux/permission_pending":
             guard let sessionID, let permissionID = params["permissionId"]?.stringValue, let request = params["request"] else { return }
@@ -575,6 +690,13 @@ public final class AcpmuxHub {
             break
         }
     }
+
+    /// A chat row's mode: its `currentModeId`, else its `modes`' (the Mac's composer reads the
+    /// row the same way, direct.ts `liveModes`). Nil when the row names none.
+    nonisolated static func rowModeID(_ row: JSONValue) -> String? {
+        let mode = row["currentModeId"]?.stringValue ?? row["modes"]?["currentModeId"]?.stringValue
+        return mode?.isEmpty == false ? mode : nil
+    }
 }
 
 /// `AgentSessionSource` over acpmux: attach with the event stream, page
@@ -589,8 +711,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// Readers whose stream is still open (``events()``): a chat closing ends its stream, and
     /// with none left nothing waits for an older page (``readerLeft()``).
     private var readers = 0
+    var hasReaders: Bool { readers > 0 }
     fileprivate var replay = AcpmuxReplay<AgentSessionEvent>(limit: AcpmuxSessionSource.replayEventLimit)
     private var lastSeq = 0
+    /// The chat keeps the name its chat showed (acpmux titles.rs `KEPT`, a fork's title): its agent's own
+    /// title events never rename it here, as acpmux never takes them for it.
+    private var keepsName = false
     private var attached = false
     /// The phone started this session moments ago (``AcpmuxHub/noteStartedHere(_:)``).
     public var isStarting: Bool { hub?.startedHere.contains(sessionID) == true }
@@ -611,6 +737,15 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     static let replayEventLimit = 4_096
     /// The most records one history read returns.
     static let pageSize = 400
+    /// Where a page record starts in the log: its own seq, or for a streamed reply's chunks that
+    /// acpmux joined into one record (`joinChunks`, cmux-tui acpmux `hub/chunk_join.rs`) the seq
+    /// of the first of them. The page before a record ends before this. The open and the older
+    /// pages ask for joined chunks: as logged, a few words a record, the open's page of a chat
+    /// whose newest turn was short after one long answer held that short turn alone (Aziz,
+    /// 2026-12-06). An older Mac ignores the ask and sends each chunk, as before.
+    static func firstSeq(_ record: JSONValue) -> Double? {
+        record["msg"]?["_joinedFrom"]?.numberValue ?? record["seq"]?.numberValue
+    }
     /// The open's byte cap, as the Mac's agent pane opens: a long chat draws its newest records
     /// after one small read. It used to read 2000 records in five round trips first (1.3-4.3 MB
     /// on the Mac's long chats), and a page that timed out threw the whole read away.
@@ -726,16 +861,32 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         endHistory()
     }
 
-    /// The kept copy is too old to catch up from: this source forgets it and everything it applied,
-    /// its readers stop (a store showing the kept turns would otherwise get the newest page on top
-    /// of them), the chat's store is rebuilt, and the next read is a first attach.
-    private func dropKept() {
-        log.info("kept copy of \(self.sessionID, privacy: .public) too old at \(self.lastSeq, privacy: .public): opening on the newest page")
+    /// Why the turns this chat shows can't be caught up from (the kept copy is "too old", or the
+    /// Mac's log "rewound" past them), while the newest page is read to take their place. They stay
+    /// on screen until that page is here (``dropKept(because:)`` then runs in the turn that applies
+    /// it): dropped when the gap was found, the rebuilt chat had nothing to draw and said
+    /// "Loading chat…" for the length of that read, over a transcript already drawn (a launch,
+    /// 2026-12-04).
+    private var staleKept: String?
+
+    /// The kept copy is too old to catch up from (or the Mac's log went back past it): this source
+    /// forgets it and everything it applied, its readers stop (a store showing the kept turns would
+    /// otherwise get the newest page on top of them) and the chat's store is rebuilt. Called with the
+    /// newest page in hand (``staleKept``), which the caller applies next in the same turn, so the
+    /// rebuilt store opens on it.
+    private func dropKept(because why: String = "too old") {
+        staleKept = nil
+        log.info("kept copy of \(self.sessionID, privacy: .public) \(why, privacy: .public) at \(self.lastSeq, privacy: .public): opening on the newest page")
         keptRestored = false
         gapTask?.cancel()
         gapTask = nil
         gapFill = nil
+        gapFailures = 0
         lastSeq = 0
+        // What the person saw is counted again on the log it opens on.
+        seenEpoch += 1
+        seenSent = 0
+        seenWaiting = 0
         replay = AcpmuxReplay<AgentSessionEvent>(limit: Self.replayEventLimit)
         openChunk = nil
         openChunkText = ""
@@ -777,7 +928,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         cache.save(key, sessionID: sessionID, earlier: keptEarlier, records: kept)
     }
 
-    public func events() -> AsyncStream<AgentSessionEvent> {
+    public func events() -> AsyncStream<AgentSessionEvent> { reader(holdingFirst: false).later }
+
+    /// The batch a reader starts from comes back as `held`, for the chat store to apply in its
+    /// own init: a reopened chat's first frame draws the turns this phone kept.
+    public func openEvents() -> (held: [AgentSessionEvent], later: AsyncStream<AgentSessionEvent>) {
+        reader(holdingFirst: true)
+    }
+
+    /// A new reader: the batch it starts from (yielded first, or returned as `held`) and its stream.
+    private func reader(holdingFirst: Bool) -> (held: [AgentSessionEvent], later: AsyncStream<AgentSessionEvent>) {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
         // Flushing can exhaust the cache: decide whether to resync afterwards.
         flushOpenChunk()
@@ -785,23 +945,31 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             guard let hub else {
                 continuation.yield(.clientError("Reconnect to load this chat."))
                 continuation.finish()
-                return stream
+                return ([], stream)
             }
             let source = hub.source(sessionID: sessionID, summary: summary)
-            let upstream = source.events()
+            let opened = holdingFirst ? source.openEvents() : (held: [], later: source.events())
+            let upstream = opened.later
             let task = Task {
                 defer { withExtendedLifetime(source) {} }
                 for await event in upstream { continuation.yield(event) }
                 continuation.finish()
             }
             continuation.onTermination = { _ in task.cancel() }
-            return stream
+            return (opened.held, stream)
         }
-        // A reader made after the attach caught up starts current in the same batch.
-        if !replay.events.isEmpty {
-            continuation.yield(.batch(attached ? replay.events + [.historyLoading(false)] : replay.events))
+        // A reader made after the attach caught up starts current in the same batch. A message
+        // waiting for the link shows after what the Mac sent (``ShownPrompt``).
+        let waitingRows = shownEvents()
+        var first: AgentSessionEvent?
+        if !replay.events.isEmpty || !waitingRows.isEmpty {
+            first = .batch(replay.events + waitingRows + (attached ? [.historyLoading(false)] : []))
         } else if attached {
-            continuation.yield(.historyLoading(false))
+            first = .historyLoading(false)
+        }
+        var start: [AgentSessionEvent] = []
+        if let first {
+            if holdingFirst { start = [first] } else { continuation.yield(first) }
         }
         let id = UUID()
         continuations[id] = continuation
@@ -812,7 +980,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 self?.readerLeft()
             }
         }
-        return stream
+        // The Mac refused a pick made before the chat opened here (its start's): the first reader says why.
+        if let refused = hub?.takeRefusedPicks(sessionID) { continuation.yield(.clientError(refused)) }
+        return (start, stream)
     }
 
     /// A reader's stream ended (its chat closed, or ``dropKept()`` ended it): with no reader left,
@@ -829,6 +999,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         guard let hub else { return }
         let session = JSONValue.string(sessionID)
         if case .prompt(let text, let attachments, let steer, let promptID, let resend) = intent {
+            // A message that will wait (the link is down, or the chat this phone just started has
+            // no records yet) shows at once, not after its upload or the attach (I62).
+            if !hub.isReady || !attached && isStarting { show(text: text, attachments: attachments, promptID: promptID) }
             // Messages reach the Mac in the order they were sent: each waits for the one before
             // it to be written (or held) before its own goes (an upload can take a while).
             let sentAt = now()
@@ -840,12 +1013,28 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 do {
                     blocks = try await self.promptBlocks(text: text, attachments: attachments, hub: hub)
                 } catch {
-                    self.emit(.promptNotSent(text: text, attachments: attachments, promptID: promptID,
-                                             reason: AcpmuxSessionSource.message(error)))
+                    // Stopped while it uploaded: it came back to the composer already.
+                    if self.stoppedPromptIDs.remove(promptID) != nil { return }
+                    self.giveBack(text: text, attachments: attachments, promptID: promptID,
+                                  reason: AcpmuxSessionSource.message(error, macName: self.summary.macName))
                     return
                 }
                 await self.sendPrompt(HeldPrompt(text: text, attachments: attachments, promptID: promptID,
                                                  steer: steer, resend: resend, blocks: blocks, at: sentAt))
+            }
+            return
+        }
+        // Stop on the turn shown for a message still waiting for the link: it never reached the
+        // Mac, so it and the ones after it come back to the composer and nothing is sent.
+        if case .cancel = intent, let first = shown.first, first.asTurn, !hub.isReady {
+            let back = shown
+            let ids = Set(back.map(\.promptID))
+            // One still uploading when Stop came is dropped when its upload ends (``sendPrompt``).
+            stoppedPromptIDs.formUnion(ids.subtracting(heldPrompts.map(\.promptID)))
+            heldPrompts.removeAll { ids.contains($0.promptID) }
+            for prompt in back {
+                giveBack(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID,
+                         reason: AgentStartCopy.offline(summary.macName))
             }
             return
         }
@@ -872,6 +1061,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     _ = try await hub.request("session/set_model", .object(["sessionId": session, "modelId": .string(id)]))
                     // The menu's check follows the pick (no record carries the model change).
                     if !self.knownModels.isEmpty { self.emitLocal(.modelsAvailable(self.knownModels, current: id)) }
+                case .setHarness:
+                    // A started chat keeps its agent: the composer opens a new chat on the other.
+                    break
                 case .retryWithModel(let model, let text, let attachments, let promptID):
                     // As the Mac's Retry with another model: the move first; a refusal (acpmux's
                     // own words, e.g. a Claude chat the Mac started) sends nothing.
@@ -901,8 +1093,14 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     _ = try await hub.request("_acpmux/queue_edit", .object(["sessionId": session, "op": .string("resume")]))
                 }
             } catch {
-                if AcpmuxSessionSource.isFullAccessRefusal(error) { hub.fullAccessRefused() }
-                self.emitLocal(.clientError(AcpmuxSessionSource.message(error)))
+                let said = AcpmuxSessionSource.message(error, macName: self.summary.macName)
+                switch intent {
+                case .setModel, .setMode, .setConfigOption:
+                    // A pick a new chat got before it opened here (StartOnSend's late picks) shows when it opens.
+                    hub.noteRefusedPicks([said], session: self.sessionID)
+                default:
+                    self.emitLocal(.clientError(said))
+                }
             }
         }
     }
@@ -946,6 +1144,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// Returns once it is written or held; its answer is awaited apart.
     private func sendPrompt(_ prompt: HeldPrompt) async {
         guard let hub else { return }
+        // Stopped while it uploaded: it came back to the composer already.
+        if stoppedPromptIDs.remove(prompt.promptID) != nil { return }
         if !heldPrompts.isEmpty || flushingHeld || !hub.isReady {
             // Its wait for the link starts now, not at its send (an upload may have taken long).
             var waiting = prompt
@@ -994,10 +1194,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             hold(again)
             return
         }
-        let fullAccess = Self.isFullAccessRefusal(error)
-        if fullAccess { hub?.fullAccessRefused() }
-        emit(.promptNotSent(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID,
-                            reason: fullAccess ? AgentChatStore.fullAccessOffPromptNotice : Self.message(error)))
+        giveBack(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID,
+                 reason: Self.message(error, macName: summary.macName))
     }
 
     /// Keeps a prompt for the next link, in the order it was sent; it comes back to the
@@ -1030,12 +1228,124 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let dropped = heldPrompts
         heldPrompts = []
         let seconds = max(1, Int(window.components.seconds))
-        let reason = "Not sent: \(summary.macName) was unreachable for more than \(seconds) seconds. Send again when it's back."
+        let reason = AgentChatStore.unreachableNotSentReason(macName: summary.macName, seconds: seconds)
         log.notice("\(dropped.count, privacy: .public) held prompt(s) of \(self.sessionID, privacy: .public) not sent: the link was down past the window")
         for prompt in dropped {
-            emit(.promptNotSent(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID, reason: reason))
+            giveBack(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID, reason: reason)
         }
         return true
+    }
+
+    // MARK: Messages shown while they wait (I62)
+
+    /// A message sent while the link was down (or to a chat this phone just started, before its
+    /// records come), shown in the chat at once: the chat's turn, its working row "Waiting for
+    /// <Mac>…" while the link is down (or, under a running turn, in its queue), as a chat the phone
+    /// starts shows its first message (``StartOnSendAgentSource``). The Mac's own record of it takes
+    /// its place in the same change; one that never goes comes back to the composer. A chat rebuilt
+    /// meanwhile (the start that handed it over, I51) shows it too (``events()``): it never leaves
+    /// the screen behind "Connecting to <Mac>…".
+    struct ShownPrompt {
+        var text: String
+        var attachments: [AgentAttachment]
+        var promptID: String
+        var at: Date
+        /// The chat's newest turn; false: it waits in the queue under a running turn.
+        var asTurn: Bool
+        var turnID: String { AcpmuxSessionSource.shownTurnID(promptID) }
+    }
+
+    private(set) var shown: [ShownPrompt] = []
+    /// Shown messages Stop gave back while their upload ran: never sent.
+    private var stoppedPromptIDs: Set<String> = []
+
+    nonisolated static func shownTurnID(_ promptID: String) -> String { "held-\(promptID)" }
+
+    private func show(text: String, attachments: [AgentAttachment], promptID: String) {
+        guard !shown.contains(where: { $0.promptID == promptID }) else { return }
+        // A message sent again whose first send the Mac recorded shows as that record already.
+        guard !replay.events.contains(where: { Self.promptID(of: $0) == promptID }) else { return }
+        let prompt = ShownPrompt(text: text, attachments: attachments, promptID: promptID, at: Date(),
+                                 asTurn: shown.isEmpty && !turnOpen)
+        shown.append(prompt)
+        let events = shownEvents(prompt, at: shown.count - 1)
+        for continuation in continuations.values { continuation.yield(.batch(events)) }
+    }
+
+    /// What shows `prompt`, the `index`th message waiting.
+    private func shownEvents(_ prompt: ShownPrompt, at index: Int) -> [AgentSessionEvent] {
+        guard prompt.asTurn else { return [.queued(text: prompt.text, promptId: prompt.promptID, position: index)] }
+        return [
+            .userMessage(text: prompt.text, promptId: prompt.promptID, turnId: prompt.turnID, attachments: prompt.attachments, at: prompt.at),
+            .turnStarted(turnId: prompt.turnID, at: prompt.at),
+            .startState(turnId: prompt.turnID, label: shownLabel),
+        ]
+    }
+
+    /// A shown turn's working row: what it waits for while the link is down, else "Working".
+    private var shownLabel: String? { hub?.isReady == true ? nil : AgentStartCopy.waiting(summary.macName) }
+
+    /// Every message waiting, for a reader that comes now (``events()``).
+    private func shownEvents() -> [AgentSessionEvent] {
+        shown.enumerated().flatMap { shownEvents($1, at: $0) }
+    }
+
+    /// The Mac's record of the newest turn says it is still running (a message then steers or
+    /// queues; it is not a turn of its own).
+    private var turnOpen: Bool {
+        for event in replay.events.reversed() {
+            switch event {
+            case .turnResult: return false
+            case .userMessage, .turnStarted: return true
+            default: continue
+            }
+        }
+        return false
+    }
+
+    /// The prompt a record of the Mac's shows: its turn's message or its queue row.
+    nonisolated static func promptID(of event: AgentSessionEvent) -> String? {
+        switch event {
+        case .userMessage(_, let promptId, _, _, _), .queued(_, let promptId, _): promptId
+        default: nil
+        }
+    }
+
+    /// The link came or went: a shown turn's working row says what it waits for now.
+    private func shownLinkChanged() {
+        let label = shownLabel
+        let rows = shown.filter(\.asTurn).map { AgentSessionEvent.startState(turnId: $0.turnID, label: label) }
+        guard !rows.isEmpty else { return }
+        for continuation in continuations.values { continuation.yield(.batch(rows)) }
+    }
+
+    /// The Mac's record of a shown message (`events`, one record's) takes its place in one change,
+    /// marked as already seen, so the bubble neither blinks nor fades in again.
+    private func swapShown(_ gone: AgentSessionEvent, for events: [AgentSessionEvent]) {
+        if history != nil {
+            history?.append(gone)
+            history?.append(contentsOf: events)
+            return
+        }
+        for event in events { record(replay: event) }
+        for continuation in continuations.values { continuation.yield(.batch([gone] + events)) }
+    }
+
+    /// The event that takes `promptID`'s shown turn or queue row away, if it is shown.
+    private func unshow(_ promptID: String) -> AgentSessionEvent? {
+        guard let index = shown.firstIndex(where: { $0.promptID == promptID }) else { return nil }
+        let prompt = shown.remove(at: index)
+        return .startWithdrawn(turnId: prompt.turnID, promptIDs: [promptID])
+    }
+
+    /// A message that won't go: out of the chat (if it showed) and back to the composer, in one change.
+    private func giveBack(text: String, attachments: [AgentAttachment], promptID: String, reason: String) {
+        let back = AgentSessionEvent.promptNotSent(text: text, attachments: attachments, promptID: promptID, reason: reason)
+        guard let gone = unshow(promptID) else {
+            emit(back)
+            return
+        }
+        for continuation in continuations.values { continuation.yield(.batch([gone, back])) }
     }
 
     /// Writes the held prompts to the link, oldest first, each once written before the next
@@ -1066,15 +1376,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             self?.flushHeldPrompts()
         }
     }
-
-    /// acpmux's refusal of what the Mac's mobile host sent marked `requireFullAccess` for this
-    /// phone (`server/remote_guard.rs`): its Full-access setting does not cover it.
-    nonisolated static func isFullAccessRefusal(_ error: any Error) -> Bool {
-        (error as? AcpmuxConnection.RPCError)?.reason == "remote.full_access_required"
-    }
-
-    /// This phone's Full-access setting, for the chat's mode menus.
-    func fullAccessChanged(_ on: Bool) { emit(.fullAccess(on)) }
 
     /// ACP prompt content: the text, then per attachment
     /// - an image: an `image` block (base64 data and its MIME type);
@@ -1362,6 +1663,86 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         hub?.refreshPermissions(sessionID: sessionID)
     }
 
+    /// The newest seq the Mac's acpmux was told this phone's person saw (`_acpmux/seen`).
+    private var seenSent = 0
+    /// A seq the person read while a `_acpmux/seen` was on its way: sent after it, as it was
+    /// then (never the records that came once they stopped reading).
+    private var seenWaiting = 0
+    /// A `_acpmux/seen` is on its way: one at a time.
+    private var seenInFlight = false
+    /// Moves when this source forgets what it applied (``dropKept(because:)``): an answer for the
+    /// log before is not counted against the new one.
+    private var seenEpoch = 0
+    /// The Mac's acpmux has no `_acpmux/seen` (an older Mac), or refused it again and again: the
+    /// phone stops asking for this chat.
+    private var seenUnsupported = false
+    /// The Mac's refusals of `_acpmux/seen` in a row (it answered, but not with a cursor).
+    private var seenRefusals = 0
+    /// The person read while the link was down (or the request was lost with it): told when the
+    /// chat attaches again. Cleared once a seen goes, and when the person stops reading.
+    private var seenOwed = false
+
+    /// The person reads the chat on this phone (``AgentChatStore/reading``: on screen, the app
+    /// active, at its newest row): tells the Mac's acpmux they saw it through the newest record
+    /// applied (`_acpmux/seen {sessionId, seq}`, acpmux `server/view.rs` `seen`), as the Mac's page
+    /// does (direct.ts `markSeenThrough`). The Mac then draws no "new since" line for what was read
+    /// here. One request at a time, each seq once; a read while one is on its way goes after it.
+    /// The Mac's refusal is final for that seq (three in a row stop it for the chat); a dropped
+    /// link waits for the next read, which the reattach's events bring while the person reads.
+    public func markSeen() {
+        guard !seenUnsupported, lastSeq > seenSent else { return }
+        // A Mac that lists its surfaces and not this one has no `_acpmux/seen` (capabilities.rs).
+        if let hub, !hub.capabilities.isEmpty, !hub.capabilities.contains("read-through-v1") { return }
+        guard !seenInFlight else {
+            seenWaiting = max(seenWaiting, lastSeq)
+            return
+        }
+        sendSeen(lastSeq)
+    }
+
+    public func stoppedReading() {
+        seenOwed = false
+    }
+
+    private func sendSeen(_ seq: Int) {
+        guard let hub, hub.isReady, attached else {
+            seenOwed = true
+            return
+        }
+        seenOwed = false
+        let sessionID = sessionID, epoch = seenEpoch
+        seenInFlight = true
+        seenWaiting = 0
+        Task { [weak self] in
+            var told = true
+            do {
+                _ = try await hub.request("_acpmux/seen", .object([
+                    "sessionId": .string(sessionID), "seq": .number(Double(seq)),
+                ]))
+                self?.seenRefusals = 0
+            } catch let error as AcpmuxConnection.RPCError {
+                // The Mac answered: no `_acpmux/seen` there, or it refused this seq. Not asked again.
+                if let self {
+                    self.seenRefusals += 1
+                    if error.code == -32601 || self.seenRefusals >= 3 { self.seenUnsupported = true }
+                }
+            } catch {
+                told = false // the link dropped: the reattach sends it again (`seenOwed`)
+                self?.seenOwed = true
+            }
+            guard let self else { return }
+            self.seenInFlight = false
+            guard epoch == self.seenEpoch else { return }
+            if told {
+                self.seenSent = max(self.seenSent, seq)
+                log.info("seen \(sessionID, privacy: .public) through \(seq, privacy: .public)")
+            }
+            let waiting = self.seenWaiting
+            self.seenWaiting = 0
+            if told, !self.seenUnsupported, waiting > self.seenSent { self.sendSeen(waiting) }
+        }
+    }
+
     public var eventJournal: AgentEventJournal? { journal }
 
     /// The most records Replay reads (pages of `pageSize`).
@@ -1400,16 +1781,23 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// One request to this chat's acpmux, its refusal as the Mac's own words.
     private func call(_ method: String, _ params: [String: JSONValue]) async throws -> JSONValue {
         let ready: Bool
-        if let hub { ready = hub.isReady ? true : await hub.waitUntilReady(timeout: hub.readyGrace, clock: ContinuousClock()) } else { ready = false }
+        // A channel left down with nothing reopening it is asked to come back (I62), and the
+        // request waits for it as a new chat's start does (``LiveWorkspaceCreationBackend/agentsWait``)
+        // rather than saying at once that agents aren't connected.
+        if let hub, !hub.isReady, hub.connection == nil { hub.onDown?() }
+        if let hub {
+            ready = hub.isReady ? true : await hub.waitUntilReady(timeout: max(hub.readyGrace, LiveWorkspaceCreationBackend.agentsWait),
+                                                                  clock: ContinuousClock())
+        } else { ready = false }
         guard let hub, ready else {
-            throw AgentFeatureUnavailable(String(localized: "Agents on \(summary.macName) aren't connected. Try again in a moment."))
+            throw AgentFeatureUnavailable(String(localized: "Can't reach agents on \(summary.macName) right now. Make sure cmux is open on it, then try again."))
         }
         do {
             return try await hub.request(method, .object(params))
         } catch let error as AcpmuxConnection.RPCError {
             throw AgentFeatureUnavailable(error.message)
         } catch {
-            throw AgentFeatureUnavailable(Self.message(error))
+            throw AgentFeatureUnavailable(Self.message(error, macName: summary.macName))
         }
     }
 
@@ -1560,8 +1948,22 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
     }
 
-    /// Display copy for a refused call.
-    static func message(_ error: any Error) -> String {
+    /// Display copy for a refused call, said on its own: the chat's top notice, a send that came
+    /// back, a toast, an alert. A link failure is its sentence-case line, naming `macName` when
+    /// given ("Reconnecting to Studio Mac…", ``LinkController/line(_:macName:)``); the lower-case
+    /// fragment once showed under a chat's title as "reconnecting to the Mac" (Aziz, 2026-12-05).
+    static func message(_ error: any Error, macName: String? = nil) -> String {
+        refusal(error) ?? LinkController.line(error, macName: macName)
+    }
+
+    /// The same copy inside a sentence of the caller's ("…didn't show here: <reason>. Check…"):
+    /// a link failure is its lower-case fragment (``LinkController/reason(_:)``).
+    static func reason(_ error: any Error) -> String {
+        refusal(error) ?? LinkController.reason(error)
+    }
+
+    /// A refusal's own words (an approval, an RPC's reason or the agent's), or nil for a link failure.
+    private static func refusal(_ error: any Error) -> String? {
         if error is AcpmuxHub.PeerAllowOnceOnly {
             return "From an iPhone you can allow this other machine's request once, or deny it. Choose Allow once."
         }
@@ -1570,18 +1972,17 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         if let failure = error as? PhoneKeys.Failure { return "Not approved: \(failure.message)" }
         if let error = error as? AcpmuxConnection.RPCError {
-            // The chat clears this notice by its exact text when full access turns on.
-            if error.reason == "remote.full_access_required" { return AgentChatStore.fullAccessOffNotice }
             // An agent's own refusal ("model unavailable") says what is wrong in the chat;
             // a dump (a type name, JSON) or an empty message falls through to the type's copy.
             let raw = error.message.trimmingCharacters(in: .whitespacesAndNewlines)
-            if error.reason == nil, !raw.hasPrefix("no pending permission"), UserFacingError.displayable(raw) != nil {
-                return TurnFailureCopy.plain(raw)
+            if error.reason == nil, !raw.hasPrefix("no pending permission"), UserFacingError.displayable(raw) != nil,
+               let said = TurnFailureCopy.plainIfSaid(raw) {
+                return said
             }
             // RPCError's copy (reasons, "Already answered", an agent's JSON error) lives on the type.
             if let text = error.errorDescription { return text }
         }
-        return LinkController.reason(error)
+        return nil
     }
 
     func linkDown() {
@@ -1602,10 +2003,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         gapTask = nil
         saveKept()
         emit(.status(.disconnected))
+        shownLinkChanged()
         // A chat with history catches up again when the link comes back (a new chat stays new).
         if lastSeq > 0 { emit(.historyLoading(true)) }
-        // Only a connection's own `initialize` says Full access covers it (`attach` sends it again).
-        fullAccessChanged(false)
     }
 
     /// The Mac dropped notifications to this connection (`_acpmux/lagged`): attach again
@@ -1641,6 +2041,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     func linkUp() {
         // Prompts a blip held go first, in order.
         flushHeldPrompts()
+        if let hub, hub.isReady { shownLinkChanged() }
         // Kept records still being read: the attach starts once they are in (`restoreKept`).
         guard !attaching, !restoring, let hub, hub.isReady else { return }
         retryTask?.cancel()
@@ -1727,6 +2128,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private func nextRead(_ generation: Int) -> CatchUpRead? {
         guard generation == self.generation else { return nil }
         refillPending = false
+        // What the chat shows is being replaced: the newest page, read as a first attach.
+        if staleKept != nil { return CatchUpRead(sessionID: sessionID, after: 0) }
         return CatchUpRead(sessionID: sessionID, after: lastSeq, allowGap: gapFill == nil,
                            fromKept: keptRestored)
     }
@@ -1750,10 +2153,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         return nil
     }
 
-    /// A prompt record: where a turn starts.
-    /// A message steered into a running turn (`msg.steer`) is a `user_message` too, and starts none.
+    /// A prompt record: where a turn starts (``AgentTranscriptCache/isPrompt(_:)``).
     static func isPrompt(_ record: JSONValue) -> Bool {
-        record["kind"]?.stringValue == "user_message" && record["msg"]?["steer"] != .bool(true)
+        AgentTranscriptCache.isPrompt(record)
     }
 
     /// Reads from `read.after` to the log's end (a first attach: the newest page only, from its
@@ -1776,6 +2178,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             if read.firstAttach {
                 params["maxBytes"] = .number(Double(openBytes))
                 params["toolOutputMaxBytes"] = .number(Double(toolOutputMaxBytes))
+                params["joinChunks"] = .bool(true)
             } else {
                 params["afterSeq"] = .number(Double(read.after))
                 if read.allowGap, !read.fromKept {
@@ -1888,7 +2291,22 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private func caughtUp(_ pages: CatchUpPages, _ read: CatchUpRead, _ generation: Int) -> Bool {
         guard generation == self.generation else { return false }
         if pages.keptTooOld {
-            dropKept()
+            // The kept turns stay until the newest page is read (`staleKept`).
+            staleKept = "too old"
+            return true
+        }
+        // The newest page that replaces what the chat shows is here: the old turns go and it is
+        // applied in this turn. A failed read keeps them, and the retry reads the page again.
+        if let why = staleKept, read.firstAttach, pages.failure == nil { dropKept(because: why) }
+        // The Mac's log now ends before records this chat applied: its machine came back from a
+        // hard stop on what it had synced (a Cloud machine's power loss, a disk restored on
+        // resume), and its new records reuse the seqs of the lost ones. Every record up to
+        // `lastSeq` would be skipped as seen and the chat would stay as it was; it opens again
+        // on the log's newest page instead, as the Mac drops its rows past the log's end and reads
+        // on (direct.ts, "the journal of ... went back to").
+        if !read.firstAttach, pages.failure == nil, let end = pages.result["lastSeq"]?.numberValue, Int(end) < read.after {
+            log.info("attach \(self.sessionID, privacy: .public): the log ends at \(Int(end), privacy: .public), before \(read.after, privacy: .public) applied")
+            staleKept = "rewound"
             return true
         }
         guard apply(pages, read) else {
@@ -1915,6 +2333,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         startGapFill()
         emit(.historyLoading(false))
         saveKept()
+        // A read made while the link was down is told now, with the link back.
+        if seenOwed { markSeen() }
         return false
     }
 
@@ -1936,9 +2356,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// Each gap page's byte cap, as an older page's.
     static let gapBytes = olderBytes
 
+    /// Gap pages that failed in a row: the next read waits ``retryDelay(afterFailures:)``.
+    private var gapFailures = 0
+
     /// Reads the gap oldest first, one bounded page at a time, while live records go on
-    /// arriving (they are newer than anything in it). A page that fails stops the fill; the
-    /// next attach that catches up (the link back, a lag) starts it again from `cursor`.
+    /// arriving (they are newer than anything in it). A page that fails is read again after the
+    /// attach's backoff (``retryGapFill(_:)``), and the next attach that catches up (the link
+    /// back, a lag) starts it again from `cursor` too.
     private func startGapFill() {
         guard gapTask == nil, gapFill != nil, attached, let hub, hub.isReady else { return }
         let generation = generation
@@ -1954,16 +2378,34 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                         "toolOutputMaxBytes": .number(Double(Self.toolOutputMaxBytes)), "kinds": Self.kinds(hub),
                     ]), timeout: Self.pageTimeout)
                 } catch {
-                    if self?.generation == generation {
-                        log.info("gap \(sessionID, privacy: .public) after \(fill.cursor, privacy: .public): page failed, waits for the next attach")
+                    if self?.generation == generation, !Task.isCancelled {
+                        log.info("gap \(sessionID, privacy: .public) after \(fill.cursor, privacy: .public): page failed, read again after a backoff")
                         self?.gapTask = nil
+                        self?.retryGapFill(generation)
                     }
                     return
                 }
                 guard let self, self.generation == generation, !Task.isCancelled else { return }
+                self.gapFailures = 0
                 self.applyGap(page, fill)
             }
             if self?.generation == generation { self?.gapTask = nil }
+        }
+    }
+
+    /// A gap page that failed (refused, timed out) on a link that stays up is read again, 250 ms
+    /// doubling to 15 s, as the Mac reads a lag's records again (direct.ts `readMissedAfterLag`).
+    /// It used to wait for the next attach, which a link that stays up never makes: the turns in
+    /// the gap stayed as the chat had them, an older one "Working" for good. The wait is the gap's
+    /// task, so a link drop, another attach or a dropped kept copy cancels it.
+    private func retryGapFill(_ generation: Int) {
+        gapFailures += 1
+        let delay = Self.retryDelay(afterFailures: gapFailures)
+        gapTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, self.generation == generation else { return }
+            self.gapTask = nil
+            self.startGapFill()
         }
     }
 
@@ -2024,7 +2466,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         log.info("attach \(self.sessionID, privacy: .public) after \(read.after, privacy: .public): \(page.count, privacy: .public) records, through \(page.last?["seq"]?.numberValue ?? 0, privacy: .public), held \(self.held.count, privacy: .public), failed \(pages.failure != nil, privacy: .public)")
         if let failure = pages.failure {
             // Said once per run of failures, not on every retry.
-            if failures == 0 { emit(.clientError(Self.message(failure))) }
+            if failures == 0 { emit(.clientError(Self.message(failure, macName: summary.macName))) }
             // A first attach's page is the newest records, with a gap before them until the
             // older pages are in: nothing of it is applied. A reattach's is the oldest after
             // `lastSeq`: what was read has no gap and is applied.
@@ -2038,7 +2480,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         if let detail = result["session"], let session = AcpmuxSession(detail) {
             summary.status = session.summaryStatus
+            keepsName = session.titleSource == "kept"
             if let name = session.shownName { summary.name = name }
+            // The chat's real name (never its prompt) for the header and the composer.
+            if let name = session.chatName { emit(.update(.sessionInfo(title: name))) }
         }
         // The replay boundary is the attach reply: its page (and the session state it
         // carries) is history, applied as one change, so the chat opens on the whole
@@ -2090,8 +2535,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// An attach reply's session state, in the catch-up at its own seq (`stateSeq`): what
     /// the catch-up applies after it is the records in `page` and `held` newer than `lastSeq`.
     private func applyState(_ result: JSONValue, page: [JSONValue]) {
-        // This connection's Full-access setting, before the modes it widens.
-        emit(.fullAccess(hub?.fullAccess ?? false))
         // The session's models, modes and options as acpmux kept them then (D4: a running
         // chat had no model menu, as they only came with later updates). After the records
         // before it: a pick (set_model, set_mode, set_config_option) writes no record, so an
@@ -2220,6 +2663,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
     }
 
+    /// Records before the oldest prompt read, over the records from it to the newest (a record's
+    /// seq counts up from the chat's first).
+    public var earlierShare: Double? {
+        guard let before = earlierBefore, before > 0, lastSeq > before else { return nil }
+        return Double(before) / Double(lastSeq - before)
+    }
+
     /// Fan-out calls from the hub bypass the generation fan-out to avoid recursion.
     fileprivate func loadEarlierHistoryPage() { loadEarlierHistoryDirect() }
 
@@ -2280,6 +2730,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     "sessionId": .string(sessionID), "beforeSeq": .number(Double(cursor)),
                     "limit": .number(Double(pageSize)), "maxBytes": .number(Double(olderBytes)),
                     "toolOutputMaxBytes": .number(Double(toolOutputMaxBytes)), "kinds": kinds(hub),
+                    "joinChunks": .bool(true),
                 ]), timeout: pageTimeout)
                 var events = reply["events"]?.arrayValue ?? []
                 let hasMore = reply["hasMore"] == .bool(true)
@@ -2287,7 +2738,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 // non-advancing page is a failed read, never the start of history:
                 // dropping earlierBefore here permanently hides older turns.
                 if hasMore {
-                    guard let oldest = events.first?["seq"]?.numberValue,
+                    guard let oldest = events.first.flatMap(firstSeq),
                           oldest.isFinite, oldest >= 0, oldest < Double(cursor) else {
                         page.failed = true
                         break
@@ -2298,13 +2749,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 if let prompt {
                     // The page starts at its oldest prompt; what is before it is the turn above.
                     page.carry = Array(events[..<prompt])
-                    page.nextBefore = (events.first?["seq"]?.numberValue).map { Int($0) }
+                    page.nextBefore = events.first.flatMap(firstSeq).map { Int($0) }
                     events = Array(events[prompt...])
                 }
                 page.records += events.count
                 let shown = events
                 reads.append(Task.detached(priority: .userInitiated) { shown.flatMap(mapper.map) })
-                guard more, prompt == nil, let oldest = events.first?["seq"]?.numberValue else { break }
+                guard more, prompt == nil, let oldest = events.first.flatMap(firstSeq) else { break }
                 cursor = Int(oldest)
             }
         } catch {
@@ -2397,8 +2848,23 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             keep(record)
         }
         journal.record(record)
-        for event in records.map(record) {
+        let mapped = records.map(record)
+        if !shown.isEmpty, let promptID = mapped.lazy.compactMap(Self.promptID(of:)).first, let gone = unshow(promptID) {
+            swapShown(gone, for: mapped)
+            return
+        }
+        // A prompt that is not the person's (a background command's end, another agent's message)
+        // goes with what it is, as one change: drawn first as a prompt, acpmux's notice rose from
+        // the composer as the person's own bubble for 50 to 400 ms before its line replaced it
+        // (#75737, on an ios-live pair).
+        if mapped.contains(where: Self.recastsPrompt) {
+            emitTogether(mapped)
+            return
+        }
+        for event in mapped {
             switch event {
+            case .update(.sessionInfo) where keepsName:
+                continue
             case .permissionRequest, .question:
                 if applyingKept { continue }
                 emitPermission(event)
@@ -2453,7 +2919,41 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     fileprivate func receiveLocal(_ event: AgentSessionEvent) { emit(event) }
 
+    /// The mode the chat shows: the attach's state, or the last row that moved it.
+    private var shownModeID: String?
+
+    /// The mode the chat's row says it runs in (``AcpmuxHub/rowModeID(_:)``): the chat moves to it
+    /// when it shows another, so a pick the Mac applied, from here or from the Mac, shows as it is.
+    fileprivate func follow(modeID: String) {
+        guard modeID != shownModeID else { return }
+        emit(.update(.currentMode(modeID)))
+    }
+
+    /// The record's prompt draws as something other than the person's message.
+    nonisolated static func recastsPrompt(_ event: AgentSessionEvent) -> Bool {
+        switch event {
+        case .promptFrom, .backgroundEnd: true
+        default: false
+        }
+    }
+
+    /// One record's events, which each reader applies as one change (`.together`). The replay
+    /// keeps them one by one, as `emit` does.
+    private func emitTogether(_ events: [AgentSessionEvent]) {
+        if history != nil {
+            history?.append(contentsOf: events)
+            return
+        }
+        for event in events { record(replay: event) }
+        for continuation in continuations.values { continuation.yield(.together(events)) }
+    }
+
     private func emit(_ event: AgentSessionEvent) {
+        switch event {
+        case .modesAvailable(_, let current): shownModeID = current
+        case .update(.currentMode(let mode)): shownModeID = mode
+        default: break
+        }
         switch event {
         case .clientError, .promptNotSent, .historyLoading:
             // Not history: a later reader learns the load state from `events()` itself.

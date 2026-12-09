@@ -22,7 +22,14 @@ such variable to the acpmux it starts (AcpmuxEnvironment.childEnvironment keeps 
    the home over and reads the stored connection.
 
 The app is then launched with ACPMUX_HOME set to the home; the import also writes the connection's route beside the
-user's cmux config (`routes/chatgpt.toml`); `clear` removes it when it was not there before, and the home with it.
+settings file (`routes/chatgpt.toml`); `clear` removes it when it was not there before, and the home with it.
+
+acpmux lists a connection only from its route (`server/connections.rs` `list`), and reads routes beside the settings
+file its environment names (`routes.rs` `places`: CMUX_NEXT_CONFIG_FILE, else ~/.config/cmux-next/cmux-next.json). The
+proof launches the app on its own scratch settings file, so `prepare` takes that file and gives the import daemon the
+same CMUX_NEXT_CONFIG_FILE. Without it the import wrote ~/.config/cmux-next/routes/chatgpt.toml, the app's daemon read
+<scratch>/routes, listed only the Mac-only `codex-login`, and every Codex start refused "Your Codex login on this Mac
+works only on this Mac ... no Cloud connection serves it yet" (staging run 46680355774) with the import ok.
 The daemon's first refresh rotates the refresh token, so the stored secret can go stale for later jobs, as it already
 does for the journey's Codex row (hq#15720).
 
@@ -36,6 +43,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -45,8 +53,10 @@ METHOD = "_acpmux/connections/chatgpt.import"
 SOCKET_WAIT_S = 30
 CALL_TIMEOUT_S = 30
 STOP_WAIT_S = 20
-# Where acpmux writes a connection's route: beside the user's cmux config (acpmux routes.rs `places`).
+# Where acpmux writes a connection's route: beside the settings file (acpmux routes.rs `places`).
 ROUTE_NAME = "chatgpt.toml"
+# The settings file acpmux reads (cmux-config location.rs CONFIG_OVERRIDE): its routes are beside it.
+CONFIG_ENV = "CMUX_NEXT_CONFIG_FILE"
 
 
 def bundled_acpmux(bundle: Path) -> Path:
@@ -55,8 +65,13 @@ def bundled_acpmux(bundle: Path) -> Path:
     return Path(override) if override else bundle / "Contents" / "Resources" / "bin" / "acpmux"
 
 
-def route_file(home: Path, name: str = ROUTE_NAME) -> Path:
-    return home / ".config" / "cmux" / "routes" / name
+def route_file(home: Path, name: str = ROUTE_NAME, config_file: Path | None = None) -> Path:
+    """The route acpmux writes: beside `config_file` when the run names one, else beside the default settings file
+    (cmux-config location.rs: `~/.config/cmux-next` on macOS, the Linux default folder elsewhere)."""
+    if config_file is not None:
+        return Path(config_file).parent / "routes" / name
+    folder = "cmux-next" if sys.platform == "darwin" else "cmux"
+    return home / ".config" / folder / "routes" / name
 
 
 # The connection fields a failed Cloud start's evidence keeps from the app's own daemon: no email, label or token.
@@ -66,11 +81,14 @@ LOG_WORDS = ("chatgpt", "refresh", "keychain", "codex", "sign")
 LOG_KEEP = 20
 
 
-def daemon_env(acp_home: Path, sock: Path, user_home: Path) -> dict[str, str]:
-    """The import daemon's environment: the user's basics, its own home and socket, and the switch. No inherited
+def daemon_env(acp_home: Path, sock: Path, user_home: Path, config_file: Path | None = None) -> dict[str, str]:
+    """The import daemon's environment: the user's basics, its own home and socket, the switch, and the settings file
+    the app is launched on (`config_file`), so the route lands where the app's daemon reads routes. No inherited
     CMUX_ or ACPMUX_ variable reaches it."""
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "USER", "LOGNAME", "SHELL", "TMPDIR")}
     env.update(HOME=str(user_home), ACPMUX_HOME=str(acp_home), ACPMUX_SOCKET=str(sock), **{SWITCH: "1"})
+    if config_file is not None:
+        env[CONFIG_ENV] = str(config_file)
     return env
 
 
@@ -128,20 +146,25 @@ class Import:
         # (staging run 46178641771 made `chatgpt-2`), and only the one this run wrote is cleared.
         self.routes_before: set[str] = set()
         self.connection: dict | None = None
+        # The settings file the app is launched on (CMUX_NEXT_CONFIG_FILE): the import daemon gets it too.
+        self.config_file: Path | None = None
 
     def _fail(self, code: str, said: str) -> dict:
         return {"error_code": code, "error": said}
 
-    def prepare(self, bundle: Path, auth_text: str) -> dict:
-        """{"home": path, "connection": {...}} on success; {"error_code", "error"} otherwise."""
+    def prepare(self, bundle: Path, auth_text: str, config_file: Path | None = None) -> dict:
+        """{"home": path, "connection": {...}} on success; {"error_code", "error"} otherwise. `config_file`: the
+        CMUX_NEXT_CONFIG_FILE the app is launched with; the import writes its route beside it, where that app's
+        daemon lists it. None only for an app launched on the default settings file."""
         if not auth_text.strip():
             return self._fail("codex.import_input", "no Codex login: the job passes no CODEX_AUTH_JSON")
         exe = bundled_acpmux(bundle)
         if not os.access(exe, os.X_OK):
             return self._fail("codex.import_input", f"no executable acpmux at {exe}")
         self.exe = exe
-        self.route_existed = route_file(self.user_home).exists()
-        routes = route_file(self.user_home).parent
+        self.config_file = Path(config_file) if config_file is not None else None
+        self.route_existed = self.route(ROUTE_NAME).exists()
+        routes = self.route(ROUTE_NAME).parent
         self.routes_before = {p.name for p in routes.glob("*.toml")} if routes.is_dir() else set()
         self.home = Path(tempfile.mkdtemp(prefix="ccp-acp-", dir=self.tmp_root))
         os.chmod(self.home, 0o700)
@@ -154,7 +177,7 @@ class Import:
         try:
             try:
                 with (self.home / "import-daemon.log").open("wb") as log:  # the child keeps its own copy of the fd
-                    proc = self.popen([str(exe), "daemon", "run"], env=daemon_env(self.home, sock, self.user_home),
+                    proc = self.popen([str(exe), "daemon", "run"], env=daemon_env(self.home, sock, self.user_home, self.config_file),
                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log,
                                       start_new_session=True)
             except OSError as err:
@@ -213,6 +236,10 @@ class Import:
                 proc.kill()
             proc.wait(timeout=STOP_WAIT_S)
 
+    def route(self, name: str) -> Path:
+        """The route file `name` beside the settings file this run's import and app use."""
+        return route_file(self.user_home, name, self.config_file)
+
     def route_name(self) -> str:
         """The route file this run's import wrote: its connection's id (`chatgpt`, `chatgpt-2`, ...)."""
         conn_id = (self.connection or {}).get("id")
@@ -263,7 +290,7 @@ class Import:
         name = self.route_name()
         if name not in self.routes_before and not (name == ROUTE_NAME and self.route_existed):
             try:
-                route_file(self.user_home, name).unlink(missing_ok=True)
+                self.route(name).unlink(missing_ok=True)
             except OSError as err:
                 left.append(f"route {name}: {err}")
         if self.home is not None:

@@ -19,6 +19,9 @@ public struct RestartToUpdatePaletteRows {
 
     /// The row's id and frecency key.
     public static let rowID = "updates.restartToUpdate"
+    /// DEV-only simulation row ids (Cmd+Shift+P).
+    public static let simulateRelaunchRowID = "updates.simulateUpdateRelaunch"
+    public static let simulatePendingRowID = "updates.simulatePendingUpdate"
     /// The install every Restart to Update runs.
     static let installAction: ActionID = "palette.applyUpdateIfAvailable"
     /// The catalog rows the staged update's row stands in for while it waits.
@@ -28,11 +31,23 @@ public struct RestartToUpdatePaletteRows {
 
     /// The update that waits now, read on each palette open.
     let staged: @MainActor () -> Staged?
+    /// Runs a full simulated update relaunch in DEV (`#if DEBUG`) builds.
+    let simulateRelaunch: (@MainActor () -> Void)?
+    /// Stages a simulated pending update in the sidebar card in DEV (`#if DEBUG`) builds.
+    let simulatePending: (@MainActor () -> Void)?
+    /// Whether developer simulation rows are offered (DEV `#if DEBUG` builds only; never Nightly, RC, or Production).
+    let devBuildOnly: Bool
 
     /// Makes the rows over the updater's waiting update.
     /// - Parameter staged: Reads the update that waits now; nil lists no row and hides nothing.
-    public init(staged: @escaping @MainActor () -> Staged?) {
+    public init(staged: @escaping @MainActor () -> Staged?,
+                simulateRelaunch: (@MainActor () -> Void)? = nil,
+                simulatePending: (@MainActor () -> Void)? = nil,
+                devBuildOnly: Bool = DevTools.isDebugBuild) {
         self.staged = staged
+        self.simulateRelaunch = devBuildOnly ? simulateRelaunch : nil
+        self.simulatePending = devBuildOnly ? simulatePending : nil
+        self.devBuildOnly = devBuildOnly
     }
 
     /// The catalog rows to leave out of this palette open.
@@ -68,7 +83,54 @@ public struct RestartToUpdatePaletteRows {
     @MainActor public func install(into palette: PaletteController, registry: ActionRegistry) {
         let hiddenBefore = palette.hiddenActionIDs
         palette.sources.extraProviders.append(provider(registry: registry))
+        if let debugProvider = simulationProvider() { palette.sources.extraProviders.append(debugProvider) }
         palette.hiddenActionIDs = { (hiddenBefore?() ?? []).union(self.hiddenActionIDs()) }
+    }
+
+    /// DEV-only (`#if DEBUG`) palette rows to simulate an update relaunch or stage a pending update card.
+    @MainActor func simulationRows() -> [PaletteItem] {
+        guard devBuildOnly else { return [] }
+        let section = RegistryPaletteProvider.section(for: .settings)
+        var items: [PaletteItem] = []
+        if let simulateRelaunch {
+            var item = PaletteItem(
+                id: Self.simulateRelaunchRowID,
+                title: "Simulate Update and Relaunch",
+                subtitle: "Quit, keep sessions, and reopen this build as an update",
+                symbol: "arrow.triangle.2.circlepath.circle",
+                section: section,
+                keywords: ["simulate", "update", "nightly", "relaunch", "restart", "upgrade", "debug", "test"],
+                primary: PaletteCommand(id: "simulateRelaunch", title: "Simulate Update and Relaunch", symbol: "return", effect: .perform {
+                    simulateRelaunch()
+                }),
+                frecencyKey: Self.simulateRelaunchRowID
+            )
+            item.aliases = ["simulate update", "simulate nightly update", "test update relaunch", "fake update"]
+            items.append(item)
+        }
+        if let simulatePending {
+            var item = PaletteItem(
+                id: Self.simulatePendingRowID,
+                title: "Simulate Pending Update",
+                subtitle: "Show the Update Ready card in the sidebar",
+                symbol: "arrow.down.circle",
+                section: section,
+                keywords: ["simulate", "update", "pending", "card", "stage", "nightly", "debug"],
+                primary: PaletteCommand(id: "simulatePending", title: "Simulate Pending Update", symbol: "return", effect: .perform {
+                    simulatePending()
+                }),
+                frecencyKey: Self.simulatePendingRowID
+            )
+            item.aliases = ["simulate update card", "stage simulated update", "fake pending update"]
+            items.append(item)
+        }
+        return items
+    }
+
+    @MainActor func simulationProvider() -> StaticPaletteProvider? {
+        let items = simulationRows()
+        guard !items.isEmpty else { return nil }
+        return StaticPaletteProvider(id: Self.simulateRelaunchRowID, items: items, showsItemsForEmptyQuery: false)
     }
 
     /// The root palette's provider, read on each open, listed for the empty query too.

@@ -52,6 +52,47 @@ fn sessions_list_reads_the_ledger_in_every_spelling() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// `sessions resume` names the session's model, effort and permission flag
+/// from its ledger line, each checked again: a flag outside the CLI's list
+/// and a model that reads as a flag never reach the command.
+#[test]
+fn sessions_resume_keeps_the_model_effort_and_permission_of_the_line() {
+    let root = unique_temp_dir("sessions-model");
+    let ledger = root.join("ledger");
+    fs::create_dir_all(&ledger).unwrap();
+    fs::create_dir_all(root.join("home")).unwrap();
+    let machine = cmux_tui_core::machine_name::machine_name();
+    let line = |session: &str, model: &str| {
+        serde_json::json!({"v": 1, "event": "start", "harness": "antigravity",
+            "session": session, "at_ms": 1_000, "machine": machine, "source": "hook",
+            "model": model, "effort": "high",
+            "permission": ["--dangerously-skip-permissions", "--settings"]})
+    };
+    let good = line("a12907f0-model-ok", "gemini-4-neon-high");
+    let bad = line("a12907f0-model-bad", "--yolo");
+    fs::write(ledger.join(format!("{machine}.jsonl")), format!("{good}\n{bad}\n")).unwrap();
+    let print = |session: &str| {
+        let out = Command::new(bin())
+            .args(["sessions", "resume", session, "--print"])
+            .env("CMUX_SESSIONS_DIR", &ledger)
+            .env("HOME", root.join("home"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    assert_eq!(
+        print("a12907f0-model-ok"),
+        "agy --conversation a12907f0-model-ok --model gemini-4-neon-high --effort high \
+         --dangerously-skip-permissions"
+    );
+    assert_eq!(
+        print("a12907f0-model-bad"),
+        "agy --conversation a12907f0-model-bad --effort high --dangerously-skip-permissions"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
 /// `__resume-exec` runs only a one-time file the daemon wrote in its private
 /// `resume-exec` folder: any other private file of the person (a typo, a
 /// pasted line) is left as it was, never removed.

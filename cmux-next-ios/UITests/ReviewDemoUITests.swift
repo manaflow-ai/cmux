@@ -20,6 +20,8 @@ final class ReviewDemoUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_REVIEW_DEMO"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", look]
+        // The address capsule this test drives (Settings › Horizontal tabs off).
+        app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<false/>"]
         app.launch()
         return app
     }
@@ -64,7 +66,7 @@ final class ReviewDemoUITests: XCTestCase {
             let tabs = app.buttons["Tabs"].firstMatch
             XCTAssertTrue(tabs.waitForExistence(timeout: 10), "the workspace's Tabs button\n\(app.debugDescription)")
             tabs.tap()
-            let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'cmux' AND label ENDSWITH ', tab'")).firstMatch
+            let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'WebKit' AND label ENDSWITH ', tab'")).firstMatch
             XCTAssertTrue(card.waitForExistence(timeout: 10), "the browser tab's card\n\(app.debugDescription)")
             attach(app, "\(look)-04-tabs")
             card.tap()
@@ -75,6 +77,31 @@ final class ReviewDemoUITests: XCTestCase {
             XCTAssertTrue(waitFor(seconds: 6), "the page loads")
             attach(app, "\(look)-05-browser")
         }
+    }
+
+    /// The Chief tab with the demo account is the demo Mac's Chief, ready to talk: its message box
+    /// and no top toast that never ends ("Connect your Mac", "Chief isn't available", the link's
+    /// "Connecting…"): a reviewer reads one that stays as an unfinished app (2.1).
+    @MainActor
+    func testDemoChiefTabIsReadyToTalk() throws {
+        XCUIDevice.shared.appearance = .light
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_REVIEW_DEMO"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore",
+                                "-cmuxMobile.settings.appearance", "light"]
+        app.launch()
+        defer { app.terminate() }
+        let composer = app.textViews["conversation.composer.text"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 30), "the Chief tab opens on the demo Mac's Chief\n\(app.debugDescription)")
+        XCTAssertTrue(app.tabBars.buttons["Chief"].isSelected, "the Chief tab is the one shown")
+        for notice in ["chief.noMac", "chief.unavailable", "home.conversation.loading"] {
+            XCTAssertTrue(app.descendants(matching: .any)[notice].firstMatch.waitForNonExistence(timeout: 5),
+                          "the Chief tab must not keep showing \(notice) for the demo Mac\n\(app.debugDescription)")
+        }
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Connecting'")).firstMatch.exists,
+                       "the demo Mac is not being connected to\n\(app.debugDescription)")
+        attach(app, "light-00-chief")
     }
 
     /// A bounded settle for a screenshot (the shell and the page have no

@@ -132,6 +132,8 @@ fn incremental_bursts_match_a_full_merge_and_a_fresh_scan() {
     let seeds: u64 =
         std::env::var("CMUX_ORACLE_SEEDS").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
     for seed in 1..=seeds {
-        run(seed * 0x9e37_79b9_7f4a_7c15, 60);
+        // The constant is odd and above 2^63: a plain multiply overflows from seed 2 on.
+        // Wrapping keeps seed 1's stream and never yields 0, which xorshift cannot leave.
+        run(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15), 60);
     }
 }

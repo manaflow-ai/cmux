@@ -16,6 +16,10 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 use sha2::Digest as _;
 
+#[path = "session_model.rs"]
+mod session_model;
+pub(crate) use session_model::SessionModel;
+
 /// One agent CLI: how its hooks name it, the programs that run it, how its
 /// session resumes, and which hook events start and end a session.
 #[derive(Debug, Clone, Copy)]
@@ -36,8 +40,9 @@ pub(crate) struct AgentCli {
 }
 
 impl AgentCli {
-    /// The argv that resumes `session`, when the id is usable.
-    pub(crate) fn resume_argv(&self, session: &str) -> Option<Vec<String>> {
+    /// The argv that resumes `session` on its model, effort and permission
+    /// mode (`model`), when the id is usable.
+    pub(crate) fn resume_argv(&self, session: &str, model: &SessionModel) -> Option<Vec<String>> {
         if !usable_session_id(session) {
             return None;
         }
@@ -48,6 +53,7 @@ impl AgentCli {
                 .map(|word| (*word).to_string())
                 .chain([session.to_string()])
                 .chain(after.iter().map(|word| (*word).to_string()))
+                .chain(model.resume_flags(self.id))
                 .collect(),
         )
     }
@@ -157,6 +163,7 @@ pub(crate) fn usable_session_id(id: &str) -> bool {
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
 }
 
+#[allow(unused_imports)] // `ledger_dir`: the `cmux sessions` CLI only
 pub(crate) use cmux_tui_core::session_ledger::{append, dir as ledger_dir, machine, now_ms};
 
 /// The CLI process a hook runs under: the first ancestor of this helper
@@ -180,6 +187,17 @@ fn cli_pid() -> Option<u32> {
     {
         None
     }
+}
+
+/// The model, effort and permission mode of the session the hook of `cli`
+/// reports, from its payload `native` and the argv of its process `pid`.
+fn session_model_of(cli: &AgentCli, native: &Value, pid: Option<u32>) -> SessionModel {
+    let argv = pid
+        .and_then(|pid| cmux_tui_core::platform::process_launch(pid, &[]))
+        .map(|job| job.argv)
+        .unwrap_or_default();
+    let settings = (cli.id == "antigravity").then(session_model::agy_settings).flatten();
+    SessionModel::read(cli.id, native, &argv, settings.as_ref())
 }
 
 fn payload_str<'a>(native: &'a Value, keys: &[&str]) -> Option<&'a str> {
@@ -220,7 +238,9 @@ pub(crate) fn record_hook_event(source: &str, event: &str, native: &Value, own_t
         .or_else(|| std::env::current_dir().ok().map(|dir| dir.to_string_lossy().into_owned()));
     let reason = payload_str(native, &["reason", "source", "end_reason"]).map(str::to_string);
     let pid = cli_pid();
-    let resume = cli.resume_argv(session);
+    let model = session_model_of(cli, native, pid);
+    let resume = cli.resume_argv(session, &model);
+    let (model_id, effort, permission) = model.ledger_fields();
     let terminal =
         std::env::var("CMUX_TUI_TERMINAL_ID").ok().filter(|id| own_terminal && !id.is_empty());
     let interactive =
@@ -240,6 +260,9 @@ pub(crate) fn record_hook_event(source: &str, event: &str, native: &Value, own_t
         "reason": reason,
         "transcript": payload_str(native, &["transcript_path"]),
         "resume": resume,
+        "model": model_id,
+        "effort": effort,
+        "permission": permission,
         "interactive": interactive,
     });
     let _ = append(&line);

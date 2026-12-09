@@ -9,12 +9,12 @@
 //! It holds no backend, no upstream and no watcher: no cmux tool can run
 //! through it, whatever the client sends.
 
-use std::io::{BufRead, Read as _};
+use std::io::BufRead;
 
 use serde_json::{Value, json};
 
 use super::watch::Output;
-use super::{MAX_MESSAGE_BYTES, envelope, error_response, tool_error};
+use super::{envelope, error_response, run_stdio, tool_error};
 
 /// The one tool the off server lists. Calling it runs nothing.
 pub(super) const TOOL: &str = "cmux_tools_off";
@@ -31,36 +31,8 @@ impl Off {
     }
 
     /// Answers each line of `input` on `output` until stdin closes.
-    pub(super) fn run(&self, mut input: impl BufRead, output: &Output) -> i32 {
-        let mut line = Vec::new();
-        loop {
-            line.clear();
-            match input.by_ref().take(MAX_MESSAGE_BYTES as u64 + 1).read_until(b'\n', &mut line) {
-                Ok(0) => return 0,
-                Ok(_) => {}
-                Err(error) => {
-                    eprintln!("cmux mcp: cannot read stdin: {error}");
-                    return 1;
-                }
-            }
-            if line.len() > MAX_MESSAGE_BYTES {
-                let _ = output.send(&error_response(Value::Null, -32600, "message exceeds 8 MiB"));
-                return 1;
-            }
-            let text = line.trim_ascii();
-            if text.is_empty() {
-                continue;
-            }
-            let response = match serde_json::from_slice::<Value>(text) {
-                Ok(message) => self.handle(&message),
-                Err(error) => Some(error_response(Value::Null, -32700, &format!("{error}"))),
-            };
-            if let Some(response) = response
-                && output.send(&response).is_err()
-            {
-                return 0;
-            }
-        }
+    pub(super) fn run(&self, input: impl BufRead, output: &Output) -> i32 {
+        run_stdio(input, output, self, |server, message| server.handle(message), |_| {})
     }
 
     /// One JSON-RPC message; `None` for a notification or a client response.

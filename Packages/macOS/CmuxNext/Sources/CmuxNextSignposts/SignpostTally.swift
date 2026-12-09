@@ -5,7 +5,7 @@ import Darwin
 /// which pass took how much of the main thread (`perf.record`, `cmux app perf doctor --record`), with
 /// no `log stream`, Instruments or dSYM step.
 ///
-/// Leo, 2026-11-30: "have good tools (hell even have cmux doctor or some shit) output useful logs and
+/// Leo, 2026-11-30: "have good tools (hell even have cmux doctor or some stuff) output useful logs and
 /// timing measurements and be able to see where our frames and cpu/ram go".
 ///
 /// Off (the default, and on every launch): one relaxed atomic load per interval begin, as

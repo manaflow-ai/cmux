@@ -156,7 +156,8 @@ function moveFailureOf(value: unknown): MoveFailure | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
   if (!(FAILURE_CAUSES as readonly unknown[]).includes(raw.cause)) return undefined;
-  const word = (key: string) => (typeof raw[key] === "string" && (raw[key] as string).trim() ? { [key]: raw[key] as string } : {});
+  const word = (key: string) =>
+    typeof raw[key] === "string" && (raw[key] as string).trim() ? { [key]: raw[key] as string } : {};
   return { cause: raw.cause as MoveFailureCause, ...word("code"), ...word("agent"), ...word("said") };
 }
 

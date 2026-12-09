@@ -59,8 +59,10 @@ extension PaneCommitMotionTests {
                 "an act with the motion off (\(off)) did not write one note with `\(cause)`: \(traced.notes)")
     }
 
-    /// A view of a kind that does not ride: a page's stand-in, with a class name that a note can tell.
-    final class StandInPage: NSView {}
+    /// A view that opts out of riding because it draws in its own external window.
+    final class StandInPage: NSView, PaneContentOwnWindow {
+        var drawsInOwnWindow: Bool { true }
+    }
 
     /// An act with a pane that does not ride gives no sample, and one note that names the class of the top view
     /// that stopped the move.
@@ -84,8 +86,10 @@ extension PaneCommitMotionTests {
         _ = begun.harness.root.advanceFrame(Self.dt)
         let traced = Self.traced()
         #expect(traced.samples.isEmpty, "an act with a pane that does not ride gave samples of a move: \(traced.samples)")
-        #expect(traced.notes.count == 1 && traced.notes[0].contains("each rides: false, the top view that does not ride: StandInPage"),
-                "an act with a pane that does not ride did not write one note with the kind: \(traced.notes)")
+        #expect(traced.notes.count == 1
+                && traced.notes[0].contains("each rides: false, the top view that does not ride: StandInPage")
+                && traced.notes[0].contains("draws in own window"),
+                "an act with a pane that does not ride did not write one note with the kind and reason: \(traced.notes)")
     }
 
     /// Each loop over an act's panes is one span of the record, with its time: the placement loop of the pass that
