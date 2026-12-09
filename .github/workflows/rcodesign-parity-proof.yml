@@ -225,7 +225,7 @@ jobs:
     name: Sign with Apple codesign (today's nightly path)
     needs: prep
     environment: release
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-need-mac26-6c-isolated' && 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: ${{ inputs.launch_reference && 75 || 20 }}
     permissions:
       contents: read
@@ -793,7 +793,7 @@ jobs:
     needs: [notarize-app, notarize-dmg]
     # sign_update reads the private key to verify; nothing here runs the app.
     environment: release
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-need-mac26-6c-isolated' && 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 30
     permissions:
       contents: read

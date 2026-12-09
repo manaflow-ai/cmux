@@ -21,6 +21,15 @@ the nightly checks, the Blacksmith label lint, the janitor) ask this module inst
 Linux x64 jobs never read a need from a variable (tests/test_ci_linux_runs_on_no_variable.py): they name a literal
 owned label and overflow through the CI_OVERFLOW_LINUX switch. A need read in a workflow is for macOS, Windows and ARM,
 which no owned runner registers yet.
+
+Some jobs may not read any variable for their runner: a fork pull request's branch and a job holding a secret or an App
+key (tests/test_ci_fork_runner_routing.py: "runs where no variable can move it"), a nightly publisher
+(tests/test_ci_publisher_mac_jobs_move.py), a Linux pull-request gate (tests/test_ci_linux_runs_on_no_variable.py).
+Those name their need as a literal pin, `'cmux-need-mac26-6c-isolated' && 'blacksmith-6vcpu-macos-26'`: the need is
+the job's ask, the label after it is its pool's first member written in at commit time (`need_pools.py pin --write`
+rewrites every pin from the mapping), and the expression evaluates to that label with no variable read. A need ending
+in -isolated is a one-job machine that is not self-hosted (no owned runner, no label the persistent Linux pool
+registers): the property a fork or secret job needs, held by tests/test_ci_need_pins.py.
 """
 
 from __future__ import annotations
@@ -104,12 +113,105 @@ def resolve_reads(text: str, path: Path = RUNNERS) -> str:
     def sub(m: re.Match) -> str:
         label = resolves_to(m.group(1), path)
         return f"'{label}'" if label else m.group(0)
-    return NEED_READ.sub(sub, text)
+    return unpin(NEED_READ.sub(sub, text), path)
+
+
+# A literal pin: a need literal and, after `&&`, the carrier label its pool maps to (see the module docstring).
+PIN = re.compile(r"'(cmux-need-[a-z0-9]+(?:-[a-z0-9]+)*)'\s*&&\s*'([A-Za-z0-9_.-]+)'")
+# A vendor label written as a bare operand of && / || / ( ... ): what pin() turns into a pin. A label compared with
+# (== / !=), passed to a call (`, '`), or already pinned is left alone.
+BARE_VENDOR = re.compile(r"((?:&&|\|\||\()\s*)'((?:blacksmith-\d+vcpu|nscloud|namespace-profile)-[A-Za-z0-9_.-]+)'"
+                         r"(?=\s*(?:\|\||\)|}}|&&))")
+# A vendor label a runner value is compared with (`vars.MACOS_RUNNER_PR == 'blacksmith-6vcpu-macos-26'`): pin()
+# writes the pin in parentheses, `== ('cmux-need-mac26-6c-isolated' && 'blacksmith-6vcpu-macos-26')`, the same string.
+COMPARED_VENDOR = re.compile(r"((?:==|!=)\s*)'((?:blacksmith-\d+vcpu|nscloud|namespace-profile)-[A-Za-z0-9_.-]+)'")
+# A runner line whose exact text another test pins (tests/test_ci_fast_checks_failover.py's admission expression)
+# carries this comment and keeps its vendor labels; the comment names the test.
+KEPT_MARK = "# vendor-kept:"
+# A line whose value is a runner label (tests/test_ci_no_provider_named_runs_on.py LABEL_KEY), or an expression item of
+# a list under one: the lines pin() rewrites. Report text, `if:` conditions and concurrency groups stay as they are.
+RUNNER_LINE = re.compile(r"^\s*(?:-\s*)?(?:runs-on|runner|runs_on|pool|labels|[A-Za-z_]*RUNNER[A-Za-z_]*|[A-Z_]*_POOL|"
+                         r"runner_label|label)\s*:|^\s*-\s+\$\{\{", re.I)
+# Labels the persistent Linux pool registers (tests/test_ci_fork_runner_routing.py POOL_REGISTERED_LABELS): never a
+# member of an -isolated need.
+POOL_REGISTERED = frozenset({"cmux-linux", "cmux-fleet-linux-x64"} |
+                            {f"blacksmith-{n}vcpu-ubuntu-2404" for n in (2, 4, 8, 16, 32)})
+
+
+def pins(text: str) -> list[tuple[str, str]]:
+    """(need, label) for each literal pin in TEXT."""
+    return [(m.group(1), m.group(2)) for m in PIN.finditer(text)]
+
+
+def unpin(text: str, path: Path = RUNNERS) -> str:
+    """TEXT with each pin whose label is a member of its need's pool replaced by that label alone: what GitHub
+    evaluates the pin to, for a check that reads runner labels from workflow text."""
+    table = pools(path)
+    return PIN.sub(lambda m: f"'{m.group(2)}'" if m.group(2) in table.get(m.group(1), []) else m.group(0), text)
+
+
+def asks(text: str, path: Path = RUNNERS) -> str:
+    """TEXT with each pin whose label is a member of its need's pool replaced by the need alone: what the job asks
+    for, for a check that refuses vendor labels a workflow names itself (the vendor label of a valid pin is the
+    mapping's, not the workflow's)."""
+    table = pools(path)
+    return PIN.sub(lambda m: f"'{m.group(1)}'" if m.group(2) in table.get(m.group(1), []) else m.group(0), text)
+
+
+def pin_need(label: str, path: Path = RUNNERS) -> str | None:
+    """The need a bare vendor LABEL is pinned under: the need whose pool leads with LABEL, an -isolated one for a label
+    the persistent pool does not register (macOS, Windows, arm64: one-job VMs), else the size need."""
+    led = sorted(n for n, members in pools(path).items() if members and members[0] == label)
+    isolated = [n for n in led if n.endswith("-isolated")]
+    plain = [n for n in led if not n.endswith("-isolated")]
+    if label not in POOL_REGISTERED and isolated:
+        return isolated[0]
+    return (plain or isolated or [None])[0]
+
+
+def pin(text: str, path: Path = RUNNERS) -> str:
+    """TEXT with every existing pin's label set to its need's pool's first member, and every bare vendor operand on a
+    runner line pinned under pin_need()."""
+    def repin(m: re.Match) -> str:
+        label = resolves_to(m.group(1), path)
+        return f"'{m.group(1)}' && '{label}'" if label else m.group(0)
+    text = PIN.sub(repin, text)
+
+    def bare(m: re.Match) -> str:
+        need = pin_need(m.group(2), path)
+        return f"{m.group(1)}'{need}' && '{m.group(2)}'" if need else m.group(0)
+    out = []
+    for line in text.splitlines(keepends=True):
+        if "${{" in line and RUNNER_LINE.match(line) and KEPT_MARK not in line:
+            protected = PIN.sub(lambda m: "\0" * len(m.group(0)), line)
+            spans = [m for m in BARE_VENDOR.finditer(protected)]
+            for m in reversed(spans):
+                line = line[:m.start()] + bare(m) + line[m.end():]
+
+            def compared(m: re.Match) -> str:
+                need = pin_need(m.group(2), path)
+                return f"{m.group(1)}('{need}' && '{m.group(2)}')" if need else m.group(0)
+            line = COMPARED_VENDOR.sub(compared, line)
+        out.append(line)
+    return "".join(out)
 
 
 def main(argv: list[str] | None = None) -> int:
     import sys  # noqa: PLC0415
     args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["pin"]:
+        write = "--write" in args
+        changed = []
+        for name in [a for a in args[1:] if a != "--write"]:
+            f = Path(name)
+            before = f.read_text(encoding="utf-8")
+            after = pin(before)
+            if after != before:
+                changed.append(name)
+                if write:
+                    f.write_text(after, encoding="utf-8")
+        print("\n".join(changed))
+        return 1 if changed and not write else 0
     if not args:
         print(json.dumps({need: {"members": m, "carriers": need_carriers(need)} for need, m in pools().items()},
                          indent=2))

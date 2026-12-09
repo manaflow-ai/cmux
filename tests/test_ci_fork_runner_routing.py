@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 from owned_linux_spill import unrung  # noqa: E402  (attempt 1's label; the Namespace re-run is owned_linux_spill's)
+import need_pools  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -812,7 +813,9 @@ class _Parser:
 
 
 def parse_expression(source: str) -> tuple:
-    return _Parser(source).parse()
+    # A need pin ('cmux-need-X' && '<a member of X's pool>', scripts/ci/need_pools.py) evaluates to its label: the
+    # need literal is truthy, so the chain reads as the label alone, and every rule below judges that label.
+    return _Parser(need_pools.unpin(source)).parse()
 
 
 def evaluate_runner_condition(node: tuple, context: dict[str, str]) -> bool | str:
@@ -1172,6 +1175,7 @@ def inert_pool_lines(text: str) -> set[int]:
 
 def outsider_runner_errors(name: str, text: str) -> list[str]:
     """Every runner must be a hosted literal or the trusted ephemeral selector."""
+    text = need_pools.unpin(text)  # a need pin is judged as the label it evaluates to
     errors: list[str] = []
     inert = inert_pool_lines(text)
     for number, line in enumerate(text.splitlines(), start=1):
@@ -1196,6 +1200,7 @@ def pull_request_target_fork_errors(name: str, text: str) -> list[str]:
     branch, with FORK_HEAD_HOSTED_OPERAND; no fork test in the file names only 'pull_request'.
     cla.yml and cla-policy-guard.yml are pinned by scripts/ci/validate-cla-policy.rb and change only as a reviewed
     CLA policy change (PULL_REQUEST_TARGET_FORK_PENDING)."""
+    text = need_pools.unpin(text)  # a need pin is judged as the label it evaluates to
     if not re.search(r"(?<![\w-])pull_request_target(?![\w-])", triggers_block(text)):
         return []
     errors: list[str] = []
@@ -1268,6 +1273,7 @@ def ungated_blacksmith_labels(name: str, text: str) -> list[str]:
     dispatch input's default or choice and every `runs-on:` reading that input
     starts with the fork branch.
     """
+    text = need_pools.unpin(text)  # a need pin is judged as the label it evaluates to
     lines = text.splitlines()
     owner_only_jobs: set[str] = set()
     job = None

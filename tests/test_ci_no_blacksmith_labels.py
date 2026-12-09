@@ -131,6 +131,10 @@ def literal_lines() -> list[tuple[str, str]]:
                 # A need read counts as the label its pool maps it to (need_pools.resolve_reads()): a job that names
                 # cmux-need-mac26-6c still lands on blacksmith-6vcpu-macos-26, so the baseline counts it the same.
                 code = need_pools.resolve_reads(line.split(" #", 1)[0])
+                # A dispatch choice naming a need (`- cmux-need-mac26-6c`) is the label its picker maps it to.
+                option = re.fullmatch(r"(\s*-\s+)(cmux-need-[a-z0-9-]+)\s*", code)
+                if option and need_pools.resolves_to(option.group(2)):
+                    code = option.group(1) + need_pools.resolves_to(option.group(2))
                 if code.lstrip().startswith("#"):
                     continue
                 if (path.name, job) in PR_GATES | NIGHTLY_ADVANCER and code.lstrip().startswith("runs-on:"):

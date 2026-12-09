@@ -27,6 +27,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import classic_nightly_build_runner as picker  # noqa: E402
+import need_pools  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 CHECKED = ("nightly.yml", "cmux-next-dev-daily.yml")
@@ -61,7 +62,8 @@ def needs(job: dict) -> list[str]:
 
 
 def problems(workflow: str, name: str, job: dict, jobs: dict) -> list[str]:
-    runs_on = str(job.get("runs-on", ""))
+    # A need pin ('cmux-need-X' && '<label>', scripts/ci/need_pools.py) is the literal label it evaluates to.
+    runs_on = need_pools.unpin(str(job.get("runs-on", "")))
     out = []
     moving = MOVING.findall(runs_on)
     alternate = ALTERNATE.findall(runs_on)

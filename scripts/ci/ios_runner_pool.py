@@ -248,6 +248,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import e2e_runner_pool  # noqa: E402
 import pr_runner_pool  # noqa: E402
 import simple_pool_picker  # noqa: E402
+import need_pools  # noqa: E402  (a cmux-need-* runner choice -> its carrier label)
 
 SMALL_RUNNER = pr_runner_pool.DEFAULT_RUNNER
 # The capability label glaeda puts on runners of minis with an iOS simulator
@@ -546,6 +547,8 @@ def _resolve(
         log(f"a fork pull request; staying on {SMALL_RUNNER}")
         return ephemeral(SMALL_RUNNER)
     requested = (requested or "").strip()
+    # A cmux-need-* choice (the workflow's runner input) is the carrier label its pool maps to (need_pools).
+    requested = need_pools.resolves_to(requested) or requested
     default = (variable or "").strip() or SMALL_RUNNER
     if requested and requested not in ("auto", OWNED_CHOICE):
         return ephemeral(requested)
