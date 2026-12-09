@@ -391,6 +391,10 @@ path = "tests/test_ci_fleet_waits_fit_the_job.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fork_runner_routing.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_frame_pacing_app_rpc.py"
 lane = "linux-guard"
 
@@ -874,6 +878,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_owned_mac_jobs_no_sudo.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_owned_pool_rescue.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1466,6 +1474,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_standalone_files.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_starved_labels.py"
 lane = "linux-guard"
 
 [[test]]

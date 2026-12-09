@@ -49,8 +49,8 @@ diff (routing never skips it), the full tier, the step's first label as the even
 results (it always runs). Unlike `run` it exits 1 when the step fails whether or not it blocks, and 2 when the table
 has no such step or the step's job runs on another OS (STEP_JOB_OS). This is the build fleet's entry for any step
 (`cmux-ci run --step NAME --ref SHA`, through scripts/ci/run-step.sh; Leo, 2026-11-19: "can't you... just be able to
-run whatever ci steps?"). Its child environment includes CI_STEP_NAMED=NAME. The router omits named-only steps
-from jobs, with or without a diff; a routed child never inherits the named-step marker.
+run whatever ci steps?"). It sets CI_STEP_NAMED=NAME, so a step that only runs by name (lifecycle-accounts-walk, a
+walk of the published NIGHTLY, not a check of the change) exits 0 on its first line in a job's routed run.
 
 The table's rules (checked on load): every step names one of the table's jobs, there are
 at most 8 jobs, and a step that does not block runs in the `advisory` job in class `idle`.
@@ -168,9 +168,7 @@ DRAIN_TIMEOUT = 30
 # Blocking steps a job runs again alone after they ran past their timeout beside others (see the module's doc).
 CONTENDED_RETRY_MAX = 2
 # The pipeline's own definition: a change to any of them routes every step, so the change runs what it moved.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import fleet_config  # noqa: E402
-CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
+CONTROLLER = "http://100.89.225.106:18765"
 PUBLIC_CONTROLLER = "https://gh-events.cmux.com"  # the controller's public listener (hq build-fleet/cmd/controller)
 OIDC_AUDIENCE = "cmux-ci-step-results"
 # A store call that timed out, could not connect or met a gateway's 5xx (Cloudflare's 530: origin unreachable) is
@@ -232,23 +230,19 @@ class Step:
     nightly: tuple[str, ...] = ()
     # Runs on a landing head of the affected tier when routed, as a `nightly` step does (the module's docs).
     land_gate: bool = False
-    # Globs added to `inputs`, derived not kept by hand: a name in BUILT_INPUTS is built from the tree as the table
-    # loads (never committed); any other is a repo file of globs, one a line (`#` comments).
+    # A repo file of globs, one a line (`#` comments), added to `inputs`: a list a check keeps exact because it is
+    # derived (ci/test-reads.txt, scripts/ci/python_tests_reading_changes.py --write), not kept by hand.
     inputs_from: str = ""
     # Shadow keys only (the module's "Shadow keys"); neither changes the real key or any skip.
     key: str = "tree"  # "diff": also key the step on the change plus `key_inputs`
     key_inputs: tuple[str, ...] = ()
     reads_diff: bool = True  # False: the step's result depends on its inputs' tree, not on which paths changed
-    # False: a step that ran past its timeout is not run again alone (contended_retries). For a step whose own run is
-    # already a head pass plus a base pass: its second attempt spends the same time again and ends at the same bound.
-    contended_retry: bool = True
 
 
-TIERS = ("pr", "push", "manual")
+TIERS = ("pr", "push")
 KEY_KINDS = ("tree", "diff")
 # Fields that never enter the real key: adding the shadow ones moved no existing key.
-UNKEYED_FIELDS = ("title", "about", "pr_scope", "remote", "inputs_from", "key", "key_inputs", "reads_diff",
-                  "contended_retry")
+UNKEYED_FIELDS = ("title", "about", "pr_scope", "remote", "inputs_from", "key", "key_inputs", "reads_diff")
 
 
 @dataclass
@@ -282,98 +276,7 @@ def glob_pattern(glob: str) -> re.Pattern[str]:
     return re.compile("".join(out) + r"\Z")
 
 
-# An `inputs_from` built where it is used, not committed (Leo, 2026-10-21: "don't commit generatable files";
-# cmuxterm-hq RFD 0048): name -> the scripts/ci module whose derived_inputs(root) lists its globs from the tree. Their
-# committed copies (ci/test-reads.txt, ci/shell-guard-reads.txt) drifted whenever feat-cmux-next was merged into a
-# pull request, the land queue's own base merge included, and each drift refused the pull request until someone ran
-# `--write` by hand. A sparse checkout that loads the table holds BUILT_INPUTS_SPARSE, what the builders read
-# (tests/test_ci_step_table.py checks every one). scripts/ci/generated-files.json registers both as "build".
-BUILT_INPUTS = {
-    "ci/test-reads.txt": "python_tests_reading_changes",
-    "ci/shell-guard-reads.txt": "shell_guards_reading_changes",
-}
-BUILT_INPUTS_SPARSE = (
-    "scripts/ci/python_tests_reading_changes.py",
-    "scripts/ci/shell_guards_reading_changes.py",
-    "scripts/ci/focused_tests.py",
-    "tests/**/*.py",
-    "tests/**/*.sh",
-    "tests/**/*.bash",
-    "tests/test-execution.d/",
-    "scripts/tests/test_*.py",
-    "scripts/**/*.sh",
-    "scripts/**/*.bash",
-    ".github/workflows/ci-guards.yml",
-)
-_built_inputs: dict[tuple[str, str], tuple[str, ...]] = {}
-# The Python map parses every test (about 4 s); a tree seen before reads it back. The key is the tree itself: git's
-# index (every tracked path and blob) plus the bytes of each changed or untracked file, so a stale entry cannot match.
-BUILT_INPUTS_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "cmux-ci-built-inputs"
-
-
-def _tree_key(root: Path, name: str) -> str | None:
-    """A digest of the tree's contents as the builders read them, or None without git."""
-    def git(*args: str) -> bytes:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=True, timeout=60).stdout
-
-    try:
-        digest = hashlib.sha256(f"{name}\0".encode())
-        digest.update(git("ls-files", "-s", "-z"))
-        changed = git("status", "--porcelain", "-z", "--untracked-files=no").split(b"\0")
-        changed = [c[3:] for c in changed if len(c) > 3] + git(
-            "ls-files", "-o", "--exclude-standard", "-z", "--", "tests", "scripts").split(b"\0")
-    except (OSError, subprocess.SubprocessError):
-        return None
-    for path in sorted(c for c in changed if c):
-        digest.update(b"\0" + path + b"\0")
-        try:
-            digest.update((root / path.decode("utf-8", "replace")).read_bytes())
-        except OSError:
-            digest.update(b"-")
-    return digest.hexdigest()
-
-
-def built_inputs(name: str, root: Path = ROOT) -> tuple[str, ...]:
-    """The globs BUILT_INPUTS[name] derives from the tree at ROOT, once a process and once a tree (BUILT_INPUTS_CACHE).
-    The tree's own builder runs (a base table is built by the base's script)."""
-    key = (str(root), name)
-    if key not in _built_inputs:
-        tree = _tree_key(root, name)
-        cached = BUILT_INPUTS_CACHE / f"{tree}.txt" if tree else None
-        try:
-            if cached and cached.is_file():
-                _built_inputs[key] = tuple(cached.read_text(encoding="utf-8").splitlines())
-                return _built_inputs[key]
-        except OSError:
-            pass
-        import importlib.util
-
-        module = BUILT_INPUTS[name]
-        source = root / "scripts" / "ci" / f"{module}.py"
-        if not source.is_file():
-            raise TableError(f"`inputs_from` {name} is built by {source.relative_to(root)}, which this tree lacks")
-        sys.path.insert(0, str(source.parent))
-        try:
-            spec = importlib.util.spec_from_file_location(f"_built_inputs_{module}", source)
-            builder = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(builder)
-            _built_inputs[key] = tuple(builder.derived_inputs(root))
-        except (OSError, subprocess.SubprocessError, ImportError, AttributeError) as e:
-            raise TableError(f"`inputs_from` {name}: {source.relative_to(root)} could not build it: {e}") from e
-        finally:
-            sys.path.remove(str(source.parent))
-        if cached:
-            try:
-                cached.parent.mkdir(parents=True, exist_ok=True)
-                partial = cached.with_suffix(f".{os.getpid()}.tmp")
-                partial.write_text("".join(f"{g}\n" for g in _built_inputs[key]), encoding="utf-8")
-                partial.replace(cached)
-            except OSError:
-                pass
-    return _built_inputs[key]
-
-
-def parse(doc: dict, root: Path = ROOT) -> Table:
+def parse(doc: dict) -> Table:
     jobs = doc.get("jobs") or {}
     if not jobs or not all(isinstance(v, str) for v in jobs.values()):
         raise TableError("[jobs] names each job with a one-line description")
@@ -422,7 +325,6 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             key=raw.get("key", "tree"),
             key_inputs=tuple(raw.get("key_inputs", ())),
             reads_diff=raw.get("reads_diff", True),
-            contended_retry=raw.get("contended_retry", True),
         )
         if step.key not in KEY_KINDS:
             raise TableError(f"step {name}: `key` is one of {list(KEY_KINDS)}")
@@ -430,10 +332,8 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             raise TableError(f"step {name}: `key_inputs` goes with key = \"diff\"")
         if not isinstance(step.reads_diff, bool) or (step.key == "diff" and not step.reads_diff):
             raise TableError(f"step {name}: `reads_diff` is true or false, and a key = \"diff\" step reads the diff")
-        if step.inputs_from in BUILT_INPUTS:
-            step = replace(step, inputs=step.inputs + built_inputs(step.inputs_from, root))
-        elif step.inputs_from:
-            listed = root / step.inputs_from
+        if step.inputs_from:
+            listed = ROOT / step.inputs_from
             if not listed.is_file():
                 raise TableError(f"step {name}: `inputs_from` {step.inputs_from} is not a file")
             step = replace(step, inputs=step.inputs + tuple(
@@ -460,8 +360,6 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             raise TableError(f"step {name}: `nightly` lists a blocking step's nightly.yml:<job>:<step> counterparts")
         if not isinstance(step.land_gate, bool) or (step.land_gate and not step.blocks):
             raise TableError(f"step {name}: `land_gate` is true or false, on a blocking step")
-        if step.tier == "manual" and (step.nightly or step.land_gate):
-            raise TableError(f"step {name}: a manual step cannot have a nightly or landing gate")
         if step.klass not in CLASSES:
             raise TableError(f"step {name}: class {step.klass!r} is not one of {CLASSES}")
         if not step.blocks and (step.job != ADVISORY_JOB or step.klass != "idle"):
@@ -519,14 +417,7 @@ def table_texts(path: Path = TABLE) -> list[str]:
 
 
 def load(path: Path = TABLE) -> Table:
-    return parse(merge_entries(tomllib.loads(path.read_text(encoding="utf-8")), entry_texts(path)),
-                 root=path.resolve().parent.parent)
-
-
-def own_inputs(name: str, path: Path = TABLE) -> list[str]:
-    """A step's `inputs` as its table entry spells them, without its `inputs_from`."""
-    doc = merge_entries(tomllib.loads(path.read_text(encoding="utf-8")), entry_texts(path))
-    return list(doc["step"][name].get("inputs", ()))
+    return parse(merge_entries(tomllib.loads(path.read_text(encoding="utf-8")), entry_texts(path)))
 
 
 def step_file(path: str) -> str | None:
@@ -553,8 +444,6 @@ def input_lines_to_add(inputs: list[str] | tuple[str, ...], files: list[str]) ->
 def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
     """Whether a diff of `paths` needs the step. No inputs, or an unknown diff, routes it. PR_SCOPE: only the step's
     named inputs route it, and a change to the pipeline does not route every step (see the module's `--pr-scope`)."""
-    if step.tier == "manual":
-        return False
     narrow = pr_scope and step.pr_scope and not step.nightly and not step.land_gate
     if not step.inputs or paths is None or (not narrow and any(p in PIPELINE_PATHS for p in paths)):
         return True
@@ -562,19 +451,12 @@ def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
     if any(step_file(p) == step.name for p in paths):
         return True
     patterns = [glob_pattern(g) for g in step.inputs if not narrow or named_input(g)]
-    kept = ignore_filter(step)
-    return any(p.match(path) and kept(path) for path in paths for p in patterns)
-
-
-def ignore_filter(step: Step):
-    """path -> whether the step's `ignore` keeps it (a later `!glob` brings a path back): routed() and step_key()
-    both read the step's inputs through it, so a note the step ignores neither routes it nor changes its key."""
     ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(step.ignore)]
 
     def kept(path: str) -> bool:
         return next((back for back, i in ignored if i.match(path)), True)
 
-    return kept
+    return any(p.match(path) and kept(path) for path in paths for p in patterns)
 
 
 def nightly_gate_steps(table: Table, paths: list[str] | None, jobs: tuple[str, ...] | list[str] = ()) -> list[str]:
@@ -728,9 +610,8 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
     pipeline = pipeline_files(files, step.job, blocks)
     if step.inputs:
         pattern = re.compile("|".join(f"(?:{glob_pattern(g).pattern})" for g in step.inputs))
-        kept = ignore_filter(step)
-        matched: list | str = [[path, mode, oid] for path, mode, oid in files if pattern.match(path) and kept(path)]
-        changed = None if paths is None else sorted(p for p in paths if pattern.match(p) and kept(p))
+        matched: list | str = [[path, mode, oid] for path, mode, oid in files if pattern.match(path)]
+        changed = None if paths is None else sorted(p for p in paths if pattern.match(p))
     else:
         matched = tree
         changed = None if paths is None else sorted(paths)
@@ -1020,7 +901,7 @@ def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading
 def contended_retries(results: list[Result], run, out=sys.stdout) -> list[Result]:
     """RESULTS with each blocking step that ran past its timeout beside others run once more by RUN, alone: up to
     CONTENDED_RETRY_MAX of them, and none once a blocking step failed by exiting (the job is red on its own)."""
-    timed_out = [r for r in results if r.code is None and r.step.blocks and not r.skipped and r.step.contended_retry]
+    timed_out = [r for r in results if r.code is None and r.step.blocks and not r.skipped]
     if not timed_out or any(r.code not in (0, None) and r.step.blocks and not r.skipped for r in results):
         return results
     again = {id(r) for r in timed_out[:CONTENDED_RETRY_MAX]}
@@ -1246,10 +1127,8 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             workers: int | None = None, only: list[str] | None = None, store: StepResults | None = None,
             root: Path = ROOT, pr_scope: bool = False, tier: str = "full", tools_only: bool = False,
             alone_on_red: bool = False, strict: bool = False, alone_deadline: float | None = None,
-            alone_turn: int = 0, fail_fast: bool = False, shard: tuple[int, int] | None = None,
-            named_step: str | None = None) -> int:
-    names = ([named_step] if named_step is not None
-             else route(table, paths, label, pr_scope=pr_scope, tier=tier).get(job, []))
+            alone_turn: int = 0, fail_fast: bool = False, shard: tuple[int, int] | None = None) -> int:
+    names = route(table, paths, label, pr_scope=pr_scope, tier=tier).get(job, [])
     if shard is not None:
         index, count = shard
         owner = shard_of(table, job, count)
@@ -1289,10 +1168,6 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
     with tempfile.TemporaryDirectory(prefix="ci-tools-", dir=os.environ.get("RUNNER_TEMP") or None,
                                      ignore_cleanup_errors=True) as tools:
         env = step_env(os.environ, tools)
-        if named_step is None:
-            env.pop("CI_STEP_NAMED", None)
-        else:
-            env["CI_STEP_NAMED"] = named_step
         # The change's paths, one a line, for a step whose own router is finer than path globs (a web subarea):
         # unset when the change is unknown, which a step reads as "everything changed".
         env.pop("CI_PATHS_FILE", None)
@@ -1496,8 +1371,17 @@ def run_named_step(table: Table, name: str, out=sys.stdout, workers: int | None 
         return 2
     label = step.labels[0] if step.labels else None
     print(f"ci/run step: {name} (job {step.job}{', label ' + label if label else ''})", file=out, flush=True)
-    return run_job(table, step.job, None, label, out=out, workers=workers, store=None, root=root,
-                   alone_on_red=True, strict=True, named_step=name)
+    # The step sees its own name in CI_STEP_NAMED, so a step that runs only by name can tell this run from a routed one.
+    before = os.environ.get("CI_STEP_NAMED")
+    os.environ["CI_STEP_NAMED"] = name
+    try:
+        return run_job(table, step.job, None, label, out=out, workers=workers, only=[name], store=None, root=root,
+                       tier="full", alone_on_red=True, strict=True)
+    finally:
+        if before is None:
+            os.environ.pop("CI_STEP_NAMED", None)
+        else:
+            os.environ["CI_STEP_NAMED"] = before
 
 
 def read_paths(path: str | None) -> list[str] | None:

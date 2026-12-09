@@ -79,7 +79,7 @@ def run_kick(step, answers, bot="bot"):
         fake.chmod(0o755)
         env = {"PATH": f"{tmp}:/usr/bin:/bin", "BOT_TOKEN": bot, "REPO_TOKEN": "repo", "GH_REPO": "o/r",
                "KICK": step["env"]["KICK"]}
-        proc = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        proc = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
         tried = log.read_text().split() if log.exists() else []
         return proc.returncode, proc.stdout + proc.stderr, tried
 

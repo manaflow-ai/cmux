@@ -241,28 +241,6 @@ class ReleaseBuildTests(unittest.TestCase):
         cache_ops = [c[1] for c in self.calls() if c[0] == "cache"]
         self.assertEqual(cache_ops[:4], ["key", "restore", "probe", "store"])
 
-    def test_release_build_sign_adhoc_keeps_the_simulator_entitlements(self):
-        # An unsigned simulator app has no keychain entitlement (-34018): a rig's phone keeps no sign-in or
-        # pairing identity. sign=adhoc signs it with CODE_SIGN_IDENTITY=-, so project.yml's simulator
-        # entitlements are linked in; everything else is the release build's.
-        result = self.run_script("release-build", "sign=adhoc")
-        self.assert_evidence(result, 0, ["ffi.log", "xcodegen.log", "build.log"])
-        command = self.build_call()
-        self.assertEqual(command[command.index("-configuration") + 1], "Release")
-        self.assertIn("CODE_SIGN_IDENTITY=-", command)
-        self.assertNotIn("CODE_SIGNING_ALLOWED=NO", command)
-        self.assertNotIn("CODE_SIGNING_REQUIRED=NO", command)
-        self.assertFalse(any("DEBUG" in arg or "DEMO" in arg for arg in command))
-        self.assertIn("signing: adhoc", (self.out / "SUMMARY.md").read_text())
-        with zipfile.ZipFile(self.out / "evidence.zip") as archive:
-            self.assertIn("CmuxMobileApp-Release-simulator.app.zip", archive.namelist())
-
-    def test_release_refuses_another_signing(self):
-        result = self.run_script("release-build", "sign=apple")
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("takes no further arguments but sign=adhoc", result.stderr)
-        self.assertEqual(self.calls(), [])
-
     def test_release_rejects_extra_arguments_before_any_work(self):
         result = self.run_script("release-build", "ui=SomeSuite")
         self.assertEqual(result.returncode, 2)

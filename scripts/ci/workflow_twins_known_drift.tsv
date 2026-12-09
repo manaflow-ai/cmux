@@ -25,6 +25,8 @@
 .github/workflows/ci-guards.yml	workflow-guard-submodule-forward-only
 .github/workflows/ci-guards.yml	workflow-guard-tests
 .github/workflows/ci-health-report.yml	report
+.github/workflows/ci-owned-pool-rescue.yml	rescue
+.github/workflows/ci-queue-janitor.yml	sweep
 .github/workflows/ci-shed-superseded-runs.yml	shed
 .github/workflows/cloud-capture-provision.yml	provision
 .github/workflows/cloud-machine-rollout-step.yml	step

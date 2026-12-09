@@ -10,8 +10,10 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import nightly_golden as golden  # noqa: E402
+spec = importlib.util.spec_from_file_location("nightly_golden", ROOT / "scripts/ci/nightly_golden.py")
+golden = importlib.util.module_from_spec(spec)
+sys.modules["nightly_golden"] = golden
+spec.loader.exec_module(golden)
 
 SWIFT_ERROR = (
     "2026-12-04T03:33:30.1039050Z /Users/cmux/Library/Caches/cmux-nightly-next/one-job/host/src/Packages/macOS/"

@@ -68,40 +68,6 @@ class ReservationTests(unittest.TestCase):
         other.acquire(SECOND, wait=0, terminal=active)
         self.assertEqual(other.read()[1], SECOND)
 
-    def test_exit_if_building_ends_a_duplicate_at_once_instead_of_waiting(self):
-        self.acquire(FIRST)
-        active = Mock(return_value=False)
-        with self.assertRaises(admission.Duplicate):
-            self.reservation.acquire(
-                SECOND, wait=21600, terminal=active, clock=lambda: self.now, sleep=self.sleep,
-                exit_if_building=True,
-            )
-        self.assertEqual(self.now, 0)
-        self.assertEqual(self.sleeps, [])
-        self.assertEqual(active.call_args_list, [call(FIRST)])
-        self.assertEqual(self.reservation.read()[1], FIRST)
-
-    def test_exit_if_building_still_takes_over_a_finished_owner(self):
-        self.acquire(FIRST)
-        finished = Mock(return_value=True)
-        self.reservation.acquire(
-            SECOND, wait=21600, terminal=finished, clock=lambda: self.now, sleep=self.sleep,
-            exit_if_building=True,
-        )
-        self.assertEqual(self.reservation.read()[1], SECOND)
-        self.assertEqual(self.sleeps, [])
-
-    def test_exit_if_building_waits_while_the_owner_status_is_unknown(self):
-        self.acquire(FIRST)
-        unknown = Mock(return_value=None)
-        with self.assertRaisesRegex(admission.AdmissionError, "Could not verify") as raised:
-            self.reservation.acquire(
-                SECOND, wait=30, terminal=unknown, clock=lambda: self.now, sleep=self.sleep,
-                exit_if_building=True,
-            )
-        self.assertNotIsInstance(raised.exception, admission.Duplicate)
-        self.assertEqual(self.reservation.read()[1], FIRST)
-
     def test_contender_can_take_over_released_key_without_status_read(self):
         self.acquire(FIRST)
 

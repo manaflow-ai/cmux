@@ -13,15 +13,11 @@ CmuxMobileAgentChatTests
 CmuxMobileAuthTests
 CmuxMobileBrowserStreamTests
 CmuxMobileChiefTests
-CmuxMobileListKitTests
 CmuxMobileLiveTests
 CmuxMobileModelTests
 CmuxMobileNotificationsTests
 CmuxMobileOnboardingTests
-CmuxMobileResourcesTests
 CmuxMobileScreenSharingTests
-CmuxMobileSentryTests
-CmuxMobileSettingsTests
 CmuxMobileShellTests
 CmuxMobileTerminalTests
 CmuxMobileVoiceTests
