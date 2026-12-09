@@ -258,9 +258,19 @@ enum ShellKeyWindow {
 private struct FolderTrustQuestion: View {
     let shell: ShellModel
     let step: Int
+    /// The question this alert was made for: a later one up meanwhile is never answered by this
+    /// alert closing.
+    let question: ObjectIdentifier?
 
-    /// This alert's step is still the question's: Use Home Folder moved it on to a fresh one.
-    private var current: Bool { shell.folderTrust != nil && shell.folderTrustStep == step }
+    init(shell: ShellModel, step: Int) {
+        self.shell = shell
+        self.step = step
+        question = shell.folderTrust.map { ObjectIdentifier($0) }
+    }
+
+    /// This alert's question and step are still the ones up: Use Home Folder moved it on to a
+    /// fresh one, and a question answered meanwhile lets the next one show in its own.
+    private var current: Bool { shell.folderTrustShown == FolderTrustShown(question: question, step: step) && question != nil }
 
     var body: some View {
         Color.clear
@@ -272,7 +282,7 @@ private struct FolderTrustQuestion: View {
                     // A button's own answer runs first; Not Now is for an alert closed any other
                     // way, never for one Use Home Folder closed to show the trust question.
                     Task { @MainActor in
-                        guard shell.folderTrustStep == step else { return }
+                        guard current else { return }
                         shell.answerFolderTrust(pending, trust: false)
                     }
                 }

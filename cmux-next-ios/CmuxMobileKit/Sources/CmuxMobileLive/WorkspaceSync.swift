@@ -21,8 +21,8 @@ public final class WorkspaceSync {
         }
     }
     public private(set) var identity: String?
-    /// What the Mac's daemon itself serves (its `identify` `capabilities` on this line), nil until
-    /// the line's setup answered. The daemon's own features (`agent-session-start-app-tab-v1`)
+    /// What the Mac's daemon itself serves (its `identify` `capabilities` on this line, empty for a
+    /// daemon that lists none), nil until the line's setup answered and was read. The daemon's own features (`agent-session-start-app-tab-v1`)
     /// are listed here, never in the Mac host's `version` list (`AppStore.macCapabilities`).
     @ObservationIgnored public private(set) var daemonCapabilities: Set<String>?
     public private(set) var lastError: String? {
@@ -1273,7 +1273,7 @@ public final class WorkspaceSync {
     }
 
     private nonisolated static func decodeSetup(_ replies: [Result<Data, any Error>]) throws
-        -> (identity: String?, capabilities: Set<String>?, agents: AgentStates, listsKnown: Bool, pages: Bool) {
+        -> (identity: String?, capabilities: Set<String>, agents: AgentStates, listsKnown: Bool, pages: Bool) {
         _ = try check(replies[0].get())
         let identify = try check(replies[1].get())["data"] as? [String: Any]
         _ = try check(replies[2].get())
@@ -1284,9 +1284,10 @@ public final class WorkspaceSync {
             }
         }
         let identity = identify.map { "\($0["app"] as? String ?? "cmux-tui") \($0["version"] as? String ?? "") protocol \($0["protocol"] as? Int ?? 0)" }
-        let listed = identify?["capabilities"] as? [String]
-        let capabilities = listed ?? []
-        return (identity, listed.map(Set.init), agents, capabilities.contains(Self.knownCapability),
+        // A daemon that lists none serves none of them: an empty set, never nil, which means the
+        // setup answer isn't in (``daemonCapabilities``).
+        let capabilities = identify?["capabilities"] as? [String] ?? []
+        return (identity, Set(capabilities), agents, capabilities.contains(Self.knownCapability),
                 capabilities.contains(Self.pagesCapability))
     }
 

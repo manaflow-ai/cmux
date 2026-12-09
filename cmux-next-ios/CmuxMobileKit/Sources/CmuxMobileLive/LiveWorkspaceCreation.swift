@@ -1642,12 +1642,13 @@ extension LiveWorkspaceCreationBackend {
     }
 
     /// The route for `tabID`'s folder trust; nil while it can't be known. Which one the daemon's
-    /// start reads is in its setup answer (its capabilities): until that answer is in (the line is
-    /// coming back), and for a tab the daemon's tree doesn't hold, nothing is guessed, never the
-    /// acpmux channel, which can be another acpmux (T45 review of #75803 at fe8c383a).
+    /// start reads is in its setup answer (its capabilities): until that answer is in and read (the
+    /// line is coming back, or its setup answer couldn't be read), and for a tab the daemon's tree
+    /// doesn't hold, nothing is guessed, never the acpmux channel, which can be another acpmux
+    /// (T45 reviews of #75803 at fe8c383a and dd4592bd).
     private func appTabTrustRoute(tabID: String, macID: String) -> AppTabTrustRoute? {
-        guard sync.macID == macID, sync.isBound else { return nil }
-        guard daemonCapabilities(macID)?.contains(Self.appTabTrustCapability) == true else { return .acpmux }
+        guard sync.macID == macID, sync.isBound, let capabilities = daemonCapabilities(macID) else { return nil }
+        guard capabilities.contains(Self.appTabTrustCapability) else { return .acpmux }
         guard let client = sync.daemon, let surface = sync.tree?.surfaces[tabID] else { return nil }
         return .daemon(client, surface)
     }

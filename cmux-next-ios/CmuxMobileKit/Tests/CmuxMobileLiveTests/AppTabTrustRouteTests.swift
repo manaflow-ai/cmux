@@ -32,11 +32,23 @@ import Testing
         let channelRecord: Record
         /// The daemon refuses Trust Folder with this `error_code` (its home rule's, or another).
         let trustRefusal: String?
+        /// What the daemon's `identify` answers.
+        let identify: Identify
         let seen = NoFolderAgentStartTests.Seen()
 
-        init(appTabTrust: Bool, oneAcpmux: Bool, trustRefusal: String? = nil) {
+        enum Identify {
+            /// Its capabilities, as every current Mac's.
+            case capabilities
+            /// No capabilities list: an older daemon, which serves none of them.
+            case noList
+            /// A refusal: the line's setup answer can't be read, so what it serves isn't known.
+            case refused
+        }
+
+        init(appTabTrust: Bool, oneAcpmux: Bool, trustRefusal: String? = nil, identify: Identify = .capabilities) {
             self.appTabTrust = appTabTrust
             self.trustRefusal = trustRefusal
+            self.identify = identify
             daemonRecord = Record()
             channelRecord = oneAcpmux ? daemonRecord : Record()
         }
@@ -57,6 +69,10 @@ import Testing
                     }
                     let cwd = object["cwd"] as? String ?? ""
                     switch object["cmd"] as? String ?? "" {
+                    case "identify" where identify == .refused:
+                        return line(#""ok":false,"error":"identify failed","error_code":"internal""#)
+                    case "identify" where identify == .noList:
+                        return line(#""ok":true,"data":{"app":"cmux-tui","protocol":12}"#)
                     case "identify":
                         // Every current Mac serves `agent-session-trust` for its own tabs; only one
                         // with the app tab's lists the second.
@@ -240,6 +256,39 @@ import Testing
         #expect(!(await backend.appTabFolderMarkedUntrusted(Self.folder, tabID: "s11", macID: "m")))
         #expect(mac.acpmuxCalls("acp.trust.set").isEmpty, "never the acpmux channel")
         #expect(mac.acpmuxCalls("acp.trust.get").isEmpty)
+        #expect(mac.daemonTrustLines.isEmpty)
+    }
+
+    /// Review of #75803 at dd4592bd: a line bound with a setup answer that couldn't be read has no
+    /// capabilities either, and Trust Folder went to the acpmux channel as for a daemon without the
+    /// app tab's trust. What the daemon serves isn't known there, so Trust Folder waits for the
+    /// line (offline) and records nothing, as while the line comes back.
+    @Test func trustFolderWaitsWhileTheDaemonsSetupCantBeRead() async throws {
+        let mac = Mac(appTabTrust: true, oneAcpmux: false, identify: .refused)
+        let (backend, hub) = try await connected(mac)
+        defer { withExtendedLifetime(hub) {} }
+        #expect(backend.sync.isBound && backend.sync.daemonCapabilities == nil, "bound, nothing known of what it serves")
+        do {
+            try await backend.trustAppTabFolder(Self.folder, tabID: "s11", macID: "m")
+            Issue.record("Trust Folder went somewhere while what the daemon serves wasn't known")
+        } catch let error as LinkError {
+            #expect(error.code == "offline")
+        }
+        #expect(!(await backend.appTabFolderMarkedUntrusted(Self.folder, tabID: "s11", macID: "m")))
+        #expect(mac.acpmuxCalls("acp.trust.set").isEmpty, "never the acpmux channel")
+        #expect(mac.acpmuxCalls("acp.trust.get").isEmpty)
+        #expect(mac.daemonTrustLines.isEmpty)
+    }
+
+    /// An older daemon lists no capabilities: it answered, and serves none of them, so Trust Folder
+    /// stays on the acpmux channel, as before (an empty list, not "not known yet").
+    @Test func anOlderDaemonWithNoCapabilitiesKeepsTheAcpmuxChannel() async throws {
+        let mac = Mac(appTabTrust: false, oneAcpmux: true, identify: .noList)
+        let (backend, hub) = try await connected(mac)
+        defer { withExtendedLifetime(hub) {} }
+        #expect(backend.sync.daemonCapabilities == [])
+        try await backend.trustAppTabFolder(Self.folder, tabID: "s11", macID: "m")
+        #expect(mac.acpmuxCalls("acp.trust.set").compactMap { $0["cwd"] as? String } == [Self.folder])
         #expect(mac.daemonTrustLines.isEmpty)
     }
 }
