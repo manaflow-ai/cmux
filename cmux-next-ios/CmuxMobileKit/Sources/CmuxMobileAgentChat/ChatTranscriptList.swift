@@ -1024,7 +1024,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// landed and still leaves the reader near the top asks for the next). The source holds one
     /// more page ahead, so a fling up meets rows, never an empty top. Not on the tab grid's
     /// card, which holds its transcript.
+    /// A jump to the top is going through the pages before the first row (the transcript
+    /// controller's `topIntent`), or the controller is putting the reader back at the top after a
+    /// reload: not the reader's scroll, so it asks for no page here. The controller asks for the
+    /// page before once a frame (`readOlderForTop`); asked for here as well, at each offset it
+    /// set, two pages (or more) went in within one frame.
+    var placingAtTop = false
+
     private func readAheadIfNear() {
+        if placingAtTop { return }
         // Far over the room kept for turns on disk: the page there, not the pages on the way.
         if seekIfOverRoom() { return }
         // A subagent's window reads its pages off disk the same way (`SubagentWindow`).
@@ -1306,17 +1314,23 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// the chat's top (`ChatKeyboardDock.topIntent`): the page before it is asked for, unless one
     /// is being read or is waiting to go in.
     func readOlderForTop() -> Bool {
-        guard source.pagesHistory, loaded else { return false }
-        // The chat's first page has no page before it, but the store holds its turns before the
-        // list has taken them in, and they then wait for their layouts: the jump is over only
-        // when the chat's first turn has a row.
-        guard store.hasEarlierHistory else { return steadyWaitingTurns > 0 || !showsFirstTurn }
-        if steadyWaitingTurns == 0 {
+        guard olderForTop else { return false }
+        if store.hasEarlierHistory, steadyWaitingTurns == 0 {
             // The turns the jump has passed go to disk before the next page is asked for: page
             // after page, there is no rest on the way for the spill to run in.
             if store.turns.count > 2 * AgentChatStore.windowTrigger, !Self.spillWaitsForAll { spillAroundReader(factor: 2) }
             store.loadEarlier()
         }
+        return true
+    }
+
+    /// Whether a jump to the top still has turns to wait for (`readOlderForTop`, asking for none).
+    var olderForTop: Bool {
+        guard source.pagesHistory, loaded else { return false }
+        // The chat's first page has no page before it, but the store holds its turns before the
+        // list has taken them in, and they then wait for their layouts: the jump is over only
+        // when the chat's first turn has a row.
+        guard store.hasEarlierHistory else { return steadyWaitingTurns > 0 || !showsFirstTurn }
         return true
     }
 
