@@ -24,7 +24,13 @@ if [ "${DECIDE_TRACK}" = nightly-next ]; then
   # content-keyed compilation cache on disk, and deletes the build
   # state that earlier revisions kept. Elsewhere NEXT restores no
   # compilation cache, so its build is fully cold.
-  python3 scripts/ci/nightly_build_state.py prepare nightly-next
+  # cmux-infra's copy (PUBLISH_TOOLING, ci-stable) is the one one-job.sh releases the lease with, and it waits
+  # for a live holder, then builds cold, instead of failing: run 48370324090's nightly-next-prebuild on cmux7s
+  # failed at once (2026-12-09 18:23Z) with "one-job is held by run 48367376141" from this repo's older copy,
+  # which cmux-infra #3389 and #3394 had already fixed. Falls back to this repo's copy when no tooling is staged.
+  state_script=scripts/ci/nightly_build_state.py
+  [[ -n "${PUBLISH_TOOLING:-}" && -f "$PUBLISH_TOOLING/ci/nightly_build_state.py" ]] && state_script="$PUBLISH_TOOLING/ci/nightly_build_state.py"
+  python3 "$state_script" prepare nightly-next
   exit 0
 fi
 case "${RUNNER_NAME:-}" in
