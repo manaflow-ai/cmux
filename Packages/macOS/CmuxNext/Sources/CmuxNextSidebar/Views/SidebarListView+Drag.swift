@@ -143,10 +143,6 @@ extension SidebarListViewComponents {
             drag.lastY = point.y
         }
         SidebarEmptyZones.update(self, drag, at: point)
-        // A tall group's card still shrinks to its cut: the rows it carries past the list's window show as they enter it.
-        if let block = drag.liftBlock, block.hasWaitingRows, started < drag.liftedAt + SidebarListDrag.liftSettles {
-            SidebarListLift.showRows(self, of: block, at: drag.lift.frame.origin)
-        }
         if drag.group != nil { return updateGroupDrag(drag) }
         if drag.docItems != nil { return updateDocDrag(drag, point: point) }
         let (base, rules) = dragBase(drag)
@@ -261,6 +257,7 @@ extension SidebarListViewComponents {
             drag.docGeometry = doc.geometry(base, width: bounds.width, acceptance: drag.docAcceptance, blocks: drag.blockBases)
             // The outliner rule: at a nested block's bottom edge the pointer's x picks the level (`SidebarIndent`).
             drag.docGeometry?.outline = (indent, inset, indentWidth)
+            keepHome(drag) // made again under the held drag (the rows changed): the rows' own place is still the drag's
         }
         guard let geometry = drag.docGeometry else { return }
         holdOrigin(drag, geometry: geometry) // before the first move decides: the rows' own place is the drag's
