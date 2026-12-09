@@ -336,8 +336,8 @@ private struct OldFolds {
         var writes: [String] = []
         for (group, collapsed) in last {
             if let held = folds[group] {
-                if held.untilShown, held.collapsed == collapsed {
-                    folds[group] = nil
+                if held.untilShown { // an echo under a held document fold is its confirmed fold (not drawn); a matching one ends the hold
+                    if held.collapsed == collapsed { folds[group] = nil }
                     writes.append("\(group)=\(collapsed) model false confirmed true")
                 }
                 continue
