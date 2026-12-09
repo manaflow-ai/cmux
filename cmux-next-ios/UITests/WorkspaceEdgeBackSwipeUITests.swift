@@ -232,7 +232,8 @@ final class WorkspaceEdgeBackSwipeUITests: XCTestCase {
         let row = app.buttons["workspace.row.ws-cmux"].exists
         let keyboardGone = waitForKeyboard(app, up: false, timeout: 3)
         let probeAfterCommit = probe(app)
-        // The list's own bar came back whole (NavigationBarOwner): its height, Teams and New Workspace.
+        // The list's own bar came back whole (NavigationBarOwner): its height and Teams; and the
+        // floating New Workspace (compose) button is back over the list.
         let barHeight = list.exists ? list.frame.height : 0
         let teams = list.buttons["Teams"], newWorkspace = app.buttons["workspaces.new"].firstMatch
         let barWhole = barHeight > 30 && teams.exists && teams.isHittable && newWorkspace.exists && newWorkspace.isHittable

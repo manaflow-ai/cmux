@@ -1,0 +1,28 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, the + at the bottom right opens into every way to start a workspace, then folds back into the button.",
+  "launch_args": [
+    "-cmux-mobile-tab",
+    "workspaces",
+    "-cmux-mobile-agent-chats",
+    "-cmux-mobile-open-compose",
+    "-cmux-mobile-compose-cycle"
+  ],
+  "steps": [
+    {
+      "title": "Workspaces opens with the + above the tab bar",
+      "wait": 6
+    },
+    {
+      "title": "The + opens into its menu and folds back",
+      "wait": 6,
+      "clip": true
+    }
+  ],
+  "crop": [
+    0,
+    0.35,
+    1,
+    0.65
+  ]
+}

@@ -11,6 +11,8 @@ public struct CmuxMobileCapsuleSize: Sendable, Hashable {
 
     /// 52 pt, full width.
     public static let large = CmuxMobileCapsuleSize(height: 52, fullWidth: true)
+    /// 44 pt, full width: a capsule that sits inside another surface (the compose panel's New Workspace).
+    public static let compact = CmuxMobileCapsuleSize(height: 44, fullWidth: true)
     /// 40 pt, hugging its label with 20 pt padding.
     public static let inline = CmuxMobileCapsuleSize(height: 40, fullWidth: false)
 }

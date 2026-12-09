@@ -68,10 +68,11 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
                                           scan: (() -> Void)? = nil) -> (XCUIElement, CGFloat)? {
         let barBottom = app.navigationBars["Feed"].frame.maxY
         let tabBarTop = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame.minY : list.frame.maxY
-        // The floating New Task button sits at the bottom trailing corner, above the tab bar: the list's
-        // usable bottom is its top (as #66553 has it), so a Show more under it is never the one tapped.
-        let newTask = app.buttons["workspaces.newTask"].firstMatch
-        let listBottom = newTask.exists ? min(tabBarTop, newTask.frame.minY) : tabBarTop
+        // The floating New Workspace (compose) button sits at the bottom trailing corner, above the tab
+        // bar: the list's usable bottom is its top (as #66553 has it), so a Show more under it is never
+        // the one tapped.
+        let compose = app.buttons["workspaces.new"].firstMatch
+        let listBottom = compose.exists ? min(tabBarTop, compose.frame.minY) : tabBarTop
         let under: CGFloat = 30
         // One snapshot of the table per look (frames for every cell in one query).
         func pick() -> (id: String, top: CGFloat)? {
@@ -99,7 +100,7 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
         }
         let row = list.cells[found.id]
         // A held drag has no fling: the list stops where the finger does. It starts in the rows' avatar
-        // gutter: on a button (Show more spans the text column, the footer's buttons, the New Task button
+        // gutter: on a button (Show more spans the text column, the footer's buttons, the New Workspace button
         // over the list's corner) the list does not scroll, and a release there taps it.
         for _ in 0..<3 {
             let drag = row.frame.minY - (barBottom - under)

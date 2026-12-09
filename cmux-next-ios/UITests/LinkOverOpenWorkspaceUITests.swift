@@ -40,8 +40,8 @@ final class LinkOverOpenWorkspaceUITests: XCTestCase {
     }
 
     /// The workspace's page is on screen, on the tab the link names, and stays: its container, the
-    /// tab's chip selected, no system navigation bar's Back (the page draws its own chrome), no New
-    /// Task button (it shows only on the list), and the tab bar is not drawn.
+    /// tab's chip selected, no system navigation bar's Back (the page draws its own chrome), no floating
+    /// New Workspace button (it shows only on the list), and the tab bar is not drawn.
     @MainActor
     func expectPage(_ app: XCUIApplication, _ workspace: String, tab: String, _ step: String) {
         let page = app.descendants(matching: .any)["workspace.\(workspace)"]
@@ -53,16 +53,16 @@ final class LinkOverOpenWorkspaceUITests: XCTestCase {
         let onTab = XCTWaiter().wait(for: [expectation(for: NSPredicate(format: "selected == true"), evaluatedWith: chip)],
                                      timeout: 10) == .completed
         let blankBack = app.navigationBars.buttons["BackButton"].exists
-        let newTask = app.buttons["workspaces.newTask"].exists
+        let newWorkspace = app.buttons["workspaces.new"].exists
         let probe = (app.staticTexts["shell.tabbar.probe"].firstMatch.value as? String) ?? "no probe"
-        let ok = shown && stays && onTab && !blankBack && !newTask && probe.hasPrefix("gone")
-        print("CMUX_LINK_OVER_PAGE \(step) \(workspace)/\(tab): \(ok ? "ok" : "BLANK") shown=\(shown) stays=\(stays) onTab=\(onTab) back=\(blankBack) newTask=\(newTask) [\(probe)]")
+        let ok = shown && stays && onTab && !blankBack && !newWorkspace && probe.hasPrefix("gone")
+        print("CMUX_LINK_OVER_PAGE \(step) \(workspace)/\(tab): \(ok ? "ok" : "BLANK") shown=\(shown) stays=\(stays) onTab=\(onTab) back=\(blankBack) newWorkspace=\(newWorkspace) [\(probe)]")
         attach(app, ok ? step : "FAIL-\(step)")
         XCTAssertTrue(shown, "\(step): workspace.\(workspace) never showed\n\(app.debugDescription)")
         XCTAssertTrue(stays, "\(step): workspace.\(workspace) went away")
         XCTAssertTrue(onTab, "\(step): the page is not on \(tab), the tab the link names")
         XCTAssertFalse(blankBack, "\(step): a page with the system Back button (the blank page)")
-        XCTAssertFalse(newTask, "\(step): New Task shows, so the shell thinks the list is on screen")
+        XCTAssertFalse(newWorkspace, "\(step): New Workspace shows, so the shell thinks the list is on screen")
         XCTAssertTrue(probe.hasPrefix("gone"), "\(step): the tab bar is drawn over the page [\(probe)]")
     }
 

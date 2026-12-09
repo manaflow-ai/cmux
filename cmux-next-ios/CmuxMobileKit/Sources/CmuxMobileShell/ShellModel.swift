@@ -324,7 +324,7 @@ final class ShellModel {
         case "refused": mock.taskFailure = .refused("The prompt is too large for this agent")
         default: break
         }
-        // `-cmux-mobile-mock-second-mac`: the team's other Mac is online too (New Task's Mac picker).
+        // `-cmux-mobile-mock-second-mac`: the team's other Mac is online too (the compose menu's Mac row).
         if CommandLine.arguments.contains("-cmux-mobile-mock-second-mac") {
             store.teams = store.teams.map { team in
                 var team = team
@@ -388,34 +388,6 @@ final class ShellModel {
                 currentTab: { store?.workspace(id: workspaceID)?.tabs.first { $0.id == tabID } },
                 currentModel: { terminalTabs?.model(forTabID: tabID) })
         }
-        #if DEBUG
-        // `CMUX_MOBILE_TASK_DRAFT_IMAGES=N`: New Task opens with N photos attached (its captures;
-        // the system photo picker runs out of the app's process).
-        if let count = ProcessInfo.processInfo.environment["CMUX_MOBILE_TASK_DRAFT_IMAGES"].flatMap(Int.init), count > 0 {
-            creator.taskDraft.images = (0..<min(count, TaskDraft.imageLimit)).map { Self.demoTaskImage($0) }
-        }
-        // `CMUX_MOBILE_TASK_DRAFT_FILES=N`: New Task opens with N files attached (the system file
-        // picker runs outside the app's process).
-        if let count = ProcessInfo.processInfo.environment["CMUX_MOBILE_TASK_DRAFT_FILES"].flatMap(Int.init), count > 0 {
-            let names = ["design-spec.pdf", "crash-log.txt", "schema.sql", "notes.md", "trace.json", "build.log"]
-            creator.taskDraft.files = names.prefix(min(count, TaskDraft.fileLimit)).map { TaskFile(name: $0, data: Data("sample \($0)".utf8)) }
-        }
-        // `CMUX_MOBILE_TASK_DRAFTS=N`: N saved New Task drafts (Drafts' captures).
-        if let count = ProcessInfo.processInfo.environment["CMUX_MOBILE_TASK_DRAFTS"].flatMap(Int.init), count > 0 {
-            let samples: [(String, [TaskAgentPick], String, Int)] = [
-                ("Add a dark mode toggle to settings", [TaskAgentPick(harness: "claude", name: "Claude Code")], "~/Development/cmux", 0),
-                ("Match this design", [TaskAgentPick(harness: "claude", name: "Claude Code"),
-                                       TaskAgentPick(harness: "codex", name: "Codex")], "~/Development/web", 2),
-                ("Profile the list scroll and fix any hitch over 8 ms", [], "~/Development/cmux/cmux-next-ios", 0),
-                ("", [], "~/fleet", 1),
-            ]
-            for (index, sample) in samples.prefix(count).enumerated() {
-                let draft = TaskDraft(prompt: sample.0, images: (0..<sample.3).map { Self.demoTaskImage(index + $0) }, picks: sample.1,
-                                      macID: "mac-studio", directory: sample.2, name: sample.0.isEmpty ? "fleet cleanup" : "")
-                creator.taskDrafts.save(draft, now: Date().addingTimeInterval(Double(-600 * (index + 1))))
-            }
-        }
-        #endif
         creator.onFailure = { [weak self] placeholder, message in
             self?.workspaceCreationFailed(placeholder, message: message)
         }
@@ -444,31 +416,8 @@ final class ShellModel {
             .appendingPathComponent("cmux-mobile/task-drafts/\(account)", isDirectory: true)
     }
 
-    #if DEBUG
-    /// A screenshot-like picture for New Task's captures: a colored gradient with bars.
-    static func demoTaskImage(_ index: Int) -> TaskImage {
-        let colors: [(UIColor, UIColor)] = [(.systemBlue, .systemTeal), (.systemOrange, .systemPink), (.systemGreen, .systemMint),
-                                            (.systemPurple, .systemIndigo), (.systemRed, .systemYellow), (.systemGray, .systemBrown)]
-        let (top, bottom) = colors[index % colors.count]
-        // width-allow: a bitmap's pixel size (a fake screenshot attachment), never a layout frame
-        let size = CGSize(width: 390, height: 844)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let data = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.8) { context in
-            let cg = context.cgContext
-            let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [top.cgColor, bottom.cgColor] as CFArray, locations: [0, 1])
-            if let gradient { cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: size.height), options: []) }
-            UIColor.white.withAlphaComponent(0.85).setFill()
-            for row in 0..<8 {
-                cg.fill(CGRect(x: 32, y: 120 + CGFloat(row) * 64, width: CGFloat(200 + (row * 37 + index * 23) % 130), height: 22))
-            }
-        }
-        return TaskImage(id: "demo-\(index)", data: data)
-    }
-    #endif
-
-    /// New Task started (the floating button on Workspaces or Feed): one workspace opens at once
-    /// on Workspaces; several stay in the list, each row spinning until its Mac answers.
+    /// The compose button on Workspaces or Feed made a workspace: one opens at once on Workspaces;
+    /// several stay in the list, each row spinning until its Mac answers.
     func startedTask(_ made: [Workspace]) {
         guard made.count == 1, let workspace = made.first else { return }
         show(workspace: workspace)

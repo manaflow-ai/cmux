@@ -95,7 +95,7 @@ final class MacFolderAccessUITests: XCTestCase {
 
         let app = launch([], look: look)
         openMenu(app)
-        XCTAssertTrue(menuItem(app, "workspaces.openFolder", "Open Folder…").waitForExistence(timeout: 5), "\(look): Open Folder… stays\n\(app.debugDescription)")
+        XCTAssertTrue(menuItem(app, "workspaces.openRecent", "Open Recent").waitForExistence(timeout: 5), "\(look): Open Recent stays\n\(app.debugDescription)")
         XCTAssertFalse(menuItem(app, "workspaces.browseFolders", "Browse Folders…").exists, "\(look): Browse Folders… leaves the menu after Don't Allow")
         attach(app, "7-menu-after-dont-allow-\(look)")
         app.terminate()
@@ -181,7 +181,7 @@ final class MacFolderAccessUITests: XCTestCase {
     func testAnOlderMacKeepsTodaysMenu() {
         let app = launch(["-cmux-mobile-reset-folder-access", "-cmux-mobile-folders-older"], look: "light")
         openMenu(app)
-        XCTAssertTrue(menuItem(app, "workspaces.openFolder", "Open Folder…").waitForExistence(timeout: 5), "Open Folder… stays\n\(app.debugDescription)")
+        XCTAssertTrue(menuItem(app, "workspaces.openRecent", "Open Recent").waitForExistence(timeout: 5), "Open Recent stays\n\(app.debugDescription)")
         XCTAssertFalse(menuItem(app, "workspaces.browseFolders", "Browse Folders…").exists, "a Mac from before folder browsing offers no Browse Folders…")
         attach(app, "12-older-mac-menu-light")
         app.terminate()
@@ -208,7 +208,8 @@ final class MacFolderAccessUITests: XCTestCase {
     private func openMenu(_ app: XCUIApplication) {
         let new = element(app, "workspaces.new")
         XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace button\n\(app.debugDescription)")
-        new.press(forDuration: 1.0)
+        // The floating compose button opens its panel on a tap (a long press works too).
+        new.tap()
     }
 
     @MainActor

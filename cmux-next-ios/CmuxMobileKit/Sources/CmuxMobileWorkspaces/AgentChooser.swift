@@ -24,6 +24,9 @@ struct AgentChooser: View {
         case failed(String)
     }
 
+    /// The one symbol every agent picker error shows (Aziz, I37: "keep one icon for all picker errors").
+    static let pickerErrorSymbol = "exclamationmark.triangle"
+
     var body: some View {
         NavigationStack {
             content
@@ -56,7 +59,7 @@ struct AgentChooser: View {
                 .accessibilityIdentifier("agentChooser.loading")
         case .failed(let message):
             ContentUnavailableView {
-                Label("Couldn't load the agents", systemImage: TaskComposerPhase.pickerErrorSymbol)
+                Label("Couldn't load the agents", systemImage: AgentChooser.pickerErrorSymbol)
             } description: {
                 Text(message)
             } actions: {

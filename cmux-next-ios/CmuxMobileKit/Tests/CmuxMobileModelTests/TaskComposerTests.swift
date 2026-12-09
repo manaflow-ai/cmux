@@ -52,14 +52,16 @@ import Testing
         #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noMac)
     }
 
-    /// I37 (2026-12-03): the New Task button shows on every root page; with no agent it opens
-    /// and says why (``TaskStartBlocker/noAgentSetUp``), never vanishes.
-    @Test func theNewTaskButtonNeverHidesForNoAgents() throws {
-        let button = NoRawTimeoutCopyTests.sources.appendingPathComponent("CmuxMobileWorkspaces/NewTaskFloatingButton.swift")
+    /// I37 (2026-12-03), kept by the compose button that replaced New Task (2026-12-07): it shows
+    /// on every root page and never hides when no Mac offers an agent; with no Mac it opens and
+    /// says why.
+    @Test func theComposeButtonNeverHidesForNoAgents() throws {
+        let button = NoRawTimeoutCopyTests.sources.appendingPathComponent("CmuxMobileWorkspaces/WorkspaceComposeButton.swift")
         let text = try String(contentsOf: button, encoding: .utf8)
         #expect(text.contains("private var shows: Bool { atRoot }"))
         #expect(!text.contains("taskMacs.isEmpty"))
-        #expect(text.contains(".environment(\\.cmuxMobileFloatingBottomRoom, NewTaskFloatingButton.room)"))
+        #expect(text.contains(".environment(\\.cmuxMobileFloatingBottomRoom, WorkspaceCompose.room)"))
+        #expect(text.contains("\"workspaces.compose.noMac\""))
     }
 
     /// T45 (Aziz: "Everything should be allowed by default."): the home folder is a task folder

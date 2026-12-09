@@ -49,7 +49,7 @@ struct ShellTabs: View {
                     .modifier(TabBarProbeHost())
             }
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
-                // New Task floats over the list: WorkspacesScreen places it for its layout.
+                // New Workspace (the compose button) floats over the list: WorkspacesScreen places it for its layout.
                 WorkspacesScreen(shell: shell)
                     .modifier(TabBarVisibility(shell: shell, tab: .workspaces))
                     .modifier(TabBarProbeHost())
@@ -58,8 +58,10 @@ struct ShellTabs: View {
             if shell.feedEnabled {
                 Tab("Feed", systemImage: "bubble.left.and.text.bubble.right", value: RootTab.feed) {
                     FeedTabContent(shell: shell)
-                        .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.feedPath.isEmpty,
-                                       started: { shell.startedTask($0) })
+                        // Browse Folders opens from the button itself, so Feed has it too.
+                        .workspaceComposeButton(creator: shell.creator, store: shell.store, filter: shell.macFilter,
+                                                atRoot: shell.feedPath.isEmpty,
+                                                started: { shell.startedTask($0) })
                         .modifier(TabBarVisibility(shell: shell, tab: .feed))
                         .modifier(TabBarProbeHost())
                 }
