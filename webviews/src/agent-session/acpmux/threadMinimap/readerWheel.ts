@@ -6,7 +6,7 @@
 // So a wheel that moves the transcript puts the card away, as macOS and the web put a tooltip away
 // on scroll, and it comes back only when the pointer moves on the rail again. The wheel the rail
 // keeps for itself (its own list, railWheel.ts, or its edge strip) is browsing the rail: the card
-// follows that as before. Both rails (ThreadMinimap.tsx, ScrollMap.tsx) use this. No imports but
+// follows that as before. The rail (ThreadMinimap.tsx) uses this. No imports but
 // railWheel.ts, so a test reads it with no DOM.
 import { railOwnsWheel } from "./railWheel";
 

@@ -1,5 +1,9 @@
+import AppKit
+@testable import CmuxNextAgentPane
 @testable import CmuxNextApp
+@testable import CmuxNextDaemon
 import CmuxNextFocus
+import Foundation
 import Testing
 
 /// NEW-WORK-INHERITS-CONTEXT: a new terminal or agent chat copies the terminal or chat the person
@@ -86,5 +90,141 @@ struct WorkContextTrailTests {
         #expect(trail.entries.count == WorkContextTrail.limit)
         #expect(trail.entries.first?.tab == "t\(WorkContextTrail.limit + 9)")
         #expect(Set(trail.entries.map(\.tab)).count == WorkContextTrail.limit)
+    }
+}
+
+/// New Tab page workspaces do not block window inheritance (`holdsWork`) and fall back to Ghostty's
+/// `working-directory` when the workspace has no terminal tab of its own (`NewTerminalStart.fallbackFolder`).
+@MainActor @Suite(.serialized)
+struct NewTerminalStartInheritanceTests {
+    private static let host = "install:this-mac"
+
+    private actor NoHost: AgentPaneHostProviding {
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+    }
+
+    private static func services() -> AppServices {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current(["CMUX_NEXT_SHOWCASE": "1"]))
+        services.agentTabs.localHost = host
+        return services
+    }
+
+    private static func conversationTab(surface: SurfaceID, session: String? = nil) -> TabSnapshot {
+        var tab = TabSnapshot(surface: surface, kind: .conversation, title: "about:blank", url: "about:blank")
+        tab.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: host, session: session))
+        return tab
+    }
+
+    private static func tempDir(_ prefix: String) throws -> String {
+        let path = FileManager.default.temporaryDirectory.appending(path: "\(prefix)-\(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        return path
+    }
+
+    @Test func newTabPagesDoNotCountAsWorkspaceWork() throws {
+        let services = Self.services()
+        let livePage = Self.conversationTab(surface: 1)
+        let restoredPage = Self.conversationTab(surface: 2)
+        let liveChat = Self.conversationTab(surface: 3, session: "session-live")
+        let terminal = TabSnapshot(surface: 4, kind: .pty, title: "zsh", cwd: "/tmp")
+        let draftedChat = Self.conversationTab(surface: 5)
+
+        services.daemon.store.apply(snapshot: DaemonTree(workspaces: [
+            WorkspaceSnapshot(id: 1, key: nil, name: "live-page", screens: [ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [livePage])])]),
+            WorkspaceSnapshot(id: 2, key: nil, name: "restored-page", screens: [ScreenSnapshot(id: 2, layout: .leaf(2), panes: [PaneSnapshot(id: 2, tabs: [restoredPage])])]),
+            WorkspaceSnapshot(id: 3, key: nil, name: "live-chat", screens: [ScreenSnapshot(id: 3, layout: .leaf(3), panes: [PaneSnapshot(id: 3, tabs: [liveChat])])]),
+            WorkspaceSnapshot(id: 4, key: nil, name: "terminal", screens: [ScreenSnapshot(id: 4, layout: .leaf(4), panes: [PaneSnapshot(id: 4, tabs: [terminal])])]),
+            WorkspaceSnapshot(id: 5, key: nil, name: "drafted-chat", screens: [ScreenSnapshot(id: 5, layout: .leaf(5), panes: [PaneSnapshot(id: 5, tabs: [draftedChat])])]),
+        ]))
+        let livePageTab = try #require(services.daemon.store.tab(surface: 1))
+        let draftedTab = try #require(services.daemon.store.tab(surface: 5))
+        let handler = NewTabPageHandler(open: { _, _ in }, jump: { _, _ in }, editShortcut: { _ in })
+        services.agentTabs.newTabPages[services.agentTabs.tabKey(livePageTab.id)] = (AgentPaneNewTab(kind: .agent), handler)
+        services.agentTabs.unsentDrafts.set("draft", for: draftedTab.id)
+
+        #expect(!services.holdsWork(services.daemon.store.workspaces[0]), "a live New Tab page must not block window inheritance")
+        #expect(!services.holdsWork(services.daemon.store.workspaces[1]), "a restored blank New Tab page must not block window inheritance")
+        #expect(services.holdsWork(services.daemon.store.workspaces[2]), "a real agent chat workspace holds work")
+        #expect(services.holdsWork(services.daemon.store.workspaces[3]), "a terminal workspace holds work")
+        #expect(services.holdsWork(services.daemon.store.workspaces[4]), "a tab with an unsent draft holds work")
+    }
+
+    @Test func fallbackFolderUsesGhosttyWorkingDirectoryOnlyWhenWorkspaceHasNoTerminal() throws {
+        let services = Self.services()
+        let page = Self.conversationTab(surface: 1)
+        let terminal = TabSnapshot(surface: 2, kind: .pty, title: "zsh", cwd: "/repo/a")
+        let browser = TabSnapshot(surface: 3, kind: .browser, title: "docs", url: "https://example.com")
+
+        services.daemon.store.apply(snapshot: DaemonTree(workspaces: [
+            WorkspaceSnapshot(id: 1, key: nil, name: "page-only", screens: [ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [page])])]),
+            WorkspaceSnapshot(id: 2, key: nil, name: "with-terminal", screens: [
+                ScreenSnapshot(id: 2, layout: .split(id: nil, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(2), b: .leaf(3)),
+                               panes: [PaneSnapshot(id: 2, tabs: [terminal]), PaneSnapshot(id: 3, tabs: [browser])]),
+            ]),
+        ]))
+        let pagePane = try #require(services.daemon.store.workspaces[0].screens.first?.panes.first)
+        let browserPane = try #require(services.daemon.store.workspaces[1].screens.first?.panes.last)
+
+        #expect(NewTerminalStart.fallbackFolder(in: pagePane, on: services.daemon, configuredFolder: { "/Users/test/fun" }) == "/Users/test/fun")
+        #expect(NewTerminalStart.fallbackFolder(in: pagePane, on: services.daemon, configuredFolder: { nil }) == nil)
+        #expect(NewTerminalStart.fallbackFolder(in: browserPane, on: services.daemon, configuredFolder: { "/Users/test/fun" }) == nil,
+                "a workspace with a terminal tab leaves inheritance to the daemon's new_terminal_cwd")
+    }
+
+    @Test func firstPageNewTabPropagatesFolderFiltersHomeAndRespectsMountedAgentHome() async throws {
+        let services = Self.services()
+        let project = try Self.tempDir("first-page")
+        let agentHomeBase = try Self.tempDir("agent-home")
+        defer {
+            try? FileManager.default.removeItem(atPath: project)
+            try? FileManager.default.removeItem(atPath: agentHomeBase)
+        }
+
+        let page1 = Self.conversationTab(surface: 1)
+        let page2 = Self.conversationTab(surface: 2)
+        let otherTerminal = TabSnapshot(surface: 3, kind: .pty, title: "zsh", cwd: project)
+        services.daemon.store.apply(snapshot: DaemonTree(workspaces: [
+            WorkspaceSnapshot(id: 1, key: nil, name: "fresh-project", screens: [ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [page1])])]),
+            WorkspaceSnapshot(id: 2, key: nil, name: "fresh-home", screens: [ScreenSnapshot(id: 2, layout: .leaf(2), panes: [PaneSnapshot(id: 2, tabs: [page2])])]),
+            WorkspaceSnapshot(id: 3, key: nil, name: "other-work", screens: [ScreenSnapshot(id: 3, layout: .leaf(3), panes: [PaneSnapshot(id: 3, tabs: [otherTerminal])])]),
+        ]))
+        let tab1 = try #require(services.daemon.store.tab(surface: 1))
+        let tab2 = try #require(services.daemon.store.tab(surface: 2))
+        let otherTab = try #require(services.daemon.store.tab(surface: 3))
+        let pane1 = try #require(services.daemon.store.workspaces[0].screens.first?.panes.first)
+        if let activeWindow = services.windows.active?.state.id {
+            services.workContext.record(WorkContextTrail.Entry(tab: otherTab.id, workspace: services.daemon.store.workspaces[2].id, window: activeWindow, kind: .terminal))
+        }
+
+        let madeProject = try #require(services.agentTabs.firstPageNewTab?(project, nil))
+        services.agentTabs.newTabPages[services.agentTabs.tabKey(tab1.id)] = madeProject
+        services.agentTabs.track(tab1.id, in: services.daemon.store, machine: services.daemon.machineID)
+        #expect(madeProject.page.cwd == project)
+        #expect(services.agentTabs.terminalFolder(of: tab1.id) == project)
+
+        // A default home folder on page.cwd does not override inheritance or Ghostty fallback.
+        let madeHome = try #require(services.agentTabs.firstPageNewTab?(NSHomeDirectory(), nil))
+        services.agentTabs.newTabPages[services.agentTabs.tabKey(tab2.id)] = madeHome
+        services.agentTabs.track(tab2.id, in: services.daemon.store, machine: services.daemon.machineID)
+        #expect(services.agentTabs.terminalFolder(of: tab2.id) == nil)
+
+        // When a mounted view explicitly picked agent-home, terminalFolder stays nil even if newTabPages holds a project folder,
+        // and inherited(besides:in:services:) does not pull another workspace's folder.
+        let model = AgentPaneModel(host: NoHost())
+        model.transport.homeFolder = "/nonexistent-home-\(UUID().uuidString)"
+        let home = AgentHome(base: agentHomeBase)
+        model.workspaceAgentHome = { AgentHomeFill(home: home, workspace: "w") }
+        model.startFolders.resolve = { proposed in AgentPaneStartFolder(kind: .agentHome, cwd: nil, agentHome: proposed) }
+        model.transport.gestures.record(click: true)
+        _ = await model.respond(to: .useFolder(agentHomeBase + "/w", confirm: false))
+        let view = try #require(AgentPaneView(model: model, source: .devServer(URL(string: "http://127.0.0.1:9")!)))
+        let scoped = services.agentTabs.tabKey(tab1.id)
+        services.agentTabs.views[scoped] = view
+        defer { services.agentTabs.views[scoped] = nil }
+
+        #expect(services.agentTabs.pickedAgentHome(of: tab1.id))
+        #expect(services.agentTabs.terminalFolder(of: tab1.id) == nil)
+        #expect(NewTerminalStart.inherited(besides: tab1, in: pane1, services: services) == nil)
     }
 }

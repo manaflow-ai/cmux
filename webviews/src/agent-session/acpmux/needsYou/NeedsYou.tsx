@@ -69,8 +69,6 @@ const KINDS: Record<NeedsYouKind, StringKey> = {
   tab: "needsYou.kind.tab",
 };
 
-const CHIEF_AVATAR = new URL("../mascots/ChiefMascotOrb.png", import.meta.url).href;
-
 /// What a row calls on a press. One shared object calls the latest actions, so a new `actions` draws no row.
 type RowActions = Pick<NeedsYouActions, "answer" | "goTo" | "ask" | "reply" | "open">;
 
@@ -806,17 +804,6 @@ function Avatar({ item }: { item: NeedsYouItem }) {
       <span className="acpmux-needs-you-avatar">
         <Icon name="workspace" size={12} />
       </span>
-    );
-  if (item.who.chief)
-    return (
-      <img
-        className="acpmux-needs-you-avatar is-chief"
-        src={CHIEF_AVATAR}
-        alt=""
-        width={16}
-        height={16}
-        draggable={false}
-      />
     );
   return (
     <span className="acpmux-needs-you-avatar" title={item.who.harness ? agentDisplayName(item.who.harness) : undefined}>

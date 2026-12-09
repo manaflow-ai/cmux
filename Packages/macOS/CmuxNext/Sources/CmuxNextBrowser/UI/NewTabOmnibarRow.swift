@@ -12,8 +12,10 @@ import Observation
 public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
     /// What the row asks of the app.
     public struct Actions {
-        /// A commit in the bar: `url` loads as the page's browser pick, in this tab, or `beside` it in a new one.
-        public var open: @MainActor (_ url: URL, _ beside: Bool) -> Void
+        /// A commit in the bar: `url` opens with `disposition` (`.currentTab` replaces the New Tab page,
+        /// `.newBackgroundTab` opens a background tab and keeps the page, `.newForegroundTab` opens a new
+        /// foreground tab, `.newWindow` opens a new window).
+        public var open: @MainActor (_ url: URL, _ disposition: OmnibarDisposition) -> Void
         /// The bar gives the keyboard back to the page (a commit, Escape).
         public var focusPage: @MainActor () -> Void
         /// A toolbar button that opens one of the page's menus (Browser Profile, More), under `anchor`.
@@ -21,7 +23,7 @@ public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
         /// The default profile's extensions; nil while Chromium is not running.
         public var extensions: @MainActor () -> BrowserExtensionStore?
 
-        public init(open: @escaping @MainActor (URL, Bool) -> Void, focusPage: @escaping @MainActor () -> Void,
+        public init(open: @escaping @MainActor (URL, OmnibarDisposition) -> Void, focusPage: @escaping @MainActor () -> Void,
                     press: @escaping @MainActor (BrowserToolbarButton, NSView) -> Void,
                     extensions: @escaping @MainActor () -> BrowserExtensionStore?) {
             (self.open, self.focusPage, self.press, self.extensions) = (open, focusPage, press, extensions)
@@ -65,10 +67,11 @@ public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
         ])
         let state = entry.state
         state.tabKey = key
-        page.onNavigate = { url in actions.open(url, false) }
+        page.onNavigate = { url in actions.open(url, .currentTab) }
         page.onFocus = { actions.focusPage() }
-        // Cmd-Return, Option-Return, Shift-Return, a modified row click: a new tab where links go; the page stays.
-        state.onOpenURL = { url, disposition in actions.open(url, disposition != .currentTab) }
+        // Cmd-Return, Option-Shift-Return, Option-Return, Cmd-Shift-Return, Shift-Return, modified row clicks:
+        // preserve the exact disposition so background/foreground/new-window opens keep the page intact.
+        state.onOpenURL = { url, disposition in actions.open(url, disposition) }
         state.onToolbarPress = { [weak self] button in self?.press(button) }
         chrome.bind(page, state: state)
         if !isPaneField {
@@ -101,6 +104,39 @@ public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
     /// Focus Location Bar (Cmd-L): the field takes the keyboard, its text selected, as on a browser tab's row.
     public func focusLocation() {
         chrome.addressBar.focus()
+    }
+
+    /// Ends any active edit, dismisses the suggestion card, and returns the exact resting state for the leaving tab.
+    @discardableResult
+    public func saveAndEndEditingForTabSwitch(resignKeyboard: Bool = true) -> OmnibarState {
+        chrome.addressBar.endEditingForTabSwitch(resignKeyboard: resignKeyboard)
+    }
+
+    /// Restores a tab's saved resting omnibar state (and hidden toggle) into this row.
+    public func restoreOmnibarState(_ state: OmnibarState, isOmnibarHidden: Bool = false) {
+        chrome.addressBar.restore(state)
+        if chrome.isOmnibarHidden != isOmnibarHidden {
+            chrome.isOmnibarHidden = isOmnibarHidden
+            chrome.setToolbarHidden(chrome.wantsToolbarHidden)
+        }
+    }
+
+    /// Wipes all tab-specific omnibar state so a recycled or reused row never leaks another tab's text or popup.
+    public func resetOmnibarState(resignKeyboard: Bool = true) {
+        let bar = chrome.addressBar
+        chrome.extensionToolbar.hidePopups()
+        chrome.pageInfoIfMade?.close()
+        let barClean = !bar.isEditing && bar.field.currentEditor() == nil && bar.controller.isCleanEmptyIdle
+            && !bar.pendingSearch && bar.security == .none && bar.reportedURL == nil
+        if !barClean {
+            _ = bar.endEditingForTabSwitch(resignKeyboard: resignKeyboard)
+            bar.restore(OmnibarState())
+        }
+        chrome.wakingAddress = nil
+        if chrome.isOmnibarHidden {
+            chrome.isOmnibarHidden = false
+            chrome.setToolbarHidden(chrome.wantsToolbarHidden)
+        }
     }
 
     /// Pixel-grid height of the New Tab omnibar row (`BrowserChromeView.currentToolbarHeight`) for `scale`.
@@ -140,12 +176,12 @@ extension NewTabOmnibarRow: PaneTabRowFieldHosting {
     /// reports to this field, so after a commit the field shows no address again (``AddressBarView/showPageURL()``):
     /// the address stayed as the field's page, with a site's chip.
     public static func paneField(key: String, cardClip: NSView, suggestions: (any BrowserTab) -> OmniboxSuggestionEngine,
-                                 history: (any BrowserHistoryStore)?, open: @escaping @MainActor (URL) -> Void,
+                                 history: (any BrowserHistoryStore)?, open: @escaping @MainActor (URL, OmnibarDisposition) -> Void,
                                  focusPage: @escaping @MainActor () -> Void) -> NewTabOmnibarRow {
         weak var made: NewTabOmnibarRow?
-        let actions = Actions(open: { url, _ in
-            made?.chrome.addressBar.showPageURL()
-            open(url)
+        let actions = Actions(open: { url, disposition in
+            if disposition != .newBackgroundTab { made?.chrome.addressBar.showPageURL() }
+            open(url, disposition)
         }, focusPage: focusPage, press: { _, _ in }, extensions: { nil })
         let row = NewTabOmnibarRow(key: key, cardClip: cardClip, suggestions: suggestions, history: history, actions: actions, isPaneField: true)
         made = row

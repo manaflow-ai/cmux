@@ -465,12 +465,15 @@ key = "cmux.agentChat.headerLook"
 [[storage_key]]
 key = "cmux.settings.lastWallpaperOpacity"
 
+[[storage_key]]
+key = "cmux.settings.cloud.snapshot.v1"
+
 [[format]]
 file = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceMemoryDatabase.swift"
 const = "formatVersion"
 name = "WorkspaceMemoryDatabase#formatVersion"
 policy = "rebuild"
-why = "the iPhone's last tab per workspace (memory.sqlite, a row a workspace and account): view state. A database of another version or one that is not a database is deleted and made again; losing it means a workspace reopens at its first tab, no work lost"
+why = "the iPhone's last tab per workspace and its workspace group folds (memory.sqlite, a row a workspace and account, a row a Mac and group): view state. A table added within the version is made where it is missing, and an older build of the version leaves it alone. A database of another version or one that is not a database is deleted and made again; losing it means a workspace reopens at its first tab, no work lost"
 
 [[format]]
 file = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserTabsDisk.swift"

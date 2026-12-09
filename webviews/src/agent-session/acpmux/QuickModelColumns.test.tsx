@@ -9,7 +9,7 @@ import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMe
 import { authText, type SessionAuth } from "./sessionAuth";
 import { translate } from "./i18n";
 import { settleReact } from "../../../test/support/domTeardown";
-import { modelMenuHeight, modelMenuWidth, setModelMenuHeight, setModelMenuWidth } from "./modelMenuWidth";
+import { modelMenuHeight, modelMenuWidth, setModelMenuHeight, setModelMenuWidth, roomAround } from "./modelMenuWidth";
 
 let QuickModelColumns: typeof import("./QuickModelColumns").QuickModelColumns;
 
@@ -347,6 +347,36 @@ const click = async (node: HTMLElement) => {
   await act(async () => node.click());
   await settle();
 };
+/// The app links the page opens from now on (openAppLink clicks an anchor that bubbles to window), held back
+/// from jsdom's navigation.
+const watchLinks = () => {
+  const opened: string[] = [];
+  window.addEventListener("click", (event) => {
+    const link = event.composedPath().find((node) => node instanceof window.HTMLAnchorElement);
+    if (!link) return;
+    opened.push((link as HTMLAnchorElement).href);
+    event.preventDefault();
+  });
+  return opened;
+};
+
+// Chromium's scroll methods return a Promise (Chrome 158, CEF 159). The rail's reveal effect returned it,
+// React called it as the effect's cleanup on the next tab or on unmount, and the pane's boundary reloaded
+// the page: a New Tab Send that unmounts the picker reloaded the New Tab page.
+test("a scrollIntoView that returns a Promise never breaks a tab change or the menu's unmount", async () => {
+  fakeLayout = (window) => {
+    window.Element.prototype.scrollIntoView = function () {
+      return Promise.resolve();
+    } as unknown as Element["scrollIntoView"];
+  };
+  await openMenu();
+  await click(tab("Codex"));
+  // The first tab's effect ran before a tab was highlighted; this second change runs the Codex tab's cleanup.
+  await click(tab("Claude"));
+  expect(tab("Claude").hasAttribute("data-hl")).toBe(true);
+  await act(async () => root!.unmount());
+  root = undefined;
+});
 
 // An empty Starred tab has no model, so no account: its corner draws a plain person ring, not a
 // button (Lucas 2026-11-28: an empty corner read as missing).
@@ -1104,9 +1134,13 @@ test("the account card lists only the other accounts, then Add account…", asyn
   const add = [...card.querySelectorAll<HTMLElement>("[role=button]")].find(
     (node) => node.textContent === "Add account…",
   )!;
+  const opened = watchLinks();
   await click(add);
-  expect(document.querySelector('[role="dialog"].acpmux-add-account')).not.toBeNull();
+  // Settings > Models adds the account; the chat draws no sheet of its own.
+  expect(opened).toEqual(["cmux://settings/models"]);
+  expect(document.querySelector('[role="dialog"].acpmux-add-account')).toBeNull();
   expect(calls.added).toHaveLength(0);
+  expect(calls.open).toBe(false);
 });
 
 test("an account switch folds the card back to the avatar and keeps the menu open (#50998)", async () => {
@@ -1272,9 +1306,10 @@ test("the card keeps harnesses apart from accounts; a harness pick moves the che
     { name: "Claude Code (sr2 internal)", current: false },
   ]);
   expect(addRow()).toBe("Add account to Claude Code…");
+  const opened = watchLinks();
   await click(card.querySelector<HTMLElement>(".acpmux-cols-add")!);
-  // Claude Code's own sheet: its setup token is offered there.
-  expect(document.querySelector('[role="dialog"].acpmux-add-account input[value="token"]')).not.toBeNull();
+  // Every Add opens Settings > Models, where Claude Code's setup token is offered.
+  expect(opened).toEqual(["cmux://settings/models"]);
 });
 
 // cmux#66547: a chat Chief started with `cmux agents chat new --harness claude-sr2` read "SR2 token"
@@ -1634,9 +1669,9 @@ test("a harness this Mac does not have leads its list with its note and Install 
   expect(rows.slice(0, 3)).toEqual(["Antigravity not installed", translate("harnesses.install"), "Pro"]);
 });
 
-// cmux#68911: on Antigravity's card, Add account… opened a sheet whose only sign-in added a route to
-// the login agy already ran on, so nothing happened. It now runs that harness's own sign-in.
-test("Add account… on a one-login harness runs its own sign-in for that harness (#68911)", async () => {
+// Add account… on any harness's card opens Settings > Models, where its sign-in lives (Antigravity's
+// own Google sign-in included, cmux#68911), and never starts a sign-in or adds a route from the chat.
+test("Add account… on a one-login harness opens Settings > Models, not a sign-in in the chat", async () => {
   const antigravity: QuickFamily = {
     id: "agy",
     name: "Antigravity",
@@ -1654,15 +1689,11 @@ test("Add account… on a one-login harness runs its own sign-in for that harnes
   const add = [...accountCard()!.querySelectorAll<HTMLElement>("[role=button]")].find(
     (node) => node.textContent === "Add account…",
   )!;
+  const opened = watchLinks();
   await click(add);
-  const dialog = document.querySelector<HTMLElement>('[role="dialog"].acpmux-add-account')!;
-  const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
-  expect(ways[0]).toBe("Sign in with Antigravity");
-  await act(async () => {
-    dialog.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
-  });
-  await settle();
-  expect(calls.terminalLogins).toEqual(["agy"]);
+  expect(opened).toEqual(["cmux://settings/models"]);
+  expect(document.querySelector('[role="dialog"].acpmux-add-account')).toBeNull();
+  expect(calls.terminalLogins).toEqual([]);
   expect(calls.added).toEqual([]);
 });
 
@@ -1893,4 +1924,60 @@ test("an entry the plan includes names that in its account corner, never CLI log
   const avatar = popup().querySelector<HTMLElement>(".acpmux-cols-profile")!;
   expect(avatar.getAttribute("title")).toBe("Particle · Included with your plan");
   expect(avatar.getAttribute("aria-label")).not.toContain("CLI login");
+});
+
+test("menuSizeNames: included row notes never widen the menu; only short tags measure with the name", () => {
+  const base: QuickFamily = {
+    ...particle,
+    models: [model("particle", "Particle-1 (Lil Cmux)"), model("particle", "DeepSeek V4.1 Flash")],
+  };
+  const withNotes: QuickFamily = {
+    ...particle,
+    models: [
+      {
+        ...model("particle", "Particle-1 (Lil Cmux)"),
+        tag: "Included · Non-ZDR (1.5x)",
+        tagTitle: "Included with your plan · shared-data mode · 1.5× more included usage",
+      },
+      { ...model("particle", "DeepSeek V4.1 Flash"), tag: "Included · ZDR" },
+    ],
+  };
+  expect(menuSizeNames([withNotes, claude])).toEqual(menuSizeNames([base, claude]));
+  const withBadge: QuickFamily = {
+    ...claude,
+    models: [{ ...model("claude", "Opus"), tag: "New" }],
+  };
+  expect(menuSizeNames([withBadge])).toContain("Opus  New");
+});
+
+test("roomAround: a flex-growing row note (.acpmux-cols-tag) never inflates measured menu chrome", () => {
+  installDom();
+  const makeRow = (withTag: boolean) => {
+    const rowEl = document.createElement("div");
+    rowEl.className = "acpmux-cols-row";
+    rowEl.style.paddingLeft = "8px";
+    rowEl.style.paddingRight = "8px";
+    rowEl.style.columnGap = "6px";
+    Object.defineProperty(rowEl, "clientWidth", { value: 260 });
+    const nameEl = document.createElement("span");
+    nameEl.className = "acpmux-cols-name";
+    nameEl.textContent = "Particle-1 (Lil Cmux)";
+    rowEl.appendChild(nameEl);
+    if (withTag) {
+      const tagEl = document.createElement("span");
+      tagEl.className = "acpmux-cols-tag";
+      tagEl.textContent = "Included · Non-ZDR (1.5x)";
+      tagEl.getBoundingClientRect = () => ({ width: 140 }) as DOMRect;
+      rowEl.appendChild(tagEl);
+    }
+    const checkEl = document.createElement("span");
+    checkEl.className = "acpmux-cols-check";
+    checkEl.getBoundingClientRect = () => ({ width: 14 }) as DOMRect;
+    rowEl.appendChild(checkEl);
+    document.body.appendChild(rowEl);
+    return { rowEl, nameEl };
+  };
+  const plain = makeRow(false);
+  const tagged = makeRow(true);
+  expect(roomAround(tagged.nameEl, 268)).toBe(roomAround(plain.nameEl, 268));
 });
