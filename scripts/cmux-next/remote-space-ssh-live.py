@@ -284,7 +284,8 @@ def capture_cli_env():
     home = next((x.get("id") for x in sessions if x.get("home")), None)
     act("space.newWorkspace", {"space": "default"}, focus=False)
     made = wait(lambda: sorted(set(workspaces()) - before), "a local workspace", 30) or []
-    if not made or (home and workspaces().get(made[0], {}).get("session") != home):
+    # A workspace of This Mac names no machine (a host's names its ssh machine).
+    if not made or workspaces().get(made[0], {}).get("machine") is not None:
         note("space.newWorkspace of the Default Space gave no workspace on This Mac; trying Cmd-N",
              made={m: workspaces().get(m) for m in made}, home=home)
         before = set(workspaces())
@@ -346,9 +347,11 @@ def chat_pane_of(opened, ws, before, exclude=()):
     tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] == made.get("tab") or (
         not made.get("tab") and t["id"] not in before and t.get("kind") not in ("terminal", "pty", "browser"))), None),
         "the chat tab", 30) or {}
+    replies = {}
+
     def found():
         for pane in (tab.get("pane"), made.get("pane"), None):
-            reply = chat("chat_state", pane=pane)
+            reply = replies[str(pane)] = chat("chat_state", pane=pane)
             if "error" not in reply and (pane or reply.get("pane")) not in exclude:
                 return pane or reply.get("pane") or "focused"
             fresh = [p for p in reply.get("agent_panes") or [] if p not in exclude]
@@ -358,7 +361,8 @@ def chat_pane_of(opened, ws, before, exclude=()):
     pane = wait(found, "a pane that shows the chat's agent view", 120)
     last = chat("chat_state")
     note("the chat tab and its pane", opened_result=made, tab={k: tab.get(k) for k in ("id", "kind", "pane", "agent", "agent_session")},
-         pane=pane, without_pane=(last.get("error"), last.get("agent_panes")))
+         pane=pane, without_pane=(last.get("error"), last.get("agent_panes")),
+         replies={k: (v.get("error"), v.get("agent_panes"), v.get("pane")) for k, v in replies.items()})
     return None if pane == "focused" else pane, pane is not None
 
 
@@ -610,7 +614,9 @@ def chat_lane():
     note("the host's harness list has the stand-in", list=[l for l in ssh("~/.local/bin/cmux-tui acp harnesses 2>&1").splitlines()
                                                           if HARNESS in l or "error" in l.lower()][:4])
     sent = chat("send_prompt", pane=pane, text=f"rs-proof: {path} {word} {S['ticks']} 500 {PORT}")
-    said = wait(lambda: (lambda s: s if "agent host=" in s else None)(((chat_state(pane).get("lastAssistant") or {}).get("text") or "")),
+    # The whole transcript: the agent's first words are their own row, and the ticks' row follows at once.
+    said = wait(lambda: next((r.get("text") for r in chat_state(pane).get("transcript") or []
+                              if r.get("kind") == "assistant" and "agent host=" in (r.get("text") or "")), None),
                 "the agent's first words", 60) or ""
     fields = dict(re.findall(r"(host|pid|cwd)=(\S+)", said))
     on_host = ssh(f"ps -o pid=,args= -p {fields['pid']}") if fields.get("pid", "").isdigit() else ""
@@ -720,8 +726,9 @@ def mixed_chat():
     trust_then_session(cpane)
     path, word = f"{REMOTE_DIR}/mixed-edit.txt", f"mixed-{random.randint(10**5, 10**6)}"
     sent = chat("send_prompt", pane=cpane, text=f"rs-proof: {path} {word} 3 100 {PORT}")
-    said = wait(lambda: (lambda t: t if "RSPROOF-DONE" in t else None)(((chat_state(cpane).get("lastAssistant") or {}).get("text") or "")),
-                "the mixed chat's turn", 60) or ((chat_state(cpane).get("lastAssistant") or {}).get("text") or "")
+    # Every assistant row: the agent's first words and its ticks are separate rows.
+    replies = lambda: "".join(r.get("text") or "" for r in chat_state(cpane).get("transcript") or [] if r.get("kind") == "assistant")  # noqa: E731
+    said = wait(lambda: (lambda t: t if "RSPROOF-DONE" in t else None)(replies()), "the mixed chat's turn", 60) or replies()
     fields = dict(re.findall(r"(host|pid|cwd)=(\S+)", said))
     on_host = ssh(f"ps -o pid=,args= -p {fields['pid']}") if fields.get("pid", "").isdigit() else ""
     content = ssh(f"cat {path}")
