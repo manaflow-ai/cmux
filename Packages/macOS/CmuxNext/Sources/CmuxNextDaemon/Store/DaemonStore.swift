@@ -163,6 +163,7 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored var index = StoreIndex()
     /// Number of surface-index reads, retained for the lookup regression harness.
     @ObservationIgnored public internal(set) var surfaceLookupReads = 0
+    public func resetSurfaceLookupReads() { surfaceLookupReads = 0 }
     var tabsBySurface: [SurfaceID: TabModel] { index.tabsBySurface }
     var panesByHandle: [PaneID: PaneModel] { index.panesByHandle }
     var screensByHandle: [ScreenID: ScreenModel] { index.screensByHandle }
