@@ -187,7 +187,38 @@ jobs:
           CI_OWNED_HEAD_REPOS: ${{ env.CI_OWNED_HEAD_REPOS }}
         run: echo "repos=$CI_OWNED_HEAD_REPOS" >> "$GITHUB_OUTPUT"
 
+      # RFD 0275 layer 3 (mount by hash, interim form): on a runner with the host's cmux git mirror (fetched each
+      # minute: branch tips and every PR's head and merge) the checkout is served from it with no github.com fetch,
+      # as a .git that borrows the mirror's objects (full history, so the routing diffs below need no deeper fetch).
+      # This is the most-cloned checkout in CI. No mirror, a commit it lacks or any failure: the
+      # actions/checkout below runs as before.
+      - name: Bring the mirror-checkout action from the host's git mirror
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+
+      - name: Checkout (host git mirror)
+        id: mirror-checkout
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/mirror-checkout
+
       - name: Checkout
+        if: steps.mirror-checkout.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 2
@@ -1212,12 +1243,18 @@ jobs:
             --files-from /tmp/cmux-ci-changed-files.txt \
             --github-output "$GITHUB_OUTPUT"
 
+      # The next job on this runner must not find a .git that points into the mirror: a served checkout's, or one a
+      # step timeout left mid-serve. A checkout actions/checkout made is kept.
+      - name: Drop the mirror-borrowing git store
+        if: always() && (steps.mirror-checkout.outputs.served == 'true' || steps.mirror-checkout.outcome == 'failure' || steps.mirror-checkout.outcome == 'cancelled')
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+
   fast-guards:
     name: CI fast guards
     # Keep the authoritative fast guard in this DAG. It starts beside routing
     # and static checks, so macOS admission can depend on its real result
     # without a second runner polling another workflow.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_l || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # On the shared cmux-linux pool its 187 steps take 4.5 to 5 min (main, 2026-11-21: 4:30, 4:33, 5:00); 5 min
     # cancelled it mid-run (cmux job 136948316380). 10 min leaves room without hiding a real hang for long.
     timeout-minutes: 10
@@ -1341,7 +1378,7 @@ jobs:
     # No package installs, submodules or app build: reject malformed inputs
     # before starting macOS and the other Linux stages. Guards and web run
     # beside it, because the macOS gate waits for them.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -1357,8 +1394,19 @@ jobs:
       - name: Run the contributor static preflight
         # The recipe is read-only and each check owns its temporary state, so
         # bounded overlap cuts the Linux gate's wall time without changing
-        # which checks run. Keep verify-local's local default serial.
-        run: python3 scripts/verify-local.py --jobs 4
+        # which selected checks run. On a pull request (or a push with a
+        # usable predecessor), select checks by their declared inputs; unknown
+        # paths still fall back to the full recipe inside verify-local.py.
+        # Manual dispatches and shallow checkouts keep the old full-recipe
+        # behavior when no comparison commit is available.
+        env:
+          STATIC_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
+        run: |
+          if [ -n "$STATIC_BASE" ] && git cat-file -e "$STATIC_BASE^{commit}" 2>/dev/null; then
+            python3 scripts/verify-local.py --affected "$STATIC_BASE" --jobs 4
+          else
+            python3 scripts/verify-local.py --all --jobs 4
+          fi
 
       - name: Check agent hook docs against the catalog
         run: python3 scripts/check-agent-hook-docs.py
@@ -1387,7 +1435,7 @@ jobs:
     permissions:
       contents: read
     # Check the pinned framework before using a Mac, and on provenance changes.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     steps:
       - name: Checkout repository
@@ -1433,8 +1481,12 @@ jobs:
 
   web:
     # Beside static-preflight for the same reason as guards.
+    # Runs on every pull request, so `web / Web status` always reports and
+    # can be a required check: with no web change every job inside skips and
+    # Web status passes in seconds. Skipping this call left no check at all,
+    # so a required check would wait forever, and without one GitHub
+    # auto-merge merged web pull requests before web CI finished.
     needs: [changes]
-    if: ${{ needs.changes.outputs.web != 'false' || needs.changes.outputs.agent_session_web != 'false' }}
     uses: ./.github/workflows/ci-web.yml
     with:
       web: ${{ needs.changes.outputs.web }}
@@ -1620,7 +1672,7 @@ jobs:
     # router explicitly says macOS is irrelevant, skip the runner allocation.
     # Missing/invalid route output fails open by running the preflight.
     if: ${{ !cancelled() && needs.changes.outputs.macos != 'false' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     steps:
       - name: Check routed Linux results
@@ -2097,7 +2149,7 @@ jobs:
       - macos-admission-gate
       - macos
     if: ${{ !cancelled() }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     continue-on-error: true
     permissions:

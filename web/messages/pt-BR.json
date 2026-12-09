@@ -3549,31 +3549,52 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Builds de prévia do próximo app cmux",
-    "metaTitle": "cmux NEXT — terminais Ghostty e abas Chromium, organizados do seu jeito",
-    "metaDescription": "O cmux NEXT é o próximo cmux para Mac: terminais Ghostty de verdade e abas de navegador Chromium com extensões do Chrome, em colunas com rolagem, telas e espaços, com anéis de notificação e uma CLI para tudo.",
+    "metaTitle": "cmux NEXT — terminais, navegador e agentes em um só app para Mac",
+    "metaDescription": "O cmux NEXT reúne terminais Ghostty, um navegador Chromium com suas extensões do Chrome e seus agentes de código em um app nativo para Mac, organizado com abas verticais, abas horizontais, colunas com rolagem, telas e Espaços. Código aberto, escrito em Rust e Swift.",
     "description": "O cmux NEXT NIGHTLY é uma prévia da próxima versão do cmux, compilada automaticamente a partir do último commit. Ele é instalado como cmux NIGHTLY (bundle ID com.cmuxterm.app.nightly), então substitui o cmux NIGHTLY e roda ao lado do cmux. Requer um Mac com Apple silicon.",
     "download": "Baixar NEXT NIGHTLY para Mac",
     "warning": "Builds NEXT NIGHTLY podem conter bugs ou recursos incompletos. Se algo quebrar, relate no <githubLink>GitHub</githubLink> ou em <discordLink>#nightly-bugs no Discord</discordLink> e volte para a versão estável.",
     "landing": {
-      "tagline": "Terminais Ghostty de verdade. Abas Chromium de verdade, com suas extensões do Chrome. Um app nativo para Mac.",
-      "subtitle": "Organize do seu jeito: espaços de trabalho na barra lateral, abas em cada painel, colunas que rolam para o lado e linhas que rolam para baixo, telas e espaços. Os painéis acendem quando um agente precisa de você, e uma CLI, uma API de socket e um servidor MCP controlam cada parte do app.",
+      "tagline": "Seus terminais, seu navegador e seus agentes. Um só app.",
+      "subtitle": "Terminais Ghostty, um navegador Chromium com suas extensões do Chrome e chats de agentes, organizados com abas verticais, abas horizontais, painéis e telas.",
+      "proof": "Código aberto · Rust + Swift · Sem Electron",
       "requirements": "Apple silicon · macOS 14 ou posterior · Roda junto com o cmux",
       "heroAlt": "cmux NEXT: Colunas de terminal do Ghostty em uma faixa com rolagem lateral, com grupos de workspaces coloridos na barra lateral",
       "docsLink": "Leia a documentação",
-      "engines": {
-        "title": "Motores de verdade",
+      "oneApp": {
+        "title": "Um só app",
         "items": {
           "ghostty": {
             "title": "Terminais Ghostty",
             "body": "Todo terminal é Ghostty, desenhado na GPU pelo libghostty. Sua configuração, temas, fontes e atalhos do Ghostty vêm junto."
           },
           "chromium": {
-            "title": "Abas de navegador Chromium",
-            "body": "As abas do navegador rodam Chromium, o motor sobre o qual o Chrome é feito. Instale extensões da Chrome Web Store, abra o DevTools com ⌥⌘I e separe logins com perfis."
+            "title": "Navegador Chromium",
+            "body": "As abas do navegador rodam Chromium, o motor sobre o qual o Chrome é feito, com DevTools (⌥⌘I) e perfis. Qualquer aba ou site pode usar WebKit no lugar."
           },
-          "webkit": {
-            "title": "WebKit quando você quiser",
-            "body": "Escolha Chromium ou WebKit para cada aba ou site. Importe cookies do Chrome para que as abas já abram com login."
+          "extensions": {
+            "title": "Extensões do Chrome",
+            "body": "Instale pela Chrome Web Store: gerenciadores de senhas, bloqueadores de anúncios e ferramentas de desenvolvedor funcionam. Importe cookies do Chrome para que as abas já abram com login."
+          },
+          "sidebar": {
+            "title": "Barra lateral e Espaços",
+            "body": "Os espaços de trabalho ficam empilhados na barra lateral, como abas de navegador. Os Espaços separam conjuntos deles, como Trabalho e Pessoal, cada um com sua cor e tema."
+          },
+          "layout": {
+            "title": "Layout do seu jeito",
+            "body": "Abas verticais, abas horizontais em cada painel, divisões e telas. As colunas rolam para o lado, como em um gerenciador de janelas em mosaico."
+          },
+          "agents": {
+            "title": "Chats de agentes com interface gráfica de verdade",
+            "body": "Claude Code, Codex, OpenCode e Pi rodam como abas de chat que mostram suas chamadas de ferramentas e diffs. Qualquer outro agente roda em um terminal."
+          },
+          "phone": {
+            "title": "App para iPhone (beta)",
+            "body": "Responda ao pedido de permissão de um agente pelo celular."
+          },
+          "open": {
+            "title": "Código aberto",
+            "body": "O código-fonte está no GitHub. Um app nativo escrito em Rust e Swift: sem Electron, sem Tauri."
           }
         }
       },
@@ -3619,14 +3640,28 @@
         }
       },
       "demosTitle": "Veja em ação",
+      "demosPrevious": "Anterior",
+      "demosNext": "Próximo",
       "demos": {
         "columns": {
           "caption": "As colunas rolam para o lado; cada uma mantém sua largura.",
           "alt": "Colunas de terminal do Ghostty em uma faixa com rolagem lateral, com grupos de workspaces coloridos na barra lateral"
         },
         "browser": {
-          "caption": "Uma aba Chromium com suas extensões, ao lado do terminal.",
-          "alt": "Uma aba de navegador Chromium com o menu de extensões aberto ao lado de um terminal"
+          "caption": "Uma aba Chromium ao lado de um terminal, com o botão de extensões na barra de ferramentas.",
+          "alt": "Uma coluna com um terminal Ghostty ao lado de uma coluna com um navegador Chromium mostrando a documentação do Ghostty, com o botão de extensões e o selo de perfil na barra de ferramentas do navegador"
+        },
+        "agentsSide": {
+          "caption": "Um chat ao lado do Claude Code e do Codex, cada um em seu próprio terminal Ghostty.",
+          "alt": "Uma janela do cmux com um chat de agente à esquerda e Claude Code e Codex em execução em dois painéis de terminal à direita"
+        },
+        "diff": {
+          "caption": "O chat de um agente ao lado do diff que ele está fazendo.",
+          "alt": "Uma janela do cmux com um chat de agente à esquerda e um diff de Swift com linhas adicionadas e removidas à direita"
+        },
+        "newTab": {
+          "caption": "Nova aba: um campo para uma pergunta, um comando ou uma URL.",
+          "alt": "Uma janela do cmux mostrando Nova aba sobre um papel de parede Starry Night, com um campo para digitar uma pergunta, um comando ou uma URL e seletores de projeto e máquina acima"
         },
         "screens": {
           "caption": "Várias telas em um espaço de trabalho, na barra de telas.",
@@ -3697,10 +3732,6 @@
           "title": "Home",
           "body": "Uma só lista de chats para o Chief e todos os agentes, com indicadores de não lido quando algum precisa de você."
         },
-        "agents": {
-          "title": "Qualquer agente de código",
-          "body": "Claude Code, Codex, Gemini CLI, OpenCode, Pi e outros, como chats de verdade, com edições e diffs à vista."
-        },
         "floating": {
           "title": "Chief flutuante",
           "body": "⌘I traz o Chief sobre o espaço de trabalho em que você está. ⌥⇧Space o chama de qualquer app."
@@ -3720,10 +3751,6 @@
         "sidebar": {
           "title": "Sua própria barra lateral",
           "body": "Adicione seções à barra lateral como listas ou grades, feitas como pequenos apps JavaScript."
-        },
-        "phone": {
-          "title": "iPhone (beta)",
-          "body": "Responda ao pedido de permissão de um agente pelo celular."
         }
       },
       "faqTitle": "Perguntas frequentes",

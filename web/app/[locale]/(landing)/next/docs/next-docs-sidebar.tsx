@@ -2,6 +2,10 @@
 
 import { usePathname } from "@/i18n/navigation";
 import { Link } from "@/i18n/navigation";
+import { nextEditionShortName } from "@/app/lib/next-edition";
+
+/** The docs' name in the sidebar: cmux NEXT docs, or cmux 1.0 docs after launch. */
+const docsLabel = `cmux ${nextEditionShortName()} docs`;
 
 /** One sidebar link, already resolved to its /next/docs href. */
 export interface NextDocsSidebarLink {
@@ -58,15 +62,15 @@ export function NextDocsSidebar({ sections }: { sections: NextDocsSidebarSection
     <>
       <details className="group mb-6 rounded-lg border border-border lg:hidden">
         <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-2.5 text-[14px]">
-          <span className="truncate font-medium">{currentTitle ?? "cmux NEXT docs"}</span>
+          <span className="truncate font-medium">{currentTitle ?? docsLabel}</span>
           <span aria-hidden className="text-muted transition-transform group-open:rotate-180">⌄</span>
         </summary>
-        <nav aria-label="cmux NEXT docs" className="border-t border-border px-3 pb-4 pt-3">
+        <nav aria-label={docsLabel} className="border-t border-border px-3 pb-4 pt-3">
           <SectionList sections={sections} current={pathname} />
         </nav>
       </details>
       <nav
-        aria-label="cmux NEXT docs"
+        aria-label={docsLabel}
         className="sticky top-[61px] hidden max-h-[calc(100dvh-61px)] w-56 shrink-0 overflow-y-auto pb-10 pr-4 lg:block"
       >
         <SectionList sections={sections} current={pathname} />

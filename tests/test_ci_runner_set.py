@@ -13,9 +13,9 @@ matrix value. A label picked by a condition (`vars.CI_CLOUD_OVERFLOW_SAVED && 'a
 passed in as a dispatch input is still a label written down: on 2026-10-30 Fast checks named
 `blacksmith-32vcpu-ubuntu-2404` that way and only a re-dispatch could move it.
 
-PINNED lists the jobs that still fail the rule on main, each with why it moves in its own PR (most
-are signing jobs, which must name an ephemeral label literally). It only shrinks: a job not in it
-fails, and an entry whose job no longer fails (or no longer exists) fails too, so it is removed.
+PINNED lists jobs with a documented reason to use a literal label. Signing jobs that require an
+ephemeral label keep an explicit pin. Stale entries fail the test and must be removed as jobs move
+to a pool.
 """
 
 from __future__ import annotations
@@ -43,10 +43,6 @@ INPUT = re.compile(r"^inputs\.[A-Za-z0-9_-]+$")
 # lane_host_runners.py ROLLUP_LABEL). Leo, 2026-12-05: "never accept these waits at face value": ci-status waited an hour
 # behind the heavy jobs on the pool they share.
 POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-lane-host-linux'", "'cmux-lane-host-rollup'"})
-# The same pool narrowed by capability labels (cmux-has-*): the Docker service-container jobs ask for
-# fromJSON('["cmux-linux","cmux-has-netem"]') so only a pool VM with Docker starts them (cmux#73705).
-# Still the pool, not one size; any label but cmux-linux plus cmux-has-* still fails.
-POOL_WITH_CAPABILITY = re.compile(r"""^fromJSON\('\[\s*"cmux-linux"(?:\s*,\s*"cmux-has-[a-z0-9-]+")+\s*\]'\)$""")
 POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*\)\.([A-Za-z0-9_]+)")
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
@@ -87,6 +83,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'admission-placement', 'late-placement'}),
     'cmux-next-post-merge-dispatch.yml': ('repair jobs on the one-job repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'tick'}),
+    'cmux-next-tip-swift-suite-dispatch.yml': ('tip suite dispatcher holds the cmux-bot App key: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'dispatch'}),
     'cmux-tui-channel-heal.yml': ('repair jobs on the one-job repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'heal'}),
     'ci-main-full-suite.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
@@ -182,8 +180,10 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'publish'}),
     'sdk-bootstrap-pypi.yml': ('GitHub OIDC trusted publishing: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'publish'}),
-    'sdk-release-cut.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
-     {'publish-npm', 'verify-stable-provenance', 'publish-crate-sdk', 'publish-crate-sidebar', 'publish-python-wheel', 'publish-python-sdist'}),
+    'sdk-release-cut.yml': ('tag revalidation and creation use the one-job secret JIT label for the protected SDK release environment; '
+                            'GitHub OIDC provenance jobs move to fromJSON(vars.RUNNER_POOLS).provenance',
+     {'revalidate-tags', 'cut-tags', 'publish-npm', 'verify-stable-provenance', 'publish-crate-sdk', 'publish-crate-sidebar',
+      'publish-python-wheel', 'publish-python-sdist'}),
     'tui-publish-pypi.yml': ('GitHub OIDC trusted publishing: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'publish'}),
     'tui-publish-npm.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
@@ -194,8 +194,6 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'simulator-e2e'}),
     'nightly-sign.yml': ('nightly signing admission: an ephemeral label the signing rule checks literally',
      {'admit'}),
-    'rfd0135-gates.yml': ('one acpmux rustc outgrows a shared slot, so the gates take the one-job high-memory JIT label (cmux#73949)',
-     {'gates'}),
 }
 
 
@@ -289,7 +287,6 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'risk-tier.yml': {'evidence'},
     'screen-stream-eval-dispatch.yml': {'dispatch'},
     'sdk-bootstrap-crates.yml': {'publish-sdk', 'publish-sidebar'},
-    'sdk-release-cut.yml': {'cut-tags'},
     'stale-agent-prs.yml': {'stale-agent-prs'},
     'test-e2e.yml': {'runner'},
     'test-ios.yml': {'ios-simulator-cache-seed', 'runner'},
@@ -334,7 +331,7 @@ def has_live_source(expression: str) -> bool:
         value = terms[-1]
         if value.startswith("(") and value.endswith(")") and has_live_source(value[1:-1]):
             return True
-        if LIVE.match(value) or value in POOL_LABELS or POOL_WITH_CAPABILITY.match(value):
+        if LIVE.match(value) or value in POOL_LABELS:
             return True
         if INPUT.match(value) and len(terms) == 1 and index == len(alternatives) - 1:
             return True
@@ -400,13 +397,10 @@ class RuleTests(unittest.TestCase):
             fork + "'cmux-linux'",
             fork + "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
                    "github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-linux'",
-            fork + "fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]')",
         ):
             with self.subTest(expression=expression):
                 self.assertTrue(runs_on_is_live("${{ " + expression + " }}"))
         self.assertTrue(runs_on_is_live({"group": "linux"}))
-        self.assertFalse(runs_on_is_live("${{ fromJSON('[\"blacksmith-4vcpu-ubuntu-2404\",\"cmux-has-netem\"]') }}"))
-        self.assertFalse(runs_on_is_live("${{ fromJSON('[\"cmux-linux\",\"blacksmith-4vcpu-ubuntu-2404\"]') }}"))
 
 
 class WorkflowTests(unittest.TestCase):
@@ -415,6 +409,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("needs.admit.outputs.runner", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         self.assertIn("cmux-linux", runs_on)
+
+    def test_sdk_tag_revalidation_uses_the_tag_cut_runner(self) -> None:
+        path = WORKFLOWS / "sdk-release-cut.yml"
+        sdk_jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        self.assertEqual(sdk_jobs["revalidate-tags"]["runs-on"], sdk_jobs["cut-tags"]["runs-on"])
 
     def test_no_job_names_only_literal_labels(self) -> None:
         pinned = {(path, job) for path, (_, names) in PINNED.items() for job in names}
