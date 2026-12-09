@@ -86,8 +86,12 @@ if [[ -d "$framework" ]]; then
   ditto "$framework" "$work/copy/Chromium Embedded Framework.framework" || skip "could not copy the framework"
 fi
 prior_pin="$app/Contents/Resources/cef-runtime.json"
+# Plain codesign --verify establishes integrity, but an explicit Apple-issued
+# Developer ID requirement also anchors the signer of this old app.
 if [[ -f "$prior_pin" && ! -L "$prior_pin" && -n "${CHANNEL_BUNDLE_ID:-}" ]] &&
-  /usr/bin/codesign --verify --strict "$app" >/dev/null 2>&1; then
+  /usr/bin/codesign --verify --strict \
+    -R '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "7WLXT3NR37"' \
+    "$app" >/dev/null 2>&1; then
   signature="$(/usr/bin/codesign -dv --verbose=2 "$app" 2>&1 || true)"
   if grep -Fxq "Identifier=$CHANNEL_BUNDLE_ID" <<< "$signature" &&
     grep -Fxq 'TeamIdentifier=7WLXT3NR37' <<< "$signature"; then
