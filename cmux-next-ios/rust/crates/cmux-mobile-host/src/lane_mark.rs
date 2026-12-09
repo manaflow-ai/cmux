@@ -204,8 +204,9 @@ pub(crate) enum Marked {
 }
 
 /// Why a phone's Chief lane is not marked the phone's: the reason its agent verbs are refused with
-/// while the pairing store does not say the phone's Full access is on (not retryable: nothing says
-/// it passes by itself).
+/// while the pairing store says the phone's Full access is off (not retryable: nothing says it
+/// passes by itself). With no answer of the store to go by, they are refused as unconfirmed
+/// instead, whatever this says ([`crate::lane_guard`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unmarked {
     /// The owner dials another acpmux than the app's, or none, or the app names none:
@@ -242,7 +243,8 @@ impl Unmarked {
 /// The reason a refusal of [`Marked::Outdated`] carries (`data.reason`, with `retryable`): this
 /// Mac's cmux is finishing an update (hostd, from the app, is newer than the daemon), which the
 /// phone retries quietly before it says so in its own words. Never `daemon.outdated`: the Mac is
-/// already updated. A daemon lane's only; a Chief lane says [`Unmarked`]'s reasons.
+/// already updated. A daemon lane's only; a Chief lane's refusals are the store's
+/// ([`crate::lane_guard`]).
 pub const DAEMON_UPDATING: &str = "daemon.updating";
 
 /// What the refusal says, the Mac's English for an iPhone without its own words for the reason.

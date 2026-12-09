@@ -145,6 +145,8 @@ enum Phone {
     Off,
     /// Its record revoked: the person removed the phone.
     Removed,
+    /// Its live record without the Full-access setting (an acpmux older still).
+    Unsaid,
     /// No record of it yet.
     Unpaired,
     /// No acpmux answers on the app's socket.
@@ -173,6 +175,7 @@ impl Store {
             Phone::On => json!([other, record(Value::Null, true)]),
             Phone::Off => json!([other, record(Value::Null, false)]),
             Phone::Removed => json!([other, record(json!("2026-12-08T00:00:00Z"), true)]),
+            Phone::Unsaid => json!([other, {"name": "phone-t45-phone", "role": "phone", "revoked_at": null}]),
             Phone::Unpaired | Phone::Unanswered => json!([other]),
             Phone::Hung => Value::Null,
         };
@@ -583,15 +586,21 @@ async fn on_the_apps_acpmux_the_chief_lane_is_the_phones_for_every_build() {
     }
 }
 
+/// The reason a Chief lane's agent verb is refused with when this Mac could not confirm the
+/// phone's access: no app's acpmux, none answering, or a record that does not say.
+const ACCESS_UNCONFIRMED: &str = "chief.access_unconfirmed";
+
 /// How hostd answers an agent verb on a Chief lane it judges by the phone's record, with
 /// `unmarked` the reason the lane is not the phone's: `None` when the verb goes to the owner, else
-/// the refusal's reason and whether it is retryable.
+/// the refusal's reason and whether it is retryable. Full access off says why the lane is not the
+/// phone's; a record hostd could not read says only that.
 fn judged(phone: Phone, unmarked: &'static str) -> Option<(&'static str, bool)> {
     match phone {
         Phone::On => None,
         Phone::Removed => Some(("device.revoked", false)),
         Phone::Unpaired => Some(("device.pending", true)),
-        Phone::Off | Phone::Unanswered | Phone::Hung => Some((unmarked, false)),
+        Phone::Off => Some((unmarked, false)),
+        Phone::Unsaid | Phone::Unanswered | Phone::Hung => Some((ACCESS_UNCONFIRMED, false)),
     }
 }
 
@@ -602,7 +611,7 @@ fn judged(phone: Phone, unmarked: &'static str) -> Option<(&'static str, bool)> 
 /// and each wrong one said.
 async fn judged_by_the_store(acpmux: ChiefAcpmux, serves_lane: bool, unmarked: &'static str) {
     let mut wrong = Vec::new();
-    for phone in [Phone::Off, Phone::Removed, Phone::Unpaired, Phone::Unanswered, Phone::On] {
+    for phone in [Phone::Off, Phone::Removed, Phone::Unpaired, Phone::Unsaid, Phone::Unanswered, Phone::On] {
         let (answered, lines, reads) = chief_answers(serves_lane, acpmux, None, phone).await;
         let outcome = |id: &str| {
             let answer = &answered[id];
@@ -632,9 +641,10 @@ async fn judged_by_the_store(acpmux: ChiefAcpmux, serves_lane: bool, unmarked: &
 /// no record of the phone there, so hostd cannot mark the lane the phone's; unmarked, the owner
 /// would run the phone's agent verbs on its own links, as the Mac app, whatever the phone's Full
 /// access says. hostd judges each by the phone's record in the app's pairing store instead: Full
-/// access on, it goes on as the person; off, or no store answering, refused
-/// (`chief.separate_agent_service`); a removed phone `device.revoked`; one with no record yet
-/// `device.pending`, retryable.
+/// access on, it goes on as the person; off, refused (`chief.separate_agent_service`, not
+/// retryable); a record without the setting, or no store answering, refused as unconfirmed
+/// (`chief.access_unconfirmed`, not retryable); a removed phone `device.revoked`; one with no
+/// record yet `device.pending`, retryable.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_owner_on_another_acpmux_serves_the_chief_lane_by_the_phones_record() {
     for acpmux in [ChiefAcpmux::Other, ChiefAcpmux::NoAcpmux] {
@@ -654,14 +664,22 @@ async fn an_owner_older_than_the_check_serves_the_chief_lane_by_the_phones_recor
 }
 
 /// T45: an app that names no acpmux to hostd leaves it no pairing store to read: the phone's agent
-/// verbs on its Chief lane are refused (`chief.separate_agent_service`), whatever its owner dials,
-/// and never reach the owner; the rest of the lane goes on.
+/// verbs on its Chief lane are refused as unconfirmed (`chief.access_unconfirmed`, not retryable),
+/// whatever its owner dials, and never reach the owner; the rest of the lane goes on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn without_the_apps_acpmux_the_chief_lanes_agent_verbs_are_refused() {
     let (answered, lines, _) = chief_answers(true, ChiefAcpmux::Unnamed, None, Phone::On).await;
     for id in ["a1", "m1"] {
         assert_eq!(answered[id]["ok"], json!(false), "{}", answered[id]);
-        assert_eq!(answered[id]["data"]["reason"], json!("chief.separate_agent_service"), "{}", answered[id]);
+        assert_eq!(answered[id]["data"]["reason"], json!(ACCESS_UNCONFIRMED), "{}", answered[id]);
+        assert_eq!(
+            answered[id]["error"],
+            json!(
+                "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac, then try again"
+            ),
+            "{}",
+            answered[id]
+        );
         assert_eq!(answered[id]["data"]["retryable"], Value::Null, "{}", answered[id]);
     }
     assert_eq!(answered["p1"]["ok"], json!(true), "{}", answered["p1"]);
@@ -671,9 +689,9 @@ async fn without_the_apps_acpmux_the_chief_lanes_agent_verbs_are_refused() {
 
 /// T45: an app's acpmux that takes hostd's connection and its `_acpmux/pair_list` and never
 /// answers fails closed: once hostd's wait for the store ends (3 s), the phone's agent verbs on a
-/// Chief lane it judges are refused (`chief.separate_agent_service`, not retryable) and never reach
-/// the owner, and the phone's conversation list on the same lane goes on. Without that wait the
-/// lane would hang behind the first agent verb.
+/// Chief lane it judges are refused as unconfirmed (`chief.access_unconfirmed`, not retryable) and
+/// never reach the owner, and the phone's conversation list on the same lane goes on. Without that
+/// wait the lane would hang behind the first agent verb.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_store_that_never_answers_refuses_the_chief_lanes_agent_verbs() {
     let started = Instant::now();
@@ -682,7 +700,7 @@ async fn a_store_that_never_answers_refuses_the_chief_lanes_agent_verbs() {
     for id in ["a1", "m1"] {
         let answer = &answered[id];
         assert_eq!(answer["ok"], json!(false), "{answer}");
-        assert_eq!(answer["data"]["reason"], json!("chief.separate_agent_service"), "{answer}");
+        assert_eq!(answer["data"]["reason"], json!(ACCESS_UNCONFIRMED), "{answer}");
         assert_eq!(answer["data"]["retryable"], Value::Null, "{answer}");
     }
     assert_eq!(answered["p1"]["ok"], json!(true), "{}", answered["p1"]);

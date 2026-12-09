@@ -12,8 +12,10 @@
 //!   - the phone's live record with Full access on: the verb goes to the owner, as the person;
 //!   - only revoked records (the person removed the phone): `device.revoked`;
 //!   - no record yet: `device.pending`, retryable;
-//!   - Full access off, a record without the setting (an acpmux older still), no app's acpmux, or
-//!     one that does not answer: the reason of [`crate::lane_mark::Unmarked`], not retryable.
+//!   - Full access off: the reason of [`crate::lane_mark::Unmarked`], not retryable;
+//!   - no answer to go by (no app's acpmux, none on its socket, none within [`STORE_WAIT`], a list
+//!     hostd cannot read, or a record without the setting, an acpmux older still):
+//!     [`ACCESS_UNCONFIRMED`], not retryable, whatever the owner.
 //!
 //!   A read is kept [`STORE_FRESH`]: the person's switch reaches the next verb after that.
 //! - Anything else on the lane (terminals, conversations) goes on as before.
@@ -43,6 +45,16 @@ const PHONE_REMOVED: &str = "this phone was removed from this Mac";
 
 /// What a phone with no record yet is told (cmux-tui `agent_session_link::PHONE_LANE_PENDING`).
 const PHONE_PENDING: &str = "this Mac is still setting up this phone's access; try again in a moment";
+
+/// The reason an agent verb is refused with when hostd has no answer of the store to go by
+/// ([`Standing::Unknown`]): not retryable, since nothing says it passes by itself; the iPhone keys
+/// on it.
+const ACCESS_UNCONFIRMED: &str = "chief.access_unconfirmed";
+
+/// What a phone whose access hostd could not confirm is told: the Mac's English for an iPhone
+/// without its own words for [`ACCESS_UNCONFIRMED`].
+const ACCESS_UNCONFIRMED_MESSAGE: &str =
+    "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac, then try again";
 
 /// This phone's record in this Mac's pairing store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +110,8 @@ impl LaneGuard {
             Standing::On => return None,
             Standing::Removed => verb.refused("device.revoked", PHONE_REMOVED, false),
             Standing::Pending => verb.refused("device.pending", PHONE_PENDING, true),
-            Standing::Off | Standing::Unknown => verb.refused(unmarked.reason(), unmarked.message(), false),
+            Standing::Off => verb.refused(unmarked.reason(), unmarked.message(), false),
+            Standing::Unknown => verb.refused(ACCESS_UNCONFIRMED, ACCESS_UNCONFIRMED_MESSAGE, false),
         })
     }
 
