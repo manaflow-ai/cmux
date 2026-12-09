@@ -87,7 +87,7 @@ test("a hidden call's start names it on the line and its end returns the line to
   expect(start!.line!.doing).toBe(fresh.doing);
   expect(start!.line!.doing).toBeDefined();
   setLiveLine(start!.line!);
-  expect(lineCalledNow(drawnLine)).toBe(start!.line);
+  expect(lineCalledNow(drawnLine)).toBe(start!.line!);
   // The transcript draws its rows again (a scroll): the same line, still ahead, no redraw.
   drewLiveLine(drawn);
   expect(flushes).toBe(0);
@@ -98,7 +98,7 @@ test("a hidden call's start names it on the line and its end returns the line to
   expect(end!.line!.doing).toBeUndefined();
   expect(end!.line!.doing).toBe(line(turnView(ended.rows as AcpmuxRow[], new Set(), options))!.doing);
   setLiveLine(end!.line!);
-  expect(lineCalledNow(drawnLine)).toBe(end!.line);
+  expect(lineCalledNow(drawnLine)).toBe(end!.line!);
 });
 
 test("an open fold redraws the pane: its rows show the calls", () => {
