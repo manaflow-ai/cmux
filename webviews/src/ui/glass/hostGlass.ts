@@ -1,4 +1,4 @@
-// HOST GLASS: the App draws a floating surface's glass under the page, like its native menus (Leo, 2026-11-06: "why the f*** is this not glass? Like the way the native menus are. We can just do
+// HOST GLASS: the App draws a floating surface's glass under the page, like its native menus (Leo, 2026-11-06: "why is this not glass? Like the way the native menus are. We can just do
 // that, right? Like we're literally in Swift"). In a see-through Chromium page a CSS backdrop-filter
 // never reaches the window glass, so a floating `.ui-glass` reads as a flat box (glass.css, "CHROMIUM OVER THE WINDOW GLASS"). A surface marked
 // `data-host-glass="<level>"` reports its box (`pane.glass {surfaces}`); the App puts its own glass there, under the page
@@ -34,7 +34,7 @@
 // while it keeps the page's glass (`keepsPageGlass`) and is withdrawn in the task it starts to. It
 // keeps the page's glass (HOST_GLASS_OWN_ATTRIBUTE) until the App answers a report that has it, so the swap never shows content on no glass.
 //
-// One glass per place (Leo, 2026-11-22: "our shitty multi layer glass + web view. we need to properly do
+// One glass per place (Leo, 2026-11-22: "our poor multi layer glass + web view. we need to properly do
 // that once and for all"). Overlapping surfaces (a hover card, menu or tooltip over Session Info, a
 // tooltip over a menu) each had the App's glass, stacking native glasses under the page. No report has two overlapping boxes (`stackedHostGlass`): the
 // lowest surface keeps the App's glass, and each surface over it keeps the page's own from its first
@@ -86,10 +86,11 @@ export type HostGlassLevel = "popover" | "menu" | "chip" | "chrome";
 const LEVELS: ReadonlySet<string> = new Set<HostGlassLevel>(["popover", "menu", "chip", "chrome"]);
 
 /** On a surface: the native role whose glass the App draws instead of its level's (`sheet`: a dialog's
- * neutral glass, as CmuxDialogCardSurface; `toast`). */
+ * neutral glass, as CmuxDialogCardSurface; `toast`; `card`: the native hover card's surface, the
+ * theme's solid popup surface by default, Glass.makeHoverCardSurface). */
 export const HOST_GLASS_ROLE_ATTRIBUTE = "data-host-glass-role";
-export type HostGlassRole = "sheet" | "toast";
-const ROLES: ReadonlySet<string> = new Set<HostGlassRole>(["sheet", "toast"]);
+export type HostGlassRole = "sheet" | "toast" | "card";
+const ROLES: ReadonlySet<string> = new Set<HostGlassRole>(["sheet", "toast", "card"]);
 
 /** One surface's box in the page's viewport (CSS px, as shown under a pinch zoom), corner
  * radius and own opacity (a fade). */
@@ -205,7 +206,7 @@ function upper(a: Element, b: Element): Element {
   return a.compareDocumentPosition(b) & 4 /* DOCUMENT_POSITION_FOLLOWING */ ? b : a;
 }
 
-/** The surfaces that lie over another surface the App draws glass under (Leo, 2026-11-22: "our shitty
+/** The surfaces that lie over another surface the App draws glass under (Leo, 2026-11-22: "our poor
  * multi layer glass + web view. we need to properly do that once and for all"). The App's glasses sit
  * under the page, one per box, so overlapping boxes stacked two native glasses. The lowest surface keeps the App's
  * glass and each one over it keeps the page's own, as one over the composer does (`keepsPageGlass`).

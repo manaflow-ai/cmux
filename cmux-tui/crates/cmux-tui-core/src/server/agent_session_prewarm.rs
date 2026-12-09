@@ -166,6 +166,7 @@ impl PrewarmParams {
             claude_team_route: self.claude_team_route,
             trust_copied: self.trust_copied,
             hosted_mcp_servers: self.hosted_mcp_servers,
+            app_host: None,
         };
         (surface, workspace_key, start)
     }

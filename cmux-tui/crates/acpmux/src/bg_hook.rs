@@ -34,7 +34,7 @@
 //! under the harness (`hub/idle_census.rs`). A Ctrl-B or a Bash `timeout` cannot hand a running
 //! shell to the daemon; only the hook, before it starts, can. A wait whose own bound is short
 //! (`--timeout 60`, [`QUICK_WAIT_SECS`]) is a read and runs as asked. Leo, on 60 such chats of
-//! about 190 awake on the fleet: "thats extremely dumb. simply clear th bullshit. theres noway
+//! about 190 awake on the fleet: "thats extremely dumb. simply clear th nonsense. theres noway
 //! tere's >100 of actually needed stuff much less >400".
 
 use cmux_json::JsonSet as _;
@@ -392,7 +392,10 @@ pub fn daemon_task_id(id: &str) -> bool {
 /// no other way to stop it when its chat lists no `bg_stop` (a Chief subagent left three CI
 /// waiters running, 2026-12-03). The call is turned away with the one that stops it: the
 /// `acpmux bg stop` CLI, which every agent's shell has and which, like `bg_stop`, reaches only a
-/// task its caller started (`server/bg_tasks.rs`). Any other id runs as asked.
+/// task its caller started (`server/bg_tasks.rs`). Any other id runs as asked. Claude Code
+/// 2.1.335 checks TaskStop's id before its hooks run, so a `bg-` id fails there and this answer
+/// is not asked for (measured 2026-12-03, docs/hibernation.md); the start's answer
+/// (`cli/process.rs`) and the subagent rules name `acpmux bg stop` instead.
 pub fn task_stop_answer(input: &Value) -> Option<Value> {
     if input.get("tool_name").and_then(Value::as_str) != Some(TASK_STOP_TOOL) {
         return None;
@@ -724,6 +727,9 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
     if input.get("tool_name").and_then(Value::as_str) != Some("Bash") {
         return None;
     }
+    if auto_mode::on(&input) {
+        return auto_mode::answer(home, session, &input);
+    }
     let self_words = || {
         let this = crate::self_command::SelfCommand::current()
             .unwrap_or_else(|_| crate::self_command::SelfCommand::new("acpmux".into(), Vec::new()));
@@ -971,6 +977,9 @@ fn edit_keys<R>(
 ) -> std::io::Result<R> {
     Err(std::io::Error::other("no denied-calls file off unix"))
 }
+
+#[path = "bg_hook_auto_mode.rs"]
+mod auto_mode;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "bg_hook_tests.rs"]

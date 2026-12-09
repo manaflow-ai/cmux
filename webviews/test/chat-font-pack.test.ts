@@ -4,7 +4,7 @@
 // data URLs in one managed <style>. With none of its keys, the chat draws and measures as before.
 import { afterAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { PreparedText } from "@chenglou/pretext";
+import type { PreparedText } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><html><head></head></html>", { url: "http://localhost/" });

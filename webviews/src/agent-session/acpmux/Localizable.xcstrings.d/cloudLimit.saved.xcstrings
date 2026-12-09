@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudLimit.saved" : {
+      "comment" : "A Cloud start was refused: the plan's kept-machines limit is reached.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プランで保存できる Cloud マシンの上限に達しました。1 台を削除するか、アップグレードしてください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your plan's saved Cloud machines are all used. Delete one, or upgrade for more."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

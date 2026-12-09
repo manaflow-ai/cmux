@@ -95,4 +95,78 @@ struct NativeNewTabTypeAheadTests {
         #expect(text == "hi", "keys typed before the field existed were lost (field \"\(text)\", hold log \(input.log))")
         #expect(!input.isHolding(in: window), "the hold kept the keys after the field existed: \(input.log)")
     }
+
+    @Test func openingNativeNewTabFromAnExistingNativeNewTabDoesNotDrainIntoOldTab() async throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        AppActions.bind(services)
+        services.windows.ordersWindowsIn = false
+        let directory = FileManager.default.temporaryDirectory.appending(path: "native-new-tab-second-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appending(path: "cmux.json")
+        try Data(#"{"tabs":{"nativeNewTabPage":true}}"#.utf8).write(to: url)
+        let settings = SettingsController(writer: TestSettingsWriter(), registry: services.registry, design: DesignSettings(), fileURL: url,
+                                          managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
+        await settings.reload()
+        services.settings = settings
+
+        let store = services.machines.local.store
+        let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1"}"#.utf8))
+        store.noteHandshake(identity)
+        store.connectionState = .connected(identity)
+        store.apply(snapshot: Self.tree())
+        let controller = try #require(services.windows.openWindow(workspaces: ["native-ws"], frame: CGRect(x: 200, y: 200, width: 1100, height: 720)))
+        defer {
+            controller.teardown()
+            controller.window?.close()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        for _ in 0..<200 where controller.workspaceContent?.panes.count != 1 { try await Task.sleep(for: .milliseconds(10)) }
+        let content = try #require(controller.workspaceContent)
+        content.contentView.layoutSubtreeIfNeeded()
+        let window = try #require(controller.window)
+        let pane = try #require(content.panes.values.first)
+        let input = services.keyRouter.newTabInputCoordinator
+        input.holdLimit = .seconds(600)
+        input.scheduleDeadline = { _, _ in Task {} }
+
+        // Open first native New Tab and wait for its field to exist.
+        let firstKey = try #require(NewTabPage.openNative(in: pane, reusingShown: false))
+        var firstHost: NativeNewTabHostingView?
+        for _ in 0..<300 {
+            content.contentView.layoutSubtreeIfNeeded()
+            firstHost = Self.host(in: pane.view)
+            firstHost?.layoutSubtreeIfNeeded()
+            if firstHost?.fieldView != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let firstField = try #require(firstHost?.fieldView as? NSTextField, "setup: first native New Tab never showed its field")
+
+        // Open a second native New Tab from the first, and type immediately before the second field exists.
+        let secondKey = try #require(NewTabPage.openNative(in: pane, reusingShown: false))
+        #expect(secondKey != firstKey)
+        let typed = [try Self.key("o", keyCode: 31, in: window), try Self.key("k", keyCode: 40, in: window)]
+        for event in typed where !services.keyRouter.interceptKeyDown(event, in: window) { window.sendEvent(event) }
+
+        var secondHost: NativeNewTabHostingView?
+        for _ in 0..<300 {
+            content.contentView.layoutSubtreeIfNeeded()
+            secondHost = NativeNewTabHostingView.shown(in: pane.view)
+            secondHost?.layoutSubtreeIfNeeded()
+            if secondHost !== firstHost, let field = secondHost?.fieldView as? NSTextField,
+               field.stringValue == "ok" || (field.currentEditor()?.string ?? "") == "ok" { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(pane.currentTabKey == secondKey)
+        #expect(firstHost?.isHiddenOrHasHiddenAncestor == true)
+        #expect(secondHost !== firstHost, "second native New Tab must be shown instead of the parked first host")
+        let firstText = firstField.currentEditor()?.string ?? firstField.stringValue
+        #expect(firstText.isEmpty, "keys typed after second Cmd-T leaked into old native New Tab (\"\(firstText)\")")
+        let secondField = try #require(secondHost?.fieldView as? NSTextField, "second native New Tab never showed its field")
+        let secondText = secondField.currentEditor()?.string ?? secondField.stringValue
+        #expect(secondText == "ok", "keys typed after second Cmd-T did not land in the new tab (\"\(secondText)\", hold log \(input.log))")
+        #expect(!input.isHolding(in: window), "the hold kept keys after the second field existed: \(input.log)")
+        let drains = input.log.filter { $0.hasPrefix("drained to field") }.count
+        #expect(drains == 2, "each native New Tab open should drain once without re-entrant double drain (got \(drains), log \(input.log))")
+    }
 }

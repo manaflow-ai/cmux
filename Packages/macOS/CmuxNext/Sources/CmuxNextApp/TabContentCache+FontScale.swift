@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextTerminal
@@ -9,8 +10,11 @@ import Foundation
 // (keyboard, menu, palette, CLI, the workspace-wide verbs) is saved there.
 extension TabContentCache {
     /// A session for `tab` that follows its record's font scale.
-    func makeSession(io: any TerminalIO, tab: TabModel, daemon: DaemonService) -> TerminalSession {
-        let session = TerminalSession(io: io, ownsGeometry: true, localEcho: localEcho, historyFind: DaemonHistoryFind(daemon: daemon, surface: tab.surface))
+    func makeSession(io: any TerminalIO, tab: TabModel, daemon: DaemonService,
+                     initialFrame: NSRect? = nil, initialScale: CGFloat? = nil) -> TerminalSession {
+        let session = TerminalSession(io: io, ownsGeometry: true, localEcho: localEcho,
+                                      historyFind: DaemonHistoryFind(daemon: daemon, surface: tab.surface),
+                                      initialFrame: initialFrame, initialScale: initialScale)
         let key = tab.id
         if daemon.store.session.known {
             if daemon.store.servesStateResources, let zoom = tab.zoom { TerminalFontScale(session.surfaceView).apply(zoom) }

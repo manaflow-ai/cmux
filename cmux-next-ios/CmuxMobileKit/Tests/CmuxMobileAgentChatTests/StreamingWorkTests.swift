@@ -76,6 +76,66 @@ import UIKit
     }
 }
 
+/// A table that streams in is one block that grows: each stretch of text laid the whole table out
+/// again, and every cell of it was parsed as markdown, measured and had its lines counted again.
+/// On a phone a stretch of a 240-row table stalled the main thread 100 to 230 ms (Aziz's iPhone 16
+/// Plus, 2026-12-07: `ChatInlineText.make`, `lineCount` and `tableLayout` under `reload`). Counted
+/// here through the store and the list: a row that arrives builds its own cells' texts.
+@MainActor
+@Suite(.serialized) struct StreamingTableWorkTests {
+    @Test func aRowOfAStreamingTableBuildsItsOwnCellsNotTheTables() {
+        let store = AgentChatStore(source: SmoothChatTests.Silent())
+        store.nextFrame = nil
+        var table = "Numbers:\n\n| File | Before | After | Note |\n| --- | ---: | ---: | --- |\n"
+        for row in 1...120 { table += "| `src/row\(row).rs` | \(row * 3) ms | \(row) ms | **kept**, *table work \(row)* |\n" }
+        store.apply(.batch(SmoothChatTests.turn(0) + [
+            .userMessage(text: "stream", promptId: "p1", turnId: "t1", attachments: [], at: SmoothChatTests.at),
+            .turnStarted(turnId: "t1", at: SmoothChatTests.at),
+            .update(.agentMessageChunk(text: table, messageId: "m1")),
+        ]))
+        let surface = AgentChatSurface()
+        let list = ChatTranscriptList(store: store, surface: surface)
+        list.collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        list.boundsMayHaveChanged()
+        list.collectionView.layoutIfNeeded()
+        list.reload()
+        // The answer's table as the list holds it, laid out as the list lays a row out.
+        let environment = ChatNativeEnvironment(width: 350, category: .large, wrapCode: false)
+        func layTableOut() -> ChatNativeLayout.Table? {
+            let row = list.layout.items.compactMap { list.row($0.id) }.last {
+                if case .block(_, let block) = $0.kind, case .table = block.kind { true } else { false }
+            }
+            guard let row, case .table(let table)? = ChatNativeLayout.make(row.kind, id: row.id, expanded: false, environment: environment)?.content
+            else { return nil }
+            return table
+        }
+        #expect(layTableOut()?.cells.count == 121 * 4)
+        let before = ChatLayoutCache.textsBuilt.value
+        let rows = 40
+        for row in 121...(120 + rows) {
+            store.apply(.update(.agentMessageChunk(text: "| `src/row\(row).rs` | \(row * 3) ms | \(row) ms | **kept**, *table work \(row)* |\n",
+                                                   messageId: "m1")))
+            list.reload()
+            #expect(layTableOut()?.cells.count == (row + 1) * 4, "the table with \(row) rows")
+        }
+        let built = ChatLayoutCache.textsBuilt.value - before
+        // Four cells a row; every cell of the table again was 500 to 640 a row.
+        #expect(built <= 6 * rows, "inline texts built for \(rows) rows of a streaming table: \(built)")
+        // The table shown is the table a list built now shows.
+        let fresh = StreamingWorkTests.freshRows(store)
+        let ids = list.layout.items.map(\.id)
+        #expect(ids == fresh.ids)
+        #expect(ids.map { list.row($0) } == fresh.rows)
+        let tableRow = ids.compactMap { list.row($0) }.last { if case .block(_, let block) = $0.kind, case .table = block.kind { true } else { false } }
+        guard let tableRow, case .block(_, let block) = tableRow.kind, case .table(let shown) = block.kind else {
+            Issue.record("the answer's table is a row of the list")
+            return
+        }
+        #expect(shown.rows.count == 120 + rows)
+        #expect(shown.rows.last == ["`src/row\(120 + rows).rs`", "\((120 + rows) * 3) ms", "\(120 + rows) ms", "**kept**, *table work \(120 + rows)*"])
+    }
+}
+
 /// A streamed token whose rows keep their ids touches only the changed row's cell. The energy
 /// bench's stream-chat case (the reader scrolled up, the streaming answer off screen) spent most
 /// of its main thread in `reload`: a snapshot apply per token, which ran UIKit's batch update over

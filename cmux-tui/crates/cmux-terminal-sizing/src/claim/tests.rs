@@ -485,3 +485,58 @@ fn switching_to_keep_host_size_releases_at_once() {
     assert_eq!(session.take(), ["resize 54x42", "release"]);
     assert!(session.timers.is_empty());
 }
+
+// T12 (2026-12-04): an inline agent CLI (Antigravity) shown on the phone over a slow link. Every
+// grid change is a SIGWINCH, and the CLI answers each by clearing its scrollback and printing the
+// whole conversation again, so the claim must change the Mac's grid only when the phone's grid
+// or its presence changes: never for a reconnect, a lease renewal or a short alternate-screen
+// splash.
+
+#[test]
+fn reconnects_never_release_and_claim_the_same_grid_once_per_attach() {
+    let mut session = Sim::session(Lease::V2, G);
+    session.ev(Event::HostGrid { grid: G });
+    for _ in 0..3 {
+        session.advance(LEASE_REFRESH_V2_MS * 3);
+        session.ev(Event::LinkDown).advance(250).ev(Event::LinkUp { lease: Lease::V2 });
+        session.ev(Event::HostGrid { grid: G });
+    }
+    let wire = session.take();
+    assert!(!wire.iter().any(|w| w == "release"), "a reconnect released the size: {wire:?}");
+    assert!(wire.iter().all(|w| w.ends_with("54x42")), "a reconnect sent another grid: {wire:?}");
+    assert_eq!(
+        wire.iter().filter(|w| w.starts_with("resize")).count(),
+        4,
+        "one claim per attach (the attach's own size), no more: {wire:?}"
+    );
+    assert_eq!(session.s.claim, Claim::Claimed { grid: G });
+}
+
+#[test]
+fn lease_renewals_never_resize_while_the_mac_keeps_the_phone_grid() {
+    let mut session = Sim::session(Lease::V2, G);
+    session.ev(Event::HostGrid { grid: G });
+    session.take();
+    session.advance(LEASE_REFRESH_V2_MS * 15);
+    let wire = session.take();
+    assert_eq!(wire.len(), 15);
+    assert!(wire.iter().all(|w| w == "refresh 54x42"), "{wire:?}");
+}
+
+#[test]
+fn an_alternate_screen_splash_shorter_than_the_settle_never_resizes() {
+    // agy's sign-in splash: `CSI ?1049h`, then `CSI ?1049l` about 50 ms later. A page that
+    // measures another grid for a full-screen app (no composer) gets it back inside the settle.
+    let tui = TerminalGridSize::new(54, 46);
+    let mut session = Sim::session(Lease::V2, G);
+    session.ev(Event::HostGrid { grid: G });
+    session.take();
+    for _ in 0..5 {
+        session.ev(Event::Measured { grid: tui }).advance(50).ev(Event::Measured { grid: G });
+        session.advance(RESIZE_SETTLE_MS);
+    }
+    assert!(
+        !session.take().iter().any(|w| w.starts_with("resize")),
+        "an alternate-screen splash resized the Mac"
+    );
+}

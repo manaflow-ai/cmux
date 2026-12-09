@@ -3,6 +3,22 @@
 //! in this machine's own acpmux and binds it to the tab (`bind-conversation-tab-session` with
 //! expected null). The app then shows the chat through `agent-session-attach-v1`; no acpmux port opens.
 //!
+//! App tabs (`agent-session-start-app-tab-v1`, [`start_app_tab`]): with `app_host`
+//! (`install:<id>`, the Mac app's own agent tab host, which the phone's hostd fills in and the phone
+//! never names), the start takes an unbound tab of the Mac app itself, as its first send would:
+//! the Mac's chat tab starts its session on its own first send (webviews `direct.ts`
+//! `newSession`), and a phone's first prompt to the same tab starts it here instead, with nothing
+//! done on the Mac. It is the Mac's own start, one to one: `session/new {cwd, mcpServers: [],
+//! _meta.acpmux: {harness?, model?, workspaceId}}` with no `policy` (acpmux's start level, the
+//! person's `agents.defaultPermissionMode`, as for the Mac's send), no mode table, no mode settle
+//! and no family rule. The folder is the caller's `cwd`, else the store's answer for the tab's
+//! workspace (`workspace.agent_start.get`, cx-9aps: its agent folder, its first terminal folder,
+//! else its agent-home folder, made here as the app makes it). The home folder needs
+//! `home_confirmed`, as the Mac's pane asks. The folder must be trusted (`acp.trust.get`); an
+//! untrusted one is refused with `data.cwd`, which the caller asks the person about and answers
+//! with acpmux `acp.trust.set`, then starts again. A tab bound meanwhile (the Mac's own send won)
+//! is refused `agent_session.bound` with `data.session`, the session to attach to.
+//!
 //! Scope: the tab must be an `agent_session` tab of this store with no session yet whose host is
 //! `registry:<identify.session_id>`. The client names `harness`, optional `model`, `cwd`, and on
 //! the caller's own Cloud VM `mode` and `hosted_mcp_servers`. The daemon names `_meta.acpmux.workspaceId`.
@@ -82,6 +98,9 @@ use crate::mux::Mux;
 use crate::state::conversation_tabs_store::{ConversationTabRecord, validate_harness};
 
 pub const AGENT_SESSION_START_CAPABILITY: &str = "agent-session-start-v1";
+/// `app_host` on `agent-session-start`: an unbound tab of the Mac app's own (`install:<id>`)
+/// starts as that app's first send would (module docs, [`start_app_tab`]).
+pub const AGENT_SESSION_START_APP_TAB_CAPABILITY: &str = "agent-session-start-app-tab-v1";
 /// A start may omit `cwd`; the daemon creates a fresh Cloud chat folder.
 pub const AGENT_SESSION_START_NO_CWD_CAPABILITY: &str = "agent-session-start-no-cwd-v1";
 /// `require_person_key` and `person_instance` on `agent-session-start`, and
@@ -142,6 +161,12 @@ pub(in crate::server) const CLAUDE_MACHINE_LOGIN_CAPABILITY: &str =
 /// A Cloud VM creator's start can select Claude's team gateway for the new chat.
 pub(in crate::server) const CLAUDE_TEAM_ROUTE_CAPABILITY: &str =
     "agent-session-start-claude-team-route-v1";
+
+#[path = "agent_session_start_app_tab.rs"]
+pub(in crate::server) mod app_tab;
+#[cfg(test)]
+pub(crate) use app_tab::surface_agent_start;
+use app_tab::{app_host_valid, start_app_tab};
 
 #[path = "agent_session_start_hosted_mcp.rs"]
 mod hosted_mcp;
@@ -674,6 +699,10 @@ pub(super) struct StartParams {
     /// The hosted MCP servers the person picked ([`HOSTED_MCP_CAPABILITY`]): read only on the caller's own Cloud VM.
     #[serde(default)]
     hosted_mcp_servers: Option<Vec<String>>,
+    /// The Mac app's own agent tab host (`install:<id>`, [`AGENT_SESSION_START_APP_TAB_CAPABILITY`]):
+    /// the tab to start is that app's, started as its first send would.
+    #[serde(default)]
+    app_host: Option<String>,
 }
 
 impl StartParams {
@@ -720,6 +749,7 @@ impl StartParams {
             });
         let credentials_ok = self.credentials.as_ref().is_none_or(StartCredentials::valid);
         let hosted_mcp_ok = hosted_mcp::valid(self.hosted_mcp_servers.as_deref());
+        let app_host_ok = self.app_host.as_deref().is_none_or(app_host_valid);
         [
             ("harness", harness_ok),
             ("cwd", cwd_ok),
@@ -729,6 +759,7 @@ impl StartParams {
             ("mode", mode_ok),
             ("credentials", credentials_ok),
             ("hosted_mcp_servers", hosted_mcp_ok),
+            ("app_host", app_host_ok),
         ]
         .into_iter()
         .find_map(|(field, ok)| (!ok).then_some(field))
@@ -764,6 +795,9 @@ pub(super) fn start(
     }
     if let Err(refusal) = mux.agent_host_gate(client, vm_word(&params.vm_kind)) {
         return refuse(writer, id, refusal);
+    }
+    if params.app_host.is_some() {
+        return start_app_tab(mux, client, id, socket, params, writer);
     }
     if let Err(refusal) = startable(mux, params.surface) {
         return refuse(writer, id, refusal);
@@ -1179,19 +1213,35 @@ pub(in crate::server) fn connect(
 
 /// [`connect`], and whether this call ran the starter (nothing listened).
 fn connect_noting(mux: &Mux, socket: &std::path::Path) -> Result<(Arc<AcpmuxLink>, bool), Refusal> {
+    connect_starting(mux, socket).map_err(|_| Refusal::AcpmuxUnavailable)
+}
+
+/// [`connect`] keeping why it failed: the starter's own error when the starter ran and failed,
+/// `None` when there is no starter or acpmux still did not answer.
+pub(in crate::server) fn connect_with_cause(
+    mux: &Mux,
+    socket: &std::path::Path,
+) -> Result<Arc<AcpmuxLink>, Option<String>> {
+    connect_starting(mux, socket).map(|(link, _)| link)
+}
+
+fn connect_starting(
+    mux: &Mux,
+    socket: &std::path::Path,
+) -> Result<(Arc<AcpmuxLink>, bool), Option<String>> {
     let open = || AcpmuxLink::connect(socket, |_| {});
     if let Ok(link) = open() {
         return Ok((link, false));
     }
     let starts = &mux.control_clients().agent_sessions.starts;
-    let starter = starts.starter().ok_or(Refusal::AcpmuxUnavailable)?;
+    let starter = starts.starter().ok_or(None)?;
     let _one_start = starts.start_lock.lock().unwrap_or_else(|e| e.into_inner());
     // Another start may have brought acpmux up while this one waited.
     if let Ok(link) = open() {
         return Ok((link, false));
     }
-    starter().map_err(|_| Refusal::AcpmuxUnavailable)?;
-    open().map(|link| (link, true)).map_err(|_| Refusal::AcpmuxUnavailable)
+    starter().map_err(Some)?;
+    open().map(|link| (link, true)).map_err(|_| None)
 }
 
 /// Runs `restart` (an acpmux handoff, `agent_update.rs`: the running acpmux
@@ -1360,14 +1410,10 @@ fn start_and_bind(
         .agent_sessions
         .starts
         .owner_cloud(vm_word(&params.vm_kind) == Some("owner"));
-    // A phone's start gets the phone's floor, also on the caller's own Cloud VM: an acpmux that
-    // holds Cloud mobile prompts to it, a family the floor has a mode for, and that mode before
-    // the start answers.
+    // A phone's start runs as the person's own start (Aziz with Lawrence and Leo, 2026-12-05: a
+    // paired phone gets the Mac's powers, pairing is its only gate): no phone floor or mode table.
     timings.at("web_modes");
     let table = ask_again(socket, link, until, "_acpmux/web_modes", json!({}))?;
-    if phone && table.get("cloudMobileStrictFloor").and_then(Value::as_u64) != Some(1) {
-        return Err(Refusal::NotAsking.into());
-    }
     // The family the start resolves to, from acpmux's own catalog, before
     // any agent process exists: a Codex alias or a default harness of a
     // refused family never starts (but on the caller's own Cloud VM).
@@ -1380,13 +1426,8 @@ fn start_and_bind(
     {
         return Err(Refusal::BadRequest.into());
     }
-    // A phone's family is held to its own floor instead: acpmux refuses Codex as a Web family,
-    // but a Codex bridge session holds to the phone floor in `ask`, which only the session's
-    // `cloudMobileAsks` can tell from Codex's adapter (`settle_phone_mode`).
+    // The person's phone starts any family, as the person's app does.
     if !owner_cloud && !phone && refused_family(&table, &family) {
-        return Err(Refusal::NotAsking.into());
-    }
-    if phone && phone_modes(&family).is_empty() {
         return Err(Refusal::NotAsking.into());
     }
     // The folder must be trusted before an agent starts there (an agent can
@@ -1403,11 +1444,11 @@ fn start_and_bind(
     if !folder_trusted(&trust, params.harness.as_deref()) {
         return Err(Refusal::UntrustedFolder.into());
     }
-    // The person's own pick on their own Cloud VM (module docs); never a phone's start, never
-    // another host's. With no pick, the person's `agents.defaultPermissionMode`
+    // The person's own pick on their own Cloud VM (module docs), from the app or their phone;
+    // never another host's. With no pick, the person's `agents.defaultPermissionMode`
     // (`permission_mode`, [`start_policy`]) decides the policy there.
     let permission_mode = params.permission_mode.as_deref();
-    let picked = params.mode.as_deref().filter(|_| owner_cloud && !phone);
+    let picked = params.mode.as_deref().filter(|_| owner_cloud);
     let mut meta = match picked {
         Some(mode) if !mode_asks(&table, &family, mode) => json!({"mode": mode}),
         Some(mode) => json!({"policy": "ask", "mode": mode}),
@@ -1433,7 +1474,7 @@ fn start_and_bind(
         meta.insert("claudeTeamRoute", json!(true));
     }
     // The person's hosted MCP pick (the composer's Cloud options), as the session's env over this unix socket.
-    if let Some(env) = hosted_mcp_env(params.hosted_mcp_servers.as_deref(), owner_cloud, phone) {
+    if let Some(env) = hosted_mcp_env(params.hosted_mcp_servers.as_deref(), owner_cloud) {
         meta.insert("env", env);
     }
     // A chat the start would move to Claude Code's Auto right after it started
@@ -1442,7 +1483,7 @@ fn start_and_bind(
     // settle sends no `session/set_mode`. That call waited out its whole 5 s on a new machine
     // (`settle 5001 ms`, cmux#66059), before the chat was bound. A session that still reports another
     // mode gets the move as before.
-    let named_auto = owner_cloud && !phone && picked.is_none();
+    let named_auto = owner_cloud && picked.is_none();
     if let Some(mode) = cloud_default_mode(picked, permission_mode, &family).filter(|_| named_auto)
     {
         meta.insert("mode", json!(mode));
@@ -1494,9 +1535,7 @@ fn start_and_bind(
             link.call("_acpmux/kill", json!({"sessionId": session, "purge": true}), CALL_TIMEOUT);
         refusal
     };
-    let family = if phone {
-        settle_phone_mode(link, until, &session).map_err(end)?
-    } else if owner_cloud {
+    let family = if owner_cloud {
         // The standard level's table names the session's family too: no second read for it.
         let standard = (picked.is_none() && permission_mode == Some("standard"))
             .then(|| settle_standard_mode(link, &session))
@@ -1523,6 +1562,9 @@ fn start_and_bind(
             settle_cloud_default_mode(link, &session, mode);
         }
         family
+    } else if phone {
+        // The person's phone elsewhere: the session keeps the mode its start level gave it.
+        session_family(link, until, &session).map_err(end)?
     } else {
         settle_asking_mode(link, until, &session).map_err(end)?
     };
@@ -1556,8 +1598,10 @@ fn start_and_bind(
 /// The values `permission_mode` takes (acpmux `start_mode.rs` `DefaultMode`).
 const PERMISSION_MODES: [&str; 3] = ["fullAccess", "standard", "ask"];
 
-/// The policy a start gives its new session. Anywhere but the caller's own Cloud VM, and for a phone
-/// there, `ask`, whatever the caller says: the session then runs in a mode that asks. On the caller's
+/// The policy a start gives its new session. For the person's phone (pairing is its only gate), as
+/// on the caller's own Cloud VM, or none (acpmux's start level, the person's default) elsewhere.
+/// Anywhere else but the caller's own Cloud VM, `ask`, whatever the caller says: the session then
+/// runs in a mode that asks. On the caller's
 /// own Cloud VM (a disposable machine the person owns, where they can already run any command in a
 /// terminal) the chat starts as a new chat on the caller's app starts, from the person's
 /// `agents.defaultPermissionMode` (`permission_mode`): `ask` keeps policy `ask`; `fullAccess` and
@@ -1569,8 +1613,9 @@ fn start_policy(
     phone: bool,
     permission_mode: Option<&str>,
 ) -> Option<&'static str> {
-    match (owner_cloud && !phone, permission_mode) {
-        (true, Some("fullAccess" | "standard")) => None,
+    match (owner_cloud, phone, permission_mode) {
+        (true, _, Some("fullAccess" | "standard")) => None,
+        (false, true, _) => None,
         _ => Some("ask"),
     }
 }
@@ -1717,46 +1762,6 @@ fn settle_asking_mode(link: &AcpmuxLink, until: Instant, session: &str) -> Resul
             if asks(&read()?).0 { Ok(family) } else { Err(Refusal::NotAsking) }
         }
     }
-}
-
-/// The modes a phone's chat may run in, by family, in the order a start tries them: acpmux's
-/// Cloud mobile floor (`Hub::cloud_mobile_mode_asks`), which has the last word on each.
-fn phone_modes(family: &str) -> &'static [&'static str] {
-    match family {
-        "claude" => &["default", "plan"],
-        "codex" => &["ask"],
-        _ => &[],
-    }
-}
-
-/// A phone's new session: acpmux says its mode holds to the Cloud mobile floor
-/// (`cloudMobileAsks`, which reads the harness profile the session actually runs), else it moves
-/// to the family's phone modes in turn until acpmux says so; anything else is refused (the caller
-/// ends the session). Returns the session's family.
-fn settle_phone_mode(link: &AcpmuxLink, until: Instant, session: &str) -> Result<String, Refusal> {
-    let read = || -> Result<(String, bool), Refusal> {
-        let table = ask(link, until, "_acpmux/web_modes", json!({"sessionId": session}))
-            .map_err(Refusal::of)?;
-        let family =
-            table.pointer("/session/family").and_then(Value::as_str).unwrap_or_default().to_owned();
-        let asks = table.pointer("/session/cloudMobileAsks").and_then(Value::as_bool) == Some(true);
-        Ok((family, asks))
-    };
-    let (family, asks) = read()?;
-    if family.is_empty() {
-        return Err(Refusal::NotAsking);
-    }
-    if asks {
-        return Ok(family);
-    }
-    for mode in phone_modes(&family) {
-        let set =
-            ask(link, until, "session/set_mode", json!({"sessionId": session, "modeId": mode}));
-        if set.is_ok() && read()? == (family.clone(), true) {
-            return Ok(family);
-        }
-    }
-    Err(Refusal::NotAsking)
 }
 
 /// A call's `vm_kind` (decoded with `present_nullable`) as the gate reads it:

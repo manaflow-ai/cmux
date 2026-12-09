@@ -19,4 +19,12 @@ struct DaemonLauncherExitWithTests {
         #expect(configuration.exitWithProcess == nil)
         #expect(!DaemonLauncher.ensureArguments(configuration).contains("--exit-with-pid"))
     }
+
+    @Test func aWarmTakeoverNamesTheOwnerItTakesOver() throws {
+        let configuration = DaemonLauncher.Configuration(binary: binary, session: "cmux-app")
+        let arguments = DaemonLauncher.ensureArguments(configuration, takeOverFrom: "4242:g7")
+        let flag = try #require(arguments.firstIndex(of: "--take-over-from"))
+        #expect(arguments[flag + 1] == "4242:g7")
+        #expect(!DaemonLauncher.ensureArguments(configuration).contains("--take-over-from"))
+    }
 }

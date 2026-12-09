@@ -86,6 +86,10 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     /// The document's background as 0xAARRGGBB for the web view's own background (`WebKitTab+ResizeBackdrop`), nil for
     /// WebKit's default; and the document count that keeps a late read from an earlier document out.
     @ObservationIgnored var pageBackdropARGB: UInt32?
+    /// The website's top chrome/theme color, 0xAARRGGBB, observable by `BrowserChromeView` so the omnibar matches the page.
+    public internal(set) var pageChromeARGB: UInt32?
+    /// Per-tab origin and visibility state for live website header sampling (`PageChromeSamplingState`).
+    @ObservationIgnored var pageChromeSampling = PageChromeSamplingState()
     @ObservationIgnored var pageBackdropDocument = 0
     /// The last read found no background of the document's own and a dark color scheme: WebKit paints its dark canvas.
     @ObservationIgnored var pageCanvasDark = false
@@ -208,7 +212,12 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     /// WebKit draws in-view and throttles hidden views itself; a page shown after a memory end
     /// takes its one automatic reload (`exitRecovery`).
     public func setContentVisible(_ visible: Bool) {
-        if visible { reloadOwedAfterExit() }
+        if visible {
+            reloadOwedAfterExit()
+            if !isClosed, !PageBackground.isBlank(webView.url), !pageChromeSampling.sampledWhileVisible {
+                samplePageBackdrop()
+            }
+        }
     }
 
     // MARK: Snapshot, script, find
@@ -448,10 +457,10 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
             favicon = nil
             return
         }
-        guard let loader = engine?.faviconLoader else { return }
-        let profile = profileID
+        guard engine != nil else { return }
         Task { [weak self] in
-            let image = await loader.favicon(at: url, profile: profile)
+            // The page's own fetch first (WebKitTab+Favicon.swift), as a Chromium tab's goes through its request context.
+            let image = await self?.fetchFavicon(url)
             guard let self, self.state.faviconURL == url else { return }
             self.favicon = image
         }

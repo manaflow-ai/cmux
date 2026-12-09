@@ -96,9 +96,25 @@ if [[ "$(cat "$root_mark" 2>/dev/null || true)" != "$repo_root" ]]; then
   printf '%s\n' "$repo_root" > "$root_mark"
 fi
 
+# shellcheck source=scripts/lib/cargo-heal.sh
+source "$repo_root/scripts/lib/cargo-heal.sh"
 say "==> building cmux-tui for tree $key ($commit)"
-(cd "$repo_root/cmux-tui" && CMUX_TUI_BUILD_COMMIT="$commit" CMUX_TUI_GHOSTTY_COMMIT="$ghostty_commit" \
-  CARGO_TARGET_DIR="$target_dir" cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked >&2)
+# CARGO_PROFILE_RELEASE_CODEGEN_UNITS (the pool's fast dev builds) does not reach the crates
+# cmux-tui/Cargo.toml holds at one unit by package (acpmux, cmux-tui-core, cmux-tui): cargo reads no
+# environment variable for a [profile.release.package.NAME] entry. `--config` arguments do
+# (cmuxterm-hq docs/handbook/release-build-is-one-thread.md).
+giant_units_config=()
+if [[ -n "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-}" ]]; then
+  for giant in acpmux cmux-tui-core cmux-tui; do
+    giant_units_config+=(--config "profile.release.package.$giant.codegen-units=$CARGO_PROFILE_RELEASE_CODEGEN_UNITS")
+  done
+fi
+# A kept target that lost a build script's output fails every later build the
+# same way; its release tree is wiped and built once more (scripts/lib/cargo-heal.sh).
+(cd "$repo_root/cmux-tui" && cargo_build_healing "$target_dir" "$target_dir/release" -- \
+  env CMUX_TUI_BUILD_COMMIT="$commit" CMUX_TUI_GHOSTTY_COMMIT="$ghostty_commit" \
+  CARGO_TARGET_DIR="$target_dir" cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked \
+  ${giant_units_config[@]+"${giant_units_config[@]}"} >&2)
 install -m 755 "$target_dir/release/cmux-tui" "$stage/cmux-tui"
 # The slim terminal host of the same build (one cargo invocation, one identity).
 install -m 755 "$target_dir/release/cmux-tui-host" "$stage/cmux-tui-host"
@@ -126,9 +142,11 @@ for name in cmux-cloud cmux-holder cmux-agent-screen-detection cmux-launch-prere
   [[ -f "$repo_root/$dir/Cargo.toml" ]] || { echo "error: this source bundles $name but has no $dir/Cargo.toml" >&2; exit 1; }
   say "==> building $name beside cmux-tui"
   if [[ "$name" == cmux-cloud || "$name" == cmux-agent-screen-detection ]]; then
-    (cd "$repo_root/$dir" && CARGO_TARGET_DIR="$target_dir" cargo build --bin "$name" --release --locked >&2)
+    (cd "$repo_root/$dir" && cargo_build_healing "$target_dir" "$target_dir/release" -- \
+      env CARGO_TARGET_DIR="$target_dir" cargo build --bin "$name" --release --locked >&2)
   else
-    (cd "$repo_root/cmux-tui" && CMUX_TUI_BUILD_COMMIT="$commit" CARGO_TARGET_DIR="$target_dir" \
+    (cd "$repo_root/cmux-tui" && cargo_build_healing "$target_dir" "$target_dir/release" -- \
+      env CMUX_TUI_BUILD_COMMIT="$commit" CARGO_TARGET_DIR="$target_dir" \
       cargo build -p "$name" --bin "$name" --release --locked >&2)
   fi
   # The Cloud server's Cargo binary is cmux-cloud; the bundle names it cmux-cloud-plugin

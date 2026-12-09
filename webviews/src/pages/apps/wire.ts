@@ -62,12 +62,13 @@ export interface WireListing extends WireGitSource {
   /** Absent from an owner older than shelves. */
   shelf?: AppShelf;
   install: WireInstallState | null;
+  /** The scopes the card shows as one value; absent from an older owner. */
+  scopes_digest?: string;
 }
 
 /** `cmux.apps.catalog.get`: a listing plus what the detail and the native sheets need. */
 export interface WireDetail extends WireListing {
   scopes: ScopeRequest[];
-  scopes_digest?: string;
   versions?: AppVersion[];
   repository?: string;
   screenshots?: string[];
@@ -144,6 +145,8 @@ export function fromListing(listing: WireListing): CatalogApp {
     new_tab: listing.new_tab === true,
     shelf: listing.shelf ?? "store",
     failed: typeof listing.install?.failure === "string" && listing.install.failure.trim() !== "",
+    scopes_digest:
+      typeof listing.scopes_digest === "string" && listing.scopes_digest !== "" ? listing.scopes_digest : undefined,
   };
 }
 
@@ -188,8 +191,6 @@ export function fromDetail(detail: WireDetail): AppDetail {
       : [],
     contributes: contributionsFrom(detail.contributes),
     deploy: deployFrom(detail.deploy),
-    scopes_digest:
-      typeof detail.scopes_digest === "string" && detail.scopes_digest !== "" ? detail.scopes_digest : undefined,
   };
 }
 

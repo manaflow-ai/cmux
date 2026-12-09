@@ -10,8 +10,8 @@
 #       cmux-next-ios-try-ahead.yml), building, failed, cached (on this Mac) or none. The Try a pull request
 #       picker in cmux Dev (Settings > Developer) reads it through the paired Mac's hostd (`try-pr` service).
 #
-# Leo, 2026-11-21: "what is a dev build of iPhone? ... if I want to just have a bunch of fucking YOLO
-# patches in to my fucking app? Like how do I get them in?"
+# Leo, 2026-11-21: "what is a dev build of iPhone? ... if I want to just have a bunch of YOLO
+# patches in to my app? Like how do I get them in?"
 #
 # cmux Dev is one app, bundle dev.cmux.mobile.dev, beside the INTERNAL TestFlight app and every tagged
 # dev build. Every try installs over the last one, so its sign-in and its pairing with your NIGHTLY

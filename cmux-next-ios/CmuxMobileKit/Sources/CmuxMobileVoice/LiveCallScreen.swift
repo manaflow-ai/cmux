@@ -2,6 +2,7 @@
 import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileRealtime
+import CmuxTelemetryUplink
 import SwiftUI
 import UIKit
 
@@ -39,7 +40,9 @@ public struct LiveCallScreen: View {
         return nil
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
+
+    @ViewBuilder private var screenBody: some View {
         VStack(spacing: 0) {
             topBar
             header
@@ -426,7 +429,9 @@ public struct LiveCallPill: View {
         self.session = session
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
+
+    @ViewBuilder private var screenBody: some View {
         Button {
             call.isMinimized = false
         } label: {

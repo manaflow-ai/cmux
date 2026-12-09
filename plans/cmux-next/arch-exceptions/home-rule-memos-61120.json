@@ -6,5 +6,6 @@
   "author": "main-thread-hang-thread lane (claude opus)",
   "owner": "main-thread-hang-thread lane",
   "receipt": "Review (claude-opus subagent): SHIP at 842ffc9096eb63b593a2e3059518567aeb13101a",
-  "expiry": "2026-12-28"
+  "expiry": "2026-12-28",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

@@ -1,0 +1,24 @@
+# Packages/macOS/CmuxNext/ci-target-graph.json is what scripts/ci/cmux_next_route.py reads to pick the CmuxNext test
+# targets a change can affect, and only the base autofix's "CI target graph" job made it again after a merge. Since
+# ruleset 28526612 refuses that job's push (push preflight: push=refused, every run since), nothing did: cmux#66627
+# (898dc1737b83, CmuxNextDesign -> CmuxNextSignposts) and 69cef5fb3650 (CmuxAgentCursorKit, a direct push) left it
+# stale on feat-cmux-next, so a change to CmuxAgentCursorKit or CmuxNextSignposts routed none of the test targets that
+# now depend on it. `--check` needs `swift package dump-package`, so this runs on the Mac job (its Xcode's Swift), on
+# the pull request and its landing head that change the manifest, the graph, a test's sources or the script.
+[step.ci-target-graph]
+job = "mac"
+land_gate = true
+pr_scope = false
+timeout = 300
+title = "CmuxNext CI target graph is current"
+about = "scripts/cmux-next/ci-target-graph.py --check: the committed graph matches swift package dump-package and the test sources' literal reads"
+inputs = [
+  "ci/steps.d/ci-target-graph.toml",
+  "Packages/macOS/CmuxNext/Package.swift",
+  "Packages/macOS/CmuxNext/ci-target-graph.json",
+  "Packages/macOS/CmuxNext/Tests/**",
+  "scripts/cmux-next/ci-target-graph.py",
+]
+run = '''
+python3 -I scripts/cmux-next/ci-target-graph.py --check
+'''

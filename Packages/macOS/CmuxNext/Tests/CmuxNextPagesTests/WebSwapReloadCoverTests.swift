@@ -3,7 +3,7 @@ import Foundation
 import Testing
 import WebKit
 
-/// Leo 2026-11-22: "my entire shit like... the agent pane reloaded ... we need to have far more graceful reloads
+/// Leo 2026-11-22: "my entire stuff like... the agent pane reloaded ... we need to have far more graceful reloads
 /// that appear to just be instantly gracefully transitioned." A web update reloads each open page in place
 /// (``WebBundleServedViews/reload(_:to:)``); a page whose host keeps it on screen (the agent chat,
 /// `AgentPaneView+ReloadCover`) reloads through that host, once, and every other page as before.

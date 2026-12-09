@@ -99,6 +99,63 @@ class WebTouched(unittest.TestCase):
                                        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift"]), [])
 
 
+class TestOnlyChanges(unittest.TestCase):
+    """CMUX-1165: a change to a webviews test or bench file that no built file imports does not start the bundle
+    build (14 of 114 heads that ran it, 2026-12-02 02-07Z, changed nothing else a bundle reads). Its tests and the
+    type check still route on it: routed_inputs is unchanged."""
+
+    def git(self, cwd, *args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(cwd), *args],
+                              check=True, capture_output=True, text=True,
+                              env=git_fixture_env.write_env()).stdout.strip()
+
+    def test_the_measured_test_only_heads_build_nothing(self) -> None:
+        if not (ROOT / "webviews").is_dir():
+            self.skipTest("webviews/ is not checked out (sparse checkout)")
+        files = ["webviews/test/new-tab-pick-ignores-started-chats.test.tsx",
+                 "webviews/src/agent-session/acpmux/question/askRendererMatrix.test.ts",
+                 "webviews/bench/chat-open-ab.sh"]
+        self.assertEqual(cp.unshipped(ROOT, cp.key_module(ROOT), files), set(files))
+        web, why = cp.router_web(ROOT, files)
+        self.assertIs(web, False, why)
+        self.assertIn("3 webviews test or bench file(s)", why)
+        # The tests themselves still route the web checks.
+        key = cp.key_module(ROOT)
+        self.assertTrue(cp.web_touched(files, key.routed_inputs(str(ROOT)), key.pathspec_matcher))
+
+    def test_galleries_dev_server_and_sources_still_build(self) -> None:
+        if not (ROOT / "webviews").is_dir():
+            self.skipTest("webviews/ is not checked out (sparse checkout)")
+        key = cp.key_module(ROOT)
+        for path in ("webviews/src/agent-session/acpmux/composer.gallery.ts", "webviews/dev-server/plugins.ts",
+                     "webviews/src/agent-session/acpmux/VirtualTranscript.tsx", "webviews/package.json"):
+            self.assertEqual(cp.unshipped(ROOT, key, [path]), set(), path)
+        self.assertIs(cp.router_web(ROOT, ["webviews/test/x.test.ts", "webviews/src/App.tsx"])[0], True)
+
+    def test_a_test_file_a_built_source_imports_is_an_input(self) -> None:
+        key = cp.key_module(ROOT)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {
+                "webviews/src/a.ts": 'import { x } from "../test/support/shared";\n',
+                "webviews/src/b.ts": 'const all = import.meta.glob("../test/fixtures/*.json");\n',
+                "webviews/test/support/shared.ts": "export const x = 1;\n",
+                "webviews/test/fixtures/one.json": "{}\n",
+                "webviews/test/support/only-tests.ts": "export const y = 2;\n",
+                "webviews/test/a.test.ts": 'import { y } from "./support/only-tests";\n',
+            }
+            for rel, text in files.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text)
+            self.git(root, "init", "-q")
+            self.git(root, "add", "-A")
+            self.assertTrue(cp.imported_by_build(root, key, "webviews/test/support/shared.ts"))
+            self.assertTrue(cp.imported_by_build(root, key, "webviews/test/fixtures/one.json"))
+            self.assertFalse(cp.imported_by_build(root, key, "webviews/test/support/only-tests.ts"))
+            self.assertEqual(cp.unshipped(root, key, sorted(files)),
+                             {"webviews/test/support/only-tests.ts", "webviews/test/a.test.ts"})
+
+
 class WebTouchedCommand(unittest.TestCase):
     def test_prints_one_output_line(self) -> None:
         if not (ROOT / "webviews").is_dir():

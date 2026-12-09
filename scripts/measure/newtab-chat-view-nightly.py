@@ -162,7 +162,7 @@ def shoot(pid: int, path: Path) -> str:
 
 
 def run_sequence(name: str, steps: list, app: Path, env: dict) -> dict:
-    work = Path(tempfile.mkdtemp(prefix=f"newtab-{name}-"))
+    work = crash.short_dir(f"nt-{name}-")
     (work / "state").mkdir()
     (work / "cmux-next.json").write_text(json.dumps({"browser": {"defaultEngine": "webkit"}}) + "\n")
     rows, launch = [], None
@@ -211,7 +211,7 @@ def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     started = dt.datetime.now(dt.timezone.utc)
     result: dict = {"at": started.strftime("%Y-%m-%dT%H:%M:%SZ")}
-    work = Path(tempfile.mkdtemp(prefix="newtab-app-"))
+    work = crash.short_dir("nt-app-")
     try:
         app, selected = crash.fetch(work)
         result.update(build=selected["build"], version=selected.get("version"), commit=selected.get("commit"))

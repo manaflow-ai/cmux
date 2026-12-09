@@ -9,6 +9,8 @@ extension SidebarListViewComponents {
     /// The layout the list shows: the model's, or during an internal drag
     /// over a slot, the model with the dragged rows moved to that slot.
     func displayLayout() -> SidebarLayout {
+        // Every drag look is made here: a new slot is one trackpad tick (none for the lift's look, none while it holds).
+        if let drag { drag.haptics.update(SidebarDragSlot(drag)) }
         // Over a row's middle the list keeps the last slot (the row highlights instead), and so does a held drag over
         // a group header's: closing the gap there sprang the rows up, and the same still pointer then read a row lower
         // (Leo 2026-11-05). A drop into the group settles into it. A group drawn as its one row has no header, and a drop

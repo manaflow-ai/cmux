@@ -66,6 +66,10 @@ export interface CatalogApp extends AppGitSource {
   shelf?: AppShelf;
   /** The host failed to load the app (the listing's install `failure`); Discover leaves it out. */
   failed?: boolean;
+  /** The scopes the card shows as one value: the install sends it back, and the owner refuses the
+   * install if the app asks for other scopes by then. Without it the owner grants the tier
+   * defaults only (read scopes). Absent from an owner older than list digests. */
+  scopes_digest?: string;
 }
 
 export interface CatalogListResult {
@@ -135,9 +139,6 @@ export interface AppDetail extends CatalogApp {
   contributes?: AppContribution[];
   /** Where the app's server runs; absent for an app with no `deploy` block. */
   deploy?: AppDeploy;
-  /** The scopes above as one value: the install sends it back, and the owner refuses the install
-   * if the app asks for other scopes by then. */
-  scopes_digest?: string;
 }
 
 /** One row of `cmux.apps.installed.list`. */

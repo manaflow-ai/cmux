@@ -3,7 +3,7 @@
 // `keepDrawnMembers`); the client's later snapshots read as that object (`KeptMembers`), so a streamed
 // chunk still takes the one-row path. Without it, every chunk after such a republish differed from the
 // drawn snapshot by identity and redrew the whole pane: 86 of 161 pane draws in the composer typing
-// bench's WebKit L1 window. Leo: "especially the fucking typing-related speed ones".
+// bench's WebKit L1 window. Leo: "especially the typing-related speed ones".
 import { expect, test } from "bun:test";
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
 import { KeptMembers, keepDrawnMembers } from "./paneSnapshotLane";

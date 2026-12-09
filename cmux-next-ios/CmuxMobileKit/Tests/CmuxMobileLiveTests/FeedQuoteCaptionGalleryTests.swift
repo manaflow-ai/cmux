@@ -41,7 +41,7 @@ import UIKit
         window.addSubview(cell)
         window.isHidden = false
         FeedRowVisualTests.settle(window)
-        cell.apply(layout, item: nil, settled: true)
+        cell.apply(layout, item: nil)
         FeedRowVisualTests.settle(window)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3

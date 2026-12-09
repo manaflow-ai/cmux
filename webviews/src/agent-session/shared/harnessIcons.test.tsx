@@ -8,6 +8,7 @@ import { normalizeCatalog } from "../acpmux/direct";
 import { AgentMark, hasAgentMark } from "./AgentMark";
 import {
   harnessIcon,
+  providerMarkId,
   harnessSymbolsSnapshot,
   loadHarnessSymbol,
   parseHarnessIconSpec,
@@ -96,4 +97,17 @@ test("replacing the native symbol host ignores stale replies and retains the new
   } finally {
     releaseNew();
   }
+});
+
+// Austin's Mac, 2026-12-06: his own harness profile `particle` (icon = "opencode") drew OpenCode's mark for the
+// Cloud picker's Particle entry and the chip beside it, which were given the bare id "particle".
+test("a provider's mark is its brand whatever a harness of that name draws", () => {
+  normalizeCatalog({ harnesses: { particle: { iconSpec: { kind: "brand", brand: "opencode", source: "profile" } } } });
+  // The person's own harness keeps the icon its profile set.
+  expect(draw("particle")).toBe(draw("opencode"));
+  // The provider's mark names no harness: only Particle's brand answers it.
+  expect(hasAgentMark(providerMarkId("particle"))).toBe(true);
+  expect(harnessIcon(providerMarkId("particle"))).toBeUndefined();
+  expect(draw(providerMarkId("particle"))).not.toBe(draw("opencode"));
+  expect(draw(providerMarkId("particle"))).not.toBe(draw("no-such-agent"));
 });

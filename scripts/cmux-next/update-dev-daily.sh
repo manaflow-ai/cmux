@@ -113,8 +113,8 @@ was_front=false
 if ! $first_install && [[ "$(app_running)" != "false" ]]; then
   was_running=true
   # The reopen comes back in front only when the person was in the app: an update run from elsewhere (a
-  # schedule, an agent, another app's terminal) never takes the keyboard (Leo, 2026-10-31: "WHY THE F*** DOES
-  # THE DEV BUILD KEEP STEALING F*** FOCUS").
+  # schedule, an agent, another app's terminal) never takes the keyboard (Leo, 2026-10-31: "WHY DOES
+  # the dev build keep stealing focus").
   if [[ "$(lsappinfo info -only bundleid "$(lsappinfo front 2>/dev/null)" 2>/dev/null)" == *'"com.cmuxterm.app.debug.next"'* ]]; then
     was_front=true
   fi

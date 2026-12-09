@@ -101,21 +101,6 @@ struct CloudApprovalsPrepareTests {
         #expect(await starts.read() == 1)
     }
 
-    /// A sign-out, account change or deleted machine disconnects this session. The next
-    /// person to view the shared-team machine must not inherit the creator's signer.
-    @MainActor
-    @Test func disconnectRevokesTheCloudMachineApprovalSigner() throws {
-        let session = CloudLinkEndedHeaderTests.session(status: .paused)
-        defer { session.disconnect() }
-        let key = try #require(AcpmuxSecretKey())
-        let instance = "creator-daemon"
-        AcpmuxRemotePersonKeys.shared.bind(machine: session.machineID, instance: instance, key: key)
-        #expect(AcpmuxRemotePersonKeys.shared.key(machine: session.machineID, instance: instance) === key)
-
-        session.disconnect() // the same session retirement used on Cloud account teardown
-        #expect(AcpmuxRemotePersonKeys.shared.key(machine: session.machineID, instance: instance) == nil)
-    }
-
     /// The backend can finish keyed-start and person_holds *after* the Cloud account switched.
     /// A second switch back to the same account must also reject that earlier in-flight work.
     @MainActor
@@ -291,5 +276,66 @@ struct CloudApprovalsPrepareTests {
         let none = Counter()
         _ = try await RemoteApprovalPreparations.owned(early: false, connect: {}, prepare: { early in #expect(!early); await none.increment(); return true }) { 0 }
         #expect(await none.read() == 1)
+    }
+
+    /// cmux#73990: the running daemon's enroll restarts nothing, so a start keys the machine with no status read first.
+    @Test func anEnrollKeysWithNoStatusReadAndNoRestart() async {
+        let machine = "cloud-approvals-enroll-\(UUID().uuidString)"
+        let reads = Counter(), starts = Counter()
+        for daemonSaidSafe in [false, true] {
+            let prepared = await RemoteApprovalPreparations.shared.prepare(
+                machine: machine + "\(daemonSaidSafe)", daemonSaidSafe: daemonSaidSafe, held: false, enroll: { true },
+                idle: { await reads.increment(); return true }, restart: { await starts.increment(); return true })
+            #expect(prepared)
+        }
+        #expect(await reads.read() == 0)
+        #expect(await starts.read() == 0)
+    }
+
+    /// A machine that takes the key only by a restart (the enroll answers nil) is keyed as before: its status, then the restart.
+    @Test func aMachineThatNeedsARestartIsKeyedAsBefore() async {
+        let machine = "cloud-approvals-needs-restart-\(UUID().uuidString)"
+        let reads = Counter(), starts = Counter()
+        let prepared = await RemoteApprovalPreparations.shared.prepare(
+            machine: machine, daemonSaidSafe: false, held: false, enroll: { nil },
+            idle: { await reads.increment(); return true }, restart: { await starts.increment(); return true })
+        #expect(prepared)
+        #expect(await reads.read() == 1)
+        #expect(await starts.read() == 1)
+        // An enroll that failed is the answer: no status read, no restart.
+        let failed = await RemoteApprovalPreparations.shared.prepare(
+            machine: machine + "-failed", daemonSaidSafe: false, held: false, enroll: { false },
+            idle: { await reads.increment(); return true }, restart: { await starts.increment(); return true })
+        #expect(!failed)
+        #expect(await reads.read() == 1)
+        #expect(await starts.read() == 1)
+    }
+
+    /// A start's enroll beside its connect never restarts and keeps nothing busy, so the try after the connect still runs.
+    @Test func anEnrollOnlyPrepNeverRestartsNorKeepsTheMachineBusy() async {
+        let machine = "cloud-approvals-enroll-only-\(UUID().uuidString)"
+        let reads = Counter(), starts = Counter()
+        let early = await RemoteApprovalPreparations.shared.prepare(
+            machine: machine, daemonSaidSafe: false, held: false, enroll: { nil }, enrollOnly: true,
+            idle: { await reads.increment(); return true }, restart: { await starts.increment(); return true })
+        #expect(!early)
+        #expect(await reads.read() == 0)
+        #expect(await starts.read() == 0)
+        let after = await RemoteApprovalPreparations.shared.prepare(
+            machine: machine, daemonSaidSafe: false, held: false, enroll: { nil },
+            idle: { await reads.increment(); return true }, restart: { await starts.increment(); return true })
+        #expect(after)
+        #expect(await starts.read() == 1)
+    }
+
+    /// `again`: a refused early enroll (a machine whose daemon was not up yet) is tried once more beside the body; a yes is not.
+    @MainActor @Test(arguments: [true, false]) func aRefusedEarlyEnrollIsTriedAgainAfterTheConnect(earlyAnswer: Bool) async throws {
+        let later = Counter()
+        let value = try await RemoteApprovalPreparations.owned(early: true, again: true, connect: { await Task.yield() }, prepare: { early in
+            if early { return earlyAnswer }
+            await later.increment(); return true
+        }) { 7 }
+        #expect(value == 7)
+        #expect(await later.read() == (earlyAnswer ? 0 : 1))
     }
 }

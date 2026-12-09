@@ -696,13 +696,18 @@ export class AppsStore {
     if (generation === this.generation) this.showIcons();
   }
 
-  // Mutations. The Install click is the consent (its required scopes only; the listing shows
-  // them before the click), so an install shows no card; uninstall, update and grant changes show
-  // a native confirmation in the host. The page waits for the owner's answer and re-reads.
+  // Mutations. The Install click is the consent only for an app that gets read scopes alone (the
+  // listing's `one_click`): it shows no card. An app that asks for more gets the host's native
+  // consent sheet, which lists the scopes and alone grants them (no grant without disclosure);
+  // uninstall, update and grant changes show one too. The page waits for the owner's answer and
+  // re-reads.
 
   install(app: string): Promise<void> {
-    // The listing the person read: the owner refuses the install if the app's scopes changed since.
-    const digest = this.snapshot.detail?.id === app ? this.snapshot.detail.scopes_digest : undefined;
+    // The card the person read (the open listing, else the list card's catalog row): the owner
+    // grants what it showed, and refuses the install if the app's scopes changed since.
+    const { detail, catalog } = this.snapshot;
+    const shown = detail?.id === app ? detail : catalog.find((row) => row.id === app);
+    const digest = shown?.scopes_digest;
     return this.intent(AppsOps.install, { app, grant_optional: false, ...(digest ? { scopes_digest: digest } : {}) });
   }
 

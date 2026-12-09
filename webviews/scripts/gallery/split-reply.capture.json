@@ -1,0 +1,52 @@
+{
+  "envs": [
+    ["light", "none"],
+    ["dark", "none"]
+  ],
+  "shots": [
+    {
+      "name": "bullet-before",
+      "entry": "agent-pane.split-reply",
+      "variant": "bullet-before",
+      "width": 760,
+      "height": 420,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "bullet",
+      "entry": "agent-pane.split-reply",
+      "variant": "bullet",
+      "width": 760,
+      "height": 420,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "sentence-before",
+      "entry": "agent-pane.split-reply",
+      "variant": "sentence-before",
+      "width": 760,
+      "height": 420,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "sentence",
+      "entry": "agent-pane.split-reply",
+      "variant": "sentence",
+      "width": 760,
+      "height": 420,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    }
+  ]
+}

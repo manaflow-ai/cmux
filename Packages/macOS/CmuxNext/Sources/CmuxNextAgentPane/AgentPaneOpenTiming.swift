@@ -59,7 +59,8 @@ public struct AgentPaneOpenTiming: Sendable {
         guard let startUs else { return nil }
         let nowUs = now.timeIntervalSince1970 * 1_000_000
         guard nowUs >= Double(startUs) else { return 0 }
-        return Int((nowUs - Double(startUs)) / 1000)
+        // Rounded: a Double of microseconds since 1970 is not exact, and truncating read 6.4 s as 6399 ms (46bb7cf4).
+        return Int(((nowUs - Double(startUs)) / 1000).rounded())
     }
 
     private var launchField: String { launchMs.map(String.init) ?? "unknown" }

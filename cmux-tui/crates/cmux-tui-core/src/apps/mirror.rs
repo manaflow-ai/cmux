@@ -153,6 +153,16 @@ impl Facts {
         Sha256::digest(shown.to_string()).iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
+    /// Whether one click installs the app (the App Store's Install with no sheet): only when the
+    /// install grants read scopes alone and nothing past the tier defaults, the same grants and
+    /// the same sandbox, for every tier. A write scope, a `net:` host or a read scope that turns
+    /// an unverified app's sandbox off needs the native consent sheet, which lists it: no grant
+    /// without disclosure (Lawrence, 2026-12-03).
+    pub fn installs_in_one_click(&self) -> bool {
+        let confirmed = self.confirmed_install(false);
+        confirmed.0.iter().all(|scope| is_read_scope(scope)) && confirmed == self.install_defaults()
+    }
+
     /// Grants and sandbox after a confirmed install: exactly what the
     /// consent card listed and the person confirmed (`AppsPageConfirmations`
     /// lists `scopes`, and `optionalScopes` too when the install asks for
@@ -578,16 +588,17 @@ fn reduce_set(mirror: &Mirror, set: &SetOp, facts: Option<&Facts>) -> Result<Out
         // Installing needs origin user: the person confirmed the consent
         // card (a local app's too: `cmux ext dev` and `ext add` ask with it),
         // so the app gets what the card listed, and only while the app still
-        // asks for what the card showed (`scopes_digest`). A local app stays
-        // local, so its folder's reloads keep reaching it. A local app
-        // installed with no card digest (an older client, a script;
+        // asks for what the card showed (`scopes_digest`). Every card sends
+        // its digest (the detail card, the App Store list card, the native
+        // sheet; a git install its pinned commit's). An install with no card
+        // digest (an older client, a script, `cmux apps set`;
         // `local_reload::seed_customize` installs with no card too) keeps the
-        // tier defaults: its manifest is the maker's file, unreviewed.
+        // tier defaults: no card showed the person its scopes.
         if set.scopes_digest.as_ref().is_some_and(|shown| *shown != facts.scopes_digest()) {
             return Err(Reject::ScopesChanged);
         }
         let local = facts.source == Source::Local;
-        let (grants, sandboxed) = if local && set.scopes_digest.is_none() {
+        let (grants, sandboxed) = if set.scopes_digest.is_none() {
             facts.install_defaults()
         } else {
             facts.confirmed_install(set.grant_optional)

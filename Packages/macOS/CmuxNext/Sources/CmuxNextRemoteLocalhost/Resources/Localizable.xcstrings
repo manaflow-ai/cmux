@@ -263,6 +263,137 @@
         }
       }
     },
+    "remoteLocalhost.error.linkDown": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "توقف الرابط من هذا الـ Mac إلى %@. أرسل رسالة في المحادثة لتشغيله من جديد، ثم أعد التحميل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Veza s ovog Maca do %@ je prekinuta. Pošaljite poruku u chatu da je ponovo pokrenete, zatim osvježite."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Forbindelsen fra denne Mac til %@ er stoppet. Send en besked i chatten for at starte den igen, og genindlæs derefter."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Die Verbindung von diesem Mac zu %@ wurde beendet. Senden Sie eine Nachricht im Chat, um sie neu zu starten, und laden Sie dann neu."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The link from this Mac to %@ stopped. Send a message in the chat to start it again, then reload."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "El enlace de este Mac a %@ se detuvo. Envía un mensaje en el chat para iniciarlo de nuevo y luego recarga."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Le lien entre ce Mac et %@ s’est arrêté. Envoyez un message dans le chat pour le relancer, puis rechargez."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Il collegamento da questo Mac a %@ si è interrotto. Invia un messaggio nella chat per riavviarlo, poi ricarica."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "この Mac から %@ へのリンクが停止しました。チャットでメッセージを送信して再開してから、再読み込みしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "តំណពី Mac នេះទៅ %@ បានឈប់។ ផ្ញើសារក្នុងការជជែកដើម្បីចាប់ផ្ដើមវាម្ដងទៀត រួចផ្ទុកឡើងវិញ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 Mac에서 %@(으)로의 링크가 중지되었습니다. 채팅에서 메시지를 보내 다시 시작한 다음 새로 고치세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Koblingen fra denne Macen til %@ stoppet. Send en melding i chatten for å starte den igjen, og last deretter inn på nytt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Połączenie z tego Maca do %@ zostało zatrzymane. Wyślij wiadomość na czacie, aby uruchomić je ponownie, a potem odśwież."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O link deste Mac para %@ parou. Envie uma mensagem no chat para iniciá-lo novamente e depois recarregue."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Связь этого Mac с %@ остановилась. Отправьте сообщение в чате, чтобы запустить её снова, затем перезагрузите страницу."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ลิงก์จาก Mac เครื่องนี้ไปยัง %@ หยุดทำงาน ส่งข้อความในแชตเพื่อเริ่มใหม่ แล้วโหลดซ้ำ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu Mac’ten %@ hedefine bağlantı durdu. Yeniden başlatmak için sohbette bir mesaj gönderin, ardından yeniden yükleyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Зв’язок цього Mac із %@ зупинився. Надішліть повідомлення в чаті, щоб запустити його знову, а потім перезавантажте сторінку."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Liên kết từ máy Mac này tới %@ đã dừng. Gửi một tin nhắn trong cuộc trò chuyện để khởi động lại, rồi tải lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "这台 Mac 到 %@ 的链接已停止。在聊天中发送一条消息以重新启动，然后重新加载。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "這台 Mac 到 %@ 的連結已停止。在聊天中傳送一則訊息以重新啟動，然後重新載入。"
+          }
+        }
+      }
+    },
     "remoteLocalhost.error.other": {
       "extractionState": "manual",
       "localizations": {
