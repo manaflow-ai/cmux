@@ -249,10 +249,14 @@ jobs:
           # the repository's 10 GB cache store churning (every entry evicted within ~35 min on 2026-11-28).
           # zig-global-cache keys it by job, Zig version and week, and saves once per key.
           use-cache: false
+      # Restore only: "Save the built Zig global cache" saves it after a good build, as for the rust target below.
       - name: Restore the Zig global cache
+        id: zig-cache
         if: env.SELECTED == 'true'
         continue-on-error: true
         uses: ./.github/actions/zig-global-cache
+        with:
+          save: "false"
       # Restore only. rust-cache saves once per key and never on a full match, so a save from a run whose build failed
       # (its fallback step deletes cmux-tui/target) kept a registry-only entry that every later run restored and then
       # rebuilt all crates from (run 48221338832 saved it). The step after the build saves a good build's target.
@@ -300,7 +304,7 @@ jobs:
           test -x target/debug/cmux-tui
           echo "path=$PWD/target/debug/cmux-tui" >> "$GITHUB_OUTPUT"
       # Saves this run's target only when the build succeeded and the restore missed
-      # (tests/test_ci_rust_cache_saves_only_built_target.py).
+      # (tests/test_ci_cache_saves_only_built_output.py).
       - name: Save the built cmux-tui target
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         if: env.SELECTED == 'true' && steps.build-cmux-tui.outcome == 'success' && steps.rust-cache.outputs.cache-hit != 'true'
@@ -312,6 +316,13 @@ jobs:
           cache-bin: false
           shared-key: journey-built-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           add-rust-environment-hash-key: false
+      - name: Save the built Zig global cache
+        if: env.SELECTED == 'true' && steps.build-cmux-tui.outcome == 'success' && steps.zig-cache.outputs.save-key != ''
+        continue-on-error: true
+        uses: ./.github/actions/cache-save
+        with:
+          path: ${{ steps.zig-cache.outputs.dir }}
+          key: ${{ steps.zig-cache.outputs.save-key }}
       # The binary the journey runs: this build, else the journey commit's published build, else the Cloud machine
       # channel's (the last green; scripts/cmux-next/cloud-journey-prebuilt-tui.py checks each against its manifest's
       # sha256). The summary names which. With none the journey is not run: never a red or a green.
