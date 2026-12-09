@@ -192,4 +192,59 @@ struct CmuxFeatureFlagsTests {
         #expect(store.peekBool(.onboardingCloud) == false)
         #expect(updates == 3)
     }
+
+    @Test func productEventsAndExposuresCarrySentryCorrelationAndBearerToken() async throws {
+        let defaults = freshDefaults()
+        let pricingKey = CmuxFeatureFlag.onboardingPricingWall.key
+        let (stream, cont) = AsyncStream<URLRequest>.makeStream()
+        let transport = CmuxFeatureFlagsTransport { req in
+            if req.url?.path == "/v1/flags/evaluate" {
+                let json = """
+                {
+                  "env": "production",
+                  "etag": "\\"e9\\"",
+                  "evaluatedAt": "2026-12-08T12:00:00Z",
+                  "ttlSeconds": 300,
+                  "flags": {
+                    "\(pricingKey)": { "key": "\(pricingKey)", "value": true, "reason": "rule_match", "revision": 5 }
+                  }
+                }
+                """
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (Data(json.utf8), resp)
+            }
+            cont.yield(req)
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 202, httpVersion: nil, headerFields: nil)!
+            return (Data("{\"accepted\":1}".utf8), resp)
+        }
+        let store = CmuxFeatureFlagsStore(
+            apiBaseURL: { URL(string: "https://cloud-api.cmux.dev") },
+            accessToken: { "tok_verified_123" },
+            telemetryAllowed: { true },
+            crashInstallID: "11111111-2222-3333-4444-555555555555",
+            commit: "abcdef0123456789deadbeef",
+            channel: "nightly",
+            appVersion: "2.0.0",
+            defaults: defaults,
+            environment: [:],
+            transport: transport
+        )
+
+        #expect(await store.refresh())
+        #expect(store.effectiveBooleanFlags().map(\.key) == [pricingKey])
+        store.trackEvent(CmuxFlagAnalyticsEvent.onboardingStageViewed.rawValue, properties: ["stage": "pricing_wall", "active_stage_count": "8"])
+
+        var iter = stream.makeAsyncIterator()
+        let req = try #require(await iter.next())
+        #expect(req.url?.path == "/v1/flags/events")
+        #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer tok_verified_123")
+        let body = try #require(try JSONSerialization.jsonObject(with: req.httpBody!) as? [String: Any])
+        #expect(body["crashInstallId"] as? String == "11111111-2222-3333-4444-555555555555")
+        #expect(body["commit"] as? String == "abcdef012345")
+        let flags = try #require(body["flags"] as? [String: Any])
+        #expect(flags[pricingKey] as? Bool == true)
+        let events = try #require(body["events"] as? [[String: Any]])
+        #expect(events.first?["event"] as? String == "onboarding_stage_viewed")
+        cont.finish()
+    }
 }
