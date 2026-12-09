@@ -130,6 +130,27 @@ async fn a_prompt_waits_for_its_own_chats_adoption_not_another_hosts() {
         .expect("adoption's end lets every chat's prompt go");
 }
 
+/// Once the startup store list is complete, a chat omitted from `adopting` can still be found
+/// by a late host readoption. Its prompt must stay behind the global adoption gate until that
+/// discovery window closes, or recovery can overwrite the prompt's freshly admitted turn.
+#[tokio::test(start_paused = true)]
+async fn a_listed_chat_waits_for_late_host_readoption_before_prompting() {
+    let hub = hub();
+    hub.adoption_ready.send_replace(false);
+    hub.load_plan.lock().unwrap().listed = true;
+    let within = std::time::Duration::from_millis(1);
+
+    assert!(
+        tokio::time::timeout(within, hub.wait_chat_adopted("late-host")).await.is_err(),
+        "a listed chat was released while late host readoption was still possible"
+    );
+
+    hub.adoption_ready.send_replace(true);
+    tokio::time::timeout(within, hub.wait_chat_adopted("late-host"))
+        .await
+        .expect("adoption completion releases the prompt");
+}
+
 #[test]
 fn the_error_says_what_each_phase_is_doing() {
     let wait = std::time::Duration::from_secs(1);
