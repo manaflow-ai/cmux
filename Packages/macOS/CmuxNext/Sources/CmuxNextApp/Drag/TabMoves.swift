@@ -56,7 +56,7 @@ enum TabMoves {
         let id = StripTabID(tab.id), store = services.daemon(for: pane).store
         source.stripModel.departures.insert(id)
         return { closesPane, completion in
-            let close = closesPane && pane.tabs.isEmpty && !source.stripModel.tabs.contains { $0.id != id && store.tab(idOrResource: $0.id.rawValue) == nil } ? source.showPaneClose() : nil
+            let close = closesPane && pane.tabs.isEmpty && !source.stripModel.tabs.contains { $0.id != id && store.tab(idOrResource: $0.id.rawValue) == nil } ? source.showPaneClose(sizedByDaemon: false) : nil
             return { ok in
                 if !ok { source.stripModel.departures.remove(id) }
                 source.finishPaneClose(close, failed: !ok)

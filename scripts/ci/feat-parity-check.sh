@@ -608,6 +608,9 @@ if [[ "$mode" == land-gates ]]; then
     first_rc=1
     finish
   fi
+  git -C "$tree" show --no-notes --no-show-signature --no-patch \
+    --format='land-gate checkout: commit=%H tree=%T parents=%P' HEAD ||
+    echo "land-gate checkout: unavailable" >&2
   steps="$(cd "$tree" && python3 -c 'import sys; sys.path.insert(0, "scripts/ci"); import ci_steps as c; print(" ".join(c.controller_land_gates(c.load(c.TABLE), open(sys.argv[1]).read().split())))' "$lg_dir/changed")" || exit 3
   echo "routed land_gate steps: ${steps:-none}"
   if [[ -z "$steps" ]]; then

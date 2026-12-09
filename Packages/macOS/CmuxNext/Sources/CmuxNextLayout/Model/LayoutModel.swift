@@ -256,9 +256,9 @@ public final class LayoutModel {
     public func apply(screens newScreens: [LayoutScreen]) {
         let previous = daemonScreens
         // Shown closes leaving the daemon's tree now reconcile column widths across pending closes.
-        let landed = Set(paneCloses.keys.filter { pane in !newScreens.contains { $0.contains(pane) } })
+        let (landed, sizedByDaemon) = LayoutSizingBatch.landedCloses(paneCloses, in: newScreens)
         LayoutSizingBatch.prepareSync(previous: previous, newScreens: newScreens, landed: landed, in: self)
-        defer { LayoutSizingBatch.finishSync(previous: previous, newScreens: newScreens, landed: landed, in: self) }
+        defer { LayoutSizingBatch.finishSync(previous: previous, newScreens: newScreens, landed: landed, sizedByDaemon: sizedByDaemon, in: self) }
         daemonScreens = newScreens
         resolvePaneCloses(in: newScreens); closeFocus.prune(paneCloses)
         splitOverrides = splitOverrides.filter { !$0.value.settled }

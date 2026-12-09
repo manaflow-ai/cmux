@@ -24,6 +24,14 @@ public nonisolated enum AddDeviceAction: Equatable, Sendable {
     case pairAnotherMachine
     /// Open or close Advanced, where the ssh way (``AddDeviceWay/network``) sits.
     case toggleAdvanced
+    /// Push into the pairing-code input subview inside Add a Device.
+    case openCode
+    /// Push into the install-on-a-new-device subview inside Add a Device.
+    case openInstall
+    /// Return to the root screen of Add a Device.
+    case back
+    /// Copy the primary signed-out terminal install/pair command from the root screen.
+    case copyPrimaryCommand
     case done
     case cancel
 }

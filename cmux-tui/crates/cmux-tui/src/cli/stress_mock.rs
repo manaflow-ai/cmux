@@ -463,13 +463,13 @@ async fn open_seat(
         .request(acpmux::rpc::method::SESSION_NEW, params)
         .await
         .map_err(|e| format!("{}: session/new: {e:#}", seat.name))?;
-    let session = created["sessionId"].as_str().unwrap_or_default().to_owned();
+    let session = created.get("sessionId").and_then(Value::as_str).unwrap_or_default().to_owned();
     if session.is_empty() {
         return Err(format!("{}: acpmux answered no session: {created}", seat.name));
     }
     let mut args = json!({"session": session, "key": seat.key, "name": seat.name});
-    if let Some(group) = &seat.group {
-        args["group"] = json!(group);
+    if let (Some(group), Some(fields)) = (&seat.group, args.as_object_mut()) {
+        fields.insert("group".to_owned(), json!(group));
     }
     let global =
         GlobalArgs { app_socket: Some(target.app_socket.clone()), ..GlobalArgs::default() };

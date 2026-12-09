@@ -227,7 +227,15 @@ fn trimmed_bloat_drawers_stay_out_of_context_menus_and_in_catalog() {
         assert!(section.contains(&kept), "sidebarSection missing {kept}");
     }
 
-    let browser = context_menus::referenced_ids(&menu_entries("browserPage"));
+    let browser_entries = menu_entries("browserPage");
+    assert!(!has_folder(&browser_entries, "options"), "browserPage still has Options ▸ drawer");
+    for top in ["toggleBrowserFocusMode", "toggleBrowserDesignMode"] {
+        assert!(
+            browser_entries.contains(&Entry::Action(top)),
+            "{top} should be a top-level browserPage action: {browser_entries:?}"
+        );
+    }
+    let browser = context_menus::referenced_ids(&browser_entries);
     for gone in [
         "browser.pageInfo",
         "browser.pageInfo.cookies",
@@ -264,5 +272,21 @@ fn trimmed_bloat_drawers_stay_out_of_context_menus_and_in_catalog() {
     let bg_ids = context_menus::referenced_ids(&bg);
     for gone in ["workspace.archiveIdle", "sidebar.projects.hide", "sidebar.sections.showHidden"] {
         assert!(!bg_ids.contains(&gone), "sidebarBackground still shows {gone}");
+    }
+}
+
+#[test]
+fn browser_page_places_focus_and_design_mode_at_top_level_without_options_folder() {
+    let entries = menu_entries("browserPage");
+    assert!(!has_folder(&entries, "options"), "browserPage should not have an Options ▸ submenu");
+    assert!(entries.contains(&Entry::Action("toggleBrowserFocusMode")));
+    assert!(entries.contains(&Entry::Action("toggleBrowserDesignMode")));
+    assert_ne!(entries.first(), Some(&Entry::Separator));
+    assert_ne!(entries.last(), Some(&Entry::Separator));
+    for pair in entries.windows(2) {
+        assert!(
+            !(pair[0] == Entry::Separator && pair[1] == Entry::Separator),
+            "browserPage has consecutive separators: {entries:?}"
+        );
     }
 }

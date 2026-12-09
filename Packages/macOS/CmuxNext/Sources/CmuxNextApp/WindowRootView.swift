@@ -325,9 +325,11 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
                 // The shade cuts out the panes on screen: the incoming workspace's once it shows.
                 guard let self, let view, view === content else { return }
                 mainPaneShade.paneCards = paneCards
+                cornerFlush.paneCards = paneCards
             })
         } else {
             mainPaneShade.paneCards = paneCards
+            cornerFlush.paneCards = paneCards
         }
         // A workspace's theme scope inherits this window's room theme.
         view.reparentRootedThemeScope()

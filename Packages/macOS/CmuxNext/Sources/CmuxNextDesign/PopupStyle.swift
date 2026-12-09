@@ -25,9 +25,15 @@ public struct PopupStyle: Sendable {
 
     public init() {}
 
+    /// Room around a Liquid Glass (`NSGlassEffectView`) card so macOS's built-in glass drop shadow
+    /// fades cleanly to zero before the window's backing buffer edge.
+    public static let liquidGlassShadowMargin: CGFloat = 48
+
     /// The transparent band a popover window keeps around its card, so the
     /// card's shadow is never clipped by the window.
-    public var shadowMargin: CGFloat { elevation.blur + elevation.offset }
+    public var shadowMargin: CGFloat {
+        Glass.isLiquidGlassAvailable ? Self.liquidGlassShadowMargin : elevation.blur * 2 + elevation.offset
+    }
 
     /// The window frame for a card at `card` (screen coordinates).
     public func windowFrame(forCard card: CGRect) -> CGRect {

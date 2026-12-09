@@ -255,7 +255,7 @@ final class LinkOpener {
             pane.select(StripTabID(shown.id)); pane.focusContent()
             return true
         }
-        if CloudFrontedChats.openWebLinkIfCloud(url, from: from, background: background, revealing: revealing, adopting: page, prepare: prepare, profile: profile, shownHere: shownHere, services: services) { return true }
+        if CloudChatFocus.openWebLinkIfCloud(url, from: from, background: background, revealing: revealing, adopting: page, prepare: prepare, profile: profile, shownHere: shownHere, services: services) { return true }
         let split = page == nil && (!background || revealing) ? browserSplit(url, returningTo: from, keepsFocus: background) : nil
         return open(from: from, background: background, kind: .browser, split: split) { [weak self, weak from] pane, placed in
             guard prepare?() != false else { page?.close(); return false }

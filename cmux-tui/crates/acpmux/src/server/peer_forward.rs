@@ -186,6 +186,7 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
 /// (`_acpmux/transfer_*`) and everything that is about this daemon's record of the chat (kill,
 /// delete, archive, rename, fork) stay here, answered as before.
 const MOVED_FORWARDED: &[&str] = &[
+    method::ACP_TRUST_GET,
     method::SESSION_PROMPT,
     method::SESSION_CANCEL,
     method::SESSION_LOAD,
@@ -362,6 +363,12 @@ pub(super) fn trust_peer<'a>(m: &str, params: &'a Value) -> Result<Option<&'a st
     Ok(Some(peer))
 }
 
+pub(super) fn moved_trust_session(hub: &Hub, params: &Value) -> bool {
+    session_key(params).is_ok_and(|key| {
+        hub.resolve(key).is_ok_and(|session| session.read_meta(|meta| meta.moved_to.is_some()))
+    })
+}
+
 fn trust_route_changed() -> RpcError {
     RpcError::not_found("the chat's folder trust route changed")
         .with_data(json!({"reason": "trust.route_changed"}))
@@ -379,14 +386,33 @@ pub(super) fn explicit_trust_target(
             .peer_by_name(name)
             .ok_or_else(|| RpcError::not_found(format!("no peer {name:?}")));
     };
-    if hub.resolve(id).is_err()
-        && let Some((peer, owner_id, _)) = hub.resolve_remote(id)
+    if let Some((peer, owner_id, _, _)) = hub.remote_or_moved_for(id, |_| true)
         && owner_id == id
         && peer.name == name
     {
         return Ok(peer);
     }
     Err(trust_route_changed())
+}
+
+/// Folder trust is supported only once the peer's handshake has said so. Retain the
+/// ordinary reconnect wait, then use the same link that supplied the capability.
+async fn trust_link(peer: &crate::peer::Peer, require_gate: bool) -> Result<u64, RpcError> {
+    if !peer.ready() {
+        peer.await_reconnect().await?;
+    }
+    let link = peer.link_epoch();
+    if !peer.ready() {
+        return Err(peer.unreachable_error());
+    }
+    let supported = !require_gate || peer.supports_trust_gate();
+    if !peer.ready() || peer.link_epoch() != link {
+        return Err(peer.unreachable_error());
+    }
+    if !supported {
+        return Err(super::trust_gate::peer_unsupported(&peer.name));
+    }
+    Ok(link)
 }
 
 pub(super) async fn forward(
@@ -545,20 +571,16 @@ async fn forward_inner(
 ) -> Result<Option<Value>, RpcError> {
     if super::remote_guard::cloud_mobile(params)
         && let Ok(key) = session_key(params)
-        && target(hub, m, key).is_some()
+        && (target(hub, m, key).is_some()
+            || (matches!(m, method::ACP_TRUST_GET | method::ACP_TRUST_SET)
+                && moved_trust_session(hub, params)))
     {
         return Err(super::remote_guard::refuse_cloud_mobile_forward());
     }
     if let Some(name) = trust_peer(m, params)? {
         let peer = explicit_trust_target(hub, name, params)?;
-        if !peer.connected.load(Ordering::SeqCst) {
-            return Err(peer.unreachable_error());
-        }
-        // The new selector is consumed here; the destination only needs the existing trust
-        // protocol, but it must advertise that support even for a local unix caller.
-        if !peer.supports_trust_gate() {
-            return Err(super::trust_gate::peer_unsupported(&peer.name));
-        }
+        // Even a local unix caller needs the selected peer to advertise the trust protocol.
+        let link = trust_link(&peer, true).await?;
         let mut forwarded = params.clone();
         if let Some(object) = forwarded.as_object_mut() {
             // This selects the next hop only. Keeping it would ask that daemon to find another
@@ -573,35 +595,47 @@ async fn forward_inner(
         if m == method::ACP_TRUST_SET && forwarded.get("sessionId").is_some() {
             crate::hub::merge_mux_meta(&mut forwarded, json!({TRUST_SESSION_OWNER: true}));
         }
-        let mut result = peer.request(m, forwarded).await?;
+        let mut result = peer.request_on(m, forwarded, Some(link)).await?;
         if let Some(object) = result.as_object_mut() {
             object.insert("peer".into(), Value::String(peer.name.clone()));
         }
         return Ok(Some(result));
     }
-    // Trust answers for a remote session belong to the daemon that owns it.
+    // Trust follows the chat for a read. A decision for a moved chat must confirm its peer.
     if matches!(m, method::ACP_TRUST_GET | method::ACP_TRUST_SET)
         && let Ok(key) = session_key(params)
-        && hub.resolve(key).is_err()
-        && let Some((peer, id, _)) = hub.resolve_remote(key)
+        && let Some((peer, id, _, moved)) = hub.remote_or_moved_for(key, |_| true)
     {
-        if super::trust_gate::gated(conn.origin, params) && !peer.supports_trust_gate() {
-            return Err(super::trust_gate::peer_unsupported(&peer.name));
+        let hops = moved_hops(params);
+        if moved && (m == method::ACP_TRUST_SET || hops >= crate::hub::MAX_MOVES_FOLLOWED) {
+            return Err(trust_route_changed());
         }
+        let link = trust_link(&peer, super::trust_gate::gated(conn.origin, params)).await?;
         let mut forwarded = params.clone();
         if let Some(object) = forwarded.as_object_mut() {
             object.insert("sessionId".into(), Value::String(id));
         }
         super::remote_guard::mark_forwarded(conn.origin, conn.auth, params, &mut forwarded);
+        if moved {
+            crate::hub::merge_mux_meta(
+                &mut forwarded,
+                json!({crate::hub::MOVED_HOPS_FIELD: hops + 1}),
+            );
+        }
         super::remote_guard::attest_person(
             &mut forwarded,
             super::requests::person_admitted(conn, params),
         );
-        let mut result = peer.request(m, forwarded).await?;
+        let mut result = peer.request_on(m, forwarded, Some(link)).await?;
         if let Some(object) = result.as_object_mut() {
             object.insert("peer".into(), Value::String(peer.name.clone()));
         }
         return Ok(Some(result));
+    }
+    if matches!(m, method::ACP_TRUST_GET | method::ACP_TRUST_SET)
+        && moved_trust_session(hub, params)
+    {
+        return Err(trust_route_changed());
     }
     // A session that lives on a peer: forward the whole request there.
     if !SESSION_SCOPED_EXCLUDED.contains(&m)

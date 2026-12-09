@@ -130,8 +130,8 @@ cmux-tui/crates/acpmux/src/hub/workflow_activity.rs	1
 cmux-tui/crates/acpmux/src/hub/workflow_runs.rs	2
 cmux-tui/crates/acpmux/src/hub_carrier_dial.rs	1
 cmux-tui/crates/acpmux/src/hub_carrier_serving.rs	1
-cmux-tui/crates/acpmux/src/linux_sandbox/bwrap.rs	1
-cmux-tui/crates/acpmux/src/linux_sandbox/keeper.rs	2
+cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/bwrap.rs	1
+cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/keeper.rs	2
 cmux-tui/crates/acpmux/src/live_models/mod.rs	1
 cmux-tui/crates/acpmux/src/login_env.rs	1
 cmux-tui/crates/acpmux/src/mesh_http.rs	1

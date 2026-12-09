@@ -1101,6 +1101,18 @@ fn a_held_copy_whose_source_is_deleted_mid_fill_keeps_what_landed_and_resumes() 
     let status = w.machine("git.seed.status", json!({"job": job}));
     assert!(status.to_string().contains("seed.partial"), "{status}");
 
+    // RFD 0206 option 3: the folder comes back into a new folder with what landed, marked
+    // partial so it never reads as whole; the mark stays on this Mac.
+    let back = w.root.join("plain (from Cloud)");
+    let (socket, into, machine) =
+        (w.socket.to_str().unwrap(), back.to_str().unwrap(), remote.to_str().unwrap());
+    let (ok, fetched, _) = w.seed(&["fetch", "--socket", socket, into, machine]);
+    assert!(ok, "{fetched}");
+    assert_eq!(fetched["partial"], json!("source_missing"), "{fetched}");
+    assert_eq!(std::fs::read_to_string(back.join(".cmux-partial")).unwrap(), "source_missing\n");
+    assert_eq!(std::fs::read_to_string(back.join("app/notes.md")).unwrap(), "notes\n");
+    assert!(!remote.join(".cmux-partial").exists(), "the mark never reaches the machine");
+
     // The source is back: the next start's copy holds the folder again and fills what it lacks.
     let plain = plain_project(&w.root);
     // Bring Back Local refuses the partial folder (RFD 0206, settled 2026-11-29): its missing

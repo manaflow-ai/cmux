@@ -179,8 +179,22 @@ pub fn admit(
             resolved.display()
         )));
     }
-    let mut out = params.clone();
-    out[key] = Value::String(resolved.to_string_lossy().into_owned());
+    with_resolved_path(action, params, key, &resolved)
+}
+
+/// `params` with `key` set to `resolved`, the form an admitted call runs in; null params are an
+/// empty object, and params of any other shape are refused, never indexed (which would panic).
+fn with_resolved_path(
+    action: &str,
+    params: &Value,
+    key: &str,
+    resolved: &Path,
+) -> Result<Value, (&'static str, String)> {
+    let mut out = if params.is_null() { Value::Object(Default::default()) } else { params.clone() };
+    let Some(fields) = out.as_object_mut() else {
+        return Err(refused(format!("{action} params must be an object")));
+    };
+    fields.insert(key.to_owned(), Value::String(resolved.to_string_lossy().into_owned()));
     Ok(out)
 }
 

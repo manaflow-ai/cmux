@@ -243,8 +243,8 @@ start card's steps and the terminal button are covered by unit tests only.
 | Auto (AutoCloud) placement at Send | untested | Auto's Cloud answer goes through the same start call, so it reaches v2. |
 | Move to Cloud, Bring Back | works at the bridge and daemon; page route untested in the app | The bridge moves the chat (Moves, below). The same conversation goes on: the harness's own session travels with the folder. |
 | AutoCloud moves at sleep and wake | partial | The bridge reports presence and acts on the answer; `cmux-cloud-v2 presence --state sleeping` is the app's call at sleep. The app does not make it yet (At merge). |
-| Use my GitHub login | works | Every gh account of this computer (each host and user, the active one) rides in the start and to a running thread, by `cloud.useMyGitHubLogin`; the machine's `gh auth status` lists the same accounts, and `git push`/`gh pr create` work. |
-| GitHub login card | works | A v2 machine's git or gh refusal prints the line the page reads (`cmux github credential: …`), so the card appears; its Connect opens Cloud v2's connect page. Device sign-in: `cloud_github device`. |
+| Use my GitHub login | works (opt-in) | Strictly opt-in (`cloud.useMyGitHubLogin`, default `false`). Sends non-secret proxy metadata (`proxy: { proxy: true, user, host }`) and relays repo-scoped git/API requests back to the Mac bridge; the user's `gh` token never leaves their Mac and `hosts.yml` is never written to the VM. |
+| GitHub login card | works | Connect opens Cloud v2's GitHub App install/configure page (`cloud_github connect`). |
 | Folder on the machine | works at the bridge; not seen in the app | A chat started in a folder here has that folder on the machine as its cwd (same name): a git folder with its branch, history, staged, unstaged and untracked work, `.gitignore` respected; any other folder as its files minus junk; over 268 MB or 100,000 files is refused in words before anything starts (Folders, below). The start card shows the `folder` stage. A repository picked with no folder here is cloned (`repo`). |
 | Environments, snapshots, variables of the Cloud options | works at the bridge; page route untested in the app | Sent as the bridge's `cloud_environment`, `cloud_snapshot`, `cloud_env` options (need 8). A variable that names a vault secret is left out. |
 | Hosted tool servers of the Cloud options | not yet | Not passed on. |
@@ -291,10 +291,9 @@ covers each against the fake adapters in `test/`). The others are open.
    `CreateThreadRequest.env`), and the chat's folder on this computer (`CreateThreadRequest.folder`, Folders
    below). Not done: tool servers, and a variable that names a vault secret.
 9. **Moves.** Done, see Moves below.
-10. **GitHub.** Done (GitHub below): every gh account, the connect page, a repo's status for the picker, and the
-    device sign-in, `POST /v1/github/device` → `{ userCode, verificationUri, expiresIn, interval, pollId }`,
-    `GET /v1/github/device/:pollId` → `{ state: "pending" | "done" | "expired" | "denied" }` (needs
-    `CLOUD_TS_GITHUB_APP_CLIENT_ID`; the bridge relays it as `cloud_github device`).
+10. **GitHub.** Done (GitHub below): transparent network-boundary egress for the cmux GitHub App, opt-in repo-scoped
+    Mac reverse proxy (zero user tokens off-Mac), the connect page (fail-closed OAuth verification), and a repo's status
+    for the picker. Raw personal token upload and device sign-in are intentionally not supported.
 
 ## Moves, GitHub and start options through the bridge
 
@@ -309,7 +308,7 @@ acpmux's socket themselves. No Rust changed.
 | `cloud_move_from` | a local chat's id | Set on a new `cloud-v2` chat: move that local chat into it. |
 | `cloud_move` | `cloud`, `here`, `here_force`, `here_interrupt`, `status` | Move a moved chat again, bring it back, or ask how the move stands. |
 | `cloud_policy` | `here`, `auto`, `cloud` | The chat's placement policy. |
-| `cloud_github` | `status`, `connect`, `carry`, `forget`, `device` | The GitHub card's calls. |
+| `cloud_github` | `status`, `connect`, `carry`, `forget` | The GitHub card's calls. |
 | `cloud_environment`, `cloud_snapshot`, `cloud_repo`, `cloud_env` | an id, an id, `owner/name`, a JSON object | Picks of the start, before the first prompt. |
 | `cloud_machine` | `<machine id>` or `<machine id>:/folder` | A pick of the start: the chat runs on that machine of the person's (woken first if it sleeps), in that folder on it. With a folder, nothing of this computer is brought. |
 | `cloud_machines` | `list`, `resume:<id>`, `pause:<id>`, `delete:<id>` | The composer's machine list and the chat menu's Resume, Pause and Delete Machine. The answer's `_meta["cmux.cloud"].machines.machines` is the list after the action: `{id, name, stage, size: {cpu, memoryMb, diskMb}, folders}` in the stages cmux's list draws. A chat started in no folder is told the list unasked, as it is told the repository picker. |
@@ -342,17 +341,20 @@ stores a checkpoint of a working chat. It stops the local Auto chats itself afte
 cmux-cloud-v2 move --session CHAT --on cloud|local|auto [--force] [--interrupt] [--json]
 cmux-cloud-v2 presence --state sleeping|awake     # the app's call at sleep and wake
 cmux-cloud-v2 auto                                 # the presence loop, in the foreground
-cmux-cloud-v2 github --session CHAT [status|connect|carry|forget|device]
+cmux-cloud-v2 github --session CHAT [status|connect|carry|forget]
 ```
 
-**GitHub** (`github.ts`). When `cloud.useMyGitHubLogin` is on (the default; read from cmux's settings file), the
-bridge reads every account of this computer's gh (`gh auth status --json hosts`, then `gh auth token --hostname H
---user U` each; an older gh gives the active github.com token) and sends them as `github: { token, accounts }` in
-`POST /v1/threads`; `token` is the active github.com account's, which git uses. Before each later prompt it sends
-them again with `PUT /v1/github/threads/:id/login` when any changed, and
-`DELETE`s it when the setting was turned off. The token is never logged or stored; a fingerprint decides
-"changed". `cloud_github status` is `GET /v1/github/threads/:id`; `connect` is `POST /v1/github/connect` and
-answers `connectUrl`, which the page opens.
+**GitHub** (`github.ts`). `cloud.useMyGitHubLogin` is strictly opt-in (`false` by default; read from cmux's settings
+file). When turned off, the bridge spawns zero `gh` calls and sends `github: { login: "not_carried" }`. When opted in,
+the bridge inspects ONLY the single active (or pinned `cloud.githubLoginAccount`) `github.com` account (never scraping
+GHE or inactive accounts) and sends non-secret proxy metadata `github: { proxy: { proxy: true, user, host } }` in
+`POST /v1/threads` and `PUT /v1/github/threads/:id/login` (raw tokens are rejected with HTTP 400). The user's `gh`
+token NEVER leaves their Mac: when the Cloud VM makes a git or GitHub API call for the thread's repo, the control plane
+relays `proxy.request` over the live socket to the Mac bridge, which validates repo/path/GraphQL scope, reads the local
+`gh` token strictly on the Mac, injects `Authorization` only on the outbound HTTPS fetch (`redirect: "manual"`), strips
+sensitive response headers, and returns `proxy.response`. Turning the setting off `DELETE`s `/v1/github/threads/:id/login`.
+`cloud_github status` is `GET /v1/github/threads/:id`; `connect` is `POST /v1/github/connect` and answers `connectUrl`,
+which the page opens.
 
 | Environment | Meaning |
 | --- | --- |
@@ -365,35 +367,29 @@ answers `connectUrl`, which the page opens.
 | `CMUX_CLOUD_V2_HOST` | `off`: do not register this computer for host calls. `CMUX_CLOUD_V2_HOST_ID`: its id. |
 | `CMUX_CLOUD_V2_FOLDERS` | `off`: do not bring the chat's folder; a GitHub checkout names its repository to clone instead. |
 
-**GitHub on the machine** (`apps/machine/src/ext/github.ts`, `server/control/src/features/github.ts`). The control
-plane keeps the accounts in memory for the thread's session and sends them to its machine, which writes them to
-the machine user's own gh folder (`GH_CONFIG_DIR=<home>/.config/gh`, `hosts.yml` 0600, gh's multi-account
-format), so the real gh there has them; a gh login made on the machine itself is never overwritten. They are
-deleted on `DELETE …/login` (`forget`), when GitHub refuses the token, and before every snapshot (`seal`, through
-`features/snapshot-hooks.ts`; the snapshot fails rather than keep them, and they come back after it). git asks the
-machine's credential helper: for github.com (or the control plane's `CLOUD_TS_GITHUB_WEB_URL`, passed to its
-machines) the session's login when it can push, else a GitHub App installation token for that one repo
-(`CLOUD_TS_GITHUB_APP_ID`, `CLOUD_TS_GITHUB_APP_PRIVATE_KEY`, `CLOUD_TS_GITHUB_APP_SLUG`), else the login when it
-can read; for another host (GitHub Enterprise) the synced account. A repo picked in the composer (`cloud_repo`, a
-`github:` folder, or a local checkout whose origin is on GitHub) is cloned at the start with that credential, on
-its pushed branch, as the chat's folder. When nothing serves a repo, git and gh print the current Cloud's refusal
-line (`cmux github credential: OWNER/REPO: policy.denied: … Next: Connect GitHub with \`cmux accounts
-github-connect\` … [policy.denied owner_not_connected]`), which the page turns into the Connect GitHub card.
+**GitHub on the machine** (`apps/machine/src/ext/github.ts`, `server/control/src/features/github.ts`). ZERO raw GitHub
+tokens ever enter Cloud VMs: `hosts.yml` is never written to disk, `GIT_TOKEN` is never injected into session env,
+`repo.ensure` never receives a raw token from the GitHub provider, and direct VM `type: "token"` requests are always
+refused with `no_access`. Only two zero-token pathways exist:
+
+1. **Transparent network-boundary egress / PlatformEdge (cmux GitHub App, primary):** With
+   `CLOUD_TS_GITHUB_TRANSPARENT_EGRESS=1`, Freestyle Outbound TLS rules steer `https://github.com` and
+   `https://api.github.com` straight through PlatformEdge (`GitHubEgress` / `GitHubApiEgress`), which injects App auth
+   at the network boundary. `git` talks natively to `https://github.com/` and `gh` passes only the non-secret sentinel
+   `GH_TOKEN=cmux-egress-proxy`. Alternatively, `CLOUD_TS_GITHUB_EDGE_URL` routes git smart-HTTP and `gh` through the
+   machine's local loopback proxy to PlatformEdge.
+2. **Opt-in repo-scoped Mac reverse proxy (`proxy.session`):** Only when the cmux GitHub App does not cover the repo
+   (never bypassing an explicit team policy denial) and the user explicitly opted in (`cloud.useMyGitHubLogin: true`),
+   the machine starts a local loopback HTTP proxy (`127.0.0.1:<port>`), adds `insteadOf` rewrites (per-repo when
+   coexisting with transparent egress), and relays `proxy.request` / `proxy.response` over the control plane to the
+   user's Mac. Proxy state is cleared on `DELETE …/login` (`forget`) and before every snapshot (`seal`, through
+   `features/snapshot-hooks.ts`).
 
 For the picker (the v1 paths of the 2026-11-25 GitHub setup findings): `GET /v1/github/status` says
 `pendingApproval` after an organization member asked an owner (`setup_action=request`);
 `GET /v1/github/repos/:owner/:name/status` answers `ready`, `not_connected`, `not_installed`, `not_granted` (with
 the installation's configure page), `pending_approval` or `not_configured`; `POST /v1/github/connect {repo}`
 answers the configure page when the App is on the repo's owner, else the install page.
-
-Verified 2026-12-03, local driver: `test/github.test.ts` (33 pass) covers the App JWT and installation tokens,
-every account at the start and later, a private repo cloned at the start and pushed through the helper against a
-fake git host (`fakeGitHost`, `git http-backend` with Basic auth), an App token for another repo, an Enterprise
-host's account, the refusal line, a snapshot with no token in it, forget, the repo status paths and the device
-sign-in, against the fake GitHub. Once against real GitHub: a control plane on port 4811, a thread started with
-this Mac's gh accounts and a private repo; on the machine `gh auth status` listed the Mac's account (its own
-`hosts.yml`), the repo was cloned on `main`, `git ls-remote`, `git push --dry-run` and `gh repo view` worked, and
-after forget the `hosts.yml` was gone.
 
 **Page** (`webviews/src/agent-session/acpmux/cloudV2Moves.ts`). With the `cloud-v2` harness in the catalog, the
 chat's Move to Cloud opens a `cloud-v2` chat in the same folder and sets `cloud_move_from`; Bring Back sets

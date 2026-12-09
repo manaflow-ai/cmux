@@ -34,8 +34,13 @@ enum OmnibarStyle {
     /// so the bar starts one gap below that line, as the page starts one below the bar (Lawrence 2026-10-19: the space
     /// above the omnibar row equals the space below it).
     static func toolbarTopPadding(scale: CGFloat) -> CGFloat {
-        guard Metrics.paneBorder == .subtle else { return 0 }
-        return (Metrics.paneBorderWidth ?? 1 / max(scale, 1)) + chromeGap(scale: scale)
+        if Metrics.paneBorder == .subtle {
+            return (Metrics.paneBorderWidth ?? 1 / max(scale, 1)) + chromeGap(scale: scale)
+        }
+        if CornerFlush.isShellActive { // top padding whenever the omnibar sits in its own row below the tabs
+            return chromeGap(scale: scale)
+        }
+        return 0
     }
     /// The toolbar row's content height: the tallest thing in it, the toolbar
     /// buttons beside the omnibar; the omnibar-only row
@@ -282,6 +287,8 @@ enum OmnibarStyle {
         let design = DesignSettings.shared
         guard design.tabBarPosition == .top, !design.verticalTabs, design.tabBarOrder == .aboveToolbar, meetsTabStrip(bar) else { return 0 }
         if BrowserTabRowField.isInTabRow(bar) { return token("omnibarPopupTopOutset") ?? 3 } // a field beside the tabs: Helium's 3 pt above it
+        // Inside the rounded card, keep the suggestion card cleanly within the card rim rather than reaching into the tab strip.
+        if CornerFlush.isShellActive { return 0 }
         let scale = bar.window?.backingScaleFactor ?? 2
         let chrome = PaneChromeMetrics.current
         let toolbarPadding = barTop(scale: scale)
@@ -341,6 +348,9 @@ enum OmnibarStyle {
     /// corners on the search across all densities"): the card's corner less the inset.
     static var rowCornerRadius: CGFloat { max(0, cardCornerRadius - rowSideInset) }
     static var rowDetailFont: NSFont { font }
+    /// The words of a row in the match style (Chrome's bolded match text): the row's font at the emphasis weight. Only
+    /// the weight changes, never the size, so a row's text keeps its line.
+    static var rowMatchFont: NSFont { Typography.system(size: metrics.fontSize, weight: TypeScale.emphasis) }
 
     // MARK: Colors
 
@@ -352,6 +362,39 @@ enum OmnibarStyle {
     /// keeps a see-through window's transparency (`AddressBarSurface`).
     static func barFill(_ state: AddressBarSurface.State, coverage: Double) -> NSColor { // theme-scoped
         Palette.addressBar.fill(state, coverage: coverage).nsColor
+    }
+    /// Whether the rounded shell draws the unified 1 pt hairline border around the focused/open omnibar card.
+    static var drawsUnifiedCardBorder: Bool { CornerFlush.isShellActive && OmnibarPlacement.current == .separate }
+
+    /// Open-ended 3-sided rounded-rectangle stroke path for the top or bottom half of the unified omnibar card
+    /// (unflipped layer coordinates, y grows upward). `openBottom: true` strokes left, top corners, and right down
+    /// to y = 0; `openBottom: false` strokes left, bottom corners, and right up to y = rect.maxY.
+    static func openSeamBorderPath(in rect: CGRect, radius: CGFloat, lineWidth: CGFloat, openBottom: Bool) -> CGPath {
+        let path = CGMutablePath()
+        guard rect.width > lineWidth, rect.height > 0 else { return path }
+        let half = lineWidth / 2
+        let minX = rect.minX + half
+        let maxX = rect.maxX - half
+        let minY = rect.minY + half
+        let maxY = rect.maxY - half
+        let r = max(0, min(radius - half, (maxX - minX) / 2, rect.height - half))
+        if openBottom {
+            path.move(to: CGPoint(x: minX, y: rect.minY))
+            path.addArc(tangent1End: CGPoint(x: minX, y: maxY), tangent2End: CGPoint(x: maxX, y: maxY), radius: r)
+            path.addArc(tangent1End: CGPoint(x: maxX, y: maxY), tangent2End: CGPoint(x: maxX, y: rect.minY), radius: r)
+            path.addLine(to: CGPoint(x: maxX, y: rect.minY))
+        } else {
+            path.move(to: CGPoint(x: minX, y: rect.maxY))
+            path.addArc(tangent1End: CGPoint(x: minX, y: minY), tangent2End: CGPoint(x: maxX, y: minY), radius: r)
+            path.addArc(tangent1End: CGPoint(x: maxX, y: minY), tangent2End: CGPoint(x: maxX, y: rect.maxY), radius: r)
+            path.addLine(to: CGPoint(x: maxX, y: rect.maxY))
+        }
+        return path
+    }
+
+    /// Subtle 1 pt hairline border around the elevated omnibar card in the rounded shell.
+    static var cardBorder: NSColor { // theme-scoped
+        Palette.textPrimary.withAlphaComponent(isDarkTheme ? 0.11 : 0.12)
     }
     /// Editing fill and popup card: the solid popup surface, so no page text
     /// shows through the suggestions (the field's editing card joins it).

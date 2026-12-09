@@ -45,7 +45,6 @@ import type { BookmarksSnapshot, BookmarksStore, RowIcon } from "./store";
 import { FolderGlyph, GlobeGlyph } from "./glyphs";
 import type { Bookmark } from "./types";
 import { WithFacts, type FactsTrigger } from "../../agent-session/acpmux/chips/FactsHoverCard";
-import { DragReorderHaptics } from "../../ui/dragReorderHaptics";
 
 /** `two-pane` ships: the folder tree beside the list (the tree drops below 480 px and the
  * breadcrumb takes its place). `breadcrumb` and `compact` are gallery alternatives. */
@@ -226,27 +225,15 @@ export function BookmarksPage({
     const ids = snap.selection.includes(node.id) ? [...snap.selection] : [node.id];
     if (!snap.selection.includes(node.id)) store.select(node.id);
     dragged.current = ids;
-    // Seed the dragged row as the starting slot so hovering the first neighbour ticks immediately.
-    haptics.current.reset();
-    haptics.current.update(`before:${node.id}`);
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
     if (node.url) event.dataTransfer.setData("text/uri-list", node.url);
   };
-  // The trackpad tick each time the drop mark moves to another row; into a folder is the deeper one.
-  const haptics = useRef(
-    new DragReorderHaptics<string>(
-      (mark) => mark,
-      (previous, next) => (previous.split(":")[0] === next.split(":")[0] ? "alignment" : "levelChange"),
-    ),
-  );
   const markDrop = (id: string, kind: "into" | "before") => {
-    if (dragged.current.length > 0) haptics.current.update(`${kind}:${id}`);
     setDropMark({ id, kind });
   };
   const dragEnd = useCallback(() => {
     dragged.current = [];
-    haptics.current.reset();
     setDropMark(null);
   }, []);
   const overRow = (node: Bookmark, event: DragEvent) => {

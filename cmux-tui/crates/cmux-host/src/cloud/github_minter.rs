@@ -32,7 +32,6 @@ use serde_json::Value;
 
 use super::client::{CloudClient, Http};
 use super::github::{self, TokenAsk};
-use super::handoff::{self, HandoffReport};
 
 /// An ask that waited longer than this is answered `busy`, not minted:
 /// with one mint (at most three 20 s API calls, twice with a bearer
@@ -71,7 +70,6 @@ pub enum Ask {
     MachineSelf(Result<(), String>),
     /// `cmux machine preview PORT`: a share link to a port of this machine (`machine_preview.rs`).
     MachinePreview(Result<u16, String>),
-    Handoff(Result<HandoffReport, String>),
     /// A fresh chat's agent home pull before its harness spawns (`agent_home_pull.rs`): answered
     /// at once from the person's last good pull when there is one ([`Minter::ask`], never queued),
     /// else here: the bearer is minted, the pull runs on its own thread, and the bind's pull
@@ -101,12 +99,6 @@ pub fn machine_ask(msg: &Value) -> Option<Ask> {
 impl From<Result<TokenAsk, String>> for Ask {
     fn from(ask: Result<TokenAsk, String>) -> Ask {
         Ask::Github(ask)
-    }
-}
-
-impl From<Result<HandoffReport, String>> for Ask {
-    fn from(report: Result<HandoffReport, String>) -> Ask {
-        Ask::Handoff(report)
     }
 }
 
@@ -310,9 +302,6 @@ fn run<H: Http>(
                                 peer,
                                 &super::apps_spawn::SystemUsers,
                             )
-                        }
-                        Ask::Handoff(report) => {
-                            answer_report(client.as_deref_mut(), report, now(), log)
                         }
                         Ask::AgentHomePull(ask) => {
                             use super::agent_home_pull as pull;
@@ -560,27 +549,6 @@ pub fn answer_mcp<H: Http>(
         return github::refusal("vm.unbound", "this machine is not bound to cmux Cloud yet");
     };
     client.mcp_call(&call, now_wall_ms)
-}
-
-/// The reply for one hand-off report: a refusal before a bind or for a
-/// malformed report, else the API's answer.
-pub fn answer_report<H: Http>(
-    client: Option<&mut CloudClient<H>>,
-    report: Result<HandoffReport, String>,
-    now_wall_ms: u64,
-    log: fn(&str),
-) -> Value {
-    let report = match report {
-        Ok(report) => report,
-        Err(why) => return handoff::refusal("request.invalid", &why),
-    };
-    let Some(client) = client else {
-        return handoff::refusal("vm.unbound", "this machine is not bound to cmux Cloud yet");
-    };
-    let (id, answer) = client.handoff_report(&report, now_wall_ms);
-    let reply = handoff::reply_for(&answer);
-    log(&handoff::note_for(&id, &report, &reply));
-    reply
 }
 
 /// Whether the asker is still there: its connection is not at EOF. It sent

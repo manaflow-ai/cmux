@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  KEPT_TRUST_KEY,
   agentHomeTrust,
   readFolderTrust,
   folderOnly,
@@ -86,7 +87,7 @@ export function composerTrustBlock(holds: boolean, blocked: SendBlock | undefine
 }
 
 /// The last answer read per folder, kept for the next chat there (another tab, workspace, or pooled page): a switch draws known trust from its first render and the read only refreshes it (Leo 2026-10-19: the permission UI flickered on every switch while each read was in flight). acpmux still refuses a prompt the current trust disallows (`trust_gate.rs`), and that refusal rereads the folder.
-const KNOWN_KEY = "cmux.agentPane.folderTrust.v1";
+const KNOWN_KEY = KEPT_TRUST_KEY;
 const KNOWN_LIMIT = 200;
 let known: Map<string, FolderTrust> | undefined;
 

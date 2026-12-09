@@ -93,7 +93,6 @@ import type { RunModeRows } from "./sandboxRun";
 import { machineLoadWarning, type MachineResources } from "./machineResources";
 import { useComposerSettings } from "./composerSettings";
 import { useConnectionQuiet } from "../../ui/lasting";
-import { repickMachine, type RepickMachine } from "./cloudRepick";
 import { CONTEXT_LABELS, splitForMiddleTruncation, locationMenuResize } from "./composerContextModel";
 import {
   FOLDER_CHIP_LABELS,
@@ -205,7 +204,6 @@ export function ComposerContext({
   connectOnlyWhenEmpty = false,
   onOffload,
   placeControl,
-  newTabPlaceControl,
   offloads = NO_OFFLOADS,
   offloadReasons,
   moveTargets,
@@ -213,7 +211,6 @@ export function ComposerContext({
   saved,
   onRefreshMachines: onRefreshPeers,
   onComputer,
-  onRepick,
   cloudMachines,
   onCloudMachine = (machine) => void runCloudMachine(machine),
   onCloudMachinePicked,
@@ -301,8 +298,6 @@ export function ComposerContext({
   onOffload?(kind: OffloadKind): void;
   /// A started chat's place control (place/PlaceControl.tsx: Local, Cloud, Auto), beside the Move rows, which stay. None while the app reports no place.
   placeControl?: React.ReactNode;
-  /// New Tab's Hybrid control (hybrid/newTabHybrid.ts): Hybrid, Only in Cloud, Only on This Mac, drawn before the chat exists. None with AutoCloud off.
-  newTabPlaceControl?: React.ReactNode;
   /// The moves the app offers this chat now (`pane.tabState` `moves`): the picker offers only these, whatever the machine's kind.
   offloads?: readonly OffloadKind[];
   /// Why each offered move would refuse now (`pane.tabState` `moveReasons`, e.g. no first message): the row is disabled and says so.
@@ -319,11 +314,6 @@ export function ComposerContext({
   onRefreshMachines?(): void;
   /// A new chat's machine was picked (`local` for this Mac) with no known folder; with one, the pick is `onProject(folder, peer)`.
   onComputer?(computer: string): void;
-  /// A Cloud chat whose first send failed: picking another Cloud machine moves it there and resends the first
-  /// prompt (`cloud.repickChat`), not a new empty chat. Resolves false if the app declined: the pick then acts
-  /// as for any new chat. Leo, 2026-10-31: he "picked zesty-indigo-lemur in the
-  /// machine picker, but the chat stayed on sr2-tunnel-probe".
-  onRepick?(machine: RepickMachine): Promise<boolean>;
   /// The account's Cloud machines (cloudMachines.ts); default the app's list, re-read as the list opens. New chats only.
   cloudMachines?: readonly CloudMachine[];
   /// A pick of one acpmux does not list: it resumes (paused) or opens; by default through the app.
@@ -992,19 +982,6 @@ export function ComposerContext({
     (currentComputer?.kind === "local" ? t("composer.thisMac") : currentComputer?.label) ??
     t(CONTEXT_LABELS.chooseComputer);
   const pickEnvironment = (id: string) => {
-    const repick = onRepick && !readOnly ? repickMachine(computers, id, selectedComputer) : undefined;
-    if (onRepick && repick) {
-      void onRepick(repick).then(
-        (moved) => {
-          if (!moved) pickAnyEnvironment(id);
-        },
-        () => pickAnyEnvironment(id),
-      );
-      return;
-    }
-    pickAnyEnvironment(id);
-  };
-  const pickAnyEnvironment = (id: string) => {
     if (pickCloudMachine(id)) return;
     if (savedRows?.current !== undefined) savedRows.onClear();
     pickComputer(id);
@@ -1478,13 +1455,16 @@ export function ComposerContext({
             />
           )}
           {started && placeControl}
-          {!started && newTabPlaceControl}
           {/* Whenever Cloud is picked: never waiting on the account read (cloudSignedIn is unknown until the app's list
               answers, and again after a team change or a refused read, which hid this button at random:
               https://github.com/manaflow-ai/cmux/issues/76080). A send signs in first when it must. */}
           {cloudOptionsShown && runMode?.cloudOptions && (
-            // This Mac's folder going to Cloud: the variables section reads its .env names.
-            <CloudOptionsMenu {...runMode.cloudOptions} cwd={localOnCloud ? pickedFolder : undefined} />
+            // This Mac's folder or GitHub repo going to Cloud: the Environment variables popover shows and matches it.
+            <CloudOptionsMenu
+              {...runMode.cloudOptions}
+              cwd={localOnCloud ? pickedFolder : undefined}
+              repo={currentGitHub}
+            />
           )}
         </div>
         {/* retry-prompt-ok: BrowseFailure's Retry opens the folder chooser again (BrowseFailure.tsx). */}

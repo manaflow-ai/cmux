@@ -63,6 +63,9 @@ export type CloudV2Port = {
   /// Whether Cloud let the opened chat's start in (App.tsx reads the chat's `_meta["cmux.cloud"]`): the bridge's
   /// refusal (no sign-in, no plan, a size or a limit of the plan), or undefined once it is let in. Absent: never asked.
   admitted?(sessionId: string): Promise<CloudV2Refusal | undefined>;
+  /// Resolves the Cloud environment id synchronously from the pane's preloaded cache when the start
+  /// didn't pin an explicit environment (matches the chat's folder/repo to Settings > Environments).
+  resolveEnvironment?(cwd: string | undefined, repo: string | undefined): string | undefined;
   /// Starts a new chat on `harness`, shows it and sends `prompt` there (HarnessSwitch `switchTo`, `pickMode`, then
   /// `send`: the switch holds the prompt and sends it to the chat it opened, after the picks). The chat's session
   /// once open, else why not, in the switch's words.
@@ -113,6 +116,10 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
   // and this computer's acpmux put a chat with none in its highest mode (Bypass permissions).
   const mode = request.mode ?? cloudV2StartMode(model, request.cwd);
   const folder = request.cwd && !isCloneFolder(request.cwd) && !machine?.folder && !machine?.home ? request.cwd : null;
+  if (!options[CLOUD_V2_OPTION.environment] && port.resolveEnvironment) {
+    const resolved = port.resolveEnvironment(folder ?? undefined, options[CLOUD_V2_OPTION.repo]);
+    if (resolved) options[CLOUD_V2_OPTION.environment] = resolved;
+  }
   // No folder picked (`null`): the port opens the chat in no project (the host's agent-home folder), which the
   // bridge never brings. No option says so: the app asks the person to confirm every option but model and effort.
   try {

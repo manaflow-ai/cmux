@@ -477,6 +477,258 @@ fn an_open_headers_after_is_inside_its_block() {
     );
 }
 
+/// The list's own indent: a top-level group's members step in by nothing, so x cannot tell "last in the group"
+/// from "after the group".
+fn flat_outline() -> Option<Outline> {
+    Some(Outline { indent: Indent::new(16.0), leading: 0.0, width: 300.0 })
+}
+
+/// Aziz 2026-12-07: "a workspace can be dragged to most positions but not to the final position". The list ended
+/// with an open group, and a drop on its last row went into the group wherever the pointer was (short of the
+/// leftmost 8 points): no row follows whose upper half means "after the group".
+#[test]
+fn under_the_last_row_of_a_group_that_ends_the_list_the_drop_is_after_the_group() {
+    let slots = vec![
+        slot("w", None, rect(0.0), Kind::Row),
+        slot("g", None, rect(20.0), Kind::Group),
+        slot("m1", Some("g"), rect(40.0), Kind::Row),
+        slot("m2", Some("g"), rect(60.0), Kind::Row),
+    ];
+    let geometry = Geometry::new(slots, HashMap::new()).with_outline(flat_outline());
+    // The lower half of the last member: last in the group.
+    assert_eq!(target_at(&geometry, 75.0), Some(t(None, Some("m2"), Some("g"))));
+    // Its bottom edge (the card in the gap it opened) and anything under it: the last position of the list.
+    for y in [80.0, 95.0, 400.0] {
+        assert_eq!(target_at(&geometry, y), Some(after("g")), "y {y}");
+    }
+}
+
+#[test]
+fn under_the_last_row_the_drop_leaves_every_group_that_ends_there() {
+    let slots = vec![
+        slot("g", None, rect(0.0), Kind::Group),
+        slot("h", Some("g"), rect(20.0), Kind::Group),
+        slot("m", Some("h"), rect(40.0), Kind::Row),
+    ];
+    let geometry = Geometry::new(slots.clone(), HashMap::new()).with_outline(flat_outline());
+    // On the row, x still picks among the levels the list draws apart.
+    assert_eq!(
+        geometry.hit(40.0, 55.0).and_then(|hit| hit.target),
+        Some(t(None, Some("m"), Some("h")))
+    );
+    // Under it: out of both, whatever the x.
+    assert_eq!(geometry.hit(40.0, 60.0).and_then(|hit| hit.target), Some(after("g")));
+    // A group that refuses the drop after it keeps the drop in the outermost one that takes it.
+    let table = HashMap::from([
+        ("g".into(), accept(true, true, false, None)),
+        ("h".into(), accept(true, true, true, None)),
+        ("m".into(), accept(true, true, true, None)),
+    ]);
+    let refusing = Geometry::new(slots, table).with_outline(flat_outline());
+    assert_eq!(
+        refusing.hit(40.0, 60.0).and_then(|hit| hit.target),
+        Some(t(None, Some("h"), Some("g")))
+    );
+}
+
+#[test]
+fn a_row_followed_by_another_keeps_its_last_position_inside_the_group() {
+    let slots = vec![
+        slot("g", None, rect(0.0), Kind::Group),
+        slot("m", Some("g"), rect(20.0), Kind::Row),
+        slot("w", None, rect(40.0), Kind::Row),
+    ];
+    let geometry = Geometry::new(slots, HashMap::new()).with_outline(flat_outline());
+    assert_eq!(target_at(&geometry, 39.0), Some(t(None, Some("m"), Some("g"))));
+    // The next row's upper half is "after the group" there, as before.
+    assert_eq!(target_at(&geometry, 40.0), Some(before("w")));
+}
+
+#[test]
+fn under_an_open_empty_group_that_ends_the_list_the_drop_is_after_the_group() {
+    let mut empty = slot("g-empty", Some("g"), rect(40.0), Kind::EmptyGroup);
+    empty.item = Some("g".into());
+    let slots = vec![
+        slot("w", None, rect(0.0), Kind::Row),
+        slot("g", None, rect(20.0), Kind::Group),
+        empty,
+    ];
+    let geometry = Geometry::new(slots, HashMap::new()).with_outline(flat_outline());
+    assert_eq!(target_at(&geometry, 50.0), Some(into("g")));
+    assert_eq!(target_at(&geometry, 60.0), Some(after("g")));
+}
+
+/// The y a 20-point card with its top at `top`, moving down (or `up`), is asked at, with the gap open at `gap_y`
+/// and the drop `current` shown.
+fn asked(
+    geometry: &Geometry,
+    top: f64,
+    up: bool,
+    gap_y: f64,
+    current: Option<&Target>,
+) -> Option<f64> {
+    geometry.edge_y(&Edge {
+        top,
+        bottom: top + 20.0,
+        x: 100.0,
+        moving_up: up,
+        gap_y: Some(gap_y),
+        gap_height: 20.0,
+        current: current.cloned(),
+        reversing: false,
+    })
+}
+
+/// The drop that card shows next.
+fn shown(
+    geometry: &Geometry,
+    top: f64,
+    up: bool,
+    gap_y: f64,
+    current: Option<&Target>,
+) -> Option<Target> {
+    let y = asked(geometry, top, up, gap_y, current)?;
+    geometry.hit(100.0, y).and_then(|hit| hit.target)
+}
+
+/// Aziz's recording of 2026-12-07: of five releases under a group's last member, four landed outside the group.
+/// The drop "last in the group" opens its gap where the card's bottom edge already is, and with the gap taken out
+/// that edge reads as the group's bottom edge: the next mouse move took the row out again.
+#[test]
+fn a_card_in_the_gap_of_a_groups_last_place_stays_in_the_group() {
+    let slots = vec![
+        slot("w", None, rect(0.0), Kind::Row),
+        slot("g", None, rect(20.0), Kind::Group),
+        slot("m1", Some("g"), rect(40.0), Kind::Row),
+        slot("m2", Some("g"), rect(60.0), Kind::Row),
+    ];
+    let geometry = Geometry::new(slots, HashMap::new()).with_outline(flat_outline());
+    let last = t(None, Some("m2"), Some("g"));
+    let out = after("g");
+    // Moving down with the gap between m1 and m2 (60): the bottom edge passes m2's middle, last in the group.
+    assert_eq!(shown(&geometry, 71.0, false, 60.0, None), Some(last.clone()));
+    // The gap is under m2 now (80) and the same edge (91) is inside it: still last in the group, to its end.
+    for top in [71.0, 75.0, 79.5] {
+        assert_eq!(
+            shown(&geometry, top, false, 80.0, Some(&last)),
+            Some(last.clone()),
+            "top {top}"
+        );
+    }
+    // The edge passes the gap (100): after the group, the list's last position.
+    assert_eq!(shown(&geometry, 80.0, false, 80.0, Some(&last)), Some(out.clone()));
+    // A card that is out stays out while it is in the gap, moving either way.
+    assert_eq!(shown(&geometry, 71.0, false, 80.0, Some(&out)), Some(out.clone()));
+    assert_eq!(shown(&geometry, 85.0, true, 80.0, Some(&out)), Some(out.clone()));
+    // Moving up, its top edge on m2's lower half: back into the group.
+    assert_eq!(shown(&geometry, 79.0, true, 80.0, Some(&out)), Some(last));
+}
+
+#[test]
+fn a_card_leaves_a_groups_last_place_by_passing_the_gap() {
+    let slots = vec![
+        slot("g", None, rect(0.0), Kind::Group),
+        slot("m", Some("g"), rect(20.0), Kind::Row),
+        slot("w", None, rect(40.0), Kind::Row),
+    ];
+    let geometry = Geometry::new(slots, HashMap::new()).with_outline(flat_outline());
+    let last = t(None, Some("m"), Some("g"));
+    let out = before("w");
+    // The gap under m (40), the card's bottom edge in it: last in the group.
+    for top in [25.0, 39.0] {
+        assert_eq!(
+            shown(&geometry, top, false, 40.0, Some(&last)),
+            Some(last.clone()),
+            "top {top}"
+        );
+    }
+    // Past the gap the edge is on the next row's upper half: after the group.
+    assert_eq!(shown(&geometry, 40.0, false, 40.0, Some(&last)), Some(out.clone()));
+    // Coming back up from there, the top edge in the gap keeps the card out; over m's lower half it is in.
+    assert_eq!(shown(&geometry, 45.0, true, 40.0, Some(&out)), Some(out.clone()));
+    assert_eq!(shown(&geometry, 35.0, true, 40.0, Some(&out)), Some(last));
+}
+
+#[test]
+fn in_the_gap_of_a_nested_last_place_x_still_picks_the_level() {
+    let geometry = Geometry::new(nested_slots(), HashMap::new()).with_outline(outline());
+    // The drop shown is after c in b, the gap is under y (120) and the card's bottom edge (130) is in it: the
+    // geometry is asked on y's lower half, where x picks the level.
+    let middle = t(None, Some("c"), Some("b"));
+    assert_eq!(asked(&geometry, 110.0, false, 120.0, Some(&middle)), Some(119.0));
+    let at = |x: f64| geometry.hit(10.0 + x, 119.0).and_then(|hit| hit.target);
+    assert_eq!(at(9.0), Some(middle));
+    assert_eq!(at(17.0), Some(t(None, Some("y"), Some("c"))));
+    assert_eq!(at(1.0), Some(after("a")));
+    // After the outermost group nothing holds the card: the gap is asked as before.
+    assert_eq!(asked(&geometry, 110.0, false, 120.0, Some(&after("a"))), Some(120.0));
+}
+
+#[test]
+fn a_gap_that_ends_no_group_is_asked_as_before() {
+    let geometry = edge_geometry().with_outline(flat_outline());
+    // Between two loose rows.
+    assert_eq!(asked(&geometry, 70.0, false, 80.0, Some(&after("b"))), Some(80.0));
+    // Right under an open header: the group's first place.
+    let first = t(Some("m1"), None, Some("g"));
+    assert_eq!(asked(&geometry, 110.0, false, 120.0, Some(&first)), Some(120.0));
+    // Between two members: m1 does not end the group.
+    let second = t(None, Some("m1"), Some("g"));
+    assert_eq!(asked(&geometry, 130.0, false, 140.0, Some(&second)), Some(140.0));
+    // Under the last member, the same question is held on the member's lower half...
+    let last = t(None, Some("m2"), Some("g"));
+    assert_eq!(asked(&geometry, 150.0, false, 160.0, Some(&last)), Some(159.0));
+    // ...only while the edge is in the gap: past it the gap is taken out, over it the edge itself is asked.
+    assert_eq!(asked(&geometry, 160.0, false, 160.0, Some(&last)), Some(160.0));
+    assert_eq!(asked(&geometry, 135.0, false, 160.0, Some(&last)), Some(155.0));
+    // Without the outline no rule reads the bottom edge, so nothing is held.
+    assert_eq!(asked(&edge_geometry(), 150.0, false, 160.0, Some(&last)), Some(160.0));
+}
+
+/// A row of the list over a pinned group: it may join the group and never rests beside it, so the header's top
+/// and bottom quarters, which mean "before" and "after" the group, were a band where no drop was shown.
+#[test]
+fn a_header_that_refuses_its_sides_takes_the_drop_into_its_group() {
+    let table = |group: Acceptance| {
+        HashMap::from([
+            ("g".into(), group),
+            ("w1".into(), accept(true, false, true, None)),
+            ("m1".into(), accept(true, false, true, None)),
+            ("w2".into(), accept(true, false, true, None)),
+        ])
+    };
+    let joins = accept(false, true, false, None);
+    let open = vec![
+        slot("w1", None, rect(0.0), Kind::Row),
+        slot("g", None, rect(20.0), Kind::Group),
+        slot("m1", Some("g"), rect(40.0), Kind::Row),
+        slot("w2", None, rect(60.0), Kind::Row),
+    ];
+    let geometry = Geometry::new(open, table(joins.clone()));
+    assert_eq!(target_at(&geometry, 22.0), Some(into("g")));
+    assert_eq!(target_at(&geometry, 30.0), Some(into("g")));
+    // An open header's bottom quarter is its first member's place, as for any group.
+    assert_eq!(target_at(&geometry, 38.0), Some(t(Some("m1"), None, Some("g"))));
+
+    let mut header = slot("g", None, rect(20.0), Kind::Group);
+    header.collapsed = true;
+    let folded = vec![
+        slot("w1", None, rect(0.0), Kind::Row),
+        header,
+        slot("w2", None, rect(40.0), Kind::Row),
+    ];
+    let geometry = Geometry::new(folded.clone(), table(joins));
+    for y in [22.0, 30.0, 38.0] {
+        assert_eq!(target_at(&geometry, y), Some(into("g")), "y {y}");
+    }
+
+    // A header that takes nothing stays refused, with its reason.
+    let refused = accept(false, false, false, Some("cross_machine"));
+    let hit = Geometry::new(folded, table(refused)).hit(100.0, 22.0);
+    assert_eq!(hit.as_ref().and_then(|hit| hit.target.clone()), None);
+    assert_eq!(hit.and_then(|hit| hit.refusal), Some("cross_machine".into()));
+}
+
 #[test]
 fn the_indent_level_at_x() {
     let indent = Indent::new(8.0);

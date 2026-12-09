@@ -148,7 +148,7 @@ impl Hub {
                 .as_deref()
                 .is_some_and(|parts| parts.iter().any(|p| p.source == crate::agent_card::SOURCE));
             (has && !m.remote_origin).then(|| {
-                (m.harness.clone(), m.cwd.clone(), m.auto_session.as_ref().is_some_and(|a| a.auto))
+                (m.harness.clone(), m.cwd.clone(), false)
             })
         }) else {
             return;

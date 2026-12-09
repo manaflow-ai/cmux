@@ -96,18 +96,19 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
                 return prototype
             }
             let gap = style.stripGap
+            let outerGap = style.stripOuterGap
             let parts = DockStripGeometry.docks(all)
             func minimum(_ column: LayoutColumn) -> CGFloat { column.minimumSize(style: style).width }
             func minimumHeight(_ column: LayoutColumn) -> CGFloat { column.minimumSize(style: style).height }
             let placement = DockStripGeometry.place(
                 left: parts.left.map { ($0, minimum($0)) }, right: parts.right.map { ($0, minimum($0)) },
                 top: parts.top.map { ($0, minimumHeight($0)) }, bottom: parts.bottom.map { ($0, minimumHeight($0)) },
-                viewport: viewport, gap: gap, orientation: style.frameOrientation, scale: scale
+                viewport: viewport, gap: gap, outerGap: outerGap, orientation: style.frameOrientation, scale: scale
             )
             let columns = parts.scrolling
             let stripViewport = CGSize(width: placement.stripWidth, height: placement.stripHeight)
-            var strip = ColumnStripGeometry.frames(widths: columns.map(\.width), viewport: stripViewport, gap: gap, scale: scale,
-                                                   minimumWidths: columns.map(minimum))
+            var strip = ColumnStripGeometry.frames(widths: columns.map(\.width), viewport: stripViewport, gap: gap, outerGap: outerGap,
+                                                   scale: scale, minimumWidths: columns.map(minimum))
             if placement.leadingInset > 0 || placement.trailingInset > 0 || placement.stripMinY > 0 {
                 strip.frames = strip.frames.map { $0.offsetBy(dx: placement.leadingInset, dy: placement.stripMinY) }
                 strip.contentWidth += placement.leadingInset + placement.trailingInset
@@ -123,7 +124,7 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
             let stripY = placement.stripMinY, stripH = placement.stripHeight
             let edgeHit = style.columnEdgeHitThickness
             let dropWidth = max(gap, style.newColumnDropWidth)
-            let firstGapMid = (strip.frames.first?.minX ?? gap) - gap / 2
+            let firstGapMid = (strip.frames.first?.minX ?? outerGap) - outerGap / 2
             geometry.gapZones.append(ColumnGapZone(after: nil, frame: CGRect(x: firstGapMid - dropWidth / 2, y: stripY, width: dropWidth, height: stripH)))
             for (column, frame) in zip(columns, strip.frames) {
                 geometry.columns[column.id] = frame
@@ -141,7 +142,7 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
                 geometry.gapZones.append(ColumnGapZone(after: column.id, frame: CGRect(x: gapMid - dropWidth / 2, y: stripY, width: dropWidth, height: stripH)))
             }
             geometry.snapOffsets = ColumnStripGeometry.snapOffsets(frames: strip.frames, contentWidth: strip.contentWidth,
-                                                                   viewportWidth: placement.stripWidth, gap: gap)
+                                                                   viewportWidth: placement.stripWidth, gap: gap, outerGap: outerGap)
             for entry in placement.dock {
                 guard let column = all.first(where: { $0.id == entry.column }) else { continue }
                 geometry.addDock(column, frame: entry, style: style, scale: scale)
@@ -192,9 +193,10 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
     /// scroll (O3).
     mutating func layoutContent(of column: LayoutColumn, in frame: CGRect, style: LayoutStyle, scale: CGFloat) -> SplitLayoutResult {
         guard column.hasRows else { return layoutTree(column.root, in: frame, style: style, scale: scale) }
+        let rowGap = style.shellIslands ? 0 : style.stripGap
         let stack = RowStackGeometry.compute(column: column.id, rows: column.rows,
                                              minimumHeights: column.rows.map { SplitGeometry.minimumSize(of: $0.root, style: style).height },
-                                             in: frame, gap: style.stripGap, fits: !style.rowsEnabled, scale: scale)
+                                             in: frame, gap: rowGap, fits: !style.rowsEnabled, scale: scale)
         rowStacks[column.id] = stack
         rowEdges.append(contentsOf: stack.edges(lineThickness: style.dividerThickness, hitThickness: style.columnEdgeHitThickness, scale: scale))
         var result = SplitLayoutResult()

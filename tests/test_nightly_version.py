@@ -56,12 +56,13 @@ def test_next_track_starts_at_1_0_0():
 
 def test_next_base_comes_from_the_cmux_tui_workspace():
     # cmux-tui/Cargo.toml [workspace.package] is the one cmux-next version;
-    # nightly.yml passes `next-base` to `marketing`. The shipped line is 1.0.0.
+    # nightly.yml passes `next-base` to `marketing`. The shipped line is 2.0.0.
     result = run("next-base")
     assert result.returncode == 0, result.stderr
     base = result.stdout.strip()
-    assert base == "1.0.0", base
-    assert marketing("nightly-next", next_base=base).startswith("1.0.0-nightly.")
+    assert base == "2.0.0", base
+    assert marketing("nightly-next", next_base=base).startswith("2.0.0-nightly.")
+    assert marketing("rc", project=base, next_base=base).startswith("2.0.0-rc.")
 
 
 def test_next_base_refuses_a_workspace_without_a_version():
