@@ -1771,6 +1771,14 @@ export type AcpmuxSnapshot = {
    * row (`user-<seq>`, promptId, start of text). Absent while unread or with no older history.
    */
   earlierPrompts?: PromptHeads;
+  /// Authoritative complete prompt backbone (`_acpmux/prompt_index` + live post-index tail). When
+  /// present, the rail derives its fixed tick list from this single source of truth and binds
+  /// loaded transcript rows onto matching indices as a read-only overlay.
+  promptBackbone?: PromptHeads;
+  /// True while the full prompt index (native transcript chain + events-index) is still loading:
+  /// the timeline scrubber waits to mount until the complete user-message index is ready so the
+  /// rail never grows or shifts while scrolling a static chat.
+  promptIndexPending?: boolean;
   /**
    * Prompt count from the summary (`turnCount`) while the pane lacks some prompts (index unanswered or
    * absent) and older history remains: the thread rail sizes to it. Absent once `earlierPrompts` is read.

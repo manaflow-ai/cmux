@@ -12,6 +12,8 @@ extension AgentPaneView {
     public func addProjectFiles() { sendMenuCommand("addProjectFiles") }
     public func moveToFloatingChat() { sendMenuCommand("floatingChat") }
     public func toggleThreadMinimap() { sendMenuCommand("toggleMinimap") }
+    /// Cold-reload the current chat after evicting all client, host, and daemon caches.
+    public func coldReloadChat() { sendMenuCommand("coldReload") }
     /// Continue After Error: the page runs the failed last turn's Continue or Retry, as its card does.
     public func continueAfterError() { sendMenuCommand("continueAfterError") }
 
@@ -35,6 +37,7 @@ extension AgentPaneView {
         case "addProjectFiles": { $0.addProjectFiles() }
         case "moveToFloatingChat": { $0.moveToFloatingChat() }
         case "toggleThreadMinimap": { $0.toggleThreadMinimap() }
+        case "coldReloadChat": { $0.coldReloadChat() }
         case "continueAfterError": { $0.continueAfterError() }
         default: nil
         }

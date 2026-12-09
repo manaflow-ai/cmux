@@ -230,6 +230,7 @@ export const PreviewCard = React.forwardRef<
   /// down from where it was, under the pointer, never re-centering on its row, and moves up only as
   /// far as the view's foot makes it. A card for another row centers again.
   const lastTop = useRef(0);
+  const lastCenter = useRef(center);
   const openTop = useRef<number | undefined>(undefined);
   /// Writes the card's transform: `from` (the rail's origin, `origin`) plus `x`, and its `height`
   /// centered on `center` inside the viewport. Writes only.
@@ -337,13 +338,38 @@ export const PreviewCard = React.forwardRef<
     // each page the transcript loads. It is the arm's few clamped lines, cheap to compare.
     const now = [metadata?.failure, metadata?.failed, prompt, from, JSON.stringify(reply), row];
     const opening = placedFor.current.length === 0;
-    if (!opening && now.every((value, index) => Object.is(value, placedFor.current[index]))) {
+    const sameRow = !opening && Object.is(placedFor.current[5], row);
+    const sameContent = !opening && now.every((value, index) => Object.is(value, placedFor.current[index]));
+    const centerMoved = !opening && lastCenter.current !== center;
+    lastCenter.current = center;
+    if (!open && centerMoved) {
+      openTop.current = undefined;
+    }
+    if (!sameContent) {
+      // Another turn centers again on its row; an async reply arriving for the SAME row grows downward
+      // from its current top (`lastTop`) instead of jumping the title upward under the pointer.
+      placedFor.current = now;
+      openTop.current = sameRow && (open || !centerMoved) ? (openTop.current ?? lastTop.current) : undefined;
+    }
+    // When the rail origin is already cached (or there is no portal layer) and height is known,
+    // writing `transform` synchronously in the commit reads zero layout and keeps the card locked
+    // to its tick on the exact same frame during rapid rail scrolls and row switches. Any content
+    // height change still re-centers before paint via the ResizeObserver below.
+    const cachedOrigin = !layer
+      ? { x: 0, y: 0 }
+      : originAt.current && originAt.current.layer === layer && originAt.current.side === side
+        ? originAt.current
+        : null;
+    if (!opening && cachedOrigin && placedHeight.current >= 0) {
+      if (placeLater.current.token !== 0) cancelAnimationFrame(placeLater.current.frame);
+      placeLater.current = { token: 0, frame: 0, beforePaint: false };
+      move(node, cachedOrigin, placedHeight.current);
+      return;
+    }
+    if (sameContent) {
       placeSoon(false);
       return;
     }
-    // Another turn centers again on its row.
-    placedFor.current = now;
-    openTop.current = undefined;
     if (!opening) {
       placeSoon(true);
       return;

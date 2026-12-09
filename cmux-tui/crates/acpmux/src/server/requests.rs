@@ -3931,6 +3931,8 @@ async fn dispatch_method(
         }
         // A chat's older turns, read from its Claude Code transcript (`hub/native_history.rs`).
         method::MUX_NATIVE_HISTORY => crate::hub::native_history::handle(hub, &params).await,
+        // Full canonical user-prompt index (native transcript chain + events-index) for the rail.
+        method::MUX_PROMPT_INDEX => crate::hub::prompt_index_service::handle(hub, &params).await,
         method::MUX_SHUTDOWN => {
             tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: handler");
             // Stopping the daemon ends what runs at the VM boundary too: the owner's call only

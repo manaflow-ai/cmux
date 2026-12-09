@@ -659,6 +659,9 @@ pub fn persons_prompt_record(msg: &Value) -> bool {
     if msg.pointer("/_meta/provenance").is_some_and(|p| !p.is_null()) {
         return false;
     }
+    if crate::adopt_replay::harness_row(msg) {
+        return false;
+    }
     let text = msg.get("text").and_then(Value::as_str).unwrap_or_default();
     !crate::adopt_replay::harness_queued(text)
 }

@@ -150,12 +150,12 @@ pub(super) fn on_accepted(
 async fn bookmarks(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Value, RpcError> {
     let s = hub.resolve(session_key(params)?)?;
     if m == method::MUX_BOOKMARK_GET {
-        let marks: Vec<u64> = s.read_meta(|m| m.bookmarks.clone()).iter().copied().collect();
+        let marks: Vec<i64> = s.read_meta(|m| m.bookmarks.clone()).iter().copied().collect();
         return Ok(json!({"sessionId": s.id, "bookmarks": marks}));
     }
     let seq = params
         .get("seq")
-        .and_then(Value::as_u64)
+        .and_then(Value::as_i64)
         .ok_or_else(|| RpcError::invalid_params("seq is required"))?;
     let bookmarked = params
         .get("bookmarked")

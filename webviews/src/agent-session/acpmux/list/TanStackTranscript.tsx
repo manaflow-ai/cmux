@@ -416,6 +416,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     topInset = 0,
     corner,
     earlier,
+    backbone,
+    promptIndexPending,
     later,
     promptCount,
     loadThrough,
@@ -519,6 +521,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const resizingUntilRef = useRef(0);
   const resizeRestorePendingRef = useRef(false);
   const openAtSettleUntilRef = useRef(0);
+  const railJumpSettleUntilRef = useRef(0);
   const readerActedRef = useRef(false);
   const appliedOpenAtRef = useRef<{ sessionId: string | undefined; rowId: string; offset: number } | null>(null);
   const glideTokenRef = useRef(0);
@@ -1048,7 +1051,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   useLayoutEffect(() => {
     if (released || pendingScroll || followingRef.current || rows.length === 0) return;
     const now = performance.now();
-    if (!resizeRestorePendingRef.current && now >= resizingUntilRef.current && now >= openAtSettleUntilRef.current)
+    if (
+      !resizeRestorePendingRef.current &&
+      now >= resizingUntilRef.current &&
+      now >= openAtSettleUntilRef.current &&
+      now >= railJumpSettleUntilRef.current
+    )
       return;
     const el = scroller.current;
     if (!el || el.clientHeight <= 0 || draggingThumbRef.current || userScrollIntent(el).isScrollbarDragging()) return;
@@ -1129,6 +1137,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const stopFollowing = useCallback(() => {
     readerActedRef.current = true;
     openAtSettleUntilRef.current = 0;
+    railJumpSettleUntilRef.current = 0;
     recentWritesRef.current.length = 0;
     writeGracePendingRef.current = false;
     stopListGlide();
@@ -1214,6 +1223,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     readingAnchorRef.current = null;
     cancelResizeRestore();
     openAtSettleUntilRef.current = 0;
+    railJumpSettleUntilRef.current = 0;
     readerActedRef.current = false;
     appliedOpenAtRef.current = null;
     recentWritesRef.current.length = 0;
@@ -1672,6 +1682,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       cancelResizeRestore();
       readerActedRef.current = true;
       openAtSettleUntilRef.current = 0;
+    railJumpSettleUntilRef.current = 0;
       reservePlanner.noteUnder(undefined);
       applySubpixelLift(0);
       pinnedAnchorRef.current = null;
@@ -1783,6 +1794,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (prev.sessionId !== sessionId || prev.sends === sends) return;
     readerActedRef.current = true;
     openAtSettleUntilRef.current = 0;
+    railJumpSettleUntilRef.current = 0;
 
     const el = scroller.current;
     const atLatest = followingRef.current && !canLoadNewer && rows.length > 0;
@@ -1908,6 +1920,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         writeGracePendingRef.current = false;
         readerActedRef.current = true;
         openAtSettleUntilRef.current = 0;
+    railJumpSettleUntilRef.current = 0;
         clearClampRetry();
         pinnedAnchorRef.current = null;
         if (subpixelLiftRef.current !== 0) applySubpixelLift(0);
@@ -2126,6 +2139,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       resizingUntilRef.current = 0;
       resizeRestorePendingRef.current = false;
       openAtSettleUntilRef.current = 0;
+    railJumpSettleUntilRef.current = 0;
       adapter.noteMove(true);
       if (px < 0) {
         scrollIntentDirRef.current = "up";
@@ -2155,6 +2169,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         resizingUntilRef.current = 0;
         resizeRestorePendingRef.current = false;
         openAtSettleUntilRef.current = 0;
+    railJumpSettleUntilRef.current = 0;
         inputHandlersRef.current.stopFollowing();
       }
     };
@@ -2178,12 +2193,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         resizingUntilRef.current = 0;
         resizeRestorePendingRef.current = false;
         openAtSettleUntilRef.current = 0;
+    railJumpSettleUntilRef.current = 0;
         scrollIntentDirRef.current = "up";
         inputHandlersRef.current.stopFollowing();
       } else if (event.key === "PageDown" || event.key === "ArrowDown" || event.key === "End") {
         resizingUntilRef.current = 0;
         resizeRestorePendingRef.current = false;
         openAtSettleUntilRef.current = 0;
+    railJumpSettleUntilRef.current = 0;
         inputHandlersRef.current.stopListGlide();
         scrollIntentDirRef.current = "down";
         if (event.key !== "PageDown") inputHandlersRef.current.maybeReengageAtBottom();
@@ -2310,6 +2327,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
                 };
                 pinnedAnchorRef.current = anchor;
                 readingAnchorRef.current = anchor;
+                railJumpSettleUntilRef.current = performance.now() + 450;
               }
               virtualApi.syncOffset(landed > 0 || end === 0 ? landed : end);
               minimapPlaced.current?.(end);
@@ -2342,6 +2360,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         };
         pinnedAnchorRef.current = anchor;
         readingAnchorRef.current = anchor;
+        railJumpSettleUntilRef.current = performance.now() + 450;
         const synced = landed > 0 || target === 0 ? landed : target;
         virtualApi.syncOffset(synced);
         minimapPlaced.current?.(target);
@@ -2752,6 +2771,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       height={height}
       rowsChange={arrivals.rowsChange}
       earlier={earlier}
+      backbone={backbone}
+      promptIndexPending={promptIndexPending}
       canLoadNewer={canLoadNewer}
       canLoadOlder={canLoadOlder}
       footRoom={footRoom}

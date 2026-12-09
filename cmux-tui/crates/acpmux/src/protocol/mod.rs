@@ -311,6 +311,7 @@ pub fn registry() -> Vec<MethodDecl> {
         keyed::<params::SubagentTranscriptParams>(method::MUX_SUBAGENT_TRANSCRIPT, Request),
         keyed::<params::SubagentListParams>(method::MUX_SUBAGENT_LIST, Request),
         keyed::<params::NativeHistoryParams>(method::MUX_NATIVE_HISTORY, Request),
+        keyed::<params::PromptIndexParams>(method::MUX_PROMPT_INDEX, Request),
         untyped(method::MUX_WORKFLOWS, Request),
         keyed::<params::AppReplyParams>(method::MUX_APP_REPLY, Request),
         untyped(method::MUX_STATS, Request),

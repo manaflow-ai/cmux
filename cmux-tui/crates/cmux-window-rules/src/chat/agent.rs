@@ -77,6 +77,7 @@ pub fn tables() -> Tables {
             page("agentPane.addProjectFiles", "addProjectFiles", true),
             page("agentPane.moveToFloatingChat", "moveToFloatingChat", false),
             page("agentPane.toggleMinimap", "toggleThreadMinimap", false),
+            page("agentPane.coldReload", "coldReloadChat", false),
             page("agentPane.continueAfterError", "continueAfterError", false),
         ],
         permission_commands: vec![

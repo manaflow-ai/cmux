@@ -507,9 +507,14 @@ export function reportHostGlass(
       mark(element, "0");
       return;
     }
-    // Content shows in its first painted frame, on the page's in-place blur; the report goes out after
-    // the hold (measure). While host glass does not apply, measure gives it the page's.
-    if (hostGlassApplies(doc)) mark(element, "1");
+    // Content shows in its first painted frame, on the page's in-place blur; keep page glass drawn
+    // (`HOST_GLASS_OWN_ATTRIBUTE`) during the 2-frame hold + IPC wait so transient popovers/preview
+    // cards never flash as naked glassless text. `send().then()` removes it once the App confirms
+    // native glass is drawn.
+    if (hostGlassApplies(doc)) {
+      element.setAttribute(HOST_GLASS_OWN_ATTRIBUTE, "");
+      mark(element, "1");
+    }
   };
   const arm = (element: Element, start: number, late: boolean) => {
     deadlines.set(

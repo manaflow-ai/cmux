@@ -156,6 +156,37 @@ export class ChatSource {
     return this.shown?.chat === chat;
   }
 
+  /// True once the store has delivered at least one live window for `chat` (distinct from a stale
+  /// `drawing` kept window from a previous visit).
+  isLive(chat: string | undefined): boolean {
+    return chat !== undefined && this.shown?.chat === chat && this.shown.view !== undefined;
+  }
+
+  /// True while `chat` is opening on the store, waiting for its first live window, or drawing a
+  /// stale kept window ahead of the live window.
+  isPending(chat: string | undefined): boolean {
+    return (
+      chat !== undefined &&
+      (this.opening?.chat === chat ||
+        (this.shown?.chat === chat && this.shown.view === undefined) ||
+        this.drawing?.chat === chat)
+    );
+  }
+
+  /// Detaches `chat` from the v2 row store without keeping a stale window, used when a far rail
+  /// jump mounts an O(1) direct-seek v1/native window.
+  leaveForJump(chat: string): void {
+    this.kept.delete(chat);
+    if (this.drawing?.chat === chat) this.drawing = undefined;
+    if (this.opening?.chat === chat) this.opening = undefined;
+    const shown = this.shown;
+    if (shown?.chat !== chat) return;
+    this.shown = undefined;
+    clearTimeout(shown.firstWindow);
+    shown.stop();
+    this.host.close(shown.sid);
+  }
+
   /// Draws the chat's kept window, if it has one: true when it did. The window stays its until the
   /// store's first one, or until it falls to v1.
   drawKept(chat: string, capabilities: ReadonlySet<string> | undefined): boolean {
@@ -163,6 +194,13 @@ export class ChatSource {
     if (!kept || !this.asks(capabilities)) return false;
     this.drawing = { chat, kept };
     return true;
+  }
+
+  /// Drops every kept/shown v2 window for `chat` so a cold reload reads from the daemon again.
+  evict(chat: string): void {
+    this.kept.delete(chat);
+    if (this.drawing?.chat === chat) this.drawing = undefined;
+    if (this.shown?.chat === chat) this.close();
   }
 
   /// Opens the chat on the store, or says it is v1: true when its rows come from the store. One
@@ -241,6 +279,12 @@ export class ChatSource {
   page(chat: string): boolean {
     const shown = this.shown;
     return shown?.chat === chat && shown.view !== undefined && this.host.page(shown.sid, "before");
+  }
+
+  /// Pages newer rows forward when the store window is scrolled above the live tail.
+  pageNewer(chat: string): boolean {
+    const shown = this.shown;
+    return shown?.chat === chat && shown.view !== undefined && this.host.page(shown.sid, "after");
   }
 
   /// Opens one closed row-store fold after its disclosure is clicked.

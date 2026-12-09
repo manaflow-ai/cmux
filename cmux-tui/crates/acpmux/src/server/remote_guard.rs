@@ -808,7 +808,7 @@ async fn check_inner(
         .with_data(serde_json::json!({"reason": "mediaRead.remote"})));
     }
     // And a chat's older turns, read from its Claude Code transcript (`hub/native_history.rs`).
-    if m == method::MUX_NATIVE_HISTORY && held {
+    if matches!(m, method::MUX_NATIVE_HISTORY | method::MUX_PROMPT_INDEX) && held {
         return Err(RpcError::invalid_params(
             "transcriptRead.remote: a chat's transcript is read only for the app or over the local unix socket",
         )

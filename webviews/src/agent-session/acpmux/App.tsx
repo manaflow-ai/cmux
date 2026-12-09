@@ -9675,6 +9675,26 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   const runHeaderActionRef = useRef(runHeaderAction);
   runHeaderActionRef.current = runHeaderAction;
+  const coldReloadRef = useRef<() => void>(() => undefined);
+  coldReloadRef.current = () => {
+    const client = directClient.current;
+    if (!client) return;
+    notices.transient("Cold reloading chat (evicting all caches)…");
+    void client.coldReload().then(
+      (metrics) => {
+        if (!metrics) return;
+        const parts = [`attach ${metrics.attachMs}ms`];
+        if (metrics.promptIndexMs !== undefined) parts.push(`index ${metrics.promptIndexMs}ms`);
+        if (metrics.prompts !== undefined) parts.push(`${metrics.prompts} prompts`);
+        if (metrics.nativeBytesScanned !== undefined && metrics.nativeBytesScanned > 0) {
+          const mb = (metrics.nativeBytesScanned / (1024 * 1024)).toFixed(1);
+          parts.push(`${mb} MB`);
+        }
+        notices.transient(`Cold reload: ${metrics.totalMs}ms (${parts.join(" · ")})`);
+      },
+      () => notices.transient("Cold reload failed"),
+    );
+  };
   // Continue After Error (palette, CLI, MCP) runs the failed last turn's own way on, like its card's
   // lead button and Return (conversation/errorRecovery.ts); else says why.
   const continueAfterErrorRef = useRef<() => void>(() => undefined);
@@ -9924,6 +9944,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           break;
         case "toggleMinimap":
           setMinimapVisible((visible) => !visible);
+          break;
+        case "coldReload":
+          coldReloadRef.current();
           break;
         case "continueAfterError":
           continueAfterErrorRef.current();
@@ -11413,6 +11436,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   streams={!childRows}
                                                                   earlier={
                                                                     !childRows ? snapshot.earlierPrompts : undefined
+                                                                  }
+                                                                  backbone={
+                                                                    !childRows ? snapshot.promptBackbone : undefined
+                                                                  }
+                                                                  promptIndexPending={
+                                                                    !childRows ? snapshot.promptIndexPending : undefined
                                                                   }
                                                                   promptCount={
                                                                     !childRows ? snapshot.promptCount : undefined

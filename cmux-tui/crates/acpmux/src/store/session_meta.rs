@@ -495,10 +495,10 @@ pub struct SessionMeta {
     /// other contents leaves that mode (`hub/start_gate/preset_bind.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset_mode_approval: Option<String>,
-    /// The seqs of this chat's `user_message` records the person bookmarked (the pane's thread
-    /// minimap; `hub/bookmarks.rs`). A fork renumbers its copies; a move keeps the log's seqs.
+    /// Bookmarked prompt/answer seqs (positive log seqs or negative native seqs; `hub/bookmarks.rs`).
+    /// A fork renumbers its copies; a move keeps the log's seqs.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub bookmarks: BTreeSet<u64>,
+    pub bookmarks: BTreeSet<i64>,
     /// The tools the chat has (`hub/tools.rs`). Its rows are kept in `session.parts.json`, as
     /// `available_commands` is (`store/meta_parts.rs`).
     #[serde(

@@ -4,7 +4,7 @@ use super::*;
 
 /// How much of a prompt's text an entry of the prompt index keeps: the rail's hover card title
 /// clamps to three lines, so a pasted log never travels whole.
-pub(super) const PROMPT_INDEX_TEXT_CHARS: usize = 240;
+pub(crate) const PROMPT_INDEX_TEXT_CHARS: usize = 240;
 
 /// How much of a turn's reply an entry of the prompt index keeps (`msg.reply`): the rail's hover
 /// card shows a few blocks of the reply's start (webviews `replyPreview`), so the first agent
@@ -18,6 +18,84 @@ pub(super) const PROMPT_INDEX_REPLY_CHARS: usize = 600;
 /// reads that turn's preview when its card opens (RFD 0199 §1, step 3b).
 pub(super) const PROMPT_INDEX_REPLY_SCAN_BYTES: usize = 4 << 20;
 
+/// Provenance kinds that are internal acpmux bookkeeping continuations (matching
+/// `acpmux-book/src/translate/user.rs` `BOOKKEEPING_KINDS` and `direct.ts` `isRetryContinuation` /
+/// `isCacheCompaction`). They render as `incoming: { kind: "hidden" }` (no transcript bubble) and
+/// must never produce rail ticks.
+const HIDDEN_PROVENANCE_KINDS: &[&str] =
+    &["auto_resume", "cache_compact", "subagent_retry", "subagent_resume"];
+
+/// Whether `pid` is an auto-resume retry id (`<root>~resume-<n>`).
+pub(crate) fn is_auto_resume_prompt_id(pid: &str) -> bool {
+    let Some((_, tail)) = pid.rsplit_once("~resume-") else {
+        return false;
+    };
+    !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Whether `text` is an internal acpmux auto-resume instruction written into native transcripts.
+/// Matches both full strings and 240-char truncated previews where a long `{error}` pushes
+/// `"Check what already"` past `PROMPT_INDEX_TEXT_CHARS`.
+pub(crate) fn is_auto_resume_prompt_text(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    if !trimmed.starts_with("Your previous turn was cut off by ") {
+        return false;
+    }
+    trimmed.contains("Check what already")
+        || trimmed.contains("the provider returned:")
+        || trimmed.contains("a capacity error upstream")
+        || trimmed.contains("a rate limit")
+        || trimmed.contains("a transient ")
+        || trimmed.contains("an upstream ")
+        || trimmed.contains("a connection error")
+        || trimmed.contains("a gateway error")
+}
+
+/// Whether a `user_message` record is hidden bookkeeping that renders no bubble in the transcript
+/// and must be excluded from the prompt index / timeline rail.
+pub(crate) fn is_hidden_prompt_record(msg: &Value) -> bool {
+    // Harness-injected work lines inside a turn (`_meta.lineOrigin != "person"`, e.g.
+    // `task-notification`, `peer`, `other`) are folded as turn work, never prompt rail ticks
+    // (matching `transcript.rs`, `stats.rs`, and `session_search.rs`).
+    if crate::adopt_replay::harness_row(msg) {
+        return true;
+    }
+    let prov = msg.pointer("/_meta/provenance");
+    let kind = prov.and_then(|p| p.get("kind")).and_then(Value::as_str);
+    if kind.is_some_and(|k| HIDDEN_PROVENANCE_KINDS.contains(&k)) {
+        return true;
+    }
+    let pid = msg.get("promptId").and_then(Value::as_str).unwrap_or("");
+    if is_auto_resume_prompt_id(pid) {
+        return true;
+    }
+    if pid.starts_with("bg-done-")
+        && (kind == Some("notice")
+            || prov.and_then(|p| p.get("bgTaskId")).and_then(Value::as_str).is_some())
+    {
+        return true;
+    }
+    if kind == Some("offer_result") {
+        return false;
+    }
+    let text = msg.get("text").and_then(Value::as_str).unwrap_or("");
+    if is_auto_resume_prompt_text(text) {
+        return true;
+    }
+    let has_images = msg.get("images").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    let has_non_text = |key: &str| {
+        msg.get(key).and_then(Value::as_array).is_some_and(|parts| {
+            parts.iter().any(|p| p.get("kind").and_then(Value::as_str) != Some("text"))
+        })
+    };
+    let has_pasted = msg.get("pasted").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    text.trim().is_empty()
+        && !has_images
+        && !has_non_text("inlineParts")
+        && !has_non_text("parts")
+        && !has_pasted
+}
+
 /// A prompt's record as the prompt index carries it: its id, whether it was a steer or went on
 /// with a turn, the start of its text, and `others` when the person did not type it
 /// (`prompt_provenance::persons_prompt_record`): the scroll rail ticks only the person's prompts.
@@ -30,7 +108,9 @@ pub(super) fn prompt_index_msg(msg: &Value) -> Value {
         }
     }
     if let Some(text) = msg.get("text").and_then(Value::as_str) {
-        let cut: String = text.chars().take(PROMPT_INDEX_TEXT_CHARS).collect();
+        // Trim before slicing so native scanner previews (which trim before taking 240 chars)
+        // match events-index previews identically during Codex cutoff deduplication.
+        let cut: String = text.trim().chars().take(PROMPT_INDEX_TEXT_CHARS).collect();
         out.insert("text".to_owned(), Value::String(cut));
     }
     if !crate::prompt_provenance::persons_prompt_record(msg) {
@@ -143,6 +223,9 @@ impl Hub {
                     return true;
                 }
                 if steer_prompt_id(&rec.msg).is_some_and(|pid| withdrawn.contains(pid)) {
+                    return true;
+                }
+                if is_hidden_prompt_record(&rec.msg) {
                     return true;
                 }
                 rec.msg = prompt_index_msg(&rec.msg);
@@ -290,9 +373,11 @@ impl Hub {
                     return true;
                 }
                 if rec.kind == "user_message" {
-                    if rec.msg.get("steer") == Some(&Value::Bool(true))
-                        && (!crate::prompt_provenance::persons_prompt_record(&rec.msg)
-                            || steer_prompt_id(&rec.msg).is_some_and(|pid| withdrawn.contains(pid)))
+                    if is_hidden_prompt_record(&rec.msg)
+                        || (rec.msg.get("steer") == Some(&Value::Bool(true))
+                            && (!crate::prompt_provenance::persons_prompt_record(&rec.msg)
+                                || steer_prompt_id(&rec.msg)
+                                    .is_some_and(|pid| withdrawn.contains(pid))))
                     {
                         return true;
                     }

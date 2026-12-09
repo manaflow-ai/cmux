@@ -925,8 +925,9 @@ struct SubagentStart {
 
 #[path = "prompt_index.rs"]
 mod prompt_index;
-#[cfg(all(test, acpmux_tests_hub))]
-use prompt_index::{PROMPT_INDEX_REPLY_CHARS, PROMPT_INDEX_TEXT_CHARS, prompt_index_msg};
+pub(super) use prompt_index::PROMPT_INDEX_TEXT_CHARS;
+use prompt_index::{PROMPT_INDEX_REPLY_CHARS, prompt_index_msg};
+pub(crate) use prompt_index::{is_auto_resume_prompt_text, is_hidden_prompt_record};
 
 #[path = "turn_window.rs"]
 mod turn_window;

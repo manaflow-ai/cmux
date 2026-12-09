@@ -139,6 +139,20 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
+        id: "agentPane.coldReload",
+        group: GROUP,
+        title: Text::raw("Reload Chat Cold (Evict All Caches)"),
+        keywords: &["agent", "chat", "reload", "cold", "evict", "cache", "trajectory", "refresh", "initial load", "benchmark"],
+        category: "agents",
+        symbol: "arrow.clockwise.circle",
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("guiOnly"), ..SurfacePlan::DEFAULT },
+        requires: &["agentPaneFocused"],
+        targets: &["pane"],
+        cli_name: "agent cold-reload",
+        focuses: true,
+        ..Action::DEFAULT
+    },
+    Action {
         id: "agentPane.revealCwdInFinder",
         group: GROUP,
         title: Text::raw("Reveal Chat Folder in Finder"),

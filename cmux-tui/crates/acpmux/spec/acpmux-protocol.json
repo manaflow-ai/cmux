@@ -741,6 +741,14 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/prompt_index",
+      "params": {
+        "$ref": "#/types/PromptIndexParams"
+      },
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/workflows",
       "params": true,
       "result": true
@@ -7558,6 +7566,17 @@
           "type": "string"
         }
       ]
+    },
+    "PromptIndexParams": {
+      "additionalProperties": false,
+      "properties": {
+        "_meta": {
+          "$ref": "#/types/RequestMeta"
+        },
+        "cold": true,
+        "sessionId": true
+      },
+      "type": "object"
     },
     "PromptsDeleteParams": {
       "additionalProperties": false,

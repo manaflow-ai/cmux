@@ -14,7 +14,7 @@ struct AgentChatRefusalReasonTests {
     nonisolated static let chatActions: [ActionID] = [
         "agentPane.toggleDisplaySettings", "agentPane.replayConversation", "agentPane.editInstructions",
         "agentPane.addProjectFiles", "agentPane.markUnread", "agentPane.moveToFloatingChat",
-        "agentPane.continueAfterError", "agentPane.toggleMinimap", "agentPane.revealCwdInFinder",
+        "agentPane.continueAfterError", "agentPane.toggleMinimap", "agentPane.coldReload", "agentPane.revealCwdInFinder",
         "agentPane.openCwdInTerminal", "agentPane.openCwdInEditor", "agentPane.openCwdInApp", "agentPane.copyCwdPath",
         "agentPane.createCheckpoint", "agentPane.setModel",
     ]

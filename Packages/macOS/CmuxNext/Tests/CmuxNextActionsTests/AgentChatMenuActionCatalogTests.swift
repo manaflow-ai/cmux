@@ -11,6 +11,7 @@ struct AgentChatMenuActionCatalogTests {
         "agentPane.markUnread",
         "agentPane.moveToFloatingChat",
         "agentPane.toggleMinimap",
+        "agentPane.coldReload",
         "agentPane.revealCwdInFinder",
         "agentPane.openCwdInTerminal",
         "agentPane.openCwdInEditor",

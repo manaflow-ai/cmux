@@ -68,6 +68,8 @@ export type TranscriptShellDeps = {
   height: number;
   rowsChange: { current: RowsChange | undefined };
   earlier: MinimapProps["earlier"];
+  backbone?: MinimapProps["backbone"];
+  promptIndexPending?: boolean;
   canLoadNewer: boolean;
   canLoadOlder: boolean;
   /** The room that seats a short first page at the view's foot: not older room. */
@@ -150,6 +152,8 @@ export function drawTranscriptShell({
   height,
   rowsChange,
   earlier,
+  backbone,
+  promptIndexPending,
   canLoadNewer,
   canLoadOlder,
   footRoom,
@@ -249,6 +253,8 @@ export function drawTranscriptShell({
                 scrolls={layout.totalHeight - height > 0.5}
                 change={rowsChange.current}
                 earlier={earlier}
+                backbone={backbone}
+                promptIndexPending={promptIndexPending}
                 later={canLoadNewer ? later : undefined}
                 promptCount={promptCount}
                 loadThrough={loadThrough}

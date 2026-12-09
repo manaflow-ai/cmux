@@ -24,7 +24,7 @@ use super::*;
 /// The settled view's file, beside the chat's log.
 pub(crate) const FILE: &str = "settled-view.json";
 /// Its layout; a view of another one is not read.
-pub(crate) const SCHEMA: u64 = 1;
+pub(crate) const SCHEMA: u64 = 2;
 /// The most records a view holds: the pane's open page (`direct.ts` `sendAttach`).
 pub(crate) const MAX_RECORDS: usize = 1000;
 
@@ -228,11 +228,13 @@ pub(crate) fn seen_status_seq(session: &Session) -> Option<u64> {
     SEEN_STATUS_SEQ.lock().unwrap_or_else(|e| e.into_inner()).get(&key).copied()
 }
 
-/// A prompt that starts a turn: acpmux's own `user_message`, not a steer into a running turn.
+/// A prompt that starts a turn: acpmux's own visible `user_message`, not a steer or hidden
+/// retry/bookkeeping continuation (`auto_resume`, `cache_compact`, `bg-done`).
 pub(crate) fn starts_turn(rec: &EventRecord) -> bool {
     rec.dir == "mux"
         && rec.kind == "user_message"
         && rec.msg.get("steer") != Some(&Value::Bool(true))
+        && !crate::hub::paging::is_hidden_prompt_record(&rec.msg)
 }
 
 impl Hub {

@@ -101,40 +101,66 @@ impl Hub {
     /// seek. Never gives up after 16 intermediate steers and never scans the turn body or builds a
     /// `kind_index` copy.
     pub fn turn_opener_before(&self, id: &str, before: u64) -> Result<Option<EventRecord>> {
-        let Some(entry) = self.store.turn_offsets_before(id, before, 1)?.pop() else {
-            return Ok(None);
-        };
         let session = self.session_get(id);
-        let mut found = None;
-        let after = entry.seq.saturating_sub(1);
-        let may_match = |line: &[u8]| {
-            crate::store::line_head(line).is_none_or(|(seq, dir, kind)| {
-                seq > entry.seq || (seq == entry.seq && dir == b"mux" && kind == b"user_message")
-            })
-        };
-        self.store.scan_from_offset(
-            id,
-            entry.segment,
-            entry.offset,
-            after,
-            entry.seq.saturating_add(1),
-            Some(&may_match),
-            &mut |mut rec| {
-                if rec.seq < entry.seq {
-                    return true;
+        let mut cursor = before;
+        // Walk past hidden retry/bookkeeping continuations (`auto_resume`, `cache_compact`,
+        // `bg-done`) so a mid-turn page anchors to the real visible user prompt that opened the
+        // logical turn.
+        const BATCH: usize = 16;
+        const MAX_STEPS: usize = 64;
+        let mut scanned = 0usize;
+        while cursor > 0 && scanned < MAX_STEPS {
+            let entries = self.store.turn_offsets_before(id, cursor, BATCH)?;
+            if entries.is_empty() {
+                return Ok(None);
+            }
+            for entry in entries.iter().rev() {
+                scanned += 1;
+                let mut found = None;
+                let after = entry.seq.saturating_sub(1);
+                let may_match = |line: &[u8]| {
+                    crate::store::line_head(line).is_none_or(|(seq, dir, kind)| {
+                        seq > entry.seq
+                            || (seq == entry.seq && dir == b"mux" && kind == b"user_message")
+                    })
+                };
+                self.store.scan_from_offset(
+                    id,
+                    entry.segment,
+                    entry.offset,
+                    after,
+                    entry.seq.saturating_add(1),
+                    Some(&may_match),
+                    &mut |mut rec| {
+                        if rec.seq < entry.seq {
+                            return true;
+                        }
+                        if rec.seq == entry.seq
+                            && rec.dir == "mux"
+                            && rec.kind == "user_message"
+                            && rec.msg.get("steer") != Some(&Value::Bool(true))
+                            && !crate::hub::paging::is_hidden_prompt_record(&rec.msg)
+                        {
+                            self.display_logged(session.as_deref(), &mut rec);
+                            found = Some(rec);
+                        }
+                        false
+                    },
+                )?;
+                if found.is_some() {
+                    return Ok(found);
                 }
-                if rec.seq == entry.seq
-                    && rec.dir == "mux"
-                    && rec.kind == "user_message"
-                    && rec.msg.get("steer") != Some(&Value::Bool(true))
-                {
-                    self.display_logged(session.as_deref(), &mut rec);
-                    found = Some(rec);
+                if scanned >= MAX_STEPS {
+                    break;
                 }
-                false
-            },
-        )?;
-        Ok(found)
+            }
+            let oldest = entries.first().map(|e| e.seq).unwrap_or(0);
+            if oldest >= cursor {
+                break;
+            }
+            cursor = oldest;
+        }
+        Ok(None)
     }
 }
 
