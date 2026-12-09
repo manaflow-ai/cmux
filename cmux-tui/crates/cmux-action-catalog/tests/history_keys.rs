@@ -55,9 +55,10 @@ fn cmd_brackets_never_run_go_back_or_go_forward() {
             let action = find(id).unwrap_or_else(|| panic!("{id} is a binding, not a catalog key"));
             assert!(
                 action.requires.contains(&"browserFocused")
+                    || action.requires.contains(&"markdownFocused")
                     || *id == "nextSurface"
                     || *id == "prevSurface",
-                "Cmd-{key} = {id} must be browser-scoped history or pane switching"
+                "Cmd-{key} = {id} must be page-scoped history or pane switching"
             );
         }
     }
