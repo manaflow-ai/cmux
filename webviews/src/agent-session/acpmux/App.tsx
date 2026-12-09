@@ -177,11 +177,12 @@ import { startNewTabTransition } from "./newtab/startTransition";
 import { useNewTabViewShown } from "./newtab/viewShown";
 import { PendingPaneDraw } from "./paneSnapshotLane";
 import {
+  chatFolders,
   FolderRecency,
   pickedFolder,
-  startedByPerson,
   folderFields,
   isAgentHome,
+  isInternalFolder,
   isTemporaryFolder,
   placeFields,
   projectLabel,
@@ -528,6 +529,7 @@ import { noteTranscriptFollowing, useStreamAppendDeclaration } from "./devMotion
 import { HEADER_ACTIONS, filesFolder, type ChatMenuItem } from "./header/chatHeaderToolsModel";
 import { headerBreadcrumb, setHeaderState, setPagePlace, useHeaderState } from "./header/headerState";
 import { useTabRow, useTabRowRoot, useTabRowTools } from "./header/tabRow";
+import { useHasLivePresence } from "./multiplayer/LivePresence";
 import {
   draftMessage as subagentDraftMessage,
   keepSubagentDraft,
@@ -6117,6 +6119,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const tabRow = useTabRow();
   const inTabRow = tabRow.height > 0 && !quick;
   useTabRowRoot(shell, inTabRow);
+  const hasLivePresence = useHasLivePresence({
+    sessionId: snapshot.sessionId ?? snapshot.summary?.sessionId,
+    fallback: snapshot.presence,
+  });
+  const [nativeHeaderFallback, setNativeHeaderFallback] = useState(false);
   /// A one-tab pane's row has no band: the transcript runs up under it (header/tabRow.ts `soloTab`, header.css).
   const soloTab = inTabRow && tabRow.soloTab === true;
   /// Lines in flow under the header (header/underHeader.ts): each renders when its flag is set; the
@@ -6152,7 +6159,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   const soloUnder = runsUnderTabRow(soloTab, underHeader);
   const shellCardHeight = useShellCardHeaderHeight();
-  const shellCardUnder = runsUnderTabRow(!inTabRow && !quick && shellCardHeight > 0, underHeader);
+  // The in-card header (Shell / Connected Tab Sheet) only while the page draws its own tools: with the native row's
+  // tools every window style takes Flat's path, the chat below the strip and no header band in the card (Leo
+  // 2026-12-09: "make sure the window style shell logic is unified too").
+  const shellCardUnder = runsUnderTabRow(
+    !inTabRow && !quick && shellCardHeight > 0 && tabRow.nativeRowTools !== true,
+    underHeader,
+  );
   // Ctrl-B backgrounds a Claude Code chat's running command or subagent; the command's row says so
   // (conversation/runInBackground.ts).
   const canBackground = backgroundsWork(snapshot.summary);
@@ -11035,20 +11048,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     };
     for (const project of directProjects) byPath.set(project.cwd, project);
     for (const path of newTab?.projects ?? []) byPath.set(path, listed(path));
-    // Each folder once: a large profile has thousands of chats in a few hundred folders.
-    const named = new Set<string>();
-    for (const session of newTabFolderSessions) {
-      if (typeof session.cwd !== "string" || !session.cwd || named.has(session.cwd)) continue;
-      if (session.host && session.hostKind !== "local") continue;
-      // Only person-picked folders: an agent or Chief's chat names its own (cmux#53226).
-      if (!startedByPerson(session)) continue;
-      named.add(session.cwd);
-      byPath.set(session.cwd, listed(session.cwd));
-    }
+    // This Mac's person-picked chat folders, each once, in an order the list's own order never moves
+    // (sessionList.ts `chatFolders`): the omnibar keeps the first MAX_KNOWN_FOLDERS of this list, and
+    // a folder at that edge came and went as chats worked (Leo 2026-12-08: "errant suggestions
+    // flicker in and out of suggestion").
+    for (const cwd of chatFolders(newTabFolderSessions)) byPath.set(cwd, listed(cwd));
     if (newTab?.cwd) byPath.set(newTab.cwd, listed(newTab.cwd));
     // A No folder chat's private agent-home folder is no project: pickers fed from this list showed it
-    // as a bare UUID (cmux#53226).
-    return [...byPath.values()].filter((project) => !isAgentHome(project.cwd));
+    // as a bare UUID (cmux#53226). Nor is a peer's scratch folder.
+    return [...byPath.values()].filter((project) => !isInternalFolder(project.cwd));
   }, [newTabFolderSessions, newTab?.cwd, newTab?.projects, directProjects]);
   // Pickers order repositories by their newest folder: the newest chat's folder first.
   const newTabProjectList = useMemo(
@@ -11066,7 +11074,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const remote = new Map<string, Project>();
     for (const session of composerFolderSessions) {
       const peer = session.peer ?? (session.hostKind === "cloud" ? session.host : undefined);
-      if (!peer || typeof session.cwd !== "string" || !session.cwd || isAgentHome(session.cwd)) continue;
+      if (!peer || typeof session.cwd !== "string" || !session.cwd || isInternalFolder(session.cwd)) continue;
       const project = {
         cwd: session.cwd,
         label: projectLabel(session.cwd),
@@ -12807,6 +12815,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     shortcuts,
     setShell,
     inTabRow,
+    hasLivePresence,
+    nativeHeaderFallback,
+    setNativeHeaderFallback,
     header,
     soloTab,
     tabRow,
