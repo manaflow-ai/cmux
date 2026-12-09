@@ -159,12 +159,15 @@ struct Link {
     rtt_ms: u64,
     /// Bytes per second, each way.
     rate: u64,
+    /// Queue bytes beyond one bandwidth-delay product (`CMUX_CARRIER_QUEUE_EXTRA_KB`).
+    extra: u64,
 }
 
 impl Link {
     fn queue(self) -> u64 {
-        // A send buffer of one bandwidth-delay product plus 256 KiB, as TCP autotuning keeps.
-        self.rate * self.rtt_ms / 1000 + 256 * 1024
+        // A send buffer of one bandwidth-delay product plus 256 KiB by default, as TCP
+        // autotuning keeps.
+        self.rate * self.rtt_ms / 1000 + self.extra
     }
 }
 
@@ -1347,7 +1350,12 @@ fn link(rtt_ms: u64) -> Link {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(25 * 1024 * 1024);
-    Link { rtt_ms, rate }
+    let extra = std::env::var("CMUX_CARRIER_QUEUE_EXTRA_KB")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(256)
+        * 1024;
+    Link { rtt_ms, rate, extra }
 }
 
 /// The gate: one download over full lanes survives a carrier kill with every byte once.
