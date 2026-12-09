@@ -136,6 +136,13 @@ jobs:
           set -o pipefail
           echo "Commit: $SHA" >> "$GITHUB_STEP_SUMMARY"
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          # libtest runs one test per visible thread. A runner that sees many more threads than its cgroup cpu.max
+          # ran all 63 tests and their daemons at once, and the daemons answered past the 20 s/30 s deadlines
+          # (runs 48138557357, 48250166128, 48284870698). At most 8 tests, and no more than the CPU quota (floor 2).
+          if [[ -z "${RUST_TEST_THREADS:-}" ]]; then
+            threads="$(env -u CARGO_BUILD_JOBS bash "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh" --mib-per-job 512 --max 8 --cpu-quota --quota-floor 2 2>/dev/null || true)"
+            if [[ -n "$threads" ]]; then export RUST_TEST_THREADS="$threads"; echo "RUST_TEST_THREADS=$threads"; fi
+          fi
           rc=0
           timeout -k 30s 10m cargo test --locked -p acpmux --test transfer_cli --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/transfer_cli.log" || rc=$?
           if [[ "$rc" == 124 || "$rc" == 137 ]]; then
