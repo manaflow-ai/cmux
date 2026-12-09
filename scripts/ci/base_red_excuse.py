@@ -108,6 +108,9 @@ import urllib.request
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_expressions  # noqa: E402
 from collections import Counter
 from typing import Callable, NamedTuple
 
@@ -2404,7 +2407,7 @@ def _rendered_name_fits(template, name) -> bool:
     each expression rendered as some text. Matching more than one workflow job leaves workflow_step_names unsure."""
     if not isinstance(template, str) or not isinstance(name, str) or "${{" not in template:
         return False
-    parts = re.split(r"\$\{\{.*?\}\}", template)
+    parts = gh_expressions.EXPRESSION.split(template)[::2]
     return re.fullmatch(".*".join(map(re.escape, parts)), name, flags=re.DOTALL) is not None
 
 

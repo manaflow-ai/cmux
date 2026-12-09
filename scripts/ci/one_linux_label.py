@@ -39,6 +39,9 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_expressions  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 
 LABEL = "cmux-linux"
@@ -121,7 +124,7 @@ VALUE_KEYS = {
 }
 LINE = re.compile(
     r"^(?P<lead>\s*(?:-\s+)?)(?P<key>[\w-]+):(?P<sp>\s+)(?P<anchor>&\S+\s+)?"
-    r"(?P<expr>\$\{\{.*\}\})(?P<tail>\s*(?:#.*)?)$"
+    r"(?P<expr>\$\{\{[^\n]*\}\})(?P<tail>\s*(?:#.*)?)$"
 )
 JOB = re.compile(r"^  (?P<id>[\w-]+):\s*(?:#.*)?$")
 # The Linux arm of a mixed expression: `(fork && '<size>' || pool)`.

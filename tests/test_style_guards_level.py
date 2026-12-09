@@ -8,10 +8,14 @@ evaluates the one expression each workflow carries against the events it runs on
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import gh_expressions  # noqa: E402
+
 WORKFLOWS = {
     ".github/workflows/ci-web.yml": "CMUX_NEXT_STYLE_GUARDS_LEVEL",
     ".github/workflows/release-rails.yml": "CMUX_NEXT_STYLE_GUARDS_LEVEL",
