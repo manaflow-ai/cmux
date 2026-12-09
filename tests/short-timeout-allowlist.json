@@ -46,7 +46,6 @@
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Hibernation/BrowserHibernation.swift:swift-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeLinkPreviewProvider.swift:swift-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/ExternalOpenController.swift:swift-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
-    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Files/RemoteImagePolicy.swift:swift-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote/JoinConsent+App.swift:swift-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Server/LocalServerSource.swift:swift-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Server/ServerReachService.swift:swift-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
@@ -94,7 +93,6 @@
     "cmux-tui/crates/acpmux/src/cli/uniichat_agent.rs:rust-duration": {"count": 3, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "cmux-tui/crates/acpmux/src/cli/uniichat_login.rs:rust-duration": {"count": 1, "reason": "bound: the uniichat sign-in's connect and hello requests get 15 s and a failed wait is retried after a 2 s backoff; the long wait itself is 10 min and a failed sign-in says so and can be run again"},
     "cmux-tui/crates/acpmux/src/cloud_model_plane.rs:rust-duration": {"count": 2, "reason": "bound: 5 s for this Cloud VM's resolver to answer whether the model route's host resolves before a spawn; no answer starts the agent without the route (the person's own sign-in), the same as a host that does not resolve, and the answer is reused 10 s so a hung resolver costs one wait per burst (#45583)"},
-    "cmux-tui/crates/acpmux/src/cloud_rewind.rs:rust-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "cmux-tui/crates/acpmux/src/codex_cmux_entry.rs:rust-duration": {"count": 1, "reason": "bound: 2 s for `codex mcp get cmux` before a Codex launch; no answer is CmuxEntry::Unknown, which starts Codex with the person's config as it is, the same as a doubt, so a hung Codex CLI costs one launch 2 s and refuses nothing (#37003)"},
     "cmux-tui/crates/acpmux/src/codex_signed_out.rs:rust-duration": {"count": 1, "reason": "base-red catch-up 2026-11-25: added on base before this ratchet ran"},
     "cmux-tui/crates/acpmux/src/computer_use/client.rs:rust-duration": {"count": 3, "reason": "bound: 10 s socket read/write limits on this machine's own daemon (DAEMON_WAIT: one endpoint or machine-list request) and on a Computer Use worker's hello after the secret (HELLO_WAIT, cleared once it says hello); a miss is an Unreachable error the call's RETRY_BUDGET retries while the worker restarts (#37003)"},
@@ -150,9 +148,6 @@
     "cmux-tui/crates/acpmux/src/hub_carrier_pipe_host.rs:rust-duration": {"count": 2, "reason": "base-red catch-up 2026-11-28: added on base while this ratchet ran only on base pushes (feat PRs skip it without full-ci); remove or replace with liveness"},
     "cmux-tui/crates/acpmux/src/hub_carrier_placed.rs:rust-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "cmux-tui/crates/acpmux/src/hub_carrier_punch.rs:rust-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
-    "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/bwrap.rs:rust-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
-    "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/keeper.rs:rust-duration": {"count": 2, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
-    "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/proxy.rs:rust-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "cmux-tui/crates/acpmux/src/live_models/mod.rs:rust-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "cmux-tui/crates/acpmux/src/mcp_gateway.rs:rust-duration": {"count": 3, "reason": "base-red catch-up 2026-11-25: added on base before this ratchet ran"},
     "cmux-tui/crates/acpmux/src/memory_inbox.rs:rust-duration": {"count": 1, "reason": "base-red catch-up 2026-11-28: added on base while this ratchet ran only on base pushes (feat PRs skip it without full-ci); remove or replace with liveness"},
@@ -257,15 +252,6 @@
     "cmux-tui/crates/cmux-tui/src/cli/vm_tailnet/vault.rs:rust-duration": {"count": 1, "reason": "base-red catch-up 2026-11-28: added on base while this ratchet ran only on base pushes (feat PRs skip it without full-ci); remove or replace with liveness"},
     "cmux-tui/crates/cmux-tui/src/cli/vnc.rs:rust-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
     "cmux-tui/crates/cmux-tui/src/cli/wire.rs:rust-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
-    "cmux-tui/crates/cmux-tui/src/cli/wire/created_by_stamp.rs:rust-duration": {"count": 1, "reason": "base-red catch-up 2026-11-25: added on base before this ratchet ran"},
-    "webviews/src/agent-session/acpmux/autoResumeStatus.test.ts:ts-hard-timeout": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
-    "webviews/src/agent-session/acpmux/composer/imagePool.ts:ts-hard-timeout": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
-    "webviews/src/agent-session/acpmux/folderTrust.ts:ts-hard-timeout": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
-    "webviews/src/agent-session/acpmux/inlinePrompt.test.ts:ts-hard-timeout": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
-    "webviews/src/agent-session/acpmux/perf.ts:ts-hard-timeout": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
-    "webviews/src/agent-session/acpmux/promptDelivery.test.ts:ts-hard-timeout": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
-    "webviews/src/agent-session/acpmux/promptHeldForLink.test.ts:ts-hard-timeout": {"count": 1, "reason": "base-red catch-up 2026-11-28: added on base while this ratchet ran only on base pushes (feat PRs skip it without full-ci); remove or replace with liveness"},
-    "webviews/src/agent-session/acpmux/reconnectPrompt.test.ts:ts-hard-timeout": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
-    "webviews/src/agent-session/acpmux/spareRehearsal.tsx:ts-hard-timeout": {"count": 1, "reason": "base-red catch-up 2026-11-28: added on base while this ratchet ran only on base pushes (feat PRs skip it without full-ci); remove or replace with liveness"}
+    "cmux-tui/crates/cmux-tui/src/cli/wire/created_by_stamp.rs:rust-duration": {"count": 1, "reason": "base-red catch-up 2026-11-25: added on base before this ratchet ran"}
   }
 }

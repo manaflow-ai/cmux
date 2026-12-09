@@ -585,8 +585,8 @@ impl std::fmt::Display for Unsent {
 /// The most of a refused client's request read after its answer, and for how long, so a client
 /// still writing a long request finishes its write and reads the answer instead of a broken pipe.
 const UNSENT_DRAIN_BYTES: usize = 16 << 20;
-// timeout: a client reads the answer as soon as its write ends; one that never stops writing
-// holds this task no longer than this.
+// A client reads the answer as soon as its write ends; one that never stops writing
+// timeout: holds this task no longer than this.
 const UNSENT_DRAIN_WAIT: Duration = Duration::from_secs(2);
 
 /// Answer a call no owner took: one busy line (`busy: ...; nothing was started, retry after 2s`,

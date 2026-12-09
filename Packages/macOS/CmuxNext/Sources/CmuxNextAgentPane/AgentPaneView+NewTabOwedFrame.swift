@@ -87,6 +87,7 @@ extension AgentPaneView {
         if let trustRead = model.newTabOwedFrame.trustRead { return trustRead(body) }
         // task-owner: one question to the page per owed frame; ends with the page's answer, or at once without a page
         Task { [weak self] in
+            // timeout: the page bounds its own trust read; a page that never answers must not hold the new tab's frame
             _ = try? await self?.callPageScript("await window.cmuxAcpmuxTrustRead?.();", timeout: .seconds(2))
             body()
         }

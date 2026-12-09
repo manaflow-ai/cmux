@@ -151,8 +151,10 @@ fn notice(text: &str) {
         .stdout(cmux_process::Stdio::null())
         .stderr(cmux_process::Stdio::null())
         .spawn();
+    // timeout: a best-effort chat notice; a hung one is killed and the resize goes on
+    let notice_wait = Duration::from_secs(10);
     if let Ok(mut child) = child
-        && matches!(child.wait_timeout(Duration::from_secs(10)), Ok(None))
+        && matches!(child.wait_timeout(notice_wait), Ok(None))
     {
         let _ = child.kill();
         let _ = child.wait();

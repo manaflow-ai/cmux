@@ -46,6 +46,7 @@ pub(crate) const ROUTES_JSON: &str = include_str!("ui_goto/routes.json");
 /// Each control request; a fixture seed (`seed_rows` of a long chat) can take seconds.
 const STEP_TIMEOUT: Duration = Duration::from_secs(45);
 /// How long the screen may take to become the route's after its last step.
+// timeout: a screen not shown by then fails the goto with the screen it found
 const ARRIVE_DEADLINE: Duration = Duration::from_secs(15);
 const ARRIVE_POLL: Duration = Duration::from_millis(250);
 /// A window shot waits for the main actor, which a loaded capture Mac holds past 2 s.

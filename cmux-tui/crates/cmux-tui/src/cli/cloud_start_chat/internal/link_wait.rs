@@ -173,6 +173,7 @@ fn attach(
 /// The longest a link send waits for each answer before its prompt (`identify`, `agent-session-attach`, a setting):
 /// the daemon answers those at once or with its own 5 s `agent_session.timeout`, and a NotSent costs only the exec
 /// route's send. The prompt's acceptance keeps the rest of the send's wait (up to 30 s on a just-started chat).
+// timeout: the daemon answers these at once or within its own 5 s; see above
 pub(crate) const BEFORE_PROMPT_WAIT: Duration = Duration::from_secs(3);
 
 /// The longest prompt the daemon's `agent-session-prompt` takes (spec: 64 KiB).

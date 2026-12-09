@@ -134,6 +134,7 @@ pub const GITHUB_LOGIN_ARGS: [&str; 7] =
 pub const OUTPUT_CAP: usize = 64 * 1024;
 /// How long `finish` waits, after the CLI exited, for its stdout and stderr to be read to their
 /// end (a child it left behind may hold them open).
+// timeout: the CLI already exited; only a child it left behind can hold its pipes open
 pub const OUTPUT_DRAIN_WAIT: Duration = Duration::from_secs(2);
 /// How long a sign-in lives (Codex's device code expires in 15 minutes).
 pub const EXPIRY: Duration = Duration::from_secs(15 * 60);

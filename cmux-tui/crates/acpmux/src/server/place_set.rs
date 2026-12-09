@@ -650,6 +650,7 @@ async fn between_turns(
         }
         waited = true;
         cancel.stop()?;
+        // timeout: a wake pace between stop requests; TURN_WAIT bounds the whole wait
         let _ = tokio::time::timeout(Duration::from_millis(500), cancel.wake.notified()).await;
     }
     cancel.stop()?;

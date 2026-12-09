@@ -858,8 +858,8 @@ const DIRECT_READ_BYTES: usize = 8 << 20;
 const DIRECT_PAGE_BYTES: u64 = 4 << 20;
 
 /// How long a carrier read waits for its answer before the hub message takes over.
-// timeout: the hub message after it still has its own READ_WAIT; a page is one round trip.
 #[cfg(feature = "hub-carrier")]
+// timeout: the hub message after it still has its own READ_WAIT; a page is one round trip.
 const DIRECT_WAIT: Duration = Duration::from_secs(15);
 
 #[cfg(feature = "hub-carrier")]

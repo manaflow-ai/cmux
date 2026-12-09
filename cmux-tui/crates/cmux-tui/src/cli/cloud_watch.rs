@@ -11,6 +11,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use super::{cloud_pair_invite_watch, cloud_wire_watch};
 
+// timeout: bounds only the WebSocket handshake; the open stream has no deadline
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub(super) type Socket =
