@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48342787176",
+  "recorded_at": "2026-12-09T16:08:15Z",
+  "reason": "cmux-tui aa7d7ef71152 changes the image's cmux-tui (pinned fcd30374947e)",
+  "dry_run": false,
+  "cmux_tui": "aa7d7ef71152823fb56e472af482e630d315d70a",
+  "fixes": [
+    {
+      "sha": "aa7d7ef71152823fb56e472af482e630d315d70a",
+      "mergedAt": "2026-12-09T15:14:05Z",
+      "subject": "layout cache: a chat render seed's launch verdict in Rust (seed_use) (#78509)"
+    },
+    {
+      "sha": "e660bd2e91f5893166c37c19ada9c58e18310ffd",
+      "mergedAt": "2026-12-09T15:06:58Z",
+      "subject": "apps_store tests: a 60 s reply bound, and a timeout names the request (#78560)"
+    },
+    {
+      "sha": "84b3bf144bdf7809ab15793ad5fef8fd140b5089",
+      "mergedAt": "2026-12-09T15:06:05Z",
+      "subject": "acpmux layers: host_broker_forward is a base module; ratchet 432 -> 430 (#78332)"
+    },
+    {
+      "sha": "c8d7255b2d4d7d558d5dc4d4231d32a6d5e36704",
+      "mergedAt": "2026-12-09T15:02:15Z",
+      "subject": "acpmux: refuse a remote chat whose program lies in its folder at admission; session restart --cwd (#78557)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-09T16:08:15Z",
+    "snapshot_id": "sh-44862b71b7ba4a428412e94be042e69d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48342787176): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3f670c77e160dee8d93b09fa72a3b82942c528b8",
+    "image": "cloud-native-auto-aa7d7ef7-48342787176-1",
+    "revision": "ci-48342787176-1",
+    "at": "2026-12-09T16:08:15Z"
+  },
+  "rolled_back": false
+}
