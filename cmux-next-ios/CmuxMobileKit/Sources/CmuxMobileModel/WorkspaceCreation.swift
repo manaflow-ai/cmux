@@ -228,6 +228,22 @@ public struct WorkspaceCreationNotice: Hashable, Sendable {
     }
 }
 
+/// Why a new tab can't be made on a Mac right now: only what the phone physically can't do (no
+/// link, the workspace not listed yet), never a phone-only rule. The strip's (+) stays shown and
+/// a tap says this instead of making a tab.
+public enum NewTabBlock: Hashable, Sendable {
+    /// No link to the Mac and nothing dialing it.
+    case notConnected
+    /// The link is down and being redialed.
+    case reconnecting
+    /// The Mac's presence says it is offline.
+    case offline
+    /// The link is up but the Mac's list for this workspace isn't served yet.
+    case loading
+    /// The account's session was revoked; nothing redials until sign-in.
+    case signedOut
+}
+
 /// A tab the phone can open in a workspace on its Mac.
 public enum NewTabKind: Hashable, Sendable {
     case terminal
@@ -433,6 +449,9 @@ public protocol WorkspaceCreationBackend: AnyObject {
     /// Tab kinds the phone shows but can't open on `macID` now, each with why (an
     /// older Mac without browser streaming, agents not connected yet).
     func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)]
+    /// Why no new tab can be made on `macID` now (nil: it can). Asked when (+) is tapped with
+    /// no kind to offer; a link left idle is redialed by the asking.
+    func newTabBlock(on macID: String) -> NewTabBlock?
     /// The Mac's agents and models for a new agent chat, with what the Mac can't run now.
     func agentCatalog(on macID: String) async throws -> AgentCatalog
     /// Opens a tab on the Mac and returns it once the Mac lists it.
@@ -541,6 +560,7 @@ extension WorkspaceCreationBackend {
     }
     public func tabKinds(on macID: String) -> [NewTabKind] { [] }
     public func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)] { [] }
+    public func newTabBlock(on macID: String) -> NewTabBlock? { canManage(on: macID) ? nil : .notConnected }
     public func agentCatalog(on macID: String) async throws -> AgentCatalog {
         throw WorkspaceCreationError("Not connected to this Mac")
     }
@@ -1200,9 +1220,24 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// The kinds it shows but can't open, with why (an older Mac, agents not up).
     public var unavailable: [(kind: NewTabKind, reason: String)] = []
 
-    public func tabKinds(on macID: String) -> [NewTabKind] { kinds }
+    /// A link state that makes no tab (`CMUX_MOBILE_MOCK_LINK`, `MockStripMac`'s `link-*`
+    /// actions): the Mac then offers no kind, as a live Mac without a link does. Observed, as a
+    /// live link's phase is, so (+)'s menu follows it.
+    public var blocked: NewTabBlock? {
+        get { link.blocked }
+        set { link.blocked = newValue }
+    }
+    private let link = MockLink()
 
-    public func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)] { unavailable }
+    @Observable @MainActor final class MockLink {
+        var blocked: NewTabBlock?
+    }
+
+    public func tabKinds(on macID: String) -> [NewTabKind] { blocked == nil ? kinds : [] }
+
+    public func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)] { blocked == nil ? unavailable : [] }
+
+    public func newTabBlock(on macID: String) -> NewTabBlock? { blocked }
 
     /// What `agentCatalog` answers: the catalog, none (`empty`), a refusal (`failed`), or the
     /// catalog after `catalogDelay` (`slow`, the loading state).
@@ -1268,6 +1303,7 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     /// Mock mode only: the tab exists in the mock store alone.
     public func createTab(_ kind: NewTabKind, in workspace: Workspace) async throws -> WorkspaceTab {
+        if blocked != nil { throw WorkspaceCreationError("Not connected to this Mac") }
         try await settle()
         if let message = failNextTab {
             failNextTab = nil
