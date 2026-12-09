@@ -1799,6 +1799,10 @@ path = "tests/test_ci_helper_prebuild_lifecycle.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_killpg_tolerates_eperm.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_verification_receipt.py"
 lane = "linux-guard"
 
@@ -1978,6 +1982,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_linux_runs_on_no_variable.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_runner_vocabulary.py"
 lane = "linux-guard"
 
 [[test]]
@@ -2431,6 +2439,14 @@ path = "tests/test_ci_fast_checks_cargo_workspace.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fast_checks_cargo_mem_clamp.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fast_checks_cargo_disk_room.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_signing_runner_claim.py"
 lane = "linux-guard"
 
@@ -2698,4 +2714,28 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_guards_local_venv.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_sparse_sibling_import_lint.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_gate_job_names.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_owned_linux_spill.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_apt_ensure.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cla_guard_lander_successor.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_no_provider_named_runs_on.py"
 lane = "linux-guard"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The queue janitor watchdog watches the sweep's label from off it, and recovers it.
 
-ci-queue-janitor.yml's scheduled sweep runs on the one-job repair VM cmux-gcp-repair-jit-x64; a dispatch with the
+ci-queue-janitor.yml's scheduled sweep runs on the one-job repair VM cmux-need-secret-repair; a dispatch with the
 boolean input on_fleet runs one sweep on cmux-fleet-linux-x64 instead. The repository variable that used to move it
 (CI_QUEUE_JANITOR_ON_FLEET, cmux#47877) is gone: no Linux runs-on reads a variable (goal linux-pickers-gone). The
 watchdog (ci-queue-janitor-watchdog.yml) alerts when no sweep has published a snapshot: it must name the label the
@@ -55,7 +55,7 @@ def watch_job() -> dict:
 class WatchdogFollowsTheSweep(unittest.TestCase):
     def test_it_watches_the_label_the_scheduled_sweep_runs_on(self) -> None:
         self.assertEqual(watch_job()["env"]["LABEL"], evaluate(sweep_runs_on()))
-        self.assertEqual(evaluate(sweep_runs_on()), "cmux-gcp-repair-jit-x64")
+        self.assertEqual(evaluate(sweep_runs_on()), "cmux-need-secret-repair")
         # Not vacuous: the input moves one sweep to the label the watchdog runs on.
         self.assertEqual(evaluate(sweep_runs_on(), on_fleet=True), "cmux-fleet-linux-x64")
 

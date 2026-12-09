@@ -67,7 +67,11 @@
 export const SOURCE = 'feat-cmux-next';
 export const TARGET = 'nightly-next';
 export const GATE_WORKFLOW = '.github/workflows/cmux-next.yml';
-export const GATE_JOB = 'cmux-next Release compile (Xcode 26)';
+// The exact Release compile jobs that gate a feat-cmux-next commit. The fleet job is what
+// runs on feat-cmux-next pushes now; the Xcode 26 name is kept so a run from before the rename still counts.
+// The 2026-12-06 rename to the fleet name stalled NIGHTLY silently: this list named only the old job.
+export const GATE_JOBS = ['cmux-next fleet Release compile', 'cmux-next Release compile (Xcode 26)'];
+export const GATE_JOB = GATE_JOBS[0];
 export const ACK_ENVIRONMENT = 'release-surface-ack';
 export const G3_G4_SKIPPED = 'skipped: no approval needed';
 const BOT_LOGINS = new Set(['web-flow', 'github-actions[bot]', 'GitHub']);
@@ -302,6 +306,34 @@ export async function fetchTreeMarker(sha, { fetchImpl = globalThis.fetch, now =
 export const TREE_AT_INSTALL_LINE = 'NIGHTLY_NEXT_TREE_AT_INSTALL: v1';
 export const NIGHTLY_WORKFLOW_PATH = '.github/workflows/nightly.yml';
 
+// G7: the golden Release compile (nightly-golden-compile.yml on feat-cmux-next, scripts/ci/nightly_golden.py)
+// sets this status on each commit it compiled and moves refs/golden/compile forward on success.
+// Only a red verdict holds a commit back; one still compiling or never compiled is promoted (RFD 0217).
+// The tick (request-nightly-next.sh golden_compiled) already took only a golden commit, but a dispatch
+// to this guard did not check: on 2026-12-06 a manual promote of 51c9810f38 (run 47629864068),
+// a commit with no golden status, shipped the Release compile break of 569eca77 (#74919).
+export const GOLDEN_STATUS = 'nightly-golden/compile';
+export const GOLDEN_REF = 'golden/compile';
+
+// { ref(): the refs/golden/compile commit or null when the ref does not exist (no golden gate yet),
+//   state(sha): the latest GOLDEN_STATUS state of sha or null }. Both throw on a failed read.
+export function goldenReader(github, owner, repo) {
+  return {
+    ref: async () => {
+      try {
+        return (await github.rest.git.getRef({ owner, repo, ref: GOLDEN_REF })).data.object.sha;
+      } catch (error) {
+        if (error.status === 404) return null;
+        throw error;
+      }
+    },
+    state: async (sha) => {
+      const { data } = await github.rest.repos.listCommitStatusesForRef({ owner, repo, ref: sha, per_page: 100 });
+      return (data || []).find((status) => status.context === GOLDEN_STATUS)?.state || null;
+    },
+  };
+}
+
 // Reads <sha>'s nightly.yml: its text, or throws.
 export function workflowReader(github, owner, repo) {
   return async (sha) => {
@@ -388,7 +420,7 @@ async function admitted(github, owner, repo, sha, { attempts, delayMs, sleep, co
       const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
         owner, repo, run_id: run.id, filter: 'latest', per_page: 100,
       });
-      if (jobs.some((job) => job.status === 'completed' && job.name === GATE_JOB && job.conclusion === 'success')) {
+      if (jobs.some((job) => job.status === 'completed' && GATE_JOBS.includes(job.name) && job.conclusion === 'success')) {
         return true;
       }
     }
@@ -411,6 +443,9 @@ async function newestGreenSourceCommit(github, owner, repo, targetSha, excludeSh
   });
   const ordered = [...runs].sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0) || Number(b.id) - Number(a.id));
   const green = [];
+  // Loud failure: a completed gate run whose jobs match no GATE_JOBS name means the gate was renamed.
+  // Skipping silently is what stalled NIGHTLY on 2026-12-06, so this throws (the promote job goes red).
+  const unmatched = [];
   for (const run of ordered) {
     const candidate = run.head_sha;
     if (!candidate || candidate === excludeSha || run.event !== 'push' || run.head_branch !== SOURCE ||
@@ -427,7 +462,13 @@ async function newestGreenSourceCommit(github, owner, repo, targetSha, excludeSh
     const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
       owner, repo, run_id: run.id, filter: 'latest', per_page: 100,
     });
-    if (jobs.some((job) => job.status === 'completed' && job.name === GATE_JOB && job.conclusion === 'success')) green.push(candidate);
+    if (jobs.some((job) => job.status === 'completed' && GATE_JOBS.includes(job.name) && job.conclusion === 'success')) green.push(candidate);
+    else if (run.status === 'completed' && run.conclusion === 'success' && jobs.length > 0 && !jobs.some((job) => GATE_JOBS.includes(job.name))) {
+      unmatched.push(...jobs.map((job) => job.name));
+    }
+  }
+  if (green.length === 0 && unmatched.length > 0) {
+    throw new Error(`GATE JOB NAME MISMATCH: no job in ${GATE_WORKFLOW} matches any of GATE_JOBS ${JSON.stringify(GATE_JOBS)}; the gate run jobs were ${JSON.stringify([...new Set(unmatched)])}. Update GATE_JOBS in scripts/ci/promote-nightly-next.mjs.`);
   }
   if (green.length === 0) return null;
   // Run creation time is not commit order: reruns and delayed workflow runs
@@ -723,7 +764,7 @@ export async function decide({
   github, owner, repo, sha, surfaceText, core, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   debounce = false, minIntervalHours = 0, admissionAttempts = 6, admissionDelayMs = 5000, now = () => Date.now(),
   verifyTrain = null, requireReleaseCompile = false, requireApproval = false, readTreeMarker = fetchTreeMarker,
-  readWorkflow = null,
+  readWorkflow = null, readGolden = null,
 }) {
   if (!/^[0-9a-f]{40}$/.test(sha)) return refuse(`promote_nightly_next_sha must be 40 lowercase hex characters, got ${sha}`);
 
@@ -780,6 +821,48 @@ export async function decide({
       sha = fallback;
       if (!(await admitted(github, owner, repo, sha, { attempts: 1, delayMs: 0, sleep, core }))) {
         return refuse(`${sha} lost its successful "${GATE_JOB}" result while promotion was being decided`);
+      }
+    }
+
+    // G7: a green golden Release compile of this exact commit, or else refs/golden/compile when it is an
+    // ancestor of the request (the newest commit known to compile). A missing refs/golden/compile refuses:
+    // a commit with no golden pass never promotes (569eca77 shipped that way).
+    const golden = readGolden || goldenReader(github, owner, repo);
+    let goldenHead;
+    try {
+      goldenHead = await golden.ref();
+    } catch (error) {
+      return refuse(`refs/${GOLDEN_REF} cannot be read (${error.status || error.message}); nothing promoted`);
+    }
+    if (!goldenHead) {
+      return refuse(`refs/${GOLDEN_REF} does not exist, so no commit has a recorded ${GOLDEN_STATUS} pass; nothing promoted`);
+    }
+    if (goldenHead !== sha) {
+      let state;
+      try {
+        state = await golden.state(sha);
+      } catch (error) {
+        return refuse(`the ${GOLDEN_STATUS} status of ${sha} cannot be read (${error.status || error.message}); nothing promoted`);
+      }
+      // RFD 0217 (one build per commit; Leo, 2026-12-08: "is anything building?"): a commit whose golden compile
+      // has not finished (pending, or never ran because a newer push superseded it) is promoted itself, at once.
+      // Its nightly's own Release compile is its compile check, and a red one publishes nothing. Waiting cost a
+      // Mac queue plus a second 10-18 min compile of the same commit before every NIGHTLY. Only a red golden
+      // verdict (failure, error) still falls back to refs/golden/compile.
+      if (state !== 'success' && state !== 'failure' && state !== 'error') {
+        core?.notice?.(`${sha} has no ${GOLDEN_STATUS} verdict yet (${state || 'none'}); promoting it without waiting: its nightly's own Release compile is the compile check and a red one publishes nothing.`);
+      } else if (state !== 'success') {
+        let relation;
+        try {
+          relation = (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${goldenHead}...${sha}` })).data.status;
+        } catch (error) {
+          return refuse(`${sha} has no green ${GOLDEN_STATUS} and refs/${GOLDEN_REF} (${goldenHead}) cannot be compared with it (${error.status || error.message})`);
+        }
+        if (relation !== 'ahead') {
+          return refuse(`${sha} has no green ${GOLDEN_STATUS} (${state || 'none'}) and refs/${GOLDEN_REF} (${goldenHead}) is not its ancestor (compare status ${relation}); nothing promoted`);
+        }
+        core?.notice?.(`${sha} has no green ${GOLDEN_STATUS} (${state || 'none'}); promoting refs/${GOLDEN_REF} ${goldenHead}, the newest commit known to compile.`);
+        sha = goldenHead;
       }
     }
   }

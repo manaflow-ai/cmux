@@ -69,7 +69,7 @@ jobs:
     # owned Macs, and glaeda keeps ios-streamed-validate's `validate`, the
     # same shape, on Blacksmith.
     needs: resolve-ref
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 5
     # Reads the queue janitor's pool snapshot (e2e_runner_pool.py's budget)
     # and the owned runners through the routing App's own budget.
@@ -90,7 +90,9 @@ jobs:
           sparse-checkout: |
             scripts/ci/e2e_runner_pool.py
             scripts/ci/pr_runner_pool.py
+            scripts/ci/warm_distance.py
             scripts/ci/simple_pool_picker.py
+            scripts/ci/mac_grants.py
             .github/actions/app-token-spread/
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -146,7 +148,7 @@ jobs:
             --owned-slots "$OWNED_SLOTS" \
             --pr-xcode-app "$PR_XCODE_APP")" || label=""
           case "$label" in
-            glaeda-*) ;;
+            glaeda-*|mac-std|mac-light|mac-gui) ;;
             *) echo "No owned Mac free now (picker said '${label:-nothing}'); Blacksmith macOS 15 takes the job."; label="" ;;
           esac
           echo "label=$label" >> "$GITHUB_OUTPUT"

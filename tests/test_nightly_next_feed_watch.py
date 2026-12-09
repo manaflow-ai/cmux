@@ -295,6 +295,9 @@ class QueuedGateTests(unittest.TestCase):
     def test_watches_the_promotion_gate_and_the_publish_gate(self):
         self.assertIn(("cmux-tui-artifacts.yml", "feat-cmux-next"), watch.GATE_RUNS)
         self.assertIn(("nightly.yml", "nightly-next"), watch.GATE_RUNS)
+        # 2026-12-08: the golden verdict and the tick queued on starved labels and nothing paged.
+        self.assertIn(("nightly-golden-compile.yml", "feat-cmux-next"), watch.GATE_RUNS)
+        self.assertIn(("nightly-next-tick.yml", "main"), watch.GATE_RUNS)
 
     def test_a_stale_feed_names_the_queued_gate_in_the_alarm(self):
         stage = watch.Stage(True, 1.0, NOW - dt.timedelta(hours=1), "Nothing was promoted.")

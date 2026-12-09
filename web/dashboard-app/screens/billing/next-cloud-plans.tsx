@@ -37,10 +37,12 @@ export function NextCloudPlans({ next, returnTo }: { readonly next: NextCloudBil
               <h3 className="text-sm font-medium">{t(`names.${card.offer.id}`)}</h3>
               {card.current ? <Badge>{t("current")}</Badge> : null}
             </div>
-            <p className="mt-2">
-              <span className="text-lg font-medium tabular-nums">{`$${formatUsd(card.offer.priceUsdPerMonth)}`}</span>{" "}
-              <span className="text-xs text-muted">{t("perMonth")}</span>
-            </p>
+            {card.priceUsdPerMonth !== null ? (
+              <p className="mt-2">
+                <span className="text-lg font-medium tabular-nums">{`$${formatUsd(card.priceUsdPerMonth)}`}</span>{" "}
+                <span className="text-xs text-muted">{t("perMonth")}</span>
+              </p>
+            ) : null}
             <ul className="mt-3 space-y-1 text-xs text-muted">
               <li>{t("features.includedMinutes", { minutes: card.offer.includedMachineMinutes })}</li>
               <li>{t("features.running", { count: card.offer.maxRunningMachines })}</li>

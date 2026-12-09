@@ -11,8 +11,8 @@ first can land on a shared, reused VM, where its secret could outlive the job. T
 after it.
 
 So after the fork branch (a fork keeps the literal 'ubuntu-24.04'), and after any fork-PR clause that yields
-'ubuntu-24.04', the runs-on chain must yield a cmux-gcp-*-jit-x64 label first. On main no Linux `runs-on` reads a
-variable (#53905), so the jobs moved here name the label literally: `<fork branch> || 'cmux-gcp-secret-jit-x64' }}`.
+'ubuntu-24.04', the runs-on chain must yield a cmux-need-* label first. On main no Linux `runs-on` reads a
+variable (#53905), so the jobs moved here name the label literally: `<fork branch> || 'cmux-need-secret' }}`.
 Jobs that already led with their own JIT label (repair, PR control, gate, nightly, queue) keep it.
 
 EXCEPTIONS lists the jobs that stay where they are, each with its reason. The test also fails when an exception is no
@@ -28,7 +28,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
-SECRET_JIT_LABEL = "cmux-gcp-secret-jit-x64"  # cmuxterm-hq runner_pool.py SECRET_JIT_LABEL
+SECRET_JIT_LABEL = "cmux-need-secret"  # cmuxterm-hq runner_pool.py SECRET_JIT_LABEL
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 SECRET = re.compile(r"secrets\.(?!GITHUB_TOKEN\b)[A-Za-z_]+|create-github-app-token|secrets\[")
 # A signing step: a signing tool, a gpg/openssl/ssh-keygen signing flag, or a signing key, certificate or password.
@@ -40,13 +40,13 @@ SIGN = re.compile(
     r"|\b[A-Z0-9_]*(?:SIGNING|_SIGN)_?(?:KEY|CERT|CERTIFICATE|PASSWORD|PASSPHRASE|P12)(?:_[A-Z0-9]+)*\b"
     r"|\b[A-Z0-9_]*PRIVATE_KEY\b|\b[A-Z0-9_]*_P12(?:_[A-Z0-9_]+)?\b")
 # A Linux runner label: hosted and Blacksmith Ubuntu, the GCP fleet, cmux-linux, or a RUNNER_POOLS linux key.
-LINUX_LABEL = re.compile(r"ubuntu-[0-9a-z.]+|blacksmith-\d+vcpu-ubuntu-\d+(?:-arm)?|cmux-gcp-[a-z0-9-]+-x64"
-                         r"|cmux-linux|cmux-fleet-linux(?:-[a-z0-9-]+)?")
+LINUX_LABEL = re.compile(r"ubuntu-[0-9a-z.]+|blacksmith-\d+vcpu-ubuntu-\d+(?:-arm)?|cmux-need-[a-z0-9-]+"
+                         r"|cmux-linux(?:-\d+vcpu)?|cmux-fleet-linux(?:-[a-z0-9-]+)?")
 LINUX_POOL = re.compile(r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_\w+")
 # A Mac selector: macOS labels, the owned glaeda Macs, or the CI_NIGHTLY_* Mac runner variables.
 MAC = re.compile(r"macos|cmux-mac|glaeda-|vars\.CI_NIGHTLY_(?:MINI|SIGN_RUNNER|ONLY_RUNNER)\b", re.I)
 SKIP_SWITCH = f"vars.CI_SECRET_SKIP_FLEET != '1' && '{SECRET_JIT_LABEL}'"
-JIT_LABEL = re.compile(r"'cmux-gcp-[a-z-]+-jit-x64'")
+JIT_LABEL = re.compile(r"'cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*'")
 LABEL_LITERAL = re.compile(r"'([a-z0-9][a-z0-9.-]*)'")
 
 AD_HOC_SIGN = ("runs rcodesign/codesign ad hoc and holds no secret; it stays on Leo's #49325 CI_OVERFLOW_LINUX "
@@ -73,6 +73,20 @@ EXCEPTIONS = {
                                     ("rcodesign-parity-proof.yml", "rcodesign"),
                                     ("rcodesign-parity-proof.yml", "compare"))},
 }
+
+
+# A release or signing secret: the release App (CMUX_RELEASE_APP_*), App Store Connect, notary, Apple, Sparkle or
+# signing credentials, or a release, signing, promote or notarization environment, which holds such secrets.
+RELEASE_SECRET = re.compile(
+    r"secrets\.(?:CMUX_RELEASE_APP\w*|\w*(?:SIGN|NOTAR|APPLE|_P12|PRIVATE_KEY|SPARKLE|ASC_|RELEASE)\w*)")
+RELEASE_ENVIRONMENT = re.compile(r"release|sign|promote|notar")
+# The owned labels a release job may yield: the two one-job JIT labels that may hold the release App key (cmuxterm-hq
+# tools/fleet-reconcilers/owned_first.json keeps both off the owned boxes; runner_pool.py serves both from jit_only
+# one-job VMs, SPOT_AFTER_WAIT_LABELS alike). The nightly's own control jobs take the nightly one, which the scaler ranks
+# NIGHTLY_PRIORITY: on the secret one they queued FIFO behind ~116 PR jobs (p50 45.9 min, 2026-12-06 06:30-08:30Z) and
+# every 15-min tick was cancelled before decide-main started. Every other one-job JIT label stays refused.
+KEY_JIT_LABELS = frozenset({SECRET_JIT_LABEL, "cmux-need-secret-nightly"})
+RELEASE_LABELS = KEY_JIT_LABELS | {"ubuntu-24.04"}
 
 
 def top_level_operands(expression: str) -> list[str]:
@@ -145,6 +159,22 @@ def secret_linux_jobs():
                 yield path.name, job_id, runs_on
 
 
+def release_linux_jobs():
+    """(file, job id, job) for each Linux job holding a release or signing secret or a release environment."""
+    for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        document = yaml.safe_load(path.read_text())
+        if not isinstance(document, dict):
+            continue
+        for job_id, job in (document.get("jobs") or {}).items():
+            if not isinstance(job, dict) or "uses" in job or not isinstance(job.get("runs-on"), str):
+                continue
+            if not is_linux(job["runs-on"]):
+                continue
+            environment = job.get("environment")
+            environment = str((environment.get("name") if isinstance(environment, dict) else environment) or "")
+            if RELEASE_SECRET.search(yaml.safe_dump(job)) or RELEASE_ENVIRONMENT.search(environment):
+                yield path.name, job_id, job
+
 def leads_with_jit(runs_on: str) -> bool:
     """True when RUNS_ON is a JIT label, or its first operand after the fork and fork-PR branches yields one."""
     if runs_on.strip() == SECRET_JIT_LABEL:
@@ -180,18 +210,38 @@ class SecretJobsSecretJitTest(unittest.TestCase):
         self.assertTrue(leads_with_jit(FORK_BRANCH + operand + "'blacksmith-4vcpu-ubuntu-2404' }}"))
         self.assertTrue(leads_with_jit(FORK_BRANCH + fork_pr + operand + "'blacksmith-4vcpu-ubuntu-2404' }}"))
         self.assertTrue(leads_with_jit(
-            FORK_BRANCH + "github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}"))
+            FORK_BRANCH + "github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'blacksmith-2vcpu-ubuntu-2404' }}"))
         self.assertTrue(leads_with_jit(FORK_BRANCH + f"'{SECRET_JIT_LABEL}' }}}}"))
         self.assertFalse(leads_with_jit(FORK_BRANCH + "'blacksmith-4vcpu-ubuntu-2404' }}"))
         self.assertFalse(leads_with_jit("blacksmith-4vcpu-ubuntu-2404"))
         self.assertFalse(leads_with_jit("ubuntu-24.04"))
         self.assertFalse(leads_with_jit(FORK_BRANCH + "'blacksmith-4vcpu-ubuntu-2404' }}"))
-        self.assertFalse(leads_with_jit(FORK_BRANCH + "vars.LINUX_RUNNER || 'cmux-gcp-secret-jit-x64' }}"))
+        self.assertFalse(leads_with_jit(FORK_BRANCH + "vars.LINUX_RUNNER || 'cmux-need-secret' }}"))
         self.assertFalse(leads_with_jit(
             "${{ " + operand + "'blacksmith-4vcpu-ubuntu-2404' }}"))  # no fork branch
         self.assertFalse(leads_with_jit(
-            FORK_BRANCH + "vars.X != '1' && 'cmux-fleet-linux-x64' || 'cmux-gcp-repair-jit-x64' }}"))
+            FORK_BRANCH + "vars.X != '1' && 'cmux-fleet-linux-x64' || 'cmux-need-secret-repair' }}"))
 
+
+    def test_release_jobs_take_only_a_key_jit_label(self) -> None:
+        """A job with a release or signing secret yields only a key-holding one-job JIT label, on every attempt."""
+        offenders = []
+        for name, job_id, job in release_linux_jobs():
+            stray = sorted(label for label in runner_labels(owner_selector(job["runs-on"]))
+                           if label not in RELEASE_LABELS and JIT_LABEL.fullmatch(f"'{label}'"))
+            if stray:
+                offenders.append(f"{name} {job_id}: {stray}")
+        self.assertEqual(offenders, [], f"release and signing jobs must ask only for {sorted(KEY_JIT_LABELS)}")
+        self.assertIn(("nightly.yml", "promote-nightly-next"), {(n, j) for n, j, _ in release_linux_jobs()})
+
+    def test_release_detector(self) -> None:
+        for body in ("APP_ID: ${{ secrets.CMUX_RELEASE_APP_ID }}", "k: ${{ secrets.ASC_API_KEY_P8_BASE64 }}",
+                     "k: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}", "k: ${{ secrets.SPARKLE_PRIVATE_KEY }}"):
+            self.assertTrue(RELEASE_SECRET.search(body), body)
+        for body in ("k: ${{ secrets.GITHUB_TOKEN }}", "k: ${{ secrets.CMUX_BOT_APP_ID }}", "k: ${{ secrets.R2_KEY }}"):
+            self.assertFalse(RELEASE_SECRET.search(body), body)
+        for env in ("release", "release-next", "nightly-next-promote", "release-surface-ack"):
+            self.assertTrue(RELEASE_ENVIRONMENT.search(env), env)
 
     def test_pr_gate_jobs_stay_warm(self) -> None:
         """A PR-gate job must not wait for a JIT VM's boot, and its secret steps must stay optional."""

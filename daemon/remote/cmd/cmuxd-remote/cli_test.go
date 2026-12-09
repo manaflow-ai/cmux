@@ -626,8 +626,9 @@ func TestCLISocketEnvVar(t *testing.T) {
 
 func TestCLIV2FlagMapping(t *testing.T) {
 	// Verify that --workspace gets mapped to workspace_id in params
-	dir := t.TempDir()
-	sockPath := filepath.Join(dir, "cmux.sock")
+	// A Unix socket path must fit sun_path (104 bytes on macOS); t.TempDir()
+	// under a long runner TMPDIR does not, so bind fails with EINVAL.
+	sockPath := makeShortUnixSocketPath(t)
 
 	receivedParamsCh := make(chan map[string]any, 1)
 	ln, err := net.Listen("unix", sockPath)
@@ -1110,8 +1111,9 @@ func TestParseFlagsCollectsKnownFlagsAndPositionalArgs(t *testing.T) {
 
 func TestCLIEnvVarDefaults(t *testing.T) {
 	// Test that CMUX_WORKSPACE_ID and CMUX_SURFACE_ID are used as defaults
-	dir := t.TempDir()
-	sockPath := filepath.Join(dir, "cmux.sock")
+	// A Unix socket path must fit sun_path (104 bytes on macOS); t.TempDir()
+	// under a long runner TMPDIR does not, so bind fails with EINVAL.
+	sockPath := makeShortUnixSocketPath(t)
 
 	receivedParamsCh := make(chan map[string]any, 1)
 	ln, err := net.Listen("unix", sockPath)

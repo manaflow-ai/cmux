@@ -5,13 +5,17 @@ import { config as proxyConfig } from "../proxy";
 import { GET } from "../app/api/apple-app-site-association/route";
 
 describe("apple-app-site-association", () => {
-  test("names the App Store and TestFlight cmux iOS apps for the agent and screen link pages", async () => {
+  test("names the App Store, TestFlight and public beta cmux iOS apps for the agent and screen link pages", async () => {
     const response = GET();
     expect(response.headers.get("content-type")).toContain("application/json");
     const body = await response.json();
     expect(body.applinks.details).toEqual([
       {
-        appIDs: ["7WLXT3NR37.com.cmux.app", "7WLXT3NR37.dev.cmux.app.internal"],
+        appIDs: [
+          "7WLXT3NR37.com.cmux.app",
+          "7WLXT3NR37.dev.cmux.app.internal",
+          "7WLXT3NR37.com.cmux.app.beta",
+        ],
         components: [
           { "/": "/deeplink/agent" },
           { "/": "/*/deeplink/agent" },

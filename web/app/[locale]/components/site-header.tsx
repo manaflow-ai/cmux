@@ -14,17 +14,23 @@ import {
 } from "./mobile-drawer";
 import { BrandLogoLink } from "./brand-logo-link";
 import { ContentLocaleLink } from "./content-locale-link";
+import { nextEditionHref } from "@/app/lib/next-edition";
 
 export function SiteHeader({
   section,
   hideLogo,
   wide,
+  edition,
 }: {
   section?: string;
   hideLogo?: boolean;
   /** Full-width header with a bottom border, for the three-column docs layout. */
   wide?: boolean;
+  /** On the cmux NEXT copy of the site, the logo and Docs link stay in that copy. */
+  edition?: "next";
 }) {
+  const docsHref = edition === "next" ? nextEditionHref("/docs") : "/docs/getting-started";
+  const homeHref = edition === "next" ? nextEditionHref("/") : "/";
   const t = useTranslations("nav");
   const tc = useTranslations("common");
   const locale = useLocale();
@@ -42,7 +48,7 @@ export function SiteHeader({
           <div className="flex min-w-0 items-center gap-3">
             {!hideLogo && (
               <>
-                <BrandLogoLink className="flex items-center gap-2.5">
+                <BrandLogoLink href={homeHref} className="flex items-center gap-2.5">
                   <img
                     src="/logo.png"
                     alt="cmux"
@@ -66,7 +72,7 @@ export function SiteHeader({
 
           {/* Center: nav links */}
           <nav className="hidden min-w-0 items-center justify-center gap-4 text-sm text-muted min-[940px]:flex">
-            <NavLinks />
+            <NavLinks docsHref={docsHref} />
           </nav>
 
           {/* Right: GitHub stars + Download + theme + mobile */}
@@ -120,7 +126,7 @@ export function SiteHeader({
 
         <div className="flex flex-col gap-3 text-sm text-muted px-4 pb-4">
           <Link
-            href="/docs/getting-started"
+            href={docsHref}
             onClick={close}
             className="hover:text-foreground transition-colors py-1"
           >

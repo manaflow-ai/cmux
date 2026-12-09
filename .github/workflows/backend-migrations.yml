@@ -56,7 +56,7 @@ jobs:
   # `backend migrations applied` is required) it never holds, so every job still runs there
   # (tests/test_ci_required_gate_never_skips_into_main.py). feat-cmux-next's ruleset requires no status;
   # a label, full-ci, ready-to-land, a fork or a draft with the cheap tier off still runs.
-  # Every job here leads with cmux-gcp-gate-jit-x64, the required gates' reserved label: one-job VMs that only
+  # Every job here leads with cmux-need-gate, the required gates' reserved label: one-job VMs that only
   # the jobs behind main's required checks name, so "backend migrations applied" never queues behind the PR backlog
   # (tests/test_ci_required_gate_label.py). vars.CI_GATE_SKIP_FLEET=1 puts them back on CI_TRUSTED_RUNNER.
   plan:
@@ -64,7 +64,7 @@ jobs:
     # always(), skips too (tests/test_ci_fix_cause_labels_start_no_jobs.py). An open pull request
     # still plans and gates on every label it gets.
     if: ${{ !(github.event.pull_request.state == 'closed' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && startsWith(github.event.label.name, 'fix-cause:')) && !(github.event_name == 'pull_request_target' && github.event.action == 'edited' && !github.event.changes.base && github.event.pull_request.base.ref == 'feat-cmux-next') && !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && !(github.event_name != 'pull_request_target' || github.event.action == 'labeled' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0')))) && !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["backend:apply-migrations","full-ci"]'), github.event.label.name)) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }} # ephemeral-required: trusted tokens; the required-gate JIT label first
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || startsWith(github.event_name, 'pull_request') && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: trusted tokens; the required-gate JIT label first
     # Recent runs: 20s median, 51s max (GitHub API reads and a SQL lint). The ceiling fits the worst
     # retried path: probe 3 x 60 s, base checkout 3 x 240 s plus its 180 s blob read, head fetch and blob
     # read 3 x 90 s each, plus 20 s backoff per retried read (about 28 minutes); a healthy run never comes near it.
@@ -429,7 +429,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }} # ephemeral-required: trusted tokens; the required-gate JIT label first
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || startsWith(github.event_name, 'pull_request') && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-gate' }} # ephemeral-required: trusted tokens; the required-gate JIT label first
     # Real migrations: generous so a slow apply is never cut off mid-migration.
     timeout-minutes: 30
     environment: cmux-next-staging
@@ -467,7 +467,7 @@ jobs:
 
   apply-production:
     needs: apply-staging
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }} # ephemeral-required: trusted tokens; the required-gate JIT label first
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || startsWith(github.event_name, 'pull_request') && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-gate' }} # ephemeral-required: trusted tokens; the required-gate JIT label first
     # Real migrations: generous so a slow apply is never cut off mid-migration.
     timeout-minutes: 30
     environment: cmux-next-production
@@ -511,7 +511,7 @@ jobs:
     # merge_group runs this file from the queue commit (PR content), so it never gets an
     # environment or secrets (the environments allow only main and feat-cmux-next); the queue
     # only admits PRs whose pull_request_target gate passed. Fork PRs never get secrets here.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }} # ephemeral-required: trusted tokens; the required-gate JIT label first
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || startsWith(github.event_name, 'pull_request') && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-gate' }} # ephemeral-required: trusted tokens; the required-gate JIT label first
     # Under 10s without migration changes; with them, bun install and a verify.
     timeout-minutes: 15
     # The environment's deployment-branch policy (main, feat-cmux-next, their merge-queue
@@ -569,7 +569,7 @@ jobs:
   # pool, like merge-group-policy-checks.yml's bridges. gate (above) skips on exactly this answer and keeps every other
   # one: a plan that failed, was cancelled or skipped, or found migrations to verify with the databases' secrets. Both
   # jobs carry the same expression name, so the one that skips publishes the unevaluated expression, never the required
-  # name. 2026-11-25 21:22-21:50Z: about 126 PR heads in 20 min each queued plan and gate on cmux-gcp-gate-jit-x64; 96
+  # name. 2026-11-25 21:22-21:50Z: about 126 PR heads in 20 min each queued plan and gate on cmux-need-gate; 96
   # of the 127 queued gate-label jobs were this echo, and gate jobs waited about 14 min for a VM.
   gate-no-change:
     name: ${{ github.event_name == 'pull_request_target' && github.event.action == 'edited' && !github.event.changes.base && github.event.pull_request.base.ref == 'feat-cmux-next' && 'backend migrations metadata edit (ignored)' || github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["backend:apply-migrations","full-ci"]'), github.event.label.name) && 'backend migrations label (ignored)' || 'backend migrations applied' }}
@@ -577,7 +577,7 @@ jobs:
     if: ${{ !cancelled() && !(github.event.pull_request.state == 'closed' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && startsWith(github.event.label.name, 'fix-cause:')) && !(github.event_name == 'pull_request_target' && github.event.action == 'edited' && !github.event.changes.base && github.event.pull_request.base.ref == 'feat-cmux-next') && !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && !(github.event_name != 'pull_request_target' || github.event.action == 'labeled' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0')))) && !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["backend:apply-migrations","full-ci"]'), github.event.label.name)) && needs.plan.result == 'success' && needs.plan.outputs.migrations == 'false' }}
     # The merge-group bridges' selector (#57252): cmux-linux behind only the fleet-wide overflow switch. test_ci_fork_runner_routing.py
     # INERT_POOL_RUNNER_LINE admits this one line only for a job with no permissions and only literal echo steps.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || startsWith(github.event_name, 'pull_request') && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
     steps:

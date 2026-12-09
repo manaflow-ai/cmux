@@ -3551,16 +3551,180 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Versions préliminaires de la prochaine app cmux",
-    "metaTitle": "cmux NEXT — Chief et vos agents de code, dans une seule app Mac",
-    "metaDescription": "cmux NEXT est le prochain cmux pour Mac. Dites à Chief quoi faire : il lance des agents de code dans leurs espaces de travail et vous fait un retour.",
+    "metaTitle": "cmux NEXT — terminaux, navigateur et agents dans une seule app Mac",
+    "metaDescription": "cmux NEXT réunit des terminaux Ghostty, un navigateur Chromium avec vos extensions Chrome et vos agents de code dans une seule app Mac native, disposés en onglets verticaux, onglets horizontaux, colonnes défilantes, écrans et Spaces. Open source, écrit en Rust et Swift.",
     "description": "cmux NEXT NIGHTLY est un aperçu de la prochaine version de cmux, compilé automatiquement depuis son dernier commit. Il s'installe en tant que cmux NIGHTLY (bundle ID com.cmuxterm.app.nightly) : il remplace donc cmux NIGHTLY et fonctionne à côté de cmux. Nécessite un Mac avec puce Apple.",
     "download": "Télécharger NEXT NIGHTLY pour Mac",
     "warning": "Les versions NEXT NIGHTLY peuvent contenir des bugs ou des fonctionnalités incomplètes. En cas de problème, signalez-le sur <githubLink>GitHub</githubLink> ou dans <discordLink>#nightly-bugs sur Discord</discordLink>, et revenez à la version stable.",
     "landing": {
-      "tagline": "Dites à Chief ce que vous voulez faire. Il gère les agents.",
-      "subtitle": "cmux NEXT est la prochaine version de cmux : une app Mac native construite sur Ghostty. Chief, son assistant intégré, lance des agents de code dans leurs propres espaces de travail, les surveille et vous prévient quand l'un d'eux a besoin de vous. Un terminal, un vrai navigateur et les diffs sont à côté de chaque agent.",
+      "tagline": "Vos terminaux, votre navigateur et vos agents. Une seule app.",
+      "subtitle": "Des terminaux Ghostty, un navigateur Chromium avec vos extensions Chrome et des chats d'agents, disposés en onglets verticaux, onglets horizontaux, panneaux et écrans.",
+      "proof": "Open source · Rust + Swift · Sans Electron",
       "requirements": "Apple silicon · macOS 14 ou version ultérieure · Fonctionne à côté de cmux",
-      "featuresTitle": "Fonctionnalités",
+      "heroAlt": "cmux NEXT: Colonnes de terminal Ghostty dans une bande qui défile horizontalement, avec des groupes d’espaces de travail colorés dans la barre latérale",
+      "docsLink": "Lire la documentation",
+      "oneApp": {
+        "title": "Une seule app",
+        "items": {
+          "ghostty": {
+            "title": "Terminaux Ghostty",
+            "body": "Chaque terminal est un Ghostty, rendu par GPU grâce à libghostty. Votre config Ghostty, vos thèmes, polices et raccourcis sont repris."
+          },
+          "chromium": {
+            "title": "Navigateur Chromium",
+            "body": "Les onglets de navigateur tournent sous Chromium, le moteur de Chrome, avec les DevTools (⌥⌘I) et des profils. Chaque onglet ou site peut utiliser WebKit à la place."
+          },
+          "extensions": {
+            "title": "Extensions Chrome",
+            "body": "Installez-les depuis le Chrome Web Store : gestionnaires de mots de passe, bloqueurs de publicité et outils de développement fonctionnent. Importez les cookies de Chrome pour que les onglets démarrent connectés."
+          },
+          "sidebar": {
+            "title": "Barre latérale et Spaces",
+            "body": "Les espaces de travail s'empilent dans la barre latérale comme des onglets de navigateur. Les Spaces en séparent des jeux, comme Travail et Perso, chacun avec sa couleur et son thème."
+          },
+          "layout": {
+            "title": "Une disposition à votre façon",
+            "body": "Onglets verticaux, onglets horizontaux dans chaque panneau, divisions et écrans. Les colonnes défilent sur le côté, comme dans un gestionnaire de fenêtres en mosaïque."
+          },
+          "agents": {
+            "title": "Des chats d'agents avec une vraie interface graphique",
+            "body": "Claude Code, Codex, OpenCode et Pi tournent dans des onglets de chat qui affichent leurs appels d'outils et leurs diffs. Tous les autres agents tournent dans un terminal."
+          },
+          "phone": {
+            "title": "App iPhone (bêta)",
+            "body": "Répondez à la demande d'autorisation d'un agent depuis votre téléphone."
+          },
+          "open": {
+            "title": "Open source",
+            "body": "Le code source est sur GitHub. Une app native écrite en Rust et Swift : ni Electron, ni Tauri."
+          }
+        }
+      },
+      "layout": {
+        "title": "Disposition",
+        "items": {
+          "workspaces": {
+            "title": "Espaces de travail verticaux",
+            "body": "Les espaces de travail s'empilent dans la barre latérale. ⌘N en crée un, ⌘P permet d'aller à n'importe lequel."
+          },
+          "tabs": {
+            "title": "Onglets horizontaux",
+            "body": "Chaque panneau a sa propre barre d'onglets pour terminaux, navigateurs, chats d'agents, fichiers et diffs. ⌘T ouvre un onglet, ⇧⌘L un onglet de navigateur."
+          },
+          "scroll": {
+            "title": "Colonnes et lignes défilantes",
+            "body": "À la manière de Niri : ⌃⌘X ouvre une nouvelle colonne et la bande défile sur le côté jusqu'à elle ; ⌃⇧⌘X ajoute une ligne et la colonne défile vers le bas. Les panneaux gardent leur taille au lieu d'être écrasés."
+          },
+          "splits": {
+            "title": "Divisions",
+            "body": "⌘D divise à droite, ⇧⌘D divise vers le bas, ⌃⌘N divise selon le côté le plus long. ⇧⌘↩ agrandit un panneau."
+          },
+          "screens": {
+            "title": "Écrans",
+            "body": "Un espace de travail, plusieurs dispositions. Chaque écran est sa propre bande de colonnes ; changez d'écran depuis la barre d'écrans."
+          },
+          "spaces": {
+            "title": "Spaces (espaces)",
+            "body": "Des jeux séparés de fenêtres et d'espaces de travail, comme Travail et Perso, chacun avec sa couleur, son icône et son thème. ⌃⌥⌘← et → pour changer."
+          },
+          "groups": {
+            "title": "Groupes et couleurs",
+            "body": "Regroupez espaces de travail (⇧⌘G), onglets et écrans. Donnez un nom, une couleur et une icône à un groupe, repliez-le ou épinglez-le."
+          },
+          "docks": {
+            "title": "Colonnes ancrées",
+            "body": "⌃⌘P ancre une colonne à un bord de la fenêtre, à gauche, à droite, en haut ou en bas, où elle reste quand vous changez d'espace de travail. Ou faites-la flotter au-dessus de la fenêtre."
+          },
+          "templates": {
+            "title": "Modèles de disposition",
+            "body": "⌃⌘S enregistre la disposition d'un espace de travail ; créez-en de nouveaux à partir d'elle."
+          }
+        }
+      },
+      "demosTitle": "Voir en images",
+      "demosPrevious": "Précédent",
+      "demosNext": "Suivant",
+      "demos": {
+        "columns": {
+          "caption": "Les colonnes défilent sur le côté ; chacune garde sa largeur.",
+          "alt": "Colonnes de terminal Ghostty dans une bande qui défile horizontalement, avec des groupes d’espaces de travail colorés dans la barre latérale"
+        },
+        "browser": {
+          "caption": "Un onglet Chromium à côté d'un terminal, avec le bouton des extensions dans sa barre d'outils.",
+          "alt": "Une colonne de terminal Ghostty à côté d'une colonne de navigateur Chromium affichant la documentation de Ghostty, avec le bouton des extensions et le badge de profil dans la barre d'outils du navigateur"
+        },
+        "agentsSide": {
+          "caption": "Un chat à côté de Claude Code et Codex, chacun dans son propre terminal Ghostty.",
+          "alt": "Une fenêtre cmux avec un chat d’agent à gauche, et Claude Code et Codex exécutés dans deux panneaux de terminal à droite"
+        },
+        "diff": {
+          "caption": "Le chat d’un agent à côté du diff qu’il crée.",
+          "alt": "Une fenêtre cmux avec un chat d’agent à gauche et un diff Swift avec des lignes ajoutées et supprimées à droite"
+        },
+        "newTab": {
+          "caption": "Nouvel onglet : un champ pour une question, une commande ou une URL.",
+          "alt": "Une fenêtre cmux affichant Nouvel onglet sur un fond Starry Night, avec un champ pour saisir une question, une commande ou une URL et des sélecteurs de projet et de machine au-dessus"
+        },
+        "screens": {
+          "caption": "Plusieurs écrans dans un espace de travail, dans la barre d'écrans.",
+          "alt": "Un espace de travail avec trois écrans affichés comme onglets dans la barre d'écrans"
+        },
+        "groups": {
+          "caption": "Des groupes colorés pour les espaces de travail et les onglets.",
+          "alt": "La barre latérale avec des groupes d'espaces de travail colorés et un panneau avec des groupes d'onglets colorés"
+        },
+        "rings": {
+          "caption": "Un anneau montre quel panneau a besoin de vous.",
+          "alt": "Un panneau de terminal avec un anneau de notification, et des points non lus sur son onglet et sur ses espaces de travail dans la barre latérale"
+        },
+        "spaces": {
+          "caption": "Les spaces séparent les différents travaux.",
+          "alt": "La barre latérale avec son sélecteur d’espaces en bas : deux espaces colorés, Travail et Personnel"
+        },
+        "palette": {
+          "caption": "⌘⇧P lance n'importe quelle action par son nom.",
+          "alt": "La palette de commandes ouverte au-dessus d'une conversation"
+        },
+        "docked": {
+          "caption": "Chief ancré à côté d'un espace de travail.",
+          "alt": "Chief ancré à droite d'un espace de travail de terminal"
+        }
+      },
+      "rings": {
+        "title": "Anneaux de notification",
+        "body": "Quand un agent a besoin de vous, son panneau s'allume avec un anneau. Son onglet, sa ligne d'espace de travail, la barre d'écrans et la pastille du Dock le signalent aussi : vous le voyez de partout.",
+        "items": {
+          "jump": "⇧⌘U va au dernier non lu. ⌃⌘U les parcourt du plus ancien au plus récent.",
+          "any": "Fonctionne avec tout agent : notifications de terminal (OSC 9, 99 et 777), hooks d'agent ou cmux notify.",
+          "clear": "Cliquez dans le panneau ou tapez-y et l'anneau disparaît. ⌥⌘U marque à nouveau un onglet comme non lu."
+        }
+      },
+      "programmable": {
+        "title": "Programmable",
+        "items": {
+          "cli": {
+            "title": "Une CLI pour tout",
+            "body": "Chaque action de l'app est une commande cmux, de cmux pane new-column à cmux browser screenshot-page."
+          },
+          "socket": {
+            "title": "API socket",
+            "body": "L'app, la CLI, l'interface terminal et les machines distantes parlent tous un même protocole socket : un script peut faire tout ce que vous faites."
+          },
+          "mcp": {
+            "title": "Serveur MCP",
+            "body": "cmux mcp serve donne le même contrôle à Claude Code, Codex ou tout client MCP. Les agents lancés dans cmux l'ont par défaut."
+          },
+          "scripts": {
+            "title": "Scripts et événements",
+            "body": "cmux script exécute du JavaScript sur cmux, et cmux events diffuse ce qui se passe en lignes JSON."
+          },
+          "config": {
+            "title": "La config dans un fichier",
+            "body": "Chaque réglage et raccourci est une clé dans ~/.config/cmux/cmux-next.json, appliquée dès l'enregistrement. Les actions de projet se trouvent dans .cmux/actions.json."
+          }
+        }
+      },
+      "featuresTitle": "Aussi dans cmux NEXT",
       "features": {
         "chief": {
           "title": "Chief",
@@ -3570,10 +3734,6 @@
           "title": "Home",
           "body": "Une seule liste de chats pour Chief et tous les agents, avec des pastilles non lues quand l'un a besoin de vous."
         },
-        "agents": {
-          "title": "Tout agent de code",
-          "body": "Claude Code, Codex, Gemini CLI, OpenCode, Pi et d'autres, sous forme de vrais chats avec leurs modifications et leurs diffs sous les yeux."
-        },
         "floating": {
           "title": "Chief flottant",
           "body": "⌘I affiche Chief au-dessus de l'espace de travail en cours. ⌥⇧Space l'affiche depuis n'importe quelle app."
@@ -3581,14 +3741,6 @@
         "search": {
           "title": "Tout rechercher",
           "body": "⌘⇧A trouve espaces de travail, onglets, chats d'agents, historique du navigateur et commandes passées."
-        },
-        "spaces": {
-          "title": "Spaces (espaces)",
-          "body": "Des jeux de fenêtres séparés pour des travaux séparés. ⌃⌥⌘← et → pour changer."
-        },
-        "browser": {
-          "title": "Un vrai navigateur",
-          "body": "Chromium dans un onglet, avec extensions, DevTools et profils, à côté de vos agents."
         },
         "machines": {
           "title": "Vos machines",
@@ -3598,45 +3750,92 @@
           "title": "Emportez votre historique",
           "body": "Importez l'historique de Claude Code et Codex sous forme de chats consultables, et reprenez où vous en étiez."
         },
-        "terminal": {
-          "title": "Terminal Ghostty",
-          "body": "Rendu par GPU, et il lit votre config Ghostty."
-        },
         "sidebar": {
           "title": "Votre propre barre latérale",
           "body": "Ajoutez des sections à la barre latérale sous forme de listes ou de grilles, conçues comme de petites apps JavaScript."
-        },
-        "phone": {
-          "title": "iPhone, en bêta",
-          "body": "Répondez à la demande d'autorisation d'un agent depuis votre téléphone."
         }
       },
-      "heroAlt": "cmux NEXT : Home avec Chief à gauche, un agent Claude Code avec ses fichiers modifiés à droite",
-      "demosTitle": "Voir en images",
-      "demos": {
-        "docked": {
-          "caption": "Chief ancré à côté d'un espace de travail.",
-          "alt": "Chief ancré à droite d'un espace de travail de terminal"
+      "faqTitle": "FAQ",
+      "faq": {
+        "whatIs": {
+          "q": "Qu'est-ce que cmux NEXT ?",
+          "a": "La prochaine version de cmux, entièrement reconstruite : une app Swift native sur un cœur Rust, avec Ghostty pour les terminaux et Chromium pour les onglets de navigateur. Elle est en préversion sous le nom NEXT NIGHTLY, se met à jour toute seule et deviendra l'app cmux principale."
         },
-        "floating": {
-          "caption": "⌘I fait flotter Chief au-dessus de ce que vous faites.",
-          "alt": "Chief flottant au-dessus d'un espace de travail de terminal"
+        "ghostty": {
+          "q": "Quel est le lien entre cmux et Ghostty ?",
+          "a": "cmux n'est pas un fork de Ghostty. Il affiche chaque terminal avec <ghosttyLink>libghostty</ghosttyLink>, la bibliothèque au cœur de Ghostty, comme les apps utilisent WebKit pour les vues web. Il lit votre config Ghostty (<code>~/.config/ghostty/config</code>) : thèmes, polices, couleurs, curseur et raccourcis sont repris."
+        },
+        "browser": {
+          "q": "Le navigateur est-il un vrai Chrome ?",
+          "a": "Les onglets de navigateur tournent sous Chromium, le moteur open source de Chrome, à l'intérieur de cmux. Vous pouvez installer des extensions depuis le Chrome Web Store : gestionnaires de mots de passe, bloqueurs de pubs et outils de développement fonctionnent, mais quelques extensions qui demandent des fonctions de Chrome que cmux n'a pas encore ne fonctionnent pas. Les DevTools, les profils et l'import des cookies de Chrome fonctionnent aussi. Tout onglet ou site peut utiliser WebKit à la place, et quelques sites de streaming le font par défaut."
+        },
+        "layout": {
+          "q": "Comment s'articulent espaces de travail, onglets, colonnes, écrans et spaces ?",
+          "a": "Un space contient des fenêtres et des espaces de travail. Les espaces de travail s'empilent dans la barre latérale. Un espace de travail a un ou plusieurs écrans. Un écran est une bande de colonnes qui défile sur le côté, une colonne est une pile de lignes qui défile vers le bas, et une ligne contient des panneaux côte à côte ou empilés. Chaque panneau a sa propre rangée d'onglets. Les groupes réunissent espaces de travail, écrans ou onglets sous un nom et une couleur. Voir <layoutLink>Disposition</layoutLink>."
+        },
+        "platform": {
+          "q": "Sur quoi fonctionne-t-il ?",
+          "a": "Un Mac avec puce Apple et macOS 14 Sonoma ou version ultérieure. Il peut aussi exécuter des espaces de travail sur vos propres Mac et machines Linux via SSH, et sur des machines cmux Cloud. Une app iPhone est en bêta."
         },
         "agents": {
-          "caption": "Le chat d'un agent à côté de celui de Chief.",
-          "alt": "Une conversation avec un agent à côté d'un chat avec Chief"
+          "q": "Avec quels agents de code fonctionne-t-il ?",
+          "a": "Tous. Tout agent qui tourne dans un terminal fonctionne dans un terminal cmux : Claude Code, Codex, Gemini CLI, OpenCode, Amp, Aider et les autres. Les agents qui parlent l'Agent Client Protocol, comme Claude Code, Codex, OpenCode et Pi, peuvent aussi tourner comme onglets de chat qui affichent leurs appels d'outils et leurs diffs."
         },
-        "palette": {
-          "caption": "⌘⇧P lance n'importe quelle action par son nom.",
-          "alt": "La palette de commandes ouverte au-dessus d'une conversation"
+        "orchestration": {
+          "q": "Peut-il faire tourner plusieurs agents à la fois ?",
+          "a": "Oui. Chief, l'assistant de l'écran Home, lance des agents dans leurs propres espaces de travail, les surveille et vous prévient quand l'un a besoin de vous. Un sous-agent a son propre espace de travail et son propre chat : vous pouvez l'ouvrir, le lire et l'arrêter comme n'importe quel autre. <code>cmux agent launch-claude-teams</code> et <code>launch-codex-teams</code> lancent des coéquipiers sous forme de panneaux."
         },
-        "history": {
-          "caption": "Reprenez l'historique de Claude Code et Codex.",
-          "alt": "L'écran d'import listant Claude Code, Codex et d'autres sources"
+        "notifications": {
+          "q": "Comment fonctionnent les notifications ?",
+          "a": "Quand un terminal ou un agent demande votre attention, son panneau reçoit un anneau de notification, et son onglet, sa ligne d'espace de travail, la barre d'écrans et la pastille du Dock le marquent comme non lu. Elles partent des codes de notification standard des terminaux (OSC 9, 99 et 777), des hooks d'agent ou de <code>cmux notify</code>. Un clic ou une frappe dans le panneau l'efface, ⇧⌘U va à la plus récente, et vous choisissez quand les anneaux disparaissent et si les bannières macOS s'affichent. Voir <notificationsLink>Anneaux de notification</notificationsLink>."
         },
-        "machines": {
-          "caption": "Choisissez la machine sur laquelle tourne un groupe d'espaces de travail.",
-          "alt": "Choix de la machine sur laquelle tourne un groupe d'espaces de travail"
+        "scriptable": {
+          "q": "cmux NEXT est-il programmable ?",
+          "a": "Oui. Environ 900 commandes couvrent chaque action de l'app, et la plupart sont aussi des outils MCP : créer espaces de travail et colonnes, diviser des panneaux, envoyer des saisies, lire l'écran d'un terminal, prendre des captures et piloter les onglets de navigateur. Lancez <code>cmux --help</code> dans un terminal cmux, ou consultez la <cliLink>référence CLI et MCP</cliLink>."
+        },
+        "remote": {
+          "q": "Puis-je l'utiliser avec des machines distantes ?",
+          "a": "Oui. Ajoutez un Mac mini, une machine Linux ou un serveur via SSH ou Tailscale, et ses espaces de travail apparaissent sous son nom dans votre barre latérale. Les agents qui y tournent continuent quand votre portable est en veille, et les onglets de navigateur d'un espace de travail distant peuvent ouvrir les ports localhost de cette machine. Les machines cmux Cloud fonctionnent de la même façon."
+        },
+        "sessions": {
+          "q": "Que se passe-t-il quand l'app quitte ou se met à jour ?",
+          "a": "Vos terminaux et agents continuent de tourner. Ils vivent dans des processus en arrière-plan, pas dans la fenêtre de l'app : quitter, une mise à jour ou un plantage ne les arrête pas, et la nouvelle version les reprend avec leur historique de défilement. « Quitter et terminer les sessions » les arrête quand vous le voulez."
+        },
+        "shortcuts": {
+          "q": "Puis-je modifier les raccourcis clavier ?",
+          "a": "Oui. Chaque action peut avoir un raccourci. Modifiez-les dans les Réglages, ou sous <code>shortcuts.bindings</code> dans <code>~/.config/cmux/cmux-next.json</code>. ⌘J puis ? recherche parmi tous les raccourcis, et les raccourcis de votre config Ghostty s'appliquent toujours. Voir les <shortcutsLink>raccourcis par défaut</shortcutsLink>."
+        },
+        "customize": {
+          "q": "Puis-je personnaliser cmux NEXT ?",
+          "a": "Oui. Les Réglages (⌘,) contiennent toutes les options, et chacune est aussi une clé dans <code>~/.config/cmux/cmux-next.json</code>. Chaque space peut avoir son propre thème et ses réglages de terminal, la barre latérale accepte vos propres sections, et <code>cmux customize</code> vous permet de demander un changement en langage courant, de le prévisualiser en direct, puis de l'appliquer ou de l'annuler."
+        },
+        "tmux": {
+          "q": "Comment se compare-t-il à tmux ?",
+          "a": "cmux est lui aussi un multiplexeur de terminal, avec une app Mac native par-dessus : la même session s'affiche dans l'app, dans une interface terminal (lancez <code>cmux</code>) et depuis vos autres machines. Il garde des raccourcis à la tmux comme <code>splitw</code> et <code>send-keys</code> (<code>cmux help shorthands</code>). Beaucoup de gens utilisent encore tmux dans les terminaux cmux, et cela fonctionne normalement."
+        },
+        "skills": {
+          "q": "cmux a-t-il des skills pour les agents ?",
+          "a": "Oui. <code>cmux skill show</code> affiche le guide de la CLI pour les agents, généré à partir de la CLI elle-même, et les agents lancés dans cmux ont les outils cmux par défaut. D'autres skills se trouvent dans la collection ouverte <skillsLink>cmux-skills</skillsLink>."
+        },
+        "classic": {
+          "q": "Dois-je abandonner cmux ?",
+          "a": "Non. NEXT NIGHTLY s'installe en tant que cmux NIGHTLY et fonctionne à côté de cmux. Au premier lancement, il reprend une fois votre dernière session cmux : espaces de travail, groupes, panneaux, onglets, et chats Claude Code et Codex. Les fichiers de cmux sont seulement lus."
+        },
+        "free": {
+          "q": "cmux NEXT est-il gratuit ?",
+          "a": "Oui. L'app, la CLI, les terminaux, les onglets de navigateur, les machines distantes et Home sont gratuits, et les agents qui utilisent votre propre connexion Claude Code ou Codex ou votre propre clé API ne coûtent rien de plus. Les crédits cmux paient seulement ce que cmux exécute pour vous : les modèles via cmux et le temps de machine Cloud. Le code source est sur <githubLink>GitHub</githubLink>."
+        },
+        "ios": {
+          "q": "Existe-t-il une app iPhone ?",
+          "a": "Oui, en bêta : répondez à la demande d'autorisation d'un agent depuis votre téléphone. L'accès anticipé est inclus avec <proLink>cmux Pro</proLink>."
+        },
+        "support": {
+          "q": "Comment soutenir cmux ?",
+          "a": "cmux est gratuit et open source, et le restera. Pour le soutenir et avoir un accès anticipé aux nouveautés, dont les machines Cloud et l'app iPhone, prenez <proLink>cmux Pro</proLink>."
+        },
+        "feature": {
+          "q": "J'ai trouvé un bug ou j'ai une idée",
+          "a": "Dites-le-nous. Ouvrez une <issuesLink>issue</issuesLink> ou une <prLink>pull request</prLink> sur GitHub, écrivez dans <discordLink>#nightly-bugs sur Discord</discordLink>, ou <mailLink>envoyez-nous un e-mail</mailLink>."
         }
       },
       "nightlyTitle": "À propos de NEXT NIGHTLY",

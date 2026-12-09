@@ -975,7 +975,7 @@ class WorkflowShapeTests(unittest.TestCase):
         # It mints GLAEDA_ROUTE_APP_KEY and CMUX_BOT_APP_KEY, so it runs on an ephemeral label the expression
         # names (tests/test_ci_fork_runner_routing.py). It runs off every pool it judges or moves: GitHub-hosted
         # the one-job repair VM, or the fleet label for a dispatch with on_fleet (2026-11-20: a sweep waited 77 min).
-        self.assertIn("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.on_fleet && 'cmux-fleet-linux-x64' || 'cmux-gcp-repair-jit-x64' }}", text)
+        self.assertIn("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.on_fleet && 'cmux-fleet-linux-x64' || 'cmux-need-secret-repair' }}", text)
         self.assertNotIn("blacksmith", yaml.safe_load(text)["jobs"]["sweep"]["runs-on"])
         self.assertIn("concurrency:\n  group: ${{ (github.event_name == 'workflow_run'", text)
         self.assertIn("vars.CI_JANITOR_QUEUE_THRESHOLD", text)
@@ -1077,19 +1077,19 @@ class SweepRunnerTests(unittest.TestCase):
 
     def test_the_sweep_runs_on_the_repair_jit_label_off_the_pools_it_judges(self):
         # Not GitHub-hosted: on 2026-11-20 the hosted pool served none of our jobs for 15 hours.
-        self.assertEqual(self.runner({}), "cmux-gcp-repair-jit-x64")
+        self.assertEqual(self.runner({}), "cmux-need-secret-repair")
         # The variables that moved it before move it no more.
         for stale in ({"LINUX_RUNNER": "blacksmith-32vcpu-ubuntu-2404"}, {"CI_REPAIR_SKIP_FLEET": "0"},
                       {"CI_REPAIR_SKIP_FLEET": "1"},
                       {"RUNNER_POOLS": json.dumps({"linux": "blacksmith-16vcpu-ubuntu-2404"})}):
             with self.subTest(variables=stale):
-                self.assertEqual(self.runner(stale), "cmux-gcp-repair-jit-x64")
+                self.assertEqual(self.runner(stale), "cmux-need-secret-repair")
 
     def test_the_on_fleet_input_moves_the_sweep_to_the_fleet_label(self):
         self.assertEqual(self.runner({}, {"on_fleet": True}), "cmux-fleet-linux-x64")
-        self.assertEqual(self.runner({}, {"on_fleet": False}), "cmux-gcp-repair-jit-x64")
+        self.assertEqual(self.runner({}, {"on_fleet": False}), "cmux-need-secret-repair")
         # The retired variable moves it no more (goal linux-pickers-gone: no Linux runs-on reads a variable).
-        self.assertEqual(self.runner({"CI_QUEUE_JANITOR_ON_FLEET": "1"}), "cmux-gcp-repair-jit-x64")
+        self.assertEqual(self.runner({"CI_QUEUE_JANITOR_ON_FLEET": "1"}), "cmux-need-secret-repair")
 
     def test_a_fleet_dispatch_has_a_concurrency_group_of_its_own(self):
         # In the shared group it would wait behind the sweep stuck queued on the repair label.

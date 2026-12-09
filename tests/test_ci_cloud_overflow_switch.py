@@ -19,15 +19,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # The watch's own selector: the repair one-job JIT label first (no Blacksmith minutes, and it keeps working while the
 # probed sizes stall), then its own bounded CI_TRUSTED_RUNNER pick: ephemeral labels only, never a probed size.
-REPAIR_LABEL = "cmux-gcp-repair-jit-x64"
-SECRET_JIT_LABEL = "cmux-gcp-secret-jit-x64"
+REPAIR_LABEL = "cmux-need-secret-repair"
+SECRET_JIT_LABEL = "cmux-need-secret"
 # The selector written out as the label it resolves to today (CI_REPAIR_SKIP_FLEET=1, CI_TRUSTED_RUNNER outside its
 # list): no variable can move the watch at all.
 WATCH_FROZEN = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }}"
 WATCH_SELECTOR = (
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
     "vars.CI_REPAIR_SKIP_FLEET != '1' && '" + REPAIR_LABEL + "' || contains(fromJSON('"
-    '["blacksmith-2vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","cmux-gcp-secret-jit-x64"]'
+    '["blacksmith-2vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","cmux-need-secret"]'
     "'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}"
 )
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -187,6 +187,11 @@ class SigningDerivationTests(unittest.TestCase):
         # stand-in feat-cmux-next workflow reads MACOS_RUNNER_26.
         self.assertIn("MACOS_RUNNER_26", derived)
         self.assertNotIn("MACOS_RUNNER_15", derived)
+
+    def test_linux_test_overflow_can_use_either_provider(self) -> None:
+        for label in ("blacksmith-4vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-4x8"):
+            with self.subTest(label=label):
+                self.assertTrue(signing.allowed_value("CI_OVERFLOW_LINUX", label))
 
     def test_the_switch_and_checker_read_feat_cmux_next(self) -> None:
         for name in ("ci-cloud-overflow-probe.yml", "ci-repo-variables.yml"):
@@ -732,9 +737,9 @@ class MainTests(unittest.TestCase):
         started = {**probe_job(6, runner_name="bs-1", status="in_progress")}
         stalled = probe_job(6)
         extra = [label for label in switch.HEALTH_LABELS if label not in switch.PROBE_LABELS]
-        self.assertIn("blacksmith-32vcpu-ubuntu-2404", extra)
+        stalled_labels = {"blacksmith-32vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-4x8"}
         jobs = [{**started, "name": switch.probe_job_name(label)} for label in switch.PROBE_LABELS]
-        jobs += [{**(stalled if label == "blacksmith-32vcpu-ubuntu-2404" else started),
+        jobs += [{**(stalled if label in stalled_labels else started),
                   "name": switch.probe_job_name(label)} for label in extra]
         record = {"since": ago(60), "probe": "blacksmith-4vcpu-ubuntu-2404", "changed": {
             "MACOS_RUNNER_PR": {"before": "blacksmith-6vcpu-macos-26", "after": "glaeda-std-xcode-26.6"}}}
@@ -743,11 +748,12 @@ class MainTests(unittest.TestCase):
         writer = FakeSwitch()
         code, out, _ = run_main(env, FakeActions(jobs), writer)
         self.assertEqual(code, 0)
-        # The decision probes all started: overflow comes back on, whatever 32 vCPU does.
+        # A stalled health probe on either provider leaves the Blacksmith decision intact.
         self.assertIn("outcome=started", out)
         self.assertEqual(writer.writes, [("MACOS_RUNNER_PR", "blacksmith-6vcpu-macos-26"),
                                          ("CI_CLOUD_OVERFLOW_SAVED", None)])
-        self.assertEqual(writer.health[-1]["labels"]["blacksmith-32vcpu-ubuntu-2404"], "stalled")
+        self.assertEqual({label for label, health in writer.health[-1]["labels"].items() if health == "stalled"},
+                         stalled_labels)
         self.assertEqual(writer.health[-1]["labels"]["blacksmith-8vcpu-ubuntu-2404"], "started")
         # A probe is still queued, so the run must end itself and free the concurrency group.
         self.assertIn("all_started=false", out)
@@ -1520,7 +1526,7 @@ class RepoVariableCheckTests(unittest.TestCase):
         self.assertTrue(any("CI_TRUSTED_RUNNER" in p for p in check.problems(env("blacksmith-16vcpu-ubuntu-2404"))))
         self.assertFalse(any("CI_TRUSTED_RUNNER" in p for p in check.problems(env("blacksmith-2vcpu-ubuntu-2404"))))
         self.assertFalse(any("CI_TRUSTED_RUNNER" in p for p in check.problems(env(SECRET_JIT_LABEL))))
-        self.assertTrue(any("CI_TRUSTED_RUNNER" in p for p in check.problems(env("cmux-gcp-lane-x64"))))
+        self.assertTrue(any("CI_TRUSTED_RUNNER" in p for p in check.problems(env("cmux-need-hq-m"))))
 
     def test_an_owned_label_is_drift_without_the_record(self) -> None:
         self.assertTrue(check.problems(self.env()))

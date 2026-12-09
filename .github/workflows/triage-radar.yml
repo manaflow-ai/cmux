@@ -23,7 +23,7 @@ jobs:
       contents: read
       issues: write
       pull-requests: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted issue-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: trusted issue-write token
     timeout-minutes: 5
     steps:
       - name: Check out trusted radar code
@@ -47,9 +47,25 @@ jobs:
           permission-issues: read
           permission-pull-requests: read
 
+      # One GitHub blip (a 5xx, a reset, a timeout) failed scheduled run 47649160620 on 2026-12-06 and kept
+      # main red for six hours until the next run passed on the same code. A failed first attempt runs once
+      # more; only a second failure fails the job.
       - name: Refresh current attention candidates
+        id: refresh
+        continue-on-error: true
         env:
           # Reads on GH_TOKEN; the radar issue's edit on GH_FALLBACK_TOKEN (github.token).
+          GH_TOKEN: ${{ steps.read-token.outputs.token || github.token }}
+          GH_FALLBACK_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TRIAGE_RADAR_ISSUE: "13512"
+          ISSUE_HOURS: "72"
+          PR_HOURS: "168"
+        run: python3 scripts/ci/triage-radar.py
+
+      - name: Refresh again after a failed attempt
+        if: steps.refresh.outcome == 'failure'
+        env:
           GH_TOKEN: ${{ steps.read-token.outputs.token || github.token }}
           GH_FALLBACK_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

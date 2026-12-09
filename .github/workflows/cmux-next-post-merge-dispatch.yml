@@ -25,7 +25,7 @@ env:
 jobs:
   tick:
     if: github.repository == 'manaflow-ai/cmux'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-repair-jit-x64' }} # ephemeral-required: holds the bot App key (#55829); the one-job repair VM, reads no variable
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-repair' }} # ephemeral-required: holds the bot App key (#55829); the one-job repair VM, reads no variable
     permissions:
       actions: write
       contents: read
@@ -37,8 +37,12 @@ jobs:
           persist-credentials: false
           # Fully qualified: a tag named feat-cmux-next must never be picked.
           ref: refs/heads/feat-cmux-next
+          # Every top-level scripts/ci module, not post_merge_batch.py alone: it imports siblings (github_refusal,
+          # job_deadline, piece_swap, test_reds), some only on a refused GitHub call. With the one file, from
+          # 2026-12-01 every tick a read was refused ended "ModuleNotFoundError: No module named 'github_refusal'"
+          # (runs 47089870772..47166496765). scripts/ci/sparse_sibling_import_lint.py guards the other lists.
           sparse-checkout: |
-            scripts/ci/post_merge_batch.py
+            /scripts/ci/*.py
             .github/post-merge-batch.json
           sparse-checkout-cone-mode: false
       # The job token shares the repository's per-hour Actions budget with every other workflow: on

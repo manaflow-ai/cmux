@@ -35,7 +35,8 @@ the live attempt and current open PR again; incomplete history and unmarked canc
 
 `--backlog` is a second, separate pass (ci-hosted-backlog-rescue.yml, every 10 minutes and on dispatch) for what the
 minute pass leaves: any pull request run, up to GitHub's 24 h queue limit, whose every unfinished job has waited
-BACKLOG_STALL on hosted Ubuntu, on a one-job JIT label its route moved off (MOVED_JIT_LABELS), or on Blacksmith Ubuntu
+BACKLOG_STALL on hosted Ubuntu, on a one-job JIT label its route moved off (MOVED_JIT_LABELS), OWNED_LINUX_STALL on
+a one-job owned Linux label whose re-run spills to Namespace (owned_linux_spill.py), or on Blacksmith Ubuntu
 when its re-run takes the owned LINUX_RUNNER (RerunRoutes). A run at its pull request's head is cancelled, journalled in
 the pass's log, and re-run on today's routes by the next pass once the cancel settled; a superseded one is only cancelled
 (see BACKLOG_STALL below).
@@ -69,6 +70,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app_spend_mark import MIN_FLOOR  # noqa: E402  (the cmux-bot hour's last calls are HQ's)
+import owned_linux_spill  # noqa: E402  (the one-job owned Linux label class and its re-run rung)
 
 UTC = dt.timezone.utc
 HOSTED_LABEL = re.compile(r"^ubuntu-[0-9][\w.-]*$")
@@ -197,10 +199,11 @@ def _has_pull_request_trigger(text: str) -> bool | None:
 class GitHubHTTPError(RuntimeError):
     """A bounded GitHub API error whose status remains machine-readable."""
 
-    def __init__(self, message: str, *, status: int) -> None:
+    def __init__(self, message: str, *, status: int, kind: str = "") -> None:
         super().__init__(message)
         self.status = status
         self.code = status  # GitHub.request() moves a refused primary read to the fallback by `code`
+        self.kind = kind  # _forbidden_diagnostic()'s class of a 403: quota, secondary-limit, permission, forbidden
 
 
 def _forbidden_diagnostic(error: urllib.error.HTTPError) -> str:
@@ -390,6 +393,14 @@ class GitHub:
             refused = getattr(error, "code", None)
             if pool != "primary" or self.fallback is None or refused not in (401, 403, 429):
                 raise
+            if refused == 403 and getattr(error, "kind", "") == "permission":
+                # The App may not read this one path (GET /actions/runners needs administration read, which cmux-bot
+                # lacks), and the workflow token has no more permission than the App. That says nothing about the
+                # App's pool: on 2026-12-08 every pass's runners read took the App off reads for 5 min, so each
+                # later read went to the repository's spent GITHUB_TOKEN pool (remaining=0, limit=5000) and the
+                # re-read before every cancel was refused while cmux-bot had 7,000+ calls left (runs 48040666663,
+                # 48041784012). The App stays the read pool; only this read fails.
+                raise
             # The App token was refused (expired, revoked or rate limited): the same read on the workflow token. A
             # refused GET did nothing, so the retry is safe; the App is tried again after its reset or 5 minutes.
             primary = self.pools["primary"]
@@ -421,7 +432,8 @@ class GitHub:
                 return cached[1]
             if error.code == 403:
                 diagnostic = _forbidden_diagnostic(error)
-                refusal: RuntimeError = GitHubHTTPError(f"{method} {path}: {diagnostic}: HTTP 403", status=403)
+                refusal: RuntimeError = GitHubHTTPError(f"{method} {path}: {diagnostic}: HTTP 403", status=403,
+                                                        kind=diagnostic.split(" ", 1)[0])
                 if method == "GET" and diagnostic.startswith(("quota", "secondary-limit")):
                     self.forbidden_cooldowns[pool] = (self.clock() + FORBIDDEN_COOLDOWN_SECONDS, refusal)
                 raise refusal from error
@@ -475,6 +487,17 @@ class GitHub:
         if not isinstance(core.get("remaining"), int):
             return None
         return core["remaining"], float(core.get("reset") or 0)
+
+    def rate_limit_full(self) -> tuple[int, int, float] | None:
+        """(core remaining, core limit, reset epoch) of the write token; free like rate_limit()."""
+        request = urllib.request.Request("https://api.github.com/rate_limit", headers={
+            "Accept": "application/vnd.github+json", "Authorization": f"Bearer {self.write_token}",
+            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-hosted-light-rescue"})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            core = (json.loads(response.read()).get("resources") or {}).get("core") or {}
+        if not isinstance(core.get("remaining"), int) or not isinstance(core.get("limit"), int):
+            return None
+        return core["remaining"], core["limit"], float(core.get("reset") or 0)
 
     def job_log(self, job_id: int) -> list[str]:
         """A finished job's log lines, at most JOB_LOG_BYTES. The API answers with a redirect to signed storage,
@@ -929,6 +952,17 @@ def sweep(client: Any, workflows: Sequence[str], *, now: dt.datetime, dry_run: b
 # BACKLOG_IN_PROGRESS_READS job reads for runs that started a job, oldest queued runs first, and a run is read only
 # while the calls to cancel it remain. Six passes an hour spend at most 900 of cmux-bot's 12,500.
 BACKLOG_STALL = dt.timedelta(minutes=30)
+# A job queued alone on a one-job owned Linux label (owned_linux_spill.one_job(): cmux-gcp-*-jit-x64, cmux-need-*)
+# this long counts as stalled when its re-run spills to Namespace (RerunRoutes.spills_for_run()). Leo, 2026-12-08:
+# "ok and why aren't they just falling back to namespace/blacksmith?". That morning 81 jobs waited on cmux-need-gate
+# (oldest 36 min) and 41 on cmux-need-secret while the GCP scaler was full; a one-job VM boots in 1-2 min, so
+# 10 min is several boots past a normal wait, and the pass runs every 10 minutes.
+OWNED_LINUX_STALL = dt.timedelta(minutes=10)
+# Namespace runs every shape under one account-wide concurrent vCPU cap (.github/runner-vocabulary.json carriers.namespace;
+# about 180 observed). A spill that would take the busy Namespace runners past it is not made: the job stays on its owned
+# label, never a speculative or duplicate run. Leo, 2026-12-08: "just use it responsibly ofc".
+NAMESPACE_VCPU_CAP = 180
+NAMESPACE_CORES = re.compile(r"nscloud-[a-z0-9.-]+-(\d+)x\d+")
 BACKLOG_WINDOW = dt.timedelta(hours=24)
 BACKLOG_EVENTS = ("pull_request", "pull_request_target")
 BACKLOG_ACTIONS = 20
@@ -1055,33 +1089,74 @@ def reads_left(client: Any) -> float:
 
 
 # One-job JIT labels a route moved off, and the workflows whose re-run (attempt 2) takes the job somewhere else. On
-# 2026-11-21 cmux#49216 moved cmux-next.yml's Linux control hops from cmux-gcp-pr-control-jit-x64 (one fresh VM per
+# 2026-11-21 cmux#49216 moved cmux-next.yml's Linux control hops from cmux-need-gate-control (one fresh VM per
 # job, created at most about 60 a minute) to cmux-linux, the persistent pool; at 18:20Z 1,420 jobs were still queued on
-# the JIT label, the oldest from 15:24Z, and 30 on cmux-gcp-gate-jit-x64, since GitHub never re-routes a queued job.
+# the JIT label, the oldest from 15:24Z, and 30 on cmux-need-gate, since GitHub never re-routes a queued job.
 # A job queued alone on one of these labels for BACKLOG_STALL counts as stalled. A superseded run is cancelled for good
 # whatever its workflow. A run at its pull request's head is cancelled and re-run only when its workflow's re-run
-# leaves the label: cmux-next.yml names cmux-gcp-pr-control-jit-x64 on `github.run_attempt == 1` only, so attempt 2
+# leaves the label: cmux-next.yml names cmux-need-gate-control on `github.run_attempt == 1` only, so attempt 2
 # falls through to RUNNER_POOLS. The other workflows on these labels (main's pull_request_target control workflows,
 # backend-migrations.yml on the gate label) name it on every attempt; a re-run there would only rejoin the queue at
 # its tail, so such a run stays queued at its head.
 MOVED_JIT_LABELS: Mapping[str, frozenset[str]] = {
-    "cmux-gcp-pr-control-jit-x64": frozenset({"cmux-next.yml"}),
-    "cmux-gcp-gate-jit-x64": frozenset(),
+    "cmux-need-gate-control": frozenset({"cmux-next.yml"}),
+    "cmux-need-gate": frozenset(),
 }
 
 
-def backlog_rerun_moves(stuck: Sequence[Mapping[str, Any]], workflow: str | None) -> str:
-    """"" when a re-run takes every stalled job off its label; else the moved JIT label a re-run would return to."""
+def backlog_rerun_moves(stuck: Sequence[Mapping[str, Any]], workflow: str | None,
+                        spills: Callable[[Mapping[str, Any]], bool] | None = None) -> str:
+    """"" when a re-run takes every stalled job off its label; else the owned label a re-run would return to.
+
+    A one-job owned Linux label (owned_linux_spill.one_job()) is left on a re-run only when `spills(job)` says the
+    job's runs-on names it on attempt 1 alone; MOVED_JIT_LABELS keeps its per-workflow exceptions."""
     for job in stuck:
         labels = [str(label) for label in job.get("labels") or ()]
-        if len(labels) == 1 and labels[0] in MOVED_JIT_LABELS and workflow not in MOVED_JIT_LABELS[labels[0]]:
-            return labels[0]
+        if len(labels) != 1:
+            continue
+        label = labels[0]
+        if label in MOVED_JIT_LABELS and workflow in MOVED_JIT_LABELS[label]:
+            continue
+        if (label in MOVED_JIT_LABELS or owned_linux_spill.one_job(label)) and not (spills is not None and spills(job)):
+            return label
     return ""
+
+
+def namespace_busy_vcpus(client: Any, pages: int = 5) -> int | None:
+    """The vCPUs of the busy Namespace runners registered to the repository (each names its shape in its labels), None
+    when the list could not be read."""
+    busy = 0
+    try:
+        for page in range(1, pages + 1):
+            body = client.request("GET", f"/actions/runners?per_page=100&page={page}")
+            runners = (body or {}).get("runners") or []
+            for runner in runners:
+                if not runner.get("busy"):
+                    continue
+                cores = [int(match.group(1)) for label in runner.get("labels") or ()
+                         for match in [NAMESPACE_CORES.fullmatch(str(label.get("name") if isinstance(label, Mapping)
+                                                                     else label))] if match]
+                busy += max(cores, default=0)
+            if len(runners) < 100:
+                break
+    except Exception:  # noqa: BLE001 - an unread list never blocks a spill
+        return None
+    return busy
+
+
+def owned_linux_stalled(job: Mapping[str, Any], now: dt.datetime) -> bool:
+    """Queued with no runner for OWNED_LINUX_STALL or more, alone on a one-job owned Linux label."""
+    labels = [str(label) for label in job.get("labels") or ()]
+    created = parse_time(job.get("created_at"))
+    return (job.get("status") == "queued" and not job.get("runner_id") and not job.get("runner_name")
+            and len(labels) == 1 and owned_linux_spill.one_job(labels[0])
+            and created is not None and now - created >= OWNED_LINUX_STALL)
 
 
 def backlog_where(stuck: Sequence[Mapping[str, Any]]) -> str:
     """Where the stalled jobs wait: hosted Ubuntu, a moved JIT label, or both (Blacksmith jobs are counted apart)."""
-    jit = sorted({str(label) for job in stuck for label in job.get("labels") or () if label in MOVED_JIT_LABELS})
+    jit = sorted({str(label) for job in stuck for label in job.get("labels") or ()
+                  if label in MOVED_JIT_LABELS or owned_linux_spill.one_job(label)})
     hosted = any(all(HOSTED_LABEL.match(str(label)) for label in job.get("labels") or ()) for job in stuck)
     return " and ".join((["hosted Ubuntu"] if hosted else []) + jit)
 
@@ -1163,8 +1238,11 @@ def workflow_job_routes(text: str) -> list[tuple[re.Pattern[str], str]]:
 class RerunRoutes:
     """Whether a backlog re-run takes a stalled Blacksmith job to an owned label (see RUNS_ON_LINUX_RUNNER_FIRST)."""
 
-    def __init__(self, workflows: Mapping[str, Path], linux_runner: str | None) -> None:
+    def __init__(self, workflows: Mapping[str, Path], linux_runner: str | None,
+                 spill_since: Callable[[str, str], dt.datetime | None] | None = None) -> None:
         self.workflows, self.linux_runner = dict(workflows), linux_runner
+        # (base branch, workflow file) -> when that file last changed on the branch, or None when unread.
+        self.spill_since = spill_since
         self._routes: dict[tuple[str, str], list[tuple[re.Pattern[str], str]] | None] = {}
 
     def routes(self, base: str, workflow: str) -> list[tuple[re.Pattern[str], str]] | None:
@@ -1197,12 +1275,55 @@ class RerunRoutes:
             return bool(found) and all(rerun_reads_linux_runner(runs_on) for runs_on in found)
         return leaves
 
+    def spills_for_run(self, run: Mapping[str, Any]) -> Callable[[Mapping[str, Any]], bool]:
+        """A judge for one run's jobs: True only for a job alone on a one-job owned Linux label whose every matching
+        `runs-on`, in the workflow file of the run's pull request base, names that label on attempt 1 only
+        (owned_linux_spill.spills_on_rerun()), and only when the run was created after that file last changed: a
+        re-run reuses its run's commit, so a run older than the rung re-queues on the same label (spill_since)."""
+        bases = {str((pr.get("base") or {}).get("ref") or "") for pr in run.get("pull_requests") or ()
+                 if isinstance(pr, Mapping)}
+        workflow = workflow_file(run)
+        if len(bases) != 1 or workflow is None:
+            return lambda _job: False
+        base = bases.pop()
+        routes = self.routes(base, workflow)
+        if not routes:
+            return lambda _job: False
+        created = parse_time(run.get("created_at"))
+        changed = self.spill_since(base, workflow) if self.spill_since is not None else None
+        if created is None or changed is None or created <= changed:
+            return lambda _job: False
+
+        def spills(job: Mapping[str, Any]) -> bool:
+            labels = [str(label) for label in job.get("labels") or ()]
+            if len(labels) != 1 or not owned_linux_spill.one_job(labels[0]):
+                return False
+            name = str(job.get("name") or "")
+            found = [runs_on for pattern, runs_on in routes if pattern.fullmatch(name)]
+            return bool(found) and all(owned_linux_spill.spills_on_rerun(runs_on, labels[0]) for runs_on in found)
+        return spills
+
+    def spill_cores_for_run(self, run: Mapping[str, Any]) -> Callable[[Mapping[str, Any]], int]:
+        """The vCPUs a job's re-run asks Namespace for: the largest Namespace shape its matching `runs-on` names."""
+        bases = {str((pr.get("base") or {}).get("ref") or "") for pr in run.get("pull_requests") or ()
+                 if isinstance(pr, Mapping)}
+        workflow = workflow_file(run)
+        routes = self.routes(next(iter(bases)), workflow) if len(bases) == 1 and workflow is not None else []
+
+        def cores(job: Mapping[str, Any]) -> int:
+            name = str(job.get("name") or "")
+            return max((int(match.group(1)) for pattern, runs_on in routes or () if pattern.fullmatch(name)
+                        for match in NAMESPACE_CORES.finditer(runs_on)), default=0)
+        return cores
+
 
 def backlog_stalled(job: Mapping[str, Any], now: dt.datetime,
                     leaves: Callable[[Mapping[str, Any]], bool] | None = None) -> bool:
     """Queued with no runner for BACKLOG_STALL or more on GitHub-hosted Ubuntu labels only, on one moved JIT label
     (MOVED_JIT_LABELS) alone, or on Blacksmith Ubuntu labels (with hosted ones or alone) when `leaves(job)` says its
     re-run takes an owned label."""
+    if owned_linux_stalled(job, now):
+        return True
     labels = [str(label) for label in job.get("labels") or ()]
     created = parse_time(job.get("created_at"))
     if not (job.get("status") == "queued" and not job.get("runner_id") and not job.get("runner_name")
@@ -1588,7 +1709,8 @@ def backlog_scan(client: Any, journal: dict[int, Journalled] | None, *, now: dt.
                  hold: str = "", run_ids: Sequence[int] = (), routes: RerunRoutes | None = None) -> None:
     """Find stalled runs and cancel them: a current-head one into the journal, a superseded one for good. With
     `run_ids`, only those runs are read (one call each), under the same rules, instead of the listings."""
-    start, end = now - BACKLOG_WINDOW, now - BACKLOG_STALL
+    # Listed from OWNED_LINUX_STALL old: a hosted job still needs BACKLOG_STALL (backlog_stalled()).
+    start, end = now - BACKLOG_WINDOW, now - min(BACKLOG_STALL, OWNED_LINUX_STALL)
     minute_pass_from = now - WINDOW
     repo = getattr(client, "repo", "")
     listed: dict[int, Mapping[str, Any]] = {}
@@ -1610,7 +1732,8 @@ def backlog_scan(client: Any, journal: dict[int, Journalled] | None, *, now: dt.
         if run.get("status") not in BACKLOG_STATUSES:
             return f"{run.get('status')}, not queued, pending or in progress"
         if not (start <= created <= end):
-            return f"created {run.get('created_at')}, outside {int(BACKLOG_STALL.total_seconds() // 60)} min to 24 h ago"
+            return (f"created {run.get('created_at')}, outside "
+                    f"{int(min(BACKLOG_STALL, OWNED_LINUX_STALL).total_seconds() // 60)} min to 24 h ago")
         # The minute pass owns a declared workflow's run under WINDOW old; unread declarations leave every run under
         # WINDOW to it.
         if created >= minute_pass_from and (declared is None or workflow in declared):
@@ -1647,6 +1770,7 @@ def backlog_scan(client: Any, journal: dict[int, Journalled] | None, *, now: dt.
     counts["candidates"] = len(order)
     in_progress_reads = 0
     held = False
+    namespace: dict[str, Any] = {"busy": None, "read": False, "sent": 0, "cap": NAMESPACE_VCPU_CAP}
     for run in order:
         if counts["cancelled"] >= actions:
             break
@@ -1680,7 +1804,8 @@ def backlog_scan(client: Any, journal: dict[int, Journalled] | None, *, now: dt.
         oldest = max(int((now - parse_time(job["created_at"])).total_seconds() // 60) for job in stuck)
         on_blacksmith = sum(1 for job in stuck
                             if not all(HOSTED_LABEL.match(str(label)) for label in job.get("labels") or ())
-                            and not set(job.get("labels") or ()) & set(MOVED_JIT_LABELS))
+                            and not set(job.get("labels") or ()) & set(MOVED_JIT_LABELS)
+                            and not any(owned_linux_spill.one_job(label) for label in job.get("labels") or ()))
         on_where = backlog_where(stuck)
         detail = (f"{len(stuck)} jobs queued on {on_where}, the oldest {oldest} min" if not on_blacksmith else
                   f"{len(stuck)} jobs queued{' on ' + on_where if on_where else ''} ({on_blacksmith} on Blacksmith"
@@ -1688,11 +1813,25 @@ def backlog_scan(client: Any, journal: dict[int, Journalled] | None, *, now: dt.
         if head == "unknown":
             lines.append(f"{where}: {detail}; its pull request could not be told; left alone")
             continue
-        stays = backlog_rerun_moves(stuck, run["_workflow"]) if head == "current" else ""
+        spills = routes.spills_for_run(run) if routes is not None else None
+        stays = backlog_rerun_moves(stuck, run["_workflow"], spills) if head == "current" else ""
         if stays:
             counts["stays"] += 1
             lines.append(f"{where}: {detail}; at its head, and its re-run would queue on {stays} again; left alone")
             continue
+        if head == "current" and spills is not None and routes is not None:
+            cost = routes.spill_cores_for_run(run)
+            need = sum(cost(job) for job in stuck if spills(job))
+            if need:
+                if namespace["busy"] is None and not namespace["read"]:
+                    namespace["busy"], namespace["read"] = namespace_busy_vcpus(client), True
+                busy = (namespace["busy"] or 0) + namespace["sent"]
+                if namespace["busy"] is not None and busy + need > namespace["cap"]:
+                    counts["stays"] += 1
+                    lines.append(f"{where}: {detail}; Namespace has {busy} of {namespace['cap']} vCPU busy and this "
+                                 f"needs {need}; left on its owned label")
+                    continue
+                namespace["sent"] += need
         if head == "current" and (journal is None or hold or len(journal) >= BACKLOG_PENDING_MAX):
             # A cancel the next pass could not re-run would leave its pull request with no checks: leave it queued.
             if not held:
@@ -1795,6 +1934,46 @@ def from_env(env: Mapping[str, str], repo: str, *, now: Callable[[], dt.datetime
     return once
 
 
+def last_change_reader(client: Any) -> Callable[[str, str], dt.datetime | None]:
+    """(base, workflow) -> the commit date of the newest commit on `base` touching the workflow file: one call per file
+    a pass, cached; None when unread (the run is then never judged to spill)."""
+    cache: dict[tuple[str, str], dt.datetime | None] = {}
+
+    def since(base: str, workflow: str) -> dt.datetime | None:
+        if (base, workflow) not in cache:
+            query = urllib.parse.urlencode({"sha": base, "path": f".github/workflows/{workflow}", "per_page": 1})
+            try:
+                rows = client.request("GET", f"/commits?{query}") or []
+                commit = (rows[0].get("commit") or {}) if rows else {}
+                cache[(base, workflow)] = parse_time((commit.get("committer") or {}).get("date"))
+            except Exception:  # noqa: BLE001 - unread: never judged to spill
+                cache[(base, workflow)] = None
+        return cache[(base, workflow)]
+    return since
+
+
+# The alarm: a pass whose write token (cmux-bot, the one that cancels and re-runs) is under this share of its hour says
+# so in a ::warning, so a rescue about to go quiet for want of quota is seen before it does.
+QUOTA_ALARM_SHARE = 0.10
+
+
+def write_pool_low(client: Any) -> str:
+    """A sentence when the write token's core pool is under QUOTA_ALARM_SHARE of its limit, else "". GET /rate_limit
+    is free; a failure to read it is "" (the pass's own budget check speaks for that)."""
+    reader = getattr(client, "rate_limit_full", None)
+    if reader is None:
+        return ""
+    try:
+        remaining, limit, reset = reader() or (0, 0, 0.0)
+    except Exception:  # noqa: BLE001 - an alarm never stops a pass
+        return ""
+    if limit <= 0 or remaining >= limit * QUOTA_ALARM_SHARE:
+        return ""
+    when = dt.datetime.fromtimestamp(reset, dt.timezone.utc).strftime("%H:%MZ") if reset else "unknown"
+    return (f"the write token has {remaining} of {limit} core calls left (under {int(QUOTA_ALARM_SHARE * 100)}%), "
+            f"resetting {when}; a pass below its reserve cancels nothing")
+
+
 def backlog_main(args: argparse.Namespace, env: Mapping[str, str], repo: str, *, client: Any,
                  now: dt.datetime, sleep: Callable[[float], None]) -> int:
     """Run one backlog pass. Reads and writes go out as cmux-bot (HOSTED_LIGHT_TOKEN) when the workflow minted it, so
@@ -1834,7 +2013,10 @@ def backlog_main(args: argparse.Namespace, env: Mapping[str, str], repo: str, *,
         base, _, directory = spec.partition("=")
         if base and directory:
             route_dirs[base] = Path(directory)
-    routes = RerunRoutes(route_dirs, env.get("BACKLOG_LINUX_RUNNER"))
+    low = write_pool_low(client)
+    if low:
+        print(f"::warning title=Hosted backlog rescue quota low::{low}", flush=True)
+    routes = RerunRoutes(route_dirs, env.get("BACKLOG_LINUX_RUNNER"), spill_since=last_change_reader(client))
     lines, _ = backlog_sweep(client, now=now, dry_run=args.dry_run, declared=declared, actions=actions, since=since,
                              run_ids=run_ids, echo=lambda line: print(line, flush=True), sleep=sleep, routes=routes)
     summary = env.get("GITHUB_STEP_SUMMARY")

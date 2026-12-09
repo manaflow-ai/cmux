@@ -406,6 +406,23 @@ def github_message(error: urllib.error.HTTPError) -> str:
     return str(message or raw.strip())[:300]
 
 
+class RateLimited(RuntimeError):
+    """GitHub refused the request for budget, not for anything this script did. The radar is a
+    refresh on a schedule: a tick that hits the limit is skipped and the next tick retries, so the
+    job stays green (run 48002972442 failed on "API rate limit exceeded for installation")."""
+
+
+def is_rate_limited(error: urllib.error.HTTPError, message: str) -> bool:
+    if error.code == 429:
+        return True
+    if error.code != 403:
+        return False
+    headers = error.headers
+    if headers is not None and headers.get("x-ratelimit-remaining") == "0":
+        return True
+    return "rate limit" in message.lower()
+
+
 class GitHub:
     """Reads go out on `token` (the cmux-bot App's, with its own budget), writes on `write_token`
     (github.token, so the radar issue's editor is unchanged). A refused read is asked once more on
@@ -466,7 +483,11 @@ class GitHub:
 
     @staticmethod
     def _failure(error: urllib.error.HTTPError) -> RuntimeError:
-        return RuntimeError(f"GitHub API request failed (HTTP {error.code}: {github_message(error)})")
+        message = github_message(error)
+        text = f"GitHub API request failed (HTTP {error.code}: {message})"
+        if is_rate_limited(error, message):
+            return RateLimited(text)
+        return RuntimeError(text)
 
     def search(self, query: str, *, sort: str, order: str = "desc") -> list[dict[str, Any]]:
         encoded = urllib.parse.urlencode(
@@ -538,6 +559,9 @@ def main() -> int:
             print("triage-radar: generated section already current")
             return 0
         github.update_issue_body(radar_issue, updated_body)
+    except RateLimited as error:
+        print(f"triage-radar: skipped this tick, the next one retries: {error}", file=sys.stderr)
+        return 0
     except (RuntimeError, ValueError) as error:
         print(f"triage-radar: {error}", file=sys.stderr)
         return 1

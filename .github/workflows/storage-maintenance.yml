@@ -9,6 +9,7 @@ name: Storage maintenance
 on:
   schedule:
     - cron: "37 * * * *"
+    - cron: "17 */6 * * *"
     - cron: "23 * * * *"
     - cron: "53 7 * * *"
     - cron: "53 1,4,10,13,16,19,22 * * *"
@@ -22,6 +23,7 @@ on:
         type: choice
         options:
           - actions-artifacts
+          - actions-scratch-artifacts
           - r2-cache
           - r2-binaries
           - r2-census
@@ -51,7 +53,7 @@ jobs:
     concurrency:
       group: actions-artifact-prune
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 50
     permissions:
       contents: read
@@ -73,6 +75,34 @@ jobs:
           if [ "$PRUNE_DELETE" = true ]; then args+=(--delete); fi
           python3 scripts/ci/actions_artifact_prune.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  actions-scratch-artifacts:
+    name: Prune CI scratch artifacts (>1d)
+    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '17 */6 * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'actions-scratch-artifacts')) }}
+    concurrency:
+      group: actions-scratch-artifact-prune
+      cancel-in-progress: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Prune >1d CI scratch artifacts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          # Scheduled 6h runs delete CI scratch (>1d) automatically; dispatches obey inputs.delete.
+          PRUNE_DELETE: ${{ ((github.event_name == 'workflow_dispatch' && inputs.delete) || github.event_name == 'schedule') && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$REPOSITORY")
+          if [ "$PRUNE_DELETE" = true ]; then args+=(--delete); fi
+          python3 scripts/ci/prune_ci_scratch_artifacts.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
   r2-cache:
     name: Prune expired cache archives
     # The bucket credentials only ever run main's copy of this script.
@@ -80,7 +110,7 @@ jobs:
     concurrency:
       group: r2-cache-prune
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 20
     # Only main may use the R2 write credentials (see #14147).
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || '' }}
@@ -112,7 +142,7 @@ jobs:
     concurrency:
       group: r2-binaries-prune
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     # The pins step may wait up to an hour for a rate-limit reset; the prune keeps its own time after it.
     timeout-minutes: 120
     environment: artifacts
@@ -263,7 +293,7 @@ jobs:
     concurrency:
       group: r2-storage-census-binaries
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 30
     environment: artifacts
     permissions:
@@ -300,7 +330,7 @@ jobs:
     concurrency:
       group: r2-storage-census-cef
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -336,7 +366,7 @@ jobs:
     concurrency:
       group: r2-storage-census-ci-cache
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 30
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || '' }}
     permissions:

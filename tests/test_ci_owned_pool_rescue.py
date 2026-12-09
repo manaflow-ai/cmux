@@ -4210,6 +4210,29 @@ class Nightly(unittest.TestCase):
         self.assertIn("started delivery work", result)
         self.assertNotIn("cancel", api.calls)
 
+    def test_a_dispatched_watch_ends_at_started_delivery_work(self):
+        """Run 47712602602 held a runner 61 minutes answering "started delivery work is never cancelled" every 45 s.
+        A dispatched watch ends at that answer; an adopted (sweeper) watch still watches on to the run's end."""
+        def jobs(_seconds):
+            return [job("runner", status="completed", runner="linux"),
+                    {**job("tip-dmg-build", status="completed", runner="mini"), "conclusion": "success"},
+                    job("verify", status="queued", labels=["glaeda-side-std-xcode-26.6"],
+                        created=-(rescue.OWNED_REPLACE_SECONDS + 600))]
+
+        for dispatched in (True, False):
+            with self.subTest(dispatched=dispatched):
+                clock = Clock()
+                api = NightlyAPI(clock, jobs)
+                target = rescue.Target(RUN_ID, 1, HEAD, 0, e2e=True, path=DEV_DAILY, event="workflow_dispatch",
+                                       dispatched=dispatched)
+                self.assertTrue(rescue.rescue(api, target, now=clock.now, sleep=clock.sleep,
+                                              log=lambda _: None).startswith(rescue.NIGHTLY_BUSY))
+                self.assertEqual(rescue.delivery_hold_ends_watch(
+                    target, f"{rescue.NIGHTLY_BUSY} (verify); {rescue.DELIVERY_KEPT}"), dispatched)
+                self.assertFalse(rescue.delivery_hold_ends_watch(target, rescue.NIGHTLY_NEVER_CANCELLED))
+                self.assertFalse(rescue.delivery_hold_ends_watch(target, f"{rescue.NIGHTLY_BUSY} (verify)"))
+                self.assertNotIn("cancel", api.calls)
+
     """nightly.yml's app build takes the trusted owned pool on attempt 1 of main's push and schedule runs."""
 
     def test_only_attempt_1_of_main_s_own_push_or_schedule_run(self):
@@ -6991,7 +7014,7 @@ class NightlySigningStall(unittest.TestCase):
         # And the workflow no longer wakes a job per nightly.
         text = (ROOT / ".github/workflows/ci-owned-pool-rescue.yml").read_text()
         self.assertNotIn("- Nightly macOS build", text)
-        self.assertIn("NIGHTLY_MAIN_WATCHED: ${{ startsWith(vars.CI_SEED_TRUSTED_POOL, 'glaeda-trusted-') && "
+        self.assertIn("NIGHTLY_MAIN_WATCHED: ${{ (startsWith(vars.CI_SEED_TRUSTED_POOL, 'glaeda-trusted-') || startsWith(vars.CI_SEED_TRUSTED_POOL, 'mac-trusted-')) && "
                       "startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'glaeda-runner-') }}", text)
 
     def test_a_later_attempt_never_cancels_started_work_and_stops_at_the_last_attempt(self):
@@ -7411,8 +7434,8 @@ class Workflow(unittest.TestCase):
                      "(github.event.workflow_run.path != '.github/workflows/ios-screenshots.yml' && "
                      "contains(fromJSON('[\"pull_request\",\"push\",\"schedule\",\"workflow_dispatch\"]'), "
                      "github.event.workflow_run.event) && "
-                     "(startsWith(vars.CI_SIDE_LANE_RUNNER, 'glaeda-side-') || "
-                     "startsWith(vars.CI_LIGHT_LANE_RUNNER, 'glaeda-side-')) || "
+                     "(startsWith(vars.CI_SIDE_LANE_RUNNER, 'glaeda-side-') || vars.CI_SIDE_LANE_RUNNER == 'mac-std' || vars.CI_SIDE_LANE_RUNNER == 'mac-light' || "
+                     "startsWith(vars.CI_LIGHT_LANE_RUNNER, 'glaeda-side-') || vars.CI_LIGHT_LANE_RUNNER == 'mac-std' || vars.CI_LIGHT_LANE_RUNNER == 'mac-light') || "
                      "github.event.workflow_run.path == '.github/workflows/ios-screenshots.yml' && "
                      "github.event.workflow_run.event == 'workflow_dispatch' || "
                      "github.event.workflow_run.path == '.github/workflows/cmux-next-dev-daily.yml' && "
@@ -7489,7 +7512,7 @@ class Workflow(unittest.TestCase):
         # resolved to, written out), off the pools it rescues from.
         self.assertEqual(
             self.doc["jobs"]["rescue"]["runs-on"],
-            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-queue-jit-x64' }}",
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate-queue' }}",
         )
 
     def test_marker_steps_never_fail_the_changes_job(self):

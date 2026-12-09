@@ -31,6 +31,17 @@ name: CI cloud overflow probe
 on:
   schedule:
     - cron: "*/10 * * * *"
+  # Reconcile a changed pool declaration before the 15-minute repository
+  # variable check can observe the old RUNNER_POOLS value. The scheduled pass
+  # remains the steady-state health loop.
+  push:
+    branches: [main]
+    paths:
+      - .github/runner-vocabulary.json
+      - .github/runners.json
+      - .github/workflows/ci-cloud-overflow-probe.yml
+      - scripts/ci/runner_pools.py
+      - scripts/ci/runner_vocabulary.py
   workflow_dispatch:
     inputs:
       dry_run:
@@ -67,7 +78,7 @@ jobs:
     # (cloud_overflow_switch.PROBE_LABELS). Overflow goes off only when none of
     # them starts, and back on only when all start: a single probed label is a pin, and on 2026-10-28 the 4 vCPU
     # label alone stalling flipped the whole fleet four times. A drill probes
-    # only its own label. The 2, 8 and 32 vCPU probes after them are health-only
+    # only its own label. The 2, 8 and 32 vCPU probes after them, and the Namespace sizes (the second sponsor), are health-only
     # (cloud_overflow_switch.HEALTH_LABELS): every x64 size a RUNNER_POOLS pool can
     # point at gets per-label health, and they never decide overflow. On 2026-11-18
     # linux_16 and linux_32 sat on a 32 vCPU label that started nothing for hours
@@ -77,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        label: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.probe_label != '' && format('["{0}"]', inputs.probe_label) || '["blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404", "blacksmith-2vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404"]') }}
+        label: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.probe_label != '' && format('["{0}"]', inputs.probe_label) || '["blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404", "blacksmith-2vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-2x8", "nscloud-ubuntu-24.04-amd64-4x8", "nscloud-ubuntu-24.04-amd64-4x16", "nscloud-ubuntu-24.04-amd64-8x32", "nscloud-ubuntu-24.04-amd64-16x64", "nscloud-ubuntu-24.04-amd64-2x4", "nscloud-ubuntu-24.04-amd64-16x32", "nscloud-ubuntu-24.04-amd64-32x64"]') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || matrix.label }}
     timeout-minutes: 2
     permissions: {}
