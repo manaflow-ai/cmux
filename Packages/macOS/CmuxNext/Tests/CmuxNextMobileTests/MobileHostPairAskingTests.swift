@@ -24,8 +24,8 @@ import Testing
         let object = try Self.object(MobileHostLaunch.pairAskingLine([phone, mac, iroh]))
         #expect(object["type"] as? String == "pair_asking")
         #expect(object["requests"] as? [[String: String]] == [
-            ["id": "p1", "identity_key": Self.identity, "approval_key": Self.approval],
-            ["id": "m1", "identity_key": Self.identity, "approval_key": ""],
+            ["id": "p1", "identity_key": Self.identity, "approval_key": Self.approval, "kind": "phone"],
+            ["id": "m1", "identity_key": Self.identity, "approval_key": "", "kind": "mac"],
         ], "hostd's own requests only")
     }
 

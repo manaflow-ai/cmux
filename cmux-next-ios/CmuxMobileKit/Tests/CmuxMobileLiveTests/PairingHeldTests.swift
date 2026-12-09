@@ -68,11 +68,21 @@ import Testing
         #expect(result.asked == 1)
     }
 
-    /// The shell's pairing banner: "Approve" only for a waiting state; idle and paired say nothing.
-    @Test func onlyAWaitingStateIsAnApproveState() {
-        #expect(!LinkPairing.State.idle.isWaiting)
-        #expect(!LinkPairing.State.paired.isWaiting)
-        #expect(LinkPairing.State.waiting(mac: "Mac").isWaiting)
-        #expect(LinkPairing.State.waitingAfterNewKeys(mac: "Mac").isWaiting)
+    /// A held phone hears `onHeld` once, before any ask; an older Mac's plain `pending` holds nothing.
+    @Test func aHeldPhoneIsHeldOnceBeforeAnyAsk() async {
+        @MainActor final class Log { var said: [String] = [] }
+        let log = await Log()
+        let opened = LinkPairing.Opened(channel: Script([#"{"pending":true,"asked":false}"#, #"{"pending":true,"asked":false}"#,
+                                                         #"{"pending":true,"asked":true}"#, #"{"ok":true}"#]),
+                                        identity: "04aa", approval: "04bb", macNonce: MacPinTests.phoneNonce)
+        _ = await Self.pairing().finish(.success(opened), macID: MacPinTests.mac,
+                                        onHeld: { log.said.append("held") }, onWaiting: { log.said.append("asked") })
+        #expect(await log.said == ["held", "asked"])
+        let older = await Log()
+        let plain = LinkPairing.Opened(channel: Script([#"{"pending":true}"#, #"{"ok":true}"#]),
+                                       identity: "04aa", approval: "04bb", macNonce: MacPinTests.phoneNonce)
+        _ = await Self.pairing().finish(.success(plain), macID: MacPinTests.mac,
+                                        onHeld: { older.said.append("held") }, onWaiting: { older.said.append("asked") })
+        #expect(await older.said == ["asked"])
     }
 }

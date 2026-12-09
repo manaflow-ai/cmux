@@ -4,8 +4,8 @@ import Foundation
 
 /// `-cmux-mobile-demo pairing-*`: the Chief tab while the phone's own pairing code
 /// (``LinkPairing/finish(_:macID:onWaiting:)``) answers a Mac's `auth` frames as hostd sends them
-/// (``LinkPairingRehearsal``). Aziz, 2026-12-09: "When i first launch the app i sometimes get this
-/// loading state saying i still need approval (it disappears after a few secs)."
+/// (``LinkPairingRehearsal``). 2026-12-09: a paired phone's Chief tab said "Approve this iPhone" for a
+/// few seconds at launch, then connected.
 /// - `pairing-reconnect`: a paired phone reconnects while its Mac's app decides by itself (its list
 ///   still loading after a relaunch, or the tagged dev build letting its own phone in): held for
 ///   4 s, then in. Before the fix the phone said "Approve this iPhone" for those 4 s.
@@ -33,9 +33,9 @@ extension DemoDriver {
         default: steps = [held, asked]
         }
         shell.demoPairing = .idle
-        let outcome = await LinkPairingRehearsal.play(steps, macID: "mac-studio") { [shell] in
-            shell.demoPairing = .waiting(mac: mac)
-        }
+        let outcome = await LinkPairingRehearsal.play(steps, macID: "mac-studio",
+                                                      onHeld: { [shell] in shell.demoPairing = .held(mac: mac) },
+                                                      onWaiting: { [shell] in shell.demoPairing = .waiting(mac: mac) })
         if case .paired = outcome { shell.demoPairing = .paired }
     }
 }

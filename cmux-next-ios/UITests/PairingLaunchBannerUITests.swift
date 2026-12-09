@@ -1,8 +1,8 @@
 import UIKit
 import XCTest
 
-/// Aziz, 2026-12-09, on his phone's Chief tab at launch ("Approve this iPhone on Aziz's MacBook Pro
-/// (DEV …)", "Look for cmux on your Mac", a spinner): "When i first launch the app i sometimes get
+/// Aziz, 2026-12-09, on his phone's Chief tab at launch ("Approve this iPhone on <tagged dev Mac>",
+/// "Look for cmux on your Mac", a spinner): "When i first launch the app i sometimes get
 /// this loading state saying i still need approval (it disappears after a few secs)." His phone was
 /// paired long before. The Mac app had just started: its stored list did not count yet, so hostd held
 /// the phone and its app let it back in by itself a few seconds later. hostd said `pending` for that

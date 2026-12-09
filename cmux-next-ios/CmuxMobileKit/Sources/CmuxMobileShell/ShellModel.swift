@@ -1012,7 +1012,8 @@ final class ShellModel {
         case .waitingAfterNewKeys(let mac)?: .waitingForPairingAfterNewKeys(on: mac, identity: identity)
         case .denied(let mac)?: .failed("\(mac) did not allow this iPhone", identity: identity)
         case .failed(let reason)?: .failed("Pairing failed: \(reason)", identity: identity)
-        case .idle?, .paired?, nil: nil
+        // Held: the Mac decides by itself; the link's own loading state shows.
+        case .idle?, .held?, .paired?, nil: nil
         }
     }
 

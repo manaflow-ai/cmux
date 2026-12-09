@@ -169,11 +169,17 @@ pub struct AskingRequest {
     /// Empty for a machine, which has none.
     #[serde(default)]
     pub approval_key: String,
+    /// What asks (absent: a phone), so a machine's request never marks a phone with its id as asked.
+    #[serde(default)]
+    pub kind: crate::peer::PeerKind,
 }
 
 impl AskingRequest {
-    fn names(&self, id: &str, identity_key: &str, approval_key: &str) -> bool {
-        self.id == id && self.identity_key == identity_key && self.approval_key == approval_key
+    fn names(&self, id: &str, identity_key: &str, approval_key: &str, kind: crate::peer::PeerKind) -> bool {
+        self.id == id
+            && self.identity_key == identity_key
+            && self.approval_key == approval_key
+            && self.kind == kind
     }
 }
 
@@ -926,7 +932,8 @@ async fn authenticate(
                     kind,
                 });
             }
-            let asked = asking.borrow_and_update().iter().any(|a| a.names(phone, identity_key, approval_key));
+            let asked =
+                asking.borrow_and_update().iter().any(|a| a.names(phone, identity_key, approval_key, kind));
             if let Some(frame) = told.next(asked) {
                 send(sender, frame).await;
             }
@@ -1046,10 +1053,17 @@ mod tests {
 
     #[test]
     fn an_asking_request_names_one_key_pair() {
-        let asking = AskingRequest { id: "p".into(), identity_key: "04a".into(), approval_key: "04b".into() };
-        assert!(asking.names("p", "04a", "04b"));
-        assert!(!asking.names("p", "04a", "04c"));
-        assert!(!asking.names("q", "04a", "04b"));
+        use crate::peer::PeerKind;
+        let asking = AskingRequest {
+            id: "p".into(),
+            identity_key: "04a".into(),
+            approval_key: "04b".into(),
+            kind: PeerKind::Phone,
+        };
+        assert!(asking.names("p", "04a", "04b", PeerKind::Phone));
+        assert!(!asking.names("p", "04a", "04c", PeerKind::Phone));
+        assert!(!asking.names("q", "04a", "04b", PeerKind::Phone));
+        assert!(!asking.names("p", "04a", "04b", PeerKind::Mac), "a machine's ask is not a phone's");
     }
 
     #[test]

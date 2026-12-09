@@ -6,7 +6,8 @@
     "aziz:2026-12-09"
   ],
   "kit": [
-    "CmuxMobileLiveTests/PairingHeldTests"
+    "CmuxMobileLiveTests/PairingHeldTests",
+    "CmuxMobileShellTests/PairingBannerMappingTests"
   ],
   "ui": ["PairingLaunchBannerUITests"],
   "paths": [

@@ -288,7 +288,7 @@ public actor MobileHostSupervisor {
     }
 
     /// The `pair_asking` line a hostd started now gets.
-    nonisolated func askingForNextHostd() -> Data? { newestAskingLine.withLock { $0 } }
+    public nonisolated func askingForNextHostd() -> Data? { newestAskingLine.withLock { $0 } }
 
     private func sendNewestAsking() {
         if let line = askingForNextHostd() { process?.send(line) }

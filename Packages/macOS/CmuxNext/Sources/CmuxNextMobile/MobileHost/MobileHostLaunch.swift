@@ -179,7 +179,7 @@ public struct MobileHostLaunch: Sendable, Equatable {
         anyLine([
             "type": "pair_asking",
             "requests": requests.filter { $0.transport == .hostd }.map {
-                ["id": $0.phoneDeviceID, "identity_key": $0.identityKey, "approval_key": $0.approvalKey]
+                ["id": $0.phoneDeviceID, "identity_key": $0.identityKey, "approval_key": $0.approvalKey, "kind": $0.kind]
             },
         ])
     }

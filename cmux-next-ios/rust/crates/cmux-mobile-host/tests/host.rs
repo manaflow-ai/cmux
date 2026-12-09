@@ -1463,13 +1463,14 @@ fn asking_about(fixture: &Fixture, keys: &PhoneKeys) -> AskingRequest {
         id: fixture.phone_id.clone(),
         identity_key: keys.identity_hex.clone(),
         approval_key: keys.approval_hex.clone(),
+        kind: cmux_mobile_host::peer::PeerKind::Phone,
     }
 }
 
 /// A paired phone that reconnects while the app's list is not the one it holds yet (the Mac app
 /// just started and its stored list is still loading, or it re-pairs its own tag's phone by
 /// itself): the phone hears only that it is held, then `ok`, never that the person is asked. The
-/// phone said "Approve this iPhone" for those seconds (Aziz, 2026-12-09).
+/// phone said "Approve this iPhone" for those seconds (2026-12-09).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_phone_the_app_lets_in_by_itself_is_never_told_it_is_asked() {
     let fixture = fixture_with(FakeOptions::default(), true).await;
@@ -1483,11 +1484,16 @@ async fn a_phone_the_app_lets_in_by_itself_is_never_told_it_is_asked() {
     ));
     // Another phone's prompt comes and goes meanwhile: this phone hears nothing of it.
     let other = phone_keys();
-    fixture.asking.as_ref().unwrap().send_replace(vec![AskingRequest {
-        id: "another-phone".into(),
-        identity_key: other.identity_hex.clone(),
-        approval_key: other.approval_hex.clone(),
-    }]);
+    fixture.asking.as_ref().unwrap().send_replace(vec![
+        AskingRequest {
+            id: "another-phone".into(),
+            identity_key: other.identity_hex.clone(),
+            approval_key: other.approval_hex.clone(),
+            kind: cmux_mobile_host::peer::PeerKind::Phone,
+        },
+        // A machine's ask under this phone's id and keys is not this phone's.
+        AskingRequest { kind: cmux_mobile_host::peer::PeerKind::Mac, ..asking_about(&fixture, &keys) },
+    ]);
     // The app's list is in, with this phone: served, and the next frame is `ok`.
     fixture.trust.as_ref().unwrap().send_replace(Some(trusting(&fixture, &keys)));
     assert_eq!(json_frame(channel.recv().await), serde_json::json!({"ok": true}));

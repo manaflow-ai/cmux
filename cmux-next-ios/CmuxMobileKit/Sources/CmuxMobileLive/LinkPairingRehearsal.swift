@@ -23,14 +23,15 @@ public enum LinkPairingRehearsal {
     /// Runs pairing against `steps` (after the Mac's challenge). After the last step the Mac says
     /// nothing more: the phone keeps waiting, as on a prompt nobody answered yet.
     @discardableResult
-    public static func play(_ steps: [Step], macID: String, onWaiting: @MainActor @Sendable @escaping () -> Void) async -> LinkPairing.Outcome {
+    public static func play(_ steps: [Step], macID: String, onHeld: @MainActor @Sendable @escaping () -> Void = {},
+                            onWaiting: @MainActor @Sendable @escaping () -> Void) async -> LinkPairing.Outcome {
         let keys = PhoneKeys(userID: "rehearsal", service: "dev.cmux.mobile.rehearsal.\(UUID().uuidString)",
                              store: MemorySecretStore(), enclave: false)
         let pairing = LinkPairing(keys: keys, phoneID: "rehearsal-phone", name: "iPhone", pins: MacPins(file: nil))
         let challenge = Step(after: .zero, #"{"challenge":"rehearsal","mac":"\#(macID)"}"#)
         let opened = LinkPairing.Opened(channel: Channel([challenge] + steps), identity: "04aa", approval: "04bb",
                                         macNonce: "rehearsal-nonce")
-        return await pairing.finish(.success(opened), macID: macID, onWaiting: onWaiting)
+        return await pairing.finish(.success(opened), macID: macID, onHeld: onHeld, onWaiting: onWaiting)
     }
 
     private final class Channel: LinkChannel, @unchecked Sendable { // crash-allow: lock-guarded

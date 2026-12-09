@@ -13,7 +13,7 @@
 //! - `{"type":"devices","devices":[{"id","identity_key","approval_key"}],
 //!   "denied":[{"id","identity_key"}]}`: the phones the user approved, and those whose request
 //!   the user refused (`pairing.rs`). Sent at start and on every change.
-//! - `{"type":"pair_asking","requests":[{"id","identity_key","approval_key"}]}`: the pairing
+//! - `{"type":"pair_asking","requests":[{"id","identity_key","approval_key","kind"}]}`: the pairing
 //!   requests the app is putting before its person now (its prompt, or a row in Settings >
 //!   Mobile), the whole set each time it changes. Only those phones hear that they are asked;
 //!   every other waiting phone hears that it is held while the app decides (`pairing.rs`).
@@ -897,19 +897,21 @@ mod tests {
         );
         assert_eq!(
             Inbound::parse(
-                r#"{"type":"pair_asking","requests":[{"id":"p","identity_key":"04a","approval_key":"04b"},{"id":"m","identity_key":"04c"}]}"#
+                r#"{"type":"pair_asking","requests":[{"id":"p","identity_key":"04a","approval_key":"04b"},{"id":"m","identity_key":"04c","kind":"mac"}]}"#
             ),
             Some(Inbound::PairAsking {
                 requests: vec![
                     crate::pairing::AskingRequest {
                         id: "p".into(),
                         identity_key: "04a".into(),
-                        approval_key: "04b".into()
+                        approval_key: "04b".into(),
+                        kind: crate::peer::PeerKind::Phone,
                     },
                     crate::pairing::AskingRequest {
                         id: "m".into(),
                         identity_key: "04c".into(),
-                        approval_key: String::new()
+                        approval_key: String::new(),
+                        kind: crate::peer::PeerKind::Mac,
                     },
                 ]
             })

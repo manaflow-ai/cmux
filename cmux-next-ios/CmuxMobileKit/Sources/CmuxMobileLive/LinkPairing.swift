@@ -65,6 +65,10 @@ public struct LinkPairing: Sendable {
     /// Where pairing with the linked Mac stands.
     public enum State: Equatable, Sendable {
         case idle
+        /// The Mac holds this phone while its app decides by itself (`{"pending":true,"asked":false}`):
+        /// a paired phone while the Mac's list loads, a tagged dev Mac's own phone. The link waits as
+        /// for an answer, and nothing asks the person: no "Approve this iPhone".
+        case held(mac: String)
         /// The Mac shows "Allow … to connect?"; the link waits for the answer.
         case waiting(mac: String)
         /// The same, after this phone replaced an unreadable stored key (the
@@ -75,8 +79,17 @@ public struct LinkPairing: Sendable {
         case denied(mac: String)
         case failed(String)
 
-        /// The Mac is asking its person about this phone.
+        /// The link waits on the Mac's pairing answer (held, or its person asked): its channels wait
+        /// behind `auth`, so their own deadlines do not run.
         public var isWaiting: Bool {
+            switch self {
+            case .held, .waiting, .waitingAfterNewKeys: true
+            default: false
+            }
+        }
+
+        /// The Mac is asking its person about this phone: "Approve this iPhone on …".
+        public var asksPerson: Bool {
             switch self {
             case .waiting, .waitingAfterNewKeys: true
             default: false
@@ -182,8 +195,9 @@ public struct LinkPairing: Sendable {
 
     /// Runs `auth` on `link`. `onWaiting` fires once if the Mac asks its person about this phone
     /// (``asksPerson(_:)``), never while the Mac only holds the phone as it decides by itself.
-    public func run(link: any MacLink, macID: String, onWaiting: @MainActor @Sendable () -> Void) async -> Outcome {
-        await finish(await open(link: link, macID: macID), macID: macID, onWaiting: onWaiting)
+    public func run(link: any MacLink, macID: String, onHeld: @MainActor @Sendable () -> Void = {},
+                    onWaiting: @MainActor @Sendable () -> Void) async -> Outcome {
+        await finish(await open(link: link, macID: macID), macID: macID, onHeld: onHeld, onWaiting: onWaiting)
     }
 
     /// The bytes the identity key signs to vouch for the push key.
@@ -214,7 +228,9 @@ public struct LinkPairing: Sendable {
     }
 
     /// Answers the challenge on an `auth` channel from ``open(link:)``.
-    public func finish(_ auth: Result<Opened, LinkError>, macID: String,
+    /// `onHeld` fires once if the Mac first only holds this phone (``State/held(mac:)``), before any
+    /// `onWaiting`.
+    public func finish(_ auth: Result<Opened, LinkError>, macID: String, onHeld: @MainActor @Sendable () -> Void = {},
                        onWaiting: @MainActor @Sendable () -> Void) async -> Outcome {
         let opened: Opened
         switch auth {
@@ -257,11 +273,13 @@ public struct LinkPairing: Sendable {
                 if value["pending"] == .bool(true) {
                     // Repeated pending frames never extend the approval deadline. A held phone
                     // waits as long as an asked one: the Mac decides within its own wait.
+                    let asked = Self.asksPerson(value)
                     if !waitingForApproval {
                         waitingForApproval = true
                         deadline = clockNow() + approvalTimeout
+                        if !asked { await onHeld() }
                     }
-                    if !personAsked, Self.asksPerson(value) {
+                    if !personAsked, asked {
                         personAsked = true
                         await onWaiting()
                     }
