@@ -184,6 +184,10 @@
       "kind": "publish",
       "why": "starts the DEV build for a landing"
     },
+    "cmux-next-live-code-seed.yml": {
+      "kind": "publish",
+      "why": "publishes the live code DerivedData seed of the base tip to R2 (next-cache-writer), at most once per 60 min window; a cache seed, not a verdict"
+    },
     "cmux-next-fast-tier-seed.yml": {
       "kind": "publish",
       "why": "seeds the fast tier's cache from the base"
