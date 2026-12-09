@@ -15,8 +15,9 @@ export type GithubReference = {
 // start at 1 and have at most ten digits (the pull request card's rule), so `#0`, `#012` and
 // `#12345678901` are not references.
 // A short name glued to the `#` (`cmux#12`) is a reference only when the
-// caller takes aliases and it is a known one (REPOSITORY_ALIASES); any other word glued to a `#`
-// (`foo#12`, `F#7`) stays text.
+// caller takes aliases and it is a known one (REPOSITORY_ALIASES), or an unknown one shaped like a
+// repository's name (`leo-workspace#19700`), kept for the transcript to resolve like `name #N`;
+// any other word glued to a `#` (`foo#12`, `F#7`) stays text.
 // A name one space before the `#` (`dev-notes #12`, `hq #12`, `owner/repo #12`) names the
 // repository too (Leo 2026-12-05, of "dev-notes #19225" drawn as cmux#19225: "wrong repo
 // attribution"); a name never ends in a dot, so "e.g. #12" is a bare number.
@@ -144,7 +145,14 @@ export function githubReferences(
     }
     const alias = groups.alias;
     const repo = alias ? names?.get(alias.toLowerCase()) : (groups.repository ?? repository);
-    if (!repo) continue;
+    if (!repo) {
+      // `leo-workspace#19700`: an unknown repository-shaped name glued to the number is kept like
+      // `name #N`, for the transcript's evidence to resolve (Leo 2026-12-06, of
+      // "leo-workspace#19700": "this isn't getting properly linked"); `foo#12` and `F#7` stay text.
+      if (aliases && alias && REPOSITORY_SHAPED.test(alias) && !sharedNames.has(alias.toLowerCase()))
+        out.push({ start, end, text: match[0], href: "", bare: Number(groups.aliasNumber!.slice(1)), named: alias });
+      continue;
+    }
     const number = groups.qualifiedNumber ?? groups.aliasNumber ?? groups.bareNumber;
     if (!number) continue;
     out.push({

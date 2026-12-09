@@ -97,15 +97,22 @@ describe("short repository names", () => {
     ["a word glued to #", "foo#12 and repo#3 and internal#54"],
     ["a path", "src/cmux#12/x is a path"],
     ["an email", "mail cmux@example.com#1"],
-    ["an unknown repository name", "subrouter-external#54"],
     // No team's own repositories (Leo 2026-11-26: "identify all the weird opinoinated fleet things
     // we shipped into the app and remove them").
-    ["a team's repository name", "subrouter-internal#54 and dev-notes#843"],
     ["a team's alias", "hq#4879 and (lw#1234)"],
     ["number zero", "cmux#0"],
   ];
   test.each(falseHits)("%s stays text", (_name, text) => {
     expect(linked(text).filter(([ref]) => !ref.includes("/"))).toEqual([]);
+  });
+
+  // An unknown repository-shaped name has no link of its own: only the transcript's evidence
+  // resolves it (Leo 2026-12-06, of "leo-workspace#19700": "this isn't getting properly linked").
+  test.each([
+    ["an unknown repository name", "subrouter-external#54", ["subrouter-external#54"]],
+    ["a team's repository name", "subrouter-internal#54 and dev-notes#843", ["subrouter-internal#54", "dev-notes#843"]],
+  ])("%s waits for the transcript", (_name, text, refs) => {
+    expect(linked(text)).toEqual(refs.map((ref) => [ref, ""]));
   });
 
   test("a name two known repositories share names neither", () => {
@@ -182,7 +189,13 @@ describe("a repository named before the number", () => {
 
   test("an unknown repository-shaped name is kept for the transcript, never the folder's link", () => {
     expect(reply("as dev-notes #19225. I")).toEqual([["dev-notes #19225", "", 19225, "dev-notes"]]);
-    expect(reply("dev-notes#843")).toEqual([]);
+    // Glued, the same (Leo 2026-12-06, of "leo-workspace#19700": "this isn't getting properly linked").
+    expect(reply("in leo-workspace#19700, which")).toEqual([["leo-workspace#19700", "", 19700, "leo-workspace"]]);
+    expect(reply("dev-notes#843")).toEqual([["dev-notes#843", "", 843, "dev-notes"]]);
+    // A prose word glued to a number stays text.
+    expect(reply("foo#12 and F#7")).toEqual([]);
+    // The markdown editor (no aliases) keeps the glued form text too.
+    expect(githubReferences("see dev-notes#12", REPO)).toEqual([]);
     // The markdown editor has no transcript: the number is text.
     expect(githubReferences("see dev-notes #12", REPO)).toEqual([]);
   });
