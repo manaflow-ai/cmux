@@ -5092,33 +5092,33 @@
       "docsLink": "ドキュメントを読む",
       "showcases": {
         "split": {
-          "title": "エージェント、ターミナル、ブラウザをひとつのウィンドウに",
-          "body": "新規タブのコンポーザーから何でも始めて、作業中のものの隣に分割で開けます。",
+          "title": "ひとつのウィンドウに、すべてのエージェントを。",
+          "body": "ウィンドウを離れずに、質問も分割も実行も閲覧も。",
           "label": "cmux: エージェントチャットに質問し、ターミナルとブラウザを分割で開く",
           "points": {
-            "chats": {
-              "title": "エージェントチャット",
-              "body": "：Claude Code、Codex、OpenCode、Pi。それぞれ独自のモデルと推論レベルで"
+            "ask": {
+              "title": "何でも聞く",
+              "body": "新規タブに入力すれば、あとはエージェントが引き受けます。"
             },
-            "terminals": {
-              "title": "Ghosttyターミナル",
-              "body": "：codex --yolo のようなCLIエージェントをそのまま実行"
+            "split": {
+              "title": "分割する",
+              "body": "⌘Dで右に、⇧⌘Dで下にペインを開きます。"
             },
-            "browser": {
-              "title": "Chromiumタブ",
-              "body": "：Chrome拡張機能、履歴、ログイン状態もそのまま"
+            "terminal": {
+              "title": "どんなCLIでも",
+              "body": "Codex、Claude Codeなど何でも、Ghosttyターミナルで動きます。"
             },
-            "splits": {
-              "title": "分割",
-              "body": "：⌘Dで右に、⇧⌘Dで下に分割"
+            "models": {
+              "title": "モデルを選ぶ",
+              "body": "Opus、Gemini、GPTをチャットごとに選べます。"
             },
-            "columns": {
-              "title": "スクロールするカラム",
-              "body": "：Niri風のカラム、スクリーン、スペース"
+            "extensions": {
+              "title": "拡張機能もそのまま",
+              "body": "Chromeの拡張機能が使える本物のChromiumタブ。"
             },
-            "rings": {
-              "title": "通知リング",
-              "body": "：エージェントが待っているとサイドバーに青い点"
+            "keepGoing": {
+              "title": "手を止めない",
+              "body": "閲覧している間も、エージェントは回答を続けます。"
             }
           }
         },

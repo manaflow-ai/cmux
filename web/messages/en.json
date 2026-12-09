@@ -5328,33 +5328,33 @@
       "docsLink": "Read the docs",
       "showcases": {
         "split": {
-          "title": "Agents, terminals and browsers in one window",
-          "body": "Start anything from the New Tab composer, then split it beside what you are working on.",
+          "title": "One window. Every agent.",
+          "body": "Ask, split, run and browse without leaving it.",
           "label": "cmux: asking an agent chat a question, then opening a terminal and a browser in splits",
           "points": {
-            "chats": {
-              "title": "Agent chats",
-              "body": ": Claude Code, Codex, OpenCode and Pi, each with its own model and effort"
+            "ask": {
+              "title": "Ask anything",
+              "body": "Type in a New Tab and an agent takes it from there."
             },
-            "terminals": {
-              "title": "Ghostty terminals",
-              "body": ": run any CLI agent as it is, like codex --yolo"
+            "split": {
+              "title": "Split it",
+              "body": "⌘D opens a pane to the right, ⇧⌘D below."
             },
-            "browser": {
-              "title": "Chromium tabs",
-              "body": ": with your Chrome extensions, history and logins"
+            "terminal": {
+              "title": "Run any CLI",
+              "body": "Codex, Claude Code or anything else, in a Ghostty terminal."
             },
-            "splits": {
-              "title": "Splits",
-              "body": ": ⌘D splits right, ⇧⌘D splits down"
+            "models": {
+              "title": "Pick the model",
+              "body": "Opus, Gemini or GPT, chosen per chat."
             },
-            "columns": {
-              "title": "Scrolling columns",
-              "body": ": Niri-style columns, screens and Spaces"
+            "extensions": {
+              "title": "Bring your extensions",
+              "body": "Real Chromium tabs with your Chrome extensions."
             },
-            "rings": {
-              "title": "Notification rings",
-              "body": ": a blue dot in the sidebar when an agent needs you"
+            "keepGoing": {
+              "title": "Keep going",
+              "body": "The agent keeps answering while you browse."
             }
           }
         },
