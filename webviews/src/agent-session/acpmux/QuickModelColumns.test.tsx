@@ -441,7 +441,7 @@ test("a model with no levels says None under Reasoning", async () => {
   await openMenu();
   await press("ArrowDown");
   expect(row("Haiku").hasAttribute("data-hl")).toBe(true);
-  expect(popup().querySelector(".acpmux-cols-tune-head")?.textContent).toBe("Reasoning");
+  expect(popup().querySelector(".acpmux-cols-tune-head")?.textContent).toBe("Effort");
   // A level row's type and place, muted (Lucas 2026-11-25: None at the size of Low), never a note's.
   const none = tune().querySelector(".acpmux-cols-none");
   expect(none?.textContent).toBe("None");
@@ -463,7 +463,7 @@ test("the models column is one plain list, Legacy models last, and Reasoning hea
   expect(list.parentElement?.classList.contains("acpmux-cols-lists")).toBe(true);
   // Reasoning heads the column from the search row, so the line under that row runs on under it.
   const head = body.querySelector<HTMLElement>(":scope > .acpmux-cols-tune-head")!;
-  expect(head.textContent).toBe("Reasoning");
+  expect(head.textContent).toBe("Effort");
   expect(head.nextElementSibling).toBe(tune());
   // The levels scroll on their own; Fast stays fixed under them, at the column's bottom.
   expect(tune().querySelector("[role=radio]")?.closest(".acpmux-cols-tune-scroll")).not.toBeNull();

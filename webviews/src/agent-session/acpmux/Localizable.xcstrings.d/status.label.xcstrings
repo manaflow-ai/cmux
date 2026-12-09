@@ -8,127 +8,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Harness status"
+            "value" : "Agent status"
           }
         },
         "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "حالة الأداة"
+          "stringUnit": {
+            "state": "translated",
+            "value": "حالة الوكيل"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Status alata"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Status agenta"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Værktøjsstatus"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agentstatus"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness-Status"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agentstatus"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Estado del agente"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estado del agente"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "État de l'agent"
+          "stringUnit": {
+            "state": "translated",
+            "value": "État de l’agent"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Stato dell'agente"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stato dell’agente"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ハーネスの状態"
+          "stringUnit": {
+            "state": "translated",
+            "value": "エージェントの状態"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ស្ថានភាពឧបករណ៍"
+          "stringUnit": {
+            "state": "translated",
+            "value": "ស្ថានភាពភ្នាក់ងារ"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "하네스 상태"
+          "stringUnit": {
+            "state": "translated",
+            "value": "에이전트 상태"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Verktøystatus"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agentstatus"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Stan narzędzia"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stan agenta"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Status do agente"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Status do agente"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Статус инструмента"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Статус агента"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "สถานะเครื่องมือ"
+          "stringUnit": {
+            "state": "translated",
+            "value": "สถานะเอเจนต์"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Araç durumu"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajan durumu"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Стан інструмента"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Стан агента"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Trạng thái công cụ"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trạng thái tác tử"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "工具状态"
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理状态"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "工具狀態"
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理狀態"
           }
         }
       }

@@ -2119,7 +2119,7 @@ function Columns({
                 runs on under it (Lucas 2026-11-12), and its text starts where the levels' does. The
                 column's own label names it for assistive tech. */}
             <div className="acpmux-cols-caption acpmux-cols-tune-head" aria-hidden="true">
-              {t("picker.reasoning")}
+              {t("picker.effort")}
             </div>
             {/* The column's levels and providers scroll on their own, between the Reasoning heading and
                 Fast, which stays fixed at the column's bottom (Lucas 2026-11-12). */}
@@ -2127,7 +2127,7 @@ function Columns({
               className="acpmux-cols-list acpmux-cols-tune"
               data-col-focus={col === 2 ? "" : undefined}
               data-locked={locked ? "" : undefined}
-              aria-label={t("picker.reasoning")}
+              aria-label={t("picker.effort")}
             >
               <div
                 className="acpmux-cols-tune-scroll"

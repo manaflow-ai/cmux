@@ -8,127 +8,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Routing"
+            "value" : "Provider"
           }
         },
         "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "التوجيه"
+          "stringUnit": {
+            "state": "translated",
+            "value": "المزوّد"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Usmjeravanje"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pružalac"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Routing"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Udbyder"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Routing"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anbieter"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enrutamiento"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proveedor"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Routage"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fournisseur"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Instradamento"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fornitore"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ルーティング"
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロバイダ"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ការបញ្ជូន"
+          "stringUnit": {
+            "state": "translated",
+            "value": "អ្នកផ្តល់សេវា"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "라우팅"
+          "stringUnit": {
+            "state": "translated",
+            "value": "제공업체"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ruting"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leverandør"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Routing"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dostawca"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Roteamento"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Provedor"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Маршрутизация"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Провайдер"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "การกำหนดเส้นทาง"
+          "stringUnit": {
+            "state": "translated",
+            "value": "ผู้ให้บริการ"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Yönlendirme"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sağlayıcı"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Маршрутизація"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Провайдер"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Định tuyến"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhà cung cấp"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "路由"
+          "stringUnit": {
+            "state": "translated",
+            "value": "提供商"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "路由"
+          "stringUnit": {
+            "state": "translated",
+            "value": "供應商"
           }
         }
       }

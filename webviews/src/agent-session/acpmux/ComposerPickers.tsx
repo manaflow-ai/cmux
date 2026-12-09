@@ -166,7 +166,7 @@ import { contextRingMotion } from "./contextRingMotion.experiment";
 import "./contextRingMotion.css";
 import {
   type ModeIconName,
-  RECOMMENDED_BADGE,
+  DEFAULT_MODE_BADGE,
   type ShownMode,
   cloudPickableModes,
   cloudStartAgent,
@@ -198,7 +198,7 @@ import {
   hintIsKey,
 } from "./composerPickerModel";
 /// A permission mode row: a choice with the harness's own badge and icon (harnessModes.ts).
-type ModeChoice = Omit<Choice, "icon"> & Pick<ShownMode, "recommended" | "icon">;
+type ModeChoice = Omit<Choice, "icon"> & Pick<ShownMode, "starts" | "icon">;
 
 export type SettleTimer = (run: () => void, ms: number) => () => void;
 
@@ -647,7 +647,7 @@ export function ComposerPickers({
   // The effort the session runs, Ultracode included: Claude Code reports Ultracode as Extra High with its
   // switch on, so a pick of it is already in place there and is not sent again.
   const runningEffort = ultracodeOption?.currentValue === "on" ? ULTRACODE : currentEffort;
-  const effortValues = (effort?.options ?? []).map((option) => option.value).join("\u0000");
+  const effortValues = (effort?.options ?? []).map((option) => option.value).join("\^@");
   useEffect(() => {
     const wanted = pending.current;
     if (!wanted) return;
@@ -659,7 +659,7 @@ export function ComposerPickers({
       return;
     }
     if (current === wanted.model) wanted.reached = true;
-    const offered = effortValues ? effortValues.split("\u0000") : [];
+    const offered = effortValues ? effortValues.split("\^@") : [];
     const takes = effortTakes(wanted.effort, offered, hasUltracode);
     const resolvedEffort = takes ? wanted.effort : nearestLevel(wanted.effort, efforts);
     if (current !== wanted.model || !effortId || !resolvedEffort) return;
@@ -715,8 +715,8 @@ export function ComposerPickers({
   // the held pick (review of #37196, F2).
   const forkTargets = forks ? switchTargets(snapshot.catalog, summary?.harness) : [];
   // One set per target list, so the menus' lists are not rebuilt every render.
-  const targetsKey = forkTargets.map((target) => target.id).join("\u0000");
-  const targetSet = useMemo(() => new Set(targetsKey ? targetsKey.split("\u0000") : []), [targetsKey]);
+  const targetsKey = forkTargets.map((target) => target.id).join("\^@");
+  const targetSet = useMemo(() => new Set(targetsKey ? targetsKey.split("\^@") : []), [targetsKey]);
   useEffect(() => {
     if (!forks || !sessionId) return;
     return () => clearHeldFork(sessionId);
@@ -1031,7 +1031,7 @@ export function ComposerPickers({
     (opening ? keptChips?.harness : (pickerFaceHarness(pickerEntries) ?? pickerEntries[0]?.id));
   // Keep an on tier only for this chat and option: ComposerPickers stays mounted across chat
   // switches, so a plain/off chat must not inherit another's tier.
-  const fastScope = `${summary?.sessionId ?? `new:${chipHarness ?? ""}`}\u0000${chipHarness ?? ""}\u0000${fastOption?.id ?? ""}`;
+  const fastScope = `${summary?.sessionId ?? `new:${chipHarness ?? ""}`}\^@${chipHarness ?? ""}\^@${fastOption?.id ?? ""}`;
   const rememberedFastValue = lastFastValue.current?.scope === fastScope ? lastFastValue.current.value : undefined;
   useEffect(() => {
     if (fastCurrentValue === undefined || fastCurrentValue === fastOffValue) return;
@@ -1956,7 +1956,7 @@ export function ComposerPickers({
             label={t(PICKER_LABELS.mode)}
             modes={forkAccess.modes}
             current={forkAccess.current}
-            scope={`${sessionId ?? ""}\u0000${forkTarget}`}
+            scope={`${sessionId ?? ""}\^@${forkTarget}`}
             warning={t(PICKER_LABELS.fullAccessWarning)}
             managed={fullAccessManaged}
             managedReason={t(PICKER_LABELS.fullAccessManaged)}
@@ -1986,7 +1986,7 @@ export function ComposerPickers({
                 (pendingAccessModes.length > 0 || modeMissing ? shownStart?.modeId : undefined)
               }
               {...(planFace && !cloudAsking ? { offMenu: planFace } : {})}
-              scope={`${summary?.sessionId ?? ""}\u0000${chipHarness ?? ""}`}
+              scope={`${summary?.sessionId ?? ""}\^@${chipHarness ?? ""}`}
               warning={t(PICKER_LABELS.fullAccessWarning)}
               managed={fullAccessManaged}
               managedReason={t(PICKER_LABELS.fullAccessManaged)}
@@ -2205,14 +2205,14 @@ function AccessMenu({
     (row) => modes[row]?.name ?? "",
     valueIndex >= 0 ? valueIndex : undefined,
   );
-  const badge = t(RECOMMENDED_BADGE);
+  const badge = t(DEFAULT_MODE_BADGE);
   const modeRow = (choice: ModeChoice, index: number, size?: number) => (
     <AccessModeRow
       key={choice.id}
       id={choice.id}
       name={choice.name}
       icon={choice.icon}
-      badge={choice.recommended ? badge : undefined}
+      badge={choice.starts ? badge : undefined}
       detail={
         managed && unrestricted(choice.id)
           ? // Managed off outranks an earlier refusal.
@@ -2332,7 +2332,7 @@ const AccessModeRow = memo(function AccessModeRow({
   id: string;
   name: string;
   icon?: ModeIconName;
-  /// Claude Code's Recommended badge.
+  /// The Default badge.
   badge?: string;
   /// The line under the name: the disabled reason or the description.
   detail?: string;
@@ -2358,7 +2358,7 @@ const AccessModeRow = memo(function AccessModeRow({
       )}
       <span className="acpmux-menu-text">
         {badge !== undefined ? (
-          // The name and Claude Code's Recommended badge on one line.
+          // The name and the Default badge on one line.
           <span className="acpmux-access-title">
             <span className="acpmux-menu-label">{name}</span>
             <span className="acpmux-menu-badge">{badge}</span>

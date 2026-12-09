@@ -8,127 +8,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "CWD"
+            "value" : "Folder"
           }
         },
         "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "مجلد العمل"
+          "stringUnit": {
+            "state": "translated",
+            "value": "المجلد"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Radni direktorij"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mapa"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Arbejdsmappe"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mappe"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Arbeitsverzeichnis"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ordner"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Directorio de trabajo"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carpeta"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dossier de travail"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dossier"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cartella di lavoro"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartella"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "作業ディレクトリ"
+          "stringUnit": {
+            "state": "translated",
+            "value": "フォルダ"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ថតការងារ"
+          "stringUnit": {
+            "state": "translated",
+            "value": "ថត"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "작업 디렉터리"
+          "stringUnit": {
+            "state": "translated",
+            "value": "폴더"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Arbeidsmappe"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mappe"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Katalog roboczy"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Katalog"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Diretório de trabalho"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pasta"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Рабочая папка"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Папка"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "โฟลเดอร์ทำงาน"
+          "stringUnit": {
+            "state": "translated",
+            "value": "โฟลเดอร์"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Çalışma dizini"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasör"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Робоча тека"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тека"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Thư mục làm việc"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thư mục"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "工作目录"
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件夹"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "工作目錄"
+          "stringUnit": {
+            "state": "translated",
+            "value": "資料夾"
           }
         }
       }

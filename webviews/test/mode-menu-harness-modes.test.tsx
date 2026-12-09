@@ -170,11 +170,11 @@ test("a Claude chat's menu is Claude Code's own Mode menu, in its order, with it
   await render(summary("claude", "bypassPermissions", CLAUDE_REPORTED));
   expect(heading()).toBe("");
   expect(rows().map(({ name, description, key, badge }) => ({ name, description, key, badge }))).toEqual([
-    { name: "Auto", description: "Claude handles permission decisions", key: "1", badge: "Recommended" },
+    { name: "Auto", description: "Claude handles permission decisions", key: "1", badge: "" },
     { name: "Manual", description: "Always ask before making changes", key: "2", badge: "" },
     { name: "Accept edits", description: "Automatically accept all file edits", key: "3", badge: "" },
     { name: "Plan", description: "Create a plan before making changes", key: "4", badge: "" },
-    { name: "Bypass permissions", description: "Accepts all permissions", key: "5", badge: "" },
+    { name: "Bypass permissions", description: "Accepts all permissions", key: "5", badge: "Default" },
   ]);
   expect(rows().find((row) => row.checked)?.name).toBe("Bypass permissions");
   const all = dom.window.document.body.textContent ?? "";

@@ -111,7 +111,7 @@ test("a value copies without replacing its selectable text, and Copy all uses la
   expect(copyAll.getAttribute("aria-label")).toBe("Copied");
   expect(copyAll.querySelector('[aria-hidden="false"]')?.textContent).toBe("Copied");
   expect(copied.at(-1)).toContain("Session: session-123");
-  expect(copied.at(-1)).toContain("CWD: /Users/leo/cmux");
+  expect(copied.at(-1)).toContain("Folder: /Users/leo/cmux");
 });
 
 test("a non-collapsed selection inside a value remains a partial-copy gesture", async () => {
@@ -384,8 +384,8 @@ test("the rows acpmux fills from the launch show, and no limit yet is said plain
   const { container } = await render(() => {}, LAUNCHED);
   const rows = rowsOf(container);
   expect(rows.Host).toBe("cosmic-gray");
-  expect(rows["Auth source"]).toBe("SR2 account pool (sr2 claude)");
-  expect(rows.Routing).toBe("SR2 (sr2 claude)");
+  expect(rows["Signed in with"]).toBe("SR2 account pool (sr2 claude)");
+  expect(rows.Provider).toBe("SR2 (sr2 claude)");
   expect(rows.Settings).toBe("~/.claude/settings.json, ~/cmux/.claude/settings.local.json, autocompact at 400K");
   expect(rows["Usage limits"]).toBe("No limit reported yet");
   expect(Object.keys(rows)).toHaveLength(11);
@@ -401,7 +401,7 @@ test("a sign-in with no plan limits hides the Usage limits row", async () => {
   const { container } = await render(() => {}, apiKey);
   const rows = rowsOf(container);
   expect(rows).not.toHaveProperty("Usage limits");
-  expect(rows.Routing).toBe("Direct (Anthropic)");
+  expect(rows.Provider).toBe("Direct (Anthropic)");
   expect(Object.keys(rows)).toHaveLength(10);
 });
 
