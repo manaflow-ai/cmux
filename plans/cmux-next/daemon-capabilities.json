@@ -144,6 +144,7 @@
     "profiles-v1",
     "project-list-v1",
     "remote-host-v1",
+    "remote-terminal-tab-split-v1",
     "remote-terminal-tabs-v1",
     "resume-command",
     "row-client-keys-v1",

@@ -31,6 +31,11 @@ extension PaneController {
     func openAgentTab(session: String? = nil, seed: AgentPaneSeedSource? = nil,
                       newTab: (page: AgentPaneNewTab, handler: NewTabPageHandler)? = nil, spare: AgentPaneView? = nil,
                       linked: Bool = false, placed: Bool = true, select: Bool = true, then: (@MainActor (String) -> Void)? = nil, failed: (@MainActor () -> Void)? = nil) -> Bool {
+        // A new chat beside another computer's terminal: refused until a chat of that computer can sit here (D3).
+        if session == nil, newTab == nil, services.remoteTerminals.refusesChat(besides: selectedTab, home: daemon) {
+            failed?()
+            return false
+        }
         drawIfOnScreen("new agent tab") // Cmd-T's tab must stay listed once the store replaces its stand-in
         let open = NewChatPlacement.opening(from: self, placed: placed && newTab == nil, select: select, then: then)
         return services.agentTabs.openTab(in: open.target, session: session, seed: seed, newTab: newTab, spare: spare,

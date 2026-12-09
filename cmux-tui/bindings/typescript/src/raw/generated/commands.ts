@@ -1976,6 +1976,8 @@ export interface NewRemoteTerminalTabRequest extends CmuxRequestBase {
   "rows"?: (number) | null;
   "session_id": string;
   "session_name": string;
+  /** With pane: the tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it. */
+  "split"?: (T.ConversationTabSplit) | null;
   "terminal_id": string;
   "title"?: (string) | null;
 }

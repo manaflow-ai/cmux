@@ -14,6 +14,7 @@
     "ConversationSummary": "ConversationSummary",
     "ConversationPart": "ConversationPart",
     "ConversationReactionKind": "ConversationReactionKind",
+    "ConversationTabSplit": "ConversationTabSplit",
     "NameSource": "WorkspaceNameSource",
     "SplitDirection": "SplitDirection",
     "ViewAttachmentOutcome": "LeaseOutcome"
@@ -2527,7 +2528,8 @@
           "name": "NewRemoteTerminalTabRequest",
           "doc": [
             "`new-remote-terminal-tab`: a remote-terminal tab in `pane` (default: the",
-            "active pane of the active workspace)."
+            "active pane of the active workspace); with `split`, in a new pane split from",
+            "`pane` (`remote-terminal-tab-split-v1`)."
           ],
           "order": [
             "session_id",
@@ -2536,7 +2538,8 @@
             "pane",
             "title",
             "cols",
-            "rows"
+            "rows",
+            "split"
           ],
           "fields": {
             "terminal_id": {

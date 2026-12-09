@@ -31967,6 +31967,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "rows", true, "1")
 	})
+	t.Run("NewRemoteTerminalTabRequest.Split", func(t *testing.T) {
+		var missing NewRemoteTerminalTabRequest
+		if err := json.Unmarshal([]byte("{\"session_id\":\"value\",\"session_name\":\"value\",\"terminal_id\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Split.IsAbsent() {
+			t.Fatal("Split did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "split", false, "")
+		var nullValue NewRemoteTerminalTabRequest
+		if err := json.Unmarshal([]byte("{\"session_id\":\"value\",\"session_name\":\"value\",\"terminal_id\":\"value\",\"split\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Split.IsNull() {
+			t.Fatal("Split did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "split", true, "null")
+		var presentValue NewRemoteTerminalTabRequest
+		if err := json.Unmarshal([]byte("{\"session_id\":\"value\",\"session_name\":\"value\",\"terminal_id\":\"value\",\"split\":{\"direction\":\"value\"}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Split.Get(); !ok {
+			t.Fatal("Split did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "split", true, "{\"direction\":\"value\"}")
+	})
 	t.Run("NewRemoteTerminalTabRequest.Title", func(t *testing.T) {
 		var missing NewRemoteTerminalTabRequest
 		if err := json.Unmarshal([]byte("{\"session_id\":\"value\",\"session_name\":\"value\",\"terminal_id\":\"value\"}"), &missing); err != nil {
@@ -32070,6 +32096,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Rows did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "rows", true, "1")
+	})
+	t.Run("NewRemoteTerminalTabOptions.Split", func(t *testing.T) {
+		var missing NewRemoteTerminalTabOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Split.IsAbsent() {
+			t.Fatal("Split did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "split", false, "")
+		var nullValue NewRemoteTerminalTabOptions
+		if err := json.Unmarshal([]byte("{\"split\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Split.IsNull() {
+			t.Fatal("Split did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "split", true, "null")
+		var presentValue NewRemoteTerminalTabOptions
+		if err := json.Unmarshal([]byte("{\"split\":{\"direction\":\"value\"}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Split.Get(); !ok {
+			t.Fatal("Split did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "split", true, "{\"direction\":\"value\"}")
 	})
 	t.Run("NewRemoteTerminalTabOptions.Title", func(t *testing.T) {
 		var missing NewRemoteTerminalTabOptions
@@ -71619,8 +71671,8 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2019
-	generatedOptionalNullableFieldCount    = 1401
+	generatedFieldShapeCount               = 2021
+	generatedOptionalNullableFieldCount    = 1403
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 437
 	generatedRequiredFieldCount            = 1685

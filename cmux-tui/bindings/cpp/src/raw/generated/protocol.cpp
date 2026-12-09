@@ -32529,6 +32529,11 @@ Result<Json> Codec<NewRemoteTerminalTabRequest>::encode(const NewRemoteTerminalT
     auto encoded_session_name = encode_value(value.session_name);
     if (!encoded_session_name) return std::move(encoded_session_name).error();
     object.emplace("session_name", std::move(encoded_session_name).value());
+    if (!value.split.is_absent()) {
+        auto encoded = encode_value(value.split);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("split", std::move(encoded).value());
+    }
     auto encoded_terminal_id = encode_value(value.terminal_id);
     if (!encoded_terminal_id) return std::move(encoded_terminal_id).error();
     object.emplace("terminal_id", std::move(encoded_terminal_id).value());
@@ -32591,6 +32596,16 @@ Result<NewRemoteTerminalTabRequest> Codec<NewRemoteTerminalTabRequest>::decode(c
         auto decoded = decode_value<std::string>(*field_session_name);
         if (!decoded) return std::move(decoded).error();
         result.session_name = std::move(decoded).value();
+    }
+    const Json* field_split = value.find("split");
+    if (field_split) {
+        if (field_split->is_null()) {
+            result.split = Field<ConversationTabSplit>::null();
+        } else {
+            auto decoded = decode_value<ConversationTabSplit>(*field_split);
+            if (!decoded) return std::move(decoded).error();
+            result.split = Field<ConversationTabSplit>(std::move(decoded).value());
+        }
     }
     const Json* field_terminal_id = value.find("terminal_id");
     if (!field_terminal_id) {
@@ -51015,6 +51030,9 @@ constexpr std::array<CommandFieldRequirement, 10> kCommand182FieldRequirements{{
     {"terminal_id", 12U, "terminal-placement-env-v1"},
     {"url", 12U, "pane-browser-kind-v1"},
 }};
+constexpr std::array<CommandFieldRequirement, 1> kCommand183FieldRequirements{{
+    {"split", 0U, "remote-terminal-tab-split-v1"},
+}};
 constexpr std::array<CommandFieldRequirement, 2> kCommand184FieldRequirements{{
     {"pane_id", 0U, "row-client-keys-v1"},
     {"tab_id", 0U, "row-client-keys-v1"},
@@ -51339,7 +51357,7 @@ constexpr std::array<CommandMetadata, 319> kCommands{{
     {"new-frontend-browser-tab", "control", 12U, "frontend-browser-tabs-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand180FieldRequirements)},
     {"new-pane", "control", 9U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand181FieldRequirements)},
     {"new-pane-right", "control", 9U, "viewport-splits-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand182FieldRequirements)},
-    {"new-remote-terminal-tab", "control", 12U, "remote-terminal-tabs-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
+    {"new-remote-terminal-tab", "control", 12U, "remote-terminal-tabs-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand183FieldRequirements)},
     {"new-row", "control", 12U, "rows-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand184FieldRequirements)},
     {"new-screen", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand185FieldRequirements)},
     {"new-tab", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand186FieldRequirements)},

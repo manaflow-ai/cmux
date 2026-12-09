@@ -64,6 +64,9 @@ struct AgentChatPlacement {
     /// selected in the pane, so it is the one shown when someone opens the workspace; a pane a
     /// window shows keeps the tab the person looks at.
     @MainActor func openTab(seed: AgentPaneSeed, selects: Bool, services: AppServices) throws -> ActionResultWork {
+        if let refusal = services.remoteTerminals.chatRefusal(besides: services.paneController(for: pane)?.selectedTab, home: daemon) {
+            throw ActionFailure(message: refusal)
+        }
         let pending: AgentTabPending
         do {
             pending = try services.agentTabs.open(in: pane.handle, of: daemon, seed: AgentPaneSeedSource(seed))
@@ -108,6 +111,10 @@ struct AgentChatPlacement {
     @MainActor func openChat(_ invocation: ActionInvocation, peer: String?, context: AppActionContext) async
         -> Result<[String: ActionResultValue], ActionWorkFailure> {
         do {
+            let selected = context.services.paneController(for: pane)?.selectedTab
+            if peer == nil, let refusal = context.services.remoteTerminals.chatRefusal(besides: selected, home: daemon) {
+                return .failure(ActionWorkFailure(refusal))
+            }
             var requested = AgentHandlers.seed(for: invocation)
             requested.host = peer
             if peer == nil { requested.cwd = cwd(requested.cwd) }

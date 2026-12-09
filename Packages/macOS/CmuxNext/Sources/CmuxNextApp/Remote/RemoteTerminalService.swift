@@ -157,6 +157,21 @@ final class RemoteTerminalService {
         }
     }
 
+    /// `ref` names a terminal its computer is still making (a split shown first): no keep request for it until ``settle``.
+    func expect(_ ref: RemoteTerminalRef) { resolving.insert(Self.key(ref)) }
+
+    /// The terminal ``expect`` waited for exists (`resource`) or never will (nil); its tabs show it or the placeholder.
+    func settle(_ ref: RemoteTerminalRef, resource: ResourceID?) {
+        let key = Self.key(ref)
+        resolving.remove(key)
+        if let resource {
+            remember(ref, resource: resource)
+        } else {
+            unresolvable.insert(key)
+        }
+        reshow { Self.key($0) == key }
+    }
+
     func remember(_ ref: RemoteTerminalRef, resource: ResourceID) {
         resources[Self.key(ref)] = resource
         unresolvable.remove(Self.key(ref))

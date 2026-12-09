@@ -718,7 +718,9 @@ impl Mux {
                 let record = RemoteTerminalRecord::from_wire(&tab["remote"])
                     .context("the closed remote-terminal tab has no valid record")?;
                 same_id(&mut || {
-                    Ok(self.new_remote_terminal_tab_as(actor, Some(pane), record.clone(), None)?.id)
+                    Ok(self
+                        .new_remote_terminal_tab_as(actor, Some(pane), None, record.clone(), None)?
+                        .id)
                 })?
             }
             Some("browser") => {

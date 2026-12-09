@@ -6,6 +6,7 @@ import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextMacScreen
 import CmuxNextSettings
+import CmuxNextTabs
 import Foundation
 
 /// The machine a New Tab page opens on (cx-gaq9): folder, home, and project choices come from that machine's daemon.
@@ -109,5 +110,14 @@ extension NewTabPage {
         guard !bound, BrowserAvailability(enabled: browserTabs.browserEnabled()).allows(routed.absoluteString), browserTabs.isAvailable(on: daemon), daemon === services.activeDaemon,
               !browserTabs.isIncognitoPane(pane.pane), case .open(let choice) = browserTabs.resolve(requested: engine, inherited: nil, url: routed) else { _ = pane.newBrowserTab(url: routed, engine: engine, background: false, opener: opener); return }
         WorkspaceHandlers.show(.browser(WorkspaceFirstBrowserTab(url: routed.absoluteString, engine: choice.engine, profileID: browserTabs.resolveProfile(pane.pane, nil))) { _, created in await browserTabs.opened(choice, created.surface, on: daemon) }, services: services, newWindow: true)
+    }
+}
+
+extension NewTabPage {
+    /// Page `key`'s pick that opens off its pane's computer: on a Cloud v2 chat's machine (``opensOnCloud``), or a
+    /// terminal on the machine of the remote-terminal tab `source` the page opened beside (remote-spaces-DESIGN.md D3).
+    @MainActor static func opensOffPane(_ key: String, _ request: AgentPaneOpenTab, cloud: AgentTabKey?, besides source: TabModel?, in pane: PaneController) -> Bool {
+        if let cloud, opensOnCloud(request, chat: cloud, in: pane, services: pane.services, close: closingPage(key, in: pane)) { return true }
+        return pane.services.remoteTerminals.openFromPage(key, request: request, besides: source, in: pane)
     }
 }

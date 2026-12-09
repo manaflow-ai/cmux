@@ -133,22 +133,22 @@ extension PaneController {
         // Nothing opens in Home's dock: without a placement of the caller's, the tab moves beside it.
         let then = then ?? HomeDockOpens.placing(pane, services: services, focus: true, then: nil)
         let handle = pane.handle
-        // From an agent tab, the agent's cwd (#16620), asked when the tab is made.
-        let agent = cwd == nil && fromSelectedTab && !daemonResolvesCwd ? selectedAgentView : nil
-        // A selected agent chat's exact folder at once (NewTerminalStart.folder); the page's own
-        // answer above still wins when it comes.
-        let cwd = daemonResolvesCwd ? cwd : cwd ?? (fromSelectedTab ? (daemon.isLocal ? nil : selectedTab.flatMap { services.agentTabs.terminalFolder(of: $0.id, on: daemon) }) ?? NewTerminalStart.inherited(besides: selectedTab, in: pane, services: services) : nil) ?? selectedTab?.cwd
-        // From another machine's terminal (an SSH tab in a mixed pane), a terminal on that machine (cx-2s5t).
+        // From another machine's terminal (an SSH tab in a mixed pane), a terminal on that machine in its folder, or the named one (cx-2s5t).
         if fromSelectedTab, text == nil, page == nil,
            services.remoteTerminals.openTerminal(besides: selectedTab, in: pane, home: daemon, cwd: cwd) {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
             return
         }
+        // From an agent tab, the agent's cwd (#16620), asked when the tab is made.
+        let agent = cwd == nil && fromSelectedTab && !daemonResolvesCwd ? selectedAgentView : nil
+        // A selected agent chat's exact folder at once (NewTerminalStart.folder); the page's own
+        // answer above still wins when it comes.
+        let cwd = daemonResolvesCwd ? cwd : cwd ?? (fromSelectedTab ? (daemon.isLocal ? nil : selectedTab.flatMap { services.agentTabs.terminalFolder(of: $0.id, on: daemon) }) ?? NewTerminalStart.inherited(besides: selectedTab, in: pane, services: services) : nil) ?? selectedTab?.cwd
         let startCwd = cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon)
         let workspace = services.workspaceKey(of: pane)
         guard let connection = daemon.connection else {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
-            return
+            return services.registry.refuse(services.remoteTerminals.notConnected(daemon))
         }
         let intent = self.workspace?.beginFocusIntent()
         // The window's keys wait until the new terminal has the keyboard (cx-wb5.76); a creation that types its own text first keeps the keys where they are.

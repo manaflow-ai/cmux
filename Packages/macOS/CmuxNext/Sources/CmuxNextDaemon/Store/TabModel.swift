@@ -501,7 +501,7 @@ public final class TabModel: Identifiable {
     /// The path of a folder the shell reported (OSC 7): a path, a `file://`
     /// URL, or a `kitty-shell-cwd://host/path` URL, whose path is raw (not
     /// percent-encoded).
-    static func path(reported value: String) -> String? {
+    public static func path(reported value: String) -> String? {
         var path: String? = value
         if value.hasPrefix("file://") {
             path = URL(string: value)?.path

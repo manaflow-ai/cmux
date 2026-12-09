@@ -159,6 +159,10 @@ extension AgentTabStore {
                  linked: Bool = false, select: Bool = true, hidden: Bool = false, split: SplitDirection? = nil, around: CmuxNextDaemon.SplitID? = nil, sizing: SplitSizingPolicy? = nil, focuses: Bool = true,
                  then: (@MainActor (String) -> Void)? = nil, failed: (@MainActor () -> Void)? = nil) -> Bool {
         let daemon = pane.daemon, previous = split == nil ? nil : pane.workspace?.pendingCreate
+        if session == nil, host == nil, newTab == nil, pane.services.remoteTerminals.refusesChat(besides: pane.selectedTab, home: daemon) {
+            failed?()
+            return false
+        }
         let pending: AgentTabPending
         do {
             pending = try open(in: pane.pane.handle, of: daemon, session: session, seed: seed, newTab: newTab,

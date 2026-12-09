@@ -18,6 +18,15 @@ public enum SpaceComputerResolution: Sendable {
         }
     }
 
+    /// The app machine id of the remote computer; nil on this Mac and for a host whose id is not known yet.
+    public var remoteMachineID: String? {
+        switch self {
+        case .local: nil
+        case .remote(let daemon): daemon.machineID
+        case .connecting(_, let machineID): machineID
+        }
+    }
+
     public var isRemote: Bool {
         switch self {
         case .local: false
