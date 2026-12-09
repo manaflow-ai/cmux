@@ -373,6 +373,39 @@ fn a_segment_with_a_line_of_megabytes_goes_cold_and_the_next_ones_follow() {
     assert!(comp < line as u64, "{comp} compressed bytes for a {line}-byte first segment");
 }
 
+/// Before and after on a copy of a real chat's store: `ACPMUX_COLD_COPY=<sessions>/<id>` (a
+/// copy, never the live one) moves every sealed segment and prints the `events/` + `cold-segments/`
+/// bytes before and after. `cargo test ... a_copied_store -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs ACPMUX_COLD_COPY, a copy of a chat's folder"]
+fn a_copied_store_goes_cold_whole() {
+    let Some(dir) = std::env::var_os("ACPMUX_COLD_COPY").map(PathBuf::from) else { return };
+    let (sessions, id) = (
+        dir.parent().unwrap().to_path_buf(),
+        dir.file_name().unwrap().to_string_lossy().into_owned(),
+    );
+    let bytes = |d: &Path| -> u64 {
+        std::fs::read_dir(d)
+            .map_or(0, |rd| rd.flatten().map(|e| e.metadata().map_or(0, |m| m.len())).sum())
+    };
+    let size = || bytes(&dir.join("events")) + bytes(&dir.join(COLD_DIR));
+    let store = LocalStore::new(sessions, 8 << 20).unwrap();
+    let before = store.segment_files(&id).unwrap();
+    let (raw, hot) = (size(), before.iter().filter(|(_, p)| !is_cold(p)).count());
+    let mut moved = 0;
+    while let Some(staged) = store.stage_cold_segments(&id, 2, DEFAULT_LEVEL).unwrap() {
+        moved += store.commit_cold_segments(&id, staged).unwrap().segments;
+    }
+    let after = size();
+    println!(
+        "COPY {id}: {} segments, {hot} hot before; moved {moved}; {raw} -> {after} bytes ({:.2}x)",
+        before.len(),
+        raw as f64 / after as f64
+    );
+    let left = store.segment_files(&id).unwrap().iter().filter(|(_, p)| !is_cold(p)).count();
+    assert_eq!(left, 1, "every sealed segment went cold");
+}
+
 /// An archive whose bytes are wrong before its check never goes in place: the segment stays.
 #[test]
 fn a_byte_flipped_before_the_check_keeps_the_segment() {
