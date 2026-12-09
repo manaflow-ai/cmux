@@ -78,6 +78,10 @@
     "glaeda-trusted-next-nightly"
   ],
   "variables": {
+    "CMUX_LIGHT_LABEL": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
     "CMUX_NEXT_PERF_CRON_LINUX_RUNNER": {
       "fallback": "another runner pool",
       "after_minutes": 5
