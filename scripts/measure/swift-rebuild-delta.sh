@@ -73,7 +73,8 @@ echo "patch_new_function_s $((SECONDS - t)) rc=$rc" >> "$res"
 tail -n 1 "$out/patch-newfunc.log" >> "$res"
 dylib="$(sed -n "s/^patch.py: \(.*\.dylib\) lookup_s.*/\1/p" "$out/patch-newfunc.log" | tail -n 1)"
 if [ -f "$dylib" ]; then
-  echo "new_function_symbol_in_dylib $(nm -gU "$dylib" 2>/dev/null | grep -c swiftDeltaHeight) layoutHeight_replaced $(nm -gU "$dylib" 2>/dev/null | grep -c layoutHeight)" >> "$res"
+  # swiftDeltaHeight is private, so a local symbol: `nm -gU` (globals only) counted 0 for a dylib that has it.
+  echo "new_function_symbol_in_dylib $(nm -U "$dylib" 2>/dev/null | grep -c swiftDeltaHeight) layoutHeight_replaced $(nm -gU "$dylib" 2>/dev/null | grep -c layoutHeight)" >> "$res"
 else
   echo "new_function_symbol_in_dylib no-dylib" >> "$res"
 fi

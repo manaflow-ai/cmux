@@ -95,4 +95,19 @@ final class TokenMemos {
     let core = DesignCore.Cache(limit: 512)
     /// The kept replies of the `tokens.metrics_*` rules (``MetricsRules``).
     let rules = MetricsRules()
+    /// Memos of composites another module owns (``Metrics/memo(named:of:)``), by name.
+    fileprivate var named: [String: AnyObject] = [:]
+}
+
+extension Metrics {
+    /// The memo of a composite another module derives from these tokens (a value type this module does not know:
+    /// the sidebar's columns), one per `name`, held with the design module's own memos so every kept composite of a
+    /// look has one home (``DesignSettings/shared``) and no module keeps a static of its own.
+    @MainActor package static func memo<Value>(named name: String, of _: Value.Type = Value.self) -> TokenMemo<Value> {
+        let memos = memo
+        if let kept = memos.named[name] as? TokenMemo<Value> { return kept }
+        let made = TokenMemo<Value>()
+        memos.named[name] = made
+        return made
+    }
 }

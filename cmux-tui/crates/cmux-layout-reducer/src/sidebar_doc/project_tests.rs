@@ -155,7 +155,7 @@ fn bands_list_before_the_workspace_list_with_their_items_and_groups() {
     );
     // p2 is closed: Pinned keeps it, dimmed, not an open member.
     let (_, projection) = projection(&doc, &["p1", "a1"]);
-    let [ProjectedSection::Band { section, items }, ProjectedSection::Workspaces { like }] =
+    let [ProjectedSection::Band { section, items, .. }, ProjectedSection::Workspaces { like }] =
         projection.sections.as_slice()
     else {
         panic!("Pinned, then the workspace list: {:?}", projection.sections);
@@ -180,6 +180,59 @@ fn bands_list_before_the_workspace_list_with_their_items_and_groups() {
     assert_eq!(listed.item.id, "itm_member");
     assert_eq!(listed.after.as_deref(), Some(ws_id("p1").as_str()), "it follows p1");
     assert!(projection.items.iter().any(|m| m.item == ws_id("p1")), "a band member is placed");
+}
+
+/// The band's items and its groups come as two lists; `order` is the one order they share, so a list can draw a
+/// pinned group between two pinned workspaces, and a pinned workspace after the last pinned group (Aziz
+/// 2026-12-07: "allow pinned workspaces or workspace groups to be placed after the final pinned item").
+#[test]
+fn a_band_names_its_items_and_groups_in_one_order() {
+    let sec = machine_section_id(S);
+    let doc = Doc::from_parts(
+        1,
+        vec![pinned(), machine()],
+        vec![
+            workspace("p1", PINNED_SECTION_ID, None, "a"),
+            group("g_first", PINNED_SECTION_ID, None, "b"),
+            workspace("m1", PINNED_SECTION_ID, Some("g_first"), "a"),
+            group("g_nested", PINNED_SECTION_ID, Some("g_first"), "b"),
+            workspace("p2", PINNED_SECTION_ID, None, "c"),
+            url("itm_link", PINNED_SECTION_ID, None, "d"),
+            group("g_last", PINNED_SECTION_ID, None, "e"),
+            workspace("p3", PINNED_SECTION_ID, None, "f"),
+            workspace("a1", &sec, None, "a"),
+        ],
+    );
+    let (_, projection) = projection(&doc, &["p1", "m1", "p2", "p3", "a1"]);
+    let Some(ProjectedSection::Band { items, order, .. }) = projection.sections.first() else {
+        panic!("Pinned is first: {:?}", projection.sections);
+    };
+    assert_eq!(
+        order,
+        &[
+            ws_id("p1"),
+            "g_first".into(),
+            ws_id("p2"),
+            "itm_link".into(),
+            "g_last".into(),
+            ws_id("p3")
+        ],
+        "the top-level items and groups as they sit; members and nested groups are not top level"
+    );
+    assert_eq!(
+        items.iter().map(|band| band.item.id.clone()).collect::<Vec<_>>(),
+        [ws_id("p1"), ws_id("p2"), "itm_link".into(), ws_id("p3")],
+        "the items alone, as before"
+    );
+    // A projection written before `order` existed still reads.
+    let mut json = serde_json::to_value(&projection).unwrap();
+    let band = json["sections"][0].as_object_mut().expect("the band is an object");
+    assert!(band.remove("order").is_some(), "the band writes its order");
+    let older: Projection = serde_json::from_value(json).unwrap();
+    assert!(matches!(
+        older.sections.first(),
+        Some(ProjectedSection::Band { order, .. }) if order.is_empty()
+    ));
 }
 
 #[test]
