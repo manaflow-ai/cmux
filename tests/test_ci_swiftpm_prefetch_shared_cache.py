@@ -91,6 +91,89 @@ class SeedsTheSharedCache(unittest.TestCase):
             self.assertEqual(entry.read_bytes(), BODY)
             self.assertEqual([p.name for p in cache.iterdir()], [entry.name], "no temporary file left")
 
+    def graph(self, tmp: str) -> tuple:
+        root, store = Path(tmp, "app"), Path(tmp, "store")
+        shared = Path(tmp, "shared")
+        for package in (root, shared):
+            package.mkdir()
+        (root / "Package.swift").write_text('let pin = "app-ffi-pin.json"\nlet x = Context.environment["CMUX_X"]\n')
+        (root / "app-ffi-pin.json").write_text('{"url": "u1"}')
+        (shared / "Package.swift").write_text("// shared\n")
+        walks = []
+
+        def collect(root_, store_, swift, env, visited=None, problems=None):
+            walks.append(root_)
+            visited.extend([root, shared])
+            return [(json.loads((root / "app-ffi-pin.json").read_text())["url"], CHECKSUM)]
+
+        return root, store, shared, walks, collect
+
+    def test_an_unchanged_package_graph_is_not_walked_again(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, store, shared, walks, collect = self.graph(tmp)
+            with mock.patch.object(PREFETCH, "toolchain_identity", return_value="swift 6.3"):
+                first = PREFETCH.memo_graph_artifacts(root, store, collect=collect)
+                second = PREFETCH.memo_graph_artifacts(root, store, collect=collect)
+            self.assertEqual(first, [("u1", CHECKSUM)])
+            self.assertEqual(second, first)
+            self.assertEqual(len(walks), 1, "the second seed reads the kept answer")
+
+    def test_a_changed_pin_manifest_variable_or_toolchain_walks_again(self) -> None:
+        for change in ("pin", "manifest", "local", "env", "toolchain"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:
+                root, store, shared, walks, collect = self.graph(tmp)
+                toolchain = ["swift 6.3"]
+                env = {"CMUX_X": "1"}
+                with mock.patch.object(PREFETCH, "toolchain_identity", side_effect=lambda _s: toolchain[0]), \
+                        mock.patch.dict(os.environ, {"CMUX_X": "1"}):
+                    PREFETCH.memo_graph_artifacts(root, store, collect=collect)
+                    if change == "pin":  # the tip pin of CCmuxAppFFI (nightly-app-ffi-tip-pin.sh)
+                        (root / "app-ffi-pin.json").write_text('{"url": "u2"}')
+                    elif change == "manifest":
+                        (root / "Package.swift").write_text((root / "Package.swift").read_text() + "// more\n")
+                    elif change == "local":
+                        (shared / "Package.swift").write_text("// shared, changed\n")
+                    elif change == "env":
+                        os.environ["CMUX_X"] = "2"
+                    else:
+                        toolchain[0] = "swift 6.4"
+                    again = PREFETCH.memo_graph_artifacts(root, store, collect=collect)
+                self.assertEqual(len(walks), 2, change)
+                if change == "pin":
+                    self.assertEqual(again, [("u2", CHECKSUM)])
+
+    def test_a_walk_that_skipped_something_or_an_unreadable_variable_is_not_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, store, shared, walks, collect = self.graph(tmp)
+
+            def partial(root_, store_, swift, env, visited=None, problems=None):
+                problems.append("https://github.com/apple/swift-atomics.git")
+                return collect(root_, store_, swift, env, visited=visited, problems=[])
+
+            with mock.patch.object(PREFETCH, "toolchain_identity", return_value="swift 6.3"):
+                PREFETCH.memo_graph_artifacts(root, store, collect=partial)
+                PREFETCH.memo_graph_artifacts(root, store, collect=partial)
+                self.assertEqual(len(walks), 2)
+                (root / "Package.swift").write_text("let name = n\nlet x = Context.environment[name]\n")
+                PREFETCH.memo_graph_artifacts(root, store, collect=collect)
+                PREFETCH.memo_graph_artifacts(root, store, collect=collect)
+            self.assertEqual(len(walks), 4, "a variable read by a name the digest cannot see walks every time")
+
+    def test_manifests_read_only_files_at_the_top_of_their_package(self) -> None:
+        # memo_graph_artifacts digests the files at the top of each package; a manifest that decoded a file deeper
+        # in (or elsewhere) could change its binary targets without changing the digest.
+        deeper = []
+        for manifest in ROOT.glob("**/Package*.swift"):
+            if not PREFETCH.MANIFEST.fullmatch(manifest.name) or ".build" in manifest.parts or "/Tests/" in str(manifest):
+                continue
+            text = manifest.read_text(errors="replace")
+            if "contentsOf: file" not in text and "Data(contentsOf:" not in text:
+                continue
+            for name in re.findall(r'appendingPathComponent\("([^"]+)"\)', text):
+                if "/" in name or name.startswith(".."):
+                    deeper.append(f"{manifest.relative_to(ROOT)}: {name}")
+        self.assertEqual(deeper, [])
+
     def test_a_good_cache_entry_is_left_in_place(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store, cache = Path(tmp, "store"), Path(tmp, "cache")
