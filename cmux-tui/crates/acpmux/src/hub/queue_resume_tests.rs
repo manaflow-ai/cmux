@@ -136,11 +136,12 @@ async fn resuming_the_queues_never_waits_on_a_chat_whose_log_is_being_read() {
     assert!(!resume_pending(&session));
 }
 
-/// 200 chats whose logs are read: the ready line runs none of their restores. One chat's queue
+/// 200 chats whose logs are read: the daemon start's resume (`resume_queues_after_ready`) runs
+/// none of their restores before it returns. One chat's queue
 /// is held, so a restore run inline would block `resume_queues` on it; the background pass
 /// resumes every chat once the queue is let go.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn resuming_the_queues_runs_no_chat_restore_before_it_returns() {
+async fn the_start_resumes_no_chat_before_it_returns() {
     let (hub, sessions) = hub_with_restored(200);
     let held = sessions[0].clone();
     let queue = held.queue.lock().unwrap();
@@ -150,7 +151,7 @@ async fn resuming_the_queues_runs_no_chat_restore_before_it_returns() {
     std::thread::spawn(move || {
         let _rt = handle.enter();
         let at = Instant::now();
-        resuming.resume_queues();
+        resuming.resume_queues_after_ready();
         let _ = tx.send(at.elapsed());
     });
     let took = rx.recv_timeout(Duration::from_secs(5));
@@ -176,7 +177,7 @@ async fn a_new_prompt_starts_the_restored_prompts_the_pass_has_not_reached() {
     assert!(resume_pending(&session));
     // The pass has begun but not reached this chat: its log read holds it back.
     let reading = session.log_load.lock().unwrap();
-    hub.resume_queues();
+    hub.resume_queues_after_ready();
     assert!(resume_pending(&session));
     drop(reading);
     // Whichever comes first, the pass or the prompt, the restored prompt starts once.

@@ -1691,36 +1691,32 @@ impl Hub {
         self.queues_resumed.store(true, Ordering::SeqCst);
         // And what a resumed agent pair still held when the daemon stopped (`agent_pairs.rs`).
         self.resume_agent_pair_drains();
-        // Every chat is settled by one background pass, so nothing per chat runs before the
-        // daemon's ready line (`docs/design/acpmux-per-chat-startup.md`: a chat's readiness is
-        // its own). Inline, the chats whose logs were read cost 303-1332 ms of `resume queues`
-        // at 500 chats on a loaded host, and waiting on a log still being read 224 ms of 232 ms
-        // at 50. A prompt to a chat the pass has not reached yet starts that chat's restored
-        // prompts first (`resume_pending_restored`), and a read that began after
-        // `queues_resumed` resumes its own (`log_load.rs`).
-        let sessions = self.sessions();
-        if sessions.is_empty() {
+        // A chat whose log is being read holds its load lock for the whole read: waiting for it
+        // here put the daemon's ready line behind the background pass (224 ms of 232 ms at 50
+        // chats, ~1.8 s at 500). Those chats are settled after, by one background pass that
+        // waits for each in turn; a read that began after `queues_resumed` resumes its own.
+        let mut busy = Vec::new();
+        for session in self.sessions() {
+            // Under its load lock: a log read now resumes its own queue (`log_load.rs`).
+            let loaded = match session.log_load.try_lock() {
+                Ok(loaded) => loaded,
+                Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    busy.push(session.clone());
+                    continue;
+                }
+            };
+            if *loaded {
+                self.resume_restored(std::slice::from_ref(&session));
+            }
+        }
+        if busy.is_empty() {
             return;
         }
         let hub = self.clone();
         let settle = move || {
-            // The chats whose logs are read first; one still being read after, waited for in
-            // turn. Each chat once: its `resume` mark.
-            let mut busy = Vec::new();
-            for session in sessions {
-                let loaded = match session.log_load.try_lock() {
-                    Ok(loaded) => loaded,
-                    Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
-                    Err(std::sync::TryLockError::WouldBlock) => {
-                        busy.push(session.clone());
-                        continue;
-                    }
-                };
-                if *loaded {
-                    hub.resume_restored(std::slice::from_ref(&session));
-                }
-            }
             for session in busy {
+                // Each chat once: a read that ended meanwhile resumed it already (`resume` mark).
                 let loaded = session.log_load.lock().unwrap_or_else(|e| e.into_inner());
                 if *loaded {
                     hub.resume_restored(std::slice::from_ref(&session));
@@ -1731,6 +1727,23 @@ impl Hub {
             drop(tokio::task::spawn_blocking(settle));
         } else {
             settle();
+        }
+    }
+
+    /// The daemon start's [`Self::resume_queues`], after its ready line: the queues count as
+    /// resumed now (a log read from here on resumes its own chat, and a prompt starts its chat's
+    /// restored prompts first, `resume_pending_restored`), and the pass over every chat runs in
+    /// the background, so nothing per chat runs before ready
+    /// (`docs/design/acpmux-per-chat-startup.md`: a chat's readiness is its own). Inline, the
+    /// chats whose logs were read cost 303-1332 ms of `resume queues` at 500 chats on a loaded
+    /// host.
+    pub(super) fn resume_queues_after_ready(self: &Arc<Self>) {
+        self.queues_resumed.store(true, Ordering::SeqCst);
+        let hub = self.clone();
+        if tokio::runtime::Handle::try_current().is_ok() {
+            drop(tokio::task::spawn_blocking(move || hub.resume_queues()));
+        } else {
+            hub.resume_queues();
         }
     }
 
