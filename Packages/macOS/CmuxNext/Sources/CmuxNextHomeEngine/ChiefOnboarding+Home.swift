@@ -121,10 +121,10 @@ extension ChiefOnboarding {
                             let account = accountInfo()
                             transcript.updateChiefModelPickerState(HomeChiefOnboardingState(
                                 engine: engine,
-                                simulation: seen?.simulation ?? .live,
                                 accountInitial: account.initial,
                                 accountLabel: account.label,
-                                isDevBuild: isDevBuild
+                                isDevBuild: isDevBuild,
+                                simulation: seen?.simulation ?? .live
                             ))
                         }
                     }
@@ -137,10 +137,10 @@ extension ChiefOnboarding {
                         let account = accountInfo()
                         let pickerState = HomeChiefOnboardingState(
                             engine: engine,
-                            simulation: seen?.simulation ?? .live,
                             accountInitial: account.initial,
                             accountLabel: account.label,
-                            isDevBuild: isDevBuild
+                            isDevBuild: isDevBuild,
+                            simulation: seen?.simulation ?? .live
                         )
                         transcript.updateChiefModelPickerState(pickerState)
                     }
