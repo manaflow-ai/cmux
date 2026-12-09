@@ -37,13 +37,14 @@ extension BrowserContextMenuItem {
             50192: "browser.selection.search", // IDC_CONTENT_CONTEXT_SEARCHWEBFORNEWTAB
         ]
 
-        /// Rows a browser tab's page menu leaves out, with no cmux row at their place. Create QR Code
-        /// stays in the palette (`browser.createQRCode`). Inspect opened DevTools on the element under
-        /// the pointer; the cmux rows after the engine's keep Toggle Developer Tools and Tools ▸
-        /// Inspect Element (the element picker).
+        /// Rows a browser tab's page menu leaves out. Create QR Code stays in the palette
+        /// (`browser.createQRCode`). Inspect opened DevTools on the element under the pointer; the cmux
+        /// rows after the engine's keep Developer Tools ▸ Inspect Element (the element picker). Print…
+        /// is cmux's own row, with Bookmark This Page and Share…, so the menu lists it once.
         static let leftOut: Set<Int> = [
             51034, // IDC_CONTENT_CONTEXT_GENERATE_QR_CODE
             50162, // IDC_CONTENT_CONTEXT_INSPECTELEMENT
+            35003, // IDC_PRINT
         ]
 
         /// The Chromium rows a cmux row replaces for `target`, by id, with
