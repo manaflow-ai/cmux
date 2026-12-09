@@ -364,34 +364,52 @@ jobs:
           import os, re, subprocess, sys
           from pathlib import Path
 
+          # A released Xcode 27 first; a release candidate only when no released Xcode of its version or newer works.
+          # Blacksmith's macos-26 image (rootfs 26-20261024) links Xcode_27.2.app to Xcode_27.2_Release_Candidate.app
+          # (27B48) beside a released 27.1. Skipping the candidate without a word took 27.1, which select-ci-xcode.sh
+          # refuses under xcode-pins.txt's 27.2 (cmux TestFlight run 48405846142, INTERNAL run 48405658427). App Store
+          # Connect takes builds from a release candidate; betas and previews stay out. Every skip says why.
           apps = Path(os.environ.get("CMUX_XCODE_APPLICATIONS_DIR", "/Applications"))
-          preferred = [Path(value) for value in [os.environ.get("IOS_STORE_XCODE_APP")] if value]
-          preferred += [apps / "Xcode_27.2.app", apps / "Xcode_27.1.app", apps / "Xcode_27.1.0.app"]
-          prerelease = re.compile(r"beta|preview|release[ _-]*candidate|rc(?=[ _.0-9-]|$)", re.I)
-          usable = []
-          for app in dict.fromkeys(preferred + sorted(apps.glob("Xcode*.app"))):
+          configured = [Path(value) for value in [os.environ.get("IOS_STORE_XCODE_APP")] if value]
+          beta = re.compile(r"beta|preview", re.I)
+          candidate = re.compile(r"release[ _-]*candidate|rc(?=[ _.0-9-]|$)", re.I)
+          usable, seen = [], set()
+          for app in dict.fromkeys(configured + sorted(apps.glob("Xcode*.app"))):
               dev = app / "Contents/Developer"
-              if not dev.is_dir() or any(prerelease.search(p.name) for p in (app, app.resolve())):
+              if not dev.is_dir():
+                  print(f"Skipping {app}: no Contents/Developer", flush=True)
+                  continue
+              names = list(dict.fromkeys(p.name for p in (app, app.resolve())))
+              if app.resolve() in seen:
+                  continue
+              seen.add(app.resolve())
+              if any(beta.search(name) for name in names):
+                  print(f"Skipping {app}: prerelease ({' -> '.join(names)})", flush=True)
                   continue
               env = dict(os.environ, DEVELOPER_DIR=str(dev))
               def probe(*args):
                   return subprocess.check_output(args, env=env, text=True, timeout=20).strip()
               try:
-                  version = re.fullmatch(r"Xcode (27(?:\.\d+)*)", probe("xcodebuild", "-version").split("\n")[0])
-                  if not version or not re.fullmatch(r"27(?:\.\d+)*", probe("xcrun", "--sdk", "iphoneos", "--show-sdk-version")):
-                      continue
-                  if not probe("xcrun", "--sdk", "macosx", "--show-sdk-version"):
-                      continue
+                  first = probe("xcodebuild", "-version").split("\n")[0]
+                  version = re.fullmatch(r"Xcode (27(?:\.\d+)*)", first)
+                  ios = probe("xcrun", "--sdk", "iphoneos", "--show-sdk-version")
+                  mac = probe("xcrun", "--sdk", "macosx", "--show-sdk-version")
               except (OSError, subprocess.SubprocessError) as error:
-                  print(f"Skipping {app}: {error}")
+                  print(f"Skipping {app}: {error}", flush=True)
                   continue
-              usable.append((tuple(map(int, version[1].split("."))), str(app)))
-              if app in preferred:
-                  break
+              if not version or not re.fullmatch(r"27(?:\.\d+)*", ios) or not mac:
+                  print(f"Skipping {app}: {first!r}, iOS SDK {ios!r}, macOS SDK {mac!r} (needs a released Xcode 27 with iOS 27 and macOS SDKs)", flush=True)
+                  continue
+              released = not any(candidate.search(name) for name in names)
+              usable.append((app in configured, tuple(map(int, version[1].split("."))), released, str(app), names))
+              print(f"Usable {app}: Xcode {version[1]}{'' if released else ' release candidate'}, iOS SDK {ios}", flush=True)
           if not usable:
               raise SystemExit("No released Xcode 27 with working iOS 27 and macOS SDKs [cmux-ci machine: xcode-pin-missing]")
-          pick = max(usable)[1]
-          print(f"App Store Connect Xcode: {pick}")
+          _, number, released, pick, names = max(usable)
+          if not released:
+              print(f"::warning title=App Store Connect Xcode::{' -> '.join(names)} is a release candidate of Xcode "
+                    f"{'.'.join(map(str, number))}: this runner has no released Xcode of that version or newer", flush=True)
+          print(f"App Store Connect Xcode: {pick}", flush=True)
           subprocess.run([sys.argv[1]], env=dict(os.environ, CMUX_CI_XCODE_APP=pick), check=True)
 
       - name: Tools (xcodegen, Rust)

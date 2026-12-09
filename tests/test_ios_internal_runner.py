@@ -421,6 +421,64 @@ class StoreSdk(unittest.TestCase):
             self.assertNotEqual(failed.returncode, 0)
             self.assertIn("xcode-pin-missing", failed.stderr)
 
+    def test_cmux_testflight_archive_runs_the_same_selector(self) -> None:
+        cmux = ROOT / ".github" / "workflows" / "ios-cmux-testflight.yml"
+        step = next(s for s in yaml.safe_load(cmux.read_text())["jobs"]["archive"]["steps"]
+                    if s.get("name") == "Select Xcode")
+        body = step["run"].split("<<'PY'\n", 1)[1].rsplit("PY\n", 1)[0]
+        self.assertEqual(body, next(s for s in self.steps("archive") if s.get("name") == "Select Xcode")["run"])
+
+    def test_a_release_candidate_beats_an_older_release_and_loses_to_its_own(self) -> None:
+        """Blacksmith's macos-26 image links Xcode_27.2.app to Xcode_27.2_Release_Candidate.app beside a released
+        27.1. The selector skipped the candidate without a word and took 27.1, which select-ci-xcode.sh refuses under
+        the 27.2 pin: every archive on that image failed Select Xcode (runs 48405846142, 48405658427)."""
+        run = next(s for s in self.steps("archive") if s.get("name") == "Select Xcode")["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            select = root / "select"
+            select.write_text('#!/bin/sh\nprintf "%s" "$CMUX_CI_XCODE_APP" > "$PICK"\n')
+            select.chmod(0o755)
+            for tool, body in {"xcodebuild": 'cat "$DEVELOPER_DIR/version"',
+                               "xcrun": 'cat "$DEVELOPER_DIR/$2"'}.items():
+                stub = root / tool
+                stub.write_text("#!/bin/sh\n" + body + "\n")
+                stub.chmod(0o755)
+
+            def install(name: str, version: str) -> Path:
+                dev = root / name / "Contents/Developer"
+                dev.mkdir(parents=True)
+                (dev / "version").write_text("Xcode " + version)
+                (dev / "iphoneos").write_text(version)
+                (dev / "macosx").write_text(version)
+                return root / name
+
+            env = dict(os.environ, CMUX_XCODE_APPLICATIONS_DIR=tmp, PICK=str(root / "pick"),
+                       PATH=tmp + os.pathsep + os.environ["PATH"])
+
+            def pick() -> subprocess.CompletedProcess[str]:
+                done = subprocess.run([sys.executable, "-I", "-c", run, str(select)], env=env,
+                                      capture_output=True, text=True, check=True)
+                return done
+
+            install("Xcode_27.1.app", "27.1")
+            install("Xcode_26.6.app", "26.6")
+            install("Xcode_27.3_beta_2.app", "27.3")
+            (root / "Xcode_27.2.app").symlink_to(install("Xcode_27.2_Release_Candidate.app", "27.2"))
+            done = pick()
+            self.assertEqual((root / "pick").read_text(), str(root / "Xcode_27.2.app"))
+            self.assertIn("::warning title=App Store Connect Xcode::Xcode_27.2.app -> Xcode_27.2_Release_Candidate.app "
+                          "is a release candidate of Xcode 27.2", done.stdout)
+            # No Xcode is passed over in silence.
+            self.assertIn("Skipping " + str(root / "Xcode_27.3_beta_2.app") + ": prerelease", done.stdout)
+            self.assertIn("Skipping " + str(root / "Xcode_26.6.app") + ": 'Xcode 26.6'", done.stdout)
+            self.assertIn("Usable " + str(root / "Xcode_27.1.app") + ": Xcode 27.1,", done.stdout)
+
+            # The released 27.2 beats its own candidate, and then nothing warns.
+            release = install("Xcode_27.2.0.app", "27.2")
+            done = pick()
+            self.assertEqual((root / "pick").read_text(), str(release))
+            self.assertNotIn("::warning", done.stdout)
+
     def test_archive_refuses_an_sdk_below_ios_27(self) -> None:
         run = next(s["run"] for s in self.steps("archive") if s.get("name") == "App Store review rules (built app)")
         self.assertIn("Print :DTSDKName", run)
