@@ -25,6 +25,8 @@ public final class LinkController {
     public private(set) var media: VideoMediaState = .off
 
     @ObservationIgnored private var machine: LinkMachine
+    /// The app is in the background (``LinkMachine/isBackgrounded``): work that can wait for the foreground does.
+    var isBackgrounded: Bool { machine.isBackgrounded }
     /// Bumped by every dial, close and wait the machine starts.
     public var dialGeneration: Int { machine.generation }
     @ObservationIgnored private let dialer: any MacLinkDialer

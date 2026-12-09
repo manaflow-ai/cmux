@@ -451,6 +451,21 @@ class AppWindowCaptureTests(unittest.TestCase):
                 with self.assertRaisesRegex(tour.TourError, "`rpc` must be"):
                     tour.load_tour(self.tour)
 
+    def test_goto_runs_cmux_ui_goto_and_is_never_optional(self) -> None:
+        # Leo, 2026-12-08: "you guys need to be able to directly go form one place to the other."
+        sys.path.insert(0, str(SCRIPT.parent))
+        import tour
+        self.tour.write_text(json.dumps({"title": "Demo", "steps": [{"title": "Rows", "goto": "sidebar/sessions-12"}]}),
+                             encoding="utf-8")
+        self.assertEqual(tour.load_tour(self.tour)["steps"][0]["cmux"], ["ui", "goto", "sidebar/sessions-12"])
+        for bad, why in (({"goto": "sidebar", "optional": "not yet"}, "never optional"),
+                         ({"goto": "sidebar", "cmux": ["action", "run", "x"]}, "one route name"),
+                         ({"goto": ""}, "one route name")):
+            with self.subTest(bad=bad):
+                self.tour.write_text(json.dumps({"title": "Demo", "steps": [{"title": "Bad", **bad}]}), encoding="utf-8")
+                with self.assertRaisesRegex(tour.TourError, why):
+                    tour.load_tour(self.tour)
+
     def test_env_sets_cmux_next_launch_variables_with_the_checkout_path(self) -> None:
         sys.path.insert(0, str(SCRIPT.parent))
         import tour
