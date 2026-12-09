@@ -155,6 +155,29 @@ import UIKit
         withExtendedLifetime(scene) {}
     }
 
+    /// Review of #75803 at 498ba4fc: the view can be in its window before its first update (the
+    /// shell rebuilt inside a window that is up): the question it showed then stays as it is
+    /// through that update. A second window for it would close the first one's alert, and that
+    /// alert's dismissal answers it Not Now.
+    @Test func aQuestionShownAsTheViewLandsStaysThroughItsFirstUpdate() async throws {
+        let shell = makeShell()
+        let host = FolderTrustWindow()
+        let asked = asking(shell, pending)
+        let question = try await shown(shell, pending)
+        let scene = StandInScene(locked: false)
+        host.found(scene, shell)
+        let window = try #require(scene.made.first, "it shows as the view lands")
+        host.update(shell)
+        #expect(scene.made.count == 1, "no second window for the same question")
+        #expect(!window.isHidden)
+        #expect(question.answered == nil)
+        shell.answerFolderTrust(question, .trust)
+        host.update(shell)
+        #expect(window.isHidden)
+        #expect(await asked.value == .trust)
+        withExtendedLifetime(scene) {}
+    }
+
     /// Only the first answer counts.
     @Test func onlyTheFirstAnswerCounts() async throws {
         let question = PendingFolderTrust(ask: pending, macName: "Mac")

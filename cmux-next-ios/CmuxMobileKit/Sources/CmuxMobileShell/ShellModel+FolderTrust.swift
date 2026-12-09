@@ -124,7 +124,7 @@ final class FolderTrustWindow {
     func found(_ scene: any FolderTrustScene, _ shell: ShellModel) {
         self.scene = scene
         placed = true
-        if let pending = shell.folderTrust, showing !== pending { update(shell) }
+        if shell.folderTrust != nil { update(shell) }
     }
 
     func update(_ shell: ShellModel) {
@@ -132,6 +132,9 @@ final class FolderTrustWindow {
             hide()
             return
         }
+        // Showing already: kept as it is, whichever came first, the view's window or its first
+        // update. A second window would close the first one's alert, which answers it Not Now.
+        if showing === pending, window != nil { return }
         guard let scene else {
             // Not in a window yet: the question shows once it is (``found(_:_:)``).
             guard placed else { return }
