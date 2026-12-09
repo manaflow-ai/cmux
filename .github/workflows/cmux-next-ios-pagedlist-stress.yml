@@ -121,6 +121,12 @@ jobs:
         # The simulator driver otherwise skips the FFI cache on GitHub runners. Give it a
         # root so either suite can restore the input-matched framework from the shared seed.
         run: printf 'CMUX_CI_CACHE_DIR=%s\n' "${CMUX_CI_CACHE_DIR:-$RUNNER_TEMP/cmux-ci-cache}" >> "$GITHUB_ENV"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The pinned XcodeGen, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own
       # /opt/homebrew ("Permission denied ... homebrew/locks" failed this step on such a user, 2026-12-09).
       # scripts/ci/fetch-xcodegen.sh takes the fleet tools copy or this user's cached, sha256-checked download;
@@ -136,12 +142,6 @@ jobs:
           xcodegen="$(bash scripts/ci/fetch-xcodegen.sh "$XCODEGEN_VERSION" "$XCODEGEN_SHA256" "$RUNNER_TEMP/xcodegen")"
           dirname "$xcodegen" >> "$GITHUB_PATH"
           xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       # One phone, so runs compare: iPhone 17 Pro on the newest runtime that has it (a host's newest
       # runtime is not always one with the phone: iOS 27.2's iPhone19,4 runtime lists only the
       # two-display iPhone Duo, which the step fell back to in runs 46535783801 and 46535461726). A

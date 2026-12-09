@@ -57,7 +57,7 @@ jobs:
         with:
           name: ci-infra-overlay-${{ inputs.name }}
           path: ${{ runner.temp }}/ci-infra/cmux/scripts/ci
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
           include-hidden-files: true
           if-no-files-found: error
