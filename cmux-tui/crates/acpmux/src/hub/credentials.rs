@@ -132,6 +132,9 @@ impl Hub {
         let Some(credential) = crate::agent_credentials::recovered_from_launch(env) else {
             return false;
         };
+        // The host's word is what the adopted agent carries, whether or not a credential is held.
+        *session.adopted_launch.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(credential.clone());
         let mut held = session.credential.lock().unwrap_or_else(|e| e.into_inner());
         if held.is_some() {
             return false;
@@ -152,7 +155,18 @@ impl Hub {
             return false;
         }
         let launch = session.launch_env.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(env) = launch.as_ref() else { return false };
+        let Some(env) = launch.as_ref() else {
+            // An adopted agent this daemon never started: its host said what it launched with.
+            // Without this, the Mac's resend of that same credential after the link came back
+            // answered credentials.pending until the agent went quiet (the
+            // Cloud journey's "credential re-sent on the link's return").
+            return session
+                .adopted_launch
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|launched| credential.launches_as(launched));
+        };
         let pairs: Vec<_> = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         crate::agent_credentials::recovered_from_launch(&pairs)
             .is_some_and(|launched| credential.launches_as(&launched))

@@ -273,6 +273,10 @@ pub struct Session {
     /// defaults, preset, session env and route included. The read-only shell probe judges a
     /// command in it (`permissions.rs`); None until this daemon starts an agent for it.
     pub(super) launch_env: StdMutex<Option<std::collections::BTreeMap<String, String>>>,
+    /// The launch credential an adopted agent's host says it started that agent with
+    /// (`Hub::hold_launch_credential`): what that agent carries until this daemon starts one of its
+    /// own (which clears it). A resend of exactly this credential is already delivered.
+    pub(super) adopted_launch: StdMutex<Option<crate::agent_credentials::AgentCredential>>,
     /// The owner's Cloud credential its agent launches with (`agent_credentials.rs`): in memory
     /// only, never in its meta, log, transcript or events; None runs the machine's own route.
     pub(super) credential: StdMutex<Option<crate::agent_credentials::AgentCredential>>,
