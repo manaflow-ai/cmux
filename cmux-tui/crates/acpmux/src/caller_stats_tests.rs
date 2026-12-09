@@ -251,6 +251,7 @@ fn a_handler_s_polls_split_into_cpu_and_off_cpu_with_its_blocks() {
     let time = HandlerTime::default();
     time.busy_us.store(90_000, relaxed);
     time.cpu_us.store(20_000, relaxed);
+    time.queued_us.store(50_000, relaxed);
     time.blocked.store(3, relaxed);
     stats.observe_request_at(&c, "_acpmux/sessions", 10, 50);
     stats.observe_time_at(&c, "_acpmux/sessions", &time, Duration::from_millis(95), 50);
@@ -259,7 +260,8 @@ fn a_handler_s_polls_split_into_cpu_and_off_cpu_with_its_blocks() {
     assert_eq!(row["busyMs"], 90.0);
     if THREAD_USAGE {
         assert_eq!(row["cpuMs"], 20.0);
-        assert_eq!(row["offCpuMs"], 70.0);
+        assert_eq!(row["runQueueMs"], 50.0);
+        assert_eq!(row["sleptMs"], 20.0);
         assert_eq!(row["blockedWaits"], 3);
     } else {
         assert!(row.get("cpuMs").is_none());
@@ -289,4 +291,11 @@ fn polled_reads_the_thread_s_cpu_time_where_it_can() {
     } else {
         assert_eq!(cpu, 0);
     }
+}
+
+#[test]
+fn schedstat_reads_cpu_and_run_queue_wait_in_microseconds() {
+    assert_eq!(parse_schedstat("2500000 7000000 12\n"), Some((2500, 7000)));
+    assert_eq!(parse_schedstat(""), None);
+    assert_eq!(parse_schedstat("x 1 2"), None);
 }
