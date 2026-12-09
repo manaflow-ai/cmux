@@ -62,8 +62,8 @@ public struct HomeChiefSetupFailure: Sendable, Equatable, Identifiable {
         self.program = program
         self.version = version
         self.latest = latest
-        self.path = path.map(Self.redacted)
-        self.detail = detail.map(Self.redacted)
+        self.path = path.map { Self.redacted($0) }
+        self.detail = detail.map { Self.redacted($0) }
         self.login = login
         self.update = update
         self.others = others
@@ -75,7 +75,7 @@ public struct HomeChiefSetupFailure: Sendable, Equatable, Identifiable {
     /// `text` as the card and the prompt may show it: the home folder reads `~` (no account name), a URL keeps no
     /// user or password, and a value that looks like a key or a token is cut. The daemon's words come from other
     /// programs, so nothing in them is taken on trust.
-    public static func redacted(_ text: String, home: String = NSHomeDirectory()) -> String {
+    public nonisolated static func redacted(_ text: String, home: String = NSHomeDirectory()) -> String {
         var out = text
         if home.count > 1 { out = out.replacingOccurrences(of: home, with: "~") }
         let cuts: [(String, String)] = [
