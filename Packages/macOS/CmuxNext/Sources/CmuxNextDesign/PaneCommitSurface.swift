@@ -42,10 +42,18 @@ public protocol PaneCommitSurface: NSView {
     /// surface reports now and trails its pane, or its pane shows its ground until a report that never comes. Nothing
     /// by default.
     func commitStillAwaited(showsNow: Bool)
+
+    /// The change shows in this step: every pane of the screen has its new frame, in a commit that is still to come.
+    /// A surface that keeps its last picture until it presents the next one itself (a terminal) presents here what
+    /// it has drawn for its new size, so nothing runs between its pane's new frame and its picture.
+    /// Called on the main actor for each surface of each pane the change resized, once the change's panes are placed.
+    /// Nothing by default.
+    func commitDidShow()
 }
 
 public extension PaneCommitSurface {
     func commitStillAwaited(showsNow: Bool) {}
+    func commitDidShow() {}
 }
 
 public extension NSView {

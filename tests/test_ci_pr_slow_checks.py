@@ -19,7 +19,6 @@ ROOT = Path(__file__).resolve().parents[1]
 LIST = ROOT / ".github" / "pr-slow-checks.json"
 TIER = ROOT / ".github" / "post-merge-checks.json"
 ROUTER = ROOT / "scripts" / "ci" / "pr_router.json"
-ROUTER = ROOT / "scripts" / "ci" / "pr_router.json"
 CLASSES = ("gate_allowed", "post_merge", "must_shrink")
 
 
@@ -63,16 +62,6 @@ class PrSlowChecksTest(unittest.TestCase):
         for name, row in self.doc["checks"].items():
             if row["class"] == "post_merge":
                 self.assertTrue((ROOT / ".github" / "workflows" / row["workflow"]).is_file(), name)
-
-    def test_a_moved_row_no_longer_gates_a_pull_request(self) -> None:
-        # A listed post_merge check must be post_merge_only in the router and must run on the push.
-        callees = json.loads(ROUTER.read_text())["callees"]
-        for name, row in self.doc["checks"].items():
-            if row["class"] == "post_merge" and row.get("status") == "moved":
-                self.assertTrue((callees.get(row["workflow"]) or {}).get("post_merge_only"),
-                                f"{name}: moved, but pr_router.json still starts {row['workflow']} on pull requests")
-                wf = (ROOT / ".github" / "workflows" / row["workflow"]).read_text()
-                self.assertRegex(wf, r"(?m)^  push:\n    branches: \[feat-cmux-next\]", f"{name}: no push trigger")
 
     def test_a_moved_row_no_longer_gates_a_pull_request(self) -> None:
         # A listed post_merge check must be post_merge_only in the router and must run on the push.

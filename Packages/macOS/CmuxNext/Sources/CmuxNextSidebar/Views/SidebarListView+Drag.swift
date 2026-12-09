@@ -431,14 +431,6 @@ extension SidebarListViewComponents {
         if let anchor = drag.renameOnLand { inlineRename.beginGroup(of: anchor) }
     }
 
-    /// Where a dropped card is drawn while it settles or flies (list coordinates): its whole path, from where its
-    /// flight began to its slot (the frame jumps to the slot at once; the layer flies there); none otherwise.
-    var flyingCardFrames: [NSRect] {
-        [settling?.drag, landing].compactMap { $0 }.filter { $0.lift.superview === self }.map { drag in
-            drag.flightStart.map { $0.union(drag.lift.frame) } ?? drag.lift.frame
-        }
-    }
-
     /// Whether `frame` (a row's) sits under one of `cards`. The card draws no material of its own in a
     /// translucent window (`DragLiftView`), so a row fading out under it reads through it: Leo 2026-11-05,
     /// "it, like, briefly flickers", the emptied Coordinators header fading under the dropped
