@@ -460,15 +460,75 @@ class FlaggedBuilder(DedicatedBuilder):
         self.RUNNER = 'cmux15-glaeda-1'
         self.assertEqual(self.build()[:2], ('mode=incremental', True))
 
-    def test_a_live_holder_refuses_a_second_job(self):
+    class Clock:
+        """time.time and time.sleep for take_lease: sleeping moves the clock."""
+        def __init__(self, now=1_000_000.0):
+            self.now, self.slept = now, 0.0
+
+        def time(self):
+            return self.now
+
+        def sleep(self, seconds):
+            self.now += seconds
+            self.slept += seconds
+
+    def hold(self, **holder):
         tree = self.kept_tree()
-        tree.mkdir(parents=True)
-        (tree / state.ONE_JOB_LEASE).write_text(json.dumps({'tracking': 'other', 'run': '7', 'worker': 4242}))
-        with mock.patch.object(state, 'live_worker', return_value=True), self.assertRaises(SystemExit) as refused:
-            state.prepare(self.workspace, self.home, self.RUNNER, 'nightly-next', 'Xcode 26.6')
+        tree.mkdir(parents=True, exist_ok=True)
+        (tree / state.ONE_JOB_LEASE).write_text(json.dumps({'tracking': 'other', 'run': '7', 'worker': 4242, **holder}))
+
+    def take(self, clock, live, job='nightly-next-prebuild'):
+        with mock.patch.object(state.time, 'time', clock.time), mock.patch.object(state.time, 'sleep', clock.sleep), \
+                mock.patch.object(state, 'live_worker', side_effect=live), \
+                mock.patch.dict(os.environ, {'GITHUB_JOB': job}):
+            return state.prepare(self.workspace, self.home, self.RUNNER, 'nightly-next', 'Xcode 26.6')
+
+    def test_a_second_job_waits_for_a_live_holder_and_then_takes_the_tree(self):
+        """Run 48282852235's prebuild failed at once on a live holder that ended 3 min later (2026-12-09)."""
+        clock = self.Clock()
+        self.hold(deadline=int(clock.now) + 3600)
+        ticks = iter([True] * 18 + [False])
+        self.assertTrue(self.take(clock, lambda _pid: next(ticks)))
+        self.assertEqual(clock.slept, 18 * state.LEASE_POLL_SECONDS)
+        lease = json.loads((self.kept_tree() / state.ONE_JOB_LEASE).read_text())
+        self.assertEqual(lease['job'], 'nightly-next-prebuild')
+        self.assertEqual(lease['deadline'], int(clock.now - clock.slept) + 45 * 60)
+
+    def test_the_wait_ends_at_the_holders_bound(self):
+        clock = self.Clock()
+        self.hold(deadline=int(clock.now) + 600)
+        with self.assertRaises(SystemExit) as refused:
+            self.take(clock, lambda _pid: True)
         self.assertIn('held by run 7', str(refused.exception))
-        with mock.patch.object(state, 'live_worker', return_value=False):
-            self.assertTrue(state.prepare(self.workspace, self.home, self.RUNNER, 'nightly-next', 'Xcode 26.6'))
+        self.assertEqual(clock.slept, 600)
+
+    def test_the_wait_ends_at_the_waiters_own_bound(self):
+        clock = self.Clock()
+        self.hold(deadline=int(clock.now) + 6 * 3600)
+        with self.assertRaises(SystemExit):
+            self.take(clock, lambda _pid: True)
+        self.assertEqual(clock.slept, 45 * 60 - state.LEASE_WAIT_HEADROOM_SECONDS)
+
+    def test_a_holder_alive_past_its_bound_is_refused_at_once(self):
+        clock = self.Clock()
+        self.hold(deadline=int(clock.now) - 1)
+        with self.assertRaises(SystemExit) as refused:
+            self.take(clock, lambda _pid: True)
+        self.assertIn('past its own bound', str(refused.exception))
+        self.assertEqual(clock.slept, 0)
+
+    def test_an_ended_holder_hands_the_tree_over_at_once(self):
+        clock = self.Clock()
+        self.hold()
+        self.assertTrue(self.take(clock, lambda _pid: False))
+        self.assertEqual(clock.slept, 0)
+
+    def test_the_lease_bounds_are_the_jobs_timeouts(self):
+        workflow = (ROOT / '.github/workflows/nightly.yml').read_text()
+        for job, minutes in state.LEASE_BOUND_MINUTES.items():
+            header = workflow[workflow.index(f'\n  {job}:\n'):]
+            header = header[:header.index('\n    steps:')]
+            self.assertIn(f'\n    timeout-minutes: {minutes}\n', header, job)
 
     def test_only_the_holder_releases_the_tree(self):
         with mock.patch.dict(os.environ, {'RUNNER_TRACKING_ID': 'mine'}):
