@@ -1767,6 +1767,15 @@
             "dry_run"
           ],
           "response": "JSONValue"
+        },
+        "machine-listening-tcp": {
+          "name": "MachineListeningTCPRequest",
+          "doc": [
+            "`machine-listening-tcp` (cmux-tui protocol 12, `machine-listening-tcp-v1`): the host's `ss -H -ltn`",
+            "table, read over the machine's own link."
+          ],
+          "allow_unadvertised_capability": "machine-listening-tcp-v1",
+          "response": "hand-written"
         }
       },
       "objects": {
@@ -2266,6 +2275,31 @@
           "omit": [
             "sizing"
           ]
+        },
+        "move-tab-to-workspace": {
+          "name": "MoveTabToWorkspaceRequest",
+          "doc": [
+            "Move into an existing workspace's active pane, or a new workspace when `workspace` is nil",
+            "(`tab-workspace-move-v1`)."
+          ],
+          "allow_unadvertised_capability": "tab-workspace-move-v1",
+          "order": [
+            "surface",
+            "workspace",
+            "transaction"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            },
+            "workspace": {
+              "type": "WorkspaceHandle"
+            },
+            "transaction": {
+              "type": "ClientTransactionID"
+            }
+          },
+          "response": "TabMoveResult"
         }
       }
     },
