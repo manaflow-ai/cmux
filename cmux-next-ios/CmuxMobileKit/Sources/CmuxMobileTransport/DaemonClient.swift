@@ -12,6 +12,9 @@ public actor DaemonClient {
     public static let reattachCloseCode = "reattach"
 
     private let channel: any LinkChannel
+    /// Why the Mac closed this client's channel, once it did (``LinkChannel/closedBy``): the Mac's host refusing
+    /// the channel after it opened (`unpaired`, `unavailable`) says so here.
+    public nonisolated var closedBy: LinkError? { channel.closedBy }
     private var nextID = 1
     private var pending: [String: CheckedContinuation<ReceivedLine, any Error>] = [:]
     /// Ids of a batch sent but not yet awaited, and replies that came first.

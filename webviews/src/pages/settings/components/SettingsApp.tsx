@@ -1,7 +1,7 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { useStableCallback } from "../../../agent-session/acpmux/stableCallback";
-import { shallowEqual, useDevBuild, useRowState, useSettingsRouter, useSettingsSelector, useStore } from "../context";
+import { useSettingsRouter, useStore, useRowState, shallowEqual, useDevBuild, useSettingsSelector } from "../context";
 import { installKeyboard, runPageCommand } from "../keyboard";
 import { parseLocation, sectionHref } from "../router";
 import { homes, shownSection } from "../categories";
@@ -14,7 +14,8 @@ import { ReadOnlyNotice } from "./ReadOnlyBanner";
 import { SearchField } from "./SearchField";
 import { TryOnSlot } from "./TryOnBar";
 import { doctorTreatment } from "../customizeDoctor";
-import { buildSidebarSearch, SidebarSearchResults, type SidebarSearchItem } from "./SidebarSearchResults";
+import { SidebarSearchResults } from "./SidebarSearchResults";
+import { buildSidebarSearch, type SidebarSearchItem } from "./sidebarSearch";
 import { SectionList } from "./SectionList";
 import { SearchRehearsal } from "./SearchRehearsal";
 import { ScrollArea } from "../../../ui/ScrollArea";

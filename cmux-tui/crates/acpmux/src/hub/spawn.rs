@@ -147,9 +147,7 @@ impl Hub {
                 .cmux_context
                 .as_deref()
                 .is_some_and(|parts| parts.iter().any(|p| p.source == crate::agent_card::SOURCE));
-            (has && !m.remote_origin).then(|| {
-                (m.harness.clone(), m.cwd.clone(), false)
-            })
+            (has && !m.remote_origin).then(|| (m.harness.clone(), m.cwd.clone(), false))
         }) else {
             return;
         };
@@ -285,7 +283,13 @@ impl Hub {
         }
         if meta.remote_origin {
             let cfg = self.config.read().await;
-            super::resolve::admit_remote_profile(&cfg, &meta.harness, &mut p, defaults_env)?;
+            super::resolve::admit_remote_profile(
+                &cfg,
+                &meta.harness,
+                &mut p,
+                defaults_env,
+                Some(meta.cwd.as_path()),
+            )?;
         }
         let home = dirs::home_dir().unwrap_or_default();
         let model = meta.model_request.clone().unwrap_or_default();

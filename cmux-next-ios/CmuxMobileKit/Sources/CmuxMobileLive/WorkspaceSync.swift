@@ -37,6 +37,10 @@ public final class WorkspaceSync {
     /// with (`bind(_:macID:cached:owner:)`: the coordinator's link), so a loss is credited to the
     /// link its channel was on, not to whichever link serves the Mac when it is said.
     @ObservationIgnored var onChannelLost: (@MainActor (_ owner: any MacLink) -> Void)?
+    /// Why the Mac closed the channel last lost (``DaemonClient/closedBy``), read with `onChannelLost`: a real link
+    /// opens the channel and the Mac's host then refuses it with a code (`unpaired`, `unavailable`), so a refusal
+    /// comes as a loss, not as a failed open. Nil when the Mac said nothing, and from the next bind on.
+    @ObservationIgnored public private(set) var lostTo: LinkError?
 
     @ObservationIgnored public var onTree: (@MainActor (DaemonTree) -> Void)?
     /// The first rows of a line's first list, while its later pages are read (`WholeListPages`): a
@@ -361,6 +365,7 @@ public final class WorkspaceSync {
     /// A channel and the link it came on, or none (unbind).
     private func bind(line: (channel: any LinkChannel, owner: any MacLink)?, macID: String, cached: [Workspace]) async {
         stopUpdates()
+        lostTo = nil
         let oldClient = client
         client = nil
         let serial = connectionSerial
@@ -501,6 +506,7 @@ public final class WorkspaceSync {
             lastError = LinkController.reason(error)
             identity = nil
             daemonCapabilities = nil
+            lostTo = client.closedBy
             await closeFailedClient(client)
             onChannelLost?(owner)
             return
@@ -661,6 +667,7 @@ public final class WorkspaceSync {
     private func channelClosed(_ closed: DaemonClient, owner: any MacLink) async {
         guard client === closed else { return }
         log.error("daemon channel closed under the workspaces list")
+        lostTo = closed.closedBy
         await closeFailedClient(closed)
         onChannelLost?(owner)
     }

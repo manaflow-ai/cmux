@@ -28,6 +28,9 @@ public final class OnboardingModel {
     /// The route every step's hand-off to another app, panel or permission alert takes: the steps
     /// call through services and sources wrapped by it (`OnboardingHandoffServices`).
     @ObservationIgnored public let handoff = OnboardingHandoffRouter()
+    /// The Cloud and Pricing Wall screens' way to cmux.com (sign-in, a plan's checkout, the billing page):
+    /// the services wrapped by ``handoff``, so the browser opens over the stage, never behind it.
+    @ObservationIgnored public let account: any OnboardingServices
     /// Make cmux Yours' split, read once so a walk's start and end go to the same log.
     @ObservationIgnored private let walkSplit: (any IntroWalkSplitSource)?
     /// Set once the window ended, so a second close does not report twice.
@@ -47,6 +50,7 @@ public final class OnboardingModel {
         self.step = step
         walkSplit = step == .makeItYours ? services.introWalkSplit : nil
         let routed = OnboardingHandoffServices(services, router: handoff)
+        account = routed
         importer = ImportStepModel(services: routed)
         computerUse = ComputerUseStepModel(source: routed.computerUsePermissions, clock: clock)
         agents = AgentsStepModel(source: routed.agentSignIns)
