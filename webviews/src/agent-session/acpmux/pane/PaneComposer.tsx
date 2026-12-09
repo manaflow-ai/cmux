@@ -1622,7 +1622,11 @@ export function drawPaneComposer({
                 const sentTo = snapshot.sessionId;
                 const stillShown = () => directClient.current === sender && sessionIdRef.current === sentTo;
                 return deliver().catch(async (error: unknown) => {
-                  if (bridgeGone(error) && stillShown() && (await sender?.takeOver(undefined, { waitWhileLive: true }))) {
+                  if (
+                    bridgeGone(error) &&
+                    stillShown() &&
+                    (await sender?.takeOver(undefined, { waitWhileLive: true }))
+                  ) {
                     throw new Error("watch.notTakenOver");
                   }
                   throw error;

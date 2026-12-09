@@ -77,7 +77,8 @@ mod tests {
         let tries = AtomicUsize::new(0);
         let answer: Result<(), _> = while_live(WAIT_LIVE_MAX, || async {
             tries.fetch_add(1, Ordering::SeqCst);
-            Err(RpcError::invalid_params("not watching").with_data(json!({"reason": "watch.not_watching"})))
+            Err(RpcError::invalid_params("not watching")
+                .with_data(json!({"reason": "watch.not_watching"})))
         })
         .await;
         assert!(answer.is_err());
@@ -87,9 +88,13 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn past_the_bound_the_live_refusal_is_the_answer() {
         let started = Instant::now();
-        let answer: Result<(), _> = while_live(Duration::from_secs(10), || async { Err(live()) }).await;
+        let answer: Result<(), _> =
+            while_live(Duration::from_secs(10), || async { Err(live()) }).await;
         assert!(live_refusal(&answer.unwrap_err()));
         let waited = started.elapsed();
-        assert!(waited >= Duration::from_secs(10) && waited < Duration::from_secs(12), "{waited:?}");
+        assert!(
+            waited >= Duration::from_secs(10) && waited < Duration::from_secs(12),
+            "{waited:?}"
+        );
     }
 }

@@ -548,6 +548,7 @@ mod usage_answer;
 // Opt-in team usage sharing: one record per turn (`cmux-usage-share`).
 mod sidecars;
 mod speculative;
+mod take_over_wait;
 mod usage_share;
 mod usage_view;
 pub(crate) mod usage_warnings;
@@ -562,7 +563,6 @@ pub mod vm_host;
 #[cfg(test)]
 mod wait_reason_tests;
 pub(crate) mod wake_place;
-mod take_over_wait;
 mod warm;
 mod watch;
 pub(crate) mod watch_events;
