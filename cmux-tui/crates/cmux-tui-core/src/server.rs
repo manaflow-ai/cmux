@@ -126,6 +126,8 @@ pub use loopback_forward::{
     AuditReporter as LoopbackAuditReporter, LOOPBACK_FORWARD_CAPABILITY, LoopbackForwardPolicy,
 };
 mod admission;
+#[path = "server/list_display.rs"]
+pub(crate) mod list_display;
 #[path = "server/list_workspaces_page.rs"]
 mod list_workspaces_page;
 use list_workspaces_page::*;
@@ -1228,6 +1230,17 @@ enum Command {
         limit: Option<usize>,
         after: Option<usize>,
         since: Option<list_workspaces_delta::DeltaCursor>,
+    },
+    /// The Workspaces list in the Mac's display order, in pages from one snapshot, then its
+    /// changes as anchor deltas (`workspace-list-display-v1`, server/list_display.rs).
+    ListDisplayOpen {
+        #[serde(flatten)]
+        request: list_display::OpenRequest,
+    },
+    /// The page holding entry `from` of snapshot `snapshot` goes out next.
+    ListDisplayWant {
+        snapshot: String,
+        from: usize,
     },
     GetFrontendProjection {
         frontend: String,

@@ -281,6 +281,8 @@ fn dispatch_command(
                 after,
             ),
         },
+        Command::ListDisplayOpen { request } => list_display::open(mux, client, writer, request),
+        Command::ListDisplayWant { snapshot, from } => list_display::want(client, &snapshot, from),
         Command::GetFrontendProjection { frontend, scope, subject_key } => {
             cmd_frontend::get_frontend_projection(mux, frontend, scope, subject_key)
         }

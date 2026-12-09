@@ -71,6 +71,8 @@ impl Command {
             Self::SetWindowTitle { .. } => "set-window-title",
             Self::ClearWindowTitle => "clear-window-title",
             Self::ListWorkspaces { .. } => "list-workspaces",
+            Self::ListDisplayOpen { .. } => "list-display-open",
+            Self::ListDisplayWant { .. } => "list-display-want",
             Self::GetFrontendProjection { .. } => "get-frontend-projection",
             Self::PutFrontendProjection { .. } => "put-frontend-projection",
             Self::FlushLaunchSnapshot => "flush-launch-snapshot",

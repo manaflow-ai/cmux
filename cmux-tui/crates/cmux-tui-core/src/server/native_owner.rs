@@ -25,6 +25,8 @@ const COMMANDS: &[&str] = &[
     "identify",
     "subscribe",
     "list-workspaces",
+    "list-display-open",
+    "list-display-want",
     "create-workspace",
     "create-terminal",
     "new-conversation-tab",
@@ -378,6 +380,8 @@ pub(super) fn raw_command(mux: &Mux, client: u64, command: &Command) -> bool {
     match command {
         Command::Subscribe { surface: None, .. }
         | Command::ListWorkspaces { .. }
+        | Command::ListDisplayOpen { .. }
+        | Command::ListDisplayWant { .. }
         | Command::CreateWorkspace { .. }
         | Command::CreateTerminal { .. }
         | Command::SetDefaultColors { .. }
