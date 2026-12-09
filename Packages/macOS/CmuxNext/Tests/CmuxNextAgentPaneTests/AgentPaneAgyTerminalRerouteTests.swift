@@ -108,6 +108,12 @@ import Testing
         #expect(apostrophePrepared.launcherScriptPath != nil)
         #expect(apostrophePrepared.shellCommand.hasPrefix("/bin/sh '"))
 
+        // Backslash (fish collapses `\\` inside single quotes; /bin/sh keeps it)
+        let backslash = AgentPaneAgyTerminalRerouteRequest(text: #"match C:\\Users with \d+"#)
+        let backslashPrepared = try AgyTerminalRerouteBuilder.prepare(backslash, cwd: nil, stagingRoot: staging)
+        let backslashScript = try #require(backslashPrepared.launcherScriptPath)
+        #expect(try String(contentsOfFile: backslashScript, encoding: .utf8).contains(#"-i 'match C:\\Users with \d+'"#))
+
         // Medium prompt near MAX_CANON (950 bytes > 900-byte typed line cap)
         let longPrompt = String(repeating: "a", count: 950)
         let longPrepared = try AgyTerminalRerouteBuilder.prepare(

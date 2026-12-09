@@ -4,6 +4,10 @@
 import { unescapeTextMarks, withoutInlineTokens, type ComposerAttachment } from "./attachments";
 import { liftInlineImages } from "./inlineImages";
 
+/// What New Tab's `onAsk` answers when the prompt went to an agy terminal tab, so the page clears its draft only
+/// then (a launch row or a chat that started normally keeps it).
+export const reroutedToAgyTerminal = Object.freeze({ reroutedToAgyTerminal: true as const });
+
 export type AgyTerminalRerouteAttachment = {
   name: string;
   mimeType: string;

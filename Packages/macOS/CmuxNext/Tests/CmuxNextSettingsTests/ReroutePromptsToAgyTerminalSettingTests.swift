@@ -18,9 +18,10 @@ import Testing
     }
 
     @Test func defaultsOnForLawrenceAndOffForOthers() async throws {
-        #expect(SettingsBuildDefaults.defaultsToAgyTerminalPrompts(userName: "lawrence"))
-        #expect(SettingsBuildDefaults.defaultsToAgyTerminalPrompts(userName: "Lawrence"))
-        #expect(!SettingsBuildDefaults.defaultsToAgyTerminalPrompts(userName: "leo"))
+        #expect(SettingsBuildDefaults.defaultsToAgyTerminalPrompts(userName: "lawrence", prereleaseBuild: true))
+        #expect(!SettingsBuildDefaults.defaultsToAgyTerminalPrompts(userName: "lawrence", prereleaseBuild: false))
+        #expect(SettingsBuildDefaults.defaultsToAgyTerminalPrompts(userName: "Lawrence", prereleaseBuild: true))
+        #expect(!SettingsBuildDefaults.defaultsToAgyTerminalPrompts(userName: "leo", prereleaseBuild: true))
 
         let lawrenceDefaults = SettingsBuildDefaults.channel(downloadsAutomatically: false, rerouteGuiPromptsToAgyTerminal: true)
         let (lawrence, lawrenceDir) = try await Self.controller("{}", defaults: lawrenceDefaults)

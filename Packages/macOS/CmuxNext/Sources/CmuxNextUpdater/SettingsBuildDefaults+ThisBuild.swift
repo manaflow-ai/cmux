@@ -9,6 +9,6 @@ extension SettingsBuildDefaults {
         let track = UpdateBuildIdentity.main().track
         return .channel(downloadsAutomatically: track.downloadsAutomaticallyByDefault,
                         devBuild: BuildStatePaths.current.isolatesSharedState, installsWhenIdle: track.installsWhenIdleByDefault,
-                        rerouteGuiPromptsToAgyTerminal: defaultsToAgyTerminalPrompts())
+                        rerouteGuiPromptsToAgyTerminal: defaultsToAgyTerminalPrompts(prereleaseBuild: track.allowsTestFeed))
     }
 }

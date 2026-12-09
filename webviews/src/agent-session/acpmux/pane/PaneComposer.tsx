@@ -1216,7 +1216,11 @@ export function drawPaneComposer({
                 !snapshot.summary?.host &&
                 !snapshot.summary?.peer &&
                 !(cloudWakeChat && cloudRecovery.state !== "deleted") &&
-                !snapshot.summary?.watching;
+                !snapshot.summary?.watching &&
+                // An untrusted folder asks first: the send falls through to the trust prompt, whose continuation
+                // sends again and reroutes then (agy runs with permission prompts skipped).
+                !trustHolds &&
+                !trustHeld.pending();
               if (canRerouteToAgyTerminal) {
                 const rerouteAttachments = shellContextAttachments(chips ?? [], (id) => shellRuns.get(id));
                 const reroutePayload = buildAgyTerminalReroutePayload(text, rerouteAttachments, {

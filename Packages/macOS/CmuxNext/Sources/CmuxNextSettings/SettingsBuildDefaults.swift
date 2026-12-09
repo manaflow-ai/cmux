@@ -40,9 +40,10 @@ public nonisolated struct SettingsBuildDefaults: Sendable, Equatable {
         return SettingsBuildDefaults(values: values)
     }
 
-    /// True on Lawrence's Macs (`lawrence`), where GUI agent chat prompts reroute to an `agy` terminal tab by default.
-    public static func defaultsToAgyTerminalPrompts(userName: String? = nil) -> Bool {
-        (userName ?? NSUserName()).lowercased() == "lawrence"
+    /// True on Lawrence's Macs (`lawrence`) in a NIGHTLY or DEV build, where GUI agent chat prompts reroute to an
+    /// `agy` terminal tab by default. Stable and RC keep the schema's off, so no release user is opted in by name.
+    public static func defaultsToAgyTerminalPrompts(userName: String? = nil, prereleaseBuild: Bool) -> Bool {
+        prereleaseBuild && (userName ?? NSUserName()).lowercased() == "lawrence"
     }
 
     /// The value of `CMUX_NEXT_SETTINGS_BUILD_DEFAULTS` (``BuildStatePaths/settingsBuildDefaultsKey``) for this

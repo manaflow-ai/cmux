@@ -143,6 +143,7 @@ import { useComposerLift } from "./useComposerLift";
 import { PromptFocusProvider } from "../promptFocus";
 import { tabsToComposer } from "../composerFocus";
 import { useComposerChrome } from "../composerChromeModel";
+import { reroutedToAgyTerminal } from "../agyTerminalReroute";
 import { composerSettingsSnapshot, useComposerSettings } from "../composerSettings";
 import { MarkdownField, type MarkdownFieldHandle } from "../MarkdownField";
 import { useInlineAttachments } from "../composer/inlineAttachments";
@@ -1129,8 +1130,8 @@ export function NewTabScreen(props: Props) {
     };
     try {
       Promise.resolve(props.onAsk(...args))
-        .then(() => {
-          if (!args[6]?.peer && composerSettingsSnapshot().reroutePromptsToAgyTerminal) {
+        .then((result) => {
+          if (result === reroutedToAgyTerminal) {
             created.current = false;
             field.current?.type("");
             setAttachments([]);

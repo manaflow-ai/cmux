@@ -73,6 +73,7 @@ public nonisolated struct AgentPaneAgyTerminalRerouteRequest: Equatable, Sendabl
     /// local-chat scope, and real host user gesture (matching `shell.run`).
     @MainActor
     public func reply(in model: AgentPaneModel, userGesture: Bool) async -> [String: Any] {
+        // The page's own `userGesture` flag is not trusted here: only a host-recorded gesture opens a terminal.
         _ = userGesture
         guard model.composer.reroutePromptsToAgyTerminal else {
             return AgentPaneReply.failure(code: "disabled", message: "Terminal prompt rerouting is turned off.")
@@ -80,7 +81,7 @@ public nonisolated struct AgentPaneAgyTerminalRerouteRequest: Equatable, Sendabl
         guard !model.remoteChat else {
             return AgentPaneReply.failure(code: "unsupported", message: "Terminal prompt rerouting is only available for local chats.")
         }
-        guard model.transport.gestures.consume() else {
+        guard model.transport.gestures.consumeForSend() else {
             return AgentPaneReply.failure(code: AgentPaneTransportError.gestureRequired.rawValue,
                                           message: "A user action is required to open an agy terminal.",
                                           details: nil, retryable: nil, origin: "native")
@@ -210,8 +211,8 @@ public nonisolated struct AgyTerminalRerouteBuilder {
             directCommand.utf8.count > AgentPaneAgyTerminalRerouteRequest.maximumInlineTypedLineBytes ||
             containsUnsafePTYCharacters(directCommand) ||
             cleanedModel.contains("'") ||
-            prompt.contains("'") ||
-            addedDirs.contains(where: { $0.contains("'") })
+            prompt.contains("'") || prompt.contains("\\") ||
+            addedDirs.contains(where: { $0.contains("'") || $0.contains("\\") })
 
         if !needsLauncherScript {
             return PreparedCommand(shellCommand: directCommand, prompt: prompt,

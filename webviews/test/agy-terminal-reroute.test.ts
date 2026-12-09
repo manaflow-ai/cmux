@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { buildAgyTerminalReroutePayload } from "../src/agent-session/acpmux/agyTerminalReroute";
+import { buildAgyTerminalReroutePayload, reroutedToAgyTerminal } from "../src/agent-session/acpmux/agyTerminalReroute";
 import { inlineToken } from "../src/agent-session/acpmux/attachments";
 import { setComposerSettings } from "../src/agent-session/acpmux/composerSettings";
 import { newTabScreenActions } from "../src/agent-session/acpmux/newtab/screenActions";
@@ -126,7 +126,7 @@ describe("newTabScreenActions rerouting", () => {
       runShell: () => {},
     });
 
-    await actions.onAsk("antigravity", "check this image", undefined, undefined, false, [
+    const result = await actions.onAsk("antigravity", "check this image", undefined, undefined, false, [
       {
         id: "img-1",
         kind: "image",
@@ -137,6 +137,8 @@ describe("newTabScreenActions rerouting", () => {
       },
     ]);
 
+    // The page clears its draft only on this marker (NewTabScreen requestChat).
+    expect(result).toBe(reroutedToAgyTerminal);
     expect(calls).toHaveLength(1);
     expect(calls[0]?.method).toBe("chat.rerouteToTerminal");
     expect(calls[0]?.params).toEqual({
