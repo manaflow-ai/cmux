@@ -736,8 +736,10 @@ fn a_promoted_folders_store_root_is_kept_alive_until_undo() {
     let root = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(root.path()).unwrap();
     let repo = root.join("app");
-    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(repo.join("assets")).unwrap();
     std::fs::write(repo.join("readme.md"), b"hello\n").unwrap();
+    // Past the store's 1 MiB floor, so the first push uses the store and registers a root.
+    std::fs::write(repo.join("assets/big.bin"), noise(9, 3 * 1024 * 1024)).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "first"]);
