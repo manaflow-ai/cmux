@@ -9,7 +9,8 @@ import Testing
 /// daemon's `acpmux.outdated` (its agent service still the one from before the update, which the
 /// Mac app replaces at its launch). Neither is anything for the person to update: a chat's start
 /// is asked again quietly, as while the Mac's pairing record for the phone is pending, and only a
-/// start still refused past the last pause says "cmux on <Mac> is finishing an update.". An older Mac's `daemon.outdated` still says to update cmux on it.
+/// start still refused past the last pause says "cmux on <Mac> is finishing an update." An
+/// older Mac's `daemon.outdated` still says to update cmux on it.
 @MainActor
 @Suite struct MacFinishingAnUpdateTests {
     static let english = "cmux on this Mac is finishing an update"
