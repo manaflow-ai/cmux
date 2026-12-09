@@ -41,7 +41,11 @@ jobs:
           set -o pipefail
           failed=0
           for probe in scripts/measure/*.swift; do
-            if xcrun swiftc -typecheck "$probe"; then
+            # A probe with an @main type is built with -parse-as-library (as its .sh does); without it swiftc reads
+            # the file as top-level code and rejects @main.
+            mode=()
+            if grep -q "^@main" "$probe"; then mode=(-parse-as-library); fi
+            if xcrun swiftc -typecheck "${mode[@]}" "$probe"; then
               echo "ok: $probe"
             else
               echo "::error file=$probe::$probe does not compile"

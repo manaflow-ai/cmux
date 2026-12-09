@@ -4034,6 +4034,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/app/skew/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/share/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/version/*",
   "cmux-tui/crates/cmux-tui/src/cli/app_commands/*",
   "cmux-tui/crates/cmux-tui/src/cli/app_focus/*",

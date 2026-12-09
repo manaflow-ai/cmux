@@ -12,6 +12,7 @@ Job 142213794751 failed in actions/checkout on an earlier job's read-only Go mod
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -42,6 +43,9 @@ def main() -> int:
     check(seed is not None, "no job takes its timeout from matrix.timeout")
     if seed is not None:
         steps = seed["steps"]
+        tier = next((s for s in steps if s.get("id") == "tier"), {})
+        check("--build-only" in shlex.split(tier.get("run", "")),
+              "the seed writer must compile the Swift test products without running the suites")
         checkout = next((i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/checkout@")), None)
         chmod = next((i for i, s in enumerate(steps) if ".build/go-path" in str(s.get("run", ""))
                       and "chmod -R u+w" in str(s.get("run", ""))), None)

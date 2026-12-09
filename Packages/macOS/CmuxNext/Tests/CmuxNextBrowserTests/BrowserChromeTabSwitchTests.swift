@@ -131,6 +131,9 @@ import Testing
         #expect(!chrome.addressBar.annotateButton.isHidden, "replacement web tab restores Annotate Page immediately after retirement")
     }
 
+    /// The chrome follows its tab's state in the turn after a change (`ObservationLoop`: one render per turn), so each
+    /// step lets that render run before the bar is read. Read in the step's own turn, the bar still shows what it
+    /// showed before, whatever the hold does.
     @Test func wakingAddressPreservesTrailingOmnibarIconsAcrossPendingAndBlankStates() async throws {
         let engine = MockBrowserEngine(kind: .cef)
         let pageURL = try #require(URL(string: "https://example.com/app"))
@@ -161,7 +164,6 @@ import Testing
         // then emit `about:blank` while starting: the hold must survive `.addressPending` and keep every trailing icon.
         waking.simulate(.addressPending(pageURL))
         waking.simulate(.urlChanged(try #require(URL(string: "about:blank"))))
-        // The chrome renders a state change in a later main-actor turn (`ObservationLoop`): let it run first.
         for _ in 0..<8 { await Task.yield() }
         #expect(bar.displayedText == "example.com/app")
         #expect(!bar.egressButton.isHidden)

@@ -3156,7 +3156,8 @@ async fn dispatch_method(
         method::ACP_TRUST_GET | method::ACP_TRUST_SET => {
             // Recorded here, not on a peer: only a folder that exists here (`remote_guard.rs`).
             if m == method::ACP_TRUST_SET && conn.origin != Origin::Local {
-                super::remote_guard::local_trust_folder(hub, conn.app_origin(hub), &params).await?;
+                let origin = conn.app_origin(hub);
+                super::remote_guard::local_trust_folder(hub, origin, conn.auth, &params).await?;
             }
             super::trust_gate::answer(hub, m, &params).await
         }
@@ -3650,8 +3651,7 @@ async fn dispatch_method(
             {
                 conn.chunk_deltas.forget(&s.id);
             }
-            // A page reads the log from disk: off the runtime's workers (`qos::off_worker`).
-            crate::qos::off_worker(|| events::handle(hub, m, &params, conn.caller()))
+            events::dispatch(hub, m, &params, conn.caller()).await
         }
         // A read, for whoever may read the log, as `_acpmux/attachment`.
         method::MUX_TURN_SHOTS => {
