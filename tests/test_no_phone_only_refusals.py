@@ -575,6 +575,12 @@ class NoPhoneOnlyRefusals(unittest.TestCase):
         pairing = 'case .refused: "\\(approval.name) didn\'t allow this iPhone"\n'
         self.assertEqual(scan("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectMac.swift", pairing), [])
         self.assertEqual(len(scan("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/Other.swift", pairing)), 1)
+        # The unapproved-iPhone copy is kept only as itself: another Mac-bound line in its file is still caught.
+        refusal_file = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacWorkspacesRefusal.swift"
+        unapproved = 'defaultValue: "\\(name) hasn\'t approved this iPhone. Pair again, then click Allow on the Mac."\n'
+        self.assertEqual(scan(refusal_file, unapproved), [])
+        other = 'defaultValue: "Answer the folder trust question on the Mac first."\n'
+        self.assertEqual([h.pattern for h in scan(refusal_file, other)], ["do-it-on-the-mac"])
         web = 'Err(refused("remote.mode_not_asking"))\n'
         self.assertEqual(scan("cmux-tui/crates/acpmux/src/server/remote_guard.rs", web), [])
         self.assertEqual(len(scan("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxConnection.swift", web)), 1)
