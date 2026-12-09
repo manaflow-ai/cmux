@@ -35,7 +35,7 @@ env:
 jobs:
   read:
     # A job holding secrets runs where no variable can move it (test_ci_fork_runner_routing.py), as vercel-auth-health.yml.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 15
     steps:
       - name: Read 30 days of CDN, R2, TURN and Vercel counters

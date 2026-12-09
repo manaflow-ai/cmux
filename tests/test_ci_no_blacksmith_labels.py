@@ -8,7 +8,7 @@ cmux#68244 (tests/test_ci_runs_on_live_set.py there); this is main's lint, as cm
 Every non-comment line under .github/workflows and .github/actions counts: runs-on, matrix rows, choice options,
 input defaults and label lists alike, because any of them can reach runs-on.
 
-Linux x64 goes to cmux-linux, or to a one-job cmux-gcp-*-jit-x64 label for a job that holds a write token or secret.
+Linux x64 goes to cmux-linux, or to a one-job cmux-need-* label for a job that holds a write token or secret.
 ARM and Windows have no owned runner yet (ARM_WINDOWS below); the PR gates keep a warm literal (PR_GATES below).
 
 macOS: main's Mac routing still ends in Blacksmith macOS for fork pull requests and the signing jobs (the

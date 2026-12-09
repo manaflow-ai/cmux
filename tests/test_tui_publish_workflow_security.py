@@ -721,7 +721,7 @@ def test_release_app_token_is_scoped_to_the_atomic_push() -> None:
     assert "actions/create-github-app-token@" not in revalidate_tags
     # It holds the release App key: it names the secret one-job JIT label as a literal, so no variable can move it
     # (tests/test_ci_secret_jobs_secret_jit.py).
-    assert "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}" in cut_tags
+    assert "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}" in cut_tags
     assert "actions/checkout@" not in cut_tags
     assert "actions/download-artifact@" not in cut_tags
     assert "actions/setup-node@" not in cut_tags

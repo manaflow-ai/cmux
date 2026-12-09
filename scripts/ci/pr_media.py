@@ -406,7 +406,7 @@ def gate(pr: str, head_sha: str) -> int:
     """Whether `plan` could pick a tour for this CI run, from git alone: no REST call, no secret.
 
     pr-media.yml runs this on the persistent Linux pool before `plan`, which holds the App keys and so runs on a
-    one-job secret JIT VM. On 2026-11-30 `plan` ran 5,750 times in 24 h (a quarter of cmux-gcp-secret-jit-x64's
+    one-job secret JIT VM. On 2026-11-30 `plan` ran 5,750 times in 24 h (a quarter of cmux-need-secret's
     jobs, queued p50 78 s, p90 314 s) and dispatched no tour: nearly every pull request changes nothing a tour
     shows. The pull request's changes are its merge ref against the ref's first parent (fetched blob-less, depth
     2); a tour can apply only when a path reaches the app and a checked-in tour surface, plan's own two checks.

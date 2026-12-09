@@ -92,14 +92,14 @@ class FreshChecks(unittest.TestCase):
 
     def test_backend_pgrep_cannot_see_blocks_join(self):
         with tempfile.TemporaryDirectory() as tmp:
-            env = self.env(Path(tmp), 0, "cmux-gcp-secret-jit-x64-abc")
+            env = self.env(Path(tmp), 0, "cmux-need-secret-abc")
             self.assertEqual(self.guard(env), 1)
 
     @unittest.skipIf(os.path.exists("/var/run/tailscale/tailscaled.sock") or os.path.exists("/run/tailscale/tailscaled.sock"),
                      "this host runs tailscaled")
     def test_fresh_ephemeral_runner_still_joins(self):
         with tempfile.TemporaryDirectory() as tmp:
-            env = self.env(Path(tmp), 1, "cmux-gcp-secret-jit-x64-abc")
+            env = self.env(Path(tmp), 1, "cmux-need-secret-abc")
             self.assertEqual(self.guard(env), 0)
 
 
