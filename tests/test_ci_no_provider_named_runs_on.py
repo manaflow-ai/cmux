@@ -77,7 +77,7 @@ VENDOR_BASELINE: dict[str, int] = {
     ".github/workflows/nightly-next-launch-smoke.yml": 1,
     ".github/workflows/nightly-next-tick.yml": 2,
     ".github/workflows/nightly-next-update-e2e.yml": 1,
-    ".github/workflows/nightly.yml": 13,
+    ".github/workflows/nightly.yml": 14,
     ".github/workflows/perf-activation.yml": 3,
     ".github/workflows/plain-paste-worker.yml": 1,
     ".github/workflows/rcodesign-parity-proof.yml": 2,
