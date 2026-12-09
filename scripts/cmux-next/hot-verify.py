@@ -254,6 +254,24 @@ def why_failed(output: str, most: int = 300) -> str:
     return " | ".join(reversed(kept))[:most] if kept else text[-most:]
 
 
+def hot_apply_why(done: subprocess.CompletedProcess, most: int = 400) -> str:
+    """Why a hot-apply.py run failed: the `error` of the receipt it prints as stdout's last line (with any part
+    its rollback could not put back), else why_failed of its output. hot-apply prints only its phase timings on
+    stderr, so `why_failed(stderr or stdout)` kept just "hot-apply: apply 39.8 s: fetch 32.2, ..." and hid the
+    reason: cmux#77484's two looks (2026-12-09) failed on the rust part with nothing else said."""
+    receipt: dict = {}
+    with contextlib.suppress(ValueError, IndexError):
+        receipt = json.loads((done.stdout or "").strip().splitlines()[-1])
+    said = str(receipt.get("error") or "").strip() if isinstance(receipt, dict) else ""
+    if said:
+        stuck = [part for part, step in (receipt.get("rollback") or {}).items()
+                 if isinstance(step, dict) and not step.get("ok")]
+        if stuck:
+            said += f" (rollback left {', '.join(stuck)} not put back)"
+        return said[:most]
+    return why_failed(done.stderr or done.stdout, most) or f"exited {done.returncode} and printed nothing"
+
+
 def why_exited(done: subprocess.CompletedProcess, most: int = 300) -> str:
     """Why a step failed, never empty: its own words (why_failed of stderr, else stdout), else its exit status and
     that it printed nothing (an empty "web-overlay.sh server --local:" said nothing at all, 2026-11-22)."""
@@ -2380,8 +2398,7 @@ def apply_ffi_baseline(rules: Path, planned: dict, side: Side) -> dict:
     env = {**os.environ, "CMUX_HOT_APPLY_STATE_DIR": str(side.dir() / "hot-apply")}
     done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
-        raise LookError(f"hot-apply.py apply --parts ffi exited {done.returncode}: "
-                        f"{why_failed(done.stderr or done.stdout, 400)}")
+        raise LookError(f"hot-apply.py apply --parts ffi exited {done.returncode}: {hot_apply_why(done)}")
     receipt = {}
     with contextlib.suppress(ValueError, IndexError):
         receipt = json.loads(done.stdout.strip().splitlines()[-1])
@@ -2527,8 +2544,7 @@ def run_hot_apply_rust(argv: list[str], side: Side, how: str) -> dict:
     env = {**os.environ, "CMUX_HOT_APPLY_STATE_DIR": str(side.dir() / "hot-apply")}
     done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
-        raise LookError(f"hot-apply.py apply --parts rust exited {done.returncode}: "
-                        f"{why_failed(done.stderr or done.stdout, 400)}")
+        raise LookError(f"hot-apply.py apply --parts rust exited {done.returncode}: {hot_apply_why(done)}")
     receipt = {}
     with contextlib.suppress(ValueError, IndexError):
         receipt = json.loads(done.stdout.strip().splitlines()[-1])
