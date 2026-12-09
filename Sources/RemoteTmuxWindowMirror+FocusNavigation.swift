@@ -47,7 +47,7 @@ extension RemoteTmuxWindowMirror {
 
     func seedActivePaneIfNeeded() {
         let live = renderedLayout.paneIDsInOrder
-        let remoteActive = connection?.activePaneByWindow[windowId]
+        let remoteActive = connection?.activePane(windowId: windowId)
         if let remoteActive, live.contains(remoteActive) {
             setActivePane(remoteActive, fromTmux: true)
         } else if activePaneId.map({ live.contains($0) }) != true,

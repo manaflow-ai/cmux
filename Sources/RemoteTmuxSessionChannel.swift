@@ -160,6 +160,21 @@ final class RemoteTmuxSessionChannel: RemoteTmuxSessionSource {
     // over the full shared map, so each read is O(this session's windows) rather than
     // O(all host windows). That keeps a topology fan-out across N channels O(total
     // windows) instead of O(N × total). Result is identical to filtering the full map.
+    func window(id: Int) -> RemoteTmuxWindow? {
+        windowIdSet.contains(id) ? underlying.windowsByID[id] : nil
+    }
+    func activePane(windowId: Int) -> Int? {
+        windowIdSet.contains(windowId) ? underlying.activePaneByWindow[windowId] : nil
+    }
+    func paneHeaderLabel(paneId: Int) -> String? {
+        ownedPaneIds.contains(paneId) ? underlying.paneHeaderLabels[paneId] : nil
+    }
+    func paneTitleMetadata(paneId: Int) -> RemoteTmuxPaneTitleMetadata? {
+        ownedPaneIds.contains(paneId) ? underlying.paneTitleMetadataByPane[paneId] : nil
+    }
+    func titleRowPlacement(windowId: Int) -> RemoteTmuxPaneTitleRowPlacement? {
+        windowIdSet.contains(windowId) ? underlying.windowTitleRowPlacements[windowId] : nil
+    }
     var windowsByID: [Int: RemoteTmuxWindow] {
         var result: [Int: RemoteTmuxWindow] = [:]
         for id in windowIds { if let window = underlying.windowsByID[id] { result[id] = window } }

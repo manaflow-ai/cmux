@@ -130,6 +130,21 @@ protocol RemoteTmuxSessionSource: AnyObject {
     var lastWindowSizes: [Int: (Int, Int)] { get }
     /// `true` while a window's resize has a layout in flight to publication.
     func hasPendingLayout(windowId: Int) -> Bool
+    /// One window of this session, without building ``windowsByID``.
+    ///
+    /// The dictionary properties above may be computed per read (a channel filters the
+    /// shared stream's maps to its own session), so a mirror rebuild that reads them once
+    /// per window copies the session's maps once per window. Per-window and per-pane reads
+    /// go through these lookups instead.
+    func window(id: Int) -> RemoteTmuxWindow?
+    /// One window's active pane, without building ``activePaneByWindow``.
+    func activePane(windowId: Int) -> Int?
+    /// One pane's header label, without building ``paneHeaderLabels``.
+    func paneHeaderLabel(paneId: Int) -> String?
+    /// One pane's title metadata, without building ``paneTitleMetadataByPane``.
+    func paneTitleMetadata(paneId: Int) -> RemoteTmuxPaneTitleMetadata?
+    /// One window's title-row placement, without building ``windowTitleRowPlacements``.
+    func titleRowPlacement(windowId: Int) -> RemoteTmuxPaneTitleRowPlacement?
 
     /// Registers the mirror's callbacks; returns a token for `removeObserver`.
     func addObserver(_ observers: RemoteTmuxSessionObservers) -> UUID
@@ -258,6 +273,14 @@ extension RemoteTmuxControlConnection: RemoteTmuxSessionSource {
 }
 
 extension RemoteTmuxSessionSource {
+    func window(id: Int) -> RemoteTmuxWindow? { windowsByID[id] }
+    func activePane(windowId: Int) -> Int? { activePaneByWindow[windowId] }
+    func paneHeaderLabel(paneId: Int) -> String? { paneHeaderLabels[paneId] }
+    func paneTitleMetadata(paneId: Int) -> RemoteTmuxPaneTitleMetadata? { paneTitleMetadataByPane[paneId] }
+    func titleRowPlacement(windowId: Int) -> RemoteTmuxPaneTitleRowPlacement? {
+        windowTitleRowPlacements[windowId]
+    }
+
     /// `clearScrollback: true` is the default the concrete connection declares; a protocol cannot
     /// carry a default argument, so it lives here instead.
     @discardableResult

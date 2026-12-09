@@ -100,6 +100,37 @@ import Testing
         #expect(received.first?.0 == 7)
         #expect(RemoteTmuxAgentStatus.parse(received.first?.1 ?? "")?.agent.rawValue == "codex")
     }
+
+    /// A mirror rebuild reads one window and its panes at a time through these lookups;
+    /// they must answer exactly what the channel's filtered maps answer, so a window or
+    /// pane of another session on the shared stream stays invisible.
+    @Test func pointLookupsAnswerWhatTheFilteredMapsAnswer() {
+        let source = ReconnectFanOutFakeSource()
+        for (windowId, paneId) in [(10, 7), (20, 8)] {
+            source.windowsByID[windowId] = RemoteTmuxWindow(
+                id: windowId, width: 80, height: 24,
+                layout: RemoteTmuxLayoutNode(width: 80, height: 24, x: 0, y: 0, content: .pane(paneId))
+            )
+            source.activePaneByWindow[windowId] = paneId
+            source.paneHeaderLabels[paneId] = "label \(paneId)"
+            source.windowTitleRowPlacements[windowId] = .top
+        }
+        let channel = RemoteTmuxSessionChannel(
+            underlying: source, sessionName: "alpha", sessionId: 1, windowIds: [10]
+        )
+        for windowId in [10, 20, 30] {
+            #expect(channel.window(id: windowId) == channel.windowsByID[windowId])
+            #expect(channel.activePane(windowId: windowId) == channel.activePaneByWindow[windowId])
+            #expect(channel.titleRowPlacement(windowId: windowId) == channel.windowTitleRowPlacements[windowId])
+        }
+        for paneId in [7, 8, 9] {
+            #expect(channel.paneHeaderLabel(paneId: paneId) == channel.paneHeaderLabels[paneId])
+            #expect(channel.paneTitleMetadata(paneId: paneId) == channel.paneTitleMetadataByPane[paneId])
+        }
+        #expect(channel.window(id: 10) != nil)
+        #expect(channel.window(id: 20) == nil)
+        #expect(channel.paneHeaderLabel(paneId: 8) == nil)
+    }
 }
 
 /// Inert `RemoteTmuxSessionSource` that only records observers, so a test can

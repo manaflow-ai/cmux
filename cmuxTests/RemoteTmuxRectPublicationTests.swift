@@ -341,7 +341,7 @@ import Testing
         #expect(notifies == 1)
     }
 
-    @Test func staleGenerationReplyPublishesInterimStateThenReconciles() {
+    @Test func layoutsThatArriveWhileAFetchIsInFlightPublishFromItsReply() {
         let (connection, writer, pipe) = attachedConnection()
         defer { writer.close(); try? pipe.fileHandleForReading.close() }
         guard publishSinglePaneWindow(connection) else { return }
@@ -364,27 +364,8 @@ import Testing
         ))
         #expect(paneRectsFIFOCount(connection) == 1)
 
-        // The reply for the SUPERSEDED fetch is stale but covers both panes
-        // of the current tree: it publishes as interim verified state (its
-        // rects are the freshest list-panes snapshot observers can have) and
-        // the owed fetch for the newer generation goes out.
-        guard replyToNextPaneRects(
-            connection,
-            expectedWindowID: 1,
-            lines: { _ in [
-                "%0 0 0 60 40 1 off :stale",
-                "%2 61 0 59 40 0 off :stale",
-            ] }
-        ) != nil else { return }
-        #expect(notifies == 1)
-        if let layout = connection.windowsByID[1]?.layout,
-           let rect = paneRect(in: layout, id: 2) {
-            #expect(rect == (61, 0, 59, 40))
-        } else {
-            Issue.record("no rect for pane %2 in window @1")
-        }
-        #expect(paneRectsFIFOCount(connection) == 1)
-
+        // tmux writes that fetch's reply after both announcements, so it carries
+        // the newer split. It publishes, and nothing more is fetched.
         guard replyToNextPaneRects(
             connection,
             expectedWindowID: 1,
@@ -393,13 +374,14 @@ import Testing
                 "%2 81 0 39 40 0 off :narrow",
             ] }
         ) != nil else { return }
-        #expect(notifies == 2)
+        #expect(notifies == 1)
         if let layout = connection.windowsByID[1]?.layout,
            let rect = paneRect(in: layout, id: 2) {
             #expect(rect == (81, 0, 39, 40))
         } else {
             Issue.record("no rect for pane %2 in window @1")
         }
+        #expect(paneRectsFIFOCount(connection) == 0)
         #expect(connection.hasPendingLayout(windowId: 1) == false)
     }
 
@@ -777,7 +759,7 @@ import Testing
     /// iter 10: published layout stuck at 184x42 for 32 s). A stale reply
     /// that still covers every pane of the current tree publishes — true as
     /// of that reply — and owes exactly one follow-up fetch.
-    @Test func staleGenerationReplyCoveringCurrentTreeStillPublishes() {
+    @Test func replyAfterChurnPublishesTheNewestLayoutWithoutAFollowUp() {
         let (connection, writer, pipe) = attachedConnection()
         defer { writer.close(); try? pipe.fileHandleForReading.close() }
         guard publishSinglePaneWindow(connection) else { return }
@@ -798,29 +780,14 @@ import Testing
         ))
         #expect(paneRectsFIFOCount(connection) == 1)
 
-        // The now-stale reply covers the current tree's only pane: publish.
-        guard replyToNextPaneRects(
-            connection,
-            expectedWindowID: 1,
-            lines: { _ in ["%0 0 0 90 24 1 off :zsh"] }
-        ) != nil else { return }
-        #expect(notifies == 1)
-        #expect(connection.windowsByID[1]?.width == 100)
-        if let layout = connection.windowsByID[1]?.layout,
-           let rect = paneRect(in: layout, id: 0) {
-            #expect(rect == (0, 0, 90, 24))
-        } else {
-            Issue.record("no rect for pane %0 in window @1")
-        }
-        #expect(paneRectsFIFOCount(connection) == 1)
-
-        // The owed follow-up lands with exact rects: quarantine drains.
+        // The reply follows both announcements, so it reflects the second one.
         guard replyToNextPaneRects(
             connection,
             expectedWindowID: 1,
             lines: { _ in ["%0 0 0 100 24 1 off :zsh"] }
         ) != nil else { return }
-        #expect(notifies == 2)
+        #expect(notifies == 1)
+        #expect(connection.windowsByID[1]?.width == 100)
         if let layout = connection.windowsByID[1]?.layout,
            let rect = paneRect(in: layout, id: 0) {
             #expect(rect == (0, 0, 100, 24))

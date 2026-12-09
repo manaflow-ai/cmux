@@ -415,20 +415,20 @@ final class RemoteTmuxWindowMirror: RemoteTmuxControlPaneMutationOwner {
             layoutStructureVersion += 1
         }
         if layout != newLayout { layout = newLayout }
-        let labels = (connection?.paneHeaderLabels ?? [:]).filter { livePaneIds.contains($0.key) }
-        if labels != paneHeaderLabels { paneHeaderLabels = labels }
+        var labels: [Int: String] = [:]
         var paneTitleMetadata: [Int: RemoteTmuxPaneTitleMetadata] = [:]
         paneTitleMetadata.reserveCapacity(livePaneIDsInOrder.count)
-        let connectionPaneTitleMetadata = connection?.paneTitleMetadataByPane ?? [:]
         for paneId in livePaneIDsInOrder {
-            if let metadata = connectionPaneTitleMetadata[paneId] {
+            if let label = connection?.paneHeaderLabel(paneId: paneId) { labels[paneId] = label }
+            if let metadata = connection?.paneTitleMetadata(paneId: paneId) {
                 paneTitleMetadata[paneId] = metadata
             }
         }
+        if labels != paneHeaderLabels { paneHeaderLabels = labels }
         if paneTitleMetadata != paneTitleMetadataByPane {
             paneTitleMetadataByPane = paneTitleMetadata
         }
-        let titleRowPlacement = connection?.windowTitleRowPlacements[windowId]
+        let titleRowPlacement = connection?.titleRowPlacement(windowId: windowId)
         if tmuxTitleRowPlacement != titleRowPlacement {
             tmuxTitleRowPlacement = titleRowPlacement
         }
@@ -460,7 +460,7 @@ final class RemoteTmuxWindowMirror: RemoteTmuxControlPaneMutationOwner {
         // first attach the rects reply emits the active-pane event BEFORE the
         // topology publish creates this mirror, so the event-driven path
         // (noteRemoteActivePane) can't have delivered it.
-        let remoteActive = connection?.activePaneByWindow[windowId]
+        let remoteActive = connection?.activePane(windowId: windowId)
         if activePaneId == nil,
            let remoteActive,
            livePaneIds.contains(remoteActive) {

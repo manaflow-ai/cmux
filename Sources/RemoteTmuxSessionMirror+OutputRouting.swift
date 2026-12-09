@@ -253,7 +253,7 @@ extension RemoteTmuxSessionMirror {
 
     private func authoritativeGrid(forPane paneId: Int) -> (columns: Int, rows: Int)? {
         guard let windowId = windowIdContaining(pane: paneId),
-              let window = connection.windowsByID[windowId] else { return nil }
+              let window = connection.window(id: windowId) else { return nil }
         let baseLeaf = window.layout.leavesByPaneID[paneId]
         let visibleLeaf = window.zoomed ? window.visibleLayout?.leavesByPaneID[paneId] : nil
         guard let leaf = visibleLeaf ?? baseLeaf, leaf.width > 0, leaf.height > 0 else { return nil }
