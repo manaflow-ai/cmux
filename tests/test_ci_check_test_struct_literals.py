@@ -50,7 +50,7 @@ pub struct Pair { pub x: u8, pub y: u8 }
 
 
 def run(repo: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["python3", "-I", str(SCRIPT), "--repo", str(repo), *args], capture_output=True, text=True)
+    return subprocess.run(["python3", "-I", str(SCRIPT), "--repo", str(repo), *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
 
 class Gate(unittest.TestCase):
