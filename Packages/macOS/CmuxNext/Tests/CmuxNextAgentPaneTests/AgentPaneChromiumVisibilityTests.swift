@@ -198,21 +198,148 @@ struct AgentPaneChromiumVisibilityTests {
         #expect(view.alphaValue == 1)
     }
 
-    /// A page that never painted is not this: its loading state or its picture covers it, and it keeps its own hold.
-    @Test func aPageThatNeverPaintedStaysInPlaceUnderItsPanesPaintHold() async throws {
+    /// A chat or New Tab page that never painted, in a pane that showed another tab (a new chat, Cmd-T with no spare
+    /// ready): in place under the hold's clear pane, as it was until 2026-12-07.
+    private func newChat() async throws -> (view: AgentPaneView, chromium: FakeChromiumPage, window: NSWindow, host: NSView, outgoing: NSView) {
         let (view, chromium, window) = try await pane()
-        defer { view.page?.close(); window.close() }
         view.loadingView.leave(over: view.pageContent, fades: false)
-        let host = NSView(), outgoing = NSView()
+        try #require(view.pageDrawsOverCovers, "setup: the page shows in Chromium")
+        try #require(view.neverPainted, "setup: the page painted already")
+        let size = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let host = NSView(frame: size), outgoing = NSView(frame: size)
+        window.setContentSize(size.size)
         window.contentView = host
         host.addSubview(outgoing)
+        view.frame = size
         host.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        return (view, chromium, window, host, outgoing)
+    }
+
+    /// Aziz 2026-12-07: "cmd + t from a browser tab shows the previous browser tab's omnibar state for too long". A new
+    /// chat opened from a browser tab kept the browser's address row over an emptied page from the hold's begin to its
+    /// end 522 ms later (the bench app at 367fa3a52142, `debug.chat_open_trace`): the hold's limit, whatever the page
+    /// took. A page that never painted stayed in place under the hold's clear pane, where Chromium takes it as hidden,
+    /// and a hidden page draws no frame: the first frame the hold waited for could not come. It draws outside the
+    /// window for the hold, as a painted page does, and its first frame ends the hold with the page back in place.
+    @Test func aPageThatNeverPaintedDrawsOutOfSightUnderItsPanesPaintHoldUntilItsFirstFrameEndsIt() async throws {
+        let (view, chromium, window, host, outgoing) = try await newChat()
+        defer { view.page?.close(); window.close() }
         let place = view.pageContent.frame
         let hold = PanePaintHold(owner: "test.pane.unpainted-chat")
+        var ended = 0
+        hold.begin(outgoing: outgoing, incoming: view, in: host, release: { $0.removeFromSuperview() }, ended: { ended += 1 })
+        #expect(view.alphaValue == 0)
+        #expect(hold.kept === outgoing)
+        #expect(view.pageContent.frame == AgentPaneView.awayFrame(of: place), "the page stayed in place under the hold, where Chromium draws nothing")
+        #expect(chromium.visibility.last == true, "a page that never painted was hidden under its pane's paint hold: its first frame cannot come and the hold lasts its limit")
+        // A layout during the hold keeps it out of sight, and drawing.
+        view.needsLayout = true
+        view.layoutSubtreeIfNeeded()
+        #expect(view.pageContent.frame == AgentPaneView.awayFrame(of: place))
+        #expect(chromium.visibility.last == true)
+
+        view.model.markPainted()
+
+        #expect(ended == 1, "the hold did not end with the page's first frame")
+        #expect(hold.kept == nil)
+        #expect(view.alphaValue == 1)
+        #expect(!view.holdsPageAway)
+        #expect(view.pageContent.frame == view.topBar.pageFrame(in: view.bounds), "the page is not back in place when the hold ends")
+        #expect(chromium.visibility.last == true)
+        #expect(outgoing.superview == nil)
+    }
+
+    /// The hold's limit passed before the page painted: it shows as it is, in place, as before.
+    @Test func aPageThatNeverPaintsIsBackInPlaceWhenItsHoldEnds() async throws {
+        let (view, chromium, window, host, outgoing) = try await newChat()
+        defer { view.page?.close(); window.close() }
+        let place = view.pageContent.frame
+        let hold = PanePaintHold(owner: "test.pane.unpainted-chat-limit")
         hold.begin(outgoing: outgoing, incoming: view, in: host, release: { $0.removeFromSuperview() })
-        #expect(view.pageContent.frame == place)
-        #expect(chromium.visibility.last == false)
+        try #require(view.pageContent.frame != place)
         hold.end()
+        #expect(view.alphaValue == 1)
+        #expect(!view.holdsPageAway)
+        #expect(view.pageContent.frame == place, "a page whose hold ran out stayed outside the window")
+        #expect(chromium.visibility.last == true)
+    }
+
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// The lines a hold under test journals.
+    private final class Journal {
+        var lines: [String] = []
+    }
+
+    /// Bench and DEBUG builds journal each hold (a pane's goes to `debug.journal`): how long it kept the tab before
+    /// it, whether the incoming page drew out of sight for it, and whether it ended with the page's paint. The bench
+    /// reads a fix of the hold from these lines, base against fix.
+    @Test func aHoldJournalsItsLengthAndWhetherItEndedWithThePaint() async throws {
+        let (view, _, window, host, outgoing) = try await newChat()
+        defer { view.page?.close(); window.close() }
+        let journal = Journal()
+        let what = "owner=test.pane.journalled-hold view=AgentPaneView never_painted=1 unseen=1"
+
+        let hold = PanePaintHold(owner: "test.pane.journalled-hold", journal: { journal.lines.append($0) })
+        hold.begin(outgoing: outgoing, incoming: view, in: host, release: { $0.isHidden = true })
+        #expect(journal.lines == ["paint-hold begin \(what)"])
+        // The hold runs out before the page painted, then the page paints.
+        hold.end()
+        #expect(journal.lines.count == 2)
+        #expect(journal.lines.last?.hasPrefix("paint-hold end \(what) ms=") == true)
+        #expect(journal.lines.last?.hasSuffix(" painted=0") == true)
+        view.model.markPainted()
+        #expect(journal.lines.count == 3)
+        #expect(journal.lines.last?.hasPrefix("paint-hold late-paint \(what) ms_after_end=") == true)
+    }
+
+    @Test func aHoldThatEndsWithThePaintJournalsIt() async throws {
+        let (view, _, window, host, outgoing) = try await newChat()
+        defer { view.page?.close(); window.close() }
+        let journal = Journal()
+
+        let hold = PanePaintHold(owner: "test.pane.journalled-paint", journal: { journal.lines.append($0) })
+        hold.begin(outgoing: outgoing, incoming: view, in: host, release: { $0.isHidden = true })
+        view.model.markPainted()
+        #expect(journal.lines.count == 2, "a hold that ended with the paint wrote a late paint, or no end")
+        #expect(journal.lines.last?.hasPrefix("paint-hold end owner=test.pane.journalled-paint view=AgentPaneView never_painted=1 unseen=1 ms=") == true)
+        #expect(journal.lines.last?.hasSuffix(" painted=1") == true)
+    }
+
+    /// A hold given no journal writes nothing and keeps nothing.
+    @Test func aHoldWithNoJournalRunsAsBefore() async throws {
+        let (view, _, window, host, outgoing) = try await newChat()
+        defer { view.page?.close(); window.close() }
+        let hold = PanePaintHold(owner: "test.pane.no-journal")
+        hold.begin(outgoing: outgoing, incoming: view, in: host, release: { $0.isHidden = true })
+        view.model.markPainted()
+        #expect(hold.kept == nil)
+        #expect(view.alphaValue == 1)
+    }
+    #endif
+
+    /// Its pane drew its picture under it while the hold had it drawing out of sight (the launch read ended meanwhile,
+    /// or the hold's limit asked for the picture): the page stays out of sight for the picture when the hold ends, as a
+    /// page over its picture does (`holdChromiumPageUntilPainted`), and comes back when it painted. In place it drew
+    /// its see-through text over the picture.
+    @Test func aPictureDrawnUnderAPageTheHoldKeepsUnseenKeepsItOutOfSightUntilItPainted() async throws {
+        let (view, chromium, window, host, outgoing) = try await newChat()
+        defer { view.page?.close(); window.close() }
+        let place = view.pageContent.frame
+        let hold = PanePaintHold(owner: "test.pane.unpainted-chat-picture")
+        hold.begin(outgoing: outgoing, incoming: view, in: host, release: { $0.removeFromSuperview() })
+        try #require(view.pageContent.frame == AgentPaneView.awayFrame(of: place))
+
+        view.holdChromiumPageUntilPainted()
+        hold.end()
+
+        #expect(view.alphaValue == 1)
+        #expect(view.holdsPageAway, "the hold's end put a page that has not painted in place over its picture")
+        #expect(view.pageContent.frame == AgentPaneView.awayFrame(of: place))
+        #expect(chromium.visibility.last == true, "a page that waits out of sight for its first frame was told hidden")
+        view.model.markPainted()
+        #expect(!view.holdsPageAway)
+        #expect(view.pageContent.frame == view.topBar.pageFrame(in: view.bounds), "the page did not come back when it painted")
     }
 
     /// A prewarmed spare parked off screen must paint before it is adopted. Hidden by its parking's alpha, a

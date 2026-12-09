@@ -64,7 +64,7 @@ nonisolated extension PaletteTunables {
 
     public static let itemActions = Tunable<PaletteItemActionsStyle>.choice(
         "palette.itemActions", .palette, "Tab on a row",
-        help: "Prototype: Tab on a row opens the Actions menu, or its actions as a scope.",
+        help: "Prototype: Tab on a row does nothing (Cmd-K opens the Actions menu), or opens its actions as a scope.",
         default: .menu, code: "PaletteTunables.itemActions")
 
     static var scopeDescriptors: [TunableDescriptor] { [scopeChip.descriptor, scopeEntry.descriptor, itemActions.descriptor] }

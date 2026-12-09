@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxNextDesign
-import CmuxNextPages
+public import CmuxNextPages
 import CmuxNextWakeups
 
 /// Content that draws nothing until its document paints (an agent page is
@@ -39,6 +39,17 @@ public protocol PanePaintHoldUnseen: AnyObject {
     func drawUnseenForPaintHold() -> Bool
     /// The hold ended: back in place, in the caller's transaction.
     func endDrawingUnseen()
+}
+
+/// A page tab's view: its page's placement draws it out of sight for a hold (``PageUnseenPlacement``).
+@MainActor
+public protocol PanePaintHoldPagePlacing: PanePaintHoldUnseen {
+    var pagePlacement: PageUnseenPlacement { get }
+}
+
+extension PanePaintHoldPagePlacing {
+    public func drawUnseenForPaintHold() -> Bool { pagePlacement.drawUnseen() }
+    public func endDrawingUnseen() { pagePlacement.endUnseen() }
 }
 
 /// The outgoing view a container (a pane, or the window's content area
@@ -84,6 +95,14 @@ public final class PanePaintHold {
     private var afterEnd: [() -> Void] = []
     /// Brings back the incoming view that draws out of sight for this hold (``PanePaintHoldUnseen``).
     private var unseen: (() -> Void)?
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// Bench and DEBUG builds: takes one line per hold's begin and end (a pane's hold writes them to the app's input
+    /// journal, `debug.journal`), so a run says how long each hold kept the view before it and whether it ended with
+    /// the incoming view's paint. Nil: nothing is built or kept.
+    private let journal: (@MainActor (String) -> Void)?
+    /// The hold under way: when it began and what its begin line said of it.
+    private var journalled: (began: ContinuousClock.Instant, what: String)?
+    #endif
 
     /// The incoming view that drew out of sight is back in place.
     private func showUnseen() {
@@ -105,9 +124,13 @@ public final class PanePaintHold {
     /// `frames`: a hold ends after that many frames of its host's screen (two for the window's workspace swap: 33 ms at
     /// 60 Hz, 17 ms at 120 Hz) when every page still waiting in the incoming view then shows its picture
     /// (``PaneFirstPaintGated/standInUntilPainted()``); one without a picture keeps it to ``limit``. Nil: ``limit``.
-    public init(owner: String, frames: Int? = nil) {
+    /// `journal`: bench and DEBUG builds give it one line per hold's begin and end; other builds never call it.
+    public init(owner: String, frames: Int? = nil, journal: (@MainActor (String) -> Void)? = nil) {
         self.owner = owner
         self.frames = frames
+        #if DEBUG || CMUX_BENCH_HOOKS
+        self.journal = journal
+        #endif
         deadline = DemandTimer(owner: owner)
     }
 
@@ -152,6 +175,7 @@ public final class PanePaintHold {
         PageWebView.syncChromiumVisibility(in: incoming)
         #if DEBUG || CMUX_BENCH_HOOKS
         ChatOpenTrace.shared.mark(.holdBegin, view: incoming)
+        journalBegin(incoming, gated)
         #endif
         gated.whenFirstPainted { [weak self] in self?.end(token) }
         // A later hold replaces this deadline; the token keeps it to its own hold. A hand-off to the next swap starts the
@@ -228,6 +252,9 @@ public final class PanePaintHold {
             incoming.alphaValue = 1
             PageWebView.syncChromiumVisibility(in: incoming)
         }
+        #if DEBUG || CMUX_BENCH_HOOKS
+        journalEnd("handoff", incoming: incoming)
+        #endif
         outgoing = nil
         incoming = nil
     }
@@ -247,6 +274,9 @@ public final class PanePaintHold {
         token &+= 1; holding = false; deadline.cancel()
         release = nil; ended = nil; afterEnd = []
         releasePlace(); showUnseen()
+        #if DEBUG || CMUX_BENCH_HOOKS
+        journalEnd("cancel", incoming: incoming)
+        #endif
         incoming?.alphaValue = 1; outgoing = nil; incoming = nil
     }
 
@@ -277,10 +307,42 @@ public final class PanePaintHold {
         CATransaction.commit()
         #if DEBUG || CMUX_BENCH_HOOKS
         if let incoming { ChatOpenTrace.shared.mark(.holdEnd, view: incoming) }
+        journalEnd("end", incoming: incoming)
         #endif
         outgoing = nil
         incoming = nil
     }
+
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// `paint-hold begin owner=… view=… never_painted=0|1 unseen=0|1`: `unseen` says the incoming view draws out of sight
+    /// for the hold (``PanePaintHoldUnseen``); 0 for a page that stays in place, where Chromium draws no frame of it.
+    private func journalBegin(_ incoming: NSView, _ gated: any PaneFirstPaintGated) {
+        guard let journal else { return }
+        let what = "owner=\(owner) view=\(type(of: incoming)) never_painted=\(gated.neverPainted ? 1 : 0) unseen=\(unseen == nil ? 0 : 1)"
+        journalled = (ContinuousClock.now, what)
+        journal("paint-hold begin \(what)")
+    }
+
+    /// `paint-hold end|handoff|cancel … ms=N painted=0|1`: how long the hold kept the view before it, and whether the
+    /// incoming view had painted when it went (0: the limit, or a newer swap, ended it first). A hold that ended
+    /// before the paint writes `paint-hold late-paint … ms_after_end=N` when the view paints: how long the pane showed
+    /// a view that had drawn nothing.
+    private func journalEnd(_ how: String, incoming: NSView?) {
+        guard let journalled else { return }
+        self.journalled = nil
+        guard let journal else { return }
+        let gated = incoming as? any PaneFirstPaintGated, painted = gated?.awaitsFirstPaint == false
+        journal("paint-hold \(how) \(journalled.what) ms=\(Self.milliseconds(since: journalled.began)) painted=\(painted ? 1 : 0)")
+        guard how == "end", !painted, let gated else { return }
+        let ended = ContinuousClock.now, what = journalled.what
+        gated.whenFirstPainted { journal("paint-hold late-paint \(what) ms_after_end=\(PanePaintHold.milliseconds(since: ended))") }
+    }
+
+    private static func milliseconds(since start: ContinuousClock.Instant) -> Int {
+        let passed = (ContinuousClock.now - start).components
+        return Int(passed.seconds) * 1_000 + Int(passed.attoseconds / 1_000_000_000_000_000)
+    }
+    #endif
 
     /// The host takes the incoming view's frame at once: the whole pane for a chat whose tools share the tab row, the
     /// area under the strip for a New Tab page, a terminal or a browser. An outgoing view sized with it moved by the

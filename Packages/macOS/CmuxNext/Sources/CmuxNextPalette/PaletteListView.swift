@@ -60,6 +60,9 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
     private var hoveredID: String?
     /// No rubber band while every result fits.
     private var scrollFit: ScrollFitElasticity?
+    /// Raycast's knob (Lucas 2026-12-08, measured on a 2x capture): 6 pt wide, 2 pt from the card's edge, the
+    /// ink at about 40 % on the dark card; twice the shared thin knob, so it reads as a handle on the big card.
+    static let knobLook = ThinScroller.KnobLook(thickness: 6, expandedThickness: 8, alpha: 0.4, expandedAlpha: 0.5)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -68,6 +71,7 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         // The sidebar's thin knob on no track: the stock scroller drew a gray track on a Mac set to
         // show legacy scroll bars and took its width from every row (Lawrence 2026-11-15).
         SystemScrollers.followThin(self)
+        (verticalScroller as? ThinScroller)?.knobLook = Self.knobLook
         automaticallyAdjustsContentInsets = false
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("palette.column"))
         table.addTableColumn(column)
