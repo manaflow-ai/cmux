@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48369831967",
+  "recorded_at": "2026-12-09T18:15:18Z",
+  "reason": "cmux-tui d2dc4c8d2a69 changes the image's cmux-tui (pinned c29e29db445b)",
+  "dry_run": false,
+  "cmux_tui": "d2dc4c8d2a6909fc588ec18b406463217c343e57",
+  "fixes": [
+    {
+      "sha": "ff25a3bd7d3b6a40a7bbc69b9b19efae548fa893",
+      "mergedAt": "2026-12-09T17:45:36Z",
+      "subject": "acpmux: a task end for an ended subagent resumes its chat one start at a time (409 resume id in use) (#75446)"
+    },
+    {
+      "sha": "afe8e6127416636f6f6fa3e8da6bc4499a20c245",
+      "mergedAt": "2026-12-09T17:35:35Z",
+      "subject": "cmux app try SHA: a landed commit with no live build takes the nearest later one that contains it (#76846)"
+    },
+    {
+      "sha": "753d8bbd0a0eb417808d603de1c60c0454f63d53",
+      "mergedAt": "2026-12-09T17:33:42Z",
+      "subject": "acpmux: a hedge retires the kept circuit it replaced instead of cutting its streams (#78629)"
+    },
+    {
+      "sha": "eaae6ed8df08cd362d47aef1d8c671fe2c130949",
+      "mergedAt": "2026-12-09T17:15:44Z",
+      "subject": "cmux-tui tests: apps_store client waits 60 s for a reply, not 12 (#78590)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-09T18:15:18Z",
+    "snapshot_id": "sh-50503ecbe30946fb9c84ab4cd5c4804f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48369831967): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6be5132f91b287982aee9e15a0002eac924de111",
+    "image": "cloud-native-auto-d2dc4c8d-48369831967-1",
+    "revision": "ci-48369831967-1",
+    "at": "2026-12-09T18:15:18Z"
+  },
+  "rolled_back": false
+}
