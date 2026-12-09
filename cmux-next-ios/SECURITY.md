@@ -298,9 +298,11 @@ every resource operation, on any of the person's machines and sessions.
   older than the lane follows the pairing store), acpmux
   `initialize_tests.rs` (every connection is told `_meta.acpmux.reasons`),
   hostd `lane_mark.rs` and `tests/remote_mark.rs` (the mark, the Chief lane's
-  included: marked on the app's acpmux for every build, unmarked on another
-  or none, an owner older than the check refused; a daemon older than the
-  lane gets none of its agent verbs, `daemon.updating`), cmux-tui-core
+  included: marked on the app's acpmux for every build; on another acpmux,
+  none, no app's acpmux or an older owner, each agent verb judged by the
+  phone's record in the pairing store, a switch reaching the next verb;
+  `lane_guard.rs`; a daemon older than the lane gets none of its agent
+  verbs, `daemon.updating`), cmux-tui-core
   `the_daemon_says_the_acpmux_it_runs_the_agent_verbs_on`, Mac
   `IPhoneHostChiefTests` and `ChiefOwnerSettingsFileTests` (hostd gets the
   app's acpmux socket; no acpmux of the app's environment reaches the
@@ -528,15 +530,25 @@ checks only identity:
   `CMUX_MOBILE_APP_ACPMUX_SOCKET`), hostd marks the connection the phone's
   lane (`set-client-info` with the link's device id and `phone-lane-v1`,
   without `remote`), and the owner opens the acpmux links for the phone's
-  `agent-session-*` and `mobile-chat-*` verbs naming the phone. An owner
-  older than the lane says no `acpmux_socket` at all (the two came
-  together) yet still dials the app's acpmux, so it gets none of those
-  verbs (`daemon.updating`, retryable, as on `daemon`; on NIGHTLY the owner
-  from before an update is kept until it is idle).
-- An owner that dials another acpmux than the app's (no record of the
-  phone, which would hold it as pending for good), or says it has none
-  (`null`), is not marked: it serves the lane on its own links, as before
-  T45. A machine peer's Chief lane is not marked.
+  `agent-session-*` and `mobile-chat-*` verbs naming the phone.
+- When hostd cannot mark the lane on the app's acpmux, it judges each of
+  those agent verbs itself, as it comes, by the phone's record in the app's
+  pairing store: `_acpmux/pair_list` on the app's acpmux socket, the
+  daemon's `phone_on_in_the_store` read, judged as acpmux judges a lane it
+  serves (`Pairing::phone_lane`; `lane_guard.rs`). That covers an owner on
+  another acpmux than the app's or none (`null`), an app that names no
+  acpmux, and an owner older than the lane (no `acpmux_socket`, or it does
+  not say the phone back). Full access on: the verb goes to the owner, as
+  the person. Removed (only revoked records): `device.revoked`. No record
+  yet: `device.pending`, retryable. Full access off, a record without the
+  setting, no app's acpmux, or a store that does not answer within 3 s:
+  refused, not retryable, `chief.separate_agent_service` (the owner is not
+  on the app's acpmux, or the app named none) or `chief.owner_outdated` (an
+  older owner, which may never be handed over: one another install
+  started, sharing the Chief home). A read is kept 1 s, so a switch reaches
+  the next verb within a second. `daemon.updating` is the daemon lane's
+  only. Other lines on the lane are unchanged. A machine peer's Chief lane
+  is neither marked nor judged.
 
 | Rule 2 question | Answer |
 | --- | --- |
