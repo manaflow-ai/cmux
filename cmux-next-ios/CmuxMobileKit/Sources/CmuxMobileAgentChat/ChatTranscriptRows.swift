@@ -142,6 +142,10 @@ final class ChatTranscriptBuilder {
         var diffVersion: Int
     }
 
+    /// No session line on the first turn held while older turns are still to come
+    /// (`ChatTurnContext.earlierHistory`): the steady list keeps its paging block there instead.
+    var hidesLineWhileOlder = false
+
     /// Which transcript the rows are for.
     enum Mode: Sendable {
         /// An agent chat: the session line, the prompt's edit actions, the answer's action row,
@@ -301,7 +305,9 @@ final class ChatTranscriptBuilder {
             nextGap = 10
         }
         let chat = mode == .chat
-        if context.isFirst, chat {
+        // Hidden while older turns are still to come (a list that keeps a paging block at its top,
+        // `hidesLineWhileOlder`): the line belongs over the chat's real first turn.
+        if context.isFirst, chat, !(hidesLineWhileOlder && context.earlierHistory) {
             rows.append(ChatRow(id: "session-start", turnID: turnID, kind: .sessionStart(turn.promptAt, earlier: context.earlierHistory), gap: 0))
         }
         // A finished chat turn draws as the Mac's pane does (`MacTurnFold`): its work under "Worked

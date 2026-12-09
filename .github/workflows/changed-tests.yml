@@ -139,6 +139,10 @@ jobs:
           sparse-checkout: |
             /*
 
+      - name: Verify the full checkout for changed tests
+        if: steps.candidates.outputs.full == 'true'
+        run: python3 tests/test_ci_changed_tests_full_tree.py
+
       - name: Route every changed test file (scripts/ci/changed_test_files.py)
         id: route
         run: |
