@@ -452,12 +452,12 @@ class MacReleaseInputs(unittest.TestCase):
 
 class PullRequestTiers(unittest.TestCase):
     def test_changed_swift_suite_is_prioritized(self):
-        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/CloudDaemonRunTests.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudDaemonRunTests)\.")
+        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/CloudDaemonStatusReadTests.swift"])
+        self.assertEqual(result["swift_priority_filter"], r".*(CloudDaemonStatusReadTests)\.")
 
     def test_changed_swift_source_prioritizes_its_matching_suite(self):
-        result = tiers([f"{PACKAGE}/Sources/CmuxNextApp/CloudStartSessionAsks.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudStartSessionAsksTests)\.")
+        result = tiers([f"{PACKAGE}/Sources/CmuxNextApp/AgentChatJump.swift"])
+        self.assertEqual(result["swift_priority_filter"], r".*(AgentChatJumpTests)\.")
 
     def test_nested_changed_swift_suite_is_prioritized(self):
         result = tiers([f"{PACKAGE}/Sources/CmuxNextPopups/WebAuth/WebAuthCallback.swift"])
@@ -474,10 +474,6 @@ class PullRequestTiers(unittest.TestCase):
         self.assertEqual(tiers(changed)["swift_priority_filter"], "")
         at_cap = tiers(changed[:MAX_PRIORITY_SUITES])["swift_priority_filter"]
         self.assertEqual(at_cap.count("|") + 1, MAX_PRIORITY_SUITES)
-
-    def test_cloud_bring_back_stays_prioritized_for_new_cases(self):
-        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/CloudBringBackTests.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudBringBackTests)\.")
 
     def test_ui_pr_runs_its_own_tests_without_the_daemon(self):
         result = tiers(PR_17470)
