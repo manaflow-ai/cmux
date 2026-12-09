@@ -2,6 +2,7 @@
 // virtualized collapsible File Tree sidebar on the right.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { FileIcon } from "../../file-icons";
+import { Button } from "../../ui/Button";
 import { focusRoute } from "../../ui/focusRoute";
 import type { Strings } from "../shared/i18n";
 import { ZoomInIcon, ZoomOutIcon } from "./FilesIcons";
@@ -24,9 +25,9 @@ function ImageViewerPane({ file, onOpenTab }: { file: ActiveFileState; onOpenTab
         <FileIcon path={file.name} />
         <strong>{file.name}</strong>
         <span>Image preview · {formatByteSize(file.size)}</span>
-        <button type="button" className="fv-btn" onClick={onOpenTab}>
+        <Button bare className="fv-btn" onClick={onOpenTab}>
           Open in Tab
-        </button>
+        </Button>
       </div>
     );
   }
@@ -43,25 +44,25 @@ function ImageViewerPane({ file, onOpenTab }: { file: ActiveFileState; onOpenTab
         />
       </div>
       <div className="fv-image-pill" role="toolbar" aria-label="Image zoom">
-        <button
-          type="button"
+        <Button
+          bare
           className="fv-image-pill-btn"
           aria-label="Zoom out"
           onClick={() => setZoom((z) => Math.max(0.25, Number((z - 0.25).toFixed(2))))}
         >
           <ZoomOutIcon />
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          bare
           className="fv-image-pill-btn"
           aria-label="Zoom in"
           onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
         >
           <ZoomInIcon />
-        </button>
-        <button type="button" className="fv-image-pill-fit" onClick={() => setZoom(1)}>
+        </Button>
+        <Button bare className="fv-image-pill-fit" onClick={() => setZoom(1)}>
           {zoom === 1 ? "Fit (100%)" : `${Math.round(zoom * 100)}%`}
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -100,9 +101,9 @@ function FileStageViewer({
         <span>
           {label} · {formatByteSize(file.size)}
         </span>
-        <button type="button" className="fv-btn" onClick={onOpenTab}>
+        <Button bare className="fv-btn" onClick={onOpenTab}>
           Open in Tab
-        </button>
+        </Button>
       </div>
     );
   }
@@ -452,9 +453,9 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
       {snapshot.notice ? (
         <div className="fv-notice-bar">
           <span>{snapshot.notice}</span>
-          <button type="button" className="fv-notice-close" onClick={() => store.clearNotice()}>
+          <Button bare className="fv-notice-close" onClick={() => store.clearNotice()}>
             Dismiss
-          </button>
+          </Button>
         </div>
       ) : null}
     </div>

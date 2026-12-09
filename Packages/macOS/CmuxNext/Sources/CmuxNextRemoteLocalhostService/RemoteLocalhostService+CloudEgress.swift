@@ -106,9 +106,10 @@ extension RemoteLocalhostService {
             for tab in tabs(boundTo: cloud.machine) {
                 guard let entry = browser(tab) else { continue }
                 entry.state.refreshEgressSwitch()
+                let url = entry.effectiveURL
                 if change == .recreate {
-                    recreate(tab, entry.tab.state.url)
-                } else if entry.tab.state.url != nil {
+                    recreate(tab, url)
+                } else if url != nil {
                     entry.tab.reload()
                 }
             }

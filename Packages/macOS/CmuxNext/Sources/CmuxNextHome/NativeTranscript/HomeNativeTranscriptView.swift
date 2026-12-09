@@ -269,7 +269,6 @@ public final class HomeNativeTranscriptView: NSView {
         followZoom()
         followBubbleStyle()
         followLanguage()
-        followChiefPet()
         followPresence()
         applyTheme()
         followTopFadeStyle()
