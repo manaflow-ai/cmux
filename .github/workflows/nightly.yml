@@ -6382,6 +6382,7 @@ jobs:
       attempt: ${{ steps.acquire.outputs.attempt }}
       published: ${{ steps.acquire.outputs.published }}
     steps:
+      - *github-token-for-git
       - &checkout-nightly-source-admission
         uses: *a-checkout
         with:
@@ -6588,7 +6589,7 @@ jobs:
 
   nightly-next-one:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-comments.md
-    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-next-signer]
+    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-next-signer, nightly-next-build]
     if: "!cancelled() && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     environment: ${{ needs.decide.outputs.environment }}
     # The push slot, one per signer Mac, never cancelled. Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-push-per-host.md
@@ -6816,7 +6817,8 @@ jobs:
         id: nightly-product
         env:
           GH_TOKEN: ${{ github.token }}
-          NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_PREBUILD }}
+          # nightly-next-build (on unless vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER is off) or the compile guest made the app: take it.
+          NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
       - *x14
       - name: Install the prebuilt app
@@ -7303,6 +7305,7 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *github-token-for-git
       - *checkout-nightly-source-admission
       - name: Release the reservation if the signer did not adopt it
         env:
@@ -7325,6 +7328,7 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *github-token-for-git
       - uses: *a-checkout
         with:
           persist-credentials: false
@@ -7342,18 +7346,19 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-03-nightly-next-prebuild.md
   # Why: docs/ci/nightly-workflow-notes/2026-11-29-nightly-next-prebuild.md
+  # Off the signer Macs: docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-compile-off-signer.md
   nightly-next-prebuild:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
-    needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-next-signer]
-    if: "!cancelled() && vars.NIGHTLY_NEXT_PREBUILD == 'on' && github.repository_owner == 'manaflow-ai' && true && needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.guest_pin != '' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'"
+    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source]
+    if: "!cancelled() && vars.NIGHTLY_NEXT_PREBUILD == 'on' && github.repository_owner == 'manaflow-ai' && needs.decide.outputs.track == 'nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     # Why: docs/ci/nightly-workflow-notes/2026-12-03-nightly-next-prebuild-runs-on.md
-    runs-on: ${{ needs.pick-nightly-next-signer.outputs.guest_pin && fromJSON(needs.pick-nightly-next-signer.outputs.guest_pin) || 'glaeda-trusted-next-compile-guest' }}
+    runs-on: ${{ vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 45
     permissions:
       contents: read
       actions: read
     env: *one-env
-    steps:
+    steps: &prebuild-steps
       - *clear-stale-git-locks-self-hos-2
       - *github-token-for-git
       - *checkout-publication-tooling-a
@@ -7445,6 +7450,20 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
+
+  # Why: docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-build-off-signer.md
+  nightly-next-build:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source]
+    if: "!cancelled() && vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && vars.NIGHTLY_NEXT_PREBUILD != 'on' && github.repository_owner == 'manaflow-ai' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
+    continue-on-error: true
+    runs-on: ${{ vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    env: *one-env
+    steps: *prebuild-steps
 
   nightly-next-variant-from-r2:
     needs: [decide, nightly-next-one]

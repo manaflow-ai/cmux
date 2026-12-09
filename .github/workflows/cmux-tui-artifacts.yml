@@ -2205,6 +2205,9 @@ jobs:
       # the published tree always says which builder made it. Fallback: commit
       # `mac` to that file.
       darwin_builder: ${{ needs.tree-preflight.outputs.darwin_builder }}
+      # COLD_DARWIN_REROUTE (RFD 0021): on the nightly path a cold owned aarch64 macOS leg stops before its build
+      # and darwin-fallback-plan rebuilds it on the warm route.
+      cold_darwin_reroute: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') }}
       linux_runner: cmux-linux
       # LINUX_RETRY_OFF_POOL: a nightly-path leg that failed on cmux-linux retries on the nightly's one-job
       # on-demand JIT label, never the pool that just failed it (cmux-tui-build-package.yml). Not
@@ -2373,6 +2376,8 @@ jobs:
       recovered: ${{ steps.plan.outputs.recovered }}
       builder: ${{ steps.plan.outputs.builder || 'mac' }}
       stubs_ref: ${{ steps.plan.outputs.stubs_ref }}
+      # COLD_DARWIN_REROUTE: a leg stopped cold on an owned runner; build-darwin-fallback takes the warm route.
+      cold: ${{ steps.plan.outputs.cold }}
     steps:
       - name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
@@ -2533,14 +2538,16 @@ jobs:
           # with no failed step (a lost runner), or with a shutdown signal in its log. A
           # cancelled leg (a timeout), a failed link or later step, a jobs read that fails, and
           # every attempt after the first still rebuild on a Mac, so a Linux retry happens once.
-          builder=mac; stubs_ref=""; compile_error=""
+          builder=mac; stubs_ref=""; compile_error=""; cold=""
           if [[ -n "$set" && "$BUILD_RESULT" == failure && "$RUN_ATTEMPT" == 1 ]]; then
             darwin_legs="$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
-              --jq '.jobs[] | select((.name | test("^build / build .*-apple-darwin$")) and .conclusion != "success") | [.id, (.conclusion // ""), ([.steps[]? | select(.conclusion == "failure")] | length), ([.steps[]? | select(.conclusion == "failure") | .number][0] // -1), ([.steps[]? | select(.name == "Build the macOS binaries on Linux (no Apple SDK)") | .number][0] // -1)] | @tsv' 2>/dev/null || true)"
+              --jq '.jobs[] | select((.name | test("^build / build .*-apple-darwin$")) and .conclusion != "success") | [.id, (.conclusion // ""), ([.steps[]? | select(.conclusion == "failure")] | length), ([.steps[]? | select(.conclusion == "failure") | .number][0] // -1), ([.steps[]? | select(.name == "Build the macOS binaries on Linux (no Apple SDK)") | .number][0] // -1), ([.steps[]? | select(.conclusion == "failure") | .name][0] // "")] | @tsv' 2>/dev/null || true)"
             if [[ -n "$darwin_legs" ]]; then
               builder=linux
-              while IFS=$'\t' read -r job conclusion failures failed build_step; do
+              while IFS=$'\t' read -r job conclusion failures failed build_step failed_name; do
                 if [[ "$conclusion" == failure && ( "$failures" == 0 || ( "$failed" -ge 0 && "$build_step" -gt 0 && "$failed" -lt "$build_step" ) ) ]]; then
+                  # COLD_DARWIN_REROUTE (RFD 0021): stopped before a cold owned build; rebuild on the warm route.
+                  [[ "$failed_name" == "Hand a cold owned macOS leg to the warm route" ]] && cold=1
                   continue
                 fi
                 if [[ "$conclusion" == failure && "$build_step" -gt 0 && "$failed" == "$build_step" ]]; then
@@ -2578,6 +2585,12 @@ jobs:
           fi
           echo "builder=$builder" >> "$GITHUB_OUTPUT"
           echo "stubs_ref=$stubs_ref" >> "$GITHUB_OUTPUT"
+          if [[ -n "$set" && "$builder" == linux && -n "$cold" ]]; then
+            echo "cold=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=macOS target to the warm route::an owned leg had no warm tree and no R2 cargo entry (a 50+ min cold build); rebuilding target_set=$set on the warm route (RFD 0021)"
+          else
+            echo "cold=false" >> "$GITHUB_OUTPUT"
+          fi
           if [[ -n "$set" && "$builder" == linux && -n "$stubs_ref" ]]; then
             echo "::warning title=macOS targets relinked on Linux::the Linux link failed on a symbol the base branch's stubs hold; rebuilding target_set=$set on Linux with scripts/ci/macos-stubs from ${stubs_ref:0:12} merged in. Rebase to take them for good."
           elif [[ -n "$set" && "$builder" == linux ]]; then
@@ -2702,7 +2715,9 @@ jobs:
       # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
       # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
-      linux_fat_runner: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64' || '' }}
+      # COLD_DARWIN_REROUTE (RFD 0021): a leg the owned runner would have built cold takes the warm route
+      # (vars.CMUX_TUI_FAT_RUNNER, whose sticky disk keeps the feat-cmux-next tree), not the owned label again.
+      linux_fat_runner: ${{ needs.darwin-fallback-plan.outputs.cold == 'true' && vars.CMUX_TUI_FAT_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64' || '' }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false

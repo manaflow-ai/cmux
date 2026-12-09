@@ -328,7 +328,7 @@ impl Mux {
             let mut registry =
                 self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             registry.put_frontend_browser(id, &record, Some(&write))?;
-            self.reload_presentation(&registry)?;
+            self.patch_frontend_browser_registered(id, &record, None);
         }
         // A failed keyed creation keeps its rows, so a retry resumes it.
         create(&browser_id).map(KeyedFrontendBrowser::Created)
