@@ -340,7 +340,7 @@ extension WorkspaceTabsSource {
             return [
                 [
                     TabsKitMenuItem(title: "Copy Link", systemImage: "link", isEnabled: model.url != nil) { UIPasteboard.general.url = model.url },
-                    TabsKitMenuItem(title: "Reload", systemImage: "arrow.clockwise") { model.reloadOrStop() },
+                    TabsKitMenuItem(title: Self.reloadTitle, systemImage: "arrow.clockwise") { model.reloadOrStop() },
                 ] + (streamedPage.map { page in
                     [
                         TabsKitMenuItem(title: "Hard Reload", systemImage: "arrow.clockwise.circle") { page.hardReload() },
@@ -377,6 +377,8 @@ extension WorkspaceTabsSource {
     // MARK: The tab's drawer, out of its chip
 
     static let subagentsItemID = "chat.subagents"
+    /// A web page's Reload row (its title is its identifier).
+    static let reloadTitle = "Reload"
 
     /// The tab's menu as its drawer lists it (and the page menu beside the drawer, which shows the
     /// drawer's rows): `pageMenu(for:)` with rows taken out and nothing else changed (Aziz,
@@ -424,7 +426,7 @@ extension WorkspaceTabsSource {
             kept.formUnion([Self.restartShellTitle, "Connected Devices…", "Files and Links", "Paste", "Find…", "Clear", "Select Text…",
                             "Duplicate Tab"])
         case .browser:
-            kept.formUnion(["Copy Link", "Reload", "Hard Reload", "browser.find", "Open in Safari", "browser.mirrorFromMac",
+            kept.formUnion(["Copy Link", Self.reloadTitle, "Hard Reload", "browser.find", "Open in Safari", "browser.mirrorFromMac",
                             "browser.openOnPhone", "Duplicate Tab"])
         case .simulator:
             kept.formUnion(["Home", "Lock", "Duplicate Tab"])
