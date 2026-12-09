@@ -931,6 +931,22 @@ export type PaneSurfaceResult = {
   "workspace_id"?: string;
 };
 
+export type PersonalGroup = {
+  "collapsed": boolean;
+  "color": (string) | null;
+  /** The personal group's icon, if set. */
+  "icon": (string) | null;
+  "id": string;
+  "index": bigint;
+  "name": string;
+  /** A pinned personal group survives when its last workspace closes. */
+  "pinned": boolean;
+  /** Room of this personal group. */
+  "profile": string;
+  /** The group appears before the loose workspace at this personal index. Null places it after all loose workspaces. */
+  "top_index": (bigint) | null;
+};
+
 export type PhoneLinkOfferResult = {
   "offered": boolean;
 };

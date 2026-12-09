@@ -1610,6 +1610,24 @@ pub struct PaneSurfaceResult {
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersonalGroup {
+    pub collapsed: bool,
+    pub color: Nullable<String>,
+    /// The personal group's icon, if set.
+    pub icon: Nullable<String>,
+    pub id: String,
+    pub index: u64,
+    pub name: String,
+    /// A pinned personal group survives when its last workspace closes.
+    pub pinned: bool,
+    /// Room of this personal group.
+    pub profile: String,
+    /// The group appears before the loose workspace at this personal index. Null places it after all loose workspaces.
+    pub top_index: Nullable<u64>,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PhoneLinkOfferResult {
     pub offered: bool,
 }

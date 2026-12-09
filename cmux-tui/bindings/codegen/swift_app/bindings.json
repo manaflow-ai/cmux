@@ -4912,8 +4912,116 @@
       }
     },
     "Tree": {
-      "$comment": "The daemon tree's snapshot types (list-workspaces). The schema's Tree objects are checked against the serializer by cmux-tui-core server/tree_schema_tests.rs. LivePane, Tree and WorkspaceGroup stay hand-written until the schema has dead, saved_tab_groups and the group profile fields.",
+      "$comment": "The daemon tree's snapshot types (list-workspaces). The schema's Tree objects are checked against the serializer by cmux-tui-core server/tree_schema_tests.rs. DaemonTree still reads the legacy saved_tab_groups key in addition to the schema's Tree fields.",
       "objects": {
+        "WorkspaceGroupSnapshot": {
+          "type": "PersonalGroup",
+          "conformances": [
+            "Sendable",
+            "Hashable",
+            "Decodable",
+            "Identifiable"
+          ],
+          "doc": [
+            "Sidebar section. Groups partition the workspace order: each group lists its workspaces in workspace order."
+          ],
+          "order": [
+            "id",
+            "name",
+            "color",
+            "collapsed",
+            "index",
+            "profile",
+            "top_index",
+            "icon",
+            "pinned",
+            "parent",
+            "depth"
+          ],
+          "fields": {
+            "id": {
+              "type": "WorkspaceGroupID"
+            },
+            "name": {
+              "default": "\"\""
+            },
+            "color": {
+              "doc": [
+                "Palette token or `#RRGGBB[AA]`."
+              ]
+            },
+            "collapsed": {
+              "default": "false",
+              "doc": [
+                "Shared collapsed state."
+              ]
+            },
+            "index": {
+              "type": "Int",
+              "default": "0"
+            },
+            "profile": {
+              "type": "ProfileID",
+              "optional": true
+            },
+            "top_index": {
+              "type": "Int"
+            },
+            "pinned": {
+              "default": "false"
+            }
+          },
+          "extra": {
+            "parent": {
+              "type": "WorkspaceGroupID?",
+              "default": "nil",
+              "doc": [
+                "Parent in the local sidebar document. Nil for top-level and daemon groups."
+              ]
+            },
+            "depth": {
+              "type": "Int",
+              "default": "0",
+              "doc": [
+                "Number of ancestor groups in the local sidebar document."
+              ]
+            }
+          }
+        },
+        "SavedTab": {
+          "type": "SavedTabGroupMember",
+          "conformances": [
+            "Sendable",
+            "Hashable",
+            "Decodable"
+          ],
+          "doc": [
+            "One terminal or browser member of a saved tab group."
+          ],
+          "order": [
+            "kind",
+            "title",
+            "cwd",
+            "url",
+            "terminal_id",
+            "engine",
+            "profile_id"
+          ],
+          "fields": {
+            "kind": {
+              "type": "TabKind",
+              "default": ".pty",
+              "doc": ["Terminal and browser map to known kinds. An unknown kind keeps its wire name."],
+              "decode": "(try container.decodeIfPresent(String.self, forKey: .kind)).map { $0 == \"terminal\" ? .pty : TabKind(rawValue: $0) } ?? .pty"
+            },
+            "title": {
+              "default": "\"\""
+            },
+            "terminal_id": {
+              "type": "TerminalID"
+            }
+          }
+        },
         "TabSnapshot": {
           "type": "Tab",
           "conformances": [

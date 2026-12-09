@@ -8882,6 +8882,134 @@ func (value *PaneSurfaceResult) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type PersonalGroup struct {
+	Collapsed bool                     `json:"collapsed"`
+	Color     RequiredNullable[string] `json:"-"`
+	// The personal group's icon, if set.
+	Icon  RequiredNullable[string] `json:"-"`
+	ID    string                   `json:"id"`
+	Index uint64                   `json:"index"`
+	Name  string                   `json:"name"`
+	// A pinned personal group survives when its last workspace closes.
+	Pinned bool `json:"pinned"`
+	// Room of this personal group.
+	Profile string `json:"profile"`
+	// The group appears before the loose workspace at this personal index. Null places it after all loose workspaces.
+	TopIndex RequiredNullable[uint64] `json:"-"`
+}
+
+func (value PersonalGroup) MarshalJSON() ([]byte, error) {
+	type wire PersonalGroup
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if !value.Color.IsSet() {
+		return nil, fmt.Errorf("encode PersonalGroup: required nullable field color is missing")
+	}
+	if value.Color.IsNull() {
+		object["color"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Color.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode PersonalGroup.Color: %w", err)
+		}
+		object["color"] = encodedField
+	}
+	if !value.Icon.IsSet() {
+		return nil, fmt.Errorf("encode PersonalGroup: required nullable field icon is missing")
+	}
+	if value.Icon.IsNull() {
+		object["icon"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Icon.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode PersonalGroup.Icon: %w", err)
+		}
+		object["icon"] = encodedField
+	}
+	if !value.TopIndex.IsSet() {
+		return nil, fmt.Errorf("encode PersonalGroup: required nullable field top_index is missing")
+	}
+	if value.TopIndex.IsNull() {
+		object["top_index"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.TopIndex.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode PersonalGroup.TopIndex: %w", err)
+		}
+		object["top_index"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *PersonalGroup) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode PersonalGroup: expected object")
+	}
+	var fields struct {
+		Collapsed *bool                    `json:"collapsed"`
+		Color     RequiredNullable[string] `json:"color"`
+		Icon      RequiredNullable[string] `json:"icon"`
+		ID        *string                  `json:"id"`
+		Index     *uint64                  `json:"index"`
+		Name      *string                  `json:"name"`
+		Pinned    *bool                    `json:"pinned"`
+		Profile   *string                  `json:"profile"`
+		TopIndex  RequiredNullable[uint64] `json:"top_index"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode PersonalGroup: %w", err)
+	}
+	type wire PersonalGroup
+	var decoded wire
+	if fields.Collapsed == nil {
+		return fmt.Errorf("decode PersonalGroup: required field collapsed is missing or null")
+	}
+	decoded.Collapsed = *fields.Collapsed
+	if !fields.Color.IsSet() {
+		return fmt.Errorf("decode PersonalGroup: required field color is missing")
+	}
+	decoded.Color = fields.Color
+	if !fields.Icon.IsSet() {
+		return fmt.Errorf("decode PersonalGroup: required field icon is missing")
+	}
+	decoded.Icon = fields.Icon
+	if fields.ID == nil {
+		return fmt.Errorf("decode PersonalGroup: required field id is missing or null")
+	}
+	decoded.ID = *fields.ID
+	if fields.Index == nil {
+		return fmt.Errorf("decode PersonalGroup: required field index is missing or null")
+	}
+	decoded.Index = *fields.Index
+	if fields.Name == nil {
+		return fmt.Errorf("decode PersonalGroup: required field name is missing or null")
+	}
+	decoded.Name = *fields.Name
+	if fields.Pinned == nil {
+		return fmt.Errorf("decode PersonalGroup: required field pinned is missing or null")
+	}
+	decoded.Pinned = *fields.Pinned
+	if fields.Profile == nil {
+		return fmt.Errorf("decode PersonalGroup: required field profile is missing or null")
+	}
+	decoded.Profile = *fields.Profile
+	if !fields.TopIndex.IsSet() {
+		return fmt.Errorf("decode PersonalGroup: required field top_index is missing")
+	}
+	decoded.TopIndex = fields.TopIndex
+	*value = PersonalGroup(decoded)
+	return nil
+}
+
 type PhoneLinkOfferResult struct {
 	Offered bool `json:"offered"`
 }

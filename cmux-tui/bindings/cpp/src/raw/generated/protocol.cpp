@@ -7418,6 +7418,151 @@ Result<PaneSurfaceResult> Codec<PaneSurfaceResult>::decode(const Json& value) {
     return result;
 }
 
+Result<Json> Codec<PersonalGroup>::encode(const PersonalGroup& value) {
+    (void)value;
+    Json::Object object;
+    auto encoded_collapsed = encode_value(value.collapsed);
+    if (!encoded_collapsed) return std::move(encoded_collapsed).error();
+    object.emplace("collapsed", std::move(encoded_collapsed).value());
+    if (value.color) {
+        auto encoded = encode_value(*value.color);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("color", std::move(encoded).value());
+    } else {
+        object.emplace("color", Json(nullptr));
+    }
+    if (value.icon) {
+        auto encoded = encode_value(*value.icon);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("icon", std::move(encoded).value());
+    } else {
+        object.emplace("icon", Json(nullptr));
+    }
+    auto encoded_id = encode_value(value.id);
+    if (!encoded_id) return std::move(encoded_id).error();
+    object.emplace("id", std::move(encoded_id).value());
+    auto encoded_index = encode_value(value.index);
+    if (!encoded_index) return std::move(encoded_index).error();
+    object.emplace("index", std::move(encoded_index).value());
+    auto encoded_name = encode_value(value.name);
+    if (!encoded_name) return std::move(encoded_name).error();
+    object.emplace("name", std::move(encoded_name).value());
+    auto encoded_pinned = encode_value(value.pinned);
+    if (!encoded_pinned) return std::move(encoded_pinned).error();
+    object.emplace("pinned", std::move(encoded_pinned).value());
+    auto encoded_profile = encode_value(value.profile);
+    if (!encoded_profile) return std::move(encoded_profile).error();
+    object.emplace("profile", std::move(encoded_profile).value());
+    if (value.top_index) {
+        auto encoded = encode_value(*value.top_index);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("top_index", std::move(encoded).value());
+    } else {
+        object.emplace("top_index", Json(nullptr));
+    }
+    return Json(std::move(object));
+}
+
+Result<PersonalGroup> Codec<PersonalGroup>::decode(const Json& value) {
+    auto source = value.as_object();
+    if (!source) return std::move(source).error();
+    PersonalGroup result{};
+    const Json* field_collapsed = value.find("collapsed");
+    if (!field_collapsed) {
+        return make_error(ErrorCode::decode, "missing required field 'collapsed'");
+    }
+    if (field_collapsed) {
+        auto decoded = decode_value<bool>(*field_collapsed);
+        if (!decoded) return std::move(decoded).error();
+        result.collapsed = std::move(decoded).value();
+    }
+    const Json* field_color = value.find("color");
+    if (!field_color) {
+        return make_error(ErrorCode::decode, "missing required field 'color'");
+    }
+    if (field_color) {
+        if (field_color->is_null()) {
+            result.color.reset();
+        } else {
+            auto decoded = decode_value<std::string>(*field_color);
+            if (!decoded) return std::move(decoded).error();
+            result.color = std::move(decoded).value();
+        }
+    }
+    const Json* field_icon = value.find("icon");
+    if (!field_icon) {
+        return make_error(ErrorCode::decode, "missing required field 'icon'");
+    }
+    if (field_icon) {
+        if (field_icon->is_null()) {
+            result.icon.reset();
+        } else {
+            auto decoded = decode_value<std::string>(*field_icon);
+            if (!decoded) return std::move(decoded).error();
+            result.icon = std::move(decoded).value();
+        }
+    }
+    const Json* field_id = value.find("id");
+    if (!field_id) {
+        return make_error(ErrorCode::decode, "missing required field 'id'");
+    }
+    if (field_id) {
+        auto decoded = decode_value<std::string>(*field_id);
+        if (!decoded) return std::move(decoded).error();
+        result.id = std::move(decoded).value();
+    }
+    const Json* field_index = value.find("index");
+    if (!field_index) {
+        return make_error(ErrorCode::decode, "missing required field 'index'");
+    }
+    if (field_index) {
+        auto decoded = decode_value<std::uint64_t>(*field_index);
+        if (!decoded) return std::move(decoded).error();
+        result.index = std::move(decoded).value();
+    }
+    const Json* field_name = value.find("name");
+    if (!field_name) {
+        return make_error(ErrorCode::decode, "missing required field 'name'");
+    }
+    if (field_name) {
+        auto decoded = decode_value<std::string>(*field_name);
+        if (!decoded) return std::move(decoded).error();
+        result.name = std::move(decoded).value();
+    }
+    const Json* field_pinned = value.find("pinned");
+    if (!field_pinned) {
+        return make_error(ErrorCode::decode, "missing required field 'pinned'");
+    }
+    if (field_pinned) {
+        auto decoded = decode_value<bool>(*field_pinned);
+        if (!decoded) return std::move(decoded).error();
+        result.pinned = std::move(decoded).value();
+    }
+    const Json* field_profile = value.find("profile");
+    if (!field_profile) {
+        return make_error(ErrorCode::decode, "missing required field 'profile'");
+    }
+    if (field_profile) {
+        auto decoded = decode_value<std::string>(*field_profile);
+        if (!decoded) return std::move(decoded).error();
+        result.profile = std::move(decoded).value();
+    }
+    const Json* field_top_index = value.find("top_index");
+    if (!field_top_index) {
+        return make_error(ErrorCode::decode, "missing required field 'top_index'");
+    }
+    if (field_top_index) {
+        if (field_top_index->is_null()) {
+            result.top_index.reset();
+        } else {
+            auto decoded = decode_value<std::uint64_t>(*field_top_index);
+            if (!decoded) return std::move(decoded).error();
+            result.top_index = std::move(decoded).value();
+        }
+    }
+    return result;
+}
+
 Result<Json> Codec<PhoneLinkOfferResult>::encode(const PhoneLinkOfferResult& value) {
     (void)value;
     Json::Object object;

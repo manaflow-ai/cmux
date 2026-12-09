@@ -117,6 +117,7 @@ MODEL_BY_PATH = {
     'types/NotifyResult': models.NotifyResult,
     'types/PaneNeighborResult': models.PaneNeighborResult,
     'types/PaneSurfaceResult': models.PaneSurfaceResult,
+    'types/PersonalGroup': models.PersonalGroup,
     'types/PhoneLinkOfferResult': models.PhoneLinkOfferResult,
     'types/PingResult': models.PingResult,
     'types/ProcessInfoResult': models.ProcessInfoResult,

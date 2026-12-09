@@ -6943,7 +6943,6 @@ CmuxNextDaemon	struct	SaveScreenGroupRequest	0	MIRROR	0	100	Packages/macOS/CmuxN
 CmuxNextDaemon	struct	SaveTabGroupRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/TabGroups/SavedTabGroups.swift	from struct ListSavedTabGroupsRequest:9: hand-written DaemonRequest/response wire type (V-30)
 CmuxNextDaemon	struct	SavedHostsDocument	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Projection/SavedHostsDocument.swift	saved SSH hosts document: limit 64, ordering, dedupe, schema
 CmuxNextDaemon	struct	SavedScreenGroupSnapshot	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Tree/ScreenGroupSnapshot.swift	from struct ScreenGroupSnapshot:7: hand-written tree snapshot type decoded from daemon
-CmuxNextDaemon	struct	SavedTab	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Tree/SavedTabGroupSnapshot.swift	from struct SavedTabGroupSnapshot:12: hand-written tree snapshot type decoded from daemon
 CmuxNextDaemon	struct	SavedTabGroupSnapshot	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Tree/SavedTabGroupSnapshot.swift	hand-written tree snapshot type decoded from daemon
 CmuxNextDaemon	struct	SavedWindowsRead	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Projection/SavedWindowsRead.swift	read of saved windows through daemon
 CmuxNextDaemon	struct	ScopedPageCredentialRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Session/PageCredential.swift	from struct PageCredentialRequest:7: hand-written DaemonRequest/response wire type (V-30)
@@ -7067,7 +7066,6 @@ CmuxNextDaemon	struct	WorkspaceChecklist	0	MIRROR	0	100	Packages/macOS/CmuxNext/
 CmuxNextDaemon	struct	WorkspaceChecklistAttachment	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/State/Checklist/WorkspaceChecklistAttachment.swift	hand-written state resource type (closed history, checklist, notes)
 CmuxNextDaemon	struct	WorkspaceChecklistItem	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/State/Checklist/WorkspaceChecklistItem.swift	hand-written state resource type (closed history, checklist, notes)
 CmuxNextDaemon	struct	WorkspaceDelta	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Events/WorkspaceDelta.swift	hand decode of daemon event/delta
-CmuxNextDaemon	struct	WorkspaceGroupSnapshot	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Tree/DaemonTree.swift	from struct DaemonTree:16: hand-written tree snapshot type decoded from daemon
 CmuxNextDaemon	struct	WorkspaceMetadataResult	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Workspace/WorkspaceMetadata.swift	hand-written DaemonRequest/response wire type (V-30)
 CmuxNextDaemon	struct	WorkspaceMutationResult	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Workspace/WorkspaceRef.swift	from enum WorkspaceRef:4: hand-written DaemonRequest/response wire type (V-30)
 CmuxNextDaemon	struct	WorkspaceOpenURLClient	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Connection/WorkspaceOpenURLClient.swift	workspace open URL client call site

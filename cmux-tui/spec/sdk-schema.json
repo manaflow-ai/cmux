@@ -12762,6 +12762,96 @@
    },
    "additional_properties": false
   },
+  "PersonalGroup": {
+   "kind": "object",
+   "fields": {
+    "id": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "required",
+     "nullable": false
+    },
+    "name": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "required",
+     "nullable": false
+    },
+    "color": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "required",
+     "nullable": true
+    },
+    "collapsed": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "required",
+     "nullable": false
+    },
+    "index": {
+     "type": {
+      "kind": "scalar",
+      "name": "uint64"
+     },
+     "presence": "required",
+     "nullable": false
+    },
+    "profile": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "required",
+     "nullable": false,
+     "since": 12,
+     "capability": "profiles-v1",
+     "description": "Room of this personal group."
+    },
+    "top_index": {
+     "type": {
+      "kind": "scalar",
+      "name": "uint64"
+     },
+     "presence": "required",
+     "nullable": true,
+     "since": 12,
+     "capability": "personal-mixed-order-v1",
+     "description": "The group appears before the loose workspace at this personal index. Null places it after all loose workspaces."
+    },
+    "icon": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "required",
+     "nullable": true,
+     "since": 12,
+     "capability": "workspace-group-icon-v1",
+     "description": "The personal group's icon, if set."
+    },
+    "pinned": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "required",
+     "nullable": false,
+     "since": 12,
+     "capability": "workspace-group-pin-v1",
+     "description": "A pinned personal group survives when its last workspace closes."
+    }
+   },
+   "additional_properties": false
+  },
   "WorkspaceGroup": {
    "kind": "object",
    "fields": {
