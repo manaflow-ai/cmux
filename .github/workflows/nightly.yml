@@ -400,6 +400,24 @@ jobs:
             else echo "::error::vars.CI_INFRA_PIN is not a full commit sha"; exit 1; fi
           fi
           fail() { echo "::error::$1"; exit 1; }
+          # OVERLAY_DEADLINE: the step's timeout-minutes (3) killed run 48387601083's resolve job with no word of what hung: its
+          # second overlay sat 193 s in a network git call 6 s after the first had taken 6 s (220 overlay steps of 12 nightlies:
+          # p50 4 s, p99 45 s). Every network call now runs under one deadline that ends before the step's, so a stalled call is
+          # cut by name, its next try still runs, and the log says how long each call took.
+          budget=${CI_INFRA_OVERLAY_BUDGET_S:-160}
+          deadline=$((SECONDS + budget))
+          bounded() {  # bounded CAP WHAT CMD...: CMD for at most CAP seconds, never past the deadline
+            local cap=$1 what=$2 left t0=$SECONDS rc=0
+            shift 2
+            left=$((deadline - SECONDS))
+            [ "$left" -lt "$cap" ] && cap=$left
+            if [ "$cap" -le 0 ]; then echo "cmux-infra overlay: no time left for $what" >&2; return 124; fi
+            if command -v perl >/dev/null 2>&1; then perl -e '$t = shift; alarm $t; exec @ARGV or exit 127' "$cap" "$@" || rc=$?
+            else "$@" || rc=$?; fi
+            if [ "$rc" = 142 ]; then echo "cmux-infra overlay: $what stalled past its $cap s bound, cut" >&2
+            else echo "cmux-infra overlay: $what took $((SECONDS - t0)) s (exit $rc)" >&2; fi
+            return "$rc"
+          }
           work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the cmux-infra tree"
           trap 'rm -rf "$work"' EXIT
           # A skipped mirror checkout has no scripts to replace yet; its fallback checkout has its own overlay step.
@@ -416,10 +434,13 @@ jobs:
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_INFRA_TOKEN" | base64 | tr -d '\n')"
           url=https://github.com/manaflow-ai/cmux-infra.git
           sha=$ref
-          if [ "$ref" = refs/heads/ci-stable ]; then
+          if [ "$ref" = refs/heads/ci-stable ] && [[ "${CI_INFRA_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            # An earlier overlay of this job resolved ci-stable: one sha per job, and no ls-remote to stall (run 48387601083).
+            sha=$CI_INFRA_SHA how="ci-stable, as this job's first overlay resolved it"
+          elif [ "$ref" = refs/heads/ci-stable ]; then
             # Three tries, 5 s apart: one proxy reset killed nightly-next preflight (run 48300974528).
             for try in 1 2 3; do
-              sha=$(git -c "http.extraheader=$auth" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote "$url" "$ref" | cut -f1) || sha=
+              sha=$(bounded 25 "ls-remote try $try" git -c "http.extraheader=$auth" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20 ls-remote "$url" "$ref" | cut -f1) || sha=
               [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && break
               [ "$try" = 3 ] || sleep 5
             done
@@ -429,9 +450,9 @@ jobs:
           t="$work/tree"
           mkdir "$t" || fail "no room for the cmux-infra tree"
           g() { git -C "$t" -c "http.extraheader=$auth" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 "$@"; }
+          gf() { bounded 70 "fetch $1" git -C "$t" -c "http.extraheader=$auth" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 fetch -q --no-tags --depth=1 --filter=blob:none origin "$sha"; }
           if git init -q "$t" && g remote add origin "$url" && g sparse-checkout set --no-cone /cmux/scripts/ci/ \
-            && { g fetch -q --no-tags --depth=1 --filter=blob:none origin "$sha" \
-                 || { sleep 5; g fetch -q --no-tags --depth=1 --filter=blob:none origin "$sha"; }; } \
+            && { gf "try 1" || { sleep 5; gf "try 2"; }; } \
             && g checkout -q --detach FETCH_HEAD && [ "$(g rev-parse HEAD)" = "$sha" ] && [ -d "$t/cmux/scripts/ci" ]; then
             :
           else
