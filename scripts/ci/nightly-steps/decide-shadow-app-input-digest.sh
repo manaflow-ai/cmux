@@ -12,7 +12,7 @@ digest=unknown
 reuse=unknown
 published_digest=
 if [[ -n "$head_sha" ]]; then
-  if [[ -n "$published" ]]; then
+  if [[ -n "$published" ]] && ! git cat-file -e "$published^{commit}" 2>/dev/null; then
     # --depth=1 only in a checkout that is already shallow (tests/test_ci_no_shallow_dev_fetch.py).
     depth=()
     [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
