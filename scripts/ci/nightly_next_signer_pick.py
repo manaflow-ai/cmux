@@ -18,7 +18,8 @@ The pick, in order:
    nightly-next-one queued, pending or running for it. A wholly idle one first (no other runner of that Mac busy:
    the build takes the whole Mac and waits for every job on it; WHOLLY_IDLE_FIRST), then HOSTS order (SIGNER_ORDER).
    A host whose newest finished nightly-next-one failed goes after every healthy host, here and in step 2
-   (failed_last; read from the newest RECENT_DONE finished loop runs, advisory: a failed read keeps the pick).
+   (failed_last; read from the open loop runs and the newest RECENT_DONE finished ones, advisory: a failed read
+   keeps the pick).
 2. Else the host whose holder ends soonest: a host busy only with a signer tail job (keep-published-dsyms,
    the delta jobs; minutes), then a holder at or past FINISH_STEPS (notarizing or publishing), then the holder
    that started first. A host that already has a nightly-next-one waiting for it is never picked: a second waiting
@@ -468,7 +469,12 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
                 done.extend(get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"])
         except Exception as error:  # noqa: BLE001
             print(f"::warning title=nightly-next signer pick::last-outcome read failed ({type(error).__name__})")
-        sick = failed_last(done, [str(r.get("name") or "") for r in runners])
+        # A host that just failed in a loop run that is still open counts too (OPEN_RUN_FAILURES): the loop's retry
+        # dispatches the next run while the failed one still reports, so a finished-runs-only read missed it and the
+        # retry re-picked the very host that had refused it.
+        recent = sorted([*(job for job in holders if job.get("status") == "completed"), *done],
+                        key=lambda job: str(job.get("completed_at") or ""), reverse=True)
+        sick = failed_last(recent, [str(r.get("name") or "") for r in runners])
         overloaded = overloaded_hosts(env.get("NIGHTLY_NEXT_SIGNER_LOAD"), now)
         if overloaded:
             print(f"nightly-next signer pick: load over cores, picked last: {', '.join(sorted(overloaded))}")
