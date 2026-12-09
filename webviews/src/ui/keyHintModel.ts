@@ -25,14 +25,42 @@ export type KeyHintKeys = string | readonly string[];
 /** The class of the hint's root; a host places it, never restyles it. */
 export const KEY_HINT_CLASS = "ui-key-hint";
 
+function symbolKeys(combo: string): string[] {
+  const keys: string[] = [];
+  let rest = combo.trim();
+  while (rest.length > 0) {
+    const head = rest.charAt(0);
+    if (!(KEYCAP_MODIFIERS as readonly string[]).includes(head)) break;
+    keys.push(head);
+    rest = rest.slice(1).trimStart();
+  }
+  if (rest.length > 0) keys.push(rest);
+  return keys;
+}
+
+function symbolStrokes(caps: readonly string[]): string[][] {
+  const strokes: string[][] = [];
+  let stroke: string[] = [];
+  for (const cap of caps) {
+    const modifier = (KEYCAP_MODIFIERS as readonly string[]).includes(cap);
+    stroke.push(cap);
+    if (!modifier) {
+      strokes.push(stroke);
+      stroke = [];
+    }
+  }
+  if (stroke.length > 0) strokes.push(stroke);
+  return strokes;
+}
+
 /** The shortcut split into strokes, each a list of its keys' legends: "⌘↩" is [["⌘", "return"]],
- * ["⌘", "J", "S"] is [["⌘", "J"], ["S"]]. */
-export function keyHintStrokes(keys: KeyHintKeys): string[][] {
+ * ["⌘", "J", "S"] is [["⌘", "J"], ["S"]]. With `symbols`, named keys stay as given ("⌘↩" is [["⌘", "↩"]]). */
+export function keyHintStrokes(keys: KeyHintKeys, symbols = false): string[][] {
   if (typeof keys === "string") {
-    const stroke = keycapKeys(keys);
+    const stroke = symbols ? symbolKeys(keys) : keycapKeys(keys);
     return stroke.length ? [stroke] : [];
   }
-  return keycapStrokes(keys);
+  return symbols ? symbolStrokes(keys) : keycapStrokes(keys);
 }
 
 /** The raw shortcut, for `data-keys` (what a native host or a test reads back). */
@@ -48,9 +76,9 @@ export function keyHintIsWord(key: string): boolean {
 /** The pieces in order, as both renderers draw them. */
 export type KeyHintPart = { kind: "key"; text: string; word: boolean } | { kind: "then"; text: string };
 
-export function keyHintParts(keys: KeyHintKeys): KeyHintPart[] {
+export function keyHintParts(keys: KeyHintKeys, symbols = false): KeyHintPart[] {
   const parts: KeyHintPart[] = [];
-  keyHintStrokes(keys).forEach((stroke, index) => {
+  keyHintStrokes(keys, symbols).forEach((stroke, index) => {
     if (index > 0) parts.push({ kind: "then", text: KEYCAP_THEN });
     for (const key of stroke) parts.push({ kind: "key", text: key, word: keyHintIsWord(key) });
   });

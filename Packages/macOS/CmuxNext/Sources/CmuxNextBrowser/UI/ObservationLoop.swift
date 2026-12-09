@@ -15,6 +15,10 @@ final class ObservationLoop {
     /// tracking armed. When every call armed one, the armed trackings doubled at each such write, and a few density
     /// changes kept the main thread busy for minutes.
     private var armedTracking = 0
+    /// The armed registration: cancelled by ``cancel()``, a new arming and the loop's end. A loop cancelled on every
+    /// rebind (a browser tab switch: the chrome's, toolbar's and page load loops) left it in every registrar its last
+    /// render read, the old tab's state and the app's settings, until one of them changed.
+    private var registration: CancellableTracking.Held?
 
     init(_ render: @escaping () -> Void, fileID: StaticString = #fileID, line: UInt = #line) {
         self.render = render
@@ -24,21 +28,23 @@ final class ObservationLoop {
 
     func cancel() {
         isActive = false
+        registration = nil // its end cancels it
     }
 
     private func arm() {
         guard isActive else { return }
         armedTracking &+= 1
         let tracking = armedTracking, instance = ObjectIdentifier(self)
-        site.tracking {
-            withObservationTracking {
+        registration = nil
+        registration = site.tracking {
+            CancellableTracking.track {
                 render()
             } onChange: { [weak self, site] in
                 site.woke()
                 ObservationWakes.record(site: site, instance: instance)
                 Task { @MainActor in self?.rearm(after: tracking) }
             }
-        }
+        }.registration.held
     }
 
     private func rearm(after tracking: Int) {

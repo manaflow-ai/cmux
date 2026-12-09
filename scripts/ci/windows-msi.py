@@ -277,22 +277,35 @@ def build(args):
             out = subprocess.run(["osslsigncode", "verify", "-in", tmp], capture_output=True, text=True)
             if "Signature verification: ok" not in out.stdout:
                 raise Fail(f"{tmp}: signature does not verify\n{out.stdout}{out.stderr}")
-        os.replace(tmp, args.out)
+        os.replace(tmp, args.out + ".staged")
     manifest = {
         "version": args.version,
         "msi_version": version,
         "target": TARGET,
         "file": os.path.basename(args.out),
-        "sha256": sha256(args.out),
-        "size": os.path.getsize(args.out),
+        "sha256": sha256(args.out + ".staged"),
+        "size": os.path.getsize(args.out + ".staged"),
         "signed": bool(sig) and sig[3] == "release",
         "signer": sig[3] if sig else "unsigned",
         "upgrade_code": UPGRADE_CODE,
         "files": sizes,
     }
-    with open(args.out + ".json", "w") as f:
-        json.dump(manifest, f, indent=2, sort_keys=True)
-        f.write("\n")
+    manifest_staged = args.out + ".json.staged"
+    gate = os.path.join(os.path.dirname(os.path.abspath(__file__)), "check-windows-security-parity.py")
+    try:
+        if not os.path.isfile(gate):
+            raise Fail(f"missing Windows security parity gate script: {gate}")
+        with open(manifest_staged, "w") as f:
+            json.dump(manifest, f, indent=2, sort_keys=True)
+            f.write("\n")
+        run([sys.executable, gate, "--msi-manifest", manifest_staged])
+        os.replace(args.out + ".staged", args.out)
+        os.replace(manifest_staged, args.out + ".json")
+    except Exception:
+        for p in (args.out + ".staged", manifest_staged):
+            if os.path.exists(p):
+                os.unlink(p)
+        raise
     print(json.dumps(manifest, sort_keys=True))
 
 

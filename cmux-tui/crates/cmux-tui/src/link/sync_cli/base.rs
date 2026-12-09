@@ -173,6 +173,14 @@ fn read_kept(local: &Path, remote_root: &str) -> anyhow::Result<Option<Vec<u8>>>
     Revisions::open()?.read(&key(local, remote_root), &path_of(local, remote_root)?)
 }
 
+/// The base kept for `local` synced to `remote_root`: None when no push left one.
+pub(super) fn load(local: &Path, remote_root: &str) -> anyhow::Result<Option<Manifest>> {
+    let Some(kept) = read_kept(local, remote_root)? else { return Ok(None) };
+    let kept =
+        serde_json::from_slice(&kept).context("the kept sync record is not a sync record")?;
+    Ok(Some(kept))
+}
+
 /// Keeps `manifest` as the base of `local` synced to `remote_root`: a new revision, then the
 /// pair's head ([`cmux_sync::two_way::Store`]).
 pub(super) fn save(local: &Path, remote_root: &str, manifest: &Manifest) -> anyhow::Result<()> {

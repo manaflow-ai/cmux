@@ -12,7 +12,7 @@ import { type BlobIO, git, sha256 } from "../../../../packages/client/src/move-g
 const MOVE_REF = "refs/cmux/move";
 import { controlBlobs } from "./move.ts";
 import { chatFolderPath } from "./home-path.ts";
-import { projectFolder, projectionChanged, showAgain, unprojectAll } from "./projection.ts";
+import { projectFolder, projectionChanged, projectionPark, projectionUnpark, showAgain, unprojectAll } from "./projection.ts";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 // The machine's half of a folder start (protocol/src/ext/folder.ts): fetch the folder's chunks
@@ -117,7 +117,13 @@ export const folder: MachineExt = {
     if (msg.type === "changed") return projectionChanged((msg.body as { id?: unknown })?.id);
     if (msg.id) api.reply(msg, { error: `unknown folder request ${msg.type}` });
   },
+  park() {
+    projectionPark();
+  },
+  unpark() {
+    projectionUnpark();
+  },
   shutdown() {
-    void unprojectAll();
+    return unprojectAll();
   },
 };

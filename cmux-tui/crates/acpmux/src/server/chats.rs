@@ -333,10 +333,7 @@ pub(super) async fn route(
     // caller's origin for each operation before running its handler.
     let of_a_session = matches!(
         m,
-        crate::rpc::method::MUX_CHAT_ROUTE_SET
-            | crate::rpc::method::MUX_CHAT_MOVE
-            | "_acpmux/chat_place"
-            | "_acpmux/chat_place_set"
+        crate::rpc::method::MUX_CHAT_ROUTE_SET | crate::rpc::method::MUX_CHAT_MOVE
     );
     if !m.starts_with(PREFIX) || of_a_session {
         return heap(|| super::requests::handle_request(hub, conn, m, params, sender_token)).await;

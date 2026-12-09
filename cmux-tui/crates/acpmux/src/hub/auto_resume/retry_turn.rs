@@ -58,8 +58,14 @@ fn refused(reason: &str, why: &str) -> RpcError {
     RpcError::invalid_params(format!("{reason}: {why}")).with_data(json!({"reason": reason}))
 }
 
+/// Busy passes once the turn ends, so it says `retryable`: a delivery the outbox carries
+/// (`server/outbox.rs` `next`) is tried again on its back-off instead of failing as a refusal.
+/// Without it a helper's report to a Chief mid-turn bounced to the dead letters (2026-12-07,
+/// delivery 01a25009-3d51 to `chief`: `retry.busy`).
 pub(crate) fn busy() -> RpcError {
-    refused("retry.busy", "a turn runs or is about to start in this chat; retry once it ends")
+    let why = "a turn runs or is about to start in this chat; retry once it ends";
+    RpcError::invalid_params(format!("retry.busy: {why}"))
+        .with_data(json!({"reason": "retry.busy", "retryable": true}))
 }
 
 /// The account's rate limit holds the chat (`rate_hold.rs`): a retry now would be refused the same

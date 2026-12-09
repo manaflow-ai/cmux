@@ -115,6 +115,14 @@ pub fn says_connection_dropped(message: &str) -> bool {
         "gateway timeout",
         "upstream connect error",
         "request timed out",
+        // Cloud v2 bridge timeouts and transient outages (`cloud-ts/apps/cmux-bridge/src/bridge.ts`):
+        // "Cloud did not answer within 20 s (the chat's log). Try again.",
+        // "Cloud is not available right now", "Cloud is not reachable at ...",
+        // "This chat's machine did not answer. Try again in a moment."
+        "did not answer within",
+        "cloud is not available",
+        "cloud is not reachable",
+        "machine did not answer",
         // Claude Code: "API Error: Connection lost mid-response." (2026-10-19, a turn cut
         // mid-stream sat idle until a person typed "continue").
         "connection lost",
@@ -215,6 +223,16 @@ pub fn is_context_overflow(message: &str) -> bool {
         || m.contains("exceeds the context window")
 }
 
+/// Whether `message` is Claude Code's "API Error: 409 resume id in use": a subagent (or chat) was
+/// resumed while another resume of the same id still ran, e.g. a background task's end waking a
+/// subagent while the lead's SendMessage resumed it (2026-12-05: 7 subagents of one chat died of
+/// it, some twice). The other resume ends in moments, so the same resume works then: waited out
+/// like a dropped connection, never final (handbook `resume-id-in-use`).
+pub fn is_resume_id_in_use(message: &str) -> bool {
+    let m = message.to_lowercase();
+    m.contains("409") && m.contains("resume id in use")
+}
+
 /// Why an agent's error is worth trying again in a moment, if it is: `capacity`
 /// ([`is_capacity_error`]) or `transport` ([`is_transport_error`]). A usage limit, a sign-in
 /// failure (`recovery::auth_kind`: not one that says the provider was unreachable), a bad
@@ -229,7 +247,9 @@ pub fn transient_cause(error: &str) -> Option<&'static str> {
     {
         return None;
     }
-    if is_capacity_error(error) {
+    if is_resume_id_in_use(error) {
+        Some("transport")
+    } else if is_capacity_error(error) {
         Some("capacity")
     } else if says_connection_dropped(error) || is_transient_not_found(error) {
         Some("transport")
@@ -246,10 +266,20 @@ pub fn is_disk_full(error: &str) -> bool {
         || lower.contains("enospc")
 }
 
+/// Whether `error` says only that the agent's process went away mid-request: ACP's "agent
+/// process closed", or the Codex bridge's words for its app-server's exit
+/// (`codex_app_server::says_server_exited`). On 2026-12-06 a stray SIGTERM ended the app-server
+/// of about 200 working Codex chats on one Mac; each turn failed "codex app-server stopped: it
+/// exited", which was read as no cause at all, so none was continued and each chat sat
+/// disconnected until someone sent it a prompt, where any other harness's turn goes on.
+pub(crate) fn says_process_closed(error: &str) -> bool {
+    error.starts_with("agent process closed") || crate::codex_app_server::says_server_exited(error)
+}
+
 /// A process exit needs its stderr-enriched explanation; transport errors keep their raw cause.
 pub(crate) fn continuation_error<'a>(raw: Option<&'a str>, shown: &'a str) -> &'a str {
     match raw {
-        Some(raw) if !raw.starts_with("agent process closed") => raw,
+        Some(raw) if !says_process_closed(raw) => raw,
         _ => shown,
     }
 }
@@ -302,7 +332,7 @@ pub fn resume_cause(raw: &str, shown: &str) -> Option<&'static str> {
     if is_usage_limit_error(raw) || is_usage_limit_error(shown) {
         return Some("rate_limit");
     }
-    if raw.starts_with("agent process closed") {
+    if says_process_closed(raw) {
         return transient_cause(shown).or(Some("agent_exited"));
     }
     transient_cause(raw).or_else(|| transient_cause(shown))
@@ -385,7 +415,7 @@ pub fn failure_cause(error: &str) -> &'static str {
     if is_refused_request(error) {
         return "refused_request";
     }
-    if error.starts_with("agent process closed") {
+    if says_process_closed(error) {
         return "agent_exited";
     }
     if says_connection_dropped(error) || is_transient_not_found(error) {

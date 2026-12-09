@@ -2421,14 +2421,18 @@ svg[data-icon-fill] {
 }
 /* A button's tooltip is the shared one every cmux page has (ui/titleTooltips.ts, from its
    `data-tooltip`). The pill drew its own here too, so two showed at once. */
-/* The "..." menu opens down from the pill. */
+/* The "..." menu opens down from the pill; its Display submenu opens to the left so it stays in view. */
 #options-menu.options-menu {
   position: absolute;
   right: 0;
   top: calc(100% + 8px);
   min-width: 248px;
-  max-height: calc(100vh - 120px);
-  overflow-y: auto;
+  overflow: visible;
+}
+.options-submenu {
+  left: auto;
+  right: calc(100% + 4px);
+  min-width: 236px;
 }
 /* A row with a detail ("Hide viewed files  3 of 30 viewed") widens the menu to show both whole. */
 #options-menu.options-menu:has(.menu-item[data-detail]) {
@@ -2862,18 +2866,14 @@ button.file-header-open:focus-visible {
 .rich-preview-markdown li[data-task] {
   list-style: none;
 }
+/* The shared task box (markdown-task-checkbox.css) hangs in the bullet's place, centered on the
+   item's first line. */
 .rich-preview-markdown .md-task {
-  display: inline-block;
-  width: 0.85em;
-  height: 0.85em;
-  margin: 0 0.45em 0 -1.3em;
-  border: 1px solid var(--cmux-diff-text-muted);
-  border-radius: 3px;
-  vertical-align: -0.05em;
-}
-.rich-preview-markdown li[data-task="done"] .md-task {
-  border-color: var(--cmux-diff-accent);
-  background: var(--cmux-diff-accent);
+  margin-block-start: var(--cmux-markdown-checkbox-top);
+  margin-inline: calc(-1 * (var(--cmux-markdown-checkbox-size) + 0.45em)) 0.45em;
+  --cmux-markdown-checkbox-secondary: var(--cmux-diff-text-muted);
+  --cmux-markdown-checkbox-accent: var(--cmux-diff-accent);
+  --cmux-markdown-checkbox-ink: var(--cmux-on-accent, var(--cmux-surface-solid, Canvas));
 }
 /* Before and after, side by side, each on a checkerboard so transparency shows. */
 .rich-preview-images {

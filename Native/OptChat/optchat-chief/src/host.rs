@@ -106,6 +106,34 @@ pub fn compactor_harness_for(
     default_compactor_harness(turn, family, default_harness(answer))
 }
 
+/// The subagents' harness at host start, from acpmux's start-up `answer`:
+/// the set one (`OPTCHAT_SUBAGENT_HARNESS`), else engine.json's `harness`
+/// when acpmux admits it as a Claude harness, else the host's `turn`. As the
+/// compactor (``compactor_harness_for``): engine.json is the person's choice
+/// of Claude, so a Chief whose turns run on `claude-sr2-pipe` never sends its
+/// subagents to a `claude` route the Mac refuses (reported 2026-12-08: every
+/// spawn said "Chief answers through Claude Code, which is not on this Mac
+/// yet" while every turn answered on Claude Code).
+pub fn subagent_harness_for(
+    answer: &serde_json::Value,
+    set: Option<&str>,
+    turn: &str,
+    engine: &crate::engine::EngineChoice,
+) -> String {
+    if let Some(set) = set {
+        return set.to_owned();
+    }
+    engine
+        .harness
+        .as_deref()
+        .filter(|h| {
+            let plan = crate::harness_gate::plan(answer, h);
+            plan.admitted.is_ok() && plan.family == Family::Claude
+        })
+        .unwrap_or(turn)
+        .to_owned()
+}
+
 /// `ACPMUX_PROBE_HARNESSES` of the acpmux daemon this host starts: the
 /// harnesses the Chief can use, so its model probes never start another
 /// harness's agent (a Claude-only Chief never starts codex-acp). The set
@@ -435,13 +463,15 @@ pub fn subagent_claude_args() -> Vec<String> {
     vec!["--disallowedTools".to_owned(), denied.join(",")]
 }
 
-/// The turn preset's name: `optchat-chief-<home id>`, and
-/// `optchat-chief-codex-<home id>` for codex, so both can be installed and
-/// a turn can swap harness families (engine.rs).
+/// The turn preset's name: `optchat-chief-<home id>` for Claude,
+/// `optchat-chief-codex-<home id>` for codex, and `optchat-chief-other-<home id>`
+/// for any other harness (gemini, opencode, antigravity, pi, ...), so all three
+/// can be installed and a turn can swap between any harness families (engine.rs).
 pub fn turn_preset_name(home: &std::path::Path, family: Family) -> String {
     match family {
+        Family::Claude => format!("optchat-chief-{}", crate::paths::home_id(home)),
         Family::Codex => format!("optchat-chief-codex-{}", crate::paths::home_id(home)),
-        _ => format!("optchat-chief-{}", crate::paths::home_id(home)),
+        Family::Other => format!("optchat-chief-other-{}", crate::paths::home_id(home)),
     }
 }
 
@@ -1044,10 +1074,10 @@ fn start(
         // Nothing set: the user's own Claude CLI (default_harness).
         if chief_set.is_none() {
             harness = default_harness(&answer).to_owned();
-            if sub_set.is_none() {
-                sub_harness = harness.clone();
-            }
         }
+        // Subagents follow engine.json's Claude harness as the compactor does.
+        sub_harness =
+            subagent_harness_for(&answer, sub_set.as_deref(), &harness, &engine_choice_file);
         // The compactor runs on a Claude route unless set otherwise: the
         // turns' engine harness when it is one, else the default route
         // (engine.json may swap the turns to codex per turn).
@@ -1083,15 +1113,23 @@ fn start(
     };
     // The profiles the presets name (the session itself asks by its route).
     let [turn_profile, compactor_profile, sub_profile] = profiles;
-    // The first harness of a family (the default harness when it is one):
-    // the other family's turn preset names it.
+    // Open-source brains get their own per-brain turn preset (`optchat-chief-<brain>-<id>`),
+    // never the generic `Family::Other` turn or subagent preset.
+    let is_brain = |name: &str| {
+        crate::brain_home::brain(name).is_some()
+            || brain_states
+                .values()
+                .any(|s| s.harness.as_deref() == Some(name))
+    };
+    // The first non-brain harness of a family (the default harness when it is one):
+    // each family's turn and subagent presets name it.
     let first_of = |f: Family| -> Option<String> {
-        if family == f {
+        if family == f && !(f == Family::Other && is_brain(&harness)) {
             return Some(harness.clone());
         }
         families
             .iter()
-            .find(|(_, v)| **v == f)
+            .find(|(k, v)| **v == f && !(f == Family::Other && is_brain(k)))
             .map(|(k, _)| k.clone())
     };
     let claude = family == Family::Claude;
@@ -1181,31 +1219,39 @@ fn start(
     // (the cached layout), with or without the isolation.
     let isolate = env("OPTCHAT_CHIEF_ISOLATE").as_deref() != Some("0");
     // The Claude turn preset carries the Claude system text (MCP tools).
-    let mut preset = turn_preset(paths, home, &turn_profile, family, isolate, &claude_text);
-    // A harness without the project settings' env (codex) reads its tools'
-    // env from the acpmux daemon and the preset: the preset pins cmux.
+    let mut preset = (!is_brain(&harness))
+        .then(|| turn_preset(paths, home, &turn_profile, family, isolate, &claude_text))
+        .flatten();
+    // A harness without the project settings' env (codex, gemini, ...) reads its
+    // tools' env from the acpmux daemon and the preset: the preset pins cmux.
     if let Some(preset) = preset.as_mut() {
         preset.env.extend(pinned.clone());
     }
     let claude_preset_name = turn_preset_name(home, Family::Claude);
-    // The other family's turn preset, for a swap between turns.
-    let other_family = if family == Family::Codex {
-        Family::Claude
-    } else {
-        Family::Codex
+    // Prepare turn presets for every family that has an admitted non-brain
+    // harness, so swapping between Claude, Codex, Gemini, OpenCode, etc. works
+    // regardless of which family the host started on.
+    let mut extra_turn_presets = Vec::new();
+    let mut prepare_family_preset = |target: Family| -> bool {
+        if family == target && preset.is_some() {
+            return true;
+        }
+        let Some(h) = first_of(target) else {
+            return false;
+        };
+        let p = profiles_by_name.get(&h).cloned().unwrap_or(h);
+        let Some(mut built) = turn_preset(paths, home, &p, target, isolate, &claude_text) else {
+            return false;
+        };
+        built.env.extend(pinned.clone());
+        extra_turn_presets.push(built);
+        true
     };
-    let other_preset = first_of(other_family)
-        .map(|h| profiles_by_name.get(&h).cloned().unwrap_or(h))
-        .and_then(|p| turn_preset(paths, home, &p, other_family, isolate, &claude_text))
-        .map(|mut p| {
-            p.env.extend(pinned.clone());
-            p
-        });
-    let claude_installed =
-        family == Family::Claude || (other_family == Family::Claude && other_preset.is_some());
-    let codex_preset = (family == Family::Codex
-        || (other_family == Family::Codex && other_preset.is_some()))
-    .then(|| turn_preset_name(home, Family::Codex));
+    let claude_installed = prepare_family_preset(Family::Claude);
+    let codex_preset =
+        prepare_family_preset(Family::Codex).then(|| turn_preset_name(home, Family::Codex));
+    let other_preset =
+        prepare_family_preset(Family::Other).then(|| turn_preset_name(home, Family::Other));
     if codex_preset.is_some() || compactor_family == Family::Codex {
         trace_codex(paths, &trace, &log);
     }
@@ -1271,35 +1317,41 @@ fn start(
             &sub_text,
         ));
         // Subagents follow the turn's engine (engine.json) unless pinned:
-        // the other family's subagent preset, and its instructions.
-        let sub_other = if sub_family == Family::Codex {
-            Family::Claude
-        } else {
-            Family::Codex
-        };
-        if sub_set.is_none()
-            && let Some(name) = crate::subagents::family_preset(&sub_preset_name, sub_other)
-            && let Some(profile) =
-                first_of(sub_other).map(|h| profiles_by_name.get(&h).cloned().unwrap_or(h))
-        {
-            let other_tools = if sub_other == Family::Claude {
-                crate::prompt::Tools::Mcp
-            } else {
-                crate::prompt::Tools::Cli(paths.bin.join("chief").display().to_string())
-            };
-            let other_text =
-                crate::prompt::subagent_system_text(sub_instructions.as_deref(), &other_tools);
-            if sub_other == Family::Codex
-                && let Err(e) = session_dir::write_subagent_agents_md(paths, &other_text)
-            {
-                log(format!("writing the subagent directory's AGENTS.md: {e}"));
+        // prepare the other families' subagent presets and instructions.
+        if sub_set.is_none() {
+            let mut wrote_agents_md = sub_family != Family::Claude;
+            for sub_other in [Family::Claude, Family::Codex, Family::Other] {
+                if sub_other == sub_family {
+                    continue;
+                }
+                let Some(name) = crate::subagents::family_preset(&sub_preset_name, sub_other)
+                else {
+                    continue;
+                };
+                let Some(profile) =
+                    first_of(sub_other).map(|h| profiles_by_name.get(&h).cloned().unwrap_or(h))
+                else {
+                    continue;
+                };
+                let other_tools = if sub_other == Family::Claude {
+                    crate::prompt::Tools::Mcp
+                } else {
+                    crate::prompt::Tools::Cli(paths.bin.join("chief").display().to_string())
+                };
+                let other_text =
+                    crate::prompt::subagent_system_text(sub_instructions.as_deref(), &other_tools);
+                if sub_other != Family::Claude && !wrote_agents_md {
+                    if let Err(e) = session_dir::write_subagent_agents_md(paths, &other_text) {
+                        log(format!("writing the subagent directory's AGENTS.md: {e}"));
+                    } else {
+                        wrote_agents_md = true;
+                    }
+                }
+                required.push(sub_preset(name, &profile, sub_other, &other_text));
             }
-            required.push(sub_preset(name, &profile, sub_other, &other_text));
         }
     }
-    if let Some(other) = other_preset {
-        required.push(other);
-    }
+    required.extend(extra_turn_presets);
     // Each installed brain's turn preset: the Chief's own home for it, cmux's Chief tools only.
     let mut brains = crate::brain_home::BrainTurns {
         root: Some(paths.root.clone()),
@@ -2080,6 +2132,7 @@ fn start(
         engine_file: Some(crate::engine::path(home)),
         families,
         codex_preset,
+        other_preset,
         brains,
         settings_file: paths.root.join("settings.json"),
         trace_dir: Some(paths.root.join("traces")),

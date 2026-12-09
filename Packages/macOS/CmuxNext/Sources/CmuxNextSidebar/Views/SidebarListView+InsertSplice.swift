@@ -13,13 +13,10 @@ extension SidebarListViewComponents {
               base.revision == insertion.from, drag == nil, settling == nil, landing == nil, external == nil,
               leaving.isEmpty, let ws = insertion.workspace, workspaces[ws.id] == nil,
               let shown = sections[insertion.section.id], shown.nodes.count + 1 == insertion.section.nodes.count else { return nil }
-        // The section the list drew is the set's without the new node (one compare per node, no layout): not when
-        // `listingEachWorkspaceOnce` left out a workspace an earlier section lists too, which the cache would take back.
-        var before = insertion.section
-        before.nodes.remove(at: insertion.node)
-        SidebarPerfCounters.add(.rowsWalked, shown.nodes.count)
-        listWork.walked(shown.nodes.count)
-        guard shown == before else { return nil }
+        // The section the list drew is the set's without the new node: not when `listingEachWorkspaceOnce` left out a
+        // workspace an earlier section lists too, which the cache would take back. The very section the model held
+        // (`before`) is known by its storage and no node is read; any other is read node by node, a copied row by its storage.
+        guard insertion.before?.isDrawn(as: shown) == true || insertion.section.adds(nodeAt: insertion.node, to: shown) else { return nil }
         let o = options(includeGap: true)
         // The selection moves to the new row with the insert (Cmd-N): the layout reads it only to keep a selected row
         // in a collapsed group, in a fold or out of the Archive, so it must leave every row where it was, both ways.
@@ -45,19 +42,16 @@ extension SidebarListViewComponents {
         // The section the list drew is the removal's with the row at its node (one compare per node, no layout).
         guard workspaces[id] != nil, let shown = sections[removal.section.id], removal.node < shown.nodes.count,
               case let .workspace(listed) = shown.nodes[removal.node], listed.id == id else { return nil }
-        var after = shown
-        after.nodes.remove(at: removal.node)
-        SidebarPerfCounters.add(.rowsWalked, shown.nodes.count)
-        listWork.walked(shown.nodes.count)
-        guard after == removal.section else { return nil }
+        guard removal.before?.isDrawn(as: shown) == true || shown.adds(nodeAt: removal.node, to: removal.section) else { return nil }
         // A move's target section, as the list would draw it before the row comes back.
         var target: SidebarSection?
         if let insertion = removal.insertion {
             guard insertion.workspace?.id == id,
                   let drawn = insertion.section.id == removal.section.id ? Optional(removal.section) : sections[insertion.section.id] else { return nil }
-            var before = insertion.section
-            before.nodes.remove(at: insertion.node)
-            guard before == drawn else { return nil }
+            // In its own section the row goes back onto the removal's section, which the set's rule made; in another,
+            // onto that section as the list drew it.
+            guard insertion.section.id == removal.section.id && removal.before != nil || insertion.before?.isDrawn(as: drawn) == true
+                || insertion.section.adds(nodeAt: insertion.node, to: drawn) else { return nil }
             target = insertion.section
         }
         let o = options(includeGap: true)
@@ -123,19 +117,20 @@ extension SidebarListViewComponents {
             // The section the list drew is the set's without its added rows and with its closed ones back at their
             // nodes (one compare per node of a changed section, no layout).
             guard let shown = sections[edit.section.id] else { return nil }
-            var drawn = edit.section
+            // The very section the model held: its rows are the set's, known with no node read and no copy of the rows.
+            let known = edit.before?.isDrawn(as: shown) == true
+            var drawn = known ? nil : Optional(edit.section)
             for k in edit.insertedNodes.reversed() {
-                guard k < drawn.nodes.count, case let .workspace(ws) = drawn.nodes[k] else { return nil }
+                guard k < edit.section.nodes.count, case let .workspace(ws) = edit.section.nodes[k] else { return nil }
                 insertedIDs.insert(ws.id)
-                drawn.nodes.remove(at: k)
+                drawn?.nodes.remove(at: k)
             }
             for (k, ws) in zip(edit.removedNodes, edit.removed) {
-                guard k <= drawn.nodes.count else { return nil }
-                drawn.nodes.insert(SidebarNode.workspace(ws), at: k)
+                if let count = drawn?.nodes.count, k > count { return nil }
+                drawn?.nodes.insert(SidebarNode.workspace(ws), at: k)
                 removedIDs.insert(ws.id)
             }
-            SidebarPerfCounters.add(.rowsWalked, shown.nodes.count)
-            guard drawn == shown else { return nil }
+            if let drawn, !RustSidebarSections.Pair(from: [shown], to: [drawn]).isSame { return nil }
         }
         // A closed row is the list's; an added one is new to it, or one this set closes elsewhere (a move).
         guard removedIDs.allSatisfy({ workspaces[$0] != nil }),

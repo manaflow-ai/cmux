@@ -1,5 +1,8 @@
 //! Journal maintenance: hook delivery dispatch, internal diagnostics, reconnect checkpoints, journal checkpoints and segments, the periodic maintenance worker, and their test hooks.
 
+mod diagnostic_sinks;
+pub(super) use diagnostic_sinks::DiagnosticSinks;
+
 use super::*;
 
 const JOURNAL_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
@@ -527,7 +530,72 @@ impl Mux {
             .unwrap_or_else(PoisonError::into_inner)
             .continue_legacy_kind_backfill()?;
         let records = self.backfill_sealed_reducer_records()?;
-        Ok(legacy || records)
+        let packs = self.pack_legacy_reducer_records()?;
+        Ok(legacy || records || packs)
+    }
+
+    /// One bounded slice of the move of an older build's kept reducer
+    /// records into packs (`session_journal::reducer_records`): a segment's
+    /// rows are read on a connection of the move's own, written as one pack,
+    /// and then deleted a few rows at a time, each write one short hold of
+    /// the registry lock. It needs no cursor: the oldest row left says where
+    /// it is. True while rows remain.
+    pub(super) fn pack_legacy_reducer_records(&self) -> anyhow::Result<bool> {
+        use crate::workspace_registry::session_journal::reducer_records::{
+            ReducerRecordPackStep, prepare_reducer_record_pack,
+        };
+        // The cleanup rebuilds every segment under a new id.
+        if self.output_cleanup_pending() {
+            return Ok(false);
+        }
+        let started = Instant::now();
+        let mut reader = None;
+        let mut wrote = false;
+        let remains = loop {
+            if started.elapsed() >= REDUCER_RECORD_BACKFILL_BUDGET {
+                break true;
+            }
+            let step = self
+                .workspace_registry
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .plan_reducer_record_pack()?;
+            match step {
+                ReducerRecordPackStep::Done => break false,
+                ReducerRecordPackStep::Delete { segment_id, first } => {
+                    self.workspace_registry
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .delete_packed_reducer_rows(&segment_id, first)?;
+                }
+                ReducerRecordPackStep::Pack { segment_id, first } => {
+                    if reader.is_none() {
+                        let path = self
+                            .workspace_registry
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .session_journal_database_path()
+                            .context("the reducer record packs need a persistent session")?;
+                        reader = Some(crate::workspace_registry::open_registry_database_read_only(
+                            &path,
+                        )?);
+                    }
+                    let Some(reader) = reader.as_ref() else { continue };
+                    if let Some(prepared) = prepare_reducer_record_pack(reader, segment_id, first)?
+                    {
+                        self.workspace_registry
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .commit_reducer_record_pack(prepared)?;
+                    }
+                }
+            }
+            wrote = true;
+        };
+        if wrote {
+            self.request_registry_flush();
+        }
+        Ok(remains)
     }
 
     /// One bounded slice of the backfill of kept reducer records
@@ -701,30 +769,6 @@ impl Mux {
         Ok(())
     }
 
-    /// Sends a diagnostic to the frontend-owned sink without writing to a
-    /// frontend terminal. The first messages are retained when startup races
-    /// sink installation, so a later startup message cannot replace an
-    /// earlier one (the agent roster restore reports before hook retries).
-    pub(crate) fn report_internal_diagnostic(&self, message: impl Into<String>) {
-        let message = message.into();
-        if let Some(reporter) = self.diagnostic_reporter.get().cloned() {
-            reporter(&message);
-            return;
-        }
-
-        // Mux construction can start hosted-surface readers before the
-        // frontend has a chance to install its reporter. Recheck under the
-        // pending slot lock so a concurrent setter cannot leave this message
-        // stranded between the initial lookup and the store.
-        let mut pending = self.pending_diagnostics.lock().unwrap();
-        if let Some(reporter) = self.diagnostic_reporter.get().cloned() {
-            drop(pending);
-            reporter(&message);
-        } else if pending.len() < MAX_PENDING_DIAGNOSTICS {
-            pending.push(message);
-        }
-    }
-
     /// Logs a skipped terminal-host reconnect checkpoint at most once
     /// until a later reconnect checkpoint succeeds. A checkpoint is a
     /// journal-replay optimization: skipping one only moves the next replay
@@ -742,24 +786,6 @@ impl Mux {
             return;
         }
         self.report_internal_diagnostic(message);
-    }
-
-    /// Installs the frontend-owned sink for diagnostics emitted by the mux.
-    ///
-    /// A mux has one owner for its lifetime, so accepting the first reporter
-    /// avoids replacing a sink while a reconnect worker is reporting. A
-    /// caller that tries to install a second sink receives `false` and must
-    /// keep the original owner unchanged.
-    pub fn set_diagnostic_reporter(&self, reporter: DiagnosticReporter) -> bool {
-        let pending_reporter = reporter.clone();
-        if self.diagnostic_reporter.set(reporter).is_err() {
-            return false;
-        }
-        let pending = std::mem::take(&mut *self.pending_diagnostics.lock().unwrap());
-        for message in pending {
-            pending_reporter(&message);
-        }
-        true
     }
 
     pub(crate) fn note_reconnect_checkpoint_captured(&self) {

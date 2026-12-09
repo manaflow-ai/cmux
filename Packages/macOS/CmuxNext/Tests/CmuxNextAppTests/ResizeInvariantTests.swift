@@ -1,6 +1,6 @@
 import AppKit
 @testable import CmuxNextDesign
-import CmuxNextHome
+@testable import CmuxNextHome
 import CmuxNextLayout
 import CmuxNextTestSupport
 import Foundation

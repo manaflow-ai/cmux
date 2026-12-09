@@ -15,7 +15,7 @@ legacy-identity copies) on Linux.
    elastic cmux-linux slot, the reserved nightly Linux label. Each HOSTED_TAIL_JOBS job holds a release secret
    (so never the nightly mini's shared light runners) and runs only in the tail (run_tail: on nightly-next
    the dispatched run outside the push group), so a JIT VM's start never holds the push group or the
-   feed. On every attempt each takes the owned one-job JIT label cmux-gcp-nightly-x64 (an ephemeral
+   feed. On every attempt each takes the owned one-job JIT label cmux-need-xl (an ephemeral
    GCP VM), never GitHub-hosted Ubuntu: hosted runners start nothing in manaflow-ai (Leo, 2026-11-21:
    "the ci must flow"), and hosted ubuntu-24.04 had 307 jobs queued, the oldest for 39 min, on 2026-11-08. On the
    trusted signing runner each would hold the whole Mac (glaeda's exclusive class) for a long or
@@ -68,7 +68,7 @@ RAW = yaml.safe_load(WORKFLOW_TEXT)
 # GitHub-hosted ubuntu-24.04, which starts nothing in manaflow-ai (Leo, 2026-11-21: "the ci must flow").
 # The #75351 move put the hosted tail jobs and republish-nightly-deltas on the nightly Linux label that the pinned and
 # memory-heavy jobs also name; each job's own expectation below says how it takes it.
-JIT_LABEL = "cmux-gcp-nightly-x64"
+JIT_LABEL = "cmux-need-xl"
 
 
 def hosted_route(name: str, attempt: object) -> str:
@@ -120,6 +120,8 @@ HOSTED_LOOP_JOBS = {
     # 84 s of a 237 MB upload on the signer after the feed (run 46065369073); the DMG is already on R2.
     "nightly-next-variant-from-r2": "reads the tested DMG back from R2 with the nightly-next R2 keys and uploads the "
                                     "variant artifact; on the signer the upload held the whole Mac",
+    "admit-nightly-next-source": "waits for the same source's publication reservation before allocating a signer",
+    "release-unadopted-nightly-next-source": "releases the R2 reservation after a failed or skipped signer",
 }
 # The secret-free runner preflight ahead of decide left GitHub-hosted Ubuntu on 2026-11-18: the org-wide hosted
 # queue held it 1h25m+ (run 44207617943), and every nightly with it, while the nightly Macs were idle. It now runs on
@@ -147,22 +149,22 @@ CMUX_LINUX_READ_SECRETS: dict[str, set[str]] = {}
 # RFD 0021 route by need: of those, the essential ones take the nightly's reserved label on the first run, before a rerun or loop retry.
 NIGHTLY_PINNED_JOBS = ("resolve-nightly-cmux-tui-client", "prepare-nightly-variant-primary", "prepare-nightly-variant",
                        "published-build")
-NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || 'cmux-need-secret-nightly' }}"
+NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || 'cmux-need-secret-nightly' }}"
 # Secret-free advisory controls whose cold build has one rustc bigger than a cmux-linux elastic slot's 8 GiB
 # memory.max (acpmux's lib peaks at 12.9 GiB, cmux run 47004098296): the reserved nightly Linux label on every
 # attempt, which no elastic slot serves, as a rerun on cmux-linux can land on an elastic slot and die. A departure from RFD 0021 for
 # these advisory jobs only (docs/ci/nightly-workflow-notes.md#note-52).
 RESERVED_MEMORY_JOBS = ("check-nightly-app-store-shelf",)
-RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-x64' }}"
+RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}"
 # The pinned ones that hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917, tests/test_gh_budget_wait.py):
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
-NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
 # The macOS matrix's secret-free control jobs take the same route as the credentialed pinned ones: the reserved nightly
 # label on the first run, then decide's nightly-only minis. The matrix cells themselves (macos-matrix-vm and its
 # fallback) run on the VM host the runner preflight (or the retry route) picked, one output per matrix index.
-MATRIX_CONTROL_JOBS = ("macos-matrix-due", "macos-matrix-nightly", "macos-matrix-retry-route")
+MATRIX_CONTROL_JOBS = ("macos-matrix-due", "macos-matrix-dmg", "macos-matrix-nightly", "macos-matrix-retry-route")
 VM_HOST_JOBS = {
     "macos-matrix-vm": "needs.runner-preflight.outputs.vm_host_",
     "macos-matrix-vm-fallback": "needs.macos-matrix-retry-route.outputs.host_",
@@ -357,11 +359,10 @@ class EveryJobOnOurMinis(unittest.TestCase):
                                 "a JIT job without a secret or a write token moves to the light runners")
 
     def test_the_hosted_loop_upload_never_reaches_a_mini(self) -> None:
-        # Leo's override covers this one job only, and only on an ephemeral VM: no variable, pick or one-mini mode may
-        # put the release App key on a mini without the whole-Mac claim, so its route is the literal JIT label on every
-        # attempt (the fork branch keeps GitHub-hosted Ubuntu).
+        # Each of these secret jobs uses the reserved Linux label on every attempt. None needs to allocate a Mac.
         self.assertEqual(set(HOSTED_LOOP_JOBS), {"publish-nightly-next-github", "keep-published-dsyms",
-                                                 "nightly-next-variant-from-r2"})
+                                                 "nightly-next-variant-from-r2", "admit-nightly-next-source",
+                                                 "release-unadopted-nightly-next-source"})
         for name in HOSTED_LOOP_JOBS:
             job = JOBS[name]
             resolved = workflow_jobs.resolve(job, name)
@@ -378,8 +379,10 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 self.assertNotIn("pick-nightly-sign-runner", json.dumps(job))
                 # It stays in the loop run, which the next decide reads (tests/test_nightly_next_tail_off_push_group).
                 # nightly-next-variant-from-r2 runs before published-build, only after this run's own feed write.
-                self.assertIn("needs.published-build.outputs.cross_run != 'true'" if name != "nightly-next-variant-from-r2"
-                              else "needs.nightly-next-one.outputs.feed_written == 'true'", str(job.get("if")))
+                if name in {"publish-nightly-next-github", "keep-published-dsyms"}:
+                    self.assertIn("needs.published-build.outputs.cross_run != 'true'", str(job.get("if")))
+                elif name == "nightly-next-variant-from-r2":
+                    self.assertIn("needs.nightly-next-one.outputs.feed_written == 'true'", str(job.get("if")))
                 ids = [step.get("id") for step in steps(name)]
                 self.assertNotIn(CLAIM_GATE_ID, ids)
                 self.assertFalse(any(CLAIM in str(step.get("run", "")) for step in steps(name)))

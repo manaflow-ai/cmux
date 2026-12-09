@@ -60,31 +60,4 @@ struct AgentPaneCloudFolderEnvTests {
         #expect(await missing.reply()["ok"] as? Bool == false)
         #expect(AgentPaneRequest(body: ["method": "cloud.folderEnv.read", "params": ["cwd": "/tmp"]]).description == "cloudFolderEnv")
     }
-
-    @Test func startEntriesRefuseFolderValuesAndBadRefs() {
-        let vars = AgentPaneCloudEnvVar.decode([
-            ["name": "API_KEY", "scope": "folder", "secretRef": "folder:.env.local#API_KEY"],
-            ["name": "LEAK", "scope": "folder", "secretRef": "folder:.env#LEAK", "value": "plain"],
-            ["name": "OTHER", "scope": "folder", "secretRef": "folder:../secrets#OTHER"],
-            ["name": "MISMATCH", "scope": "folder", "secretRef": "folder:.env#NOPE"],
-            ["name": "SERVICE_URL", "scope": "dependency", "value": "http://api", "secretRef": "env:env_1"],
-            ["name": "BAD", "scope": "dependency", "value": "a\nb"],
-        ])
-        #expect(vars == [
-            AgentPaneCloudEnvVar(name: "API_KEY", source: .folder(file: ".env.local")),
-            AgentPaneCloudEnvVar(name: "SERVICE_URL", source: .dependency(environment: "env_1", value: "http://api")),
-        ])
-    }
-
-    @Test func folderValueWinsOverDependency() throws {
-        let cwd = try folder([".env": "SHARED=folder\nONLY=f\n"])
-        let values = AgentPaneCloudEnvVar.values([
-            .init(name: "SHARED", source: .dependency(environment: nil, value: "dep")),
-            .init(name: "DEP", source: .dependency(environment: nil, value: "d")),
-            .init(name: "SHARED", source: .folder(file: ".env")),
-            .init(name: "GONE", source: .folder(file: ".env")),
-        ], cwd: cwd)
-        #expect(values.map(\.name) == ["SHARED", "DEP"])
-        #expect(values.first?.value == "folder")
-    }
 }

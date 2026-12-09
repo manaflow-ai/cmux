@@ -1,0 +1,29 @@
+# cmux-tui-spec.yml is post-merge tier (RFD 0200): a feat-cmux-next pull request skips its `changes` job, so a merge that
+# made a crate read a new file (a settings schema an acpmux build script reads) or added a crate (acpmux-sandbox) kept
+# the workflows' path lists and the acpmux test suites stale, and only the post-merge batch found it, as a base red
+# nobody owned for half a day. The two checks that hold those lists whole are python over the tree, seconds, no cargo
+# build, so they run on the pull request that breaks them. The heavy jobs (clippy, the acpmux tests, the simulations)
+# stay in the post-merge batch, bisected.
+[step.cmux-tui-spec-routes]
+job = "linux"
+timeout = 300
+pr_scope = false
+title = "cmux-tui routed paths and test suites are whole"
+about = "affected_jobs.py check: every file a routed Rust job's crates read is in its workflow's paths; test_cargo_test_verdict.py: the acpmux tests run every acpmux crate"
+inputs = [
+  "cmux-tui/**",
+  "schemas/**",
+  ".github/workflows/cmux-tui-*.yml",
+  ".github/workflows/cmux-next-post-merge.yml",
+  ".github/post-merge-batch.json",
+  "scripts/ci/affected-jobs.json",
+  "scripts/ci/affected_jobs.py",
+  "scripts/ci/cargo_test_verdict.py",
+  "scripts/ci/git_tree.py",
+  "tests/test_cargo_test_verdict.py",
+  "ci/steps.d/cmux-tui-spec-routes.toml",
+]
+run = '''
+python3 scripts/ci/affected_jobs.py check
+python3 tests/test_cargo_test_verdict.py
+'''

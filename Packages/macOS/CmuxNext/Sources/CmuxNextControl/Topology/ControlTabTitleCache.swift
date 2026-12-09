@@ -15,11 +15,15 @@ public final class ControlTabTitleCache {
         let model: WorkspaceModel
         let titles: [String: String]
         let generation: UInt64
+        /// The build's tracking, cancelled when the entry is replaced or its workspace closed: its reads (the agent
+        /// tabs, subagent titles, pages) are long-lived, so a closed workspace's registration stayed in them.
+        let registration: CancellableTracking
 
-        init(model: WorkspaceModel, titles: [String: String], generation: UInt64) {
+        init(model: WorkspaceModel, titles: [String: String], generation: UInt64, registration: CancellableTracking) {
             self.model = model
             self.titles = titles
             self.generation = generation
+            self.registration = registration
         }
     }
 
@@ -103,7 +107,10 @@ public final class ControlTabTitleCache {
                 }
             } else {
                 let old = entries[key]
-                if let old { ownerByGeneration.removeValue(forKey: old.generation) }
+                if let old {
+                    old.registration.cancel()
+                    ownerByGeneration.removeValue(forKey: old.generation)
+                }
                 let fresh = make(model, build: build)
                 entries[key] = fresh
                 ownerByGeneration[fresh.generation] = key
@@ -116,6 +123,7 @@ public final class ControlTabTitleCache {
         if entries.count != seen.count {
             for key in Array(entries.keys) where !seen.contains(key) {
                 guard let removed = entries.removeValue(forKey: key) else { continue }
+                removed.registration.cancel()
                 ownerByGeneration.removeValue(forKey: removed.generation)
                 if !wasEmpty, !removed.titles.isEmpty {
                     diffs.append((key, removed.titles, [:]))
@@ -184,11 +192,11 @@ public final class ControlTabTitleCache {
         workspaceBuilds += 1
         nextGeneration &+= 1
         let generation = nextGeneration
-        let titles = withObservationTracking { build(model) } onChange: { [weak self] in
+        let (titles, registration) = CancellableTracking.track { build(model) } onChange: { [weak self] in
             guard let self else { return }
             self.stale.withLock { _ = $0.insert(generation) }
             self.onStale()
         }
-        return Entry(model: model, titles: titles, generation: generation)
+        return Entry(model: model, titles: titles, generation: generation, registration: registration)
     }
 }

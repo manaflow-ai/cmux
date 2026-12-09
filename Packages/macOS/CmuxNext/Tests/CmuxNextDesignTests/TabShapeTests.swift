@@ -11,14 +11,17 @@ import Testing
 @MainActor @Suite(.serialized, .closesItsWindows) struct TabShapeTests {
     @Test func blockIsTheDefaultAndDrawsTodaysChrome() {
         let design = DesignSettings.shared
-        let before = (design.densityTokens, design.chromeStyle, design.tabShape, design.titleAreaTone)
-        defer { (design.densityTokens, design.chromeStyle, design.tabShape, design.titleAreaTone) = before }
+        let before = (design.densityTokens, design.chromeStyle, design.cornerFlush, design.tabShape, design.titleAreaTone)
+        defer { (design.densityTokens, design.chromeStyle, design.cornerFlush, design.tabShape, design.titleAreaTone) = before }
         #expect(TabShape.allCases.first == .block)
         design.densityTokens = DensityPreset.cozy.tokens
         design.chromeStyle = .flat
+        design.cornerFlush = nil
         design.titleAreaTone = .oneColor
         design.tabShape = .block
-        #expect(CornerFlush.current == .flush, "block keeps the default flush corner, no goo")
+        #expect(CornerFlush.current == .off, "flat keeps edge-to-edge panes")
+        design.cornerFlush = .flush
+        #expect(CornerFlush.current == .flush, "block keeps the explicit flush corner, no goo")
         #expect(Metrics.titleAreaShadeScale == 0, "block keeps One Color's single colour")
         #expect(TabShape.block.fillCornerRadius(6, height: 28, tabHeight: 28) == 6)
     }

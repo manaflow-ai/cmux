@@ -22,7 +22,7 @@ fails; a count that drops, or a workflow that is deleted, needs no edit here. Th
 
 - a label list with a capability (`fromJSON('["cmux-linux","cmux-has-netem"]')`): the job needs a host with
   netem or Docker set up, which the overflow label does not promise;
-- a nightly or retry pin ahead of `cmux-linux` (`... && 'cmux-gcp-nightly-jit-x64' || ... || 'cmux-linux'`) and a
+- a nightly or retry pin ahead of `cmux-linux` (`... && 'cmux-need-secret-nightly' || ... || 'cmux-linux'`) and a
   conditioned `&& 'cmux-linux'` arm: a placement, each with its own reason next to it;
 - a bare `runs-on: cmux-linux` and a matrix value: no owner guard to put the switch behind yet;
 - language-boundaries.yml, which changes only with its own approval (.github/language-boundaries.toml);
@@ -48,7 +48,7 @@ import test_ci_linux_runs_on_no_variable as no_variable  # noqa: E402
 
 LABEL = re.compile(r"(?<![\w-])cmux-linux(?![\w-])")
 OVERFLOW_SWITCH = no_variable.OVERFLOW_SWITCH
-EXEMPT_COMMENT = re.compile(r"#.*\b(?:frozen-label|ephemeral-required|github-hosted-required|owned-pool-unfit)\b")
+EXEMPT_COMMENT = re.compile(r"#.*\b(?:frozen-label|ephemeral-required|github-hosted-required|owned-pool-unfit|owned-only)\b")
 RUNS_ON = re.compile(r"^(\s*)runs-on:")
 
 # file -> runs-on values that name cmux-linux without the overflow switch tail. Only shrinks.
@@ -166,7 +166,6 @@ REMAINING: dict[str, int] = {
     "ghosttykit-release-check.yml": 1,
     "git-mirror-bundle.yml": 2,
     "head-fail-fast.yml": 1,
-    "internal-token-staging.yml": 1,
     "ios-app-store.yml": 1,
     "ios-appstore-upload.yml": 1,
     "ios-asc-subscription-records.yml": 1,
@@ -198,7 +197,6 @@ REMAINING: dict[str, int] = {
     "nightly-next-tick.yml": 1,
     "nightly-next-train.yml": 1,
     "nightly-next-verdict.yml": 1,
-    "nightly-pr-build-record.yml": 1,
     "nightly-pr-build.yml": 2,
     "nightly-speed.yml": 1,
     "pair-machine-join-check.yml": 1,

@@ -376,9 +376,19 @@ class Counts(unittest.TestCase):
             (30, 1, "/Users/me/x/cmux DEV chrome-parity-v22.app/Contents/MacOS/cmux DEV"),      # another tag with this one as a prefix
             (31, 1, f"/elsewhere/cmux-tui --headless --session cmux-app-{TAG}-b --socket /tmp/b.sock"),
             (32, 1, f"/bin/zsh -c echo cmux-app-{TAG} "),                                        # the words in another command
-            (33, 1, f"/x/cmux-tui __terminal-host --owner com.cmuxterm.app.debug.other:other@999"))
-        self.assertEqual(sorted(m.tag_processes(TAG, rows)), [20, 21, 22])
-        self.assertEqual(sorted(m.tag_processes(TAG, rows, exclude={20})), [21, 22])
+            (33, 1, f"/x/cmux-tui __terminal-host --owner com.cmuxterm.app.debug.other:other@999"),
+            # A holder after its daemon: its mark names the app and tag, no daemon pid (holder_owner_args).
+            (40, 1, f"cmux-holder --socket /tmp/cmux-hd-501/ab.sock --owner {ID}:{TAG}"),
+            (41, 1, "cmux-holder --socket /tmp/cmux-hd-501/cd.sock --owner com.cmuxterm.app.debug.other:other"))
+        self.assertEqual(sorted(m.tag_processes(TAG, rows)), [20, 21, 22, 40])
+        self.assertEqual(sorted(m.tag_processes(TAG, rows, exclude={20})), [21, 22, 40])
+
+    def test_a_holders_mark_without_a_pid_is_no_host_of_a_daemon(self):
+        rows = table(
+            (21, 50, f"cmux-tui __terminal-host --owner {ID}:{TAG}@50"),
+            (22, 1, f"cmux-tui __terminal-host --owner {ID}:{TAG}@51"),
+            (40, 50, f"cmux-holder --socket /tmp/cmux-hd-501/ab.sock --owner {ID}:{TAG}"))
+        self.assertEqual(m.hosts_of(50, rows), [21])
 
     def test_a_dev_bundle_id_is_one_with_a_tag_not_one_with_the_letters_debug(self):
         self.assertTrue(m.tagged_dev_bundle("com.cmuxterm.app.debug.chrome-parity-v2"))

@@ -1,0 +1,10 @@
+/* The Cmd+Shift+P Cloud pricing sheet page. The native sheet panel (CloudPricingSheet.swift)
+   draws the glass shell and rounded clip behind the webview, so the document stays transparent. */
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+}

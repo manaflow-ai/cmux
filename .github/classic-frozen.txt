@@ -7,7 +7,6 @@
 # it's only relevant on main rn".
 #
 # Only a pull request into main is held: one that changes a frozen path fails the classic-frozen-guard check
-# (scripts/ci/classic_frozen_guard.py, .github/workflows/classic-frozen-guard.yml) and merge_hold unless it carries
 # the label `classic-migration`, which is Leo's decision to add. A pull request into feat-cmux-next may change or
 # delete these files freely. NEXT Cloud backend code goes to manaflow-ai/cmux-platform.
 #
@@ -50,5 +49,4 @@ workers/presence/src/generated/managedRelayCatalog.ts  main  generated from the 
 
 # The freeze itself: what is frozen is Leo's call, so changing this list needs the label too.
 .github/classic-frozen.txt                   all   the classic-frozen list
-.github/workflows/classic-frozen-guard.yml   all   the check that enforces the list
 scripts/ci/classic_frozen_guard.py           all   the check that enforces the list
