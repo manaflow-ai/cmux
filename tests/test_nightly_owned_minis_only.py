@@ -51,7 +51,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ci_fork_runner_routing import parse_expression  # noqa: E402
+from fork_runner_routing import parse_expression  # noqa: E402
 from test_nightly_trusted_routing import evaluate  # noqa: E402
 import test_nightly_never_blacksmith as never_blacksmith  # noqa: E402
 from test_nightly_never_blacksmith import JOBS, ROOT  # noqa: E402
@@ -108,10 +108,16 @@ HOSTED_DISPATCH_JOBS = {
 }
 HOSTED_DISPATCH_SECRETS = {"CMUX_BOT_APP_KEY", "CMUX_CI_POOL_KEYS"}
 # Leo's override (2026-11-08, "no. if this is still a good idea, we can still do it."): loop-run jobs on an ephemeral
-# VM (GitHub-hosted Ubuntu then, JIT_LABEL now). job -> why. Its whole-Mac hold on cmux15 (289-406 s a build, after 79-412 s queued behind keep-published-dsyms:
+# VM (GitHub-hosted Ubuntu then, JIT_LABEL now). job -> why. Its whole-Mac hold on host-12 (289-406 s a build, after 79-412 s queued behind keep-published-dsyms:
 # runs 42547726872, 42552327203, 42555458535, 42563930397) kept the signer from the next sign; a hosted job queued
 # 2-89 s in the same runs' tails. It holds the push group as before, so a slow JIT VM start would hold it too: the
 # stated cost.
+# The manual split path can arrive independently of this guard's pin.
+HAS_MANUAL_SOURCE_ADMISSION = "manual_source_admission" in JOBS["decide"]["outputs"]
+MANUAL_HOSTED_LOOP_JOBS = {
+    "admit-manual-nightly-next-source": "waits for the same source before allocating the split signer",
+    "release-manual-nightly-next-source": "releases the R2 reservation after split publication",
+}
 HOSTED_LOOP_JOBS = {
     "publish-nightly-next-github": "uploads only, with the release App key that publish-release-notes already takes to "
                                    "an ephemeral JIT VM; on the signer it held the whole Mac",
@@ -122,12 +128,14 @@ HOSTED_LOOP_JOBS = {
                                     "variant artifact; on the signer the upload held the whole Mac",
     "admit-nightly-next-source": "waits for the same source's publication reservation before allocating a signer",
     "release-unadopted-nightly-next-source": "releases the R2 reservation after a failed or skipped signer",
+    **(MANUAL_HOSTED_LOOP_JOBS if HAS_MANUAL_SOURCE_ADMISSION else {}),
 }
-# The secret-free runner preflight ahead of decide left GitHub-hosted Ubuntu on 2026-11-18: the org-wide hosted
-# queue held it 1h25m+ (run 44207617943), and every nightly with it, while the nightly Macs were idle. It now runs on
-# decide's own route: the nightly-only pool, or in one-mini mode vars.CI_NIGHTLY_MINI with the rest of the run
-# (tests/test_nightly_runner_preflight.py). No nightly job waits on GitHub-hosted Ubuntu before publish.
-HOSTED_PREFLIGHT_JOBS: dict[str, str] = {}
+# The pin can precede the workflow update. Preflight shares decide's Mac route
+# in the serial layout and has its own owned Linux route in the parallel layout.
+HOSTED_PREFLIGHT_JOBS = (
+    {} if RAW["jobs"]["decide"].get("needs") == "runner-preflight"
+    else {"runner-preflight": "checks runner availability in parallel with decide"}
+)
 # Secret-free Linux controls on our own persistent Linux pool, cmux-linux: one label for every own-branch Linux job.
 HOSTED_DISPATCH_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{JIT_LABEL}' }}}}"
 # A fork takes GitHub-hosted Ubuntu.
@@ -160,6 +168,7 @@ RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubun
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
+PARALLEL_DECIDE_ROUTE = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
 NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
 # The macOS matrix's secret-free control jobs take the same route as the credentialed pinned ones: the reserved nightly
 # label on the first run, then decide's nightly-only minis. The matrix cells themselves (macos-matrix-vm and its
@@ -253,6 +262,9 @@ class EveryJobOnOurMinis(unittest.TestCase):
         rng = random.Random(41751864551)
         failures = {}
         for name, job in JOBS.items():
+            if name == "decide" and not job.get("needs"):
+                self.assertEqual(workflow_jobs.single_runs_on(job), PARALLEL_DECIDE_ROUTE)
+                continue
             if (name in HOSTED_TAIL_JOBS or name in HOSTED_LOOP_JOBS or name in HOSTED_PREFLIGHT_JOBS
                     or name in HOSTED_RESTORE_JOBS or job.get("uses")):
                 continue
@@ -328,7 +340,10 @@ class EveryJobOnOurMinis(unittest.TestCase):
         self.assertNotIn("CI_NIGHTLY_MINI_SIGNER", WORKFLOW_TEXT)
 
     def test_only_the_listed_tail_jobs_are_hosted(self) -> None:
+        decide = JOBS["decide"]
+        parallel_decide = not decide.get("needs")
         off = {name for name in JOBS if not JOBS[name].get("uses") and name not in VM_HOST_JOBS
+               and not (name == "decide" and parallel_decide)
                and name not in MATRIX_CONTROL_JOBS and name not in NIGHTLY_PINNED_JOBS
                and name not in NIGHTLY_PINNED_CREDENTIALED_JOBS and name not in RESERVED_MEMORY_JOBS
                and ((routes := manaflow_routes(name)) is None or any(OFF_THE_MINIS.search(route) for route in routes))}
@@ -360,9 +375,12 @@ class EveryJobOnOurMinis(unittest.TestCase):
 
     def test_the_hosted_loop_upload_never_reaches_a_mini(self) -> None:
         # Each of these secret jobs uses the reserved Linux label on every attempt. None needs to allocate a Mac.
-        self.assertEqual(set(HOSTED_LOOP_JOBS), {"publish-nightly-next-github", "keep-published-dsyms",
-                                                 "nightly-next-variant-from-r2", "admit-nightly-next-source",
-                                                 "release-unadopted-nightly-next-source"})
+        expected = {"publish-nightly-next-github", "keep-published-dsyms", "nightly-next-variant-from-r2",
+                    "admit-nightly-next-source", "release-unadopted-nightly-next-source"}
+        manual_jobs = set(MANUAL_HOSTED_LOOP_JOBS)
+        expected_manual = manual_jobs if HAS_MANUAL_SOURCE_ADMISSION else set()
+        self.assertEqual(manual_jobs & JOBS.keys(), expected_manual)
+        self.assertEqual(set(HOSTED_LOOP_JOBS), expected | expected_manual)
         for name in HOSTED_LOOP_JOBS:
             job = JOBS[name]
             resolved = workflow_jobs.resolve(job, name)
@@ -378,7 +396,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 self.assertEqual(resolved.environments_unresolved, set())
                 self.assertNotIn("pick-nightly-sign-runner", json.dumps(job))
                 # It stays in the loop run, which the next decide reads (tests/test_nightly_next_tail_off_push_group).
-                # nightly-next-variant-from-r2 runs before published-build, only after this run's own feed write.
+                # nightly-next-variant-from-r2 runs only after this run's own feed write.
                 if name in {"publish-nightly-next-github", "keep-published-dsyms"}:
                     self.assertIn("needs.published-build.outputs.cross_run != 'true'", str(job.get("if")))
                 elif name == "nightly-next-variant-from-r2":
@@ -519,7 +537,7 @@ class OwnedWorkdirSteps(unittest.TestCase):
             subprocess.run(["/bin/bash", "-e", "-c", run], check=True,
                            env={"PATH": "/usr/bin:/bin", "HOME": temp, "RUNNER_NAME": runner,
                                 "RUNNER_OS": runner_os,
-                                "GITHUB_WORKSPACE": str(ws), "RUNNER_TEMP": str(tmp)})
+                                "GITHUB_WORKSPACE": str(ws), "RUNNER_TEMP": str(tmp)}, stdin=subprocess.DEVNULL)
             return {p.name for p in ws.iterdir()}, {p.name for p in tmp.iterdir()}
 
     def run_claim_gate(self, runner: str, runner_os: str, claim: str = "") -> tuple[subprocess.CompletedProcess, str]:
@@ -530,7 +548,7 @@ class OwnedWorkdirSteps(unittest.TestCase):
             if claim:
                 env["GLAEDA_JOB_CLAIM"] = claim
             result = subprocess.run(["/bin/bash", "-e", "-c", str(steps("publish-nightly")[0]["run"])],
-                                    capture_output=True, text=True, env=env)
+                                    capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
             return result, output.read_text() if output.exists() else ""
 
     def test_claim_gate_does_not_treat_a_linux_shared_path_as_owned(self) -> None:
@@ -613,7 +631,7 @@ class ToolInstallersWorkOnAMac(unittest.TestCase):
             for tool in present:
                 stub(bin_dir, tool, "exit 0")
             result = subprocess.run(["/bin/bash", str(ROOT / script)], capture_output=True, text=True,
-                                    env={"PATH": str(bin_dir), "HOME": temp})
+                                    env={"PATH": str(bin_dir), "HOME": temp}, stdin=subprocess.DEVNULL)
             return result, log.read_text() if log.exists() else ""
 
     def test_ensure_gh_installs_with_brew(self) -> None:
@@ -657,7 +675,7 @@ class ToolInstallersWorkOnAMac(unittest.TestCase):
                                 capture_output=True, text=True,
                                 env={"PATH": str(bin_dir), "HOME": str(temp), "RUNNER_TEMP": str(runner_temp),
                                      "GITHUB_PATH": str(gh_path), "GH_PIN_URL": f"https://example.invalid/{name}.tar.gz",
-                                     "GH_PIN_SHA256": sha256 if sha256 is not None else digest})
+                                     "GH_PIN_SHA256": sha256 if sha256 is not None else digest}, stdin=subprocess.DEVNULL)
         return (result, log.read_text() if log.exists() else "",
                 gh_path.read_text() if gh_path.exists() else "", runner_temp)
 

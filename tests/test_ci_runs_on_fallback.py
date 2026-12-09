@@ -59,7 +59,7 @@ PICKER_CONTEXTS = ("needs", "inputs", "steps", "matrix", "env", "jobs", "strateg
 LARGE_MAC_LAST_RESORT: dict[str, str] = {}
 # Jobs that must run on one machine, and why. Each needs a declared outcome when that machine is away
 # (nightly_terminal_labels in .github/single-host-fallbacks.json); one no job needs any more fails the test.
-# None today: the macOS VM matrix left cmux-lawrence-2 for a pool of VM hosts with a fallback per major (2026-12-04,
+# None today: the macOS VM matrix left host-2 for a pool of VM hosts with a fallback per major (2026-12-04,
 # docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md; Leo: "A host problem why dont we move them to more
 # macs too?").
 ONE_MACHINE_BY_DESIGN: dict[str, str] = {}
@@ -67,7 +67,7 @@ ONE_MACHINE_BY_DESIGN: dict[str, str] = {}
 # One machine: a per-runner glaeda label, or a mini or perf host's name.
 SINGLE_HOST = re.compile(
     r"\b(?:glaeda-runner-[a-z0-9][a-z0-9-]*|cmux\d+s?(?:-perf)?|cmuxs-mac-mini-\d+|cmux-austin-mini-\d+"
-    r"|cmux-lawrence)\b",
+    r"|host-3)\b",
     re.IGNORECASE,
 )
 # A repository variable naming one trusted runner (vars.CI_NIGHTLY_TRUSTED_RUNNER and the like).
@@ -1084,7 +1084,7 @@ class RunsOnFallbackTests(unittest.TestCase):
         self.assertIsNotNone(POOL_FALLBACK.search(" || 'blacksmith-6vcpu-macos-26'"))
         self.assertIsNotNone(POOL_FALLBACK.search(" || vars.MACOS_RUNNER_26 || 'x'"))
         self.assertTrue(SINGLE_HOST.search("glaeda-runner-cmux15"))
-        self.assertTrue(SINGLE_HOST.search("runs-on: cmux22"))
+        self.assertTrue(SINGLE_HOST.search("runs-on: host-14"))
         self.assertFalse(SINGLE_HOST.search("glaeda-side-std-xcode-26.6"))
         self.assertFalse(SINGLE_HOST.search("blacksmith-6vcpu-macos-26"))
         # The large-Mac rule: a literal last resort fails; a picker's answer, or a 6 vCPU last resort, passes.

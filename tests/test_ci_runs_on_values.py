@@ -82,8 +82,8 @@ class Expressions(unittest.TestCase):
         self.assertEqual(self.bad("a && (needs.p.outputs.ok && vars.CI_IOS_INTERNAL_RUNNER || 'x')"), [])
 
     def test_single_host_values(self) -> None:
-        for value in ("glaeda-runner-cmux15-glaeda", "GLAEDA-RUNNER-cmux7s-mac-mini-nightly-next", "cmux22",
-                      "cmuxs-mac-mini-6", " glaeda-runner-x "):
+        for value in ("glaeda-runner-cmux15-glaeda", "GLAEDA-RUNNER-cmux7s-mac-mini-nightly-next", "host-14",
+                      "host-8", " glaeda-runner-x "):
             self.assertTrue(check.single_host(value), value)
         for value in ("", "glaeda-trusted-next-nightly", "glaeda-std-xcode-26.6", "blacksmith-6vcpu-macos-26",
                       "1", '{"probe": ""}', "glaeda-ios-internal-next-pool"):
@@ -139,17 +139,17 @@ class Hosts(unittest.TestCase):
     """The live half counts the hosts that serve each variable-derived label set."""
 
     def test_runner_hosts(self) -> None:
-        for name, host in (("cmux15-glaeda", "cmux15"), ("cmux15-glaeda-1", "cmux15"),
-                           ("cmux7s-mac-mini-glaeda-nightly-next", "cmux7s-mac-mini"),
-                           ("cmuxs-mac-mini-6-glaeda-2", "cmuxs-mac-mini-6"),
-                           ("cmux7s-mac-mini-nightly-ops-1", "cmux7s-mac-mini"), ("CMUX15-Glaeda", "cmux15"),
+        for name, host in (("cmux15-glaeda", "host-12"), ("cmux15-glaeda-1", "host-12"),
+                           ("cmux7s-mac-mini-glaeda-nightly-next", "host-4"),
+                           ("cmuxs-mac-mini-6-glaeda-2", "host-8"),
+                           ("cmux7s-mac-mini-nightly-ops-1", "host-4"), ("CMUX15-Glaeda", "host-12"),
                            ("some-runner", "some-runner")):
             self.assertEqual(check.runner_host(name), host, name)
 
     def test_a_pool_one_host_serves_fails_and_two_hosts_pass(self) -> None:
         found = counted("vars.CI_SEED_TRUSTED_POOL || 'blacksmith-6vcpu-macos-26'", ONE_HOST)
         self.assertEqual(len(found), 1, found)
-        self.assertIn("vars.CI_SEED_TRUSTED_POOL asks for ['glaeda-trusted-std-xcode-26.6'], which only host cmux15",
+        self.assertIn("vars.CI_SEED_TRUSTED_POOL asks for ['glaeda-trusted-std-xcode-26.6'], which only host host-12",
                       found[0])
         self.assertIn("cmux15-glaeda, cmux15-glaeda-1", found[0])
         self.assertIn("b:w.yml build", found[0])
@@ -161,7 +161,7 @@ class Hosts(unittest.TestCase):
         found = counted(PAIR, ONE_HOST)
         self.assertEqual(len(found), 1, found)
         self.assertIn("vars.CI_SEED_TRUSTED_POOL + vars.CI_NIGHTLY_TRUSTED_RUNNER asks for "
-                      "['glaeda-runner-cmux15-glaeda', 'glaeda-trusted-std-xcode-26.6'], which only host cmux15", found[0])
+                      "['glaeda-runner-cmux15-glaeda', 'glaeda-trusted-std-xcode-26.6'], which only host host-12", found[0])
         # A second host with only the pool label (or only the runner label) does not serve the pair.
         split = ONE_HOST + [runner("cmux7s-mac-mini-glaeda", POOL), runner("cmux9-glaeda", PAIR_RUNNER)]
         self.assertEqual(len(counted(PAIR, split)), 1)
@@ -213,7 +213,7 @@ class LiveMain(unittest.TestCase):
     def test_one_host_fails_and_two_hosts_pass(self) -> None:
         code, out = self.run_main(self.counting(ONE_HOST))
         self.assertEqual(code, 1, out)
-        self.assertIn("which only host cmux15 serves", out)
+        self.assertIn("which only host host-12 serves", out)
         both = ONE_HOST + [runner("cmux7s-mac-mini-glaeda-nightly-next", POOL, PAIR_RUNNER)]
         self.assertEqual(self.run_main(self.counting(both)), (0, "runs-on values: ok (1 branch(es))\n"))
 

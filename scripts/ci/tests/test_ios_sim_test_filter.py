@@ -52,7 +52,7 @@ def run(test_tree, *items):
         if test_tree is not None:
             path.write_text(json.dumps(test_tree))
         done = subprocess.run(
-            [sys.executable, "-I", str(SCRIPT), str(path), *items], capture_output=True, text=True
+            [sys.executable, "-I", str(SCRIPT), str(path), *items], capture_output=True, text=True, stdin=subprocess.DEVNULL
         )
     return done.returncode, done.stdout + done.stderr
 
@@ -153,8 +153,8 @@ class FilterTests(unittest.TestCase):
             alone.write_text(json.dumps(tree(measured)))
             item = "CmuxMobileLiveTests/DaemonTerminalSessionTests"
             both = subprocess.run([sys.executable, "-I", str(SCRIPT), str(main), "--also", str(alone), item],
-                                  capture_output=True, text=True)
-            only_main = subprocess.run([sys.executable, "-I", str(SCRIPT), str(main), item], capture_output=True, text=True)
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            only_main = subprocess.run([sys.executable, "-I", str(SCRIPT), str(main), item], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(both.returncode, 0, both.stdout + both.stderr)
         self.assertEqual(only_main.returncode, 1, only_main.stdout)
 

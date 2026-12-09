@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nightly_workflow_text import expand as nightly_expand  # noqa: E402
-from test_ci_fork_runner_routing import parse_expression  # noqa: E402
+from fork_runner_routing import parse_expression  # noqa: E402
 from test_nightly_trusted_routing import evaluate  # noqa: E402
 import workflow_jobs  # noqa: E402
 
@@ -76,7 +76,7 @@ VARS = {
     "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER": ("glaeda-nightly-std-xcode-26.6", ""),
     "vars.CI_SIDE_LANE_RUNNER": ("glaeda-side-std-xcode-26.6", ""),
     "vars.CI_NIGHTLY_SIGN_RUNNER": ("glaeda-trusted-next-signing", ""),
-    # The one-mini nightly (tests/test_nightly_one_mini.py): cmux15's nightly-only labels, or unset.
+    # The one-mini nightly (tests/test_nightly_one_mini.py): host-12's nightly-only labels, or unset.
     "vars.CI_NIGHTLY_MINI": ("glaeda-nightly-mini", ""),
     "vars.CI_NIGHTLY_MINI_BUILDER": ("glaeda-nightly-mini-builder", ""),
     "vars.CI_NIGHTLY_SIGNING_POOL": ("glaeda-trusted-next-signing", ""),

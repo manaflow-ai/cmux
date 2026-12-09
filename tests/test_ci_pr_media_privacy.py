@@ -60,7 +60,7 @@ class FindingsTests(unittest.TestCase):
             "- сmux7's Maс mini",
             "• сmux7's Mас mini",
             "стиx7's Mac mini",
-            "cmux@cmux7s-Mac-mini cmux %",
+            "cmux@host-4 cmux %",
             "сmux@cmuxs-Maс-mini-4 cmux %",
             "• /Users/cmux",
             "ssh leo@manaflow.ai",
@@ -201,7 +201,7 @@ def fake_ocr(local: Path) -> list[str]:
     """Reads a "leak" file as a fleet prompt and a "broken" one as an OCR failure."""
     if "broken" in local.name:
         raise RuntimeError("OCR exited 4")
-    return ["cmux@cmux7s-Mac-mini ~ %"] if "leak" in local.name else ["ok"]
+    return ["cmux@host-4 ~ %"] if "leak" in local.name else ["ok"]
 
 
 class CheckFilesTests(unittest.TestCase):
@@ -238,7 +238,7 @@ class CheckFilesTests(unittest.TestCase):
         lookup = mock.Mock(return_value={10: "teammate"})
         with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(privacy.Refused) as raised:
             privacy.check_upload([("10/notes.html", self.file("notes.html", "ssh glow-box")),
-                                  ("10/prompt.md", self.file("prompt.md", "cmux@cmux7s-Mac-mini %"))],
+                                  ("10/prompt.md", self.file("prompt.md", "cmux@host-4 %"))],
                                  env=env, ocr=None, lookup=lookup)
         said = err.getvalue() + str(raised.exception)
         self.assertIn("10/notes.html shows a personal machine or account name; refused", said)
@@ -330,7 +330,7 @@ class RepoCase(unittest.TestCase):
         git("init", "-q", "-b", privacy.BRANCH, str(self.work), cwd=self.root)
         git("remote", "add", "origin", str(self.remote), cwd=self.work)
         self.ocr = self.root / "ocr.sh"
-        self.ocr.write_text('#!/bin/sh\ncase "$1" in *leak*) echo "cmux@cmux7s-Mac-mini ~ %" ;; *) echo ok ;; esac\n')
+        self.ocr.write_text('#!/bin/sh\ncase "$1" in *leak*) echo "cmux@host-4 ~ %" ;; *) echo ok ;; esac\n')
         self.ocr.chmod(0o755)
 
     def commit(self, files: dict[str, str]) -> str:
@@ -502,7 +502,7 @@ def load_script(name: str, path: Path):
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 # A local file holding LEAK reads as a fleet prompt to the fake OCR below.
-FAKE_OCR = '#!/bin/sh\nif grep -q LEAK "$1"; then echo "cmux@cmux7s-Mac-mini ~ %"; else echo ok; fi\n'
+FAKE_OCR = '#!/bin/sh\nif grep -q LEAK "$1"; then echo "cmux@host-4 ~ %"; else echo ok; fi\n'
 
 
 class FeatWriterCase(unittest.TestCase):
@@ -814,7 +814,7 @@ class GatePreflightTests(unittest.TestCase):
     def test_no_terms_list_stops_the_publish(self) -> None:
         for terms in ("", "   ", "[]", '["io"]'):
             with self.subTest(terms=terms), self.assertRaises(SystemExit):
-                self.preflight(PR_MEDIA_PRIVATE_TERMS=terms, PR_MEDIA_PRIVACY_OCR=self.ocr("cmux@cmux-mac-mini"))
+                self.preflight(PR_MEDIA_PRIVATE_TERMS=terms, PR_MEDIA_PRIVACY_OCR=self.ocr("cmux@host-11"))
 
     def test_no_ocr_tool_stops_the_publish(self) -> None:
         with self.assertRaises(SystemExit) as raised:

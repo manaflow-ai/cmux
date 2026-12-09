@@ -724,6 +724,17 @@ class ReadTests(unittest.TestCase):
         MODULE._BRANCHES.clear()
         self.assertEqual(MODULE.existing_sha("o/r", "pr-media", "12/late.png"), origin.blob("12/late.png"))
 
+    def test_a_cache_clone_that_lost_its_head_is_cloned_again(self):
+        # Nightly reel reds 2026-12-08: a clone dir left without HEAD failed every later upload on the host
+        # with "Directory not empty" when the fresh clone was renamed onto it.
+        origin = Origin(self, existing=["12/shot.png"])
+        clone = origin.root / "cache" / "o_r.git"
+        (clone / "objects" / "pack").mkdir(parents=True)
+        (clone / "objects" / "pack" / "stale.pack").write_bytes(b"stale")
+        self.assertEqual(MODULE.existing_sha("o/r", "pr-media", "12/shot.png"), origin.blob("12/shot.png"))
+        self.assertTrue((clone / "HEAD").is_file())
+        self.assertFalse((clone / "objects" / "pack" / "stale.pack").exists())
+
     def test_a_path_that_climbs_out_is_refused(self):
         Origin(self)
         for path in ("../x.png", "a//b.png", "/abs.png", ""):
@@ -1435,7 +1446,7 @@ class PrivacyTests(unittest.TestCase):
             self.ocr_calls.append(local.name)
             data = local.read_bytes()
             # TERM: a frame showing the private-terms list's "glow-box".
-            return ["cmux@cmux7s-Mac-mini ~ %"] if b"LEAK" in data else ["ssh glow-box"] if b"TERM" in data else ["ok"]
+            return ["cmux@host-4 ~ %"] if b"LEAK" in data else ["ssh glow-box"] if b"TERM" in data else ["ok"]
 
         def lookup(numbers):
             self.lookups.append(numbers)
@@ -1581,7 +1592,7 @@ class PrivacyTests(unittest.TestCase):
 class HelpTests(unittest.TestCase):
     def test_the_script_runs_and_documents_itself(self):
         done = subprocess.run([sys.executable, str(ROOT / "scripts/pr-media.py"), "--help"],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("--pr", done.stdout)
         self.assertIn("pr-media", done.stdout)

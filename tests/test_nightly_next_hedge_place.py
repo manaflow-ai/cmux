@@ -20,7 +20,7 @@ assert spec.loader is not None
 spec.loader.exec_module(place_mod)
 
 ULTRA = '["glaeda-trusted-next-signing","glaeda-runner-ultra1-glaeda"]'
-CMUX15 = '["glaeda-trusted-next-signing","glaeda-runner-cmux15-glaeda"]'
+host-12 = '["glaeda-trusted-next-signing","glaeda-runner-cmux15-glaeda"]'
 OBSERVED = datetime(2026, 12, 7, 21, 57, tzinfo=timezone.utc)
 
 
@@ -37,16 +37,16 @@ def phase(name: str, *, age: int = 0, conclusion=None) -> dict:
 
 class Place(unittest.TestCase):
     def test_keeps_the_hedge_pick_when_the_build_is_elsewhere(self):
-        self.assertEqual(place_mod.place("cmux30", "cmux15", CMUX15, "ultra1", ULTRA)[:2], ("ultra1", ULTRA))
+        self.assertEqual(place_mod.place("host-17", "host-12", host-12, "host-20", ULTRA)[:2], ("host-20", ULTRA))
 
     def test_build_on_the_hedge_mac_moves_the_hedge_to_the_build_pick(self):
-        # run 47196140840: the build landed on ultra1, the hedge's Mac, and waited 496 s for its own hedge.
-        self.assertEqual(place_mod.place("ultra1", "cmux15", CMUX15, "ultra1", ULTRA)[:2], ("cmux15", CMUX15))
+        # run 47196140840: the build landed on host-20, the hedge's Mac, and waited 496 s for its own hedge.
+        self.assertEqual(place_mod.place("host-20", "host-12", host-12, "host-20", ULTRA)[:2], ("host-12", host-12))
 
     def test_no_hedge_when_no_other_picked_mac(self):
-        self.assertEqual(place_mod.place("ultra1", "ultra1", ULTRA, "ultra1", ULTRA)[:2], ("", ""))
+        self.assertEqual(place_mod.place("host-20", "host-20", ULTRA, "host-20", ULTRA)[:2], ("", ""))
         fallback = '["glaeda-trusted-next-signing"]'
-        self.assertEqual(place_mod.place("ultra1", "cmux15", fallback, "ultra1", ULTRA)[:2], ("", ""))
+        self.assertEqual(place_mod.place("host-20", "host-12", fallback, "host-20", ULTRA)[:2], ("", ""))
 
     def test_a_label_alone_is_never_a_hedge_pin(self):
         self.assertFalse(place_mod.runner_pin('["glaeda-trusted-next-signing"]'))
@@ -66,7 +66,7 @@ class Wait(unittest.TestCase):
             return answer
         with tempfile.NamedTemporaryFile("r+", suffix=".out") as out:
             env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_OUTPUT": out.name,
-                   "PICK": json.dumps({"host": "cmux15", "pin": CMUX15, "hedge_host": "ultra1", "hedge_pin": ULTRA,
+                   "PICK": json.dumps({"host": "host-12", "pin": host-12, "hedge_host": "host-20", "hedge_pin": ULTRA,
                                        "attempt": "2"}),
                    **(env_extra or {})}
             self.assertEqual(place_mod.main(env, get=get, sleep=lambda _s: None), 0)
@@ -80,7 +80,7 @@ class Wait(unittest.TestCase):
             jobs(), jobs("ultra1-glaeda-1", "in_progress", steps=[running]),
             jobs("ultra1-glaeda-1", "in_progress", steps=[phase(release, conclusion="failure")]),
         ])
-        self.assertEqual((values["host"], values["pin"]), ("cmux15", CMUX15))
+        self.assertEqual((values["host"], values["pin"]), ("host-12", host-12))
         self.assertIn("failed Build nightly app", values["reason"])
         self.assertEqual(len(calls), 3)
         self.assertTrue(all(c.startswith("repos/o/r/actions/runs/7/attempts/2/jobs") for c in calls))
@@ -106,7 +106,7 @@ class Wait(unittest.TestCase):
             with self.subTest(stalled=stalled):
                 primary = jobs("ultra1-glaeda-1", "in_progress", steps=[phase(stalled, age=limit)])
                 host, why = place_mod.wait_for_one(lambda _p: primary, "o/r", "7", "2", now=lambda: OBSERVED)
-                self.assertEqual(host, "ultra1")
+                self.assertEqual(host, "host-20")
                 self.assertIn(f"still in {stalled}", why)
 
     def test_failed_signing_after_healthy_release_skips_the_hedge(self):
@@ -190,12 +190,20 @@ class Wiring(unittest.TestCase):
         verdict = text[text.index("\n  nightly-next-hedge-verdict:\n"):]
         self.assertIn("needs.nightly-next-hedge.result != 'skipped'", verdict.split("steps:", 1)[0])
 
-    def test_the_pick_runs_beside_resolve(self):
+    def test_the_pick_waits_for_the_source_reservation(self):
+        # The pick ran beside resolve from cmux#74089 until cmux#76932 ("Serialize automatic Nightly Next signing by
+        # resolved source"): two runs of one source chose different signers before either wrote its appcast, so the
+        # pick now comes after admit-nightly-next-source reserves the resolved build SHA, and skips a source already
+        # published or superseded instead of holding a signer for it.
         text = WORKFLOW.read_text()
         job = text[text.index("\n  pick-nightly-next-signer:\n"):]
         job = job[:job.index("\n  nightly-next-pkg:\n")]
         needs = job.split("needs:", 1)[1].split("\n", 1)[0]
-        self.assertNotIn("resolve-nightly-cmux-tui-client", needs)
+        self.assertIn("admit-nightly-next-source", needs)
+        condition = job.split("if:", 1)[1].split("\n    runs-on:", 1)[0]
+        self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true'", condition)
+        self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'", condition)
+        self.assertIn("needs.admit-nightly-next-source.outputs.published != 'true'", condition)
         one = text[text.index("\n  nightly-next-one:\n"):]
         one = one[:one.index("\n    runs-on:")]
         self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'", one)

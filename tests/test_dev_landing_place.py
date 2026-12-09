@@ -98,29 +98,29 @@ class PickerTests(unittest.TestCase):
         return result, len(reads)
 
     def test_host_and_static_label_match_glaeda(self):
-        self.assertEqual(place.host_of("cmux14-glaeda-2"), "cmux14")
-        self.assertEqual(place.host_of("cmuxs-mac-mini-5-glaeda-3"), "cmuxs-mac-mini-5")
-        self.assertEqual(place.host_of("cmux15-glaeda"), "cmux15")
+        self.assertEqual(place.host_of("cmux14-glaeda-2"), "host-13")
+        self.assertEqual(place.host_of("cmuxs-mac-mini-5-glaeda-3"), "host-9")
+        self.assertEqual(place.host_of("cmux15-glaeda"), "host-12")
         self.assertEqual(place.static_label("CMUX14-glaeda-1"), "glaeda-runner-cmux14-glaeda-1")
 
     def test_the_nearest_free_host_is_pinned(self):
         runners = [root_runner("cmux14-glaeda-1"), root_runner("cmux12s-mac-mini-glaeda-1"),
                    runner("cmux13-glaeda-4", SIDE)]
-        holders = {"cmux14": [holder("cmux14", self.history.commits[2], "2026-10-26T10:00:00Z")],
-                   "cmux12s-mac-mini": [holder("cmux12s-mac-mini", self.history.commits[8], "2026-10-26T09:00:00Z")]}
+        holders = {"host-13": [holder("host-13", self.history.commits[2], "2026-10-26T10:00:00Z")],
+                   "host-6": [holder("host-6", self.history.commits[8], "2026-10-26T09:00:00Z")]}
         result, _ = self.run_place(runners, holders)
         self.assertEqual(json.loads(result["runs_on"]), [ROOT_LABEL, "glaeda-runner-cmux12s-mac-mini-glaeda-1"])
-        self.assertEqual((result["pool"], result["host"], result["gap"]), ("owned", "cmux12s-mac-mini", "1"))
+        self.assertEqual((result["pool"], result["host"], result["gap"]), ("owned", "host-6", "1"))
         self.assertEqual(result["runner_label"], ROOT_LABEL)
 
     def test_only_trusted_feat_cmux_next_records_count_and_the_newest_wins(self):
         commits = self.history.commits
-        records = [holder("cmux14", commits[9], "2026-10-26T12:00:00Z", branch="attacker-branch"),
-                   holder("cmux14", commits[9], "2026-10-26T12:00:00Z", repo="999"),
-                   holder("cmux14", commits[9], "2026-10-26T12:00:00Z", expired=True),
-                   holder("cmux14", commits[3], "2026-10-26T11:00:00Z"),
-                   holder("cmux14", commits[1], "2026-10-26T10:00:00Z")]
-        self.assertEqual(place.holder_sha(records, "cmux14", REPO_ID), commits[3])
+        records = [holder("host-13", commits[9], "2026-10-26T12:00:00Z", branch="attacker-branch"),
+                   holder("host-13", commits[9], "2026-10-26T12:00:00Z", repo="999"),
+                   holder("host-13", commits[9], "2026-10-26T12:00:00Z", expired=True),
+                   holder("host-13", commits[3], "2026-10-26T11:00:00Z"),
+                   holder("host-13", commits[1], "2026-10-26T10:00:00Z")]
+        self.assertEqual(place.holder_sha(records, "host-13", REPO_ID), commits[3])
         self.assertEqual(place.holder_sha(records, "cmux12", REPO_ID), "")
 
     def test_a_newer_holder_counts_its_distance_too(self):
@@ -171,7 +171,7 @@ class PickerTests(unittest.TestCase):
         taken, busy = place.in_flight(runs, lambda run_id: jobs[run_id], "10", now)
         self.assertEqual((taken, busy), ({place.static_label("cmux14-glaeda-1")}, {"cmux12"}))
         runners = [root_runner("cmux14-glaeda-1"), root_runner("cmux12-glaeda-1"), root_runner("cmux11-glaeda-1")]
-        holders = {host: [holder(host, self.history.commits[8], "2026-10-26T10:00:00Z")] for host in ("cmux14", "cmux12")}
+        holders = {host: [holder(host, self.history.commits[8], "2026-10-26T10:00:00Z")] for host in ("host-13", "cmux12")}
         result = place.place(self.env(), lambda: runners, lambda host: holders.get(host, []), lambda: (taken, busy),
                              sleep=lambda seconds: None, clock=lambda: 0.0)
         self.assertEqual(json.loads(result["runs_on"]), [ROOT_LABEL, place.static_label("cmux11-glaeda-1")])
@@ -191,7 +191,7 @@ class PickerTests(unittest.TestCase):
         def gap(*args):
             return subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/dev_landing_place.py"), "gap", *args],
                                   capture_output=True, text=True, check=True,
-                                  env=git_fixture_env.fixture_env({"GAP_REMOTE": self.history.path, "PATH": "/usr/bin:/bin"})).stdout.strip()
+                                  env=git_fixture_env.fixture_env({"GAP_REMOTE": self.history.path, "PATH": "/usr/bin:/bin"}), stdin=subprocess.DEVNULL).stdout.strip()
         commits = self.history.commits
         self.assertEqual(gap(commits[6], commits[9]), "3")
         self.assertEqual(gap(commits[9], commits[9]), "0")
@@ -518,8 +518,8 @@ class HolderScriptTests(unittest.TestCase):
         self.assertEqual((printed.stdout, out.exists()), ("", False))
         report.write_text("mode=host\nderived_data=/x\nprevious_sha=\n")
         printed = subprocess.run([script, str(report), str(out)], capture_output=True, text=True, check=True, env=env)
-        self.assertEqual(printed.stdout, "holder=cmux14\n")
-        self.assertEqual(json.loads((out / "holder.json").read_text())["host"], "cmux14")
+        self.assertEqual(printed.stdout, "holder=host-13\n")
+        self.assertEqual(json.loads((out / "holder.json").read_text())["host"], "host-13")
 
 
 if __name__ == "__main__":

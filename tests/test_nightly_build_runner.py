@@ -35,7 +35,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(Path(__file__).parent))
 
 import nightly_build_runner as picker  # noqa: E402
-from test_ci_fork_runner_routing import parse_expression  # noqa: E402
+from fork_runner_routing import parse_expression  # noqa: E402
 from test_nightly_trusted_routing import DOC, evaluate  # noqa: E402
 import workflow_jobs  # noqa: E402
 
@@ -182,7 +182,7 @@ class DedicatedRoute(unittest.TestCase):
                 self.assertEqual(clock.sleeps, [])
 
     def test_a_pool_runner_carrying_the_label_is_not_the_builder(self) -> None:
-        # Run 40593692340 (2026-10-27): cmux15's trusted pool runners still carried the label beside
+        # Run 40593692340 (2026-10-27): host-12's trusted pool runners still carried the label beside
         # the dedicated builder, read as "online and idle", and refused the build at "Set up runner"
         # on attempts 1 and 2 (capacity units, then the attempt-1-only rule).
         pool_runner = runner("self-hosted", "macOS", "glaeda-mini", "glaeda-trusted", DEDICATED)
@@ -730,7 +730,7 @@ class Workflow(unittest.TestCase):
                                 ({**default, "nightly_next_loop_retry": "1"}, False)):
             with self.subTest(inputs=inputs):
                 result = subprocess.run(["bash", "-c", step["run"]], capture_output=True, text=True,
-                                        env={**env, "PROBE_INPUTS": json.dumps(inputs)})
+                                        env={**env, "PROBE_INPUTS": json.dumps(inputs)}, stdin=subprocess.DEVNULL)
                 self.assertEqual(result.returncode == 0, allowed, result.stderr)
 
     def test_xcode_verification_only_schedules_the_current_marked_route(self) -> None:
