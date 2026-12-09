@@ -35,7 +35,9 @@ extension ChatTranscriptList {
         knob.grabbed = { [weak self] in self?.placeGrabbed?() }
         knob.released = { [weak self] in
             // The list is where it got to; a page on its way still lands at the place asked for.
-            guard let self, !self.placeSeeks else { return }
+            guard let self else { return }
+            if self.placePursues { self.endPursuit() }
+            guard !self.placeSeeks else { return }
             self.wantedPlace = nil
         }
         refreshIndicator()
@@ -91,11 +93,16 @@ extension ChatTranscriptList {
         let place = min(max(asked, 0), 1)
         wantedPlace = place
         placeReached = false
-        // A reload or a seek's page is on its way: the place is gone to when it is in (`placeApplied`).
-        guard loaded, !reloading, !placeSeeks else { return }
         let turn = geometry.row
         // The top of the screen from the top of the whole chat, and from the top of the rows held.
         let top = place * geometry.range
+        if placePursues {
+            // The finger moved on: the pages are read toward where it is now.
+            pursuedTurns = Int(top / turn)
+            return pursuePlace()
+        }
+        // A reload or a seek's page is on its way: the place is gone to when it is in (`placeApplied`).
+        guard loaded, !reloading, !placeSeeks else { return }
         let scrolled = top - turn * CGFloat(geometry.before)
         let page = CGFloat(Self.seekPageTurns) * turn
         if scrolled >= -0.5, scrolled <= max(0, geometry.content - geometry.visible) + 0.5 {
@@ -112,15 +119,12 @@ extension ChatTranscriptList {
                 case .refused: break
                 }
             }
-            // The pages before the rows are read toward the place. The screen goes to the rows'
-            // first only every few pages, once a page is wholly in: going there with each reload
-            // drew a screen of new rows several times a frame (57 to 120 frames over 33 ms on the
-            // way to a place among the Mac's turns).
-            guard steadyWaitingTurns == 0 else { return }
-            if store.turnsOnDisk == 0, store.hasEarlierHistory, !store.isLoadingEarlier,
-               let reader = turnsOnScreen()?.first, let above = store.shownTurns.firstIndex(where: { $0.id == reader }),
-               above < Self.placePagesAhead * Self.seekPageTurns {
-                return store.loadEarlier()
+            // Among the Mac's turns: the pages are read toward the place with the list left as it
+            // is (`pursuePlace`), and it opens there once they are read.
+            if store.turnsOnDisk == 0, store.earlierOnMac, store.hasEarlierHistory, Int(top / turn) < measure.onMac {
+                placePursues = true
+                pursuedTurns = Int(top / turn)
+                return pursuePlace()
             }
             return show(rowsFrom: 0)
         }
@@ -138,9 +142,33 @@ extension ChatTranscriptList {
         show(rowsFrom: geometry.content)
     }
 
-    /// Pages read before the rows on the way to a place among the Mac's turns before the screen
-    /// goes to the rows' first (and the turns it left go to disk).
-    static let placePagesAhead = 3
+    /// The pages before the window are read from the Mac toward the place asked for, while the
+    /// finger holds the indicator. The list is not touched on the way (`reload` comes here
+    /// instead): put in above rows on screen, each page cost a slow frame, and going to each
+    /// one's first row drew a screen of rows several times a frame. The turns the window leaves
+    /// behind go to disk. Once the place is among the turns read, the list opens there, as it
+    /// does where a seek's page lands.
+    func pursuePlace() {
+        guard placePursues else { return }
+        guard wantedPlace != nil, let measure = placeMeasure, placeIsHeld else { return endPursuit() }
+        guard !store.isLoadingEarlier else { return }
+        let onMac = measure.turnsOnMac(seen: store.turnsSeen, share: store.source.earlierShare, more: store.earlierOnMac, held: true)
+        guard store.earlierOnMac, store.hasEarlierHistory, store.turnsOnDisk == 0,
+              pursuedTurns < onMac else { return endPursuit() }
+        if store.shownTurns.count > AgentChatStore.windowTrigger, let oldest = store.shownTurns.first?.id {
+            store.spillNewer(below: oldest, keeping: AgentChatStore.newerKeep)
+        }
+        store.loadEarlier()
+    }
+
+    /// The place is among the turns read (or the finger let go): the list takes the window as it is now.
+    func endPursuit() {
+        guard placePursues else { return }
+        placePursues = false
+        seekLands = true
+        placeSeeks = true
+        reload()
+    }
 
     private enum SeekStart { case started, busy, refused }
 
@@ -172,7 +200,7 @@ extension ChatTranscriptList {
     }
 
     /// The list is where the indicator sent it (the bench waits for this before it reads the place).
-    var placeSettled: Bool { !placeSeeks && (wantedPlace == nil || placeReached) }
+    var placeSettled: Bool { !placeSeeks && !placePursues && (wantedPlace == nil || placeReached) }
 
     /// After a reload: a place the list has not reached yet is gone to with the rows now held,
     /// while a finger holds it there. A place reached is left alone (the reload held the reader's
