@@ -2,8 +2,10 @@ import AppKit
 import CmuxNextActions
 import CmuxNextBridge
 @testable import CmuxNextApp
+import CmuxNextAppCore
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextLayout
 @testable import CmuxNextSettings
 @testable import CmuxNextSidebar
 import Foundation
@@ -143,5 +145,72 @@ struct NewWorkspaceFromFoldedGroupTests {
         #expect(atThePress == true, "the command line's New Workspace opened the folded group at the press")
         #expect(after == true, "the command line's New Workspace opened the folded group")
         #expect(drawnMembers == 0, "a member of the folded group is drawn")
+    }
+}
+
+/// The rule behind it, without a daemon: which creates open which folded groups. The rows are the reveal tests': group
+/// Outer (folded, member o1) with its subgroup Inner (folded, member deep) among loose rows. Each case counts the
+/// groups that are open after the create's one read of its place (`WorkspaceSpawn.placement`).
+@MainActor struct NewWorkspaceOpensFoldedGroupsTests {
+    private static func model() -> SidebarModel {
+        SidebarModel(sections: SidebarRevealInSidebarTests.sections(), activeWorkspaceID: WorkspaceID("deep"))
+    }
+
+    private static func open(_ model: SidebarModel) -> [String] {
+        ["outer", "inner"].filter { model.group(GroupID($0))?.isCollapsed == false }
+    }
+
+    @Test func theFoldedGroupsOverTheCurrentWorkspaceOpenAndNoOther() throws {
+        let machine = try #require(Self.model().workspace(WorkspaceID("deep"))?.machineID)
+        func opened(from current: String, on machine: MachineID) -> [String] {
+            let model = Self.model()
+            model.openGroups(forNewWorkspaceOn: machine, from: WorkspaceID(current))
+            return Self.open(model)
+        }
+        #expect(opened(from: "deep", on: machine) == ["outer", "inner"], "a nested group opens with the group above it")
+        #expect(opened(from: "o1", on: machine) == ["outer"], "the subgroup the workspace is not in stays folded")
+        #expect(opened(from: "a1", on: machine).isEmpty, "a loose workspace opens nothing")
+        #expect(opened(from: "gone", on: machine).isEmpty, "a workspace the sidebar does not list opens nothing")
+        #expect(opened(from: "deep", on: MachineID("another-machine")).isEmpty, "a new workspace on another machine does not join the group")
+
+        // An archived workspace keeps the place a new one had from it: its folded group stays folded.
+        let archived = SidebarRevealInSidebarTests.group("kept", [SidebarRevealInSidebarTests.ws("old-member", archived: true)])
+        let model = SidebarModel(sections: [CmuxNextSidebar.SidebarSection(kind: .machine(SidebarRevealInSidebarTests.local), nodes: [archived])],
+                                 activeWorkspaceID: WorkspaceID("old-member"))
+        model.openGroups(forNewWorkspaceOn: machine, from: WorkspaceID("old-member"))
+        #expect(model.group(GroupID("kept"))?.isCollapsed == true, "an archived workspace's group stays folded")
+    }
+
+    @Test func onlyAPersonsOwnNewWorkspacePlacedFromTheCurrentOneOpensThem() throws {
+        let machine = try #require(Self.model().workspace(WorkspaceID("deep"))?.machineID)
+        func opened(_ spawn: WorkspaceSpawn, _ placement: NewWorkspacePlacement, window: String? = "w", on machine: MachineID?) -> Int {
+            let model = Self.model()
+            _ = spawn.placement(setting: NewWorkspaceDefaultSlot(placement: placement, current: "deep"), opening: "new", in: window,
+                                tells: WindowCloseSelection(), on: machine, rows: model)
+            return Self.open(model).count
+        }
+        let person = WorkspaceSpawn(newTabPage: true)
+        var counts: [String] = []
+        for placement in NewWorkspacePlacement.allCases {
+            let count = opened(person, placement, on: machine)
+            counts.append("\(placement.rawValue)=\(count)")
+            #expect(count == 2, "a person's New Workspace under \(placement.rawValue) opens both groups over the current workspace")
+        }
+        var ownSlot = person; ownSlot.slot = .below("a1")
+        var section = person; section.placesFromCurrent = false
+        let copy = WorkspaceSpawn(cwd: "/tmp", name: "copy")
+        let none = [
+            ("ownSlot", opened(ownSlot, .top, on: machine)),
+            ("sectionTop", opened(section, .top, on: machine)),
+            ("copy", opened(copy, .afterCurrent, on: machine)),
+            ("notConnected", opened(person, .top, on: nil)),
+            ("noWindow", opened(person, .top, window: nil, on: machine)),
+            ("commandLine", ActionRunScope.carrying(ActionRunScope(origin: .cli, allowsViewChange: true)) { opened(person, .top, on: machine) }),
+            ("noViewChange", ActionRunScope.carrying(ActionRunScope(origin: .user, allowsViewChange: false)) { opened(person, .top, on: machine) }),
+        ]
+        print("NEW-OPENS-FOLDS person \(counts.joined(separator: " ")) other \(none.map { "\($0.0)=\($0.1)" }.joined(separator: " "))")
+        for (name, count) in none { #expect(count == 0, "\(name) opened \(count) folded groups") }
+        // The after-current setting still places a section's create after the current workspace, in its group.
+        #expect(opened(section, .afterCurrent, on: machine) == 2)
     }
 }

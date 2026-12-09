@@ -92,11 +92,24 @@ public struct WorkspaceSpawn: Sendable {
     /// One read of the placement `setting` for the create of `key` into `window`: tells the close-selection `rule` of
     /// the relation the create starts (``closeRelation(setting:)``), before the window can show it, and returns
     /// ``placement(setting:)``. A second read of the setting is a second walk of the sidebar's rows.
+    ///
+    /// A create that starts a relation is a person's own New Workspace (the key, the +, the menu, the palette). While
+    /// its row keeps the current anchor it joins that workspace's group under every setting, so `rows`, the window's
+    /// sidebar, first opens the folded groups that hide that workspace
+    /// (``SidebarModel/openGroups(forNewWorkspaceOn:from:)``): the new row shows. `machine` is the new workspace's;
+    /// nil (its daemon is not connected: the create fails) opens nothing. Every other create (the command line, an
+    /// agent, a script, a move, a duplicate) starts no relation and leaves a folded group folded.
     @MainActor
-    public func placement(setting: NewWorkspaceDefaultSlot, opening key: String, in window: String?,
-                          tells rule: WindowCloseSelection) -> (row: NewWorkspaceDefaultSlot?, rule: NewWorkspaceDefaultSlot?) {
-        if let window { rule.expect(key, in: window, relation: closeRelation(setting: setting)) }
-        return placement(setting: setting)
+    public func placement(setting: NewWorkspaceDefaultSlot, opening key: String, in window: String?, tells rule: WindowCloseSelection,
+                          on machine: CmuxNextSidebar.MachineID? = nil,
+                          rows: SidebarModel? = nil) -> (row: NewWorkspaceDefaultSlot?, rule: NewWorkspaceDefaultSlot?) {
+        let relation = closeRelation(setting: setting)
+        if let window { rule.expect(key, in: window, relation: relation) }
+        let placed = placement(setting: setting)
+        if window != nil, relation != .none, let machine, let current = placed.row?.current {
+            rows?.openGroups(forNewWorkspaceOn: machine, from: SidebarWorkspaceID(current))
+        }
+        return placed
     }
 
     /// The close-selection relation this create into a window starts (plans/cmux-next/close-focus.md, "One
