@@ -5086,8 +5086,7 @@
     "warning": "NEXT NIGHTLYビルドにはバグや未完成の機能が含まれる場合があります。問題が発生した場合は<githubLink>GitHub</githubLink>または<discordLink>Discordの#nightly-bugs</discordLink>で報告し、安定版に切り替えてください。",
     "landing": {
       "tagline": "エージェントワークのための、オープンソースのマルチプレクサ。",
-      "subtitle": "Ghosttyターミナル、エージェントチャット、Chromiumブラウザをひとつのアプリに。すべてをChiefがまとめます。",
-      "proof": "オープンソース · Rust + Swift · Electron不使用",
+      "subtitle": "Ghosttyターミナル、エージェントチャット、Chromiumブラウザをひとつのアプリに。すべてをChiefがまとめます。縦タブ、エージェントが注意を必要とするときの通知リング、分割ペイン、プログラマビリティのためのCLIを搭載。",
       "requirements": "Apple silicon · macOS 14以降 · cmuxと並行して動作",
       "heroAlt": "cmux NEXT: 横にスクロールするストリップに並んだ Ghostty ターミナルの列と、サイドバーの色分けされたワークスペースグループ",
       "docsLink": "ドキュメントを読む",

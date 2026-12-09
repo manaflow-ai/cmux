@@ -260,7 +260,7 @@ export default function NextLandingPage() {
       <main className="w-full max-w-2xl mx-auto px-6 py-16 sm:py-24">
         <div className="flex items-center gap-4 mb-10">
           <img
-            src="/next/icon-96.webp"
+            src="/logo.png"
             // Decorative: the heading beside it already names the app.
             alt=""
             width={48}
@@ -279,7 +279,6 @@ export default function NextLandingPage() {
         >
           {t("landing.subtitle")}
         </p>
-        <p className="mt-3 text-[15px] font-medium text-foreground">{t("landing.proof")}</p>
 
         <div
           className="flex flex-wrap items-center gap-3"

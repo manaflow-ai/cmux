@@ -5293,8 +5293,7 @@
     "warning": "NEXT NIGHTLY builds may contain bugs or incomplete features. If something breaks, report it on <githubLink>GitHub</githubLink> or in <discordLink>#nightly-bugs on Discord</discordLink>, and switch back to the stable release.",
     "landing": {
       "tagline": "The open-source multiplexer for agentic work.",
-      "subtitle": "Ghostty terminals, agent chats, and Chromium browsers in one app with Chief coordinating it all.",
-      "proof": "Open source · Rust + Swift · No Electron",
+      "subtitle": "Ghostty terminals, agent chats, and Chromium browsers in one app with Chief coordinating it all. Vertical tabs, notification rings when agents need attention, split panes, and a CLI for programmability.",
       "requirements": "Apple silicon · macOS 14 or later · Runs alongside cmux",
       "heroAlt": "cmux NEXT: Ghostty terminal columns in a strip that scrolls sideways, with colored workspace groups in the sidebar",
       "docsLink": "Read the docs",

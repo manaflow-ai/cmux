@@ -3554,8 +3554,7 @@
     "warning": "NEXT NIGHTLY sürümleri hatalar veya tamamlanmamış özellikler içerebilir. Bir sorun olursa <githubLink>GitHub</githubLink> üzerinden veya <discordLink>Discord'daki #nightly-bugs</discordLink> kanalında bildirin ve kararlı sürüme geri dönün.",
     "landing": {
       "tagline": "Ajan tabanlı çalışma için açık kaynaklı çoklayıcı.",
-      "subtitle": "Ghostty terminalleri, ajan sohbetleri ve Chromium tarayıcıları tek bir uygulamada; hepsini Chief koordine eder.",
-      "proof": "Açık kaynak · Rust + Swift · Electron yok",
+      "subtitle": "Ghostty terminalleri, ajan sohbetleri ve Chromium tarayıcıları tek bir uygulamada; hepsini Chief koordine eder. Dikey sekmeler, ajanlar ilgi gerektirdiğinde bildirim halkaları, bölünmüş paneller ve programlanabilirlik için bir CLI.",
       "requirements": "Apple silicon · macOS 14 veya üzeri · cmux ile yan yana çalışır",
       "heroAlt": "cmux NEXT: Yana kayan bir şeritte Ghostty terminal sütunları, kenar çubuğunda renkli çalışma alanı grupları",
       "docsLink": "Belgeleri okuyun",

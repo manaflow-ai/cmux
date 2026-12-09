@@ -3555,8 +3555,7 @@
     "warning": "NEXT NIGHTLY 版本可能包含錯誤或未完成的功能。如果遇到問題，請在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 回報，並切換回穩定版。",
     "landing": {
       "tagline": "為代理工作打造的開源多工器。",
-      "subtitle": "Ghostty 終端機、代理聊天與 Chromium 瀏覽器集於一個 App，由 Chief 統籌一切。",
-      "proof": "開源 · Rust + Swift · 不用 Electron",
+      "subtitle": "Ghostty 終端機、代理聊天與 Chromium 瀏覽器集於一個 App，由 Chief 統籌一切。支援垂直分頁、代理需要注意時的通知環、分割窗格，以及用於可程式化的 CLI。",
       "requirements": "Apple silicon · macOS 14 或更新版本 · 可與 cmux 並行執行",
       "heroAlt": "cmux NEXT: 可橫向捲動的 Ghostty 終端機欄位，側邊欄中以顏色區分工作區群組",
       "docsLink": "閱讀文件",

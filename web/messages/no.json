@@ -3553,8 +3553,7 @@
     "warning": "NEXT NIGHTLY-bygg kan inneholde feil eller uferdige funksjoner. Hvis noe slutter å virke, rapporter det på <githubLink>GitHub</githubLink> eller i <discordLink>#nightly-bugs på Discord</discordLink>, og bytt tilbake til den stabile versjonen.",
     "landing": {
       "tagline": "Multiplekseren med åpen kildekode for agentisk arbeid.",
-      "subtitle": "Ghostty-terminaler, agentchatter og Chromium-nettlesere i én app, med Chief som koordinerer alt.",
-      "proof": "Åpen kildekode · Rust + Swift · Ingen Electron",
+      "subtitle": "Ghostty-terminaler, agentchatter og Chromium-nettlesere i én app, med Chief som koordinerer alt. Vertikale faner, varselsringer når agenter trenger oppmerksomhet, delte paneler og en CLI for programmerbarhet.",
       "requirements": "Apple silicon · macOS 14 eller nyere · Kjører ved siden av cmux",
       "heroAlt": "cmux NEXT: Ghostty-terminalkolonner i en stripe som ruller sidelengs, med fargede arbeidsområdegrupper i sidefeltet",
       "docsLink": "Les dokumentasjonen",

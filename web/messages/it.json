@@ -3556,8 +3556,7 @@
     "warning": "Le build NEXT NIGHTLY possono contenere bug o funzionalità incomplete. Se qualcosa non funziona, segnalalo su <githubLink>GitHub</githubLink> o in <discordLink>#nightly-bugs su Discord</discordLink> e torna alla versione stabile.",
     "landing": {
       "tagline": "Il multiplexer open source per lavorare con gli agenti.",
-      "subtitle": "Terminali Ghostty, chat con gli agenti e browser Chromium in un'unica app, con Chief che coordina tutto.",
-      "proof": "Open source · Rust + Swift · Niente Electron",
+      "subtitle": "Terminali Ghostty, chat con gli agenti e browser Chromium in un'unica app, con Chief che coordina tutto. Tab verticali, anelli di notifica quando gli agenti hanno bisogno di attenzione, pannelli divisi e una CLI per la programmabilità.",
       "requirements": "Apple silicon · macOS 14 o successivo · Funziona accanto a cmux",
       "heroAlt": "cmux NEXT: Colonne di terminale Ghostty in una fascia che scorre in orizzontale, con gruppi di workspace colorati nella barra laterale",
       "docsLink": "Leggi la documentazione",

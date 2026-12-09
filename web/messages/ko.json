@@ -3553,8 +3553,7 @@
     "warning": "NEXT NIGHTLY 빌드에는 버그나 미완성 기능이 포함될 수 있습니다. 문제가 발생하면 <githubLink>GitHub</githubLink> 또는 <discordLink>Discord의 #nightly-bugs</discordLink>에 보고하고 안정 버전으로 전환하세요.",
     "landing": {
       "tagline": "에이전트 작업을 위한 오픈 소스 멀티플렉서.",
-      "subtitle": "Ghostty 터미널, 에이전트 채팅, Chromium 브라우저를 하나의 앱에 담고, Chief가 모두 조율합니다.",
-      "proof": "오픈 소스 · Rust + Swift · Electron 없음",
+      "subtitle": "Ghostty 터미널, 에이전트 채팅, Chromium 브라우저를 하나의 앱에 담고, Chief가 모두 조율합니다. 세로 탭, 에이전트가 주의를 필요로 할 때 알림 링, 분할 패널, 프로그래밍을 위한 CLI를 제공합니다.",
       "requirements": "Apple silicon · macOS 14 이상 · cmux와 함께 실행",
       "heroAlt": "cmux NEXT: 옆으로 스크롤되는 스트립에 배치된 Ghostty 터미널 열과 사이드바의 색상별 워크스페이스 그룹",
       "docsLink": "문서 보기",

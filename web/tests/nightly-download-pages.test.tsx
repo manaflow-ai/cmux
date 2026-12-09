@@ -60,7 +60,9 @@ describe("nightly download pages", () => {
     // never the build before the one the app offers as an update.
     expect(html).toContain('href="/api/download/next"');
     expect(html).not.toContain("releases/download/nightly-next/");
-    expect(html).toContain('src="/next/icon-96.webp"');
+    // The hero shows the normal cmux icon, not the NIGHTLY one.
+    expect(html).toContain('src="/logo.png"');
+    expect(html).not.toContain('src="/next/icon-96.webp"');
     expect(html).toContain("cmux NEXT NIGHTLY");
     expect(html).not.toContain("cmux-nightly-macos.dmg");
   });
@@ -115,8 +117,8 @@ describe("nightly download pages", () => {
     ].map((title) => html.indexOf(`>${title}<`));
     expect(order.every((index) => index > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    // The hero names the one-app pitch and its proof line before the first section.
-    for (const text of [landing.tagline, landing.proof]) {
+    // The hero names the pitch and its subhead before the first section.
+    for (const text of [landing.tagline, landing.subtitle]) {
       const index = html.indexOf(text);
       expect(index).toBeGreaterThan(-1);
       expect(index).toBeLessThan(order[0]);

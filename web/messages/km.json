@@ -3533,8 +3533,7 @@
     "warning": "កំណែ NEXT NIGHTLY អាចមានកំហុស ឬមុខងារមិនទាន់ពេញលេញ។ ប្រសិនបើមានបញ្ហា សូមរាយការណ៍នៅ <githubLink>GitHub</githubLink> ឬក្នុង <discordLink>#nightly-bugs នៅលើ Discord</discordLink> ហើយប្តូរទៅកំណែស្ថិរភាពវិញ។",
     "landing": {
       "tagline": "Multiplexer ប្រភពកូដបើកចំហសម្រាប់ការងារជាមួយភ្នាក់ងារ។",
-      "subtitle": "Terminal Ghostty ការជជែកជាមួយ agent និងកម្មវិធីរុករក Chromium ក្នុងកម្មវិធីតែមួយ ដោយមាន Chief សម្របសម្រួលទាំងអស់។",
-      "proof": "កូដបើកចំហ · Rust + Swift · គ្មាន Electron",
+      "subtitle": "Terminal Ghostty ការជជែកជាមួយ agent និងកម្មវិធីរុករក Chromium ក្នុងកម្មវិធីតែមួយ ដោយមាន Chief សម្របសម្រួលទាំងអស់។ ផ្ទាំងបញ្ឈរ, រង្វង់ជូនដំណឹងពេល agent ត្រូវការការយកចិត្តទុកដាក់, បន្ទះបំបែក, និង CLI សម្រាប់ការសរសេរកម្មវិធី។",
       "requirements": "Apple silicon · macOS 14 ឬថ្មីជាងនេះ · ដំណើរការជាមួយ cmux",
       "heroAlt": "cmux NEXT: ជួរឈរ terminal Ghostty នៅក្នុងបន្ទះដែលរំកិលទៅចំហៀង ជាមួយក្រុម workspace ពណ៌ផ្សេងៗនៅក្នុងរបារចំហៀង",
       "docsLink": "អានឯកសារ",

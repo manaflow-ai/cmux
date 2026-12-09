@@ -3553,8 +3553,7 @@
     "warning": "قد تحتوي إصدارات NEXT NIGHTLY على أخطاء أو ميزات غير مكتملة. إذا حدث خلل، أبلغ عنه على <githubLink>GitHub</githubLink> أو في <discordLink>#nightly-bugs على Discord</discordLink>، وعُد إلى الإصدار المستقر.",
     "landing": {
       "tagline": "المُضاعِف مفتوح المصدر للعمل مع الوكلاء.",
-      "subtitle": "طرفيات Ghostty ومحادثات الوكلاء ومتصفحات Chromium في تطبيق واحد، ويتولى Chief تنسيق كل شيء.",
-      "proof": "مفتوح المصدر · Rust + Swift · بدون Electron",
+      "subtitle": "طرفيات Ghostty ومحادثات الوكلاء ومتصفحات Chromium في تطبيق واحد، ويتولى Chief تنسيق كل شيء. علامات تبويب عمودية، وحلقات إشعارات عندما يحتاج الوكلاء إلى الانتباه، وأجزاء مقسمة، وواجهة CLI للبرمجة.",
       "requirements": "Apple silicon · macOS 14 أو أحدث · يعمل جنبًا إلى جنب مع cmux",
       "heroAlt": "cmux NEXT: أعمدة طرفية Ghostty في شريط يمرّر أفقيًا، مع مجموعات مساحات عمل ملوّنة في الشريط الجانبي",
       "docsLink": "اقرأ التوثيق",
