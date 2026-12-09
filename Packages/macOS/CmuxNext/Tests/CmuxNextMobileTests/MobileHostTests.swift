@@ -137,33 +137,38 @@ import Testing
             '{"phone_device_id":"first","type":"drop_phone"}')
               echo '{"type":"phone_down","session_id":"s1","reason":"removed"}'
               ;;
+            '{"phone_device_id":"second","type":"drop_phone"}')
+              echo '{"type":"phone_down","session_id":"s2","reason":"removed"}'
+              ;;
+            *'"type":"session_exposure"'*)
+              echo '{"type":"session_exposure_state","available":true,"configured":true,"sessions":["chat"],"blocked_sessions":[]}'
+              ;;
           esac
         done
         """.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
 
         let supervisor = MobileHostSupervisor()
-        var states = supervisor.states.makeAsyncIterator()
+        let states = supervisor.states
         await supervisor.start(.init(launch: Self.launch(executable: script), accessToken: { _ in "h.e.s" },
                                      acpmux: { nil }, log: directory.appendingPathComponent("log")))
-        var sawBothPhones = false
-        var remainingPhones: Set<String>?
-        while let state = await states.next() {
-            let phoneIDs = Set(state.phones.map(\.phoneDeviceID))
-            if sawBothPhones {
-                if state.phase != .online { break }
-                if phoneIDs != ["first", "second"] {
-                    remainingPhones = phoneIDs
-                    break
-                }
-            } else if state.phase == .online && phoneIDs == ["first", "second"] {
-                sawBothPhones = true
-                await supervisor.drop(phoneDeviceIDs: ["first"])
-            }
+        for await state in states where state.phase == .online && state.phones.count == 2 {
+            break
         }
+        let beforeRemoval = await supervisor.current
+        #expect(Set(beforeRemoval.phones.map(\.phoneDeviceID)) == ["first", "second"])
+        await supervisor.drop(phoneDeviceIDs: ["first"])
+        // This reply comes after any preceding phone-down events on the same pipe.
+        do {
+            try await supervisor.setSessionExposure(sessionID: "chat", allowed: true)
+        } catch {
+            await supervisor.stop()
+            throw error
+        }
+        let afterRemoval = await supervisor.current
+        #expect(afterRemoval.phase == .online)
+        #expect(afterRemoval.phones.map(\.phoneDeviceID) == ["second"])
         await supervisor.stop()
-        #expect(sawBothPhones)
-        #expect(remainingPhones == ["second"])
         #expect(await supervisor.current.phase == .off)
         #expect(await supervisor.current.phones.isEmpty)
     }
