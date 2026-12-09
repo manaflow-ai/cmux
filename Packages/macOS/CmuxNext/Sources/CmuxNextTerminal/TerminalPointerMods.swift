@@ -46,9 +46,19 @@ nonisolated struct TerminalPointerMods: Equatable {
         return keys.contains(.command) && keys != .command && keys.isSubset(of: [.command, .shift, .option])
     }
 
-    /// Whether this event goes as a link gesture of a Command chord (Shift- or Option-Command).
+    /// Shift alone, which opens a link in the split on the right (`LinkRouter.opensInSplit`). Ghostty matches links
+    /// for Command only, so its moves and a press on a link go as a Command chord does; anywhere else the press
+    /// keeps Shift (a selection extended, Ghostty's override of the program's capture).
+    static func shiftOnly(_ flags: NSEvent.ModifierFlags) -> Bool {
+        flags.intersection([.command, .shift, .control, .option, .function]) == .shift
+    }
+
+    /// A Command chord or Shift alone: keys that open a link Ghostty matches only for Command.
+    static func linkChord(_ flags: NSEvent.ModifierFlags) -> Bool { commandChord(flags) || shiftOnly(flags) }
+
+    /// Whether this event goes as a link gesture of a Command chord (Shift- or Option-Command) or of Shift alone.
     func chordGesture(_ flags: NSEvent.ModifierFlags, phase: Phase) -> Bool {
-        guard Self.commandChord(flags) else { return phase == .followingPress && linkPress && !captured }
+        guard Self.linkChord(flags) else { return phase == .followingPress && linkPress && !captured }
         switch phase {
         case .move: return true
         case .press: return overLink
@@ -71,7 +81,7 @@ nonisolated struct TerminalPointerMods: Equatable {
     func flags(_ flags: NSEvent.ModifierFlags, phase: Phase) -> NSEvent.ModifierFlags {
         let chord: NSEvent.ModifierFlags = captured ? [.command, .shift] : .command
         // A chord first: with Option kept, Ghostty would match no link even with the Shift override.
-        if Self.commandChord(flags), chordGesture(flags, phase: phase) { return chord }
+        if Self.linkChord(flags), chordGesture(flags, phase: phase) { return chord }
         if linkGesture(flags, phase: phase) { return flags.union(.shift) }
         if chordGesture(flags, phase: phase) { return chord }
         return flags

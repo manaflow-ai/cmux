@@ -23,8 +23,9 @@ export interface RouterDeps {
 export class LinkRouter {
   constructor(private readonly deps: RouterDeps) {}
 
-  /** Follows `href` from the current file. */
-  async follow(href: string): Promise<void> {
+  /** Follows `href` from the current file. `split` (a Shift-click): what leaves the page opens in the split on the right. */
+  async follow(href: string, options: { split?: boolean } = {}): Promise<void> {
+    const split: { split?: true } = options.split ? { split: true } : {};
     const { store, client } = this.deps;
     const from = store.getState().config?.path;
     const link = parseLink(href);
@@ -36,19 +37,24 @@ export class LinkRouter {
     }
     if (!from || !client || link.kind === "unsafe") return;
     if (link.kind === "external" || link.kind === "mail" || link.kind === "app") {
-      await client.call(MARKDOWN_OPEN_LINK_OP, { path: from, href, kind: link.kind }).catch(() => undefined);
+      await client.call(MARKDOWN_OPEN_LINK_OP, { path: from, href, kind: link.kind, ...split }).catch(() => undefined);
       return;
     }
     // A markdown link names its file in the toolbar now; resolving, saving and loading follow.
     if (link.kind === "markdown") store.beginNavigation?.(link.path);
     try {
-      await this.followFile(from, href, link);
+      await this.followFile(from, href, link, split);
     } finally {
       store.endNavigation?.();
     }
   }
 
-  private async followFile(from: string, href: string, link: ReturnType<typeof parseLink>): Promise<void> {
+  private async followFile(
+    from: string,
+    href: string,
+    link: ReturnType<typeof parseLink>,
+    split: { split?: true } = {},
+  ): Promise<void> {
     const { store, client } = this.deps;
     const resolved = this.deps.resolver.get(link.path) ?? (await this.resolve(from, link.path));
     if (!resolved?.exists || !resolved.path) return;
@@ -56,7 +62,7 @@ export class LinkRouter {
     if (link.kind === "file" || resolved.kind !== "markdown") {
       store.endNavigation?.(false);
       await client
-        .call(MARKDOWN_OPEN_LINK_OP, { path: from, href, kind: "file", target: resolved.path })
+        .call(MARKDOWN_OPEN_LINK_OP, { path: from, href, kind: "file", target: resolved.path, ...split })
         .catch(() => undefined);
       return;
     }

@@ -24,10 +24,10 @@ protocol FilePageHosting: AnyObject {
     func setPreference(key: String, value: JSONValue, by writer: SettingWriter) async throws
     /// The tab now shows `url` (its title follows the file).
     func opened(_ url: URL)
-    /// http(s) in a cmux browser tab; mailto: and tel: through the system handler.
-    func openExternal(_ url: URL)
-    /// Another file, through the file routing (its own page tab).
-    func openFile(_ url: URL)
+    /// http(s) in a cmux browser tab; mailto: and tel: through the system handler. `split`: a Shift-click, the split on the right.
+    func openExternal(_ url: URL, split: Bool)
+    /// Another file, through the file routing (its own page tab); `split` as for ``openExternal(_:split:)``.
+    func openFile(_ url: URL, split: Bool)
     /// A cmux app link (`cmux://workspace/ws_…` and the other deep links) opened inside this app,
     /// never through the system; false when the app does not open it.
     func openAppLink(_ url: URL) -> Bool
@@ -515,7 +515,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
                 guard await host.confirmOpen(target, userGesture: userGesture) else { throw PageError.cancelled }
                 userChose(target)
             }
-            return host.openFile(target)
+            return host.openFile(target, split: params["split"]?.boolValue == true)
         }
         if params["kind"]?.stringValue == "app" {
             // A cmux deep link opens inside the app or not at all; it never reaches the system.
@@ -528,7 +528,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
               ["http", "https", "mailto", "tel"].contains(scheme) else {
             throw PageError.invalidParams("links open only http(s), mailto: and tel:")
         }
-        host.openExternal(url)
+        host.openExternal(url, split: params["split"]?.boolValue == true) // a Shift-click: the split on the right
     }
 
     private func resolveLinks(_ params: JSONValue, host: any FilePageHosting) async throws -> JSONValue {
