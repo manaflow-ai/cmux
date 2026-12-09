@@ -202,13 +202,16 @@ const MEMORY_HIGH: &str = "768M";
 /// `acpmux.service`'s `CPUWeight=` ([`acpmux::daemon_priority::UNIT_WEIGHT`]), the CPU hogs at an
 /// agent session's ([`AGENT_CPU_WEIGHT`]); without it the hogs compete with the daemon as equals.
 /// `ACPMUX_DURESS_HOG_CGROUP` names a cgroup v2 leaf the runner made at the agents' weight (its
-/// sibling holds this bench and its daemon at the unit's); else the hogs take a user-manager scope.
+/// sibling holds this bench and its daemon at the unit's); else a user-manager scope; else nice.
 fn cpu_weights() -> bool {
     std::env::var("ACPMUX_DURESS_CPU_WEIGHTS").is_ok_and(|v| v == "1")
 }
 
 /// An agent session scope's `CPUWeight=` (`session_budget::CPU_WEIGHT`).
 const AGENT_CPU_WEIGHT: u64 = 50;
+/// The CPU hogs' nice where no cgroup can be had: ten steps under this bench, the ten that
+/// `daemon_priority::DAEMON_NICE` (-5) and an agent's `AGENT_NICE` (+5) put between them.
+const HOG_NICE: i32 = 10;
 
 fn bigchat_off(part: &str) -> bool {
     std::env::var("ACPMUX_DURESS_BIGCHAT_OFF").is_ok_and(|v| v.split(',').any(|p| p.trim() == part))
@@ -1681,6 +1684,11 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
                 "exec /usr/bin/systemd-run --user --scope --quiet -p CPUWeight={AGENT_CPU_WEIGHT} -- /bin/sh -c '{}'",
                 cpu_script(count)
             )
+        } else if cpu_weights() {
+            // No cgroup to give: the same share by nice, the hogs `HOG_NICE` below this bench
+            // and its daemon (1024 against 110, as `DAEMON_NICE` against `AGENT_NICE` gives).
+            stress_json.insert("cpuWeights".into(), json!(format!("hogs at nice +{HOG_NICE}")));
+            format!("exec /usr/bin/nice -n {HOG_NICE} /bin/sh -c '{}'", cpu_script(count))
         } else {
             cpu_script(count)
         };
