@@ -43,6 +43,13 @@ test("a chat with no session asks about the harness its composer shows, on this 
   expect(composerAuthQuery({ local: true })).toBeUndefined();
 });
 
+test("a chat with no session shows no verdict for a harness the picker only guessed", () => {
+  expect(composerAuthQuery({ harness: "claude", harnessReported: false, local: true })).toBeUndefined();
+  expect(composerAuthQuery({ harness: "claude", harnessReported: true, local: true })).toEqual({
+    target: { harness: "claude" },
+  });
+});
+
 test("the signed-out chat's answer no longer blocks the send that switches away from it", () => {
   const signedOut = readSessionAuth({ state: "signedOut", source: "turn", evidenceAt: 1, harness: "claude" });
   // Before: the query stayed on the chat, whose answer blocks Send.

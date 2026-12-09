@@ -1169,6 +1169,12 @@ test("the account card's style: its own scrolling popover, and no rule in the me
   expect(card).not.toBe("");
   expect(card).toMatch(/max-height\s*:\s*var\(--available-height/);
   expect(card).toMatch(/overflow-y\s*:\s*auto/);
+  const detail = rule(".acpmux-cols-card-who .acpmux-cols-detail");
+  expect(detail).toMatch(/white-space\s*:\s*normal/);
+  expect(detail).toMatch(/overflow-wrap\s*:\s*anywhere/);
+  const signIn = rule(".acpmux-cols-signin");
+  expect(signIn).toMatch(/white-space\s*:\s*normal/);
+  expect(signIn).toMatch(/min-height\s*:\s*var\(--ds-control-row/);
   // The menu's lists never give their rows to the card (cmux#63232's :has() rules cut them off).
   expect(css).not.toMatch(/:has\([^)]*acpmux-cols-card/);
 });

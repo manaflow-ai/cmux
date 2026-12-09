@@ -279,6 +279,7 @@ export type SessionAuthQuery =
 export function composerAuthQuery({
   sessionId,
   harness,
+  harnessReported = true,
   next,
   cwd,
   local,
@@ -286,6 +287,8 @@ export function composerAuthQuery({
   sessionId?: string;
   /// The harness the chat runs (or, with no session, the one its composer shows).
   harness?: string;
+  /** Whether acpmux reported the new chat's harness, rather than the picker guessing its default. */
+  harnessReported?: boolean;
   /// The harness the next message runs on when it is not the chat's own.
   next?: string;
   cwd?: string;
@@ -295,7 +298,7 @@ export function composerAuthQuery({
   const folder = cwd?.startsWith("/") ? { cwd } : {};
   if (sessionId && next && next !== harness) return local ? { target: { harness: next, ...folder } } : undefined;
   if (sessionId) return { sessionId };
-  return harness && local ? { target: { harness, ...folder } } : undefined;
+  return harness && harnessReported && local ? { target: { harness, ...folder } } : undefined;
 }
 export type ReadSessionAuth = (query: SessionAuthQuery, refresh?: boolean) => Promise<unknown>;
 

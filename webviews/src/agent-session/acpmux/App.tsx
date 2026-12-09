@@ -2170,6 +2170,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const authQuery = composerAuthQuery({
     ...(snapshot.sessionId ? { sessionId: snapshot.sessionId } : {}),
     ...(healthHarness ? { harness: healthHarness } : {}),
+    // Before acpmux lists harnesses, healthHarness is only the picker's bundled default. Do not
+    // turn that guess into a signed-in/out verdict (and a wrong account-card sign-in).
+    harnessReported: !!snapshot.summary?.harness || harnessesListed,
     ...((heldForkPick?.harness ?? waitingSwitch) ? { next: heldForkPick?.harness ?? waitingSwitch } : {}),
     ...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {}),
     local: agentLocal,
