@@ -155,7 +155,7 @@ final class ChiefThinkingBurstLabStore {
                 title: "Reading memory/projects.md",
                 target: "memory/projects.md",
                 toolName: "read_file",
-                inputPreview: "path: ~/.cmux/chief/memory/projects.md",
+                inputPreview: "path: chief/memory/projects.md",
                 outputPreview: "Active worktrees: chief-picker-opus, chief-picker-fable, chief-onboarding-autopick (do not touch)",
                 status: .completed,
                 startedAt: start.addingTimeInterval(0.6),
@@ -364,7 +364,7 @@ final class ChiefThinkingBurstLabStore {
         let messageText = message.text
         let targetTraceID = activeTrace?.id
         let task = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(260))
+            try? await Task.sleep(for: .milliseconds(260)) // wakeup-allow: interactive lab simulated tool-boundary steer delay
             guard !Task.isCancelled,
                   let self,
                   var trace = self.activeTrace,
@@ -505,7 +505,7 @@ final class ChiefThinkingBurstLabStore {
                     self.bumpScroll()
                 }
 
-                try? await Task.sleep(for: .milliseconds(planned.delayMs))
+                try? await Task.sleep(for: .milliseconds(planned.delayMs)) // wakeup-allow: interactive lab simulated step duration
                 guard !Task.isCancelled, self.turnSequence == myTurn else { return }
 
                 let elapsed = Date().timeIntervalSince(stepStart)
@@ -591,7 +591,7 @@ final class ChiefThinkingBurstLabStore {
                 guard !Task.isCancelled else { return }
                 self.sendUserMessage(text)
                 if index < burst.count - 1 {
-                    try? await Task.sleep(for: .milliseconds(320))
+                    try? await Task.sleep(for: .milliseconds(320)) // wakeup-allow: interactive lab scripted 4-message burst cadence
                 }
             }
         }
@@ -601,7 +601,7 @@ final class ChiefThinkingBurstLabStore {
 
     private func ensureClockRunning() {
         guard tickTimer == nil else { return }
-        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] t in
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] t in // wakeup-allow: live elapsed clock active only during lab turns
             guard self != nil else { return t.invalidate() }
             Task { @MainActor [weak self] in self?.handleTick() }
         }
@@ -689,7 +689,7 @@ final class ChiefThinkingBurstLabStore {
                     target: "memory/projects.md",
                     toolName: "read_file",
                     thoughtDetail: "Checking saved constraints and protected worktrees in Chief memory.",
-                    inputPreview: "path: ~/.cmux/chief/memory/projects.md",
+                    inputPreview: "path: chief/memory/projects.md",
                     outputPreview: "Protected worktrees: chief-picker-opus, chief-picker-fable, chief-onboarding-autopick",
                     delayMs: 780
                 )

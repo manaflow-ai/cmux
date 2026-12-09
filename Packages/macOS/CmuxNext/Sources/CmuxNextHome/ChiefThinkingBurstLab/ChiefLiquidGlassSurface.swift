@@ -30,7 +30,7 @@ struct ChiefLiquidGlassBackdrop: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         if let glass = nsView as? GlassPanelView {
-            glass.cornerRadius = cornerRadius
+            glass.cornerRadius = cornerRadius // concentric-allow: lab glass capsule radius controlled by caller
             glass.style = style
         } else if let layer = nsView.layer {
             layer.cornerRadius = cornerRadius
@@ -108,7 +108,7 @@ final class ChiefTraceFloatingPanel: NSObject, NSWindowDelegate {
         hosting = NSHostingView(rootView: root)
         hosting.translatesAutoresizingMaskIntoConstraints = false
 
-        surface = CmuxNextDesign.Glass.makeOverlayPanel(content: nil, cornerRadius: 16, interactive: true, tone: .neutral)
+        surface = CmuxNextDesign.Glass.makeOverlayPanel(content: nil, cornerRadius: 16, interactive: true, tone: .neutral) // concentric-allow: floating trace inspector NSPanel
         surface.samplesBehindWindow = true
         surface.contentView.addSubview(hosting)
         NSLayoutConstraint.activate([
