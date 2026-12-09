@@ -149,19 +149,30 @@ function tailLine(rows: readonly AcpmuxRow[]): AcpmuxRow | undefined {
 /// pane: 465 of 1,093 pane renders a replay window under load (bench replay-under-load RENDERS=1,
 /// `nodrawn(open:open:turnOf)`; goal renderer-main-busy).
 function turnOf(turn: readonly AcpmuxRow[], rows: readonly AcpmuxRow[]): boolean {
+  turnOfMiss = "";
   let at = rows.length - 1;
   for (let index = turn.length - 1; index >= 0; index -= 1) {
     const drew = turn[index]!;
     if (isGroupLine(drew)) continue;
     const row = rowCopyOf(drew) ?? drew;
     while (at >= 0 && rows[at] !== row) {
-      if (rows[at]!.kind === "user" && row.kind !== "user") return false;
+      if (rows[at]!.kind === "user" && row.kind !== "user")
+        return (void (turnOfMiss = missOf(drew, row, rows, "user")), false);
       at -= 1;
     }
-    if (at < 0) return false;
+    if (at < 0) return (void (turnOfMiss = missOf(drew, row, rows, "end")), false);
     at -= 1;
   }
   return true;
+}
+
+/// Why `turnOf` last failed, for the perf label (`open:turnOf/...`): the drawn row it missed, its
+/// kind, whether it is a copy, and whether its snapshot row is in the rows at all.
+let turnOfMiss = "";
+function missOf(drew: AcpmuxRow, row: AcpmuxRow, rows: readonly AcpmuxRow[], stop: string): string {
+  if (!acpmuxPerf.enabled) return "";
+  const where = rows.includes(row) ? "order" : rows.some((r) => r.id === row.id) ? "stale" : "absent";
+  return `${stop}:${row.kind}:${row === drew ? "own" : "copy"}:${where}`;
 }
 
 /// Whether `turn` draws `row` other than as it is: a copy of it, or, for a subagent group, a line
@@ -219,7 +230,7 @@ export function drewLiveLine(rows: readonly AcpmuxRow[] | undefined): void {
             ? "noshape"
             : !drewShaped(shape.shaped, open)
               ? `drewShaped/${shapedMiss(shape.shaped, open)}`
-              : "turnOf"
+              : `turnOf${turnOfMiss ? `/${turnOfMiss}` : ""}`
       }`;
     return;
   }
