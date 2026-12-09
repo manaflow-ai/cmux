@@ -1203,6 +1203,14 @@ jobs:
       - name: Give this runner instance its own CARGO_HOME
         uses: ./.github/actions/runner-cargo-home
 
+      # This MSRV job installs Rust directly instead of using setup-cmux-tui-rust,
+      # so preload the same lockfile-keyed sources before rust-cache can build.
+      - name: Read Cargo sources from the hash cache
+        if: ${{ runner.os != 'Windows' }}
+        continue-on-error: true
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/source-cache-cargo.sh"
+
       # Keep cargo's registry and the four target dirs (the cmux-tui workspace that
       # holds the SDK crates, and the three example workspaces) between runs. The
       # job's own key, with the toolchain in it, so 1.88 artifacts never mix with
