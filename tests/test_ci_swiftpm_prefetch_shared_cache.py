@@ -159,6 +159,17 @@ class SeedsTheSharedCache(unittest.TestCase):
                 PREFETCH.memo_graph_artifacts(root, store, collect=collect)
             self.assertEqual(len(walks), 4, "a variable read by a name the digest cannot see walks every time")
 
+    def test_a_store_hit_marks_the_zip_used(self) -> None:
+        # The registry evicts the store least recently used first; a hit must move the zip's use time.
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp, "store")
+            blob = store / "sha256" / f"{CHECKSUM}.zip"
+            blob.parent.mkdir(parents=True)
+            blob.write_bytes(BODY)
+            os.utime(blob, (1_000_000, 1_000_000))
+            self.assertEqual(PREFETCH.stored_artifact(URL, CHECKSUM, store, download=None), blob)
+            self.assertGreater(blob.stat().st_mtime, 1_000_000 + 86400)
+
     def test_manifests_read_only_files_at_the_top_of_their_package(self) -> None:
         # memo_graph_artifacts digests the files at the top of each package; a manifest that decoded a file deeper
         # in (or elsewhere) could change its binary targets without changing the digest.
