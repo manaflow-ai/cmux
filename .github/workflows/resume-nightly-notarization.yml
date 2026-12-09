@@ -51,7 +51,7 @@ env:
 jobs:
   resume:
     environment: release
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac26-6c'] }}
     timeout-minutes: 180
     # Secrets and the job token are set only on the steps that use them, so the
     # steps that launch the recovered app do not inherit them.
@@ -312,7 +312,7 @@ jobs:
     needs: resume
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac26-6c'] }}
     timeout-minutes: 30
     steps:
       - name: Checkout trusted continuation tools

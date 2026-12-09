@@ -98,7 +98,7 @@ jobs:
     # waited. The owned JIT VM stays the first attempt; a re-run now takes Blacksmith 2 vCPU instead of the secret
     # JIT VM, which starves with it. Namespace is not offered: these jobs hold the App key, and only Blacksmith and
     # our JIT VMs are ephemeral labels for key-holding jobs (tests/test_ci_fork_runner_routing.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-2c'] }}
     # 15 minutes of work, plus the request step's 25-minute bound (its rate-limit waits
     # included, below). It was 75 for an hour of waits, and ticks then held the one tick group
     # 30+ minutes (2026-11-25 23:41Z to 11-26 02:45Z: the feed stood still for 3 hours).
@@ -805,7 +805,7 @@ jobs:
     # waited. The owned JIT VM stays the first attempt; a re-run now takes Blacksmith 2 vCPU instead of the secret
     # JIT VM, which starves with it. Namespace is not offered: these jobs hold the App key, and only Blacksmith and
     # our JIT VMs are ephemeral labels for key-holding jobs (tests/test_ci_fork_runner_routing.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-2c'] }}
     # Two bounded steps of reads and at most one cancel and one re-run.
     timeout-minutes: 25
     concurrency:

@@ -112,7 +112,7 @@ jobs:
     # watch queued 19 minutes (17:53Z-18:12Z), so the hosted light rescue below ran about
     # every 20-25 minutes instead of every pass (cmuxterm-hq#6671). It needs no macOS
     # (Python and gh only).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }} # ephemeral-required: holds the App key that writes runner variables; never a probed size
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-2c'] }} # ephemeral-required: holds the App key that writes runner variables; never a probed size
     # 40 minutes of passes plus the stuck-probe cancel's wait for a spent workflow-token hour (up to 60).
     timeout-minutes: 100
     permissions:

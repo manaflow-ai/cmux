@@ -333,7 +333,7 @@ jobs:
     name: ios-billing
     needs: changes
     if: ${{ needs.changes.outputs.ios == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac26-6c'] || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
     timeout-minutes: 15
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
