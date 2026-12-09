@@ -1060,7 +1060,7 @@ check_no_github_hosted_runners() {
     # the nightly-next train): they hold signing secrets, so they need an ephemeral runner, and nightlies never
     # run on Blacksmith (Lawrence, 2026-10-30), so they take the same hosted Ubuntu route. Until 2026-11-19 they
     # read vars.LINUX_RUNNER, which now names our own Linux runners.
-    # republish-nightly-deltas: nightly-next takes the trusted signing runner (the whole Mac); the other tracks
+    # republish-nightly-deltas: nightly-next uses the shared nightly build route; the other tracks
     # keep the signer route's hosted Ubuntu, as their release uploads may wait out the rate limit for up to 6 h,
     # which must not hold the signing Mac.
     # The visual gate's runner pick holds secrets and has no claim gate: the reserved nightly-only mini on a
@@ -1559,7 +1559,7 @@ PYTHON
   done
 
   # The signer label is the whole owned route of nightly.yml's signing jobs that take any signer Mac (#70590
-  # sign-live-code-variant, #70704 nightly-next-one and nightly-next-deltas; Leo, 2026-11-30: no single-host
+  # sign-live-code-variant and #70704 nightly-next-one; Leo, 2026-11-30: no single-host
   # bottleneck): no picker or variable stands in front of it. It is a pool label that every trusted signer mini
   # carries, never one host. Like the nightly-only tail above, it is removed only as the last operand of a
   # nightly.yml line; bare, elsewhere on the line, or in another workflow it stays refused.

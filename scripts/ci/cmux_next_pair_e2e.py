@@ -85,7 +85,7 @@ UPLOAD_BYTES = (150 << 20) + 12_345
 # live-terminal, live-screens, live-attach, open-live and size-yield legs never reached a terminal or a chat
 # (2026-12-04, phone-pairing.log "setup plan: [intro, ...]" on every launch, base ebc7aaf2 and 985dd1e1).
 # Settings > Devices is in the shell too: the pairing launches without it left every held pair's phone on the
-# intro (cmux13s-mac-mini, cmux28 pair 1, 2026-12-05), and host.sh passes it to a pair's phone as well.
+# intro (two pair-host minis, pair 1, 2026-12-05), and host.sh passes it to a pair's phone as well.
 SETUP_DONE = ["-cmuxMobile.setupComplete", "YES"]
 UPLOAD_NAME = "cmux-upload-probe.bin"
 # The link holds up to 64 MiB of a channel's bytes before its sender waits (cmux-mobile-link
@@ -548,7 +548,7 @@ def simulator_listed(simctl, udid):
 def app_data_container(simctl, udid, bundle_id, tries=10, every=1.0, sleep=time.sleep):
     """The app's data container right after `simctl install` returned. There, get_app_container once exited 149
     (no such app on the device) with the install done, and the run died on a CalledProcessError before pairing
-    (cmux28, 2026-12-05, run 20261205T205828Z-60887). Up to `tries` asks, `every` s apart, asking again only on a
+    (a pair-host mini, 2026-12-05, run 20261205T205828Z-60887). Up to `tries` asks, `every` s apart, asking again only on a
     non-zero exit. A simulator gone from the set ends the run saying so at once; so does the last miss."""
     result = None
     for attempt in range(tries):
@@ -1090,7 +1090,7 @@ def main():
         finally:  # the account's keychains are put back even when a step above fails
             # cmux-next-ios-sim.sh's EXIT runs it again for a rig cut short. With the keychain and tag read at the
             # start: a pair rebuild replaces the app bundle under a running hold, the Info.plist read again here was
-            # missing, and the keychain was never put back (cmux28 pair 1, 2026-12-06 18:13Z: FileNotFoundError in
+            # missing, and the keychain was never put back (a pair-host mini's pair 1, 2026-12-06 18:13Z: FileNotFoundError in
             # step_tag; every hold after it refused).
             forget_tag(a.mac_app, keychain, (mac_bundle, tag, ls_env))
         if proof is not None:
@@ -1655,7 +1655,7 @@ def quiet_phone(simctl, udid, bundle_id, run=subprocess.run):
     launches it and leaves it up; the ios-live supervisor relaunches a pair's phone only while pair.json is
     there, and the hold moves that aside first), and that phone reconnects to the new Mac app, whose machine id is the same, while this run waits for the
     Mac's device id: it pairs before this run launches it and before `asked_from`, so the PAIRED line is
-    never seen, the run says NOT paired and launchd starts the hold again, over and over (cmux13s-mac-mini
+    never seen, the run says NOT paired and launchd starts the hold again, over and over (a pair-host mini
     pair 1, base 43b33970, 2026-12-05; terminating the phone by hand between holds let it pair). A run with
     no phone app running loses nothing: the phone is terminated, reinstalled and launched below anyway."""
     run(simctl + ["terminate", udid, bundle_id], capture_output=True)
@@ -1666,7 +1666,7 @@ def phone_dial_evidence(path, mac_id):
     only once its team's Macs list it (LiveCoordinator+PairInvite.swift, steerToInvite), so its
     `macs_loaded` count and team lines say whether the Mac was ever in reach. The not-paired branch
     passed `url`, a name from the pairing-code flow this run no longer has, so a run that did not pair
-    died here with NameError instead of saying why (cmux13s-mac-mini/1 hold, 2026-12-05)."""
+    died here with NameError instead of saying why (a pair-host mini's hold 1, 2026-12-05)."""
     try:
         with open(path, errors="replace") as f:
             text = f.read()
@@ -1961,7 +1961,7 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
     # start had no folder (path.no_start_folder, "no workspace holds the chat"; step ccc20d04) and each send was
     # refused ("This folder is outside the folders this pane may use"). The workspace's own agent-home folder fills it.
     # The chat's folder goes in New Agent Chat's own arguments (its seed), as the #76176 Mac proof gave it: the page
-    # starts the chat at once, so a folder picked after that came too late (step 79a8c9e7 on cmux37: the start had
+    # starts the chat at once, so a folder picked after that came too late (step 79a8c9e7 on a fleet mini: the start had
     # no folder, path.no_start_folder, and each send was "Refused by the cmux host"). A trusted project folder of
     # the run starts with no question.
     folder = trust_project_folder(project) if project else None
@@ -3092,7 +3092,7 @@ class RigKeychain:
     The rig's own keychain is never the account's: start() leaves its path out of the list and default it
     records, and end() out of a record that holds it. Its folder sits in the app's DerivedData, which a
     rebuild or a clear removes while the HOME's search list still names it; the next start() recorded that
-    path as the account's, and end() could never put it back, so every hold after it refused (cmux28 pair
+    path as the account's, and end() could never put it back, so every hold after it refused (a pair-host mini's pair
     1, 2026-12-06). A record whose run is gone (no live pid) is ended before a new start() sets one up."""
 
     NO_DEFAULT = "A default keychain could not be found"
@@ -3183,7 +3183,7 @@ class RigKeychain:
                              f"(HOME {os.path.expanduser('~')}); the app would ask to create a login keychain")
         # The app's own view (no -d: its Security session's domain). A process in the root Security session, as a
         # Tailscale SSH login is, reads the system domain whatever the user list says: the app's every Keychain write
-        # then goes to System.keychain and gets errSecWrPerm (-61), and no paired phone is saved (cmux28, 2026-12-06).
+        # then goes to System.keychain and gets errSecWrPerm (-61), and no paired phone is saved (a pair-host mini, 2026-12-06).
         code, out, _ = self._security("default-keychain")
         seen = self._lines(out)
         if code == 0 and seen and seen[0] != self.path:
@@ -3628,7 +3628,7 @@ if __name__ == "__main__":
         sys.exit(main())
     except SystemExit as stop:
         # A reason given as text (SystemExit("...")) goes to stderr, which the simulator step's log can
-        # lose (aws-m4pro-4, step 39e3f0d5: exit 1 right after "- pairing:", no reason). Say it on stdout
+        # lose (a cloud Mac, step 39e3f0d5: exit 1 right after "- pairing:", no reason). Say it on stdout
         # and in SUMMARY.md too, so a failed run names its cause.
         if isinstance(stop.code, str):
             line = f"- FAIL: {stop.code}"

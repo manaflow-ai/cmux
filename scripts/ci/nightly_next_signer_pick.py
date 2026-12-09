@@ -2,9 +2,9 @@
 """Pick the signer Mac for one nightly-next-one build, so two builds can run at once, one per signer Mac.
 
 Why: docs/ci/nightly-workflow-notes.md#note-33 (design manaflow-ai/cmuxterm-hq#17011, 2026-11-21). Both signer Macs
-(cmux15 and ultra1) carry the signer label glaeda-trusted-next-signing, and each has more than one runner with it.
-With the label alone, GitHub can hand two in-flight builds to cmux15's two runners: the second then waits in
-glaeda's start hook for the whole Mac while ultra1 sits idle. So nightly.yml's pick-nightly-next-signer runs this
+(signer A and signer B) carry the signer label glaeda-trusted-next-signing, and each has more than one runner with it.
+With the label alone, GitHub can hand two in-flight builds to signer A's two runners: the second then waits in
+glaeda's start hook for the whole Mac while signer B sits idle. So nightly.yml's pick-nightly-next-signer runs this
 script, and nightly-next-one takes:
 
 - runs-on: the pin printed here, `["glaeda-trusted-next-signing","glaeda-runner-<runner>"]`. It ALWAYS starts with
@@ -31,12 +31,12 @@ Before 1 and 2, a pick that started before this one in another open loop run and
 exist yet (pending_picks: its pick-nightly-next-signer job running or done, its build job not created) takes its
 host first, as a waiting claim: the same pick, made for it, in order of its start (then job id). Why: 2026-11-29 the
 picks of runs 46240410133 and 46240936075 ran 6 s apart (verdicts 08:09:40Z and 08:09:46Z), neither saw the other,
-both took cmux15 "an idle signer with no nightly-next-one for it", and the second waited 32 min in
-nightly-next-one-push-cmux15 (08:09:52Z to 08:42:12Z) while ultra1 was wholly free. The earlier pick wins, so two
+both took signer A "an idle signer with no nightly-next-one for it", and the second waited 32 min in
+signer A's nightly-next-one-push-<host> group (08:09:52Z to 08:42:12Z) while signer B was wholly free. The earlier pick wins, so two
 concurrent picks compute the same split. A pick that started after this one is not counted (it counts this one),
 and a failed read of this run's own jobs keeps the pick without pending picks (advisory, like failed_last).
-3. Else, and on ANY failure (no census, a read that fails, a malformed answer): host cmux15 and the pin of the label
-   alone, which is exactly the routing before this script (one group, either Mac).
+3. Else, and on ANY failure (no census, a read that fails, a malformed answer): host FALLBACK_HOST (the first of HOSTS)
+   and the pin of the label alone, which is exactly the routing before this script (one group, either Mac).
 
 Reads, all bounded and none waiting on a rate limit: vars.CI_RUNNER_STATE (the runner census runner-heal publishes
 every two minutes, no API call), then one listing of nightly.yml's runs on nightly-next and one jobs listing for
@@ -44,7 +44,7 @@ each open loop run (at most MAX_RUNS). Each request has a READ_TIMEOUT and is ne
 reads go first as SPARE_READ_TOKEN (the glaeda-route App's read-only token decide already mints: its own hourly
 budget) and, on a 403 or 429 or with no spare, as the job's GITHUB_TOKEN (actions: read). With the GITHUB_TOKEN alone
 the shared budget ran dry and the pick fell back (run 45575194160, 2026-11-25: "HTTP Error 403: Forbidden"), so
-both builds took cmux15 and the second waited 10.5 min at the slot. Leo (ask-c0123d25e8): "why so long that they
+both builds took one signer and the second waited 10.5 min at the slot. Leo (ask-c0123d25e8): "why so long that they
 didnt publish either tho cuz it's been 5h". The script never fails the job.
 
 The hedge (nightly.yml's nightly-next-hedge): the OTHER signer Mac compiles the same tree, no signing, no publish,
@@ -79,15 +79,16 @@ from signing_runner import SIGNER_LABEL, member  # noqa: E402
 # The signer Macs are every host whose glaeda runner carries SIGNER_LABEL in the runner census (signer_hosts), each
 # its own slot (concurrency group nightly-next-one-push-<host>). HOSTS is only the preference order among them: a
 # third Mac glaeda gives the signer label is picked with no cmux change (Leo, 2026-11-29: "and why is there a
-# cmux15-glaeda called as such anyways"; one named Mac signed or hedged every nightly). A host name is checked
-# against HOST_NAME before it names a group.
-HOSTS = ("cmux15", "ultra1")
+# <host>-glaeda called as such anyways"; one named Mac signed or hedged every nightly). A host name is checked
+# against HOST_NAME before it names a group. The order is configuration, not code: the repository variable
+# NIGHTLY_NEXT_SIGNER_ORDER (below) names the hosts, so this public copy names no fleet host. Unset, the census's signer
+# hosts are taken by name (signers).
 HOST_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 # SIGNER_ORDER (2026-12-05): the repository variable NIGHTLY_NEXT_SIGNER_ORDER (comma-separated hosts) sets the
 # preference order among free signers, so the Mac whose Release build is fastest goes first; the per-host build times
 # that set it are measured outside this repository. Its hosts go first, then the rest of HOSTS; unset or malformed
 # (a name HOST_NAME refuses), HOSTS as written.
-DEFAULT_HOSTS = HOSTS
+DEFAULT_HOSTS: tuple[str, ...] = ()
 
 
 def host_order(raw: str | None) -> tuple[str, ...]:
@@ -158,7 +159,9 @@ def overloaded_hosts(raw: str | None, now: dt.datetime | None = None) -> frozens
 
 def low_disk_hosts(raw: str | None, now: dt.datetime | None = None) -> frozenset[str]:
     return _flagged(raw, now, lambda r: 0 <= float(r["free_gb"]) < DISK_FLOOR_GB)
-FALLBACK_HOST = "cmux15"
+# The fallback names no slot (main writes host= empty for it); its host is only the order's first, for the log and for
+# holder_host's label-alone jobs, "" with no order configured.
+FALLBACK_HOST = HOSTS[0] if HOSTS else ""
 FALLBACK_PIN = json.dumps([SIGNER_LABEL], separators=(",", ":"))
 ONE_JOB = "nightly-next-one"
 PICK_JOB = "pick-nightly-next-signer"
@@ -186,7 +189,7 @@ RELEASE_BUILD_STEP = "Build nightly app (Release)"
 RECENT_RELEASE_MAX_AGE_SECONDS = 2 * 60 * 60
 # The census's age the pick accepts. vars are read when the run starts, and the pick runs after resolve (~13 min):
 # runs 44990363506, 44992267457 and 44993740115 (2026-11-22) read censuses 30, 36 and 23 min old against the pool's
-# 5 min, so every pick fell back and every build queued in nightly-next-one-push-cmux15, one at a time. The pick
+# 5 min, so every pick fell back and every build queued in one signer's group, one at a time. The pick
 # reads which signer runners are online and busy from the census, and the nightly-next-one builds holding or
 # waiting for each host from the live jobs listing; an older census can pin a runner that went offline since.
 CENSUS_MAX_AGE_SECONDS = 50 * 60
@@ -265,7 +268,7 @@ def signer_hosts(runners: Sequence[Mapping[str, Any]]) -> list[str]:
 
 def holder_host(job: Mapping[str, Any], names: Sequence[str]) -> str:
     """The host a nightly-next-one holds or waits for: its runner's, else its pin's, else FALLBACK_HOST (a job on
-    the label alone, which the fallback pick's group, nightly-next-one-push-cmux15, holds)."""
+    the label alone, the fallback pick's host)."""
     runner = str(job.get("runner_name") or "")
     if runner and member(runner):
         return member(runner)
@@ -284,7 +287,7 @@ def holder_host(job: Mapping[str, Any], names: Sequence[str]) -> str:
 
 def failed_last(jobs: Sequence[Mapping[str, Any]], names: Sequence[str]) -> set[str]:
     """The HOSTS whose newest finished nightly-next-one (jobs newest first) failed: a host that just broke a build.
-    Why: 2026-11-27 the pick sent nightly-next-one to ultra1 four runs running ("an idle signer") while each
+    Why: 2026-11-27 the pick sent nightly-next-one to one signer four runs running ("an idle signer") while each
     crashed Xcode's build service there (runs 46074261734, 46076637784, 46079235693); with a second signer free,
     the next build goes to it instead."""
     seen: dict[str, str] = {}
@@ -345,9 +348,9 @@ def pending_picks(jobs_by_run: Mapping[Any, Sequence[Mapping[str, Any]]], own: t
 # WHOLLY_IDLE_FIRST (goal nightly-30min, 2026-12-01): nightly-next-one takes the whole Mac (glaeda's EXCLUSIVE_CLASS), so
 # before its first step it waits for every other job on that Mac to end, not only the signer runners'. The pick
 # counted a host free from its signer runners alone, so a free signer whose Mac was mid-way through a trusted-main
-# DerivedData seed was as good as a wholly idle one: nightly-next-one run 46594107161's job 142466895617 on ultra1
-# waited 393 s in "Set up runner" (07:12:59Z to 07:19:35Z) for seed job 142465147304 on ultra1-glaeda-trusted-main
-# (07:08:56Z to 07:19:34Z), and cmux15's 04:09Z build waited 541 s the same way. Among free signers, a host with no
+# DerivedData seed was as good as a wholly idle one: nightly-next-one run 46594107161's job 142466895617 on one signer
+# waited 393 s in "Set up runner" (07:12:59Z to 07:19:35Z) for seed job 142465147304 on that Mac's trusted-main
+# runner (07:08:56Z to 07:19:34Z), and the other signer's 04:09Z build waited 541 s the same way. Among free signers, a host with no
 # other busy runner goes first within the same health tier. A free signer that must drain still beats a host with a
 # build on it.
 # LIVE_JOBS_ARE_BUSY (cmux#77194, ported here by RFD 0269): the census is refreshed periodically, so a job that
@@ -375,6 +378,22 @@ def drain_holders(busy_names: set[str],
     return out
 
 
+# DEAD_PIN: a waiting nightly-next-one pinned to a runner label that no online census runner carries never starts:
+# run 48230210811's build waited from 04:45Z on a runner label after that runner left the fleet
+# (2026-12-09), and the pick kept counting it as a claim on its Mac. Such a job holds nothing.
+def dead_pin(job: Mapping[str, Any], runners: Sequence[Mapping[str, Any]]) -> bool:
+    if job.get("status") not in WAITING or job.get("runner_name"):
+        return False
+    pinned = [str(label) for label in job.get("labels") or [] if str(label).startswith(pool.RUNNER_LABEL_PREFIX)]
+    if not pinned:
+        return False
+    live = set()
+    for runner in runners:
+        if str(runner.get("status") or "online") == "online":
+            live.update(labels_of(runner))
+    return not any(label in live for label in pinned)
+
+
 def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, Any]],
          sick: set[str] | frozenset[str] = frozenset(), pending: int = 0, *,
          warm: set[str] | frozenset[str] = frozenset()) -> tuple[str, str, str]:
@@ -397,6 +416,8 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
     for job in holders:
         if job.get("name") != ONE_JOB or job.get("status") not in (*WAITING, "in_progress"):
             continue
+        if dead_pin(job, runners):
+            continue  # DEAD_PIN: it can never start, so it holds no Mac
         host = holder_host(job, names)
         if host in claims:
             claims[host].append(job)
@@ -526,7 +547,7 @@ def api_get(repo: str, tokens: Sequence[str]) -> Callable[[str], Any]:
 
 def evaluate(env: Mapping[str, str], get: Callable[[str], Any] | None = None,
              now: dt.datetime | None = None) -> tuple[str, str, str]:
-    """(host, pin, why); any failure is the fallback (cmux15, the label alone)."""
+    """(host, pin, why); any failure is the fallback (FALLBACK_HOST, the label alone)."""
     return evaluate_all(env, get, now)[0]
 
 
@@ -601,7 +622,8 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
 def main(env: Mapping[str, str] = os.environ) -> int:
     carriers: set[str] = set()
     (host, pin, why), (hedge_host, hedge_pin, hedge_why) = evaluate_all(env, carriers=carriers)
-    if not HOST_NAME.fullmatch(host or "") or not pin.startswith(f'["{SIGNER_LABEL}"'):
+    if not (HOST_NAME.fullmatch(host or "") or (host == FALLBACK_HOST and pin == FALLBACK_PIN)) \
+            or not pin.startswith(f'["{SIGNER_LABEL}"'):
         host, pin, why = FALLBACK_HOST, FALLBACK_PIN, f"refused an unexpected pick ({host!r}, {pin!r})"
         hedge_host, hedge_pin, hedge_why = "", "", "no hedge: the pick was refused"
     if hedge_pin and (not HOST_NAME.fullmatch(hedge_host or "") or hedge_host == host or not hedge_pin.startswith(f'["{SIGNER_LABEL}",')):
@@ -610,7 +632,7 @@ def main(env: Mapping[str, str] = os.environ) -> int:
     # LABEL_ALONE_IS_RUN_SCOPED (Leo, 2026-12-08: "OVERLAP NOW"): the label alone names no Mac, so it names no slot.
     # nightly.yml's nightly-next-one takes nightly-next-one-push-<host> when host is set, else its run's own group.
     # Writing host=FALLBACK_HOST here put every fallback build in one shared group whatever Mac it ran on: run 48181025488's
-    # pick timed out (10 s read), took group nightly-next-one-push-<fallback host> and ran on ultra1, so a second fallback (or a
+    # pick timed out (10 s read), took group nightly-next-one-push-<fallback host> and ran on one signer, so a second fallback (or a
     # real pick of that host) would wait for it while other signers sat free. With host empty, the job queues on the signer
     # label and GitHub hands it the first free signer runner; nothing shares its group, so nothing is replaced.
     slot_host = "" if pin == FALLBACK_PIN else host

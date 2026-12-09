@@ -60,7 +60,7 @@ class FindingsTests(unittest.TestCase):
             "- сmux7's Maс mini",
             "• сmux7's Mас mini",
             "стиx7's Mac mini",
-            "cmux@cmux7s-Mac-mini cmux %",
+            "cmux@cmux7-Mac-mini cmux %",
             "сmux@cmuxs-Maс-mini-4 cmux %",
             "• /Users/cmux",
             "ssh leo@manaflow.ai",
@@ -201,7 +201,7 @@ def fake_ocr(local: Path) -> list[str]:
     """Reads a "leak" file as a fleet prompt and a "broken" one as an OCR failure."""
     if "broken" in local.name:
         raise RuntimeError("OCR exited 4")
-    return ["cmux@cmux7s-Mac-mini ~ %"] if "leak" in local.name else ["ok"]
+    return ["cmux@cmux7-Mac-mini ~ %"] if "leak" in local.name else ["ok"]
 
 
 class CheckFilesTests(unittest.TestCase):
@@ -238,7 +238,7 @@ class CheckFilesTests(unittest.TestCase):
         lookup = mock.Mock(return_value={10: "teammate"})
         with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(privacy.Refused) as raised:
             privacy.check_upload([("10/notes.html", self.file("notes.html", "ssh glow-box")),
-                                  ("10/prompt.md", self.file("prompt.md", "cmux@cmux7s-Mac-mini %"))],
+                                  ("10/prompt.md", self.file("prompt.md", "cmux@cmux7-Mac-mini %"))],
                                  env=env, ocr=None, lookup=lookup)
         said = err.getvalue() + str(raised.exception)
         self.assertIn("10/notes.html shows a personal machine or account name; refused", said)
@@ -258,7 +258,7 @@ class CheckFilesTests(unittest.TestCase):
         self.assertEqual(report["files"][0]["kinds"], ["unreadable"])
 
     def test_without_ocr_media_are_skipped_and_text_is_still_read(self) -> None:
-        notes = self.file("notes.html", "<p>cmux@cmux3s-mac-mini %</p>")
+        notes = self.file("notes.html", "<p>cmux@cmux3-mac-mini %</p>")
         actions, report = self.check([("fuzz/d/leak.png", self.file("leak.png")), ("fuzz/d/notes.html", notes)],
                                      ocr=None)
         self.assertEqual(actions, {"fuzz/d/notes.html": "refuse"})
@@ -330,7 +330,7 @@ class RepoCase(unittest.TestCase):
         git("init", "-q", "-b", privacy.BRANCH, str(self.work), cwd=self.root)
         git("remote", "add", "origin", str(self.remote), cwd=self.work)
         self.ocr = self.root / "ocr.sh"
-        self.ocr.write_text('#!/bin/sh\ncase "$1" in *leak*) echo "cmux@cmux7s-Mac-mini ~ %" ;; *) echo ok ;; esac\n')
+        self.ocr.write_text('#!/bin/sh\ncase "$1" in *leak*) echo "cmux@cmux7-Mac-mini ~ %" ;; *) echo ok ;; esac\n')
         self.ocr.chmod(0o755)
 
     def commit(self, files: dict[str, str]) -> str:
@@ -368,7 +368,7 @@ class ScanTests(RepoCase):
 
     def test_text_files_are_read_without_ocr(self) -> None:
         start = self.commit({"README.md": "hi"})
-        end = self.commit({"7/index.html": "<p>cmux@cmux3s-mac-mini %</p>"})
+        end = self.commit({"7/index.html": "<p>cmux@cmux3-mac-mini %</p>"})
         report, out = self.scan(start, end, apply=False)
         self.assertEqual([item["path"] for item in report["files"]], ["7/index.html"])
         self.assertNotIn("cmux3s", out)  # matched text is never printed
@@ -502,7 +502,7 @@ def load_script(name: str, path: Path):
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 # A local file holding LEAK reads as a fleet prompt to the fake OCR below.
-FAKE_OCR = '#!/bin/sh\nif grep -q LEAK "$1"; then echo "cmux@cmux7s-Mac-mini ~ %"; else echo ok; fi\n'
+FAKE_OCR = '#!/bin/sh\nif grep -q LEAK "$1"; then echo "cmux@cmux7-Mac-mini ~ %"; else echo ok; fi\n'
 
 
 class FeatWriterCase(unittest.TestCase):

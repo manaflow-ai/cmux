@@ -103,11 +103,27 @@ save_search_list() {
   fi
 }
 
+# restore_search_list NAME...: drop this job's deleted keychains from the user search list. The list as it is now is
+# kept, less NAME... and entries whose file is gone: a packed sibling signing job's keychain, added after this job's
+# create, stays searchable (putting back the list create saw dropped it mid-sign). With no current list to read, the
+# list create saw is put back.
 restore_search_list() {
-  local file entry list=()
+  local file entry list=() current=() deleted
   file="$(search_list_file)"
   [ -n "$state_dir" ] || return 0
-  if [ -s "$file" ]; then
+  if [ -e "$file" ] || [ -e "$file.failed" ]; then
+    while IFS= read -r entry; do
+      entry="${entry#"${entry%%[![:space:]]*}"}"; entry="${entry%\"}"; entry="${entry#\"}"
+      [ -n "$entry" ] && current+=("$entry")
+    done < <("$SECURITY_TOOL" list-keychains -d user 2>/dev/null || true)
+  fi
+  for entry in ${current[@]+"${current[@]}"}; do
+    for deleted in "$@"; do
+      case "$entry" in "$deleted"|*/"$deleted"|*/"$deleted"-db) continue 2 ;; esac
+    done
+    [ -e "$entry" ] && list+=("$entry")
+  done
+  if [ "${#list[@]}" -eq 0 ] && [ -s "$file" ]; then
     while IFS= read -r entry; do
       [ -n "$entry" ] && [ -e "$entry" ] && list+=("$entry")
     done < "$file"
@@ -157,6 +173,7 @@ create_keychain() {
   printf '%s\n' "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$certificate"
   "$SECURITY_TOOL" delete-keychain "$name" >/dev/null 2>&1 || true
   "$SECURITY_TOOL" create-keychain -p "$password" "$name"
+  cmux_signing_lease_write "$name"
   # Written before the import, so a failed import is still found and deleted.
   printf '%s' "$password" > "$(password_file "$name")"
   "$SECURITY_TOOL" set-keychain-settings -lut "$TIMEOUT_SECONDS" "$name"
@@ -251,10 +268,11 @@ delete_keychains() {
     if [ -n "$state_dir" ]; then
       rm -f "$(password_file "$name")"
     fi
+    cmux_signing_lease_drop "$name"
   done
   if [ -n "$state_dir" ]; then
     rm -rf "$state_dir"/certificate.* 2>/dev/null || true
-    restore_search_list
+    restore_search_list ${names[@]+"${names[@]}"}
   fi
   if [ "${#names[@]}" -gt 0 ]; then
     echo "Deleted signing keychain(s): ${names[*]}"

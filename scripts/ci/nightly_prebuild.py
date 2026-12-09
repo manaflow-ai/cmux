@@ -19,6 +19,12 @@ job output, when the workflow passes it) or from this job's own build commit.
 
 Leo, 2026-12-08: signer Macs do nothing but sign; builds and compiles go elsewhere, other Macs or Linux.
 
+The build-anywhere rule (cmuxterm-hq docs/design/signer-service.md; Leo, 2026-12-09: "but it should be able to compile
+anywhere. it's just a build. like a dev build."): the signer admits a build by its digest plus its provenance, never by
+the host it ran on. The manifest also records the ref, where the build ran (clean_env) and the trust of the caches it
+read (cache_trust); take refuses a build for another or an untrusted ref, from an environment that may hold pull request
+state, or that read a cache pull request builds can write.
+
 Why: nightly-next-one held its signing Mac for 31-35 min per run, 560 s of it compiling and 284 s bundling the tui client
 (run 46210843601). Leo, 2026-11-25: "the publishing notarizing step, like that doesn't need to take over the entire
 machine ... Just keep the train going like 24/7, constantly." Leo, 2026-11-12, against splitting a job across Macs: "Why
@@ -78,6 +84,45 @@ POLL_SECONDS = 15
 # 48230210811 (a 403, the bucket spent) and run 48234275559 (one 500) each compiled on the signer for 17 and 22 min
 # while their prebuild uploaded its app 10 and 15 min into the wait.
 API_ERROR_WAIT_SECONDS = 15 * 60
+
+
+# The build-anywhere rule: refs whose builds may be signed (and whose builds alone write the caches trusted builds read).
+TRUSTED_REFS = ("refs/heads/nightly-next", "refs/heads/main", "refs/heads/feat-cmux-next")
+TRUSTED_REF_PREFIXES = ("refs/heads/rc/",)
+# Nothing from a pull request job is in the build's process or tree: a fresh warm-slot clone, an ephemeral VM, or a
+# runner that never takes pull request jobs (the nightly-only pool, a signer's compile guest).
+CLEAN_ENVS = ("fresh-clone", "ephemeral-vm", "trusted-only-runner")
+# The caches the build read are written only by trusted refs' builds (pull request builds read, never write), or none.
+CACHE_TRUSTS = ("trusted-writes-only", "off")
+
+
+def trusted_ref(ref: str) -> bool:
+    return ref in TRUSTED_REFS or ref.startswith(TRUSTED_REF_PREFIXES)
+
+
+def provenance(env) -> dict:
+    """Where and from what the build ran, as the producer records it in the manifest."""
+    clean = env.get("CMUX_BUILD_CLEAN_ENV", "") or ("ephemeral-vm" if env.get("RUNNER_ENVIRONMENT") == "github-hosted"
+                                                    else "unknown")
+    cache = env.get("CMUX_CACHE_TRUST", "") or ("off" if env.get("CMUX_CI_FLEET_CACHE_OFF") == "1" else "unknown")
+    return {"ref": env.get("GITHUB_REF", ""), "clean_env": clean, "cache_trust": cache}
+
+
+def provenance_problems(manifest: dict, expected_ref: str) -> list[str]:
+    """The build-anywhere rule against a manifest; [] when the signer may sign it."""
+    problems = []
+    ref = manifest.get("ref", "")
+    if not trusted_ref(ref):
+        problems.append(f"the build ran for {ref or 'no recorded ref'}, not a trusted ref")
+    elif ref != expected_ref:
+        problems.append(f"the build ran for {ref}, not this run's {expected_ref or '(unknown)'}")
+    if manifest.get("clean_env") not in CLEAN_ENVS:
+        problems.append(f"the build's environment is {manifest.get('clean_env') or 'unrecorded'}, not one of "
+                        f"{', '.join(CLEAN_ENVS)}")
+    if manifest.get("cache_trust") not in CACHE_TRUSTS:
+        problems.append(f"the build read caches that are {manifest.get('cache_trust') or 'unrecorded'}, not one of "
+                        f"{', '.join(CACHE_TRUSTS)}")
+    return problems
 
 
 def artifact_name(run_id: str) -> str:
@@ -339,13 +384,15 @@ def write_manifest(archive: Path) -> dict:
         "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
         "producer_job": os.environ.get("GITHUB_JOB", ""),
         "producer_runner": os.environ.get("RUNNER_NAME", ""),
+        **provenance(os.environ),
     }
     (archive.parent / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     (archive.parent / f"{archive.name}.sha256").write_text(f"{manifest['sha256']}  {archive.name}\n")
     return manifest
 
 
-def check_handoff(download: Path, run_id: str, expected_source: str, expected_sha: str) -> dict:
+def check_handoff(download: Path, run_id: str, expected_source: str, expected_sha: str,
+                  expected_ref: str | None = None) -> dict:
     """Raise Miss unless the downloaded archive is the one its manifest, the producer's job output and this job's
     build commit name."""
     import nightly_release_product_reuse as reuse
@@ -385,6 +432,7 @@ def check_handoff(download: Path, run_id: str, expected_source: str, expected_sh
     if not expected_source or manifest.get("source_sha") != expected_source:
         problems.append(f"the manifest's source {manifest.get('source_sha')!r} is not this build's "
                         f"{expected_source or '(unknown)'}")
+    problems += provenance_problems(manifest, os.environ.get("GITHUB_REF", "") if expected_ref is None else expected_ref)
     if problems:
         raise reuse.reuse.Miss("the hand-off does not match: " + "; ".join(problems))
     return manifest
@@ -411,7 +459,8 @@ def stage_archive(run_id: str, workdir: Path, timeout: float) -> None:
         )
         manifest = check_handoff(Path(download), run_id, source_sha(), os.environ.get("PREBUILT_APP_SHA256", "").strip())
         print(f"::notice title=nightly prebuild::hand-off verified: sha256 {manifest['sha256']}, source "
-              f"{manifest['source_sha']}, built by {manifest.get('producer_job')} on {manifest.get('producer_runner')}")
+              f"{manifest['source_sha']}, built by {manifest.get('producer_job')} on {manifest.get('producer_runner')} "
+              f"({manifest.get('clean_env', 'unrecorded')}, caches {manifest.get('cache_trust', 'unrecorded')})")
         reuse.unpack(Path(download) / ARCHIVE_NAME, STAGING)
 
 

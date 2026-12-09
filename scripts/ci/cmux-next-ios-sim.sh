@@ -487,7 +487,7 @@ fi
 # Dev app (dev.cmux.mobile.dev, the default build space a published NIGHTLY Mac is in) on the
 # simulator, signed in from the step's session, attached to a side copy of that NIGHTLY's terminal on this
 # Mac, both screens recorded (scripts/ci/cmux_next_nightly_attach.py). Leo, 2026-11-28 (ask-ef11d55db3):
-# "can't connect to cosmic-gray (NIGHTLY) on my connected iphone". Send it with
+# "can't connect to [his Mac] (NIGHTLY) on my connected iphone". Send it with
 #   cmux-ci run --class simulator --label gui-session-v1 --sign-in agent --script scripts/ci/cmux-next-ios-sim.sh \
 #     --arg=shots --arg=handoff=TAG --arg=nightly=latest
 handoff_tag="" handoff_nightly=""
@@ -834,7 +834,7 @@ compile_close() { [[ -z "$compile_group" ]] || { printf '::endgroup::\n'; compil
 # which takes the shared RUSTUP_HOME's install lock for every `rustup target add`
 # and cargo auto-install. Homebrew's rustup ahead of it installed the iOS std
 # targets with no lock, and concurrent simulator steps left the toolchain's
-# component records disagreeing (cmuxs-Mac-mini-4 and cmux14, 2026-11-19:
+# component records disagreeing (two fleet minis, 2026-11-19:
 # "detected conflict: 'lib/rustlib/aarch64-apple-ios-sim/...'" and "the 'cargo'
 # binary ... is not applicable"). It also kept Homebrew's bun ahead of the pin.
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin"
@@ -946,7 +946,7 @@ cleanup() {
       (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . -x evidence.zip) || result=1
     fi
   fi
-  # A full disk is the host's, never the change's verdict (2026-12-04: on cmux10s-mac-mini a UI test's app install found
+  # A full disk is the host's, never the change's verdict (2026-12-04: on a fleet mini a UI test's app install found
   # no space and xcodebuild retried it for 3490 s with no test run). A failed step exits 75, the no-verdict exit the
   # SwiftPM fetch uses, when the full-disk watch stopped it (28 above), or when its own logs or its last simctl install
   # say the disk is full (ios_sim_enospc.py FULL_DISK: "No space left on device", NSPOSIXErrorDomain code 28, the
@@ -1066,7 +1066,7 @@ for runtime in devices.values():
 ' "$name" || true)
 }
 # sim_set_dir WORK MOUNT: the step's simulator device set. WORK/sims when WORK's volume (MOUNT) is the boot
-# volume; else a fresh directory under $TMPDIR. TCC refuses CoreSimulatorService on another volume: aws-m4pro-3's
+# volume; else a fresh directory under $TMPDIR. TCC refuses CoreSimulatorService on another volume: a cloud Mac's
 # job root is the instance store /Volumes/ephemeral0, where every `simctl --set ... create` failed EINVAL
 # (2026-11-17..21; tests/test_ios_sim_set_volume.py). The EXIT trap's cleanup removes either.
 sim_set_dir() {
@@ -1175,7 +1175,7 @@ sim_boot_appearance() {
 }
 
 # xcodegen: a pinned release, checksum-verified, in a temp dir of this step's
-# own, never the host's (aws-m4pro-2 has none, and the fleet's AWS Macs are not
+# own, never the host's (one cloud Mac has none, and the fleet's AWS Macs are not
 # provisioned by hand). Bump the version and the zip's sha256 together.
 xcodegen_version=2.46.0
 xcodegen_sha256=4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
@@ -1493,7 +1493,7 @@ if [[ "$mode" == pair-e2e ]]; then
   # bundle id the build reports (CFBundleIdentifier, below).
   # The Mac app's DerivedData is kept per slot ($dd_root/mac-dd, one at most), keyed on the tree (ios_pair_mac_dd.py):
   # a rerun of the same tree reuses its tag and builds into it (nothing to compile), where it used to build the whole
-  # Mac app again (#74771 run 21, the tree of run 20: about 46 min on cmux25, 2026-12-06). A checkout with tracked
+  # Mac app again (#74771 run 21, the tree of run 20: about 46 min on a fleet mini, 2026-12-06). A checkout with tracked
   # changes over HEAD (an ios-live patch) keeps none. CMUX_IOS_PAIR_KEEP_MAC_DD=0: never kept, as before.
   mac_keep_tree=""
   if [[ "${CMUX_IOS_PAIR_KEEP_MAC_DD:-1}" != 0 ]] && git diff --quiet --ignore-submodules=all HEAD -- 2>/dev/null; then
@@ -1680,7 +1680,7 @@ build_base_app() {
   done
   # A step killed before its EXIT trap ran (a cancel's SIGKILL) leaves base-src registered after the next
   # checkout cleared its folder, and every later `worktree add` here fails "is a missing but already
-  # registered worktree" (aws-m4pro-9 step-warm/slot-2, steps 8998954a then ad817338, 2026-12-03). Drop that
+  # registered worktree" (a cloud Mac's step-warm/slot-2, steps 8998954a then ad817338, 2026-12-03). Drop that
   # registration, and anything left at the path, before adding it again.
   git worktree remove --force "$base_src" >/dev/null 2>&1 || rm -rf "$base_src" || true
   git worktree prune >/dev/null 2>&1 || true
@@ -1959,8 +1959,8 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # Guard: tests/test_ios_sim_kit_build_test_split.py.
   # A stale precompiled module in the kept dd-test is cleared and the build runs ONE more time, as dd and dd-ui are
   # built again: the FFI header this step rebuilt changed under dd-test's modules ("CmuxMobileLinkFFIFFI.h has been
-  # modified since the module file ... (size changed from expected 307661 to 307670)", step 7e3195c5 on aws-m4pro-7
-  # slot-3; 306641 to 307670 in step 5c6e1116 on cmux29 slot-1; 2026-11-30) and the suite died at compile time with
+  # modified since the module file ... (size changed from expected 307661 to 307670)", step 7e3195c5 on a cloud Mac's
+  # slot-3; 306641 to 307670 in step 5c6e1116 on a fleet mini's slot-1; 2026-11-30) and the suite died at compile time with
   # no test run. No test runs inside this loop (test-without-building runs after it), so a stale-module line in its
   # log is the build's own. A clear the helper refuses leaves no clean retry, and the second build is the last,
   # whatever it says. Any other failure is the verdict. Tested by tests/test_ios_sim_warm_dd.py (ci-guards.yml).
@@ -2067,7 +2067,7 @@ profiler="" profile_waiter="" profile_trace="" profile_status=0 profile_t0=0
 
 # stop_profiler PID SECONDS: SIGINT makes xctrace save the trace (it
 # symbolicates; a 10 s recording of every process took 45 s to save on a busy
-# aws-m4pro-6); after SECONDS, TERM, then KILL. A step is never held by a stuck
+# a cloud Mac); after SECONDS, TERM, then KILL. A step is never held by a stuck
 # xctrace, also not in cleanup.
 stop_profiler() {
   local pid=$1 limit=${2:-900} i

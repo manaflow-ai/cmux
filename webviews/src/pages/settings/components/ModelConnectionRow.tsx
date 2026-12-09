@@ -102,13 +102,6 @@ export function ModelConnectionRow({
           : !connection.signedIn && !endpoint
             ? t(otherBuild ? "settingsWindow.models.keychainOtherBuild" : "settingsWindow.models.status.signInNeeded")
             : undefined));
-  const kind = t(
-    endpoint
-      ? "settingsWindow.models.kind.custom"
-      : apiKey
-        ? "settingsWindow.models.key.field"
-        : "settingsWindow.models.kind.subscription",
-  );
   const provider = apiKey ? providerById(connection.provider) : undefined;
   const edit =
     (apiKey && connection.canReplaceKey && !!connection.credentialInstance && provider?.kind === "api-key") ||
@@ -190,8 +183,8 @@ export function ModelConnectionRow({
         mark={endpoint ? ENDPOINT_MARK : { agent: markOf(connection) }}
         label={label}
         nameId={nameId}
-        detail={legacyClaude ? undefined : kind}
-        account={builtin ? (connection.email ?? undefined) : undefined}
+        // No kind line under the name ("Subscription"): the mark and name say what it is (RFD 0129).
+        account={builtin || nativeLogin ? (connection.email ?? undefined) : undefined}
         status={status}
         warning={warning}
         loading={connecting || checking}

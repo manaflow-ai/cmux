@@ -42,16 +42,7 @@ if [ "${GLAEDA_JOB_CLAIM:-}" != "exclusive" ] && [ "${GLAEDA_JOB_CLAIM:-}" != "r
   echo "::error title=Signing runner::This owned Mac ($owned) did not give the job the whole mini (GLAEDA_JOB_CLAIM='${GLAEDA_JOB_CLAIM:-}'). A signing job never runs beside another job; this run's Blacksmith job signs instead."
   exit 1
 fi
-# A leftover is this runner's own keychain (its earlier job is over: a runner runs one job at a time), or a shared
-# legacy name older than any signing job runs. Another live job's keychain is never touched (run 48218940652).
-own="$(cmux_signing_keychain_name)"
-for name in "$own" "${CMUX_LEGACY_SIGNING_KEYCHAINS[@]}"; do
-  [ -e "$KEYCHAIN_DIR/$name-db" ] || [ -e "$KEYCHAIN_DIR/$name" ] || continue
-  if [ "$name" != "$own" ] && ! cmux_signing_keychain_is_old "$KEYCHAIN_DIR" "$name"; then
-    echo "Signing runner: kept $name: it is recent, so another job on this Mac may hold it."
-    continue
-  fi
-  "$SECURITY_TOOL" delete-keychain "$name" >/dev/null 2>&1 || rm -f "$KEYCHAIN_DIR/$name-db" "$KEYCHAIN_DIR/$name"
-  echo "Signing runner: removed the signing keychain $name an earlier job left on this Mac."
-done
+# A leftover is a keychain whose job is over: its lease's holder is gone, or, with no lease, it is older than any
+# signing job runs. Another live job's keychain is never touched (KEYCHAIN_LEASE; run 48218940652).
+cmux_signing_keychain_sweep "$KEYCHAIN_DIR" "$SECURITY_TOOL"
 echo "Signing runner: ${RUNNER_NAME:-this runner} holds the whole mini (GLAEDA_JOB_CLAIM=exclusive); no other job runs here until this one ends."

@@ -3,6 +3,7 @@
 
 import builtins
 import importlib.util
+import sys
 import inspect
 import json
 import subprocess
@@ -15,9 +16,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 PAIR_E2E = ROOT / "scripts/ci/cmux_next_pair_e2e.py"
-SPEC = importlib.util.spec_from_file_location("cmux_next_pair_e2e", PAIR_E2E)
-PAIR = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(PAIR)
+sys.path.insert(0, str(PAIR_E2E.parent))
+import cmux_next_pair_e2e as PAIR  # noqa: E402
 
 
 class PairE2EGuardTests(unittest.TestCase):
@@ -232,7 +232,7 @@ class TerminalBenchReport(unittest.TestCase):
 
 
 class PairHoldRepairTests(unittest.TestCase):
-    """cmux13s-mac-mini pair 1, base 43b33970, 2026-12-05: a hold that started again with the phone still
+    """A pair-host mini's pair 1, base 43b33970, 2026-12-05: a hold that started again with the phone still
     running from the hold before saw the phone pair before its own launch, said NOT paired, then died on
     NameError `url` in the not-paired branch, and launchd started it again, over and over."""
 
@@ -362,9 +362,7 @@ class AppDataContainerTests(unittest.TestCase):
 
 
 START_ON_SEND = ROOT / "scripts/ci/cmux_next_pair_start_on_send.py"
-SOS_SPEC = importlib.util.spec_from_file_location("cmux_next_pair_start_on_send", START_ON_SEND)
-SOS = importlib.util.module_from_spec(SOS_SPEC)
-SOS_SPEC.loader.exec_module(SOS)
+import cmux_next_pair_start_on_send as SOS  # noqa: E402
 
 
 class StartOnSendNewTabTests(unittest.TestCase):

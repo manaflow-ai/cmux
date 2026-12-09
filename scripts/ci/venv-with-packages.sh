@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: venv-with-packages.sh DIR PACKAGE==VERSION...
 # A venv over the system site-packages at DIR holding PACKAGES. A runner whose python3 cannot seed pip into a venv
-# (no python3-venv / a broken ensurepip: ovh-3-6 and cmux-runner-pool-w1a-0280 on 2026-11-29, base linux setup and
+# (no python3-venv / a broken ensurepip: a Linux host and cmux-runner-pool-w1a-0280 on 2026-11-29, base linux setup and
 # the checks preflight) gets the venv without pip and installs with the system pip seen through the system
 # site-packages, else uv, so one runner's missing ensurepip never turns a job red.
 #

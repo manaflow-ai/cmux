@@ -22,17 +22,14 @@ SEED = ".github/workflows/cmux-next-fast-tier-seed.yml"
 SMALL = "blacksmith-6vcpu-macos-26"
 
 
-def load_module(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+# The scripts by name, never by path: a path load made a second module object for a file scripts import
+# (test_script_module_loads).
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 
 class FastTierSeedReservesItsLabel(unittest.TestCase):
     def snapshot(self, path: str) -> dict:
-        janitor = load_module("queue_janitor", ROOT / "scripts/ci/queue_janitor.py")
+        import queue_janitor as janitor
         runs = [{"id": 1, "name": "cmux-next fast-tier seed", "path": path}]
         jobs = {1: [{"labels": [SMALL], "status": "queued", "created_at": "2026-11-28T11:22:00Z",
                      "name": "Seed the fast-tier build cache"}]}
@@ -50,7 +47,7 @@ class FastTierSeedReservesItsLabel(unittest.TestCase):
             self.assertEqual(self.snapshot(path)["reserved_queued"], 0, path)
 
     def test_a_held_label_goes_to_no_pull_request_job(self):
-        cascade = load_module("next_macos_cascade", ROOT / "scripts/ci/next_macos_cascade.py")
+        import next_macos_cascade as cascade
         live, waiting = {cascade.LARGE: 0, SMALL: 0}, {SMALL: 1}
         self.assertEqual(cascade.cascade(["fast-tier"], live, waiting, reserved=(SMALL,))[SMALL], ())
 

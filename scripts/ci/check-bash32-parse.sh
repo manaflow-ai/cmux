@@ -22,7 +22,7 @@
 # --no-parse leaves the parse out (a Linux runner with no bash 3.2; CMUX_PARSE_BASH picks the bash that parses).
 # Exits 1 and names each file (and line) that fails.
 #
-# A script that never runs under macOS /bin/bash (a Linux-only job, a cmux-vmd host) or needs bash 4 on purpose says
+# A script that never runs under macOS /bin/bash (a Linux-only job, a virtual-machine host) or needs bash 4 on purpose says
 # so on a line of its own, and is skipped:
 #   # bash32-parse: skip (WHY)
 # A line only Linux reaches (behind /proc, flock or a Linux runner's variable) ends with `# bash32-parse: ok (WHY)`.
