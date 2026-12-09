@@ -101,7 +101,11 @@ public final class PageDrawnSize {
     static let routeDrawnScript = "const drawn = globalThis.__cmuxRouteDrawn; if (typeof drawn === \"function\") await drawn();"
     /// What the page runs before a frame wait (``PageWebView/afterFrame(at:_:)``): while a rerouted page's paint is
     /// owed, the question whether the route is drawn, so no frame of the route it showed before counts.
-    var framePrelude: String { owes == .route ? Self.routeDrawnScript : "" }
+    var framePrelude: String { asksRoute ? Self.routeDrawnScript : "" }
+    /// A page that has not painted was asked for a route where nobody sees it (``routed()``): the frame its first
+    /// paint waits for asks the route first.
+    private var routeOwed = false
+    private var asksRoute: Bool { owes == .route || routeOwed }
 
     init(_ page: PageWebView) {
         self.page = page
@@ -130,6 +134,7 @@ public final class PageDrawnSize {
 
     /// The document painted its first frame: asked at once for one at the size it shows at.
     func painted() {
+        routeOwed = false
         step(settled: true)
     }
 
@@ -186,13 +191,21 @@ public final class PageDrawnSize {
     }
 
     /// Its host asks the page for a route (``PageWebView/reopen(route:)``) while nobody can see it: kept out of its
-    /// window after its tab closed, or hidden. The frame it holds is the route it showed, and its router draws the
+    /// window after its tab closed, hidden, or where it waits for its next open (``KeptPage``, a
+    /// ``PageOffscreenParking``). The frame it holds is the route it showed, and its router draws the
     /// new one only once that route's reads answered: shown at once, Settings opened on Appearance by a link showed
     /// General's rows under the new selection for six refreshes (film 2026-12-08). Its paint is taken back until the
     /// page said the route is drawn and presented a frame at its size, so its host keeps what it showed until then.
-    /// A page on screen changes route in sight, as before.
+    /// A page on screen changes route in sight, as before. One that has not painted (made ahead of its first open
+    /// and opened on a section) keeps its first paint owed as it is, and the frame that paint waits for asks the
+    /// route first: its values were read for the section it was made on.
     func routed() {
-        guard let page, page.hasPainted, !page.showsChromium, page.window == nil || page.isHiddenOrHasHiddenAncestor else { return }
+        guard let page, !page.showsChromium,
+              page.window == nil || page.isHiddenOrHasHiddenAncestor || page.superview is PageOffscreenParking else { return }
+        guard page.hasPainted else {
+            routeOwed = true
+            return
+        }
         tracks = true
         page.paintedUptime = nil // forgets the size; the wait starts at the event that asked for the route
         owes = .route
@@ -218,6 +231,7 @@ public final class PageDrawnSize {
         size = nil
         heldSize = nil
         owes = nil
+        routeOwed = false
         returnOwed = false // whatever cleared the paint keeps the page back
         owedSince = Self.eventTime()
         if tracks { settleTimer.cancel() }
@@ -271,7 +285,7 @@ public final class PageDrawnSize {
         // A rerouted page's frame counts only after the page drew the route: its frame wait asks that first (``framePrelude``).
         guard let frameWait else { page?.afterFrame(at: now) { done() }; return }
         let frame: @MainActor () -> Void = { [weak self] in if self?.generation == generation { frameWait(now, done) } }
-        if owes == .route, let routeWait { routeWait(frame) } else { frame() }
+        if asksRoute, let routeWait { routeWait(frame) } else { frame() }
     }
 
     /// Waits for `size` to stay before the page is asked. One deadline at a time: a resize's layouts, one a refresh,

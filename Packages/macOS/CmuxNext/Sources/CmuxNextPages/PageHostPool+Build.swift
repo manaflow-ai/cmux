@@ -13,8 +13,8 @@ extension PageHostPool {
     }
 
     var shouldBuild: Bool {
-        isLikely && spare == nil && !building && target != nil && claimedHosts.count < policy.maximumHosts && canUseSpare
-            && !projectionIsOpen()
+        isLikely && spare == nil && ahead == nil && !building && target != nil && claimedHosts.count < policy.maximumHosts
+            && canUseSpare && !projectionIsOpen()
     }
 
     /// A want (a claim that found no spare, ``noteLikely()``, a window to follow, the level back at normal): arms

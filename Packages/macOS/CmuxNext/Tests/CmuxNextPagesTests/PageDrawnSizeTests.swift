@@ -406,6 +406,34 @@ import Testing
         #expect(shown.page.drawn.lastArrival == nil)
     }
 
+    /// The Settings page made ahead of its first open (``KeptPage``), opened by a link to a section: it has not painted,
+    /// so its first paint stays owed as it is, and the frame that paint waits for asks the route first. Its values
+    /// were read for the section it was made on: a frame taken before the route drew would show that section.
+    @Test func aPageNotPaintedYetAskedForARouteOutOfSightDrawsItBeforeItsFirstPaintCounts() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shown = try await showPage(wide)
+        defer { shown.close() }
+        let routes = Routes()
+        shown.page.drawn.routeWait = { routes.asked.append($0) }
+        shown.page.removeFromSuperview()
+
+        shown.page.reopen(route: "#/other")
+        #expect(!shown.page.hasPainted)
+        #expect(shown.page.drawn.framePrelude == PageDrawnSize.routeDrawnScript, "the page's first frame would not ask for the route")
+        #expect(routes.asked.isEmpty && shown.frames.asked.isEmpty, "a page nobody can see was asked for a frame")
+        shown.window.contentView?.addSubview(shown.page)
+        shown.page.drawn.confirmPaint() // the document's paint probe, run once the page is where it shows
+        #expect(routes.asked.count == 1)
+        #expect(shown.frames.asked.isEmpty, "a frame was asked for before the page said its route is drawn")
+        routes.asked.removeFirst()()
+        #expect(shown.frames.sizes == [wide])
+        #expect(!shown.page.hasPainted)
+        shown.frames.answer()
+        #expect(shown.page.hasPainted)
+        #expect(shown.page.drawn.lastArrival?.cause == .document)
+        #expect(shown.page.drawn.framePrelude.isEmpty, "a painted page still asks for a route before every frame")
+    }
+
     /// A page that never says its route is drawn counts as painted at the bound; its late word asks for nothing.
     @Test func aRouteThatNeverAnswersCountsAfterTheBound() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
