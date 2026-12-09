@@ -6811,6 +6811,15 @@ jobs:
         env: {KEY: *zig-key}
         run: bash scripts/ci/nightly-steps/zig-cache-kept.sh mark
       - *x5
+      # The signer split: the take admits nightly-next-build's archive only when its sha256 is that job's output and its
+      # hand-off manifest meets the build-anywhere rule. Why: docs/ci/nightly-workflow-notes/2026-12-09-nightly-next-signer-split.md
+      - name: Expect the build job's digest
+        if: ${{ !env.LEFT_SLOT && needs.nightly-next-build.outputs.app_sha256 != '' }}
+        env:
+          DIGEST: ${{ needs.nightly-next-build.outputs.app_sha256 }}
+        run: |
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo "::error title=nightly signer::the build job's digest is not a sha256"; exit 1; }
+          echo "PREBUILT_APP_SHA256=$DIGEST" >> "$GITHUB_ENV"
       # Why: docs/ci/nightly-workflow-notes/2026-11-29-nightly-next-prebuild.md
       - &one-product
         name: Take the prebuilt app
@@ -6824,10 +6833,6 @@ jobs:
           GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           # nightly-next-build (on unless vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER is off) or the compile guest made the app: take it.
           NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
-          # The signer split: the take admits nightly-next-build's archive only when its sha256 is this job output and its
-          # hand-off manifest meets the build-anywhere rule; with nightly-next-build in the run it never compiles here.
-          # Why: docs/ci/nightly-workflow-notes/2026-12-09-nightly-next-signer-split.md
-          PREBUILT_APP_SHA256: ${{ needs.nightly-next-build.outputs.app_sha256 }}
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
       - *x14
       - name: Install the prebuilt app
