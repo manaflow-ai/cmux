@@ -660,10 +660,8 @@ export function turnViewFrom(
     previous.waitingSteers === waitingSteers &&
     previous.trayAgents === trayAgents &&
     firstDateUnchanged(previous, now)
-  ) {
-    dbgNote.prevRet += 1;
+  )
     return previous;
-  }
   const retainedRows = retainVisibleReplies(rows, previous?.source, supersededReplyIds, heldFromAt);
   if (retainedRows !== rows)
     return turnViewFrom(
@@ -1517,7 +1515,6 @@ function shapedTurn(
   );
   if (live || !last) return shaped;
   const user = rows[start]!;
-  dbgNote.tag = `st:${dbgNote.phase}:${++dbgNote.seq}:${expanded.has(`${WORKED}-${user.id}`) ? "O" : "c"}:${start}-${end}/${rows.length}`;
   noteShape(
     user,
     rows.slice(start + 1, end),
@@ -1606,10 +1603,7 @@ function shapedTurnRows(
   ) {
     let same = true;
     for (let index = 0; same && index < source.length; index += 1) same = cached.source[index] === source[index];
-    if (same) {
-      if (!live) dbgNote.sets.set(user.id, `hit:${dbgNote.phase}:${++dbgNote.seq}:l${last ? 1 : 0}:${start}-${end}/${rows.length}:o=${open}`);
-      return cached.rows;
-    }
+    if (same) return cached.rows;
   }
   // A steer draws where it entered the turn; bookkeeping draws nothing (incomingMessage.ts). The summary of a turn
   // a new prompt just stopped is not a Stop: the turn continues, so it neither ends nor times it. Likewise while it is
@@ -1741,7 +1735,6 @@ function shapedTurnRows(
   }
   // When shaped anew (running, or a finished turn whose cache key moved), each row equal to its last drawn one keeps that object.
   shaped = steadyRows(user, shaped);
-  if (!live) dbgNote.sets.set(user.id, `set:${dbgNote.phase}:${++dbgNote.seq}:l${last ? 1 : 0}:${start}-${end}/${rows.length}:o=${open}:S=${shaped.filter((r) => r.settled).length}`);
   if (!live)
     shapedTurns.set(user, {
       source,
@@ -2712,7 +2705,6 @@ function shapeTurn(
   const taskLook = style.conclusion ? experimentArm(finishedTaskLook) : undefined;
   // A completed turn gets one fold for its work; personal steers keep their dialogue visible. Row
   // boundaries stay opensTurn/continuesTurn: an unrelated incoming prompt starts a separate turn.
-  dbgNote.inner = `flat=${flat ? 1 : 0}:co=${compactShortTurnsOn() ? 1 : 0}:io=${inOrder ? 1 : 0}:arm=${repliesArm}:said=${segments.map((sg) => sg.takeaway?.id.slice(-6) ?? "-").join(",")}:kept=${[...keptOut].map((id) => id.slice(-6)).join(",")}:rep=${replies.size}:ans=${answer?.id.slice(-6) ?? "-"}:sum=${summary.id.slice(-6)}/${summary.status}`;
   for (const segment of segments) {
     const said = segment.takeaway;
     const first = segment.anchor === user;
@@ -3852,13 +3844,10 @@ export type LiveTurnShape = {
   readonly shapeOf: (turn: AcpmuxRow[]) => AcpmuxRow[];
   readonly shaped: readonly AcpmuxRow[];
   readonly stamp: number;
-  readonly dbg?: string;
 };
-export const dbgNote = { tag: "?", prevRet: 0, ahead: 0, folds: "", phase: "other", inner: "", seq: 0, sets: new Map<string, string>() };
 
 let liveShape: LiveTurnShape | undefined;
 let liveStamp = 0;
-const expanded_dbg = (user: AcpmuxRow) => user.id.slice(0, 8);
 
 /// `liveTurn` for the running turn's own pass, noted as `liveTurnShapes.last()`.
 function shapedLiveTurn(
@@ -3897,7 +3886,6 @@ function notedLiveShape(
   drawnOf: (shaped: AcpmuxRow[]) => AcpmuxRow[],
 ): AcpmuxRow[] {
   const shaped = shapeOf(turn);
-  dbgNote.tag = `live:${expanded_dbg(user)}`;
   noteShape(user, turn.slice(), shaped, shapeOf, drawnOf);
   return shaped;
 }
@@ -3916,9 +3904,7 @@ function noteShape(
     shapeOf: (rows) => drawnOf(shapeOf(rows)),
     shaped: drawnOf(shaped),
     stamp: liveStamp,
-    dbg: `${dbgNote.tag}|NS=${dbgNote.sets.get(user.id)}|IN=${dbgNote.inner}|ah=${dbgNote.ahead}|f=${dbgNote.folds}`,
   };
-  dbgNote.prevRet = 0;
 }
 
 /// For a chat shaped ahead whose last turn runs (pane/useTurnActions.ts `shapeAhead`): shapes its live

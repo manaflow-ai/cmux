@@ -18,7 +18,7 @@
 // layout effect, before that pass paints.
 import { useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "./model";
-import { LIVE_THINKING, THINKING, dbgNote, liveTurnShapes, sameShape, type LiveTurnShape } from "./conversation/turns";
+import { LIVE_THINKING, THINKING, liveTurnShapes, sameShape, type LiveTurnShape } from "./conversation/turns";
 import { oneRowChangeFrom } from "./rowChanges";
 import { settledRead, whenSettled } from "./paneSettle";
 import { sameButRows } from "./liveToolOutput";
@@ -28,6 +28,9 @@ import { acpmuxPerf } from "./perf";
 
 /// The line the transcript drew (`from`) and the line as the calls since have it (`to`).
 type Entry = { readonly from: AcpmuxRow; readonly to: AcpmuxRow; readonly seq: number };
+
+/// The rows the transcript drew past the running turn's prompt, by id, each id's in drawn order.
+type DrawnRows = ReadonlyMap<string, readonly AcpmuxRow[]>;
 
 /// The turn as the pane's rows hold it now, with the bypassed calls in it (`shape.turn`), the
 /// line the transcript drew, and the client snapshot those rows are (`basis`).
@@ -40,8 +43,9 @@ type Drawn = {
   readonly line: AcpmuxRow | undefined;
   readonly basis: AcpmuxSnapshot;
   readonly moved?: boolean;
-  /// The turn's work drawn open: the running turn's rows the transcript drew, by id (`drewLiveLine`).
-  readonly open?: ReadonlyMap<string, AcpmuxRow>;
+  /// The turn's work drawn open: the running turn's rows the transcript drew, by id, in drawn order
+  /// (`drewLiveLine`; an id can draw twice, `runningTurnRows`).
+  readonly open?: DrawnRows;
 };
 
 /// Under the open fold: the turn's rows a call moved without the pane, by the row the transcript drew
@@ -194,7 +198,7 @@ export function drewLiveLine(rows: readonly AcpmuxRow[] | undefined): void {
           : !shape
             ? "noshape"
             : !drewShaped(shape.shaped, open)
-              ? `drewShaped/${shapedMiss(shape.shaped, open)}|dbg=${shape.dbg}|pr=${dbgNote.prevRet}|now=${dbgNote.folds}|x=${dbgRow(shape, open!)}|ws=${[...open!.values()].filter((r) => r.kind === "worked").map((r) => (r.foldOpen ? "O" : "c")).join("")}/${shape.shaped.filter((r) => r.kind === "worked").map((r) => (r.foldOpen ? "O" : "c")).join("")}`
+              ? `drewShaped/${shapedMiss(shape.shaped, open)}`
               : "turnOf"
       }`;
     return;
@@ -214,60 +218,80 @@ export function drewLiveLine(rows: readonly AcpmuxRow[] | undefined): void {
   if (!drawn) lost = `closed:${!line ? "noline" : !closed ? "notclosed" : "other"}`;
 }
 
-/// The running turn's rows `rows` holds (back to its prompt), by id.
-function runningTurnRows(rows: readonly AcpmuxRow[]): Map<string, AcpmuxRow> | undefined {
-  const turn = new Map<string, AcpmuxRow>();
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
+/// The running turn's rows `rows` holds (back to its prompt), by id, each id's in drawn order.
+/// An id can draw twice: an ended turn's open fold can hold a reply the turn also drew in sight, the
+/// fold's copy `settled` and `foldedReply`. Kept one row an id (the earlier, the fold's), the turn's
+/// own row matched none and the bypass let the turn go: 193 pane renders a replay window under load
+/// (replay-under-load RENDERS=1, `drewShaped/differs:assistant@settled-,foldedReply-`; goal
+/// renderer-main-busy).
+function runningTurnRows(rows: readonly AcpmuxRow[]): DrawnRows | undefined {
+  let start = rows.length;
+  while (start > 0 && rows[start - 1]!.kind !== "user") start -= 1;
+  if (start === 0) return undefined;
+  const turn = new Map<string, AcpmuxRow[]>();
+  for (let index = start; index < rows.length; index += 1) {
     const row = rows[index]!;
-    if (row.kind === "user") return turn;
-    turn.set(row.id, row);
+    const same = turn.get(row.id);
+    if (same) same.push(row);
+    else turn.set(row.id, [row]);
   }
-  return undefined;
+  return turn;
 }
 
-function sameRows(a: ReadonlyMap<string, AcpmuxRow>, b: ReadonlyMap<string, AcpmuxRow> | undefined): boolean {
+function sameRows(a: DrawnRows, b: DrawnRows | undefined): boolean {
   if (!b || a.size !== b.size) return false;
-  for (const [id, row] of a) if (b.get(id) !== row) return false;
+  for (const [id, rows] of a) {
+    const other = b.get(id);
+    if (!other || other.length !== rows.length) return false;
+    for (let at = 0; at < rows.length; at += 1) if (other[at] !== rows[at]) return false;
+  }
   return true;
 }
 
+/// The row the transcript drew for `shaped[at]`: of the rows drawn with its id, the one in its place
+/// among the shaped rows with that id.
+function drewAt(shaped: readonly AcpmuxRow[], at: number, open: DrawnRows): AcpmuxRow | undefined {
+  const id = shaped[at]!.id;
+  const drew = open.get(id);
+  if (!drew) return undefined;
+  let nth = 0;
+  for (let index = 0; index < at; index += 1) if (shaped[index]!.id === id && shaped[index]!.kind !== "user") nth += 1;
+  return drew[nth];
+}
+
 /// Whether the transcript drew each of the turn's shaped rows (past its prompt), and only those.
-function drewShaped(shaped: readonly AcpmuxRow[], open: ReadonlyMap<string, AcpmuxRow>): boolean {
+function drewShaped(shaped: readonly AcpmuxRow[], open: DrawnRows): boolean {
+  const seen = new Map<string, number>();
   let count = 0;
   for (const row of shaped) {
     if (row.kind === "user") continue;
-    const drew = open.get(row.id);
+    const nth = seen.get(row.id) ?? 0;
+    seen.set(row.id, nth + 1);
+    const drew = open.get(row.id)?.[nth];
     if (!drew || !sameShape(drew, row, COMPARE_DEPTH)) return false;
     count += 1;
   }
-  return count === open.size;
-}
-
-function dbgRow(shape: LiveTurnShape, open: ReadonlyMap<string, AcpmuxRow>): string {
-  const row = shape.shaped.find((r) => r.kind !== "user" && open.get(r.id) && !sameShape(open.get(r.id), r, COMPARE_DEPTH));
-  if (!row) return "none";
-  const drew = open.get(row.id)!;
-  const lastSet = dbgNote.sets.get(shape.user.id);
-  const re = shape.shapeOf(shape.turn as AcpmuxRow[]).find((r) => r.id === row.id);
-  const idx = shape.shaped.indexOf(row);
-  const ks = (r: AcpmuxRow | undefined) => (r ? Object.keys(r).sort().join("+") : "nil");
-  dbgNote.inner = "hit";
-  const re2 = shape.shapeOf(shape.turn as AcpmuxRow[]);
-  void re2;
-  return `LS=${lastSet};RIN=${dbgNote.inner};idx=${idx}/${shape.shaped.length}/${open.size};v=${row.version}/${drew.version};same=${drew === row};reS=${re?.settled ? 1 : 0}${re === row ? "eq" : ""};nk=${ks(row)};dk=${ks(drew)};tl=${shape.turn.length};kinds=${shape.shaped.map((r) => r.kind.slice(0, 3) + (r.settled ? "S" : "")).join(".")}`;
+  let drawnCount = 0;
+  for (const rows of open.values()) drawnCount += rows.length;
+  return count === drawnCount;
 }
 
 /// Debug (replay bench RENDERS=1): where `drewShaped` failed.
-function shapedMiss(shaped: readonly AcpmuxRow[], open: ReadonlyMap<string, AcpmuxRow>): string {
+function shapedMiss(shaped: readonly AcpmuxRow[], open: DrawnRows): string {
+  const seen = new Map<string, number>();
   let count = 0;
   for (const row of shaped) {
     if (row.kind === "user") continue;
-    const drew = open.get(row.id);
+    const nth = seen.get(row.id) ?? 0;
+    seen.set(row.id, nth + 1);
+    const drew = open.get(row.id)?.[nth];
     if (!drew) return `absent:${row.kind}${row.id === LIVE_THINKING ? "(line)" : ""}`;
     if (!sameShape(drew, row, COMPARE_DEPTH)) return `differs:${row.kind}@${diffPath(drew, row, COMPARE_DEPTH)}`;
     count += 1;
   }
-  return `count:${count}/${open.size}`;
+  let drawnCount = 0;
+  for (const rows of open.values()) drawnCount += rows.length;
+  return `count:${count}/${drawnCount}`;
 }
 
 /// Debug: the first key path where `a` and `b` differ under `sameShape`.
@@ -417,7 +441,7 @@ export function callOnly(
   const rows: [AcpmuxRow, AcpmuxRow][] = [];
   for (let row = 0; row < last; row += 1) {
     if (sameShape(old[row], shaped[row], COMPARE_DEPTH)) continue;
-    const drew = drawn.open && old[row]!.id === shaped[row]!.id ? drawn.open.get(old[row]!.id) : undefined;
+    const drew = drawn.open && old[row]!.id === shaped[row]!.id ? drewAt(old, row, drawn.open) : undefined;
     if (!drew) return missed(`row${row}/${last}:${shaped[row]!.kind}`);
     rows.push([drew, shaped[row]!]);
   }
