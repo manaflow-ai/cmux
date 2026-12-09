@@ -22,8 +22,11 @@ on:
         type: string
         default: ""
 
+# Pushes share one group: one verdict runs and the newest push waits (GitHub drops the pushes between), so a burst of
+# merges costs two runs, not one each; a pull request on a skipped commit replays its own files as before. A dispatch
+# or a pull request judges its own commit.
 concurrency:
-  group: webviews-base-verdict-${{ inputs.sha || github.event.pull_request.base.sha || github.sha }}
+  group: webviews-base-verdict-${{ github.event_name == 'push' && 'push' || inputs.sha || github.event.pull_request.base.sha }}
   cancel-in-progress: false
 
 permissions:
