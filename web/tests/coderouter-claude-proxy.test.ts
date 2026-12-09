@@ -274,7 +274,7 @@ describe("claude proxy auth", () => {
 describe("claude proxy direct Anthropic upstreams", () => {
   test("forwards with the team API key and strips guest credentials", async () => {
     const response = await messages(
-      messagesRequest(undefined, { "anthropic-beta": "interleaved-thinking-2025-05-14", "x-app": "cli" }),
+      messagesRequest(undefined, { "anthropic-beta": "interleaved-thinking-2025-05-14", "x-app": "cli", "x-chatmux-vm-authorization": "Bearer signed-machine-token" }),
     );
     expect(response.status).toBe(200);
     expect(fetchCalls).toHaveLength(1);
@@ -286,6 +286,7 @@ describe("claude proxy direct Anthropic upstreams", () => {
     expect(headers.get("authorization")).toBeNull();
     expect(headers.get("x-coderouter-route-token")).toBeNull();
     expect(headers.get("x-cmux-vm-id")).toBeNull();
+    expect(headers.get("x-chatmux-vm-authorization")).toBeNull();
     expect(headers.get("x-app")).toBeNull();
     expect(headers.get("anthropic-version")).toBe("2023-06-01");
     expect(headers.get("anthropic-beta")).toBe("interleaved-thinking-2025-05-14");
@@ -317,13 +318,14 @@ describe("claude proxy direct Anthropic upstreams", () => {
   test("uses a bearer OAuth token and adds the oauth beta flag", async () => {
     upstream = oauthUpstream;
     await messages(
-      messagesRequest(undefined, { "anthropic-beta": "interleaved-thinking-2025-05-14", "x-app": "cli" }),
+      messagesRequest(undefined, { "anthropic-beta": "interleaved-thinking-2025-05-14", "x-app": "cli", "x-chatmux-vm-authorization": "Bearer signed-machine-token" }),
     );
     const headers = requestHeaders(fetchCalls[0]!);
     expect(headers.get("authorization")).toBe("Bearer sk-ant-oat01-long-lived-oauth-token-value");
     expect(headers.get("x-api-key")).toBeNull();
     expect(headers.get("x-coderouter-route-token")).toBeNull();
     expect(headers.get("x-cmux-vm-id")).toBeNull();
+    expect(headers.get("x-chatmux-vm-authorization")).toBeNull();
     expect(headers.get("anthropic-beta")).toBe("interleaved-thinking-2025-05-14,oauth-2025-04-20");
     expect(headers.get("x-app")).toBe("cli");
     expect(headers.get("host")).toBeNull();
