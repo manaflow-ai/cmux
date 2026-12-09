@@ -236,10 +236,10 @@ fn drain(group: &cmux_process::ChildGroup, lifetime: Option<&std::fs::File>) -> 
             // still fail cleanup whenever a known relay writer remains alive.
             return Ok(());
         }
-        if let Err(error) = signal {
-            if error.raw_os_error() != Some(libc::ESRCH) {
-                return Err(error).context("ending the lane-copy process group");
-            }
+        if let Err(error) = signal
+            && error.raw_os_error() != Some(libc::ESRCH)
+        {
+            return Err(error).context("ending the lane-copy process group");
         }
     }
 }
