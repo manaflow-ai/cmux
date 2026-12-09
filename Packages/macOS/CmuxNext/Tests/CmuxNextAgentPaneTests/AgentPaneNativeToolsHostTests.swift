@@ -55,15 +55,42 @@ struct AgentPaneNativeToolsHostTests {
         #expect(view.pageEvents != nil)
         #expect(view.model.tabRow.nativeToolsEnabled)
         AgentPaneTabRow.offer(points: 36, trailingInset: 40, to: view)
+        #expect(view.model.tabRow.event.value["height"]?.doubleValue == 0, "native tools keep the webview cleanly below the tab strip")
+        #expect(view.model.tabRow.event.value["nativeRowTools"]?.boolValue == true)
         _ = await view.model.respond(to: .tabRowToolsSet([tool]))
         #expect(view.model.tabRowTools == [tool])
         let replay = try #require(AgentPanePageHost.currentEvents(view).first { $0.kind == "tabRow" })
         #expect(replay.value["nativeRowTools"]?.boolValue == true)
+        #expect(replay.value["height"]?.doubleValue == 0)
+        // Hidden or bottom strip (points == 0) disables native row tools so React renders the header.
+        AgentPaneTabRow.offer(points: 0, trailingInset: 0, to: view)
+        #expect(view.model.tabRow.event.value["nativeRowTools"]?.boolValue == false)
         TunableStore.shared.set(ChromeTunables.nativeRowTools.key, .bool(false))
         AgentPaneTabRow.offer(points: 36, trailingInset: 40, to: view)
         #expect(view.model.tabRow.event.value["nativeRowTools"]?.boolValue == false)
         _ = await view.model.respond(to: .tabRowToolsSet([]))
         #expect(view.model.tabRowTools == [tool], "a disabled capability must ignore page publications")
+    }
+
+    @Test func shellAndConnectedTabSheetKeepWebButtons() async throws {
+        let restore = enableTools()
+        defer { restore() }
+        let previousStyle = DesignSettings.shared.chromeStyle
+        defer { DesignSettings.shared.chromeStyle = previousStyle }
+        let file = try #require(AgentPageTestRoot.page)
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file),
+                                              pageHost: true, chromium: nil))
+        defer { view.close() }
+
+        for style: ChromeStyle in [.shell, .connectedTabSheet] {
+            DesignSettings.shared.chromeStyle = style
+            #expect(!view.model.tabRow.nativeToolsEnabled, "\(style) must keep React header buttons")
+            AgentPaneTabRow.offer(points: 36, trailingInset: 40, to: view)
+            #expect(view.model.tabRow.event.value["nativeRowTools"]?.boolValue == false)
+            #expect(view.model.tabRow.event.value["height"]?.doubleValue == 0)
+        }
+        DesignSettings.shared.chromeStyle = .flat
+        #expect(view.model.tabRow.nativeToolsEnabled)
     }
 
 }

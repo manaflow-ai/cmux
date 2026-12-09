@@ -15,6 +15,9 @@ import type { Translate } from "../i18n";
 
 export interface NativeRowToolsHost {
   enabled: boolean;
+  /// Host accepts `pane.tabRowTools.set` (Flat mode top strip); used to clear stale tools when `enabled` is false (e.g. Inspector/New Tab).
+  hostCapable?: boolean;
+  onFallback?: (fallenBack: boolean) => void;
   callNative(method: string, params: Record<string, unknown>): Promise<unknown>;
   panel?: NativeRowPanel;
 }
@@ -37,6 +40,8 @@ export function useNativeRowTools(
   menus?: NativeRowMenus,
 ): boolean {
   const enabled = host?.enabled === true;
+  const hostCapable = host?.hostCapable === true;
+  const onFallback = host?.onFallback;
   const callNative = host?.callNative;
   const [menuKeys] = useState(createNativeMenuKeys);
   const baseBindings = nativeRowToolBindings(quick, host?.panel, menus?.extras, menus?.t, menuKeys, menus?.glass).map(
@@ -68,6 +73,11 @@ export function useNativeRowTools(
     };
   }, [enabled, callNative]);
   useEffect(() => {
+    if (enabled || !hostCapable || !callNative) return;
+    sent.current = undefined;
+    void callNative("pane.tabRowTools.set", { tools: [] }).catch(() => undefined);
+  }, [enabled, hostCapable, callNative]);
+  useEffect(() => {
     if (!enabled || !callNative || sent.current === payload) return;
     sent.current = payload;
     let live = true;
@@ -86,6 +96,10 @@ export function useNativeRowTools(
     };
   }, [enabled, callNative, payload]);
   const active = enabled && failed !== payload;
+  const fallenBack = enabled && failed === payload;
+  useEffect(() => {
+    onFallback?.(fallenBack);
+  }, [onFallback, fallenBack]);
   useEffect(() => {
     if (!active) return;
     return onNativeRowToolInvocation((value) => dispatchNativeRowTool(value, current.current));
