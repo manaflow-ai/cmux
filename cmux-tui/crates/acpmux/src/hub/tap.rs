@@ -75,6 +75,28 @@ fn from_the_model(msg: &Message) -> bool {
     }
 }
 
+/// Marks the running turn answered ([`TurnActivity::answered`](super::activity::TurnActivity)):
+/// true the first time.
+fn first_answer(session: &Session) -> bool {
+    let mut turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
+    turn.as_mut().is_some_and(|t| !std::mem::replace(&mut t.doing.answered, true))
+}
+
+/// Whether `msg` is only the harness's own API error, never its model answering: Claude Code's
+/// synthetic "API Error: …" assistant line (`claude_stdio::api_error`), or the reply chunk it
+/// becomes. A continuation cut again by capacity sends one; it is no capacity back.
+pub(super) fn harness_error(msg: &Message) -> bool {
+    let Message::Notification { method, params: Some(p) } = msg else { return false };
+    if method == "claude.assistant" {
+        return crate::claude_stdio::api_error::text(p).is_some();
+    }
+    method == crate::rpc::method::SESSION_UPDATE
+        && p.pointer("/update/sessionUpdate").and_then(Value::as_str) == Some("agent_message_chunk")
+        && p.pointer("/update/content/text")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.trim_start().starts_with("API Error"))
+}
+
 /// Whether Claude Code's `system/status` line says it sent its model request (`requesting`).
 fn requesting(line: &Value) -> bool {
     line.get("status").and_then(Value::as_str) == Some("requesting")
@@ -178,14 +200,14 @@ impl Hub {
             // deadline nearer and wake the reaper (`stalled_turn.rs`).
             if !muted && matches!(dir, Direction::In) && from_the_model(msg) {
                 let before = tap_session.heard.fetch_add(1, Ordering::SeqCst);
-                let first = before == tap_session.prompt_heard.load(Ordering::SeqCst);
-                if first {
+                if before == tap_session.prompt_heard.load(Ordering::SeqCst) {
                     tap_hub.model_answered(&tap_session);
                 }
                 tap_hub.heard_now(&tap_session);
                 tap_session.last_model_at.store(crate::store::now_ms(), Ordering::Relaxed);
-                // After `last_model_at`: the row told reads this answer (`capacity_wait.rs`).
-                if first {
+                // The running turn's first answer (not its harness's own API error) ends a
+                // capacity wait (`capacity_wait.rs`).
+                if !harness_error(msg) && first_answer(&tap_session) {
                     tap_hub.capacity_answered(&tap_session);
                 }
                 tap_hub.heard_after_silence(&tap_session);

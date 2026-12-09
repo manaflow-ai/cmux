@@ -14,7 +14,7 @@ use serde_json::Value;
 /// The text of `line` when it is Claude Code's own API error line on the chat's main loop: an
 /// assistant line marked `is_api_error_message`, or a `<synthetic>` one whose text starts with
 /// "API Error". None for any other line, a subagent's included (its own turn handles it).
-pub(super) fn text(line: &Value) -> Option<String> {
+pub(crate) fn text(line: &Value) -> Option<String> {
     if line.get("type").and_then(Value::as_str) != Some("assistant")
         || line.get("parent_tool_use_id").and_then(Value::as_str).is_some()
     {

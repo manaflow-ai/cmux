@@ -1067,9 +1067,9 @@ def handle_prompt(rid, params):
         failed_once.add(sid)
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "API Error: 503 no non-exhausted claude accounts available. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:4016). (error type server_error, HTTP 503)"}})
         return
-    # "cap-fail-then-hold: X" fails that prompt once as "cap-fail-once" does; its continuation's
-    # model answers one chunk, then the turn runs until session/cancel (at most 30 s): a test
-    # reads the chat while capacity is back and the continuation still runs.
+    # "cap-fail-then-hold: X" fails that prompt once as "cap-fail-once" does; a second after its
+    # continuation arrives, its model answers one chunk, then the turn runs until session/cancel
+    # (at most 30 s): a test reads the chat while capacity is back and the continuation runs.
     if text.startswith("cap-fail-then-hold:") and sid not in failed_once:
         failed_once.add(sid)
         cap_holds.add(sid)
@@ -1077,6 +1077,7 @@ def handle_prompt(rid, params):
         return
     if sid in cap_holds and "Your previous turn was cut off by" in text:
         cap_holds.discard(sid)
+        time.sleep(1.0)
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "back "}})
         for _ in range(600):
             if sid in cancelled:

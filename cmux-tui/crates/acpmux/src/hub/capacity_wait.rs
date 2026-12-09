@@ -69,17 +69,16 @@ pub(crate) fn of(
 }
 
 impl super::Hub {
-    /// The running turn's model gave its first sign since its prompt went out (`tap.rs`). After a
-    /// failed turn or under a rate-limit hold the row may show a wait, which [`of`] drops from now
-    /// on: the watchers are told, since the agent's own stream tells no row (`row_log.rs`
-    /// `row_change`), and the TUI line and the list's "paused for capacity" stayed until the turn
-    /// ended. Lawrence, 2026-12-07: "we have capacity now but the error message still exists".
+    /// The running turn's model answered for the first time (`tap.rs`): a wait the row showed
+    /// until now, [`of`] drops from now on. The watchers are told, since the agent's own stream
+    /// tells no row (`row_log.rs` `row_change`): the TUI line and the lane's "paused for
+    /// capacity" stayed until the turn ended. Lawrence, 2026-12-07: "we have capacity now but the
+    /// error message still exists". A row that showed no wait is not told.
     pub(super) fn capacity_answered(&self, session: &super::Session) {
-        let failed = session.read_meta(|m| {
-            m.last_turn.as_ref().and_then(|l| l.get("status")).and_then(Value::as_str)
-                == Some("failed")
-        });
-        if failed || session.rate_hold.until().is_some() {
+        let last = session.read_meta(|m| m.last_turn.clone());
+        let (retry, deciding) = self.retry_row(session, last.as_ref());
+        let rate_until = session.rate_hold.until();
+        if of(last.as_ref(), retry.as_ref(), deciding, rate_until, false).is_some() {
             self.events.row_changed_told(session);
         }
     }
