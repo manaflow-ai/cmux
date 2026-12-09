@@ -143,9 +143,7 @@ pub(crate) const OWNER_READY_FD_ARG: &str = "--owner-ready-fd";
 mod carried_launch;
 pub(crate) use carried_launch::CarriedLaunch;
 mod exit_with;
-mod install_key;
-#[cfg(windows)]
-pub(crate) use install_key::keep_std_handles_from_children;
+pub(crate) mod install_key;
 #[cfg(windows)]
 mod job_breakaway;
 mod owner_launcher;
@@ -1109,7 +1107,7 @@ fn spawn_detached_owner(spec: &OwnerSpec) -> io::Result<SpawnedOwner> {
         }
     }
     #[cfg(windows)]
-    keep_std_handles_from_children();
+    install_key::keep_std_handles_from_children();
     let spawn = |command: &mut Command| command.spawn();
     #[cfg(unix)]
     let child = spawn(&mut command)?;

@@ -247,7 +247,7 @@ fn run_remote_link(args: &[String]) -> anyhow::Result<()> {
     // sshd's stdio pipes: Windows spawns with every inheritable handle, and a
     // detached child holding the stdout pipe keeps the SSH channel open after
     // this link ends.
-    crate::local_owner::keep_std_handles_from_children();
+    crate::local_owner::install_key::keep_std_handles_from_children();
     if let Some(root) = args.state_dir.as_deref() {
         crate::client_log::use_path(root.join("client.log"));
     }
@@ -579,7 +579,7 @@ fn parse_sidecar_args(args: &[String]) -> anyhow::Result<SidecarArgs> {
 /// fails for good.
 fn run_remote_sidecar(args: &[String]) -> anyhow::Result<()> {
     let args = parse_sidecar_args(args)?;
-    crate::local_owner::keep_std_handles_from_children();
+    crate::local_owner::install_key::keep_std_handles_from_children();
     let paths = SessionPaths::resolve(&args.session, args.state_dir.as_deref())?;
     paths.prepare()?;
     // Opened before the runtime: a sidecar whose owner is already gone does

@@ -27,6 +27,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
 
+use crate::crypto::{InboundAuthEvidence, VerifiedKernelPeer};
 use crate::daemon::{DaemonError, InboundLink, RemoteDaemon};
 use crate::provider::LengthDelimitedLink;
 
@@ -284,4 +285,18 @@ fn splice(socket: Stream) -> DuplexStream {
         let _ = writer.shutdown(std::net::Shutdown::Both);
     });
     ours
+}
+
+impl InboundAuthEvidence {
+    /// Kernel evidence for a local socket peer whose token passes
+    /// `cmux::local_socket::peer_allowed`: our user, Medium integrity or
+    /// above, outside an AppContainer (the Windows twin of the uid check).
+    pub(crate) fn verified_same_user_local_socket_peer(
+        peer: &PeerIdentity,
+        our_user_sid: &str,
+    ) -> Option<Self> {
+        cmux::local_socket::peer_allowed(peer, our_user_sid)
+            .is_ok()
+            .then_some(Self::Kernel(VerifiedKernelPeer {}))
+    }
 }
