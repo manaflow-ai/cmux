@@ -140,10 +140,11 @@ export const liveBuffer = (ctx: object): LiveBuffer => {
  * OwnerDO still handles the subscribe). `run.live.get` (`t` or `type`): one `run.live` (returns true).
  * Members only; a non-member's `run.live.get` gets an error.
  */
-export const liveSocketFrame = (ctx: object, ws: WebSocket, frame: { readonly t?: string; readonly type?: unknown }, conversation: string | undefined, member: boolean): boolean => {
+export const liveSocketFrame = (ctx: object, ws: WebSocket, frame: { readonly t?: string; readonly type?: unknown }, conversation: string | undefined, member: boolean, maySend: () => boolean): boolean => {
   const get = frame.t === "run.live.get" || (frame.t === undefined && frame.type === "run.live.get")
   if (frame.t !== "subscribe" && !get) return false
   const send = (text: string) => {
+    if (!maySend()) return
     try {
       ws.send(text)
     } catch {}
