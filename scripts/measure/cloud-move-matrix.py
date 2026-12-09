@@ -368,7 +368,55 @@ class Scenario:
             # What the chat shows when its turn never ended (run 48251194150: no request reached the stub after a
             # Bring Back): its own transcript, kept beside the send's answer.
             self.cli(["chat", "read", self.session, "--json"], 60, "read-after-failed-send")
+            if on == "here":
+                self.hang_evidence(label or "send-here")
         return {"ok": ok, "reply": reply}
+
+    def hang_evidence(self, label: str) -> None:
+        """A reply here that never came after a Bring Back (runs 48251194150, 48298783972: 10 of 10 Claude laps, no
+        request at the stub and no user item in the chat log). What the run kept said nothing about the harness, so
+        keep it: the agent processes on this Mac with their working folder, the Claude project folders and Codex
+        sessions that hold this chat's files under both homes (the step's and the account's), and the daemon's status."""
+        lines: list[str] = []
+        try:
+            ps = subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,stat=,command="], capture_output=True, text=True, timeout=20).stdout
+            lines.append("## agent processes (program name only: an argument may carry a secret)")
+            for ln in ps.splitlines():
+                cols = ln.split(None, 4)
+                if len(cols) < 5:
+                    continue
+                prog = os.path.basename(cols[4].split()[0])
+                if re.search(r"claude|codex|acpmux", prog):
+                    resumes = " --resume" if " --resume " in f" {cols[4]} " or " resume " in f" {cols[4]} " else ""
+                    lines.append(f"{' '.join(cols[:4])} {prog}{resumes}{' (this chat)' if self.session in cols[4] else ''}")
+        except (OSError, subprocess.SubprocessError) as e:
+            lines.append(f"ps: {e}")
+        homes = {os.path.expanduser("~")}
+        try:
+            import pwd
+            homes.add(pwd.getpwuid(os.getuid()).pw_dir)
+        except (ImportError, KeyError):
+            pass
+        for home in sorted(homes):
+            projects = Path(home) / ".claude" / "projects"
+            lines.append(f"## {projects}")
+            if projects.is_dir():
+                for d in sorted(projects.iterdir()):
+                    for f in sorted(d.glob(f"{self.session}*")):
+                        st = f.stat()
+                        lines.append(f"{d.name}/{f.name} {st.st_size} B mtime {int(st.st_mtime)}")
+                    if d.name.endswith(self.folder.name):
+                        lines.append(f"{d.name}/ ({len(list(d.glob('*.jsonl')))} transcripts)")
+            sessions = Path(home) / ".codex" / "sessions"
+            if sessions.is_dir():
+                hits = sorted(sessions.rglob("*.jsonl"), key=lambda f: f.stat().st_mtime)[-5:]
+                lines += [f"## {sessions} (newest 5)"] + [f"{f.relative_to(sessions)} {f.stat().st_size} B" for f in hits]
+        try:
+            lines.append(f"## realpath of the folder: {os.path.realpath(self.folder)}")
+        except OSError:
+            pass
+        (self.out / f"hang-{re.sub(r'[^A-Za-z0-9]+', '-', label).strip('-')}.txt").write_text("\n".join(lines) + "\n")
+        self.cli(["acp", "--json", "daemon", "status"], 30, "daemon-after-failed-send")
 
     def send_nowait(self, prompt: str) -> None:
         self.cli(["chat", "send", self.session, "--json", prompt], 120, "send-nowait")
