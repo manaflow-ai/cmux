@@ -3475,6 +3475,23 @@ def bundled_resource(path: str) -> bool:
             and not parts[-1].endswith(RESOURCE_NOT_DATA))
 
 
+# The source trees of the helpers the app's Xcode project builds from source and bundles (Native/DiffSidecar,
+# Native/OptChat: $(SRCROOT) inputs, hot-apply.py bundled_inputs, so the plan names them under `Swift, resources or
+# manifests`).
+HELPER_SOURCE_ROOTS = ("Native/",)
+
+
+def helper_source(path: str) -> bool:
+    """Whether PATH is source a bundled helper is built from (Native/...), which the head's complete fleet app builds
+    and bundles. cmux#78616 changed only Native/OptChat/optchat-chief/inspector/index.html (the page optchat-chief
+    serves): its plan named `Swift, resources or manifests` with no .swift path, so no look was built, `--record`
+    exited 3, and cmux/ui-proof held a base-red fix pending with no way to pass. Configuration and scripts
+    (RESOURCE_NOT_DATA) stay a build, as under Resources/."""
+    name = path.rsplit("/", 1)[-1]
+    return (path.startswith(HELPER_SOURCE_ROOTS) and not name.startswith(".")
+            and not name.endswith(RESOURCE_NOT_DATA))
+
+
 # Build reasons the head's complete fleet app answers whatever their paths: the fleet's cmux build
 # (cmuxterm-hq build-fleet/recipes/cmux-build.sh) builds the exact head, its web bundles too, and its app FFI from
 # source whenever the head's FFI sources differ from the pinned release (recipes/app-ffi-source.py), so the app
@@ -3494,7 +3511,7 @@ def can_build_swift_app(planned: dict) -> bool:
     (build_swift_app), not layers swapped into NIGHTLY's copy.
 
     It carries the head's Swift, package manifests, strings, the data files it bundles from Resources/
-    (bundled_resource), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
+    (bundled_resource), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
     (FLEET_APP_REASONS). Info.plist, entitlements and scripts under Resources/ change what the app is (cmux#63968) and
     unrelated history has no NIGHTLY before: those remain an explicit build-required result.
     """
@@ -3510,7 +3527,7 @@ def can_build_swift_app(planned: dict) -> bool:
     # A Swift change that also adds or edits a crate a bundled helper uses (cmux#38466: a new cmux-conductor-import
     # crate, so Cargo.lock) planned that reason beside Swift and was refused a build, so it could get no look.
     return all(paths and all(True if reason in FLEET_APP_REASONS else copy(path) if reason == "strings"
-                             else (swift(path) or bundled_resource(path) or manifest(path)
+                             else (swift(path) or bundled_resource(path) or helper_source(path) or manifest(path)
                                    or web_bundle_output(path))
                              for path in paths)
                for reason, paths in build.items())
