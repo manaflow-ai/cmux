@@ -4,7 +4,20 @@
     nightly_prebuild.py gate     the prebuild job: skip itself (LEFT_SLOT=1) when nightly-next-one has already passed its take step
     nightly_prebuild.py pack     the prebuild job: pack build-universal's products into the handoff archive
     nightly_prebuild.py install  nightly-next-one: move the unpacked app into build-universal once that is cleared
-    nightly_prebuild.py take     nightly-next-one: wait, bounded, for the archive, download and unpack it (hit=true) or compile itself (hit=false)
+    nightly_prebuild.py take     the signer job: wait, bounded, for the archive, check it against its hand-off manifest, unpack it
+                                 (hit=true) or compile itself (hit=false); with nightly-next-build in the run it never compiles
+                                 on the signer and fails instead
+
+The hand-off contract (schema HANDOFF_SCHEMA), one artifact cmux-nightly-prebuilt-app-<run_id> holding:
+    cmux-prebuilt-app.tar.gz          the unsigned Release products (build-universal/Build/Products/Release)
+    cmux-prebuilt-app.tar.gz.sha256   "<sha256>  cmux-prebuilt-app.tar.gz"
+    cmux-prebuilt-app.json            {schema, archive, sha256, bytes, source_sha, run_id, run_attempt, producer_job,
+                                       producer_runner}
+pack writes all three and prints sha256= to GITHUB_OUTPUT (the producer job's app_sha256 output). take refuses an
+archive whose bytes, sha256, run or source commit differ from the manifest, from PREBUILT_APP_SHA256 (the producer's
+job output, when the workflow passes it) or from this job's own build commit.
+
+Leo, 2026-12-08: signer Macs do nothing but sign; builds and compiles go elsewhere, other Macs or Linux.
 
 Why: nightly-next-one held its signing Mac for 31-35 min per run, 560 s of it compiling and 284 s bundling the tui client
 (run 46210843601). Leo, 2026-11-25: "the publishing notarizing step, like that doesn't need to take over the entire
@@ -32,9 +45,18 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from github_refusal import describe  # noqa: E402
+import gh_http  # noqa: E402
 
 CONSUMER_JOB = "nightly-next-one"
+# Every job that takes the app: today's one job, and the signer visit once the publication leaves the signer.
+CONSUMER_JOBS = (CONSUMER_JOB, "nightly-next-sign-app")
 PREBUILD_JOB = "nightly-next-prebuild"
+# The off-signer build (nightly-next-build, on the nightly-only pool). While it is in the run the signer never compiles.
+BUILD_JOB = "nightly-next-build"
+PRODUCER_JOBS = (BUILD_JOB, PREBUILD_JOB)
+HANDOFF_SCHEMA = "cmux-signer-handoff/1"
+ARCHIVE_NAME = "cmux-prebuilt-app.tar.gz"
+MANIFEST_NAME = "cmux-prebuilt-app.json"
 TAKE_STEP = "Take the prebuilt app"
 PRODUCTS = Path("build-universal/Build/Products/Release")
 # The unpacked app waits here: the step after "Start Release DerivedData empty" moves it into PRODUCTS, because that step
@@ -64,8 +86,8 @@ def api_fetch(path: str) -> dict:
         os.environ.get("GITHUB_API_URL", "https://api.github.com") + path,
         headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"},
     )
-    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - the GitHub API
-        return json.load(response)
+    # One read a poll: the wait loop asks again, so gh_http does not (tries=1, budget_s=0).
+    return json.loads(gh_http.request(request, 30, raise_errors=True, tries=1, budget_s=0)[1])
 
 
 def jobs(fetch: Fetch, repo: str, run_id: str) -> dict[str, dict]:
@@ -82,6 +104,22 @@ def consumer_passed_take(job: dict | None) -> bool:
     return any(step.get("name") == TAKE_STEP and step.get("status") == "completed" for step in job.get("steps", []))
 
 
+def consumer_job(found: dict[str, dict]) -> dict | None:
+    for name in CONSUMER_JOBS:
+        if found.get(name) is not None and found[name].get("conclusion") != "skipped":
+            return found[name]
+    return None
+
+
+def producer_job(found: dict[str, dict]) -> tuple[str, dict | None]:
+    """The run's producer: the off-signer build when it runs, else the compile guest (None when neither runs)."""
+    for name in PRODUCER_JOBS:
+        job = found.get(name)
+        if job is not None and job.get("conclusion") != "skipped":
+            return name, job
+    return "", None
+
+
 def gate(fetch: Fetch, repo: str, run_id: str) -> str:
     """'skip' when the consumer already passed its take step, else 'go'."""
     try:
@@ -90,7 +128,7 @@ def gate(fetch: Fetch, repo: str, run_id: str) -> str:
         # Name the refusal (a spent github.token bucket answers 403 even with actions: read), never swallow it.
         print(f"::warning title=nightly prebuild::the jobs read failed, building anyway: {describe(error)}", file=sys.stderr)
         return "go"
-    return "skip" if consumer_passed_take(found.get(CONSUMER_JOB)) else "go"
+    return "skip" if consumer_passed_take(consumer_job(found)) else "go"
 
 
 def has_artifact(fetch: Fetch, repo: str, run_id: str) -> bool:
@@ -103,10 +141,10 @@ def decide(fetch: Fetch, repo: str, run_id: str, waited: float, saw_start: bool)
     try:
         if has_artifact(fetch, repo, run_id):
             return "ready", saw_start
-        job = jobs(fetch, repo, run_id).get(PREBUILD_JOB)
+        _, job = producer_job(jobs(fetch, repo, run_id))
     except Exception as error:  # noqa: BLE001
         return f"compile:the API failed ({describe(error)})", saw_start
-    if job is None or job.get("conclusion") == "skipped":
+    if job is None:
         return "compile:no prebuild job in this run", saw_start
     status = job.get("status")
     if status == "completed":
@@ -131,6 +169,100 @@ def take_wait(fetch: Fetch, repo: str, run_id: str, sleep=time.sleep, clock=time
         sleep(POLL_SECONDS)
 
 
+def sign_only(fetch: Fetch, repo: str, run_id: str) -> bool:
+    """The run has the off-signer build: the signer must not compile (it fails instead). An unreadable API reads as
+    sign-only too, since the build job is the default and a signer compile is what Leo ordered away."""
+    try:
+        name, _ = producer_job(jobs(fetch, repo, run_id))
+    except Exception:  # noqa: BLE001
+        return os.environ.get("NIGHTLY_NEXT_BUILD_OFF_SIGNER", "") != "off"
+    return name == BUILD_JOB
+
+
+def sha256_file(path: Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def source_sha() -> str:
+    """The build commit this job's checkout holds (NIGHTLY_BUILD_SHA when the workflow passes it)."""
+    sha = os.environ.get("NIGHTLY_BUILD_SHA", "").strip()
+    if sha:
+        return sha
+    try:
+        return subprocess.run(["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True,
+                              timeout=30).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def write_manifest(archive: Path) -> dict:
+    manifest = {
+        "schema": HANDOFF_SCHEMA,
+        "archive": archive.name,
+        "sha256": sha256_file(archive),
+        "bytes": archive.stat().st_size,
+        "source_sha": source_sha(),
+        "run_id": os.environ.get("GITHUB_RUN_ID", ""),
+        "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
+        "producer_job": os.environ.get("GITHUB_JOB", ""),
+        "producer_runner": os.environ.get("RUNNER_NAME", ""),
+    }
+    (archive.parent / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    (archive.parent / f"{archive.name}.sha256").write_text(f"{manifest['sha256']}  {archive.name}\n")
+    return manifest
+
+
+def check_handoff(download: Path, run_id: str, expected_source: str, expected_sha: str) -> dict:
+    """Raise Miss unless the downloaded archive is the one its manifest, the producer's job output and this job's
+    build commit name."""
+    import nightly_release_product_reuse as reuse
+
+    path = download / MANIFEST_NAME
+    archive = download / ARCHIVE_NAME
+    if not path.exists():
+        # PATCH (root fix: every producer uploads prebuilt-app-handoff/ whole, then this branch goes): a producer from
+        # before the contract uploads the archive alone. Check what can be checked and say so.
+        if not archive.is_file():
+            raise reuse.reuse.Miss(f"the hand-off has no {ARCHIVE_NAME}")
+        actual = sha256_file(archive)
+        if expected_sha and actual != expected_sha:
+            raise reuse.reuse.Miss(f"the archive's sha256 {actual} is not the producer job's {expected_sha}")
+        print(f"::warning title=nightly prebuild::the hand-off has no {MANIFEST_NAME}; sha256 {actual} "
+              f"{'matches the producer job output' if expected_sha else 'is unchecked'}, source commit unchecked")
+        return {"sha256": actual, "source_sha": "(unrecorded)", "producer_job": "", "producer_runner": ""}
+    try:
+        manifest = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        raise reuse.reuse.Miss(f"the hand-off's {MANIFEST_NAME} is unreadable ({error})") from error
+    problems = []
+    if manifest.get("schema") != HANDOFF_SCHEMA:
+        problems.append(f"schema {manifest.get('schema')!r} is not {HANDOFF_SCHEMA}")
+    if not archive.is_file():
+        problems.append(f"no {ARCHIVE_NAME}")
+    else:
+        actual = sha256_file(archive)
+        if actual != manifest.get("sha256"):
+            problems.append(f"the archive's sha256 {actual} is not the manifest's {manifest.get('sha256')}")
+        if expected_sha and actual != expected_sha:
+            problems.append(f"the archive's sha256 {actual} is not the producer job's {expected_sha}")
+        if archive.stat().st_size != manifest.get("bytes"):
+            problems.append(f"the archive is {archive.stat().st_size} bytes, the manifest says {manifest.get('bytes')}")
+    if str(manifest.get("run_id")) != str(run_id):
+        problems.append(f"the manifest is for run {manifest.get('run_id')}, not {run_id}")
+    if not expected_source or manifest.get("source_sha") != expected_source:
+        problems.append(f"the manifest's source {manifest.get('source_sha')!r} is not this build's "
+                        f"{expected_source or '(unknown)'}")
+    if problems:
+        raise reuse.reuse.Miss("the hand-off does not match: " + "; ".join(problems))
+    return manifest
+
+
 def emit(name: str, value: str) -> None:
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
@@ -150,13 +282,16 @@ def stage_archive(run_id: str, workdir: Path, timeout: float) -> None:
              "--name", artifact_name(run_id), "--out", download],
             check=True, timeout=timeout, env={**os.environ, "TMPDIR": download},
         )
-        reuse.unpack(Path(download) / "cmux-prebuilt-app.tar.gz", STAGING)
+        manifest = check_handoff(Path(download), run_id, source_sha(), os.environ.get("PREBUILT_APP_SHA256", "").strip())
+        print(f"::notice title=nightly prebuild::hand-off verified: sha256 {manifest['sha256']}, source "
+              f"{manifest['source_sha']}, built by {manifest.get('producer_job')} on {manifest.get('producer_runner')}")
+        reuse.unpack(Path(download) / ARCHIVE_NAME, STAGING)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="nightly_prebuild.py")
     parser.add_argument("command", choices=("gate", "pack", "take", "install"))
-    parser.add_argument("--out", default="prebuilt-app-handoff/cmux-prebuilt-app.tar.gz")
+    parser.add_argument("--out", default=f"prebuilt-app-handoff/{ARCHIVE_NAME}")
     parser.add_argument("--workdir", default="prebuilt-app-download")
     args = parser.parse_args(argv)
     repo, run_id = os.environ.get("GITHUB_REPOSITORY", ""), os.environ.get("GITHUB_RUN_ID", "")
@@ -180,6 +315,9 @@ def main(argv: list[str] | None = None) -> int:
         if not outputs["archive"]:
             print(f"::error title=nightly prebuild::{outputs['reason']}")
             return 1
+        manifest = write_manifest(Path(args.out))
+        emit("sha256", manifest["sha256"])
+        emit("source_sha", manifest["source_sha"])
         return 0
     shutil.rmtree(STAGING, ignore_errors=True)  # a cancelled run's leftover would make install's rename fail
     deadline = time.monotonic() + RUN_WAIT_SECONDS
@@ -201,6 +339,13 @@ def main(argv: list[str] | None = None) -> int:
         emit("hit", "true")
         with open(os.environ["GITHUB_ENV"], "a") as handle:
             handle.write("CMUX_PREBUILT_APP=1\n")
+    elif sign_only(api_fetch, repo, run_id):
+        # Leo, 2026-12-08: signer Macs do nothing but sign. vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER=off brings back the
+        # signer compile.
+        print(f"::error title=nightly prebuild::no verified app from {BUILD_JOB} ({why}); the signer does not compile. "
+              f"Rerun the failed jobs, or set vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER=off to compile on the signer.")
+        emit("hit", "false")
+        return 1
     else:
         print(f"::notice title=nightly prebuild::compiling here: {why}")
         emit("hit", "false")

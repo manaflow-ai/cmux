@@ -164,7 +164,7 @@ def run(step_: dict, outcomes: dict, resets: dict | None = None):
         env = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", FAKE_DIR=str(tmp), GITHUB_RUN_ID="8",
                    GITHUB_STEP_SUMMARY=str(summary), GITHUB_REPOSITORY="manaflow-ai/cmux", BRANCH="lane/x",
                    GITHUB_SERVER_URL="https://github.com", **IDENTITIES)
-        proc = subprocess.run(["bash", "-e", "-c", step_["run"]], env=env, capture_output=True, text=True)
+        proc = subprocess.run(["bash", "-e", "-c", step_["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         read = lambda n: (tmp / n).read_text().split() if (tmp / n).exists() else []  # noqa: E731
         return proc, read("tries"), read("slept")
 

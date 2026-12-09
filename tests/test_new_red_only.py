@@ -45,7 +45,7 @@ class WrapperTest(unittest.TestCase):
             git(d, "add", "-A")
             git(d, "commit", "-q", "--allow-empty", "-m", "c")
         p = subprocess.run(["bash", str(WRAPPER), "chk", "--", "bash", "check.sh"], cwd=d, capture_output=True,
-                           text=True, env={**ENV, **(env or {})})
+                           text=True, env={**ENV, **(env or {})}, stdin=subprocess.DEVNULL)
         return p.returncode, p.stdout + p.stderr
 
     def test_green_base_red_head_fails(self):
@@ -125,7 +125,7 @@ class WrapperTest(unittest.TestCase):
             cwd=d,
             capture_output=True,
             text=True,
-            env={**ENV, "CMUX_NEW_RED_ONLY_HEAD_OUT": "/stale/outer/head.out"},
+            env={**ENV, "CMUX_NEW_RED_ONLY_HEAD_OUT": "/stale/outer/head.out"}, stdin=subprocess.DEVNULL
         )
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertTrue(head_marker.is_file(), "head pass must unset inherited CMUX_NEW_RED_ONLY_HEAD_OUT")
@@ -166,9 +166,11 @@ class OptOutsTest(unittest.TestCase):
         exempt = {
             "ci-step-table-land": "the step table itself: a base red there is the pipeline's own break, fixed first",
         }
+        # Each line counts, not only a run that is one line: shell-guards-reading-changes ran its map drift test bare
+        # as its first line, and a drift the base had (fixed forward by #76265) failed cmux#75457's land gates.
         lone = re.compile(r"\s*python3( -I)? tests/test_\w+\.py\s*")
         bare = [k for k, v in all_steps().items()
-                if v.get("land_gate") and k not in exempt and lone.fullmatch(v["run"])]
+                if v.get("land_gate") and k not in exempt and any(lone.fullmatch(line) for line in v["run"].splitlines())]
         self.assertEqual(bare, [], "run these land gates through scripts/ci/new_red_only.sh NAME -- CMD")
 
 

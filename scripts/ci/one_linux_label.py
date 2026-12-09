@@ -43,8 +43,19 @@ ROOT = Path(__file__).resolve().parents[2]
 
 LABEL = "cmux-linux"
 OWNER_GUARD = "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
-FORK_PR = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository"
-           " && 'ubuntu-24.04'")
+FORK_PR_TEST = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
+                "github.repository")
+# RFD 0272 (Leo, 2026-12-04: "we can also do blacksmith. since they sponsor us. oh, and namespace too"): a fork's
+# pull_request run takes a sponsored throwaway runner, never an owned host. One repo variable picks the pool:
+# unset or `blacksmith` is Blacksmith, `namespace` is Namespace, `github` is GitHub-hosted.
+FORK_POOL_PICK = ("(vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && "
+                  "'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404')")
+FORK_PR = f"{FORK_PR_TEST} && {FORK_POOL_PICK}"
+
+
+def sans_fork_pick(expr: str) -> str:
+    """EXPR with the fork pool pick taken out: its Blacksmith default is the fork's runner, not a size to move."""
+    return expr.replace(FORK_POOL_PICK, "''")
 CANONICAL = f"${{{{ {OWNER_GUARD} || {FORK_PR} || '{LABEL}' }}}}"
 
 # A term naming or choosing a Linux x64 size.
@@ -218,7 +229,7 @@ def rewrite_expr(expr: str) -> str | None:
     # that came before it (a push-only nightly arm) still comes first and one after it still comes after.
     kept, picked, fork_at, fork_literal = [], False, None, False
     for term in terms:
-        if FORK_TEST in term and "vars." not in term and "fromJSON" not in term and fork_at is None:
+        if FORK_TEST in term and (term == FORK_PR or ("vars." not in term and "fromJSON" not in term)) and fork_at is None:
             # A fork arm that is already a literal (a Blacksmith size the fork keeps) is not a picker: it stays.
             fork_at, fork_literal = len(kept), True
             kept.append(term)
@@ -408,7 +419,7 @@ def freeze_line(expr: str) -> str | None:
     # `owner guard && 'ubuntu-latest' || 'ubuntu-latest'` (a provenance job) is the plain label.
     frozen = re.sub(r"^\$\{\{ github\.repository_owner != 'manaflow-ai' && '([^']*)' \|\| '\1' \}\}$", r"\1", frozen)
     # A fork pull request arm that now names the same label as the route after it says it once.
-    fork = re.escape(FORK_PR.removesuffix(" && 'ubuntu-24.04'"))
+    fork = re.escape(FORK_PR_TEST)
     frozen = re.sub(rf"\({fork} && ('[^']*') \|\| \1\)", r"\1", frozen)
     frozen = re.sub(rf"{fork} && ('[^']*') \|\| \1 \}}\}}$", r"\1 }}", frozen)
     # A route with no owner guard failed in a fork while its variable was unset there; frozen to an owned or
@@ -455,7 +466,7 @@ def rewrite_text(name: str, text: str, report: Report, signing: set[str] | None 
             report.exceptions.append((name, n, f"{job}: leads with a JIT label behind its switch; keeps the switch"))
             continue
         frozen = freeze_line(m["expr"]) if (name, job) not in PROBE_JOBS else None
-        if not TRIGGER.search(m["expr"]):
+        if not TRIGGER.search(sans_fork_pick(m["expr"])):
             # Not a Linux x64 size (a provenance publish job's GitHub-hosted runner): only its variable goes.
             freeze_into(lines, n, m, frozen, report, where)
             continue
@@ -485,7 +496,7 @@ def rewrite_text(name: str, text: str, report: Report, signing: set[str] | None 
         new = rewrite_expr(m["expr"])
         if new is None:
             mixed = rewrite_mixed(m["expr"])
-            if mixed != m["expr"] and not SIZE_LEFT.search(mixed):
+            if mixed != m["expr"] and not SIZE_LEFT.search(sans_fork_pick(mixed)):
                 new = mixed
         if new is None:
             if not freeze_into(lines, n, m, frozen, report, where):

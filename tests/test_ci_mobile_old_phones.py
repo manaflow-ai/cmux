@@ -292,7 +292,7 @@ class CleanupTrapTest(unittest.TestCase):
         script = (ROOT / "scripts/ci/mobile-old-phones.sh").read_text()
         stop = next(line for line in script.splitlines() if line.startswith("stop_host()"))
         probe = f"set -euo pipefail\n{stop}\nafter() {{ stop_host; echo cleanup-finished; }}\ntrap after EXIT\nexit 0\n"
-        r = subprocess.run(["bash", "-c", probe], capture_output=True, text=True)
+        r = subprocess.run(["bash", "-c", probe], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(r.stdout.strip(), "cleanup-finished", r.stderr)
         self.assertEqual(r.returncode, 0)
 
@@ -319,7 +319,7 @@ class DialFlagsTest(unittest.TestCase):
             for binary, flag, want in ((new, "--device-file", 0), (new, "--hold-seconds", 0),
                                        (old, "--device-file", 1), (old, "--hold-seconds", 1)):
                 r = subprocess.run(["bash", "-c", f'here={ROOT / "scripts/ci"}\n{self.dial_has()}\ndial_has "$1" "$2"',
-                                    "_", str(binary), flag])
+                                    "_", str(binary), flag], stdin=subprocess.DEVNULL)
                 self.assertEqual(r.returncode, want, (binary.name, flag))
 
     def test_the_script_never_passes_device_file_unchecked(self):
