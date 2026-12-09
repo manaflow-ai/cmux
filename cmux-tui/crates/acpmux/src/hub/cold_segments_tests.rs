@@ -288,3 +288,116 @@ fn a_month_long_chat_stops_at_a_fraction_of_its_raw_size() {
     assert!(after * 3 < raw, "{raw} -> {after}");
     assert_eq!(all(hub.store.as_ref(), "month").len() as u64, total);
 }
+
+fn turn_records(day: u64, turn: u64, seq: &mut u64) -> Vec<EventRecord> {
+    let mut out = Vec::new();
+    let mut push = |kind: &str, msg: serde_json::Value| {
+        *seq += 1;
+        out.push(EventRecord {
+            seq: *seq,
+            at: *seq,
+            dir: "in".into(),
+            kind: kind.into(),
+            msg,
+            host_seq: None,
+        });
+    };
+    let words = |n: u64| -> String {
+        let mut s = n.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        (0..300)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                format!("w{:x}", s % 4096)
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    push(
+        "user_message",
+        json!({"text": format!("day {day} turn {turn} {}", words(day * 100_000 + turn * 100 + 99))}),
+    );
+    push("turn_started", json!({"turn": turn}));
+    for chunk in 0..40 {
+        push(
+            "agent_message_chunk",
+            json!({"jsonrpc": "2.0", "method": "session/update", "params": {"update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": words(day * 100_000 + turn * 100 + chunk)}}}}),
+        );
+    }
+    push("turn_result", json!({"turn": turn, "stopReason": "end_turn"}));
+    out
+}
+
+fn tree_bytes(path: &Path) -> u64 {
+    let mut total = 0;
+    if let Ok(rd) = std::fs::read_dir(path) {
+        for e in rd.flatten() {
+            match e.metadata() {
+                Ok(m) if m.is_dir() => total += tree_bytes(&e.path()),
+                Ok(m) => total += m.len(),
+                Err(_) => {}
+            }
+        }
+    }
+    total
+}
+
+#[test]
+fn a_month_of_real_turns_keeps_every_folder_of_the_chat_small() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    let hub = hub(Box::new(LocalStore::new(sessions.clone(), 512 * 1024).unwrap()));
+    hub.store.save(&meta("real")).unwrap();
+    let mut seq = 0;
+    for day in 0..30 {
+        for turn in 0..12 {
+            for r in turn_records(day, day * 12 + turn, &mut seq) {
+                hub.store.append("real", &r).unwrap();
+            }
+        }
+    }
+    hub.store.flush().unwrap();
+    let mut m = meta("real");
+    m.last_seq = seq;
+    hub.store.save(&m).unwrap();
+    let session = hub.make_session(m);
+    hub.sessions.lock().unwrap().insert("real".to_owned(), session);
+    let chat = sessions.join("real");
+    let sizes = |label: &str| {
+        eprintln!(
+            "{label}: events {} cold {} events-index {} history-pack {}",
+            tree_bytes(&chat.join("events")),
+            tree_bytes(&chat.join("cold-segments")),
+            tree_bytes(&chat.join("events-index")),
+            tree_bytes(&chat.join("history-pack")),
+        );
+    };
+    sizes("raw");
+    let raw = tree_bytes(&chat.join("events"));
+    hub.seal_pack("real").unwrap().expect("a pack is sealed");
+    sizes("packed");
+    loop {
+        let (_, more) = hub.cold_segments_of("real", level_of(&json!({}))).unwrap();
+        if !more {
+            break;
+        }
+    }
+    sizes("cold");
+    let (cold, index, pack) = (
+        tree_bytes(&chat.join("events")) + tree_bytes(&chat.join("cold-segments")),
+        tree_bytes(&chat.join("events-index")),
+        tree_bytes(&chat.join("history-pack")),
+    );
+    // Each folder is a fraction of the raw log: the log's own bytes halve at least, and the two
+    // regenerable copies (the kind index of a log load's records, the move pack) stay small.
+    assert!(cold * 2 < raw, "log {raw} -> {cold}");
+    assert!(index * 20 < raw, "events-index {index} of {raw}");
+    // The pack, a second compressed copy of the log as large as the cold log, goes when the
+    // log goes cold, and the as-it-grows worker leaves the chat unpacked after.
+    assert_eq!(pack, 0, "history-pack kept beside a cold log");
+    assert!(hub.seal_pack("real").unwrap().is_none());
+    assert_eq!(tree_bytes(&chat.join("history-pack")), 0);
+}

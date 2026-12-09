@@ -186,6 +186,11 @@ impl Hub {
             }
             None => self.store.commit_cold_segments(id, staged)?,
         };
+        if moved.segments > 0 {
+            // The pack is a second compressed copy of the log (about the cold log's own size):
+            // a chat whose log is cold keeps one copy, and `seal_pack` leaves it unpacked.
+            self.drop_pack_store(id);
+        }
         Ok((moved, more))
     }
 

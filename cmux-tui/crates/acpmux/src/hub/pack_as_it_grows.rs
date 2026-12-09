@@ -165,6 +165,16 @@ impl Hub {
             self.forget_pack_trust(id);
             return Ok(None);
         }
+        // A chat whose log has gone cold keeps one compressed copy, not two: its pack would be
+        // as large as the cold log (`hub/cold_segments.rs` drops it at the first cold move). A
+        // move then packs from the cold log, as before packs-as-it-grows.
+        if self
+            .store
+            .session_path(id)
+            .is_some_and(|dir| crate::store::cold_segments::has_cold(&dir))
+        {
+            return Ok(None);
+        }
         // Every record stored by now; one whose append is under way waits for the next seal.
         let through = session.read_meta(|m| m.last_seq);
         if through == 0 {

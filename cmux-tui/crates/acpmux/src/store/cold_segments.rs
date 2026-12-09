@@ -120,6 +120,12 @@ pub(crate) fn plain_chat_id(id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether chat folder `session` holds a cold segment.
+pub(crate) fn has_cold(session: &Path) -> bool {
+    std::fs::read_dir(session.join(COLD_DIR))
+        .is_ok_and(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().ends_with(".zst")))
+}
+
 pub(crate) fn idx_path(session: &Path, index: u32) -> PathBuf {
     session.join("events").join(format!("{index:06}{IDX_SUFFIX}"))
 }
