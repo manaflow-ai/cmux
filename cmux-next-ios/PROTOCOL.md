@@ -1585,6 +1585,18 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
     ("only http, https and about:blank load") and drops other `rb.navigate`
     without an answer. The phone's address bar sends `file:` URLs, Mac paths
     and the other schemes as typed.
+  **Page background** (2026-12-06, backward compatible): `rb.page` carries
+  `background`, the page's own background color as `#rrggbb` (lowercase,
+  opaque sRGB), read by the host from the page's properties at load and when
+  they change, never from video frames: `<html>`'s `background-color`, else
+  `<body>`'s when `<html>` has no background image (CSS Backgrounds 3
+  §2.11.2), else the page's `theme-color`, else its color scheme's canvas
+  color (white, or `#121212` dark); a translucent color is blended over that
+  last one. A host that reads it sends the key in every `rb.page`: `null`
+  means supported but not reported yet, and a navigation keeps the last value
+  until the new document reports its own. A host without it leaves the key
+  out, and the phone falls back to its own fill; an older phone ignores the
+  key. hostd forwards it unchanged (remote-tab-protocol.md, `rb.page`).
   **Keyboard** (2026-10-21): the phone types into the page with rb input events on
   the input lane: text as `ime_commit`, Return, Tab, Backspace, Escape and arrows
   as `key` down/up, and shortcuts as `key` with `modifiers` (Command = 8) and the
