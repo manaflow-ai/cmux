@@ -3868,6 +3868,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/history_ops/*",
   "cmux-tui/crates/cmux-tui-core/src/holder_runtime/*",
   "cmux-tui/crates/cmux-tui-core/src/holder_runtime/service/*",
+  "cmux-tui/crates/cmux-tui-core/src/journal_checkpoint/*",
   "cmux-tui/crates/cmux-tui-core/src/journal_ingress/*",
   "cmux-tui/crates/cmux-tui-core/src/language_packs/*",
   "cmux-tui/crates/cmux-tui-core/src/live_auto/*",
@@ -3977,6 +3978,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/tests/support/*",
   "cmux-tui/persisted-formats/*",
   "cmux-tui/persisted-formats/agent-host-record/*",
+  "cmux-tui/persisted-formats/journal-checkpoint-boundary-row/*",
   "cmux-tui/persisted-formats/terminal-host-record/*",
   "cmux-tui/spec/sdk-schema.json",
 ]
