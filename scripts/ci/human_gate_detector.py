@@ -20,6 +20,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import job_deadline  # noqa: E402  (a wait for the reset never runs past the job's deadline)
 import pr_author  # noqa: E402
 
 ROOT = HERE.parents[1]
@@ -35,7 +36,7 @@ STATIC_EXEMPT = {
     ("swift-acpmux-protocol.yml", "ratchet"): "reusable: on pull requests started only by pr-router.yml's swift-logic-ratchet job, agent-only",
 }
 # Required contexts that are normal CI (or the CLA, which every contributor signs).
-NORMAL_REQUIRED = {"CLA Assistant", "CLA policy guard", "backend migrations applied",
+NORMAL_REQUIRED = {"CLA Assistant", "CLA policy guard", "backend migrations applied", "web / Web status",
                    "clippy (changed cmux-tui packages)", "React Doctor (changed React projects)"}
 AGENT_STATUSES = ("cmux/land-tier", "cmux/ui-proof", "cmux/ios-fast", "risk evidence", "private-names",
                   "language-boundaries", "merge freeze", "Swift logic", "ratchet", "size budget", "next-autoland")
@@ -120,20 +121,20 @@ def _rate_limit_wait(err: str) -> int:
 
 
 def _gh(path: str, max_wait: int = 1500):
-    """One gh api read. A spent API hour (the daily 13:41 run met an empty pool on 2026-12-07 and 12-08: the job's
-    gh wrapper never saw the refusal because python reads gh's stderr itself) waits for the reset and tries again,
-    inside the job's 30-minute limit; any other failure prints gh's stderr, so the log names the cause."""
+    """One gh api read. A spent API hour (the daily 13:41 run met an empty pool on 2026-12-07 and 12-08) waits for
+    the reset and tries again, inside the job's 30-minute limit; any other failure prints gh's stderr and exits, so
+    the log names the cause."""
     waited = 0
     while True:
-        p = subprocess.run(["gh", "api", path], capture_output=True, text=True)
-        if p.returncode == 0:
-            return json.loads(p.stdout)
-        print(f"gh api {path}: exit {p.returncode}: {p.stderr.strip()[:500]}", file=sys.stderr)
-        wait = _rate_limit_wait(p.stderr)
+        r = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+        if r.returncode == 0:
+            return json.loads(r.stdout)
+        sys.stderr.write(r.stderr)
+        wait = _rate_limit_wait(r.stderr)
         if not wait or waited + wait > max_wait:
-            raise subprocess.CalledProcessError(p.returncode, p.args, p.stdout, p.stderr)
+            raise SystemExit(f"human gate detector: gh api {path} failed (exit {r.returncode}); its stderr is above")
         print(f"human gate detector: API hour spent; waiting {wait}s for the reset", file=sys.stderr)
-        time.sleep(wait)
+        job_deadline.sleep(wait, f"human gate detector: gh api {path}")
         waited += wait
 
 
