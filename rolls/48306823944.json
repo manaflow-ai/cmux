@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48306823944",
+  "recorded_at": "2026-12-09T13:15:54Z",
+  "reason": "cmux-tui fa19f8f2b606 changes the image's cmux-tui (pinned ac5b6157cd37)",
+  "dry_run": false,
+  "cmux_tui": "fa19f8f2b60688cf2e13f3d3280f8ec4ae6daeab",
+  "fixes": [
+    {
+      "sha": "88979cbb2e8ffbd2f358687f273a70f76758dc3f",
+      "mergedAt": "2026-12-09T03:08:36-08:00",
+      "subject": "acpmux: split hub/mod.rs's impl Hub into six child modules (pure move, 179,556 -> 84,655 bytes) (#78272)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-09T13:15:54Z",
+    "snapshot_id": "sh-af304b4fecb24af58418a5e24d41a539",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48306823944): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a0b54b961f63c4780b6dadb6415d970ab7d86a29",
+    "image": "cloud-native-auto-fa19f8f2-48306823944-1",
+    "revision": "ci-48306823944-1",
+    "at": "2026-12-09T13:15:54Z"
+  },
+  "rolled_back": false
+}
