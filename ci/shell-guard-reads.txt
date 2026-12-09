@@ -373,6 +373,7 @@ scripts/cmux-next/lib/nightly-swift-defines.sh
 scripts/cmux-next/lib/origin-net.sh
 scripts/cmux-next/lib/rbh-source.sh
 scripts/cmux-next/lib/swift-size-opt.sh
+scripts/cmux-next/lib/webviews-install.sh
 scripts/cmux-next/lib/workspace-resolved.sh
 scripts/cmux-next/link-folded-hosts.sh
 scripts/cmux-next/link-order.py

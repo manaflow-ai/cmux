@@ -304,6 +304,15 @@ ALLOWED: dict[str, str] = {
         'retry only: ios_internal_builder.py _gh_api tries 4 times, 10/20/40 s apart, only after a failed call',
     "nightly-golden-compile.yml: Release compile (the nightly's Xcode, defines and settings)":
         'bounded wait: nightly-app-ffi-tip-pin.sh waits for the published FFI source only within its configured deadline, then compiles from the checkout',
+    "cloud-chat-proof.yml: Read the pinned zip's artifact again, resumably":
+        'bounded retry: at most 7 resumed reads of one artifact (one redirect lookup each, 5..35 s apart), only after '
+        'the host and release fetches failed; it stops at the first whole zip (#77954)',
+    "nightly-golden-compile.yml: Record the green golden status from the compile job (the verdict's second writer)":
+        'retry only: one status write tried 3 times (0/10/30 s) inside its 2-min step timeout, then left to the '
+        'verdict job, which writes it again (#77343)',
+    'nightly-golden-compile.yml: Advance the golden compile ref':
+        'retry only: nightly_golden.py gh_run retries a transient GitHub answer four times with 5/15/25 s waits, '
+        'App token first, github.token only as the fallback writer (#77316)',
     'nightly-golden-compile.yml: Collect the first compiler diagnostic':
         'local-only: nightly_golden.py error-line reads the build log and makes no GitHub calls; the scanner sees the shared rate-limit writer loop but this mode never reaches it',
     'nightly-golden-compile.yml: Record the verdict and alert on a failure':
