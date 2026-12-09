@@ -328,7 +328,7 @@ impl Hub {
                     && let (Some(child), Some(sid)) =
                         (child, session.read_meta(|m| m.agent_session_id.clone()))
                 {
-                    let _ = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
+                    let _ = child.notify(method::SESSION_CANCEL, super::cancel::auto_cancel(&sid, "acpmux ended the turn to try it again")).await;
                 }
             })
             .await;
