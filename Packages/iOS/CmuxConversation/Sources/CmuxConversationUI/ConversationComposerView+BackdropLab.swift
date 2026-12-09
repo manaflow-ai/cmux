@@ -60,7 +60,8 @@ extension ConversationComposerView {
         var ancestor = superview
         var backdrop: ConversationBackdropView?
         while let view = ancestor, backdrop == nil {
-            backdrop = view.subviews.first as? ConversationBackdropView
+            // Not always the first subview: the translation host goes in at index 0 after it.
+            backdrop = view.subviews.lazy.compactMap { $0 as? ConversationBackdropView }.first
             ancestor = view.superview
         }
         guard let backdrop, backdrop.bounds.width > 0 else { return nil }
