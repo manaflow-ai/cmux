@@ -54,6 +54,12 @@ const RUNS = Math.max(1, Number(process.env.SHIFT_ENTER_RUNS) || 5);
 ///   rows riding the growth on `translate`, the room taken on the idle lane after the field lands
 ///   (listDockMotion.ts `riseFirst`, `takeRoom`): Chromium 6 and 9 (p90 10 and 14), WebKit 8 and
 ///   10 (p90 12); worst gap 33.4 ms.
+/// Again, nine runs a side, both sides at once, each pinned to its own 16 cores, every "one line" case
+/// (before: dba34d2b, the base the idle-room change starts from):
+///   Chromium 13 (p90 14) -> 5 (6); Chromium TranscriptView 12 (12) -> 5 (9);
+///   WebKit 16 (50) -> 10 (49); WebKit TranscriptView 8 (15) -> 8 (13).
+/// WebKit's p90 runs (43 to 50 dropped, a 150 to 300 ms gap) come on both sides and only while the other
+/// side's browsers run beside it: alone, the same rev read WebKit 5 (p90 11), worst gap 43 ms.
 const DROPPED_BUDGET = { chromium: 10, webkit: 10 } as const;
 const WORST_GAP_BUDGET_MS = { chromium: 45, webkit: 50 } as const;
 
