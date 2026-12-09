@@ -77,12 +77,14 @@ const FAQ = [
   "customize",
   "tmux",
   "skills",
-  "classic",
   "free",
   "ios",
   "support",
   "feature",
 ] as const;
+
+// The FAQ shows its first questions; the rest open under "More questions".
+const FAQ_SHOWN = 6;
 
 const linkClass =
   "underline underline-offset-2 decoration-link-underline hover:decoration-foreground transition-colors";
@@ -238,6 +240,13 @@ export default function NextLandingPage() {
     })),
   };
 
+  const faqItem = (key: (typeof FAQ)[number]) => (
+    <div key={key}>
+      <dt className="mb-1 font-medium">{withNextEditionName(t(`landing.faq.${key}.q`))}</dt>
+      <dd className="text-muted">{t.rich(`landing.faq.${key}.a`, faqTags)}</dd>
+    </div>
+  );
+
   const downloads = (location: string) => (
     <div className="flex flex-wrap items-center gap-3">
       <DownloadButton location={location} macHref={CMUX_NEXT_DOWNLOAD_PATH} />
@@ -311,13 +320,17 @@ export default function NextLandingPage() {
             {t("landing.faqTitle")}
           </h2>
           <dl className="space-y-5 text-[15px]" style={{ lineHeight: 1.5 }}>
-            {FAQ.map((key) => (
-              <div key={key}>
-                <dt className="mb-1 font-medium">{withNextEditionName(t(`landing.faq.${key}.q`))}</dt>
-                <dd className="text-muted">{t.rich(`landing.faq.${key}.a`, faqTags)}</dd>
-              </div>
-            ))}
+            {FAQ.slice(0, FAQ_SHOWN).map(faqItem)}
           </dl>
+          {/* The rest stay one click away, and in the FAQPage data above. */}
+          <details className="next-faq-more mt-5">
+            <summary className="cursor-pointer text-[15px] font-medium text-muted hover:text-foreground">
+              {t("landing.faqMore")}
+            </summary>
+            <dl className="mt-5 space-y-5 text-[15px]" style={{ lineHeight: 1.5 }}>
+              {FAQ.slice(FAQ_SHOWN).map(faqItem)}
+            </dl>
+          </details>
         </section>
 
         {/* Closing call to action on a painted sky, as wide as the demos. */}

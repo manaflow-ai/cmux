@@ -3546,8 +3546,8 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "차세대 cmux 앱의 미리보기 빌드",
-    "metaTitle": "cmux NEXT — 에이전트 작업을 위한 오픈 소스 멀티플렉서",
-    "metaDescription": "cmux NEXT: 에이전트 작업을 위한 오픈 소스 멀티플렉서. Ghostty 터미널, 에이전트 채팅, Chromium 브라우저를 하나의 앱에 담고, Chief가 모두 조율합니다.",
+    "metaTitle": "cmux — 에이전트 작업을 위한 오픈 소스 멀티플렉서",
+    "metaDescription": "cmux: 에이전트 작업을 위한 오픈 소스 멀티플렉서. Ghostty 터미널, 에이전트 채팅, Chromium 브라우저를 하나의 앱에 담고, Chief가 모두 조율합니다.",
     "description": "cmux NEXT NIGHTLY는 다음 버전 cmux의 미리보기로, 최신 커밋에서 자동으로 빌드됩니다. cmux NIGHTLY(번들 ID com.cmuxterm.app.nightly)로 설치되므로 cmux NIGHTLY를 대체하며 cmux와 함께 실행됩니다. Apple 실리콘이 탑재된 Mac이 필요합니다.",
     "download": "Mac용 NEXT NIGHTLY 다운로드",
     "warning": "NEXT NIGHTLY 빌드에는 버그나 미완성 기능이 포함될 수 있습니다. 문제가 발생하면 <githubLink>GitHub</githubLink> 또는 <discordLink>Discord의 #nightly-bugs</discordLink>에 보고하고 안정 버전으로 전환하세요.",
@@ -3555,13 +3555,13 @@
       "tagline": "에이전트 작업을 위한 오픈 소스 멀티플렉서.",
       "subtitle": "Ghostty 터미널, 에이전트 채팅, Chromium 브라우저를 하나의 앱에 담고, Chief가 모두 조율합니다. 세로 탭, 에이전트가 주의를 필요로 할 때 알림 링, 분할 패널, 프로그래밍을 위한 CLI를 제공합니다.",
       "requirements": "Apple silicon · macOS 14 이상",
-      "heroAlt": "cmux NEXT: 옆으로 스크롤되는 스트립에 배치된 Ghostty 터미널 열과 사이드바의 색상별 워크스페이스 그룹",
+      "heroAlt": "cmux: 옆으로 스크롤되는 스트립에 배치된 Ghostty 터미널 열과 사이드바의 색상별 워크스페이스 그룹",
       "docsLink": "문서 보기",
       "showcases": {
         "split": {
           "title": "에이전트, 터미널, 브라우저를 한 창에",
           "body": "새 탭 컴포저에서 무엇이든 시작하고, 작업 중인 것 옆에 분할로 여세요.",
-          "label": "cmux NEXT: 에이전트 채팅에 질문한 뒤 터미널과 브라우저를 분할로 열기",
+          "label": "cmux: 에이전트 채팅에 질문한 뒤 터미널과 브라우저를 분할로 열기",
           "points": {
             "chats": {
               "title": "에이전트 채팅",
@@ -3592,7 +3592,7 @@
         "chief": {
           "title": "Chief에게 맡기세요",
           "body": "원하는 일을 Chief에게 말하세요. 각자의 워크스페이스에서 에이전트를 시작하고 링크와 함께 보고합니다.",
-          "label": "cmux NEXT: Chief가 에이전트를 보내고 워크스페이스 상황을 보고",
+          "label": "cmux: Chief가 에이전트를 보내고 워크스페이스 상황을 보고",
           "points": {
             "status": {
               "title": "언제든 상황 확인",
@@ -3615,8 +3615,8 @@
         "use": {
           "title": "브라우저와 Mac을 쓰는 에이전트",
           "body": "어떤 채팅에서든 @Browser Use나 @Computer Use를 언급하세요. 에이전트가 채팅 옆 브라우저 분할에서, 또는 백그라운드에서 다른 앱으로 작업합니다.",
-          "browserLabel": "cmux NEXT: 에이전트가 브라우저 분할에서 cmux.com을 열고 문서를 찾음",
-          "computerLabel": "cmux NEXT: Computer Use가 백그라운드에서 계산기를 열고 9 + 10을 계산",
+          "browserLabel": "cmux: 에이전트가 브라우저 분할에서 cmux.com을 열고 문서를 찾음",
+          "computerLabel": "cmux: Computer Use가 백그라운드에서 계산기를 열고 9 + 10을 계산",
           "points": {
             "chromium": {
               "title": "진짜 Chromium",
@@ -3643,7 +3643,7 @@
         "sessions": {
           "title": "서로 대화하는 채팅",
           "body": "한 채팅에서 다른 채팅을 언급하면 에이전트가 그 채팅을 읽으므로, 복사·붙여넣기 없이 작업이 에이전트 사이를 오갑니다.",
-          "label": "cmux NEXT: 나란히 놓인 두 에이전트 채팅, 하나가 다른 하나를 읽고 답함",
+          "label": "cmux: 나란히 놓인 두 에이전트 채팅, 하나가 다른 하나를 읽고 답함",
           "points": {
             "models": {
               "title": "채팅마다 원하는 모델",
@@ -3661,10 +3661,11 @@
         }
       },
       "faqTitle": "자주 묻는 질문",
+      "faqMore": "더 많은 질문",
       "faq": {
         "whatIs": {
-          "q": "cmux NEXT란 무엇인가요?",
-          "a": "에이전트 작업을 위한 오픈 소스 멀티플렉서이자 다음 버전의 cmux입니다. Rust 코어 위에 Swift로 작성된 하나의 네이티브 Mac 앱이 에이전트, Ghostty 터미널, Chromium 브라우저 탭을 담고, 이 Mac, 내 머신 또는 cmux Cloud에서 실행하며, Chief가 이를 조율합니다. 지금은 NEXT NIGHTLY로 미리보기 중이며, 스스로 업데이트되고, 앞으로 cmux의 메인 앱이 됩니다."
+          "q": "cmux란 무엇인가요?",
+          "a": "에이전트 작업을 위한 오픈 소스 멀티플렉서이자 다음 버전의 cmux입니다. Rust 코어 위에 Swift로 작성된 하나의 네이티브 Mac 앱이 에이전트, Ghostty 터미널, Chromium 브라우저 탭을 담고, 이 Mac, 내 머신 또는 cmux Cloud에서 실행하며, Chief가 이를 조율합니다."
         },
         "os": {
           "q": "cmux는 운영체제인가요?",
@@ -3699,7 +3700,7 @@
           "a": "터미널이나 에이전트에 확인이 필요하면 패인에 알림 링이 켜지고, 탭, 워크스페이스 행, 스크린 바, Dock 배지에 읽지 않음으로 표시됩니다. 알림은 표준 터미널 알림 코드(OSC 9, 99, 777), 에이전트 훅, 또는 <code>cmux notify</code>로 발생합니다. 패인을 클릭하거나 입력하면 사라지고, ⇧⌘U로 가장 최근 알림으로 이동하며, 링이 사라지는 시점과 macOS 배너 표시 여부를 직접 정할 수 있습니다. <notificationsLink>알림 링</notificationsLink>을 참고하세요."
         },
         "scriptable": {
-          "q": "cmux NEXT는 프로그래밍할 수 있나요?",
+          "q": "cmux는 프로그래밍할 수 있나요?",
           "a": "네. 약 900개의 명령이 앱의 모든 동작을 다루며, 대부분은 MCP 도구이기도 합니다: 워크스페이스와 열 만들기, 패인 분할, 입력 보내기, 터미널 화면 읽기, 스크린숏 찍기, 브라우저 탭 제어. cmux 터미널에서 <code>cmux --help</code>를 실행하거나 <cliLink>CLI 및 MCP 레퍼런스</cliLink>를 참고하세요."
         },
         "remote": {
@@ -3715,7 +3716,7 @@
           "a": "네. 모든 동작에 단축키를 지정할 수 있습니다. 설정에서 바꾸거나 <code>~/.config/cmux/cmux-next.json</code>의 <code>shortcuts.bindings</code>에서 바꾸세요. ⌘J 다음 ?를 누르면 모든 단축키를 검색하고, Ghostty 설정의 키 바인딩도 그대로 적용됩니다. <shortcutsLink>기본 단축키</shortcutsLink>를 참고하세요."
         },
         "customize": {
-          "q": "cmux NEXT를 커스터마이즈할 수 있나요?",
+          "q": "cmux를 커스터마이즈할 수 있나요?",
           "a": "네. 설정(⌘,)에 모든 옵션이 있고, 각 옵션은 <code>~/.config/cmux/cmux-next.json</code>의 키이기도 합니다. 스페이스마다 테마와 터미널 기본값을 따로 둘 수 있고, 사이드바에 나만의 섹션을 추가할 수 있으며, <code>cmux customize</code>로 원하는 변경을 평범한 말로 요청해 실시간으로 미리 본 뒤 적용하거나 취소할 수 있습니다."
         },
         "tmux": {
@@ -3726,12 +3727,8 @@
           "q": "cmux에 에이전트용 스킬이 있나요?",
           "a": "네. <code>cmux skill show</code>는 CLI 자체로부터 만든 에이전트용 CLI 가이드를 출력하고, cmux에서 시작한 에이전트는 기본으로 cmux 도구를 씁니다. 더 많은 스킬은 공개된 <skillsLink>cmux-skills</skillsLink> 모음에 있습니다."
         },
-        "classic": {
-          "q": "cmux를 그만 써야 하나요?",
-          "a": "아니요. NEXT NIGHTLY는 cmux NIGHTLY로 설치되어 cmux와 함께 실행됩니다. 처음 실행할 때 마지막 cmux 세션을 한 번 가져옵니다: 워크스페이스, 그룹, 패인, 탭, Claude Code와 Codex 채팅. cmux 자체 파일은 읽기만 합니다."
-        },
         "free": {
-          "q": "cmux NEXT는 무료인가요?",
+          "q": "cmux는 무료인가요?",
           "a": "네. 앱, CLI, 터미널, 브라우저 탭, 원격 머신, Home은 무료이고, 내 Claude Code나 Codex 로그인 또는 내 API 키를 쓰는 에이전트에는 추가 비용이 없습니다. cmux 크레딧은 cmux가 대신 실행하는 것, 즉 cmux를 통한 모델과 Cloud 머신 사용 시간에만 쓰입니다. 소스는 <githubLink>GitHub</githubLink>에 있습니다."
         },
         "ios": {

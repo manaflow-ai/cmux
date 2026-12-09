@@ -3546,8 +3546,8 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Forhåndsversioner af den næste cmux-app",
-    "metaTitle": "cmux NEXT — open source-multiplexeren til agentisk arbejde",
-    "metaDescription": "cmux NEXT: Open source-multiplexeren til agentisk arbejde. Ghostty-terminaler, agentchats og Chromium-browsere i én app, med Chief til at koordinere det hele.",
+    "metaTitle": "cmux — open source-multiplexeren til agentisk arbejde",
+    "metaDescription": "cmux: Open source-multiplexeren til agentisk arbejde. Ghostty-terminaler, agentchats og Chromium-browsere i én app, med Chief til at koordinere det hele.",
     "description": "cmux NEXT NIGHTLY er en forhåndsvisning af den næste version af cmux, bygget automatisk fra det seneste commit. Den installeres som cmux NIGHTLY (bundle-ID com.cmuxterm.app.nightly), så den erstatter cmux NIGHTLY og kører ved siden af cmux. Kræver en Mac med Apple silicon.",
     "download": "Download NEXT NIGHTLY til Mac",
     "warning": "NEXT NIGHTLY-builds kan indeholde fejl eller ufærdige funktioner. Hvis noget går i stykker, så rapportér det på <githubLink>GitHub</githubLink> eller i <discordLink>#nightly-bugs på Discord</discordLink>, og skift tilbage til den stabile version.",
@@ -3555,13 +3555,13 @@
       "tagline": "Open source-multiplexeren til agentisk arbejde.",
       "subtitle": "Ghostty-terminaler, agentchats og Chromium-browsere i én app, med Chief til at koordinere det hele. Lodrette faner, notifikationsringe når agenter har brug for opmærksomhed, delte paneler og en CLI til programmerbarhed.",
       "requirements": "Apple silicon · macOS 14 eller nyere",
-      "heroAlt": "cmux NEXT: Ghostty-terminalkolonner i en strimmel, der ruller sidelæns, med farvede arbejdsområdegrupper i sidebjælken",
+      "heroAlt": "cmux: Ghostty-terminalkolonner i en strimmel, der ruller sidelæns, med farvede arbejdsområdegrupper i sidebjælken",
       "docsLink": "Læs dokumentationen",
       "showcases": {
         "split": {
           "title": "Agenter, terminaler og browsere i ét vindue",
           "body": "Start hvad som helst fra composeren i en ny fane, og del det op ved siden af det, du arbejder på.",
-          "label": "cmux NEXT: et spørgsmål til en agentchat, derefter en terminal og en browser i opdelinger",
+          "label": "cmux: et spørgsmål til en agentchat, derefter en terminal og en browser i opdelinger",
           "points": {
             "chats": {
               "title": "Agentchats",
@@ -3592,7 +3592,7 @@
         "chief": {
           "title": "Uddeleger til Chief",
           "body": "Fortæl Chief, hvad du vil have gjort. Den starter agenter i deres egne arbejdsområder og melder tilbage med links.",
-          "label": "cmux NEXT: Chief sender agenter afsted og rapporterer om arbejdsområder",
+          "label": "cmux: Chief sender agenter afsted og rapporterer om arbejdsområder",
           "points": {
             "status": {
               "title": "Status når du vil",
@@ -3615,8 +3615,8 @@
         "use": {
           "title": "Agenter, der bruger din browser og din Mac",
           "body": "Nævn @Browser Use eller @Computer Use i en hvilken som helst chat. Agenten arbejder i en browseropdeling ved siden af sin chat eller i dine andre apps i baggrunden.",
-          "browserLabel": "cmux NEXT: en agent åbner cmux.com i en browseropdeling og finder dokumentationen",
-          "computerLabel": "cmux NEXT: Computer Use åbner Lommeregner og lægger 9 + 10 sammen i baggrunden",
+          "browserLabel": "cmux: en agent åbner cmux.com i en browseropdeling og finder dokumentationen",
+          "computerLabel": "cmux: Computer Use åbner Lommeregner og lægger 9 + 10 sammen i baggrunden",
           "points": {
             "chromium": {
               "title": "Rigtig Chromium",
@@ -3643,7 +3643,7 @@
         "sessions": {
           "title": "Chats, der taler sammen",
           "body": "Nævn én chat i en anden, så læser agenten den, og arbejdet flytter sig mellem agenter uden kopiér og indsæt.",
-          "label": "cmux NEXT: to agentchats side om side, hvor den ene læser og svarer den anden",
+          "label": "cmux: to agentchats side om side, hvor den ene læser og svarer den anden",
           "points": {
             "models": {
               "title": "Enhver model pr. chat",
@@ -3661,10 +3661,11 @@
         }
       },
       "faqTitle": "Ofte stillede spørgsmål",
+      "faqMore": "Flere spørgsmål",
       "faq": {
         "whatIs": {
-          "q": "Hvad er cmux NEXT?",
-          "a": "Open source-multiplexeren til agentisk arbejde og den næste version af cmux. Én indbygget Mac-app, skrevet i Swift på en Rust-kerne, samler dine agenter, Ghostty-terminaler og Chromium-browserfaner, på denne Mac, dine egne maskiner eller i cmux Cloud, koordineret af Chief. Den er i forhåndsvisning som NEXT NIGHTLY, opdaterer sig selv og bliver den primære cmux-app."
+          "q": "Hvad er cmux?",
+          "a": "Open source-multiplexeren til agentisk arbejde og den næste version af cmux. Én indbygget Mac-app, skrevet i Swift på en Rust-kerne, samler dine agenter, Ghostty-terminaler og Chromium-browserfaner, på denne Mac, dine egne maskiner eller i cmux Cloud, koordineret af Chief."
         },
         "os": {
           "q": "Er cmux et operativsystem?",
@@ -3699,7 +3700,7 @@
           "a": "Når en terminal eller agent har brug for opmærksomhed, får dens rude en notifikationsring, og dens fane, dens række i arbejdsområdelisten, skærmbjælken og Dock-mærket viser den som ulæst. De udløses af de almindelige terminalnotifikationskoder (OSC 9, 99 og 777), af agent-hooks eller af <code>cmux notify</code>. Et klik eller et tastetryk i ruden fjerner den, ⇧⌘U springer til den seneste, og du vælger, hvornår ringe forsvinder, og om macOS-bannere vises. Se <notificationsLink>Notifikationsringe</notificationsLink>."
         },
         "scriptable": {
-          "q": "Er cmux NEXT programmerbar?",
+          "q": "Er cmux programmerbar?",
           "a": "Ja. Omkring 900 kommandoer dækker hver handling i appen, og de fleste er også MCP-værktøjer: opret arbejdsområder og kolonner, del ruder, send input, læs en terminals skærm, tag skærmbilleder og styr browserfaner. Kør <code>cmux --help</code> i en cmux-terminal, eller se <cliLink>CLI- og MCP-referencen</cliLink>."
         },
         "remote": {
@@ -3715,7 +3716,7 @@
           "a": "Ja. Enhver handling kan have en genvej. Skift dem i Indstillinger eller under <code>shortcuts.bindings</code> i <code>~/.config/cmux/cmux-next.json</code>. ⌘J og derefter ? søger i alle genveje, og genvejstasterne i din Ghostty-konfiguration gælder stadig. Se <shortcutsLink>standardgenvejene</shortcutsLink>."
         },
         "customize": {
-          "q": "Kan jeg tilpasse cmux NEXT?",
+          "q": "Kan jeg tilpasse cmux?",
           "a": "Ja. Indstillinger (⌘,) har alle muligheder, og hver af dem er også en nøgle i <code>~/.config/cmux/cmux-next.json</code>. Hvert rum kan have sit eget tema og egne terminalstandarder, sidebjælken tager dine egne sektioner, og med <code>cmux customize</code> kan du bede om en ændring med almindelige ord, se den live og derefter anvende eller kassere den."
         },
         "tmux": {
@@ -3726,12 +3727,8 @@
           "q": "Har cmux skills til agenter?",
           "a": "Ja. <code>cmux skill show</code> udskriver agentguiden til CLI'en, bygget ud fra CLI'en selv, og agenter, du starter i cmux, får cmux-værktøjerne som standard. Flere skills findes i den åbne <skillsLink>cmux-skills</skillsLink>-samling."
         },
-        "classic": {
-          "q": "Skal jeg opgive cmux?",
-          "a": "Nej. NEXT NIGHTLY installeres som cmux NIGHTLY og kører ved siden af cmux. Ved første start henter den din seneste cmux-session én gang: arbejdsområder, grupper, ruder, faner samt Claude Code- og Codex-chats. cmux' egne filer bliver kun læst."
-        },
         "free": {
-          "q": "Er cmux NEXT gratis?",
+          "q": "Er cmux gratis?",
           "a": "Ja. Appen, CLI'en, terminaler, browserfaner, fjernmaskiner og Home er gratis, og agenter, der bruger dit eget Claude Code- eller Codex-login eller din egen API-nøgle, koster ikke ekstra. cmux-credits betaler kun for det, cmux kører for dig: modeller via cmux og tid på Cloud-maskiner. Kildekoden ligger på <githubLink>GitHub</githubLink>."
         },
         "ios": {

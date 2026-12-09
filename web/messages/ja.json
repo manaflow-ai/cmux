@@ -5079,8 +5079,8 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "次期cmuxアプリのプレビュービルド",
-    "metaTitle": "cmux NEXT — エージェントワークのためのOSSマルチプレクサ",
-    "metaDescription": "cmux NEXT: エージェントワークのための、オープンソースのマルチプレクサ。Ghosttyターミナル、エージェントチャット、Chromiumブラウザをひとつのアプリに。すべてをChiefがまとめます。",
+    "metaTitle": "cmux — エージェントワークのためのOSSマルチプレクサ",
+    "metaDescription": "cmux: エージェントワークのための、オープンソースのマルチプレクサ。Ghosttyターミナル、エージェントチャット、Chromiumブラウザをひとつのアプリに。すべてをChiefがまとめます。",
     "description": "cmux NEXT NIGHTLYは次期バージョンのcmuxのプレビュー版で、最新コミットから自動ビルドされます。cmux NIGHTLY（バンドルID com.cmuxterm.app.nightly）としてインストールされるため、cmux NIGHTLYを置き換え、cmuxと並行して動作します。Apple silicon搭載のMacが必要です。",
     "download": "Mac版 NEXT NIGHTLYをダウンロード",
     "warning": "NEXT NIGHTLYビルドにはバグや未完成の機能が含まれる場合があります。問題が発生した場合は<githubLink>GitHub</githubLink>または<discordLink>Discordの#nightly-bugs</discordLink>で報告し、安定版に切り替えてください。",
@@ -5088,13 +5088,13 @@
       "tagline": "エージェントワークのための、オープンソースのマルチプレクサ。",
       "subtitle": "Ghosttyターミナル、エージェントチャット、Chromiumブラウザをひとつのアプリに。すべてをChiefがまとめます。縦タブ、エージェントが注意を必要とするときの通知リング、分割ペイン、プログラマビリティのためのCLIを搭載。",
       "requirements": "Apple silicon · macOS 14以降",
-      "heroAlt": "cmux NEXT: 横にスクロールするストリップに並んだ Ghostty ターミナルの列と、サイドバーの色分けされたワークスペースグループ",
+      "heroAlt": "cmux: 横にスクロールするストリップに並んだ Ghostty ターミナルの列と、サイドバーの色分けされたワークスペースグループ",
       "docsLink": "ドキュメントを読む",
       "showcases": {
         "split": {
           "title": "エージェント、ターミナル、ブラウザをひとつのウィンドウに",
           "body": "新規タブのコンポーザーから何でも始めて、作業中のものの隣に分割で開けます。",
-          "label": "cmux NEXT: エージェントチャットに質問し、ターミナルとブラウザを分割で開く",
+          "label": "cmux: エージェントチャットに質問し、ターミナルとブラウザを分割で開く",
           "points": {
             "chats": {
               "title": "エージェントチャット",
@@ -5125,7 +5125,7 @@
         "chief": {
           "title": "Chiefに任せる",
           "body": "やりたいことをChiefに伝えるだけ。専用のワークスペースでエージェントを起動し、リンク付きで報告します。",
-          "label": "cmux NEXT: Chiefがエージェントを送り出し、ワークスペースの状況を報告",
+          "label": "cmux: Chiefがエージェントを送り出し、ワークスペースの状況を報告",
           "points": {
             "status": {
               "title": "いつでも状況確認",
@@ -5148,8 +5148,8 @@
         "use": {
           "title": "ブラウザとMacを使うエージェント",
           "body": "どのチャットでも @Browser Use か @Computer Use とメンションするだけ。エージェントはチャットの隣のブラウザ分割で、あるいはバックグラウンドで他のアプリを使って作業します。",
-          "browserLabel": "cmux NEXT: エージェントがブラウザ分割でcmux.comを開き、ドキュメントを見つける",
-          "computerLabel": "cmux NEXT: Computer Useがバックグラウンドで計算機を開き、9 + 10を計算",
+          "browserLabel": "cmux: エージェントがブラウザ分割でcmux.comを開き、ドキュメントを見つける",
+          "computerLabel": "cmux: Computer Useがバックグラウンドで計算機を開き、9 + 10を計算",
           "points": {
             "chromium": {
               "title": "本物のChromium",
@@ -5176,7 +5176,7 @@
         "sessions": {
           "title": "会話し合うチャット",
           "body": "あるチャットを別のチャットでメンションすると、エージェントがそれを読みます。コピー＆ペーストなしで作業がエージェント間を移ります。",
-          "label": "cmux NEXT: 2つのエージェントチャットを並べ、一方が他方を読んで答える",
+          "label": "cmux: 2つのエージェントチャットを並べ、一方が他方を読んで答える",
           "points": {
             "models": {
               "title": "チャットごとに好きなモデル",
@@ -5194,10 +5194,11 @@
         }
       },
       "faqTitle": "よくある質問",
+      "faqMore": "その他の質問",
       "faq": {
         "whatIs": {
-          "q": "cmux NEXTとは何ですか？",
-          "a": "エージェントワークのためのオープンソースのマルチプレクサで、次期バージョンのcmuxです。Rustのコアの上にSwiftで書かれたひとつのネイティブなMacアプリに、エージェント、Ghosttyターミナル、Chromiumのブラウザタブをまとめ、このMac、自分のマシン、cmux Cloudで動かし、Chiefがそれらを取りまとめます。現在はNEXT NIGHTLYとしてプレビュー中で、自動で更新されます。今後、メインのcmuxアプリになります。"
+          "q": "cmuxとは何ですか？",
+          "a": "エージェントワークのためのオープンソースのマルチプレクサで、次期バージョンのcmuxです。Rustのコアの上にSwiftで書かれたひとつのネイティブなMacアプリに、エージェント、Ghosttyターミナル、Chromiumのブラウザタブをまとめ、このMac、自分のマシン、cmux Cloudで動かし、Chiefがそれらを取りまとめます。"
         },
         "os": {
           "q": "cmuxはOSですか？",
@@ -5232,7 +5233,7 @@
           "a": "ターミナルやエージェントが対応を求めると、そのペインに通知リングが付き、タブ、ワークスペースの行、スクリーンバー、Dockのバッジに未読として表示されます。通知は標準のターミナル通知コード（OSC 9、99、777）、エージェントのフック、<code>cmux notify</code>から発生します。ペインでクリックかキー入力をすると消え、⇧⌘Uで最新の通知に移動します。リングが消えるタイミングやmacOSのバナー表示も選べます。詳しくは<notificationsLink>通知リング</notificationsLink>をご覧ください。"
         },
         "scriptable": {
-          "q": "cmux NEXTはプログラムで操作できますか？",
+          "q": "cmuxはプログラムで操作できますか？",
           "a": "はい。約900のコマンドでアプリのすべての操作をカバーし、その多くはMCPツールとしても使えます。ワークスペースやカラムの作成、ペインの分割、入力の送信、ターミナル画面の読み取り、スクリーンショットの撮影、ブラウザタブの操作ができます。cmuxのターミナルで<code>cmux --help</code>を実行するか、<cliLink>CLIとMCPのリファレンス</cliLink>をご覧ください。"
         },
         "remote": {
@@ -5248,7 +5249,7 @@
           "a": "はい。どの操作にもショートカットを割り当てられます。設定画面か、<code>~/.config/cmux/cmux-next.json</code>の<code>shortcuts.bindings</code>で変更します。⌘Jのあと?で全ショートカットを検索でき、Ghosttyの設定にあるキーバインドもそのまま使えます。<shortcutsLink>標準のショートカット</shortcutsLink>もご覧ください。"
         },
         "customize": {
-          "q": "cmux NEXTはカスタマイズできますか？",
+          "q": "cmuxはカスタマイズできますか？",
           "a": "はい。設定（⌘,）にすべてのオプションがあり、それぞれ<code>~/.config/cmux/cmux-next.json</code>のキーにもなっています。スペースごとにテーマやターミナルの既定値を設定でき、サイドバーには自分のセクションを追加できます。<code>cmux customize</code>では、変更したい内容を普通の言葉で伝え、ライブでプレビューしてから適用または破棄できます。"
         },
         "tmux": {
@@ -5259,12 +5260,8 @@
           "q": "cmuxにはエージェント向けのスキルがありますか？",
           "a": "はい。<code>cmux skill show</code>で、CLI自体から生成されたエージェント向けのCLIガイドを表示します。cmuxで起動したエージェントには、最初からcmuxのツールが使えます。ほかのスキルはオープンな<skillsLink>cmux-skills</skillsLink>コレクションにあります。"
         },
-        "classic": {
-          "q": "cmuxを手放す必要はありますか？",
-          "a": "いいえ。NEXT NIGHTLYはcmux NIGHTLYとしてインストールされ、cmuxと並行して動作します。初回起動時に、最後のcmuxセッションを一度だけ引き継ぎます。ワークスペース、グループ、ペイン、タブ、Claude CodeとCodexのチャットです。cmux自体のファイルは読み取るだけです。"
-        },
         "free": {
-          "q": "cmux NEXTは無料ですか？",
+          "q": "cmuxは無料ですか？",
           "a": "はい。アプリ、CLI、ターミナル、ブラウザタブ、リモートマシン、Homeは無料です。自分のClaude CodeやCodexのログイン、または自分のAPIキーを使うエージェントにも追加費用はかかりません。cmuxクレジットは、cmuxを通したモデルの利用やCloudマシンの稼働時間など、cmuxが代わりに実行するものにだけ使います。ソースコードは<githubLink>GitHub</githubLink>にあります。"
         },
         "ios": {

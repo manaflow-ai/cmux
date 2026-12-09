@@ -3549,8 +3549,8 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Build di anteprima della prossima app cmux",
-    "metaTitle": "cmux NEXT — il multiplexer open source per gli agenti",
-    "metaDescription": "cmux NEXT: Il multiplexer open source per lavorare con gli agenti. Terminali Ghostty, chat con gli agenti e browser Chromium in un'unica app, con Chief che coordina tutto.",
+    "metaTitle": "cmux — il multiplexer open source per gli agenti",
+    "metaDescription": "cmux: Il multiplexer open source per lavorare con gli agenti. Terminali Ghostty, chat con gli agenti e browser Chromium in un'unica app, con Chief che coordina tutto.",
     "description": "cmux NEXT NIGHTLY è un'anteprima della prossima versione di cmux, compilata automaticamente dal suo ultimo commit. Si installa come cmux NIGHTLY (bundle ID com.cmuxterm.app.nightly), quindi sostituisce cmux NIGHTLY e funziona accanto a cmux. Richiede un Mac con Apple silicon.",
     "download": "Scarica NEXT NIGHTLY per Mac",
     "warning": "Le build NEXT NIGHTLY possono contenere bug o funzionalità incomplete. Se qualcosa non funziona, segnalalo su <githubLink>GitHub</githubLink> o in <discordLink>#nightly-bugs su Discord</discordLink> e torna alla versione stabile.",
@@ -3558,13 +3558,13 @@
       "tagline": "Il multiplexer open source per lavorare con gli agenti.",
       "subtitle": "Terminali Ghostty, chat con gli agenti e browser Chromium in un'unica app, con Chief che coordina tutto. Tab verticali, anelli di notifica quando gli agenti hanno bisogno di attenzione, pannelli divisi e una CLI per la programmabilità.",
       "requirements": "Apple silicon · macOS 14 o successivo",
-      "heroAlt": "cmux NEXT: Colonne di terminale Ghostty in una fascia che scorre in orizzontale, con gruppi di workspace colorati nella barra laterale",
+      "heroAlt": "cmux: Colonne di terminale Ghostty in una fascia che scorre in orizzontale, con gruppi di workspace colorati nella barra laterale",
       "docsLink": "Leggi la documentazione",
       "showcases": {
         "split": {
           "title": "Agenti, terminali e browser in un'unica finestra",
           "body": "Avvia qualsiasi cosa dal composer della nuova scheda, poi affiancalo a ciò su cui stai lavorando.",
-          "label": "cmux NEXT: una domanda a una chat di agente, poi un terminale e un browser in split",
+          "label": "cmux: una domanda a una chat di agente, poi un terminale e un browser in split",
           "points": {
             "chats": {
               "title": "Chat con gli agenti",
@@ -3595,7 +3595,7 @@
         "chief": {
           "title": "Delega a Chief",
           "body": "Di' a Chief cosa vuoi fare. Avvia agenti nei loro workspace e ti risponde con i link.",
-          "label": "cmux NEXT: Chief che avvia agenti e riferisce sui workspace",
+          "label": "cmux: Chief che avvia agenti e riferisce sui workspace",
           "points": {
             "status": {
               "title": "Stato su richiesta",
@@ -3618,8 +3618,8 @@
         "use": {
           "title": "Agenti che usano il tuo browser e il tuo Mac",
           "body": "Menziona @Browser Use o @Computer Use in qualsiasi chat. L'agente lavora in uno split del browser accanto alla sua chat, o nelle tue altre app in background.",
-          "browserLabel": "cmux NEXT: un agente apre cmux.com in uno split del browser e trova la documentazione",
-          "computerLabel": "cmux NEXT: Computer Use apre la Calcolatrice e somma 9 + 10 in background",
+          "browserLabel": "cmux: un agente apre cmux.com in uno split del browser e trova la documentazione",
+          "computerLabel": "cmux: Computer Use apre la Calcolatrice e somma 9 + 10 in background",
           "points": {
             "chromium": {
               "title": "Vero Chromium",
@@ -3646,7 +3646,7 @@
         "sessions": {
           "title": "Chat che parlano tra loro",
           "body": "Menziona una chat in un'altra e l'agente la legge, così il lavoro passa tra gli agenti senza copia e incolla.",
-          "label": "cmux NEXT: due chat di agenti affiancate, una legge l'altra e risponde",
+          "label": "cmux: due chat di agenti affiancate, una legge l'altra e risponde",
           "points": {
             "models": {
               "title": "Qualsiasi modello per chat",
@@ -3664,10 +3664,11 @@
         }
       },
       "faqTitle": "Domande frequenti",
+      "faqMore": "Altre domande",
       "faq": {
         "whatIs": {
-          "q": "Che cos'è cmux NEXT?",
-          "a": "Il multiplexer open source per lavorare con gli agenti, e la prossima versione di cmux. Un'unica app nativa per Mac, scritta in Swift su un core in Rust, riunisce i tuoi agenti, terminali Ghostty e schede del browser Chromium, su questo Mac, sulle tue macchine o su cmux Cloud, coordinati da Chief. È in anteprima come NEXT NIGHTLY, si aggiorna da sola e diventerà l'app cmux principale."
+          "q": "Che cos'è cmux?",
+          "a": "Il multiplexer open source per lavorare con gli agenti, e la prossima versione di cmux. Un'unica app nativa per Mac, scritta in Swift su un core in Rust, riunisce i tuoi agenti, terminali Ghostty e schede del browser Chromium, su questo Mac, sulle tue macchine o su cmux Cloud, coordinati da Chief."
         },
         "os": {
           "q": "cmux è un sistema operativo?",
@@ -3702,7 +3703,7 @@
           "a": "Quando un terminale o un agente richiede attenzione, il suo riquadro riceve un anello di notifica, e la sua scheda, la sua riga nello spazio di lavoro, la barra delle schermate e il badge nel Dock lo mostrano come non letto. Partono dai codici di notifica standard del terminale (OSC 9, 99 e 777), dagli hook degli agenti o da <code>cmux notify</code>. Un clic o un tasto premuto nel riquadro lo cancella, ⇧⌘U salta all'ultimo, e scegli tu quando gli anelli spariscono e se mostrare i banner di macOS. Vedi <notificationsLink>Anelli di notifica</notificationsLink>."
         },
         "scriptable": {
-          "q": "cmux NEXT è programmabile?",
+          "q": "cmux è programmabile?",
           "a": "Sì. Circa 900 comandi coprono ogni azione dell'app, e quasi tutti sono anche strumenti MCP: crea spazi di lavoro e colonne, dividi riquadri, invia input, leggi lo schermo di un terminale, cattura screenshot e controlla le schede del browser. Esegui <code>cmux --help</code> in un terminale cmux, o consulta il <cliLink>riferimento CLI e MCP</cliLink>."
         },
         "remote": {
@@ -3718,7 +3719,7 @@
           "a": "Sì. Qualsiasi azione può avere una scorciatoia. Cambiale nelle Impostazioni, o sotto <code>shortcuts.bindings</code> in <code>~/.config/cmux/cmux-next.json</code>. ⌘J e poi ? cerca tra tutte le scorciatoie, e quelle della tua configurazione di Ghostty valgono ancora. Vedi le <shortcutsLink>scorciatoie predefinite</shortcutsLink>."
         },
         "customize": {
-          "q": "Posso personalizzare cmux NEXT?",
+          "q": "Posso personalizzare cmux?",
           "a": "Sì. Le Impostazioni (⌘,) hanno tutte le opzioni, e ognuna è anche una chiave in <code>~/.config/cmux/cmux-next.json</code>. Ogni spazio può avere il suo tema e le sue impostazioni del terminale, la barra laterale accetta sezioni tue, e <code>cmux customize</code> ti permette di chiedere una modifica a parole, vederla in anteprima dal vivo e poi applicarla o scartarla."
         },
         "tmux": {
@@ -3729,12 +3730,8 @@
           "q": "cmux ha skill per gli agenti?",
           "a": "Sì. <code>cmux skill show</code> stampa la guida della CLI per gli agenti, generata dalla CLI stessa, e gli agenti avviati in cmux hanno gli strumenti cmux di default. Altre skill sono nella raccolta aperta <skillsLink>cmux-skills</skillsLink>."
         },
-        "classic": {
-          "q": "Devo rinunciare a cmux?",
-          "a": "No. NEXT NIGHTLY si installa come cmux NIGHTLY e funziona accanto a cmux. Al primo avvio importa una volta la tua ultima sessione di cmux: spazi di lavoro, gruppi, riquadri, schede e chat di Claude Code e Codex. I file di cmux vengono solo letti."
-        },
         "free": {
-          "q": "cmux NEXT è gratuito?",
+          "q": "cmux è gratuito?",
           "a": "Sì. L'app, la CLI, i terminali, le schede del browser, le macchine remote e Home sono gratuiti, e gli agenti che usano il tuo accesso a Claude Code o Codex o la tua chiave API non costano nulla in più. I crediti cmux pagano solo ciò che cmux esegue per te: i modelli tramite cmux e il tempo delle macchine Cloud. Il codice sorgente è su <githubLink>GitHub</githubLink>."
         },
         "ios": {

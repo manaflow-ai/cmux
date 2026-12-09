@@ -3548,8 +3548,8 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "下一代 cmux 應用程式的預覽版本",
-    "metaTitle": "cmux NEXT — 為代理工作打造的開源多工器",
-    "metaDescription": "cmux NEXT: 為代理工作打造的開源多工器。Ghostty 終端機、代理聊天與 Chromium 瀏覽器集於一個 App，由 Chief 統籌一切。",
+    "metaTitle": "cmux — 為代理工作打造的開源多工器",
+    "metaDescription": "cmux: 為代理工作打造的開源多工器。Ghostty 終端機、代理聊天與 Chromium 瀏覽器集於一個 App，由 Chief 統籌一切。",
     "description": "cmux NEXT NIGHTLY 是下一版 cmux 的預覽版，從最新提交自動建置。它以 cmux NIGHTLY（Bundle ID com.cmuxterm.app.nightly）的身分安裝，因此會取代 cmux NIGHTLY，並可與 cmux 並行執行。需要搭載 Apple 晶片的 Mac。",
     "download": "下載 Mac 版 NEXT NIGHTLY",
     "warning": "NEXT NIGHTLY 版本可能包含錯誤或未完成的功能。如果遇到問題，請在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 回報，並切換回穩定版。",
@@ -3557,13 +3557,13 @@
       "tagline": "為代理工作打造的開源多工器。",
       "subtitle": "Ghostty 終端機、代理聊天與 Chromium 瀏覽器集於一個 App，由 Chief 統籌一切。支援垂直分頁、代理需要注意時的通知環、分割窗格，以及用於可程式化的 CLI。",
       "requirements": "Apple silicon · macOS 14 或更新版本",
-      "heroAlt": "cmux NEXT: 可橫向捲動的 Ghostty 終端機欄位，側邊欄中以顏色區分工作區群組",
+      "heroAlt": "cmux: 可橫向捲動的 Ghostty 終端機欄位，側邊欄中以顏色區分工作區群組",
       "docsLink": "閱讀文件",
       "showcases": {
         "split": {
           "title": "代理、終端機與瀏覽器，盡在一個視窗",
           "body": "從新分頁的輸入框開始任何事，再把它分割放在你正在處理的東西旁邊。",
-          "label": "cmux NEXT：向代理聊天提問，接著以分割開啟終端機與瀏覽器",
+          "label": "cmux：向代理聊天提問，接著以分割開啟終端機與瀏覽器",
           "points": {
             "chats": {
               "title": "代理聊天",
@@ -3594,7 +3594,7 @@
         "chief": {
           "title": "交給 Chief",
           "body": "告訴 Chief 你想完成什麼。它會在各自的工作區啟動代理，並附上連結向你回報。",
-          "label": "cmux NEXT：Chief 派出代理並回報工作區狀態",
+          "label": "cmux：Chief 派出代理並回報工作區狀態",
           "points": {
             "status": {
               "title": "隨時掌握進度",
@@ -3617,8 +3617,8 @@
         "use": {
           "title": "會用瀏覽器和 Mac 的代理",
           "body": "在任何聊天中提及 @Browser Use 或 @Computer Use。代理會在聊天旁的瀏覽器分割中工作，或在背景使用你的其他 App。",
-          "browserLabel": "cmux NEXT：代理在瀏覽器分割中開啟 cmux.com 並找到文件",
-          "computerLabel": "cmux NEXT：Computer Use 在背景開啟計算機並計算 9 + 10",
+          "browserLabel": "cmux：代理在瀏覽器分割中開啟 cmux.com 並找到文件",
+          "computerLabel": "cmux：Computer Use 在背景開啟計算機並計算 9 + 10",
           "points": {
             "chromium": {
               "title": "真正的 Chromium",
@@ -3645,7 +3645,7 @@
         "sessions": {
           "title": "彼此對話的聊天",
           "body": "在一個聊天中提及另一個聊天，代理就會讀取它，工作在代理之間流轉，不必複製貼上。",
-          "label": "cmux NEXT：兩個代理聊天並排，一個讀取並回覆另一個",
+          "label": "cmux：兩個代理聊天並排，一個讀取並回覆另一個",
           "points": {
             "models": {
               "title": "每個聊天任選模型",
@@ -3663,10 +3663,11 @@
         }
       },
       "faqTitle": "常見問題",
+      "faqMore": "更多問題",
       "faq": {
         "whatIs": {
-          "q": "cmux NEXT 是什麼？",
-          "a": "為代理工作打造的開源多工器，也是下一版 cmux。一個原生 Mac App，以 Swift 寫在 Rust 核心之上，把你的代理、Ghostty 終端機和 Chromium 瀏覽器分頁整合在一起，在這台 Mac、你自己的機器或 cmux Cloud 上執行，並由 Chief 統一協調。目前以 NEXT NIGHTLY 預覽，會自動更新，並將成為 cmux 的主要 App。"
+          "q": "cmux 是什麼？",
+          "a": "為代理工作打造的開源多工器，也是下一版 cmux。一個原生 Mac App，以 Swift 寫在 Rust 核心之上，把你的代理、Ghostty 終端機和 Chromium 瀏覽器分頁整合在一起，在這台 Mac、你自己的機器或 cmux Cloud 上執行，並由 Chief 統一協調。"
         },
         "os": {
           "q": "cmux 是作業系統嗎？",
@@ -3701,7 +3702,7 @@
           "a": "當終端機或代理需要注意時，它的窗格會出現通知光圈，它的分頁、工作區列、畫面列和 Dock 標記也會顯示為未讀。通知來自標準終端機通知碼（OSC 9、99 和 777）、代理 Hook 或 <code>cmux notify</code>。在窗格中點擊或按鍵就會清除，⇧⌘U 跳到最新一則，你也能決定光圈何時清除，以及是否顯示 macOS 橫幅。請參閱<notificationsLink>通知光圈</notificationsLink>。"
         },
         "scriptable": {
-          "q": "cmux NEXT 可以程式化嗎？",
+          "q": "cmux 可以程式化嗎？",
           "a": "可以。約 900 個指令涵蓋 App 中的每個動作，大多也是 MCP 工具：建立工作區和欄、分割窗格、傳送輸入、讀取終端機畫面、擷取螢幕畫面和操控瀏覽器分頁。在 cmux 終端機中執行 <code>cmux --help</code>，或參閱 <cliLink>CLI 與 MCP 參考文件</cliLink>。"
         },
         "remote": {
@@ -3717,7 +3718,7 @@
           "a": "可以。任何動作都能設定快速鍵。在「設定」中更改，或在 <code>~/.config/cmux/cmux-next.json</code> 的 <code>shortcuts.bindings</code> 下修改。按 ⌘J 再按 ? 可搜尋所有快速鍵，Ghostty 設定中的按鍵綁定也依然有效。請參閱<shortcutsLink>預設快速鍵</shortcutsLink>。"
         },
         "customize": {
-          "q": "可以自訂 cmux NEXT 嗎？",
+          "q": "可以自訂 cmux 嗎？",
           "a": "可以。「設定」（⌘,）包含所有選項，每個選項也是 <code>~/.config/cmux/cmux-next.json</code> 中的一個鍵。每個空間都能有自己的主題和終端機預設值，側邊欄可以加入你自己的區段，<code>cmux customize</code> 則讓你用白話描述想要的變更，即時預覽，再決定套用或捨棄。"
         },
         "tmux": {
@@ -3728,12 +3729,8 @@
           "q": "cmux 有給代理用的技能嗎？",
           "a": "有。<code>cmux skill show</code> 會輸出 CLI 的代理指南，內容直接由 CLI 產生，而在 cmux 中啟動的代理預設就能使用 cmux 工具。更多技能請見開源的 <skillsLink>cmux-skills</skillsLink> 合集。"
         },
-        "classic": {
-          "q": "我必須放棄 cmux 嗎？",
-          "a": "不必。NEXT NIGHTLY 以 cmux NIGHTLY 的身分安裝，並與 cmux 並行執行。首次啟動時，它會一次性帶入你上次的 cmux 工作階段：工作區、群組、窗格、分頁，以及 Claude Code 和 Codex 對話。cmux 本身的檔案只會被讀取。"
-        },
         "free": {
-          "q": "cmux NEXT 免費嗎？",
+          "q": "cmux 免費嗎？",
           "a": "免費。App、CLI、終端機、瀏覽器分頁、遠端機器和 Home 都免費，使用你自己的 Claude Code 或 Codex 登入或自己 API 金鑰的代理也不需額外付費。cmux 點數只用於 cmux 替你執行的項目：透過 cmux 使用的模型和 Cloud 機器時間。原始碼在 <githubLink>GitHub</githubLink> 上。"
         },
         "ios": {

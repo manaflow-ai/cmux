@@ -3549,8 +3549,8 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "下一代 cmux 应用的预览构建",
-    "metaTitle": "cmux NEXT — 面向 agent 工作的开源复用器",
-    "metaDescription": "cmux NEXT: 面向 agent 工作的开源复用器。Ghostty 终端、agent 聊天和 Chromium 浏览器集于一个应用，由 Chief 统筹一切。",
+    "metaTitle": "cmux — 面向 agent 工作的开源复用器",
+    "metaDescription": "cmux: 面向 agent 工作的开源复用器。Ghostty 终端、agent 聊天和 Chromium 浏览器集于一个应用，由 Chief 统筹一切。",
     "description": "cmux NEXT NIGHTLY 是下一版 cmux 的预览版，从最新提交自动构建。它以 cmux NIGHTLY（Bundle ID com.cmuxterm.app.nightly）的身份安装，因此会替换 cmux NIGHTLY，并可与 cmux 并行运行。需要搭载 Apple 芯片的 Mac。",
     "download": "下载 Mac 版 NEXT NIGHTLY",
     "warning": "NEXT NIGHTLY 构建可能包含错误或不完整的功能。如果遇到问题，请在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 上报告，并切换回稳定版。",
@@ -3558,13 +3558,13 @@
       "tagline": "面向 agent 工作的开源复用器。",
       "subtitle": "Ghostty 终端、agent 聊天和 Chromium 浏览器集于一个应用，由 Chief 统筹一切。支持垂直标签页、agent 需要关注时的通知环、分割面板，以及用于可编程性的 CLI。",
       "requirements": "Apple silicon · macOS 14 或更高版本",
-      "heroAlt": "cmux NEXT: 可横向滚动的条带中排列着多列 Ghostty 终端，侧边栏中显示带颜色的工作区分组",
+      "heroAlt": "cmux: 可横向滚动的条带中排列着多列 Ghostty 终端，侧边栏中显示带颜色的工作区分组",
       "docsLink": "阅读文档",
       "showcases": {
         "split": {
           "title": "agent、终端和浏览器，尽在一个窗口",
           "body": "从新标签页的输入框开始任何事，然后把它分屏放在你正在做的事情旁边。",
-          "label": "cmux NEXT：向 agent 聊天提问，然后分屏打开终端和浏览器",
+          "label": "cmux：向 agent 聊天提问，然后分屏打开终端和浏览器",
           "points": {
             "chats": {
               "title": "agent 聊天",
@@ -3595,7 +3595,7 @@
         "chief": {
           "title": "交给 Chief",
           "body": "告诉 Chief 你想完成什么。它会在各自的工作区里启动 agent，并带着链接向你汇报。",
-          "label": "cmux NEXT：Chief 派出 agent 并汇报工作区状态",
+          "label": "cmux：Chief 派出 agent 并汇报工作区状态",
           "points": {
             "status": {
               "title": "随时问进展",
@@ -3618,8 +3618,8 @@
         "use": {
           "title": "会用浏览器和 Mac 的 agent",
           "body": "在任意聊天中提及 @Browser Use 或 @Computer Use。agent 会在聊天旁的浏览器分屏中工作，或在后台使用你的其他应用。",
-          "browserLabel": "cmux NEXT：agent 在浏览器分屏中打开 cmux.com 并找到文档",
-          "computerLabel": "cmux NEXT：Computer Use 在后台打开计算器并计算 9 + 10",
+          "browserLabel": "cmux：agent 在浏览器分屏中打开 cmux.com 并找到文档",
+          "computerLabel": "cmux：Computer Use 在后台打开计算器并计算 9 + 10",
           "points": {
             "chromium": {
               "title": "真正的 Chromium",
@@ -3646,7 +3646,7 @@
         "sessions": {
           "title": "彼此对话的聊天",
           "body": "在一个聊天里提及另一个聊天，agent 就会读取它，工作在 agent 之间流转，无需复制粘贴。",
-          "label": "cmux NEXT：两个 agent 聊天并排，一个读取并回答另一个",
+          "label": "cmux：两个 agent 聊天并排，一个读取并回答另一个",
           "points": {
             "models": {
               "title": "每个聊天任选模型",
@@ -3664,10 +3664,11 @@
         }
       },
       "faqTitle": "常见问题",
+      "faqMore": "更多问题",
       "faq": {
         "whatIs": {
-          "q": "什么是 cmux NEXT？",
-          "a": "面向 agent 工作的开源复用器，也是下一版 cmux。一款原生 Mac 应用，以 Swift 写在 Rust 内核之上，把你的智能体、Ghostty 终端和 Chromium 浏览器标签页汇集在一起，运行在这台 Mac、你自己的机器或 cmux Cloud 上，并由 Chief 统一协调。目前以 NEXT NIGHTLY 的形式预览，会自动更新，并将成为 cmux 的主应用。"
+          "q": "什么是 cmux？",
+          "a": "面向 agent 工作的开源复用器，也是下一版 cmux。一款原生 Mac 应用，以 Swift 写在 Rust 内核之上，把你的智能体、Ghostty 终端和 Chromium 浏览器标签页汇集在一起，运行在这台 Mac、你自己的机器或 cmux Cloud 上，并由 Chief 统一协调。"
         },
         "os": {
           "q": "cmux 是操作系统吗？",
@@ -3702,7 +3703,7 @@
           "a": "当终端或智能体需要关注时，它的窗格会出现通知光环，它的标签页、工作区行、屏幕栏和 Dock 徽章都会显示为未读。通知可由标准终端通知码（OSC 9、99 和 777）、智能体钩子或 <code>cmux notify</code> 触发。在窗格中点击或按键即可清除，⇧⌘U 跳转到最新一条，你还可以设置光环何时清除、是否显示 macOS 横幅。详见<notificationsLink>通知光环</notificationsLink>。"
         },
         "scriptable": {
-          "q": "cmux NEXT 可以编程控制吗？",
+          "q": "cmux 可以编程控制吗？",
           "a": "可以。约 900 条命令覆盖应用中的每个操作，其中大多数也是 MCP 工具：创建工作区和列、拆分窗格、发送输入、读取终端屏幕、截图以及操控浏览器标签页。在 cmux 终端中运行 <code>cmux --help</code>，或查看 <cliLink>CLI 和 MCP 参考</cliLink>。"
         },
         "remote": {
@@ -3718,7 +3719,7 @@
           "a": "可以。任何操作都能设置快捷键。可在设置中修改，或在 <code>~/.config/cmux/cmux-next.json</code> 的 <code>shortcuts.bindings</code> 下修改。按 ⌘J 再按 ? 可搜索所有快捷键，你的 Ghostty 配置中的快捷键依然有效。查看<shortcutsLink>默认快捷键</shortcutsLink>。"
         },
         "customize": {
-          "q": "可以自定义 cmux NEXT 吗？",
+          "q": "可以自定义 cmux 吗？",
           "a": "可以。设置（⌘,）里有所有选项，每个选项也是 <code>~/.config/cmux/cmux-next.json</code> 中的一个键。每个空间可以有自己的主题和终端默认设置，侧边栏可以加入你自己的分区，<code>cmux customize</code> 让你用日常语言描述想要的改动，实时预览后再应用或放弃。"
         },
         "tmux": {
@@ -3729,12 +3730,8 @@
           "q": "cmux 有面向智能体的技能吗？",
           "a": "有。<code>cmux skill show</code> 会输出 CLI 的智能体指南，内容直接由 CLI 生成；在 cmux 中启动的智能体默认就能使用 cmux 工具。更多技能见开源的 <skillsLink>cmux-skills</skillsLink> 合集。"
         },
-        "classic": {
-          "q": "我必须放弃 cmux 吗？",
-          "a": "不必。NEXT NIGHTLY 以 cmux NIGHTLY 的身份安装，可与 cmux 并行运行。首次启动时，它会一次性导入你上次的 cmux 会话：工作区、分组、窗格、标签页，以及 Claude Code 和 Codex 对话。cmux 自己的文件只会被读取。"
-        },
         "free": {
-          "q": "cmux NEXT 免费吗？",
+          "q": "cmux 免费吗？",
           "a": "免费。应用、CLI、终端、浏览器标签页、远程机器和 Home 都免费；使用你自己的 Claude Code 或 Codex 登录、或你自己的 API 密钥的智能体也不额外收费。cmux 点数只用于 cmux 替你运行的部分：通过 cmux 调用的模型和 Cloud 机器时长。源代码在 <githubLink>GitHub</githubLink> 上。"
         },
         "ios": {

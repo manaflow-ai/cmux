@@ -112,7 +112,7 @@ describe("the product name follows the launch flag", () => {
     }
   });
 
-  test("after launch every locale's landing copy says cmux 1.0, and the nightly keeps its name", () => {
+  test("after launch no locale's landing copy says cmux NEXT, and the nightly keeps its name", () => {
     expect(nextEditionShortName(true)).toBe("1.0");
     expect(nextMessages.length).toBeGreaterThan(1);
     for (const { locale, next } of nextMessages) {
@@ -130,8 +130,6 @@ describe("the product name follows the launch flag", () => {
       for (const text of shown) {
         expect({ locale, text, stale: /cmux NEXT(?! NIGHTLY)/u.test(text) }).toEqual({ locale, text, stale: false });
       }
-      expect(withNextEditionName(next.metaTitle, true)).toContain("cmux 1.0");
-      expect(withNextEditionName(next.landing.faq.whatIs.q, true)).toContain("cmux 1.0");
       expect(withNextEditionName(next.title, true)).toBe(next.title);
     }
   });

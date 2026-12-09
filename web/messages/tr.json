@@ -3547,8 +3547,8 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Yeni cmux uygulamasının önizleme sürümleri",
-    "metaTitle": "cmux NEXT — Ajanlarla çalışmak için açık kaynaklı çoklayıcı",
-    "metaDescription": "cmux NEXT: Ajan tabanlı çalışma için açık kaynaklı çoklayıcı. Ghostty terminalleri, ajan sohbetleri ve Chromium tarayıcıları tek bir uygulamada; hepsini Chief koordine eder.",
+    "metaTitle": "cmux — Ajanlarla çalışmak için açık kaynaklı çoklayıcı",
+    "metaDescription": "cmux: Ajan tabanlı çalışma için açık kaynaklı çoklayıcı. Ghostty terminalleri, ajan sohbetleri ve Chromium tarayıcıları tek bir uygulamada; hepsini Chief koordine eder.",
     "description": "cmux NEXT NIGHTLY, son commit'ten otomatik olarak derlenen bir sonraki cmux sürümünün önizlemesidir. cmux NIGHTLY olarak yüklenir (bundle ID com.cmuxterm.app.nightly); bu yüzden cmux NIGHTLY'nin yerini alır ve cmux ile yan yana çalışır. Apple çipli bir Mac gerektirir.",
     "download": "Mac için NEXT NIGHTLY'yi indir",
     "warning": "NEXT NIGHTLY sürümleri hatalar veya tamamlanmamış özellikler içerebilir. Bir sorun olursa <githubLink>GitHub</githubLink> üzerinden veya <discordLink>Discord'daki #nightly-bugs</discordLink> kanalında bildirin ve kararlı sürüme geri dönün.",
@@ -3556,13 +3556,13 @@
       "tagline": "Ajan tabanlı çalışma için açık kaynaklı çoklayıcı.",
       "subtitle": "Ghostty terminalleri, ajan sohbetleri ve Chromium tarayıcıları tek bir uygulamada; hepsini Chief koordine eder. Dikey sekmeler, ajanlar ilgi gerektirdiğinde bildirim halkaları, bölünmüş paneller ve programlanabilirlik için bir CLI.",
       "requirements": "Apple silicon · macOS 14 veya üzeri",
-      "heroAlt": "cmux NEXT: Yana kayan bir şeritte Ghostty terminal sütunları, kenar çubuğunda renkli çalışma alanı grupları",
+      "heroAlt": "cmux: Yana kayan bir şeritte Ghostty terminal sütunları, kenar çubuğunda renkli çalışma alanı grupları",
       "docsLink": "Belgeleri okuyun",
       "showcases": {
         "split": {
           "title": "Ajanlar, terminaller ve tarayıcılar tek pencerede",
           "body": "Her şeyi yeni sekmedeki yazma alanından başlatın, sonra üzerinde çalıştığınız şeyin yanına bölün.",
-          "label": "cmux NEXT: bir ajan sohbetine soru sorup ardından bölmelerde terminal ve tarayıcı açmak",
+          "label": "cmux: bir ajan sohbetine soru sorup ardından bölmelerde terminal ve tarayıcı açmak",
           "points": {
             "chats": {
               "title": "Ajan sohbetleri",
@@ -3593,7 +3593,7 @@
         "chief": {
           "title": "Chief'e devredin",
           "body": "Chief'e ne yapılmasını istediğinizi söyleyin. Ajanları kendi çalışma alanlarında başlatır ve bağlantılarla rapor verir.",
-          "label": "cmux NEXT: Chief ajanları gönderip çalışma alanlarını raporluyor",
+          "label": "cmux: Chief ajanları gönderip çalışma alanlarını raporluyor",
           "points": {
             "status": {
               "title": "İstediğinizde durum",
@@ -3616,8 +3616,8 @@
         "use": {
           "title": "Tarayıcınızı ve Mac'inizi kullanan ajanlar",
           "body": "Herhangi bir sohbette @Browser Use veya @Computer Use'u anın. Ajan, sohbetinin yanındaki tarayıcı bölmesinde ya da arka planda diğer uygulamalarınızda çalışır.",
-          "browserLabel": "cmux NEXT: bir ajan tarayıcı bölmesinde cmux.com'u açıp belgeleri buluyor",
-          "computerLabel": "cmux NEXT: Computer Use arka planda Hesap Makinesi'ni açıp 9 + 10'u topluyor",
+          "browserLabel": "cmux: bir ajan tarayıcı bölmesinde cmux.com'u açıp belgeleri buluyor",
+          "computerLabel": "cmux: Computer Use arka planda Hesap Makinesi'ni açıp 9 + 10'u topluyor",
           "points": {
             "chromium": {
               "title": "Gerçek Chromium",
@@ -3644,7 +3644,7 @@
         "sessions": {
           "title": "Birbiriyle konuşan sohbetler",
           "body": "Bir sohbeti başka bir sohbette anın, ajan onu okusun; iş kopyala-yapıştır olmadan ajanlar arasında ilerlesin.",
-          "label": "cmux NEXT: yan yana iki ajan sohbeti, biri diğerini okuyup yanıtlıyor",
+          "label": "cmux: yan yana iki ajan sohbeti, biri diğerini okuyup yanıtlıyor",
           "points": {
             "models": {
               "title": "Her sohbete farklı model",
@@ -3662,10 +3662,11 @@
         }
       },
       "faqTitle": "SSS",
+      "faqMore": "Daha fazla soru",
       "faq": {
         "whatIs": {
-          "q": "cmux NEXT nedir?",
-          "a": "Ajan tabanlı çalışma için açık kaynaklı çoklayıcı ve cmux'ın bir sonraki sürümü. Rust çekirdeği üzerinde Swift ile yazılmış tek bir yerel Mac uygulaması; ajanlarınızı, Ghostty terminallerini ve Chromium tarayıcı sekmelerini bu Mac'te, kendi makinelerinizde ya da cmux Cloud'da bir araya getirir ve Chief bunları koordine eder. NEXT NIGHTLY olarak önizlemede, kendini günceller ve ana cmux uygulaması olacak."
+          "q": "cmux nedir?",
+          "a": "Ajan tabanlı çalışma için açık kaynaklı çoklayıcı ve cmux'ın bir sonraki sürümü. Rust çekirdeği üzerinde Swift ile yazılmış tek bir yerel Mac uygulaması; ajanlarınızı, Ghostty terminallerini ve Chromium tarayıcı sekmelerini bu Mac'te, kendi makinelerinizde ya da cmux Cloud'da bir araya getirir ve Chief bunları koordine eder."
         },
         "os": {
           "q": "cmux bir işletim sistemi mi?",
@@ -3700,7 +3701,7 @@
           "a": "Bir terminal veya ajan ilgi beklediğinde bölmesinde bir bildirim halkası belirir; sekmesi, çalışma alanı satırı, ekran çubuğu ve Dock rozeti onu okunmamış olarak gösterir. Bildirimler standart terminal bildirim kodlarından (OSC 9, 99 ve 777), ajan hook'larından veya <code>cmux notify</code> ile tetiklenir. Bölmede bir tıklama veya tuş vuruşu onu temizler, ⇧⌘U en sonuncusuna atlar; halkaların ne zaman temizleneceğini ve macOS bildirimlerinin gösterilip gösterilmeyeceğini siz seçersiniz. Bkz. <notificationsLink>Bildirim halkaları</notificationsLink>."
         },
         "scriptable": {
-          "q": "cmux NEXT programlanabilir mi?",
+          "q": "cmux programlanabilir mi?",
           "a": "Evet. Yaklaşık 900 komut uygulamadaki her eylemi kapsar ve çoğu aynı zamanda MCP aracıdır: çalışma alanları ve sütunlar oluşturun, bölmeleri bölün, girdi gönderin, bir terminalin ekranını okuyun, ekran görüntüsü alın ve tarayıcı sekmelerini yönetin. Bir cmux terminalinde <code>cmux --help</code> çalıştırın veya <cliLink>CLI ve MCP başvurusuna</cliLink> bakın."
         },
         "remote": {
@@ -3716,7 +3717,7 @@
           "a": "Evet. Her eyleme bir kısayol atanabilir. Bunları Ayarlar'dan veya <code>~/.config/cmux/cmux-next.json</code> içindeki <code>shortcuts.bindings</code> altından değiştirin. ⌘J ardından ? tüm kısayollarda arama yapar; Ghostty yapılandırmanızdaki kısayollar da geçerli kalır. Bkz. <shortcutsLink>varsayılan kısayollar</shortcutsLink>."
         },
         "customize": {
-          "q": "cmux NEXT'i özelleştirebilir miyim?",
+          "q": "cmux'i özelleştirebilir miyim?",
           "a": "Evet. Ayarlar'da (⌘,) her seçenek vardır ve her biri <code>~/.config/cmux/cmux-next.json</code> içinde bir anahtardır. Her alanın kendi teması ve terminal varsayılanları olabilir, kenar çubuğu kendi bölümlerinizi alır ve <code>cmux customize</code> ile bir değişikliği sade sözlerle isteyip canlı önizleyebilir, sonra uygulayabilir veya atabilirsiniz."
         },
         "tmux": {
@@ -3727,12 +3728,8 @@
           "q": "cmux'ın ajanlar için skill'leri var mı?",
           "a": "Evet. <code>cmux skill show</code>, CLI'ın kendisinden üretilen CLI ajan rehberini yazdırır ve cmux'ta başlattığınız ajanlar cmux araçlarını varsayılan olarak alır. Daha fazla skill, açık <skillsLink>cmux-skills</skillsLink> koleksiyonunda."
         },
-        "classic": {
-          "q": "cmux'tan vazgeçmem gerekir mi?",
-          "a": "Hayır. NEXT NIGHTLY, cmux NIGHTLY olarak yüklenir ve cmux'ın yanında çalışır. İlk açılışta son cmux oturumunuzu bir kez getirir: çalışma alanları, gruplar, bölmeler, sekmeler ve Claude Code ile Codex sohbetleri. cmux'ın kendi dosyaları yalnızca okunur."
-        },
         "free": {
-          "q": "cmux NEXT ücretsiz mi?",
+          "q": "cmux ücretsiz mi?",
           "a": "Evet. Uygulama, CLI, terminaller, tarayıcı sekmeleri, uzak makineler ve Home ücretsizdir; kendi Claude Code veya Codex oturumunuzu ya da kendi API anahtarınızı kullanan ajanlar ek ücret gerektirmez. cmux kredileri yalnızca cmux'ın sizin için çalıştırdıklarını öder: cmux üzerinden modeller ve Cloud makine süresi. Kaynak kodu <githubLink>GitHub</githubLink>'da."
         },
         "ios": {
