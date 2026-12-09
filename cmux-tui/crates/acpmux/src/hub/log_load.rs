@@ -783,7 +783,7 @@ impl Hub {
                 "trigger":"system", "quiet":false, "reason":"exit"
             }));
         }
-        let mut result = json!({"status": "failed", "detail": "outcome_unknown", "turnSeq": seq, "turnId": turn_id, "promptId":prompt_id, "trigger":trigger, "error": error, "errorText": error});
+        let mut result = json!({"status": "failed", "detail": "outcome_unknown", "stopCause": super::stop_cause::StopCause::Restart.as_str(), "turnSeq": seq, "turnId": turn_id, "promptId":prompt_id, "trigger":trigger, "error": error, "errorText": error});
         if rerun && let Some(fields) = result.as_object_mut() {
             fields.insert(super::open_delivery::RERUN_ON_RESEND.into(), Value::Bool(true));
         }

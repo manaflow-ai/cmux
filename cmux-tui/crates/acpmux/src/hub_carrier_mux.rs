@@ -684,8 +684,24 @@ impl Mux {
         early: &[u8],
         answer_wait: Duration,
     ) -> Result<Result<HubStream, ServiceRefusal>, OpenFailed> {
-        let unsent = |why: String| OpenFailed { why, early_out: false };
         let id = self.next.fetch_add(2, Ordering::SeqCst);
+        // A dial that stops waiting (a hedge that took a fresh circuit, a caller's timeout)
+        // gives its stream back: no entry stays behind on a circuit that lives on.
+        let mut abandon = Abandon(Some((Arc::downgrade(self), id)));
+        let opened = self.open_as(id, hello, early, answer_wait).await;
+        abandon.0 = None;
+        opened
+    }
+
+    /// [`Mux::open`] as stream `id`.
+    async fn open_as(
+        self: &Arc<Self>,
+        id: u32,
+        hello: Bytes,
+        early: &[u8],
+        answer_wait: Duration,
+    ) -> Result<Result<HubStream, ServiceRefusal>, OpenFailed> {
+        let unsent = |why: String| OpenFailed { why, early_out: false };
         let (answered, answer) = oneshot::channel();
         let (events, credit) = self
             .register(id, Some(answered))
@@ -823,8 +839,61 @@ impl Mux {
         }
     }
 
+    /// Take the circuit out of use without cutting what rides it: a hedge put a fresh circuit in
+    /// its slot because one dial heard nothing on it for `KEPT_HEDGE`, but its other streams may
+    /// be working, only slow; closing it failed them as "closed before the stream was answered".
+    /// Closed now when no stream rides it, else once its last one ends. One that died meanwhile
+    /// still closes on its keepalive (`keep`), and its waiting opens give up at [`ANSWER_SUSPECT`].
+    pub(crate) fn retire(self: &Arc<Self>) {
+        self.reopen.store(false, Ordering::SeqCst);
+        let mux = self.clone();
+        scope().spawn_named("hub carrier retired kept circuit", async move {
+            loop {
+                let next = mux.closing.notified();
+                if mux.is_closed() {
+                    return;
+                }
+                if mux.streams() == 0 {
+                    tracing::info!(
+                        "hub carrier: closing a retired kept circuit: its last stream ended"
+                    );
+                    mux.close().await;
+                    return;
+                }
+                tokio::select! {
+                    () = tokio::time::sleep(RETIRED_CHECK) => {}
+                    () = next => {}
+                }
+            }
+        });
+    }
+
     fn quiet_since(&self) -> Instant {
         *self.quiet_since.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// How often a retired circuit ([`Mux::retire`]) looks whether its last stream ended.
+const RETIRED_CHECK: Duration = Duration::from_millis(250);
+
+/// A stream open still waiting on its answer: dropped mid-wait, it takes its stream off the
+/// circuit and tells the far machine (RESET), so the circuit carries no stream nobody reads.
+struct Abandon(Option<(std::sync::Weak<Mux>, u32)>);
+
+impl Drop for Abandon {
+    fn drop(&mut self) {
+        let Some((mux, id)) = self.0.take() else {
+            return;
+        };
+        let Some(mux) = mux.upgrade() else {
+            return;
+        };
+        mux.remove(id);
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let _ = mux.send(RESET, id, &[]).await;
+            });
+        }
     }
 }
 
