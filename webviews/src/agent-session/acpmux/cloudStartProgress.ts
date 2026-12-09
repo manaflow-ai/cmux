@@ -117,6 +117,9 @@ export type CloudStartProgress = {
   /// A plan limit refused the start (cloudLimit.ts: machines, machine minutes, the model allowance, a spend cap): the
   /// card says what was hit and offers the upgrade, credits, the person's own login, Retry and This Mac.
   limit?: CloudLimit;
+  /// Free-tier 5-prompt ZDR trial was exhausted on a `cloud_inference_consent_needed` refusal: show both
+  /// "Use Free · Non-ZDR" and "Pay for ZDR" actions.
+  zdrTrialExhausted?: boolean;
   /// What failed and the step offered (host `details.surface`, cmux-cloud-start-core `surface::surface`;
   /// ask-17e4ae3662): the card's headline and next line above the failure's words.
   surface?: CloudStartSurface;
@@ -687,6 +690,9 @@ export function cloudStartEnded(
   const planTeam = answer.code === "cloud_plan_required" ? cloudPlanTeamRefusal(answer.details) : undefined;
   const plans = answer.code === "cloud_plan_required" ? cloudPlansNamed(answer.details) : undefined;
   const cloudSetup = answer.code === CLOUD_SETUP_REQUIRED ? readCloudSetupNeed(answer.details) : undefined;
+  const zdrTrialExhausted =
+    answer.code === "cloud_inference_consent_needed" &&
+    (answer.details as { zdr_trial_exhausted?: unknown } | undefined)?.zdr_trial_exhausted === true;
   return {
     ...ended,
     state: "failed",
@@ -697,6 +703,7 @@ export function cloudStartEnded(
     ...(planTeam ? { planTeam } : {}),
     ...(plans ? { plans } : {}),
     ...(cloudSetup ? { cloudSetup } : {}),
+    ...(zdrTrialExhausted ? { zdrTrialExhausted: true } : {}),
     ...(surface ? { surface } : {}),
   };
 }

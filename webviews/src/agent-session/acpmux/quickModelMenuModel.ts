@@ -434,7 +434,7 @@ export type QuickFamilies = {
 
 /// Every model name the models column can show (each tab's models and its Legacy ones), a short tag
 /// ("New") with its name, once each and sorted: the menu's default width fits the widest. Longer row
-/// notes (the Cloud plan's "Included · Non-ZDR (1.5x)", which carry `tagTitle` or run longer than a
+/// notes (the Cloud plan's "Free · Non-ZDR" or "Plan · ZDR", which carry `tagTitle` or run longer than a
 /// short badge) never widen the menu: they take the room left in the row and end in an ellipsis
 /// (`quickModelColumns.css`). Sorted, so a star on or off (a name in or out of Starred, the rail's
 /// first tab) never measures the menu again (Lucas 2026-11-28: an unstar changed the menu's size).

@@ -192,8 +192,6 @@ test("the model allowance: Upgrade filled at the trailing edge, Buy usage credit
         limit: 4.55,
         resets_at: 1798761600000,
         credits: { kind: "inference", balance: 0, can_buy: true },
-        switch_to: "retained",
-        retained_multiplier: 5,
       },
     },
     "NEXT Plus's included model usage for the month is used.",

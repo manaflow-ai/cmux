@@ -7,6 +7,7 @@ import { Dialog, DialogDescription, DialogTitle } from "../../ui/Dialog";
 import { DialogButton } from "../../ui/DialogButton";
 import { useT } from "./i18n";
 import { agreeToSharedData, type ConsentPort, type ConsentView, type InferenceTiers } from "./inferenceConsent";
+import { openAppLink, settingsLink } from "./links";
 import "./inferenceConsent.css";
 
 export function InferenceConsentDialog({
@@ -14,6 +15,7 @@ export function InferenceConsentDialog({
   port,
   onClose,
   onAgreed,
+  onPayForZdr,
   warn = false,
   failed: failedBefore = false,
 }: {
@@ -23,6 +25,8 @@ export function InferenceConsentDialog({
   onClose(): void;
   /** The agreement is recorded; the backend's new answer. */
   onAgreed(tiers: InferenceTiers | undefined): void;
+  /** Opens Settings > Accounts (Billing) to pay for ZDR after the 5-prompt ZDR trial ends. */
+  onPayForZdr?: () => void;
   /** Settings' "Zero data retention" switch turned off: the same sheet as a warning, its buttons named for what
    *  each does ("Keep zero data retention", "Turn off and share data"), with the two modes' usage side by side. */
   warn?: boolean;
@@ -33,6 +37,7 @@ export function InferenceConsentDialog({
   const notNow = useRef<HTMLButtonElement | null>(null);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(failedBefore);
+  const trialEnded = !warn && view.zdrTrialExhausted;
   const agree = () => {
     if (pending) return;
     // The press's tickets are taken inside this handler, before any await (agreeToSharedData).
@@ -44,6 +49,14 @@ export function InferenceConsentDialog({
       if (result.ok) onAgreed(result.tiers);
       else setFailed(true);
     });
+  };
+  const payForZdr = () => {
+    if (pending) return;
+    if (onPayForZdr) onPayForZdr();
+    else {
+      onClose();
+      openAppLink(settingsLink("accounts"));
+    }
   };
   return (
     <Dialog
@@ -58,16 +71,21 @@ export function InferenceConsentDialog({
       <DialogTitle>
         {warn
           ? t("inferenceConsent.warnTitle")
-          : view.free
-            ? t("inferenceConsent.titleFree", { provider: view.provider })
-            : view.multiplier !== null
-              ? t("inferenceConsent.titleMore", { times: view.multiplier })
+          : trialEnded
+            ? t("inferenceConsent.trialEndedTitle")
+            : view.free
+              ? t("inferenceConsent.titleFree", { provider: view.provider })
               : t("inferenceConsent.title", { provider: view.provider })}
       </DialogTitle>
       {/* The ask is one short paragraph: who may keep the data, and where it is turned off. The warning from
           Settings' switch keeps the full list, with the two modes' usage side by side. */}
       <DialogDescription>
-        {t(view.free ? "inferenceConsent.leadFree" : "inferenceConsent.lead", { provider: view.provider })}
+        {trialEnded
+          ? t("inferenceConsent.trialEndedLead", {
+              limit: view.zdrTrial?.limit ?? 5,
+              provider: view.provider,
+            })
+          : t(view.free ? "inferenceConsent.leadFree" : "inferenceConsent.lead", { provider: view.provider })}
         {!warn && ` ${t("inferenceConsent.revoke")}`}
       </DialogDescription>
       {!warn && view.models.length > 0 && (
@@ -78,13 +96,6 @@ export function InferenceConsentDialog({
       {warn && (
         <ul data-testid="inference-consent-points">
           <li>{t("inferenceConsent.sent", { provider: view.provider, models: view.models.join(", ") })}</li>
-          {view.multiplier !== null && (
-            <li data-testid="inference-consent-more">
-              {view.prompts !== null
-                ? t("inferenceConsent.moreWithPrompts", { times: view.multiplier, prompts: view.prompts })
-                : t("inferenceConsent.more", { times: view.multiplier })}
-            </li>
-          )}
           {view.prompts !== null && view.promptsZdr !== null && (
             <li data-testid="inference-consent-quotas">
               {t("inferenceConsent.quotas", { zdr: view.promptsZdr, shared: view.prompts })}
@@ -111,6 +122,19 @@ export function InferenceConsentDialog({
         >
           {t(warn ? "inferenceConsent.keepZdr" : "inferenceConsent.notNow")}
         </DialogButton>
+        {trialEnded && (
+          <DialogButton
+            dialogKey={null}
+            className="ui-button ui-btn"
+            data-variant="subtle"
+            data-size="md"
+            onClick={payForZdr}
+            disabled={pending}
+            data-testid="inference-consent-pay-zdr"
+          >
+            {t("inferenceConsent.payForZdr")}
+          </DialogButton>
+        )}
         <DialogButton
           dialogKey={null}
           className="ui-button ui-btn"
@@ -121,7 +145,13 @@ export function InferenceConsentDialog({
           title={view.canAgree ? undefined : t("inferenceConsent.teamAsk")}
           data-testid="inference-consent-agree"
         >
-          {t(warn ? "inferenceConsent.turnOff" : "inferenceConsent.agree")}
+          {t(
+            warn
+              ? "inferenceConsent.turnOff"
+              : trialEnded
+                ? "inferenceConsent.useFreeShared"
+                : "inferenceConsent.agree",
+          )}
         </DialogButton>
       </div>
     </Dialog>

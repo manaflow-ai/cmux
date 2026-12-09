@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "inferenceConsent.trialEndedLead" : {
+      "comment" : "Agent pane: consent dialog description after the free 5-prompt zero data retention trial ends, presenting both shared-data and paid ZDR choices.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無料の ZDR プロンプト {limit} 回を使い切りました。データ共有で無料で続ける（{provider} と cmux が学習に利用する場合があります）か、ZDR の料金をお支払いください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Continue free with shared data ({provider} and cmux may train on prompts), or pay for ZDR."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

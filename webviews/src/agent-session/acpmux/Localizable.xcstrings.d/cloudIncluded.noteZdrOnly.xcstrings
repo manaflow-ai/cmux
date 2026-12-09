@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "inferenceConsent.titleMore" : {
-      "comment" : "Agent pane",
+    "cloudIncluded.noteZdrOnly" : {
+      "comment" : "Beside a free-tier model running in zero data retention (during the 5-prompt trial or on prepaid ZDR credits).",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Get {times}× more included usage?"
+            "value" : "ZDR"
           }
         }
       }

@@ -1948,10 +1948,10 @@ test("menuSizeNames: included row notes never widen the menu; only short tags me
     models: [
       {
         ...model("particle", "Particle-1 (Lil Cmux)"),
-        tag: "Included · Non-ZDR (1.5x)",
-        tagTitle: "Included with your plan · shared-data mode · 1.5× more included usage",
+        tag: "Free · Non-ZDR",
+        tagTitle: "Free while signed in · shared-data mode",
       },
-      { ...model("particle", "DeepSeek V4.1 Flash"), tag: "Included · ZDR" },
+      { ...model("particle", "DeepSeek V4.1 Flash"), tag: "Plan · ZDR" },
     ],
   };
   expect(menuSizeNames([withNotes, claude])).toEqual(menuSizeNames([base, claude]));
@@ -1978,7 +1978,7 @@ test("roomAround: a flex-growing row note (.acpmux-cols-tag) never inflates meas
     if (withTag) {
       const tagEl = document.createElement("span");
       tagEl.className = "acpmux-cols-tag";
-      tagEl.textContent = "Included · Non-ZDR (1.5x)";
+      tagEl.textContent = "Free · Non-ZDR";
       tagEl.getBoundingClientRect = () => ({ width: 140 }) as DOMRect;
       rowEl.appendChild(tagEl);
     }

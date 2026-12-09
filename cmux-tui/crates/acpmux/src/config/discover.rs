@@ -24,7 +24,7 @@ pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
             &mut found,
             which("claude"),
             &cli,
-            cmux_cloud_client::backend::platform_origin_env(),
+            cmux_models_platform_origin(&env),
         );
     }
     found
@@ -38,6 +38,46 @@ pub const CMUX_MODELS_PROFILE: &str = "cmux";
 /// The model the built-in cmux models harness starts on: Particle-1, free for everyone signed in
 /// (cmux-platform `SignedInFree.ts`; cmux issue https://github.com/manaflow-ai/cmux/issues/74496).
 pub const CMUX_MODELS_DEFAULT_MODEL: &str = "particle-ai/particle-1";
+
+/// The default Particle model declared on the built-in cmux models harness so it renders cleanly
+/// locally before the backend offer list arrives (paid plans add the other Particle models from
+/// `/v1/inference/included`).
+pub const CMUX_MODELS_DEFAULT_MODELS: &[(&str, &str)] =
+    &[(CMUX_MODELS_DEFAULT_MODEL, "Particle-1")];
+
+/// The cmux platform origin for the built-in `cmux` models harness:
+/// 1. `CMUX_PLATFORM_ORIGIN` / `CMUX_PLATFORM_URL` (`platform_origin_from`), else
+/// 2. `CMUX_NEXT_CLOUD_BACKEND` matched as a known owner API, platform origin, or backend name, else
+/// 3. `CMUX_NEXT_CLOUD_ENV` parsed as a known backend name, else
+/// 4. Production when `CMUX_BUNDLE_ID` is set (launched by the macOS cmux app with no explicit
+///    cloud override, matching `ssh_join` / `cloud_join` / `command_host` production default).
+/// Returns `None` for unknown origins (such as a local stack) or when neither cloud env nor
+/// `CMUX_BUNDLE_ID` is set.
+pub fn cmux_models_platform_origin(env: impl Fn(&str) -> Option<String>) -> Option<String> {
+    use cmux_cloud_client::backend::{Backend, platform_origin_from};
+    if let Some(origin) = platform_origin_from(&env) {
+        return Backend::of_platform(&origin).map(|backend| backend.platform().to_owned());
+    }
+    if let Some(raw) = env("CMUX_NEXT_CLOUD_BACKEND") {
+        let value = raw.trim();
+        if !value.is_empty() {
+            return Backend::of_owner_api(value)
+                .or_else(|| Backend::of_platform(value))
+                .or_else(|| Backend::parse(value))
+                .map(|backend| backend.platform().to_owned());
+        }
+    }
+    if let Some(raw) = env("CMUX_NEXT_CLOUD_ENV") {
+        let value = raw.trim();
+        if !value.is_empty() {
+            return Backend::parse(value).map(|backend| backend.platform().to_owned());
+        }
+    }
+    if env("CMUX_BUNDLE_ID").is_some_and(|value| !value.trim().is_empty()) {
+        return Some(Backend::Production.platform().to_owned());
+    }
+    None
+}
 
 /// Adds `cmux`: the cmux models endpoint (`byo_endpoint`'s cmux models) built in, so a person
 /// signed in to cmux has cmux's own models on this Mac with nothing to add (Austin, 2026-12-08:
@@ -85,7 +125,13 @@ pub fn add_cmux_models(
             description: Some("cmux models, signed in as your cmux account".into()),
             fallback: None,
             family: None,
-            models: vec![super::DeclaredModel::Id(CMUX_MODELS_DEFAULT_MODEL.to_owned())],
+            models: CMUX_MODELS_DEFAULT_MODELS
+                .iter()
+                .map(|(id, name)| super::DeclaredModel::Full {
+                    id: (*id).to_owned(),
+                    name: Some((*name).to_owned()),
+                })
+                .collect(),
             model: Some(CMUX_MODELS_DEFAULT_MODEL.to_owned()),
             effort: None,
             policy: None,

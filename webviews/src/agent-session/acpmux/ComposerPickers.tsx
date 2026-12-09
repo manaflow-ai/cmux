@@ -75,7 +75,7 @@ import {
   cloudInference,
   includedEntryOf,
   includedNeedsConsent,
-  includedNoteKey,
+  includedNoteFor,
   includedOfferFor,
   includedOffers,
   includedPick,
@@ -87,6 +87,7 @@ import {
   withIncludedEntries,
   type IncludedOffer,
 } from "./cloudV2Inference";
+import { isFreeInferencePlan } from "./inferenceConsent";
 
 /// No included models: a picker that is not a new Cloud chat's.
 const NO_INCLUDED: readonly IncludedOffer[] = [];
@@ -391,20 +392,11 @@ export function ComposerPickers({
   // entry (Particle), above the person's own logins. This Mac's picker lists none: nothing routes them here yet (a
   // local entry would go lower in the rail, never first).
   const included = v2 && onCloud && !v2Chat ? includedAll : NO_INCLUDED;
-  // The account row: shared-data mode free for everyone signed in (the backend's `free`, cmux issue
-  // https://github.com/manaflow-ai/cmux/issues/74496) is no plan's; elsewhere the plan includes the models.
-  const includedAccount = t(includedTiers?.retention?.free ? "cloudIncluded.accountFree" : "cloudIncluded.account");
-  // Short beside the name ("Included · ZDR"), whole in its tooltip.
-  const includedNote = (tier: "zdr" | "retained", more?: number) =>
-    more
-      ? {
-          text: t("cloudIncluded.noteSharedMore", { times: more }),
-          title: t("cloudIncluded.noteSharedMoreLong", { times: more }),
-        }
-      : {
-          text: t(includedNoteKey(tier)),
-          title: t(tier === "retained" ? "cloudIncluded.noteSharedLong" : "cloudIncluded.noteZdrLong"),
-        };
+  // The account row: free tier (`plan === "free"`) is no paid plan's; paid plans include the models.
+  const freeInferencePlan = isFreeInferencePlan(includedTiers);
+  const includedAccount = t(freeInferencePlan ? "cloudIncluded.accountFree" : "cloudIncluded.account");
+  // Short beside the name ("ZDR", "Plan · ZDR", "Free · Non-ZDR"), whole in its tooltip.
+  const includedNote = (tier: "zdr" | "retained") => includedNoteFor(includedTiers, tier, t);
   // What a new Cloud chat's picker lists: the plan's included models first, then the machine's agents.
   const cloudNewEntries = (offers: readonly IncludedOffer[]) =>
     withIncludedEntries(
@@ -415,9 +407,13 @@ export function ComposerPickers({
     );
   // A started Cloud v2 chat lists them too, around its own entry (Austin 2026-12-06: "we should be able to fork to
   // other models and stuff for the cloud stuff"): a pick of another entry opens a new Cloud chat on it.
-  // On This Mac (whether or not Cloud v2 is enabled), the cmux models endpoint reads as the cmux entry under Antigravity, over OpenCode.
+  // On This Mac (whether or not Cloud v2 is enabled), the cmux models endpoint reads as the cmux entry under
+  // Antigravity, over OpenCode. Pass `undefined` until the backend explicitly answers `included`/`off`/`none`,
+  // so built-in `cmux` shows its static declared Particle models immediately on click #1 without waiting for
+  // the Cloud v2 bridge round-trip.
+  const localOffers = includedTiers && includedTiers.state !== "unavailable" ? includedAll : undefined;
   const localCmuxEntries = (entries: typeof allEntries) =>
-    withLocalCmuxEntry(entries, includedAccount, includedAll, includedNote);
+    withLocalCmuxEntry(entries, includedAccount, localOffers, includedNote);
   const pickerEntries = v2
     ? onCloud && !v2Chat
       ? cloudNewEntries(included)
@@ -1834,16 +1830,23 @@ export function ComposerPickers({
   // runs only in shared-data mode asks the person to agree at the pick (the first offer's ask is the page's own,
   // App.tsx: it is also what the backend preselects).
   const pickerHarness = includedEntryOf(included, harness, shown ?? predictedModel) ?? harness;
+  const askLocalCmuxConsent = (targetHarness: string | undefined, targetModel: string | undefined) => {
+    if (!isLocalCmuxId(targetHarness)) return;
+    const localOffer = targetModel ? includedAll.find((offer) => offer.model === targetModel) : includedAll[0];
+    if (localOffer && includedNeedsConsent(cloudInference.get(), localOffer)) void cloudInference.askConsent();
+  };
   const pickIncludedCombo = (picked: ModelCombo) => {
     const to = includedPick(included, picked.harness, picked.model);
     if (to.offer && to.offer !== included[0] && includedNeedsConsent(cloudInference.get(), to.offer))
       void cloudInference.askConsent();
+    else if (!to.offer) askLocalCmuxConsent(picked.harness, picked.model);
     combo(to.offer ? { ...picked, harness: to.harness, model: to.offer.model } : picked);
   };
   const pickIncludedHarness =
     pickHarness &&
     ((picked: string, pickedModel?: string, options?: Readonly<Record<string, string>>) => {
       const to = includedPick(included, picked, pickedModel);
+      if (!to.offer) askLocalCmuxConsent(picked, pickedModel);
       pickHarness(to.harness, to.model, options);
     });
   const hintIncludedHarness =
@@ -1876,7 +1879,10 @@ export function ComposerPickers({
           efforts={efforts}
           effort={currentEffort}
           recents={recents}
-          onLand={(pickedModel) => land(pickedModel)}
+          onLand={(pickedModel) => {
+            askLocalCmuxConsent(harness, pickedModel);
+            land(pickedModel);
+          }}
           onEffort={(value) => {
             pending.current = undefined;
             if (effort) onEffort(effort.id, value);

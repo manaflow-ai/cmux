@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudIncluded.settings.zdrTrialEndedNote" : {
+      "comment" : "Settings > Models > Included models: note under the Zero data retention switch after all free ZDR trial prompts are used.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無料の ZDR プロンプト {limit} 回を使い切りました。オフにすると {provider} をデータ共有で無料で使えるほか、ZDR の料金をお支払いいただけます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "All {limit} free ZDR prompts used. Turn this off to use {provider} free with shared data, or pay for ZDR."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

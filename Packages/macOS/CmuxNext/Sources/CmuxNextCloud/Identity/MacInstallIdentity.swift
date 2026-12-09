@@ -1,4 +1,6 @@
 public import CMUXAuthCore
+public import CmuxNextCompat
+import CmuxNextDaemon
 import CryptoKit
 public import Foundation
 import os
@@ -46,6 +48,25 @@ public actor MacInstallIdentity {
         self.deviceName = deviceName
         self.clientVersion = clientVersion
         self.buildSpace = buildSpace
+    }
+
+    /// Factory for app install identities bound to `paths`, `configuration`, and `loginKeychain`.
+    public static func appFactory(
+        paths: CloudPaths,
+        configuration: CloudConfiguration,
+        loginKeychain: LoginKeychain,
+        deviceName: String,
+        clientVersion: String?,
+        machineIO: CloudMachineIO?
+    ) -> @Sendable (URL, String) -> MacInstallIdentity {
+        { api, folder in
+            MacInstallIdentity(
+                store: .forApp(directory: paths.root.appendingPathComponent(folder, isDirectory: true),
+                               service: "\(configuration.bundleID ?? "cmux").install-key\(configuration.runtimeSelection?.storageNamespace.map { "." + $0 } ?? "").\(api.host ?? "unknown")",
+                               team: CodeSigningTeam.current(), isDebugBuild: configuration.isDebugBuild, loginKeychain: loginKeychain),
+                transport: InstallHTTPTransport(baseURL: api, buildSpace: configuration.buildSpace, machineIO: machineIO),
+                deviceName: deviceName, clientVersion: clientVersion, buildSpace: configuration.buildSpace)
+        }
     }
 
     /// The user signed in: binds them and registers (or reuses) the install
@@ -220,5 +241,48 @@ public actor MacInstallIdentity {
     private func recordChanged(_ record: InstallRecord?, for stackUser: String, generation bound: UInt64) {
         guard bound == generation else { return }
         store.saveRecord(record, for: stackUser)
+    }
+}
+
+public extension ShareInstalls {
+    /// Builds the app's share-room install registry anchored on `ownerIdentity` and `configuration`.
+    static func forApp(
+        paths: CloudPaths,
+        configuration: CloudConfiguration,
+        ownerIdentity: MacInstallIdentity,
+        make: @escaping @Sendable (URL, String) -> MacInstallIdentity
+    ) -> ShareInstalls {
+        let ownerAPI = configuration.ownerAPIBaseURL(), shareAPI = configuration.shareAPIBaseURL()
+        let shareDefault = shareAPI == ownerAPI ? ownerIdentity : make(shareAPI, "install-share")
+        return ShareInstalls(root: paths.root, given: [(ownerAPI, ownerIdentity), (shareAPI, shareDefault)], fallback: shareDefault,
+                             accepts: { configuration.acceptsShareAPI($0) }, make: make)
+    }
+
+    /// Mints a share-room owner install token for the currently restored user when `allowed` holds.
+    func ownerToken(api: URL?, auth: CloudAuth, allowed: @MainActor () -> Bool) async -> String? {
+        guard let stackUser = await auth.restoredUserID(), await MainActor.run(body: { allowed() }) else { return nil }
+        let share = await identity(for: api)
+        do {
+            try await share.signedIn(stackUser: stackUser, session: { try await auth.tokens().access })
+            let token = try await share.installToken()
+            return await MainActor.run { auth.user?.id == stackUser ? token : nil }
+        } catch {
+            Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud").error("share owner token failed: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+}
+
+public extension CloudDaemon {
+    /// Worker API client wired to `auth`, `identity`, and `machineIO`.
+    static func workerMachines(auth: CloudAuth, identity: MacInstallIdentity, machineIO: CloudMachineIO?) -> CloudDaemon {
+        workerMachines(
+            baseURL: auth.configuration.ownerAPIBaseURL(),
+            accessToken: { try await auth.tokens().access },
+            teamID: { (try? await identity.installToken()).flatMap(MacInstallIdentity.team(ofToken:)) },
+            machineIO: machineIO,
+            installToken: { try await identity.installToken() },
+            buildSpace: auth.configuration.buildSpace
+        )
     }
 }

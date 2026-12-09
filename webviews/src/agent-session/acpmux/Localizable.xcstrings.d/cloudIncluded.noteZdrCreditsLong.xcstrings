@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "cloudIncluded.noteSharedMore" : {
-      "comment" : "Beside the plan's included model in the Cloud model picker: the plan covers it and it runs in shared-data mode (the provider may keep prompts).",
+    "cloudIncluded.noteZdrCreditsLong" : {
+      "comment" : "Tooltip for a free-tier model running on zero data retention with prepaid credits.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "プランに含まれます · Non-ZDR（{times}x）"
+            "value" : "データ保持なし · クレジット利用"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR ({times}x)"
+            "value" : "Zero data retention · paid with credits"
           }
         }
       }

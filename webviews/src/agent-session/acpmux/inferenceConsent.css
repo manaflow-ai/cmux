@@ -42,9 +42,21 @@
 }
 .acpmux-inference-consent-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--ds-space-fixed-2);
   margin-block-start: var(--ds-space-fixed-4);
+}
+/* Disabled action buttons (e.g. team member awaiting admin approval): unmistakably dimmed and non-interactive
+   instead of reading like a bright white primary CTA. */
+.acpmux-inference-consent .ui-btn:is([data-disabled], :disabled) {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.acpmux-inference-consent .ui-btn[data-variant="solid"]:is([data-disabled], :disabled),
+.acpmux-inference-consent .ui-btn[data-variant="solid"]:is([data-disabled], :disabled):hover {
+  background: var(--ds-color-hover, color-mix(in srgb, var(--agent-text, var(--ds-color-fg)) 14%, transparent));
+  color: var(--agent-muted, var(--ds-color-muted));
 }
 
 /* A Cloud plan limit's card (CloudLimitActions.tsx), where the app does not draw it: the same sheet, with the

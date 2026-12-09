@@ -143,7 +143,8 @@ test("in the app the ask is the app's dialog, with the sheet's words, and the pa
   const page = await draw(tiers(), app.native);
   await page.open();
   expect(app.asks).toHaveLength(1);
-  expect(app.asks[0]!.title).toContain("3");
+  expect(app.asks[0]!.title).toBe("Use Particle in shared-data mode?");
+  expect(app.asks[0]!.title).not.toMatch(/more included usage|×/);
   expect(app.asks[0]!.lines.length).toBeGreaterThanOrEqual(2);
   expect(app.asks[0]!.lines.join(" ")).toContain("Particle-1");
   expect(app.asks[0]!.value).toBe("agree");
@@ -222,4 +223,27 @@ test("an agreement the bridge refuses opens the page's sheet saying it failed", 
   expect(page.outcome).toEqual({ agreed: 0, closed: 0 });
   expect(page.sheet("inference-consent-agree")).not.toBeNull();
   expect(dom!.window.document.querySelector('[role="alert"]')).not.toBeNull();
+});
+
+test("when the 5-prompt ZDR trial is exhausted, the page draws its two-choice sheet so Pay for ZDR is available", async () => {
+  const app = fakeApp({ answer: "agree", ticket: "app-ticket" });
+  const exhausted: InferenceTiers = {
+    ...tiers({ free: true, retained_multiplier: null }),
+    included: { plan: "free", zdr_trial: { limit: 5, used: 5, remaining: 0 } },
+    zdr_trial: { limit: 5, used: 5, remaining: 0 },
+  };
+  let paid = 0;
+  const page = await draw(exhausted, app.native);
+  await act(async () =>
+    root!.render(<InferenceConsentHost store={page.store} native={app.native} onPayForZdr={() => paid++} />),
+  );
+  await page.open();
+  // Does not fall back to the 2-button native dialog: both choices are shown in the page's sheet.
+  expect(app.asks).toEqual([]);
+  expect(page.sheet("inference-consent-agree")?.textContent).toBe("Use Free · Non-ZDR");
+  expect(page.sheet("inference-consent-pay-zdr")?.textContent).toBe("Pay for ZDR");
+  await act(async () => page.sheet("inference-consent-pay-zdr")!.click());
+  await page.settle();
+  expect(paid).toBe(1);
+  expect(page.store.consent()).toBeUndefined();
 });

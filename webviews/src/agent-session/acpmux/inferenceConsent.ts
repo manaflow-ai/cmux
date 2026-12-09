@@ -3,7 +3,7 @@
 // Zero data retention is the default. A model that only a provider which may retain and use prompts and outputs
 // serves (today Particle's) runs only after the person agreed, once. Everything shown is the backend's answer
 // (`cloud_inference status` through the Cloud bridge: cloud-ts protocol ext/model-route.ts InferenceStatus): the
-// provider's name, how many times more usage the mode gives, about how many prompts that is. No number lives here.
+// provider's name and about how many prompts each mode covers. No number lives here.
 //
 // The agreement is recorded by the bridge (`cloud_inference agree`), and only on the person's own press: the press
 // is reserved as a ticket the moment it lands (as cloudV2Moves.ts reserves a move's), and the option is set with
@@ -16,6 +16,12 @@ export type InferenceQuota = {
   used_usd: number;
   limit_usd: number;
   resets_at: number | null;
+};
+/** Free-tier Zero Data Retention trial: `limit` ZDR prompts before choosing shared-data or paid ZDR. */
+export type ZdrTrial = {
+  readonly limit: number;
+  readonly used: number;
+  readonly remaining: number;
 };
 /** The part of the backend's inference status the sheet reads. */
 export type InferenceTiers = {
@@ -36,6 +42,11 @@ export type InferenceTiers = {
     efforts?: string[];
     default_effort?: string;
   }[];
+  included?: {
+    plan?: string | null;
+    zdr_trial?: ZdrTrial;
+  };
+  zdr_trial?: ZdrTrial;
   retention?: {
     available: boolean;
     providers: string[];
@@ -50,8 +61,46 @@ export type InferenceTiers = {
     free?: boolean;
     retained_multiplier?: number | null;
     estimated_prompts?: { zdr: number | null; retained: number | null };
+    zdr_trial?: ZdrTrial;
   } | null;
 };
+
+/** The free-tier ZDR trial reported anywhere on `tiers`, if valid. */
+export function zdrTrialOf(tiers: InferenceTiers | undefined): ZdrTrial | undefined {
+  const trial = tiers?.zdr_trial ?? tiers?.included?.zdr_trial ?? tiers?.retention?.zdr_trial;
+  if (
+    !trial ||
+    typeof trial.limit !== "number" ||
+    typeof trial.used !== "number" ||
+    typeof trial.remaining !== "number"
+  ) {
+    return undefined;
+  }
+  return trial;
+}
+
+/** True when the account is on the free plan (not a paid NEXT plan): paid plans also carry `retention.free = true`
+ *  because shared-data mode is free for everyone signed in. */
+export function isFreeInferencePlan(tiers: InferenceTiers | undefined): boolean {
+  if (tiers?.included && "plan" in tiers.included) return tiers.included.plan === "free";
+  return tiers?.retention?.free === true;
+}
+
+/** The active 5-prompt free ZDR trial while on the free plan, not in shared-data mode, with prompts remaining. */
+export function activeZdrTrial(tiers: InferenceTiers | undefined): ZdrTrial | undefined {
+  if (!tiers || tiers.state === "unavailable" || tiers.retention?.active || !isFreeInferencePlan(tiers))
+    return undefined;
+  const trial = zdrTrialOf(tiers);
+  return trial && trial.remaining > 0 ? trial : undefined;
+}
+
+/** True when the free plan's ZDR trial has 0 prompts left, shared-data mode is off, and ZDR is not served (e.g. via credits). */
+export function isZdrTrialExhausted(tiers: InferenceTiers | undefined): boolean {
+  if (!tiers || tiers.state === "unavailable" || tiers.retention?.active || !isFreeInferencePlan(tiers)) return false;
+  if (tiers.default?.tier === "zdr") return false;
+  const trial = zdrTrialOf(tiers);
+  return trial !== undefined && trial.remaining <= 0;
+}
 
 export type ConsentView =
   /** Nothing to ask: the mode is not offered, or the person already agreed and it is on. */
@@ -60,7 +109,7 @@ export type ConsentView =
       show: true;
       provider: string;
       models: string[];
-      /** "5x more included usage": the number, or null when the backend says none. */
+      /** Deprecated: always null (no multiplier is shown in UI). */
       multiplier: number | null;
       /** The backend says shared-data mode is free for everyone signed in, and cmux keeps the data to train models. */
       free: boolean;
@@ -72,15 +121,21 @@ export type ConsentView =
       team: "none" | "ask_admin" | "admin_enables";
       /** Whether "Agree and use" can be pressed. */
       canAgree: boolean;
+      /** Free-tier ZDR trial info, when reported by the backend. */
+      zdrTrial: ZdrTrial | null;
+      /** Free-tier 5-prompt ZDR trial is exhausted: present both Free · Non-ZDR opt-in and Pay for ZDR. */
+      zdrTrialExhausted: boolean;
     };
 
 /** What the sheet shows for the backend's answer. */
-export function consentView(tiers: InferenceTiers | undefined): ConsentView {
+export function consentView(tiers: InferenceTiers | undefined, options?: { zdrTrialExhausted?: boolean }): ConsentView {
   const r = tiers?.retention;
   if (!tiers || tiers.state === "unavailable" || !r?.available) return { show: false, reason: "unavailable" };
   if (r.active) return { show: false, reason: "agreed" };
   const teamOff = r.team_required && !r.team_enabled;
   const team = !teamOff ? "none" : r.can_manage_team ? "admin_enables" : "ask_admin";
+  const zdrTrial = zdrTrialOf(tiers) ?? null;
+  const zdrTrialExhausted = options?.zdrTrialExhausted === true || isZdrTrialExhausted(tiers);
   return {
     show: true,
     provider: r.providers.join(", "),
@@ -88,12 +143,14 @@ export function consentView(tiers: InferenceTiers | undefined): ConsentView {
     models: r.models.map((m) =>
       r.providers.reduce((name, by) => (name.endsWith(` (${by})`) ? name.slice(0, -by.length - 3) : name), m.name),
     ),
-    multiplier: typeof r.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null,
+    multiplier: null,
     free: r.free === true,
     prompts: r.estimated_prompts?.retained ?? null,
     promptsZdr: r.estimated_prompts?.zdr ?? null,
     team,
     canAgree: team !== "ask_admin",
+    zdrTrial,
+    zdrTrialExhausted,
   };
 }
 

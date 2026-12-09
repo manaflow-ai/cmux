@@ -31,7 +31,7 @@ export const PRICED_PLANS: readonly PricedPlanId[] = ["next_plus", "next_pro", "
  * The offers a backend can be set to (the platform's INFERENCE_PRICING_PROFILE; unset is the default). Machine
  * time is vCPU-minutes a UTC month, a number per plan (and per plan dollar for a seat of NEXT Team). Zero-data-
  * retention model usage is USD at list per person a month for each dollar of the plan's monthly price; shared-data
- * mode is `retained_multiplier` times it. `zdr_service_tier` is how a zero-data-retention call is asked of Particle (`flex` is slower to
+ * mode uses the flat SIGNED_IN_FREE_QUOTA for everyone signed in. `zdr_service_tier` is how a zero-data-retention call is asked of Particle (`flex` is slower to
  * start and half the price to cmux; the person's quota counts list either way).
  */
 export type PricingProfile = "matched" | "safe3x" | "factor7" | "generous";
@@ -68,9 +68,8 @@ export const SIGNED_IN_FREE_QUOTA: InferenceQuotaUsd = { five_hour_usd: 0.4, wee
 const NO_QUOTA: InferenceQuotaUsd = { five_hour_usd: 0, week_usd: 0, monthly_usd: 0 };
 
 /**
- * How many times the zero-data-retention quota a person gets in shared-data mode (the retained tier): the one number
- * the shared-data amount is derived from. People are told it ("1.5x more included usage"), read from the backend's
- * answer (`retained_multiplier`), never from a page.
+ * Legacy profile factor kept for protocol compatibility; shared-data mode uses the flat SIGNED_IN_FREE_QUOTA and
+ * `retained_multiplier` is never surfaced in UI or API responses (always null).
  */
 export const RETAINED_MULTIPLIER = PRICING_PROFILES[DEFAULT_PRICING_PROFILE].retained_multiplier;
 /**
@@ -84,7 +83,7 @@ const quotaAt = (monthly: number): InferenceQuotaUsd => ({ five_hour_usd: monthl
 const of = (profile: PricingProfile) => PRICING_PROFILES[profile];
 export const retainedQuotaFor = (price_usd: number, profile: PricingProfile = DEFAULT_PRICING_PROFILE): InferenceQuotaUsd => quotaAt(price_usd * of(profile).zdr_usage_per_dollar * of(profile).retained_multiplier);
 export const zdrQuotaFor = (price_usd: number, profile: PricingProfile = DEFAULT_PRICING_PROFILE): InferenceQuotaUsd => quotaAt(price_usd * of(profile).zdr_usage_per_dollar);
-/** The "Nx more included usage" of a profile. */
+/** Legacy profile factor kept for protocol compatibility. */
 export const retainedMultiplierFor = (profile: PricingProfile): number => of(profile).retained_multiplier;
 
 export type PlanPricing = {
@@ -293,10 +292,10 @@ export type LimitDetails = {
   /** The payer's one balance of credits, and whether more can be bought here. */
   credits?: { balance: number; can_buy: boolean };
   /**
-   * The other data tier is open: from `inference_retained`, zero data retention (its own quota, then credits); from
-   * `inference_zdr`, shared-data mode, with how many times more it gives (a page says "5x more, free" from this).
+   * The other data tier is open: from `inference_retained`, zero data retention (its own quota, then credits).
    */
   switch_to?: "zdr" | "retained";
+  /** Deprecated: no longer populated on limit refusals. */
   retained_multiplier?: number;
 };
 export const LIMIT_CODES = ["cloud_inference_limit", "cloud_spend_cap", "cloud_hours_exhausted", "cloud_machine_limit", "cloud_saved_limit", "cloud_size_locked"] as const;
@@ -324,7 +323,7 @@ export type AccountUsage = {
   /** Machine minutes bought apart from model usage: what is left of them, in vCPU-minutes. */
   machine_credits?: { minutes: number; can_buy: boolean; expires_at: number | null };
   retained: { available: boolean; providers: string[]; agreed_at: number | null; team_required: boolean; team_enabled: boolean; can_manage_team: boolean; active: boolean };
-  /** "5x more included usage" in shared-data mode: the number, or null when it is not offered. */
+  /** Deprecated: always null (no multiplier is offered or surfaced). */
   retained_multiplier: number | null;
   /** "About N agent prompts a month" for each tier on this plan; null where the tier has no quota of the person's. */
   estimated_prompts: { zdr: number | null; retained: number | null };

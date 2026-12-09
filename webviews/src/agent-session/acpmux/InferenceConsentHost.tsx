@@ -12,16 +12,20 @@ import { cloudInference, useInferenceConsentAsk, type CloudInferenceStore, type 
 import { useT } from "./i18n";
 import { CLOUD_INFERENCE_OPTION, consentView } from "./inferenceConsent";
 import { InferenceConsentDialog } from "./InferenceConsentDialog";
+import { openAppLink, settingsLink } from "./links";
 import { hasNativeHost } from "./native";
 import { askApp, nativeConsentAsk, type NativeConsent } from "./nativeConsent";
 
 export function InferenceConsentHost({
   store = cloudInference,
   native,
+  onPayForZdr,
 }: {
   store?: CloudInferenceStore;
   /** The app's dialog; by default the app's when the page runs in it. `null`: always the page's sheet. */
   native?: NativeConsent | null;
+  /** Opens Settings > Accounts (Billing) when the person picks "Pay for ZDR" after the 5-prompt trial ends. */
+  onPayForZdr?: () => void;
 }) {
   const asked = useInferenceConsentAsk(store);
   const port = useMemo(() => store.port(), [store]);
@@ -32,8 +36,10 @@ export function InferenceConsentHost({
   const app = native === undefined ? (hasNativeHost() ? askApp : null) : native;
   useEffect(() => {
     if (!asked || !app || sent.current === asked) return;
-    const view = consentView(asked.tiers);
-    if (!view.show || !view.canAgree) return;
+    const view = consentView(asked.tiers, asked.zdrTrialExhausted ? { zdrTrialExhausted: true } : undefined);
+    // Native `cloud.inference.consent` only has Agree and Not now; when the 5-prompt ZDR trial is exhausted,
+    // draw the page's sheet so both "Use Free · Non-ZDR" and "Pay for ZDR" are presented.
+    if (!view.show || !view.canAgree || view.zdrTrialExhausted) return;
     sent.current = asked;
     const ask = nativeConsentAsk(view, t);
     const current = () => store.consent() === asked;
@@ -58,10 +64,15 @@ export function InferenceConsentHost({
     );
   }, [asked, app, store, port, t]);
   if (!asked) return null;
-  const view = consentView(asked.tiers);
+  const view = consentView(asked.tiers, asked.zdrTrialExhausted ? { zdrTrialExhausted: true } : undefined);
   if (!view.show) return null;
   // The app's dialog is up (or about to be): the page draws nothing over it.
-  if (app && view.canAgree && own?.ask !== asked) return null;
+  if (app && view.canAgree && !view.zdrTrialExhausted && own?.ask !== asked) return null;
+  const payForZdr = () => {
+    store.closeConsent();
+    if (onPayForZdr) onPayForZdr();
+    else openAppLink(settingsLink("accounts"));
+  };
   return (
     <InferenceConsentDialog
       view={view}
@@ -69,6 +80,7 @@ export function InferenceConsentHost({
       failed={own?.ask === asked && own.failed}
       onClose={() => store.closeConsent()}
       onAgreed={(tiers) => store.closeConsent({ tiers })}
+      onPayForZdr={payForZdr}
     />
   );
 }

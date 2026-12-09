@@ -24,7 +24,9 @@ import { CloudSetupCard } from "./conversation/CloudSetupCard";
 import { CloudSetupSteps } from "./conversation/CloudSetupSteps";
 import { cloudSetupStep, type CloudSetupStepsLook } from "./conversation/cloudSetupStep";
 import type { CloudSetupAction } from "./cloudSetup";
-import { cloudInference } from "./cloudV2Inference";
+import { cloudInference, useCloudInference } from "./cloudV2Inference";
+import { isZdrTrialExhausted } from "./inferenceConsent";
+import { openAppLink, settingsLink } from "./links";
 import { usePaneLanguage, useT, type Translate } from "./i18n";
 import { cloudPlanRecoveryLabels } from "./cloudPlanRecoveryLabels";
 import type { CloudPlanTeam, CloudPlanTeamRefusal } from "./cloudPlanTeams";
@@ -687,6 +689,7 @@ export function CloudStartView({
   planStore,
   limitHandlers,
   onReviewConsent = () => cloudInference.reviewForStart(),
+  onPayForZdr = () => openAppLink(settingsLink("accounts")),
   planTeamLook = "notice",
   setupStepsLook = "rail",
 }: {
@@ -731,12 +734,16 @@ export function CloudStartView({
   limitHandlers?: CloudLimitHandlers;
   /// Opens the shared-data consent sheet for a start that needs the agreement; the page's own when absent.
   onReviewConsent?: () => unknown;
+  /// Opens Settings > Accounts (Billing) to pay for ZDR when the 5-prompt free ZDR trial is exhausted.
+  onPayForZdr?: () => void;
   /// The plan-in-a-team look (galleries compare them); the pane draws `notice`.
   planTeamLook?: CloudPlanTeamLook;
   /// The first-send setup strip's look (galleries compare them); the pane draws `rail`.
   setupStepsLook?: CloudSetupStepsLook;
 }) {
   const t = useT();
+  const includedTiers = useCloudInference();
+  const consentTrialExhausted = start.zdrTrialExhausted === true || isZdrTrialExhausted(includedTiers);
   const arm = experimentArm(cloudStartLook);
   const failed = start.state === "failed";
   /// No word from the host for minutes (cloudStartProgress.ts `stalled`): the card opens on where it
@@ -1162,7 +1169,8 @@ export function CloudStartView({
           </span>
         )}
       {/* The backend asks for the shared-data agreement first (cloudV2StartRefused.ts): the sheet opened by itself
-          when its facts were known; this button opens it on the person's press when they were not. */}
+          when its facts were known; this button opens it on the person's press when they were not. After the 5-prompt
+          free ZDR trial ends, both Free · Non-ZDR and Pay for ZDR appear side by side. */}
       {failed && start.code === "cloud_inference_consent_needed" && (
         <span className="acpmux-cloud-ask__actions" data-cloud-consent="">
           <Button
@@ -1173,8 +1181,19 @@ export function CloudStartView({
             data-role="default"
             onClick={() => void onReviewConsent()}
           >
-            {t("cloudIncluded.review")}
+            {t(consentTrialExhausted ? "inferenceConsent.useFreeShared" : "cloudIncluded.review")}
           </Button>
+          {consentTrialExhausted && (
+            <Button
+              bare
+              type="button"
+              className="acpmux-cloud-ask__button"
+              data-action="pay-for-zdr"
+              onClick={() => onPayForZdr()}
+            >
+              {t("inferenceConsent.payForZdr")}
+            </Button>
+          )}
         </span>
       )}
       {failed && start.code === "cloud_folder_too_big" && start.tooBig && (

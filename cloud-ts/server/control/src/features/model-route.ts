@@ -34,7 +34,7 @@ import type { InferenceRetention, InferenceRetentionChange, InferenceStatus } fr
 import { OTHER_PLAN_UPGRADE_TO, PLAN_PRICING } from "@cloud-ts/protocol/ext/pricing";
 import type { AccountUsage, CreditBalance, CreditPack, LimitDetails, PricedPlanId, UsageBar } from "@cloud-ts/protocol/ext/pricing";
 import { CREDIT_PACKS, PRICING_VERSION, packCredits } from "@cloud-ts/protocol/ext/pricing";
-import { INFERENCE_CONSENT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_UNAVAILABLE_CODE } from "@cloud-ts/protocol/ext/model-route";
+import { INFERENCE_CONSENT_CODE, INFERENCE_MACOS_REQUIRED_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_UNAVAILABLE_CODE } from "@cloud-ts/protocol/ext/model-route";
 import type { PlanResponse } from "@cloud-ts/protocol/ext/plan";
 import { type TierRefusal, tierRefusal } from "./model-route/tiers.ts";
 
@@ -566,11 +566,10 @@ export function modelRoute(): ModelRouteFeature {
   const upgradeOf = (plan: string | null | undefined) => (plan && Object.hasOwn(PLAN_PRICING, plan) ? PLAN_PRICING[plan as PricedPlanId].upgrade_to : OTHER_PLAN_UPGRADE_TO);
   /** `details.limit` of a model-usage refusal (pricing.ts LimitDetails): the plan, what lifts it, and the credits there are. */
   const limitOf = async (userId: string | null | undefined, refusal: TierRefusal): Promise<LimitDetails | null> => {
-    if (refusal.code === INFERENCE_CONSENT_CODE || refusal.code === INFERENCE_UNAVAILABLE_CODE) return null;
-    const [inc, credits, ret] = await Promise.all([
+    if (refusal.code === INFERENCE_CONSENT_CODE || refusal.code === INFERENCE_UNAVAILABLE_CODE || refusal.code === INFERENCE_MACOS_REQUIRED_CODE) return null;
+    const [inc, credits] = await Promise.all([
       routerRead<IncludedModels>(null, userId, "/included"),
       routerRead<RouterCredits>(null, userId, "/credits"),
-      routerRead<InferenceRetention>(null, userId, "/retention"),
     ]);
     const plan = inc && "plan" in inc ? inc.plan : null;
     const up = upgradeOf(plan);
@@ -578,8 +577,6 @@ export function modelRoute(): ModelRouteFeature {
     const kind = refusal.code === INFERENCE_SPEND_CAP_CODE ? "spend_cap" : d.tier === "retained" ? "inference_retained" : "inference_zdr";
     const amount = typeof d.limit_usd === "number" ? d.limit_usd : typeof d.included_usd === "number" ? d.included_usd : typeof d.cap_usd === "number" ? d.cap_usd : undefined;
     const balance = credits?.balance?.balance ?? 0;
-    // Shared-data mode is offered from the zero-data-retention limit where it is there and not already on.
-    const more = kind === "inference_zdr" && ret?.available && !ret.active && ret.retained_multiplier ? ret.retained_multiplier : null;
     return {
       kind,
       // A person's own quota, or the team's allowance above it; a spend cap is the person's.
@@ -592,7 +589,6 @@ export function modelRoute(): ModelRouteFeature {
       ...(up ? { upgrade_to: up } : {}),
       // The retained tier is never sold: its way on is zero data retention, an upgrade, or the reset.
       ...(kind === "inference_retained" ? { switch_to: "zdr" as const } : credits?.enabled ? { credits: { balance, can_buy: credits.can_buy === true } } : {}),
-      ...(more ? { switch_to: "retained" as const, retained_multiplier: more } : {}),
     };
   };
 
@@ -1161,7 +1157,7 @@ export function modelRoute(): ModelRouteFeature {
               can_manage_team: !!ret?.can_manage_team,
               active: !!ret?.active,
             },
-            retained_multiplier: ret?.retained_multiplier ?? null,
+            retained_multiplier: null,
             estimated_prompts: ret?.estimated_prompts ?? { zdr: null, retained: null },
             // Not built: nothing tops a balance up by itself, so it is never offered (the caps are the plan's, kept for
             // the day it is).
@@ -1178,7 +1174,7 @@ export function modelRoute(): ModelRouteFeature {
           if (inc.status !== 200) return json({ state: "unavailable", reason: "upstream" } satisfies InferenceStatus);
           const included = inc.body as Exclude<IncludedModels, { state: "unavailable" }>;
           // A router without the tiers answers no retention: everything is zero data retention there.
-          const retention = !("reason" in ret) && ret.status === 200 ? (ret.body as InferenceRetention) : null;
+          const retention = !("reason" in ret) && ret.status === 200 ? { ...(ret.body as InferenceRetention), retained_multiplier: null } : null;
           // A chat with no model login of its own: Claude Code on this model (CLOUD_TS_INCLUDED_MODEL, else the router's
           // default). When only the retained provider serves it, the person agrees once before the first chat.
           const model = includedModel(ctx.env, "", included.default_model);
@@ -1186,11 +1182,22 @@ export function modelRoute(): ModelRouteFeature {
           // ways. The router names a default only where a zero data retention route serves it, so that model needs
           // no agreement: a person on zero data retention is never asked to agree before their first chat.
           // On the free tier (`plan: "free"`, everyone signed in with no plan that includes models: cmux issue
-          // https://github.com/manaflow-ai/cmux/issues/74496) zero data retention is paid, so a model shared-data mode
-          // serves runs there by default: free once the person agrees.
-          const free = included.plan === "free" || retention?.free === true;
-          const zdrServed = !free && model === included.default_model;
+          // https://github.com/manaflow-ai/cmux/issues/74496) a person gets a 5-prompt ZDR trial while
+          // `zdr_trial.remaining > 0`, after which ZDR requires credits/plan (otherwise shared-data mode requires
+          // consent). Paid plans also get `retention.free = true` (because shared-data is free for everyone), so
+          // never treat `retention.free` as meaning the user is on the free plan.
+          const freePlan = included.plan === "free";
+          const zdrTrial = included.zdr_trial ?? retention?.zdr_trial;
+          const defaultModelRow = included.models.find((m) => m.id === model);
+          const zdrServed = !freePlan
+            ? model === included.default_model
+            : !retention?.active &&
+              zdrTrial !== undefined &&
+              (zdrTrial.remaining > 0
+                ? model === included.default_model || defaultModelRow?.zdr !== false
+                : defaultModelRow?.zdr === true);
           const kept = !zdrServed && !!retention?.available && retention.models.some((m) => m.id === model);
+          const sharedFirst = freePlan && (zdrTrial === undefined || !!retention?.active);
           return json({
             state: included.state,
             tier: retention?.active ? "retained" : "zdr",
@@ -1198,9 +1205,10 @@ export function modelRoute(): ModelRouteFeature {
             // The default model first, then every other model the plan includes, each with its own tier: zero data
             // retention only where the router says a zero data retention route serves it; a model only shared-data
             // mode serves is offered as that (the person agrees first); one neither serves is not offered.
-            offer: included.state === "included" ? includedOffers(included, retention, model, kept, free) : [],
+            offer: included.state === "included" ? includedOffers(included, retention, model, kept, sharedFirst) : [],
             included,
             retention,
+            ...(zdrTrial ? { zdr_trial: zdrTrial } : {}),
           } satisfies InferenceStatus);
         },
         "GET /v1/model-route/usage": (_req, rc) => json(usageQuery(rc.url, rc.principal)),

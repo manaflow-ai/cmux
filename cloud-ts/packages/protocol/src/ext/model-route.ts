@@ -83,6 +83,13 @@ export type AccountTokenUpdate = { token: string };
 /** control -> client, type "account.token.result" (same id): when the token stops being good (ms since the epoch). */
 export type AccountTokenResult = { ok: true; expiresAt: number } | { error: string };
 
+/** Free-tier Zero Data Retention trial: a signed-in user gets `limit` ZDR prompts before choosing shared-data or paid ZDR. */
+export interface ZdrTrial {
+  readonly limit: number;
+  readonly used: number;
+  readonly remaining: number;
+}
+
 /**
  * `GET /v1/model-route/included`: what the caller's cmux plan includes, as the cmux platform answers it
  * (`GET /v1/inference/included`), or `unavailable` when this control plane has no included upstream or no fresh
@@ -116,6 +123,8 @@ export type IncludedModels =
        * retention one (a development state): what is called zero data retention there is not, yet.
        */
       zdr_key?: "temporary_shared";
+      /** Free-tier 5-prompt ZDR trial allowance, when applicable. */
+      readonly zdr_trial?: ZdrTrial;
     }
   | { state: "unavailable"; reason: "not_configured" | "signed_out" | "upstream" };
 
@@ -144,10 +153,12 @@ export type InferenceRetention = {
    * https://github.com/manaflow-ai/cmux/issues/74496): there is no multiple, and zero data retention is paid.
    */
   free?: boolean;
-  /** How many times the zero-data-retention quota the retained tier gives, or null when not offered. */
+  /** Deprecated: always null (no multiplier is offered or surfaced). */
   retained_multiplier?: number | null;
   /** About how many agent prompts a month each tier's quota is. */
   estimated_prompts?: { zdr: number | null; retained: number | null };
+  /** Free-tier 5-prompt ZDR trial allowance, when applicable. */
+  readonly zdr_trial?: ZdrTrial;
   overage: { available: boolean; cap_usd: number; default_cap_usd: number; max_cap_usd: number; used_usd: number; resets_at: number | null };
 };
 /**
@@ -196,6 +207,8 @@ export type InferenceStatus =
       }[];
       included: Exclude<IncludedModels, { state: "unavailable" }>;
       retention: InferenceRetention | null;
+      /** Free-tier 5-prompt ZDR trial allowance, when applicable. */
+      readonly zdr_trial?: ZdrTrial;
     };
 /**
  * A caller with no live connection (a CLI) hands its cmux account token on these three routes in this header; it is
@@ -226,7 +239,33 @@ export const INFERENCE_SPEND_CAP_CODE = "cloud_spend_cap";
 export const INFERENCE_CONSENT_CODE = "cloud_inference_consent_needed";
 export const INFERENCE_UNAVAILABLE_CODE = "cloud_inference_unavailable";
 export const INFERENCE_UNAVAILABLE_MESSAGE = "Included models are briefly unavailable — use your own login or try again later.";
-export const INFERENCE_REFUSAL_CODES = [INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_CONSENT_CODE, INFERENCE_UNAVAILABLE_CODE] as const;
+export const INFERENCE_MACOS_REQUIRED_CODE = "cloud_inference_macos_required";
+export const INFERENCE_MACOS_REQUIRED_MESSAGE = "Free models and the ZDR trial require the cmux macOS app.";
+export const INFERENCE_REFUSAL_CODES = [
+  INFERENCE_LIMIT_CODE,
+  INFERENCE_SPEND_CAP_CODE,
+  INFERENCE_CONSENT_CODE,
+  INFERENCE_UNAVAILABLE_CODE,
+  INFERENCE_MACOS_REQUIRED_CODE,
+] as const;
+
+/** Structured details attached to an included-inference refusal event. */
+export interface InferenceRefusalDetails {
+  readonly reason?: string;
+  readonly tier?: "zdr" | "retained";
+  readonly scope?: "person" | "team";
+  readonly window_hours?: number;
+  readonly resets_at?: number;
+  readonly limit_usd?: number;
+  readonly included_usd?: number;
+  readonly cap_usd?: number;
+  readonly spent_usd?: number;
+  readonly retryable?: boolean;
+  readonly zdr_trial_used?: number;
+  readonly zdr_trial_limit?: number;
+  readonly zdr_trial_exhausted?: boolean;
+  readonly [key: string]: string | number | boolean | undefined;
+}
 
 /** control -> machine, type "env": new values for future harness starts (after a token rotation). */
 export type MachineEnvUpdate = { set: Record<string, string> };

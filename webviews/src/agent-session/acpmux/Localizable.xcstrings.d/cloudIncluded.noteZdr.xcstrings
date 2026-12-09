@@ -2,133 +2,133 @@
   "sourceLanguage" : "en",
   "strings" : {
     "cloudIncluded.noteZdr" : {
-      "comment" : "Beside the plan's included model in the Cloud model picker: the plan covers it and prompts are not kept by the provider.",
+      "comment" : "Beside a paid plan's included model in the model picker: covered by the plan and prompts are not kept by the provider.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "プランに含まれます · ZDR"
+            "value" : "プラン · ZDR"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · ZDR"
+            "value" : "Plan · ZDR"
           }
         }
       }

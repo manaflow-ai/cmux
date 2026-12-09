@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "cloudLimit.switchRetainedTimes" : {
-      "comment" : "A button on a Cloud limit card: opens Settings > Cloud to connect the person's own model login.",
+    "inferenceConsent.trialEndedTitle" : {
+      "comment" : "Agent pane: consent dialog title after the free 5-prompt zero data retention trial ends.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "共有データモードに切り替えて {times} 倍使う（無料）"
+            "value" : "無料 ZDR トライアルが終了しました"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Switch to shared-data mode for {times}× more, free"
+            "value" : "Free ZDR trial ended"
           }
         }
       }

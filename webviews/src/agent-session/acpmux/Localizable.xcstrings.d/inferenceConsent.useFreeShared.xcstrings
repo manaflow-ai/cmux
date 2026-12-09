@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "cloudIncluded.zdrHint.seeHow" : {
-      "comment" : "A button on the zero data retention hint: opens the sheet that explains shared-data mode.",
+    "inferenceConsent.useFreeShared" : {
+      "comment" : "Button to opt into free shared-data mode (Non-ZDR) after the free ZDR trial ends.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "詳しく見る"
+            "value" : "無料 · Non-ZDR を使う"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "See how"
+            "value" : "Use Free · Non-ZDR"
           }
         }
       }

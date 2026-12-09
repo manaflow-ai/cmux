@@ -149,11 +149,11 @@ import { cloudV2MachinePick, cloudV2MachinesCall } from "./cloudV2Machines";
 import {
   CLOUD_INFERENCE_OPTION,
   cloudInference,
+  isLocalCmuxId,
   includedNeedsConsent,
   includedOffer,
   includedIsDefault,
   useCloudInference,
-  useCloudInferenceKnown,
 } from "./cloudV2Inference";
 import { InferenceConsentHost } from "./InferenceConsentHost";
 import { watchCloudV2Setup } from "./cloudV2SetupWatch";
@@ -632,6 +632,7 @@ import {
   cloudV2RefusedKey,
   cloudV2StartRefused,
   cloudV2TurnRefusal,
+  localCmuxTrialRefusal,
 } from "./cloudV2StartRefused";
 import {
   CLOUD_V2_OPTION,
@@ -831,7 +832,6 @@ import {
   type RunMode,
 } from "./sandboxRun";
 import { cloudChatHintDue, cloudChatHintShown, useCloudChatHint, useCloudChatHintClaim } from "./cloudChatHintModel";
-import { includedZdrHintTimes, useIncludedZdrHintClosed } from "./includedZdrHintModel";
 import { withCloudMachineSummary } from "./cloudSummary";
 import { callNative } from "./callNative";
 import { nativeUnsentPrompts } from "./unsentPrompts";
@@ -5417,14 +5417,29 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return () => cloudInference.connect(undefined);
   }, []);
   const cloudIncluded = useCloudInference();
-  const cloudIncludedOffer = cloudPicked && cloudV2On(snapshot.catalog) ? includedOffer(cloudIncluded) : undefined;
-  const cloudV2Picked = cloudPicked && cloudV2On(snapshot.catalog);
+  const cloudV2Ready = cloudV2On(snapshot.catalog);
+  const cloudIncludedOffer = cloudPicked && cloudV2Ready ? includedOffer(cloudIncluded) : undefined;
+  const cloudV2Picked = cloudPicked && cloudV2Ready;
+  const localCmuxFinishedPrompts =
+    isLocalCmuxId(snapshot.summary?.harness) && !snapshot.isWorking && promptCount > 0 ? promptCount : 0;
   useEffect(() => {
-    if (!cloudV2Picked) return;
-    // Cloud was just picked (a press): the status is asked while that press still stands. With none (a page that
-    // opened on Cloud) the ask is refused and the picker's own open asks again.
+    if (!cloudV2Ready) return;
+    // Ask for included models once Cloud v2 is in the catalog (so both Cloud and This Mac's built-in `cmux`
+    // entry receive offered Particle models), when switching onto Cloud, and after each local `cmux` turn finishes
+    // so the 5-prompt ZDR trial counter updates immediately. Deduplicated in-flight and capped on repeated failures.
     void cloudInference.refresh();
-  }, [cloudV2Picked]);
+  }, [cloudV2Ready, cloudV2Picked, localCmuxFinishedPrompts]);
+  const localCmuxTurnSaid = localCmuxTrialRefusal(
+    snapshot.sessionId ?? undefined,
+    snapshot.summary,
+    promptCount,
+    snapshot.isWorking,
+    cloudIncluded,
+  );
+  const effectiveTurnNotice =
+    cloudV2TurnNotice ?? (localCmuxTurnSaid?.key === cloudV2TurnDismissed ? undefined : localCmuxTurnSaid);
+  const dismissEffectiveTurnNotice = () =>
+    setCloudV2TurnDismissed((cloudV2TurnSaid ?? localCmuxTurnSaid)?.key);
   /// The included model is the new Cloud chat's model for everyone it is offered to, until they pick one for
   /// Cloud themselves (`includedIsDefault`): held as the page's Cloud pick, never remembered (it is the backend's
   /// default, not theirs). Before paint, so the chip never draws another agent first once the offer is known.
@@ -5445,22 +5460,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudIncludedOffer !== undefined &&
     cloudAgentPicked?.harness === cloudIncludedOffer.agent &&
     cloudAgentPicked.model === cloudIncludedOffer.model;
-  /// The zero data retention hint over the composer (includedZdrHintModel.ts): how many times more included usage
-  /// shared-data mode gives, for a Cloud chat on the plan's included model; undefined when the hint does not show.
-  const includedZdrHintClosed = useIncludedZdrHintClosed();
-  const cloudIncludedKnown = useCloudInferenceKnown();
-  const includedZdrTimes = includedZdrHintTimes({
-    cloud: cloudV2Picked || isCloudV2Chat(snapshot.summary),
-    // Only the backend's own answer says the mode is on: a guess kept from an earlier page may be of a mode since
-    // changed.
-    tiers: cloudIncludedKnown ? cloudIncluded : undefined,
-    model: isCloudV2Chat(snapshot.summary)
-      ? (snapshot.summary?.model ?? undefined)
-      : cloudV2Picked && cloudAgentPicked?.model
-        ? `${cloudAgentPicked.harness}/${cloudAgentPicked.model}`
-        : undefined,
-    dismissed: includedZdrHintClosed,
-  });
   useEffect(() => {
     if (!includedPicked) {
       includedPreselectedHere.current = false;
@@ -5471,12 +5470,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (includedNeedsConsent(cloudInference.get(), includedOffer(cloudInference.get())))
       void cloudInference.askConsent();
   }, [includedPicked, includedOfferId]);
-  // A press in the chips row while Cloud's included models are not known yet: asked on that press (the host lets
-  // the ask through only on one).
-  // The same press asks again when the answer held is a guess or not fresh, in a new Cloud chat and a started one:
-  // a mode changed in Settings or another window then shows at the next look at the picker (2026-12-06: a chat
-  // kept saying zero data retention, and an old model name, after shared-data mode had been turned on).
-  const cloudV2Asks = cloudV2Picked || isCloudV2Chat(snapshot.summary);
+  // A press in the chips row refreshes included models when stale or still a guess, on both Cloud tabs and
+  // This Mac tabs whenever Cloud v2 is in the catalog: This Mac's built-in `cmux` harness reads the same
+  // backend offer list, and a tier change in Settings or another window shows on the next look at the picker.
+  const cloudV2Asks = cloudV2Ready || isCloudV2Chat(snapshot.summary);
   useEffect(() => {
     if (!cloudV2Asks) return;
     const pressed = (event: MouseEvent) => {
@@ -9581,6 +9578,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// kept prompt goes to a new Cloud chat (the refused chat's machine is gone); "Not now", or a mode this account is
   /// not offered, leaves the plain Set up Cloud card. Asked once per card; the card's Review button asks again.
   const consentCardKey = cloudV2ConsentCard(cloudStart) ? cloudStart.key : undefined;
+  const consentCardExhausted = cloudV2ConsentCard(cloudStart) && cloudStart.zdrTrialExhausted === true;
   const consentAskedFor = useRef<string | undefined>(undefined);
   const consentAnswered = useEffectEvent((agreed: boolean) => {
     const start = readCloudStart();
@@ -9599,6 +9597,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (!consentCardKey) return;
     cloudInference.setStartHandlers({
+      ...(consentCardExhausted ? { zdrTrialExhausted: true } : {}),
       onAgreed: () => consentAnswered(true),
       onClosed: () => consentAnswered(false),
       onUnavailable: () => consentAnswered(false),
@@ -9608,7 +9607,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       void cloudInference.reviewForStart();
     }
     return () => cloudInference.setStartHandlers(undefined);
-  }, [consentCardKey]);
+  }, [consentCardKey, consentCardExhausted]);
   /// A start refused because a chat is already starting in this tab (`unavailable_now`): its prompt and
   /// folder go to a new Cloud chat, as the held send's refusal offers; the card closes, the composer keeps the prompt.
   const openNewCloudChatForStart = () => {
@@ -12274,7 +12273,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     snapshot,
     dictation,
     cloudHintShown,
-    includedZdrTimes: quick ? undefined : includedZdrTimes,
     showNewTab,
     composerModeRows,
     autoArrival: autoArrivalShown,
@@ -12333,8 +12331,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     startInWorktree,
     setWorktreeError,
     btwFailure,
-    cloudV2TurnNotice,
-    dismissCloudV2TurnNotice,
+    cloudV2TurnNotice: effectiveTurnNotice,
+    dismissCloudV2TurnNotice: dismissEffectiveTurnNotice,
     setBtwFailure,
     sandboxUncheckedNotice,
     sandboxUnchecked,

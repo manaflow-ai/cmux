@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "cloudIncluded.zdrHint.short" : {
-      "comment" : "The short form of the zero data retention hint row over a Cloud chat's composer, shown when the pane is too narrow for the sentence. ZDR is zero data retention. {times} is a number, how many times more included usage shared-data mode gives.",
+    "cloudIncluded.noteZdrTrialLong" : {
+      "comment" : "Tooltip for a free-tier model during the 5-prompt zero data retention trial.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ZDR オン · オフで利用枠 {times} 倍"
+            "value" : "データ保持なし — 無料プロンプト残り {remaining}/{limit} 回"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ZDR on · {times}× more usage without it"
+            "value" : "Zero data retention — {remaining} of {limit} free prompts left"
           }
         }
       }

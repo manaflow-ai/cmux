@@ -277,3 +277,36 @@ test("the team plan as the way on: Move to cmux NEXT Team, or Add a seat for a t
   );
   expect(seat.button("team-plan")?.textContent).toBe("Add a seat");
 });
+
+test("after the 5-prompt ZDR trial ends, the inline start refusal shows both Use Free · Non-ZDR and Pay for ZDR", async () => {
+  const store = new CloudInferenceStore();
+  const exhaustedStatus: InferenceTiers = {
+    ...shared(false),
+    included: { plan: "free", zdr_trial: { limit: 5, used: 5, remaining: 0 } },
+    zdr_trial: { limit: 5, used: 5, remaining: 0 },
+  };
+  const { bridge } = fakeBridge((value) => answer(value === "agree" ? shared(true) : exhaustedStatus));
+  store.connect(bridge);
+  let paid = 0;
+  const { button, sheet, settle } = await draw(
+    refused("cloud_inference_consent_needed", {
+      reason: "consent",
+      zdr_trial_used: 5,
+      zdr_trial_limit: 5,
+      zdr_trial_exhausted: true,
+    }),
+    store,
+    {
+      onReviewConsent: () => store.askConsent({ zdrTrialExhausted: true }),
+      onPayForZdr: () => paid++,
+    },
+  );
+  expect(button("review-consent")?.textContent).toBe("Use Free · Non-ZDR");
+  expect(button("pay-for-zdr")?.textContent).toBe("Pay for ZDR");
+  await act(async () => button("pay-for-zdr")!.click());
+  expect(paid).toBe(1);
+  await act(async () => button("review-consent")!.click());
+  await settle();
+  expect(sheet("inference-consent-agree")?.textContent).toBe("Use Free · Non-ZDR");
+  expect(sheet("inference-consent-pay-zdr")?.textContent).toBe("Pay for ZDR");
+});

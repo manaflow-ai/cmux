@@ -228,7 +228,7 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
         can_manage_team: false,
         active: false,
       },
-      retained_multiplier: 5,
+      retained_multiplier: null,
       estimated_prompts: { zdr: 160, retained: 800 },
       auto_top_up: { available: true, enabled: false, cap_usd: 0, default_cap_usd: 10, max_cap_usd: 100, used_usd: 0 },
       packs: [
@@ -296,7 +296,7 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
         can_manage_team: true,
         active: false,
       },
-      retained_multiplier: 5,
+      retained_multiplier: null,
       estimated_prompts: { zdr: 160, retained: 800 },
       auto_top_up: { available: true, enabled: false, cap_usd: 0, default_cap_usd: 10, max_cap_usd: 100, used_usd: 0 },
       packs: [
@@ -346,7 +346,7 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
         can_manage_team: false,
         active: false,
       },
-      retained_multiplier: 5,
+      retained_multiplier: null,
       estimated_prompts: { zdr: 160, retained: 800 },
       auto_top_up: { available: true, enabled: false, cap_usd: 0, default_cap_usd: 10, max_cap_usd: 100, used_usd: 0 },
       packs: [

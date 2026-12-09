@@ -4,7 +4,7 @@ import type { StoredEvent, ThreadInfo } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
 import type { AccountUsage } from "@cloud-ts/protocol/ext/pricing";
 import type { IncludedModels, InferenceRetention, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
-import { INFERENCE_CONSENT_CODE, INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_UNAVAILABLE_CODE, MODEL_ROUTE_ACCOUNT_HEADER, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
+import { INFERENCE_CONSENT_CODE, INFERENCE_LIMIT_CODE, INFERENCE_MACOS_REQUIRED_CODE, INFERENCE_MACOS_REQUIRED_MESSAGE, INFERENCE_SPEND_CAP_CODE, INFERENCE_UNAVAILABLE_CODE, MODEL_ROUTE_ACCOUNT_HEADER, MODEL_ROUTE_THREAD_HEADER, type ZdrTrial } from "@cloud-ts/protocol/ext/model-route";
 import { CLOUD_OPS, cloudContext } from "../apps/cmux-bridge/src/cli-cloud.ts";
 import { gateRefusal } from "../apps/cmux-bridge/src/refusals.ts";
 import { RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
@@ -39,11 +39,11 @@ const RESET = Date.UTC(2027, 0, 1);
 // One balance, spent on model usage or machine time.
 const credits = { balance: 0, grants: new Set<string>() };
 const balance = () => ({ balance: credits.balance, granted: 0, spent: 0, expires_at: null });
-const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr" | "down", puts: [] as unknown[], calls: [] as string[], spends: [] as { credits: number; apply?: boolean }[], pool: true, shop: true, twoKinds: false, checkouts: [] as unknown[], zdrKey: "" as "" | "temporary_shared" };
+const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr" | "down", puts: [] as unknown[], calls: [] as string[], spends: [] as { credits: number; apply?: boolean }[], pool: true, shop: true, twoKinds: false, checkouts: [] as unknown[], zdrKey: "" as "" | "temporary_shared", freeRetention: false, zdrTrial: undefined as ZdrTrial | undefined, retentionModels: null as { id: string; name: string }[] | null };
 const retention = (): InferenceRetention => ({
   available: true,
   providers: ["Particle"],
-  models: [{ id: "particle-ai/particle-1", name: "Particle-1" }],
+  models: state.retentionModels ?? [{ id: "particle-ai/particle-1", name: "Particle-1" }],
   consented_at: state.consentAt,
   team_required: false,
   team_enabled: false,
@@ -59,6 +59,8 @@ const retention = (): InferenceRetention => ({
     { kind: "week", used_usd: 0.2, limit_usd: 7.5, resets_at: null },
     { kind: "month", used_usd: 1, limit_usd: 20, resets_at: RESET },
   ],
+  ...(state.freeRetention ? { free: true } : {}),
+  ...(state.zdrTrial ? { zdr_trial: state.zdrTrial } : {}),
   retained_multiplier: 5,
   estimated_prompts: { zdr: 200, retained: 1000 },
   overage: { available: true, cap_usd: state.cap, default_cap_usd: 25, max_cap_usd: 250, used_usd: 0, resets_at: RESET },
@@ -200,6 +202,23 @@ test("the router's refusals in the card's codes", () => {
   const body = (code: string, details?: Record<string, unknown>) => JSON.stringify({ error: { code, message: "words", ...(details ? { details } : {}) } });
   expect(tierRefusal(403, body("inference.retention.consent_needed"))).toEqual({ code: INFERENCE_CONSENT_CODE, message: "words", details: { reason: "consent" } });
   expect(tierRefusal(403, body("inference.retention.team_off"))?.details).toEqual({ reason: "team" });
+  expect(tierRefusal(403, body("inference.retention.consent_needed", { zdr_trial_used: 5, zdr_trial_limit: 5, zdr_trial_exhausted: true }))).toEqual({
+    code: INFERENCE_CONSENT_CODE,
+    message: "words",
+    details: { reason: "consent", zdr_trial_used: 5, zdr_trial_limit: 5, zdr_trial_exhausted: true },
+  });
+  expect(tierRefusal(403, body("inference.retention.team_off", { zdr_trial_used: 5, zdr_trial_limit: 5, zdr_trial_exhausted: true }))?.details).toEqual({
+    reason: "team",
+    zdr_trial_used: 5,
+    zdr_trial_limit: 5,
+    zdr_trial_exhausted: true,
+  });
+  expect(tierRefusal(403, body("inference.macos_required"))).toEqual({
+    code: INFERENCE_MACOS_REQUIRED_CODE,
+    message: INFERENCE_MACOS_REQUIRED_MESSAGE,
+    details: { reason: "macos_required" },
+  });
+  expect(tierRefusal(402, body("inference.macos_required"))).toBeNull();
   expect(tierRefusal(402, body("inference.retained.window", { window_hours: 168, limit_usd: 18, resets_at: 5 }))).toEqual({
     code: INFERENCE_LIMIT_CODE,
     message: "words",
@@ -291,8 +310,9 @@ test("a chat with no login: agreement first, then Particle; a quota or the cap e
     code: INFERENCE_LIMIT_CODE,
     details: { tier: "zdr", limit: { kind: "inference_zdr", scope: "person", plan: "next_pro", window_hours: 5, limit: 2.5, upgrade_to: "next_max", credits: { balance: 0, can_buy: true } } },
   });
-  // Already in shared-data mode here, so it is not offered again; revoked, the same limit says "5x more".
+  // ZDR limit refusals never offer switching to shared-data mode or a retained_multiplier.
   expect((await errorsOf(token, thread.id)).at(-1)!.details!.limit).not.toHaveProperty("switch_to");
+  expect((await errorsOf(token, thread.id)).at(-1)!.details!.limit).not.toHaveProperty("retained_multiplier");
   // The spend cap: `cloud_spend_cap`.
   state.refuse = "cap";
   expect((await fromMachine(ready)).stdout.trim().endsWith("402")).toBe(true);
@@ -402,7 +422,7 @@ test("the commands: status, agreeing only with --yes, taking it back, the cap", 
       ["inference_retained", "person", 37.5, 168],
       ["inference_retained", "person", 100, null],
     ]);
-    expect(usage.retained_multiplier).toBe(5);
+    expect(usage.retained_multiplier).toBeNull();
     expect(usage.estimated_prompts).toEqual({ zdr: 200, retained: 1000 });
     // Nothing is unlimited: every bar has a positive, finite limit.
     expect(usage.bars.every((b) => Number.isFinite(b.limit) && b.limit > 0)).toBe(true);
@@ -472,7 +492,7 @@ test("the page's way: the bridge reads the tiers and records the person's agreem
       const st = await ask("status");
       return st && st.state !== "unavailable" ? st : null;
     });
-    expect(before).toMatchObject({ tier: "zdr", default: { consent_needed: true }, retention: { providers: ["Particle"], retained_multiplier: 5, consented_at: null } });
+    expect(before).toMatchObject({ tier: "zdr", default: { consent_needed: true }, retention: { providers: ["Particle"], retained_multiplier: null, consented_at: null } });
     expect(state.puts).toEqual([]);
     // One agreement is one change, and the answer is the new state.
     expect(await ask("agree")).toMatchObject({ tier: "retained", default: { consent_needed: false } });
@@ -604,4 +624,133 @@ test("the offer lists every included model with its own tier, the default first"
     ["deepseek-ai/deepseek-v41-flash-1017", "zdr"],
     ["moonshotai/kimi-k3.1-pro", "retained"],
   ]);
+});
+
+test("paid plans with retention.free = true stay ZDR and are not treated as the free plan", async () => {
+  const token = await jwt("tiers-paid-retention-free");
+  const was = state.consentAt;
+  const d = included as Exclude<IncludedModels, { state: "unavailable" }>;
+  const origPlan = d.plan;
+  const origModels = d.models;
+  const origDefault = d.default_model;
+  state.consentAt = null;
+  state.freeRetention = true;
+  state.retentionModels = [
+    { id: "particle-ai/particle-1", name: "Particle-1" },
+    { id: "deepseek-ai/deepseek-v41-flash-1017", name: "DeepSeek V4.1 Flash" },
+    { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" },
+    { id: "particle-ai/glm-5.3-flash", name: "GLM 5.3 Flash" },
+  ];
+  d.default_model = "particle-ai/particle-1";
+  d.models = [
+    { id: "particle-ai/particle-1", name: "Particle-1", zdr: true, via: "Particle" },
+    { id: "deepseek-ai/deepseek-v41-flash-1017", name: "DeepSeek V4.1 Flash", zdr: true, via: "Particle" },
+    { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", zdr: true, via: "Particle" },
+    { id: "particle-ai/glm-5.3-flash", name: "GLM 5.3 Flash", zdr: true, via: "Particle" },
+  ];
+  try {
+    for (const plan of ["next_plus", "next_pro", "next_max"]) {
+      d.plan = plan;
+      const st = await get<InferenceStatus>(token, "/v1/model-route/inference", { [MODEL_ROUTE_ACCOUNT_HEADER]: token });
+      expect(st as unknown).toMatchObject({
+        state: "included",
+        tier: "zdr",
+        default: { agent: "claude", model: "particle-ai/particle-1", tier: "zdr", consent_needed: false },
+      });
+      if (st.state === "unavailable") throw new Error("unavailable");
+      expect(st.offer.map((o) => [o.model, o.tier])).toEqual([
+        ["particle-ai/particle-1", "zdr"],
+        ["deepseek-ai/deepseek-v41-flash-1017", "zdr"],
+        ["moonshotai/kimi-k3.1-pro", "zdr"],
+        ["particle-ai/glm-5.3-flash", "zdr"],
+      ]);
+    }
+  } finally {
+    d.plan = origPlan;
+    d.models = origModels;
+    if (origDefault === undefined) delete d.default_model;
+    else d.default_model = origDefault;
+    state.consentAt = was;
+    state.freeRetention = false;
+    state.retentionModels = null;
+  }
+});
+
+test("free plan 5-prompt ZDR trial runs ZDR until remaining hits 0, then requires consent unless credits unlock ZDR", async () => {
+  const token = await jwt("tiers-zdr-trial");
+  const was = state.consentAt;
+  const d = included as Exclude<IncludedModels, { state: "unavailable" }>;
+  const origPlan = d.plan;
+  const origModels = d.models;
+  const origDefault = d.default_model;
+  const allParticle = [
+    { id: "particle-ai/particle-1", name: "Particle-1" },
+    { id: "deepseek-ai/deepseek-v41-flash-1017", name: "DeepSeek V4.1 Flash" },
+    { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" },
+    { id: "particle-ai/glm-5.3-flash", name: "GLM 5.3 Flash" },
+  ];
+  state.consentAt = null;
+  state.freeRetention = true;
+  state.retentionModels = allParticle;
+  d.plan = "free";
+  d.default_model = "particle-ai/particle-1";
+  try {
+    // 1. Active trial (3 of 5 left): ZDR, no consent needed, all 4 Particle models ZDR.
+    state.zdrTrial = { limit: 5, used: 2, remaining: 3 };
+    d.models = allParticle.map((m) => ({ ...m, zdr: true, via: "Particle" }));
+    const active = await get<InferenceStatus>(token, "/v1/model-route/inference", { [MODEL_ROUTE_ACCOUNT_HEADER]: token });
+    expect(active as unknown).toMatchObject({
+      state: "included",
+      tier: "zdr",
+      zdr_trial: { limit: 5, used: 2, remaining: 3 },
+      default: { agent: "claude", model: "particle-ai/particle-1", tier: "zdr", consent_needed: false },
+    });
+    if (active.state === "unavailable") throw new Error("unavailable");
+    expect(active.offer.map((o) => [o.model, o.tier])).toEqual(allParticle.map((m) => [m.id, "zdr"]));
+
+    // 2. Trial exhausted (0 of 5 left), no credits (`zdr: false`): transitions to retained + consent_needed.
+    state.zdrTrial = { limit: 5, used: 5, remaining: 0 };
+    d.models = allParticle.map((m) => ({ ...m, zdr: false, via: "Particle" }));
+    const exhausted = await get<InferenceStatus>(token, "/v1/model-route/inference", { [MODEL_ROUTE_ACCOUNT_HEADER]: token });
+    expect(exhausted as unknown).toMatchObject({
+      state: "included",
+      tier: "zdr",
+      zdr_trial: { limit: 5, used: 5, remaining: 0 },
+      default: { agent: "claude", model: "particle-ai/particle-1", tier: "retained", consent_needed: true },
+    });
+    if (exhausted.state === "unavailable") throw new Error("unavailable");
+    expect(exhausted.offer.map((o) => [o.model, o.tier])).toEqual(allParticle.map((m) => [m.id, "retained"]));
+
+    // 3. Trial exhausted, but user bought ZDR credits (`zdr: true`): stays ZDR with no consent wall.
+    d.models = allParticle.map((m) => ({ ...m, zdr: true, via: "Particle" }));
+    const withCredits = await get<InferenceStatus>(token, "/v1/model-route/inference", { [MODEL_ROUTE_ACCOUNT_HEADER]: token });
+    expect(withCredits as unknown).toMatchObject({
+      state: "included",
+      tier: "zdr",
+      zdr_trial: { limit: 5, used: 5, remaining: 0 },
+      default: { agent: "claude", model: "particle-ai/particle-1", tier: "zdr", consent_needed: false },
+    });
+    if (withCredits.state === "unavailable") throw new Error("unavailable");
+    expect(withCredits.offer.map((o) => [o.model, o.tier])).toEqual(allParticle.map((m) => [m.id, "zdr"]));
+
+    // 4. User opted into shared-data mode (`retention.active: true`): retained, consent_needed: false.
+    state.consentAt = 1_800_000_000_000;
+    const optedIn = await get<InferenceStatus>(token, "/v1/model-route/inference", { [MODEL_ROUTE_ACCOUNT_HEADER]: token });
+    expect(optedIn as unknown).toMatchObject({
+      state: "included",
+      tier: "retained",
+      default: { agent: "claude", model: "particle-ai/particle-1", tier: "retained", consent_needed: false },
+    });
+    if (optedIn.state === "unavailable") throw new Error("unavailable");
+    expect(optedIn.offer.map((o) => [o.model, o.tier])).toEqual(allParticle.map((m) => [m.id, "retained"]));
+  } finally {
+    d.plan = origPlan;
+    d.models = origModels;
+    if (origDefault === undefined) delete d.default_model;
+    else d.default_model = origDefault;
+    state.consentAt = was;
+    state.freeRetention = false;
+    state.zdrTrial = undefined;
+    state.retentionModels = null;
+  }
 });
