@@ -163,7 +163,7 @@ final class GroupHeaderRowView: SidebarRowView {
         configuredOnce = false
         chevron.setOpen(true, animated: false)
         activityEnding = false
-        activity.configure(.idle); activity.unreadOverlay = .none
+        activity.configure(.idle)
         onMore = nil
         onEdit = nil
         onAdd = nil
@@ -176,8 +176,8 @@ final class GroupHeaderRowView: SidebarRowView {
     /// `status` is the header's roll-up over its whole subtree (``SidebarGroup/statusRollUp(collapsed:)``
     /// of the group and its subgroups); nil rolls up `group`'s own members.
     func configure(_ group: SidebarGroup, row: SidebarRow, details: GroupHeaderDetails = GroupHeaderDetails(),
-                   status rollUp: StatusIndicatorState? = nil, busyAndUnread: Bool? = nil, busyUnreadMark: SidebarBusyUnreadMark? = nil, animated: Bool) {
-        let content = Content(group, row: row, details: details, rollUp: rollUp, busyAndUnread: busyAndUnread, busyUnreadMark: busyUnreadMark)
+                   status rollUp: StatusIndicatorState? = nil, animated: Bool) {
+        let content = Content(group, row: row, details: details, rollUp: rollUp)
         guard needsConfigure(content) else { return }
         tint = group.tint
         backgroundStyle = details.background
@@ -201,7 +201,7 @@ final class GroupHeaderRowView: SidebarRowView {
         configuredOnce = true
         if content.status.isVisible {
             activityEnding = false
-            activity.configure(content.status); activity.unreadOverlay = content.unreadOverlay
+            activity.configure(content.status)
         } else if activity.state.isVisible {
             activityEnding = true
         }
@@ -625,7 +625,7 @@ final class GroupHeaderRowView: SidebarRowView {
         setHoverSlotShown(activitySlot, onColumn, frame: slotFrame, fades: (fadesNextActivity || fades) && !showsActions) { [weak self] in
             guard let self, self.activityEnding else { return }
             self.activityEnding = false
-            self.activity.configure(.idle); self.activity.unreadOverlay = .none
+            self.activity.configure(.idle)
         }
         // A pinned group's icon is a pinned workspace row's size, the optical glyph square, in either look, so the two
         // kinds of pinned row draw their icons at one size on one center line (#42431).

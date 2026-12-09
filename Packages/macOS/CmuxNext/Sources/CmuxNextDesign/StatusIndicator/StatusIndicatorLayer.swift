@@ -112,16 +112,6 @@ public final class StatusIndicatorLayer {
     /// (`StatusIndicatorLayer+Mark`), and what its mask was drawn for.
     var markLayer: CALayer?
     var markKey: StatusMarkKey?
-    /// Centered unread dot drawn inside the spinner ring (`StatusIndicatorLayer+UnreadOverlay`).
-    var centerDotLayer: CAShapeLayer?
-    /// Optional unread cue combined onto an active spinner (`StatusIndicatorLayer+UnreadOverlay`).
-    public var unreadOverlay: StatusIndicatorUnreadOverlay = .none {
-        didSet {
-            guard unreadOverlay != oldValue else { return }
-            if unreadOverlay == .centerDot || oldValue == .centerDot { if plan.glyph != .none { rebuild() } else { removeCenterDot() } }
-            applyColors()
-        }
-    }
 
     /// The time base every loop counts its phase from (``SpinnerClock``); tests pass fixed times.
     public let clock: SpinnerClock
@@ -209,7 +199,7 @@ public final class StatusIndicatorLayer {
         if layer.isGeometryFlipped != flipped { layer.isGeometryFlipped = flipped }
         // A host lays out after every apply (a sidebar row's status flip); at the frame, scale and
         // flip the glyph was built for, building it again only drew the same shape again.
-        if built != buildInputs { rebuild(); applyColors() }
+        if built != buildInputs { rebuild() }
         updateAnimation()
     }
 
@@ -221,12 +211,10 @@ public final class StatusIndicatorLayer {
         var rect: CGRect
         var scale: CGFloat
         var flipped: Bool
-        var unreadOverlay: StatusIndicatorUnreadOverlay
     }
 
     private var buildInputs: BuildInputs {
-        BuildInputs(glyph: plan.glyph, config: config, rect: glyphRect, scale: contentsScale, flipped: layer.isGeometryFlipped,
-                    unreadOverlay: unreadOverlay)
+        BuildInputs(glyph: plan.glyph, config: config, rect: glyphRect, scale: contentsScale, flipped: layer.isGeometryFlipped)
     }
 
     // MARK: Geometry
@@ -328,7 +316,6 @@ public final class StatusIndicatorLayer {
             removeGlyph(); removeTrack(); removeNative(); removeBraille(); removeDots()
             buildMark(mark, in: rect)
         }
-        rebuildUnreadOverlay(in: rect)
     }
 
     // MARK: Sublayers
@@ -420,7 +407,7 @@ public final class StatusIndicatorLayer {
 
     private func applyColors() {
         guard let colors else { return }
-        let color = resolvedGlyphColor(in: colors)
+        let color = colors.color(for: plan.tint)
         markLayer?.backgroundColor = color
         switch plan.glyph {
         case .dot:
@@ -434,7 +421,6 @@ public final class StatusIndicatorLayer {
         nativeLayer?.backgroundColor = color
         brailleLayer?.backgroundColor = color
         (dotsLayer?.sublayers?.first as? CAShapeLayer)?.fillColor = color
-        applyUnreadOverlayColor(colors)
     }
 
     private func updateAnimation() {

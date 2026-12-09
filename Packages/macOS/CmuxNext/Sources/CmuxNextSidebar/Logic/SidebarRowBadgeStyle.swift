@@ -87,6 +87,23 @@ nonisolated struct WorkspaceRowBadges: Equatable {
     /// The items the stack leaves to the hover card.
     var overflow: Int { max(0, items.count - stackLimit) }
 
+    /// The states drawn on a workspace row's badge.
+    /// In single-glyph (`corner`) mode, unread (`.success`, blue dot) takes priority over working/loading
+    /// spinners even when OSC 7501 (`activityFromProgram`) or `sidebar.detailedStatusIcons` opts the row
+    /// into detailed badges; error and needs-you still outrank both.
+    func resolved(corner: Bool) -> [StatusIndicatorState] {
+        guard corner else { return stacked }
+        let hasHigherPriority = pending.contains {
+            if case .error = $0 { return true }
+            if case .waiting = $0 { return true }
+            return false
+        }
+        if !hasHigherPriority, pending.contains(.success), pending.contains(where: { $0.isWorking || $0.isLoading }) {
+            return [.success]
+        }
+        return first.map { [$0] } ?? []
+    }
+
     private struct BadgesWire: Encodable {
         let op = "badges"
         var unread: String, count: Int?, activity: RowStateWire, detailed: Bool

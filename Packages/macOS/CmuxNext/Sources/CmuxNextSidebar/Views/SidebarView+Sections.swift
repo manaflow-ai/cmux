@@ -126,11 +126,10 @@ extension SidebarViewComponents {
         // The selection is not content: `showActiveTopItem` marks its item active (its glyph, accessibility).
         var selectedInfos = model.resolvedItemInfo
         for transient in model.transientTopItems { selectedInfos[transient.item.id] = transient.info }
-        let busyUnread = SidebarBusyUnreadMark.tunable.value
         func content(_ sections: [LayoutSection], metrics shown: SidebarRegionMetrics? = nil) -> SidebarRegionView.Content {
             SidebarRegionView.Content(sections: sections.map(titled), infos: selectedInfos, collapsed: model.collapsedLayoutSections,
                                       look: look, metrics: shown ?? metrics, drawsLines: Borders.drawsLines, appHeights: appHeights(sections, width: width),
-                                      fontSize: SidebarStyle.titleFont.pointSize, busyUnreadMark: busyUnread)
+                                      fontSize: SidebarStyle.titleFont.pointSize)
         }
         if model.docDrag != nil {
             // The sidebar document (one renderer): its sections draw in the list, in document order; the band
@@ -149,7 +148,7 @@ extension SidebarViewComponents {
             let blocks = SidebarListBlocks(sections: cut.sections, bands: cut.bands,
                                            infos: selectedInfos.filter { shownIDs.contains($0.key) }, collapsed: model.collapsedLayoutSections, look: look,
                                            metrics: listMetrics,
-                                           drawsLines: Borders.drawsLines, appHeights: appHeights(docSections, width: width), busyUnreadMark: busyUnread)
+                                           drawsLines: Borders.drawsLines, appHeights: appHeights(docSections, width: width))
             let loose = model.placingTransientItems(in: []).map { section in
                 var section = section
                 section.items.removeAll { shownIDs.contains($0.id) }
