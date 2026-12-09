@@ -59,6 +59,7 @@ REPO_ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO_ROOT / "cmux-next-ios" / "FlowSuite"))
 import ios_gate_screen_diff  # noqa: E402
+import fleet_config  # noqa: E402
 import proof_record  # noqa: E402
 import select_flows  # noqa: E402
 
@@ -82,8 +83,10 @@ SUITE = "ios-flows"
 SIM_SCRIPT = "scripts/ci/cmux-next-ios-sim.sh"
 ARTIFACT = "artifacts/ios-sim/evidence.zip"
 DEFAULT_SHARDS = 2
-LEGACY_WORKERS = ("cmux22", "cmux23")  # Scrub old worker names from public proof text too.
-FORBIDDEN_WORKERS = {"cosmic-gray", "air-blue"}
+# Host names are read from the fleet registry at run time (scripts/ci/fleet_config.py), never written here: every
+# machine name is scrubbed from public proof text, and Leo's own Macs (owner "leo") take no builds.
+LEGACY_WORKERS = tuple(sorted(fleet_config.names()))
+FORBIDDEN_WORKERS = set(fleet_config.personal_hosts())
 GATE_JOB = "ios fast verdict status"
 BROKER_ID = re.compile(r"through the broker as (\S+)")
 STEP_ID = re.compile(r"\bstep[: ]+([0-9a-f]{8,})\b")
@@ -597,7 +600,7 @@ def signed_queue_bound(now: float | None = None, environ=os.environ) -> int | No
 # the bound the step is not sent and the run parks at once (QUEUED_EXIT); an unread status sends it as before.
 # IOS_VERIFY_SIGNED_P90_PARK=1 (the auto workflow) turns it on; a hand run sends as it always did.
 SIGNED_P90_FACTOR = float(os.environ.get("IOS_VERIFY_SIGNED_P90_FACTOR") or 2)
-FLEET_CONTROLLER = "http://100.89.225.106:18765"
+FLEET_CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 
 
 def controller_url(environ=os.environ) -> str:

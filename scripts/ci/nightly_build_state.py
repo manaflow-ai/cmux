@@ -166,7 +166,7 @@ def flagged() -> bool:
     compilation cache in one tree per Mac, $HOME/Library/Caches/cmux-nightly-next/one-job (0700), whatever the
     runner's name, and builds from one fixed source path in it (one_job_host_root), never the Mac's shared
     host build root. The job holds glaeda's exclusive
-    whole-Mac claim, so one runs at a time; its lease (take_lease) refuses a second one all the same."""
+    whole-Mac claim, so one runs at a time; its lease (take_lease) makes a second one wait, bounded, all the same."""
     return os.environ.get(KEEP_STATE_FLAG) == '1'
 
 
@@ -210,54 +210,82 @@ def live_worker(pid: int) -> bool:
     return os.path.basename(command.split(' ', 1)[0]) == 'Runner.Worker'
 
 
-def take_lease(state: Path) -> None:
-    """Hold the one-job tree for this job, under an flock of the lease file: refused while another live job
-    (its Runner.Worker still runs) holds it, so the tree is never shared concurrently. release_lease ends it."""
+# Each job that takes the one-job tree, and its timeout-minutes in .github/workflows/nightly.yml: GitHub ends
+# the holder by then, so a second job waits for the tree no longer than that (tests read the workflow).
+LEASE_BOUND_MINUTES = {'nightly-next-prebuild': 45, 'nightly-next-one': 360}
+LEASE_BOUND_DEFAULT_MINUTES = 360
+# The waiter keeps this much of its own bound for its build.
+LEASE_WAIT_HEADROOM_SECONDS = 15 * 60
+LEASE_POLL_SECONDS = 10
+
+
+def lease_bound_seconds(job: str) -> int:
+    return 60 * LEASE_BOUND_MINUTES.get(job, LEASE_BOUND_DEFAULT_MINUTES)
+
+
+def yield_tree(why: str) -> bool:
+    """take_lease's answer when it may not have the tree: this job builds from empty DerivedData in its own
+    workspace and leaves the kept tree and its lease alone. A held tree costs a cold build, never a red run."""
+    print(f'::warning title=nightly build state::{why}; this job builds from empty DerivedData in its own workspace '
+          '(nightly-next-one never shares its kept tree)', flush=True)
+    return False
+
+
+def take_lease(state: Path) -> bool:
+    """Hold the one-job tree for this job, under an flock of the lease file, so the tree is never shared
+    concurrently; release_lease ends it. While another live job (its Runner.Worker still runs) holds it, wait
+    for it, up to the holder's own bound (the deadline its lease records: its start plus its job's
+    timeout-minutes) and never past this job's own bound less LEASE_WAIT_HEADROOM_SECONDS. A holder alive past
+    its deadline is hung, and a holder whose lease records no deadline (written before deadlines were) has no
+    bound to wait for: both are refused at once. Refused, or still held when the wait ends: False (yield_tree),
+    and the caller builds cold in its own workspace; True once this job holds the tree. Why: run 48282852235's nightly-next-prebuild failed at once on
+    run 48277063102's live prebuild, which ended 3 min later, and the fixed 900 s wait before this gave up on a
+    prebuild with up to 45 min left (2026-12-09)."""
     import fcntl
+    job = os.environ.get('GITHUB_JOB', '')
+    started = time.time()
     me = {'tracking': os.environ.get('RUNNER_TRACKING_ID', ''), 'run': os.environ.get('GITHUB_RUN_ID', ''),
-          'worker': worker_pid()}
-    # LEASE_WAIT: a newer run's job waits (bounded) for an older run's job on the same Mac to end instead of failing
-    # at once. Runs 48225700812 and 48227407695 (2026-12-09) failed their nightly-next-prebuild in 0 s because the
-    # superseded run's prebuild still held the tree for a few more minutes. CMUX_ONE_JOB_LEASE_WAIT_S (default 900).
-    import time
-    wait_s = float(os.environ.get('CMUX_ONE_JOB_LEASE_WAIT_S', '900') or 0)
-    deadline = time.monotonic() + max(wait_s, 0.0)
-    waited_note = False
+          'worker': worker_pid(), 'job': job, 'deadline': int(started + lease_bound_seconds(job))}
+    own_end = started + max(0, lease_bound_seconds(job) - LEASE_WAIT_HEADROOM_SECONDS)
+    announced = False
     while True:
-        lease = open(state / ONE_JOB_LEASE, 'a+', encoding='utf-8')
-        try:
-            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            lease.close()
-            if time.monotonic() < deadline:
-                time.sleep(5)
-                continue
-            raise SystemExit(f'::error title=nightly build state::{state} is being taken by another job right now; '
-                             'nightly-next-one never shares its kept tree')
-        lease.seek(0)
-        try:
-            holder = json.loads(lease.read() or '{}')
-        except ValueError:
-            holder = {}
-        if holder and holder.get('tracking') != me['tracking'] and live_worker(int(holder.get('worker') or 0)):
-            lease.close()
-            if time.monotonic() < deadline:
-                if not waited_note:
-                    print(f'{state} is held by run {holder.get("run")} (Runner.Worker {holder.get("worker")}); '
-                          f'waiting up to {int(wait_s)} s for that job to end', flush=True)
-                    waited_note = True
-                time.sleep(10)
-                continue
-            raise SystemExit(f'::error title=nightly build state::{state} is held by run {holder.get("run")} '
-                             f'(Runner.Worker {holder.get("worker")}) after a {int(wait_s)} s wait; '
-                             'nightly-next-one never shares its kept tree')
-        break
-    with lease:
-        if holder and holder.get('tracking') != me['tracking']:
-            print(f'Taking {state} from run {holder.get("run")}, whose job has ended')
-        lease.seek(0)
-        lease.truncate()
-        lease.write(json.dumps(me, sort_keys=True))
+        holder: dict = {}
+        with open(state / ONE_JOB_LEASE, 'a+', encoding='utf-8') as lease:
+            try:
+                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                busy = f'{state} is being taken by another job right now'
+            else:
+                lease.seek(0)
+                try:
+                    holder = json.loads(lease.read() or '{}')
+                except ValueError:
+                    holder = {}
+                if not isinstance(holder, dict):
+                    holder = {}
+                if not (holder and holder.get('tracking') != me['tracking']
+                        and live_worker(int(holder.get('worker') or 0))):
+                    if holder and holder.get('tracking') != me['tracking']:
+                        print(f'Taking {state} from run {holder.get("run")}, whose job has ended')
+                    lease.seek(0)
+                    lease.truncate()
+                    lease.write(json.dumps(me, sort_keys=True))
+                    return True
+                busy = f'{state} is held by run {holder.get("run")} (Runner.Worker {holder.get("worker")})'
+                if not isinstance(holder.get('deadline'), int):
+                    return yield_tree(f'{busy}, whose lease records no bound')
+        now = time.time()
+        deadline = holder.get('deadline')
+        if deadline is not None and now >= deadline:
+            return yield_tree(f'{busy}, alive past its own bound '
+                              f'({time.strftime("%H:%M:%SZ", time.gmtime(deadline))})')
+        end = min(deadline, own_end) if deadline is not None else own_end
+        if now >= end:
+            return yield_tree(f'{busy} after waiting {int(now - started)} s')
+        if not announced:
+            print(f'{busy}; waiting for it until {time.strftime("%H:%M:%SZ", time.gmtime(end))}', flush=True)
+            announced = True
+        time.sleep(min(LEASE_POLL_SECONDS, max(1, end - now)))
 
 
 def release_lease(home: Path) -> bool:
@@ -496,7 +524,12 @@ def prepare(workspace: Path, home: Path, runner: str, track: str, toolchain: str
         runner_state.mkdir(parents=True, exist_ok=True)
         for private in (home / STATE_ROOT, runner_state):
             private.chmod(0o700)
-        take_lease(runner_state)
+        if not take_lease(runner_state):
+            # Refused or held past the wait: no kept state, no host build root. main writes no
+            # CMUX_NIGHTLY_HOST_BUILD_ROOT, so the Release build uses the empty build-universal
+            # app-start-release-derived-data-empty.sh made; mark-built, release and finish-host find nothing of
+            # this job's to record.
+            return False
     derived = workspace / 'build-universal'
     remove(derived)
     identity = hashlib.sha256(f'{workspace.resolve()}\n{toolchain}'.encode()).hexdigest()[:32]

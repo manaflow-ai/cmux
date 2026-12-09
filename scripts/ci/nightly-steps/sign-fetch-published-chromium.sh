@@ -15,24 +15,37 @@
 # 270 MB framework out (Lawrence, relayed by Leo: "if chromium version doesn't change, update doesnt have to
 # include chromium parts").
 #
-# Best effort, always exits 0: with no copy, sign-cef.sh signs as before. Every network call is bounded.
+# Best effort on feed failures: with no copy, sign-cef.sh signs as before. Cleanup and background errors stop signing.
+# Every network call is bounded.
 set -uo pipefail
 
 mode="${1:-}"
 out="${2:?usage: sign-fetch-published-chromium.sh start|join|fetch <out-dir>}"
+if [[ -z "${RUNNER_TEMP:-}" || "$out" != "$RUNNER_TEMP/cef-reuse" ]]; then
+  echo "refusing Chromium reuse output outside RUNNER_TEMP/cef-reuse: $out" >&2
+  exit 2
+fi
 state="$out.state"
 background_build="$(dirname "$0")/../background_build.py"
+clear_output() {
+  if ! rm -rf -- "$out" || [[ -e "$out" || -L "$out" ]]; then
+    echo "could not clear the published Chromium reuse output: $out" >&2
+    return 1
+  fi
+}
 case "$mode" in
   start)
+    clear_output || exit 1
     python3 "$background_build" start --state "$state" published-chromium -- bash "$0" fetch "$out" ||
       echo "could not start the published Chromium framework fetch"
     exit 0 ;;
   join)
     [[ -d "$state" ]] || exit 0
-    python3 "$background_build" join --state "$state" published-chromium --timeout 300 || true
-    python3 "$background_build" stop --state "$state" || true
-    exit 0 ;;
-  fetch) ;;
+    result=0
+    python3 "$background_build" join --state "$state" published-chromium --timeout 300 || result=$?
+    python3 "$background_build" stop --state "$state" || result=1
+    exit "$result" ;;
+  fetch) clear_output || exit 1 ;;
   *) echo "usage: sign-fetch-published-chromium.sh start|join|fetch <out-dir>" >&2; exit 2 ;;
 esac
 # The feed names of "Inject nightly identities and metadata", which runs after this starts.
@@ -102,6 +115,6 @@ elif [[ -f "$prior_pin" ]]; then
 fi
 [[ -n "$(ls -A "$work/copy")" ]] || skip "$dmg_url has neither a reusable framework nor a trusted runtime pin"
 # Copied aside and moved into place, so <out-dir> never holds a partial result.
-rm -rf "$out"
-mv "$work/copy" "$out"
+clear_output || exit 1
+mv "$work/copy" "$out" || { echo "could not install the published Chromium reuse output" >&2; exit 1; }
 echo "fetched the verified Chromium reuse inputs of $dmg_url into $out"

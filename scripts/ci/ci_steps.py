@@ -49,8 +49,8 @@ diff (routing never skips it), the full tier, the step's first label as the even
 results (it always runs). Unlike `run` it exits 1 when the step fails whether or not it blocks, and 2 when the table
 has no such step or the step's job runs on another OS (STEP_JOB_OS). This is the build fleet's entry for any step
 (`cmux-ci run --step NAME --ref SHA`, through scripts/ci/run-step.sh; Leo, 2026-11-19: "can't you... just be able to
-run whatever ci steps?"). It sets CI_STEP_NAMED=NAME, so a step that only runs by name (lifecycle-accounts-walk, a
-walk of the published NIGHTLY, not a check of the change) exits 0 on its first line in a job's routed run.
+run whatever ci steps?"). Its child environment includes CI_STEP_NAMED=NAME. The router omits named-only steps
+from jobs, with or without a diff; a routed child never inherits the named-step marker.
 
 The table's rules (checked on load): every step names one of the table's jobs, there are
 at most 8 jobs, and a step that does not block runs in the `advisory` job in class `idle`.
@@ -168,7 +168,9 @@ DRAIN_TIMEOUT = 30
 # Blocking steps a job runs again alone after they ran past their timeout beside others (see the module's doc).
 CONTENDED_RETRY_MAX = 2
 # The pipeline's own definition: a change to any of them routes every step, so the change runs what it moved.
-CONTROLLER = "http://100.89.225.106:18765"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fleet_config  # noqa: E402
+CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 PUBLIC_CONTROLLER = "https://gh-events.cmux.com"  # the controller's public listener (hq build-fleet/cmd/controller)
 OIDC_AUDIENCE = "cmux-ci-step-results"
 # A store call that timed out, could not connect or met a gateway's 5xx (Cloudflare's 530: origin unreachable) is
@@ -242,7 +244,7 @@ class Step:
     contended_retry: bool = True
 
 
-TIERS = ("pr", "push")
+TIERS = ("pr", "push", "manual")
 KEY_KINDS = ("tree", "diff")
 # Fields that never enter the real key: adding the shadow ones moved no existing key.
 UNKEYED_FIELDS = ("title", "about", "pr_scope", "remote", "inputs_from", "key", "key_inputs", "reads_diff",
@@ -458,6 +460,8 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             raise TableError(f"step {name}: `nightly` lists a blocking step's nightly.yml:<job>:<step> counterparts")
         if not isinstance(step.land_gate, bool) or (step.land_gate and not step.blocks):
             raise TableError(f"step {name}: `land_gate` is true or false, on a blocking step")
+        if step.tier == "manual" and (step.nightly or step.land_gate):
+            raise TableError(f"step {name}: a manual step cannot have a nightly or landing gate")
         if step.klass not in CLASSES:
             raise TableError(f"step {name}: class {step.klass!r} is not one of {CLASSES}")
         if not step.blocks and (step.job != ADVISORY_JOB or step.klass != "idle"):
@@ -549,6 +553,8 @@ def input_lines_to_add(inputs: list[str] | tuple[str, ...], files: list[str]) ->
 def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
     """Whether a diff of `paths` needs the step. No inputs, or an unknown diff, routes it. PR_SCOPE: only the step's
     named inputs route it, and a change to the pipeline does not route every step (see the module's `--pr-scope`)."""
+    if step.tier == "manual":
+        return False
     narrow = pr_scope and step.pr_scope and not step.nightly and not step.land_gate
     if not step.inputs or paths is None or (not narrow and any(p in PIPELINE_PATHS for p in paths)):
         return True
@@ -1240,8 +1246,10 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             workers: int | None = None, only: list[str] | None = None, store: StepResults | None = None,
             root: Path = ROOT, pr_scope: bool = False, tier: str = "full", tools_only: bool = False,
             alone_on_red: bool = False, strict: bool = False, alone_deadline: float | None = None,
-            alone_turn: int = 0, fail_fast: bool = False, shard: tuple[int, int] | None = None) -> int:
-    names = route(table, paths, label, pr_scope=pr_scope, tier=tier).get(job, [])
+            alone_turn: int = 0, fail_fast: bool = False, shard: tuple[int, int] | None = None,
+            named_step: str | None = None) -> int:
+    names = ([named_step] if named_step is not None
+             else route(table, paths, label, pr_scope=pr_scope, tier=tier).get(job, []))
     if shard is not None:
         index, count = shard
         owner = shard_of(table, job, count)
@@ -1281,6 +1289,10 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
     with tempfile.TemporaryDirectory(prefix="ci-tools-", dir=os.environ.get("RUNNER_TEMP") or None,
                                      ignore_cleanup_errors=True) as tools:
         env = step_env(os.environ, tools)
+        if named_step is None:
+            env.pop("CI_STEP_NAMED", None)
+        else:
+            env["CI_STEP_NAMED"] = named_step
         # The change's paths, one a line, for a step whose own router is finer than path globs (a web subarea):
         # unset when the change is unknown, which a step reads as "everything changed".
         env.pop("CI_PATHS_FILE", None)
@@ -1484,17 +1496,8 @@ def run_named_step(table: Table, name: str, out=sys.stdout, workers: int | None 
         return 2
     label = step.labels[0] if step.labels else None
     print(f"ci/run step: {name} (job {step.job}{', label ' + label if label else ''})", file=out, flush=True)
-    # The step sees its own name in CI_STEP_NAMED, so a step that runs only by name can tell this run from a routed one.
-    before = os.environ.get("CI_STEP_NAMED")
-    os.environ["CI_STEP_NAMED"] = name
-    try:
-        return run_job(table, step.job, None, label, out=out, workers=workers, only=[name], store=None, root=root,
-                       tier="full", alone_on_red=True, strict=True)
-    finally:
-        if before is None:
-            os.environ.pop("CI_STEP_NAMED", None)
-        else:
-            os.environ["CI_STEP_NAMED"] = before
+    return run_job(table, step.job, None, label, out=out, workers=workers, store=None, root=root,
+                   alone_on_red=True, strict=True, named_step=name)
 
 
 def read_paths(path: str | None) -> list[str] | None:

@@ -103,9 +103,8 @@ ENABLED_VALUE = "1"
 # (Leo, 2026-12-09: "we should be able to just have a super locked down thing that just signs if we need to").
 SIGNING_JOBS = {
     "nightly.yml": ("build-sign-notarize-nightly", "recover-nightly-next-notarization",
-                    "generate-nightly-deltas", "publish-nightly",
-                    "republish-nightly-deltas", "nightly-next-one",
-                    "nightly-next-pkg", "sign-live-code-variant", "nightly-next-deltas"),
+                    "publish-nightly", "nightly-next-one",
+                    "nightly-next-pkg", "sign-live-code-variant"),
     "release.yml": ("build-sign-notarize",),
     "cmux-next-dev-daily.yml": ("Sign cmux NEXT DEV",),
 }
