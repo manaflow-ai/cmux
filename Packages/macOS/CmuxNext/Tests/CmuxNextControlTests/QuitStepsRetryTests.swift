@@ -19,6 +19,8 @@ import Testing
 
     static let agentsFailed = EndSessionsFailure(step: .endAgents, message: "Agents still running: 3.")
     static let terminalsFailed = EndSessionsFailure(step: .shutdownDaemon, message: "timed out")
+    static let workspaceNotClosed = EndSessionsFailure(step: .closeWorkspace(name: "notes"), message: "refused")
+    static let workspacesNotRead = EndSessionsFailure(step: .listWorkspaces, message: "not connected")
 
     /// A quit whose steps answer in turn: `agents[n]` and `sessions[n]` are the nth ask's failures (the last
     /// one repeats), and the dialog is answered with `answers` in order, then Quit Anyway.
@@ -69,6 +71,39 @@ import Testing
         #expect(asks.agents == [false, true])
         #expect(asks.sessions == 3)
         #expect(asks.shown == [[Self.agentsFailed, Self.terminalsFailed], [Self.terminalsFailed]])
+    }
+
+    /// End Everything: a workspace did not close (or none could be read), the terminals ended and their daemon
+    /// stopped after them. It is shown once; a Retry asks the stopped daemon nothing and the quit goes on.
+    @Test func aRetryNeverAsksTheTerminalsWhoseDaemonStopped() async {
+        for failure in [Self.workspaceNotClosed, Self.workspacesNotRead] {
+            let asks = Asks()
+            await Self.quit(asks, agents: [[]], sessions: [[failure]], answers: [.retry]).run(ends: true)
+            #expect(asks.sessions == 1, "the daemon stopped: a second ask finds nobody and fails for what had ended")
+            #expect(asks.shown == [[failure]], "shown once, and the Retry ends the dialog")
+            #expect(asks.agents == [false])
+        }
+    }
+
+    /// The same beside agents that still run: the second dialog names the agents only.
+    @Test func aWorkspaceThatDidNotCloseIsShownOnceBesideAgentsThatStillRun() async {
+        let asks = Asks()
+        await Self.quit(asks, agents: [[Self.agentsFailed]], sessions: [[Self.workspaceNotClosed]], answers: [.retry]).run(ends: true)
+        #expect(asks.agents == [false, true])
+        #expect(asks.sessions == 1)
+        #expect(asks.shown == [[Self.agentsFailed, Self.workspaceNotClosed], [Self.agentsFailed]])
+    }
+
+    /// A terminals stop that failed is asked again, with or without a workspace that did not close before it;
+    /// so is a daemon that cannot end sessions (it was asked nothing and still runs).
+    @Test func aRetryAsksTheTerminalsWhoseDaemonStillRuns() async {
+        let unsupported = EndSessionsFailure(step: .unsupported, message: "terminal-reap-v1")
+        for failures in [[Self.terminalsFailed], [Self.workspaceNotClosed, Self.terminalsFailed], [unsupported]] {
+            let asks = Asks()
+            await Self.quit(asks, agents: [[]], sessions: [failures, []], answers: [.retry]).run(ends: true)
+            #expect(asks.sessions == 2)
+            #expect(asks.shown == [failures])
+        }
     }
 
     @Test func quitAnywayAsksNothingAgain() async {

@@ -75,10 +75,12 @@ public struct QuitSteps {
             await limiter.finishOverruns(within: Self.endQuitSaveWait, excluding: [QuitSaveSteps.cloudStepName])
             var agents = await endLocalAgents(), sessions = await endLocalSessions()
             // Retry runs again only a step that failed. A step that ended is done: its daemon stopped, so a second
-            // ask found nobody to answer and came back as a failure of what had already ended.
+            // ask found nobody to answer and came back as a failure of what had already ended. The same holds for
+            // terminals whose only failures are workspaces not read or not closed: the terminals ended and their
+            // daemon stopped after them, so those are shown once and a Retry has nothing left to ask.
             while !(agents + sessions).isEmpty, await confirmFailures(agents + sessions) == .retry {
                 if !agents.isEmpty { agents = await endLocalAgents() }
-                if !sessions.isEmpty { sessions = await endLocalSessions() }
+                if !sessions.isEmpty { sessions = sessions.contains(where: \.mayLeaveRunning) ? await endLocalSessions() : [] }
             }
         }
         // Restart to Update does not stop acpmux here: the new build's first lookup hands the

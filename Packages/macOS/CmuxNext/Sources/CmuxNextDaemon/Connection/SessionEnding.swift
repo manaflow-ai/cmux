@@ -7,9 +7,6 @@ public struct EndedSessions: Sendable, Equatable {
     public var keptLayout: Bool
     /// Every step that failed, in order. Empty when everything ended.
     public var failures: [EndSessionsFailure]
-    /// `shutdown-daemon end_terminals` answered: every terminal ended and the daemon stopped, whatever else
-    /// failed before it (a workspace that did not close). Nothing is left for a second ask, and nobody answers one.
-    public var daemonStopped: Bool { !failures.contains { $0.step == .shutdownDaemon } }
 
     public init(endedTerminals: UInt64, keptLayout: Bool, failures: [EndSessionsFailure] = []) {
         self.endedTerminals = endedTerminals
@@ -42,7 +39,9 @@ public struct EndSessionsFailure: Sendable, Equatable {
     public var message: String
     /// Whether the failed step may have left terminals or agents running. A
     /// workspace that was not read or did not close runs nothing once the
-    /// terminals ended.
+    /// terminals ended. When no failure of an end is of the other kind,
+    /// `shutdown-daemon end_terminals` answered: the daemon stopped, and
+    /// nothing is left for a second ask (`QuitSteps`).
     public var mayLeaveRunning: Bool {
         switch step {
         case .listWorkspaces, .closeWorkspace: false
@@ -73,8 +72,8 @@ public struct EndSessionsFailure: Sendable, Equatable {
 /// No step stops the others: a workspace that does not close is recorded
 /// and the shutdown still runs. Every failed step is returned in `failures`,
 /// so the quit flow can show them and offer Retry; a retry on the same
-/// connection runs every step again, so the caller asks again only while
-/// the daemon has not stopped (`EndedSessions.daemonStopped`).
+/// connection runs every step again, so the quit asks again only after a
+/// failure that left the daemon running (`EndSessionsFailure.mayLeaveRunning`).
 enum SessionEnding {
     static func run(on connection: DaemonConnection, deletingWorkspaces: Bool, keepingLayout: Bool) async -> EndedSessions {
         let identity = await connection.identity
