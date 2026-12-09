@@ -54,6 +54,8 @@ import { shapeThoughts, withTurnEndKept } from "/src/agent-session/acpmux/conver
 import { TurnEndKeep, withoutTurnEndHidden } from "/src/agent-session/acpmux/conversation/turnEndKeep.ts";
 import { foldsToHold, withHeldFolds } from "/src/agent-session/acpmux/conversation/turnEndHold.ts";
 const turnEndKeep = new TurnEndKeep();
+/// The list fills it with the rows on screen (VirtualTranscript \`onScreenNow\`), as App.tsx passes it.
+const onScreenNow = { current: undefined };
 let lastShown;
 import { showsThoughts, transcriptViewOfDetail } from "/src/agent-session/acpmux/chatDetail.ts";
 import { setChatDetail } from "/src/agent-session/acpmux/conversation/chatDetailChoice.ts";
@@ -91,14 +93,9 @@ window.__completion = {
   },
   show(rows, working, sync) {
     // As App.tsx shapes them: what the turn end would take off screen stays, and the work rows the
-    // live turn never drew stay undrawn (turnEndKeep.ts), read from the rows on screen now.
-    const onScreen = [...document.querySelectorAll(".acpmux-row[data-row-id]")]
-      .filter((node) => {
-        const box = node.getBoundingClientRect();
-        return box.bottom > 0 && box.top < window.innerHeight && box.height > 0;
-      })
-      .map((node) => node.getAttribute("data-row-id"));
-    const kept = turnEndKeep.keptFor(SESSION, working, rows, onScreen.length > 0 ? onScreen : undefined);
+    // live turn never drew stay undrawn (turnEndKeep.ts), read from the rows the list reports on
+    // screen (its \`onScreenNow\`), as App.tsx reads them: a list that reports nothing keeps nothing.
+    const kept = turnEndKeep.keptFor(SESSION, working, rows, onScreenNow.current?.());
     const shaped = shapeThoughts(
       withTurnEndKept(withoutTurnEndHidden(rows, turnEndKeep.hidden, turnEndKeep.cut), kept),
       working,
@@ -108,13 +105,8 @@ window.__completion = {
     let shown = turnViewFrom(shaped, withHeldFolds(folds, turnEndKeep.folds), { working });
     // The pass that saw the turn end holds each fold it would close over rows on screen, as
     // pane/useTurnActions.ts does for a reader at the latest row (VirtualTranscript \`onScreenNow\`).
-    if (turnEndKeep.takeEnded()) {
-      const screen = [...document.querySelectorAll(".acpmux-row[data-row-id]")]
-        .filter((node) => {
-          const box = node.getBoundingClientRect();
-          return box.bottom > 0 && box.top < window.innerHeight && box.height > 0;
-        })
-        .map((node) => node.getAttribute("data-row-id"));
+    if (turnEndKeep.takeEnded() && (onScreenNow.current?.()?.length ?? 0) > 0) {
+      const screen = onScreenNow.current?.();
       const worked = new Set();
       const held = foldsToHold(shaped, shown.rows, lastShown?.rows, shown.reusedRows, screen, folds, worked);
       if (held.length > 0 || worked.size > 0) {
@@ -131,6 +123,7 @@ window.__completion = {
       expanded: folds,
       onToggleActivity: () => {},
       sends: 0,
+      onScreenNow,
       canLoadOlder: false,
       onLoadOlder: () => new Promise(() => {}),
     });
