@@ -1989,6 +1989,10 @@ path = "tests/test_ci_runner_set.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_web_ota_pq_key_wired.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_linux_runs_on_no_variable.py"
 lane = "linux-guard"
 
@@ -2762,4 +2766,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_macos_version_routing.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_netem_route_owned.py"
 lane = "linux-guard"
