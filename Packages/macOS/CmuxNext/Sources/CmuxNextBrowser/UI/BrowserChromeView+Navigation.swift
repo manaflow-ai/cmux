@@ -30,7 +30,7 @@ extension BrowserChromeView {
         (hosted.fieldAfterNavigation, hosted.fieldAtInset) = (afterNavigation, atInset)
         let shows = showsNavigation
         NSLayoutConstraint.activate([
-            density.bind(navigation.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor)) { [weak self] in self?.hosted.rowField.navigationLeading ?? OmnibarStyle.toolbarInset },
+            density.bind(navigation.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor)) { [weak self] in self?.hosted.rowField.navigationLeading ?? OmnibarStyle.navigationLeadingInset(scale: scale()) },
             navigation.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
             shows ? afterNavigation : atInset,
         ])

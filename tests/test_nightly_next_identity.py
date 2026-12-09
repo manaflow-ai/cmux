@@ -284,6 +284,18 @@ def test_rc_track_builds_and_verifies_cmux_next_and_release_yml_is_ready():
     # Publish metadata on rc uses the workflow-capable release-tag-token so feat-cmux-next workflow diffs never 403.
     publish = job_block("publish-nightly")
     assert "(needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && steps.release-tag-token.outputs.token" in publish
+    # Non-signing rc/* jobs route to CI_NIGHTLY_ONLY_RUNNER (glaeda-nightly-only-admit accepts rc/*) rather than
+    # CI_NIGHTLY_NEXT_BUILD_RUNNER (glaeda-nightly-std-* nightly slots refuse rc/* pushes).
+    for job_name in (
+        "build-nightly-ghostty-cli-helper",
+        "build-nightly-inputs",
+        "verify-signed-nightly",
+        "verify-final-dmg-nightly",
+    ):
+        block = job_block(job_name)
+        assert "needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER" in block, (
+            f"{job_name} must route rc/* runs to CI_NIGHTLY_ONLY_RUNNER"
+        )
     # verify-signed-ssh-daemon-contract skips classic --verify-cli when bundling the Rust CLI (including on RC).
     ssh_contract = (ROOT / "scripts/ci/nightly-steps/verify-signed-ssh-daemon-contract.sh").read_text()
     assert 'readlink "$CHANNEL_APP_PATH/Contents/Resources/bin/cmux-tui"' in ssh_contract
