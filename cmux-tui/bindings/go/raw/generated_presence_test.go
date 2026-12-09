@@ -30041,6 +30041,58 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "workspace", true, "1")
 	})
+	t.Run("NewDetachedConversationRequest.Harness", func(t *testing.T) {
+		var missing NewDetachedConversationRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Harness.IsAbsent() {
+			t.Fatal("Harness did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "harness", false, "")
+		var nullValue NewDetachedConversationRequest
+		if err := json.Unmarshal([]byte("{\"harness\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Harness.IsNull() {
+			t.Fatal("Harness did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "harness", true, "null")
+		var presentValue NewDetachedConversationRequest
+		if err := json.Unmarshal([]byte("{\"harness\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Harness.Get(); !ok {
+			t.Fatal("Harness did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "harness", true, "\"value\"")
+	})
+	t.Run("NewDetachedConversationOptions.Harness", func(t *testing.T) {
+		var missing NewDetachedConversationOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Harness.IsAbsent() {
+			t.Fatal("Harness did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "harness", false, "")
+		var nullValue NewDetachedConversationOptions
+		if err := json.Unmarshal([]byte("{\"harness\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Harness.IsNull() {
+			t.Fatal("Harness did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "harness", true, "null")
+		var presentValue NewDetachedConversationOptions
+		if err := json.Unmarshal([]byte("{\"harness\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Harness.Get(); !ok {
+			t.Fatal("Harness did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "harness", true, "\"value\"")
+	})
 	t.Run("NewFrontendBrowserTabRequest.Activate", func(t *testing.T) {
 		var missing NewFrontendBrowserTabRequest
 		if err := json.Unmarshal([]byte("{\"engine\":\"value\",\"url\":\"value\"}"), &missing); err != nil {
@@ -31888,6 +31940,266 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Width did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "width", true, "1.5")
+	})
+	t.Run("NewRemoteTabRequest.Cols", func(t *testing.T) {
+		var missing NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Cols.IsAbsent() {
+			t.Fatal("Cols did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "cols", false, "")
+		var nullValue NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\",\"cols\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Cols.IsNull() {
+			t.Fatal("Cols did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "cols", true, "null")
+		var presentValue NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\",\"cols\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Cols.Get(); !ok {
+			t.Fatal("Cols did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "cols", true, "1")
+	})
+	t.Run("NewRemoteTabRequest.Pane", func(t *testing.T) {
+		var missing NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Pane.IsAbsent() {
+			t.Fatal("Pane did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "pane", false, "")
+		var nullValue NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\",\"pane\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Pane.IsNull() {
+			t.Fatal("Pane did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "pane", true, "null")
+		var presentValue NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\",\"pane\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Pane.Get(); !ok {
+			t.Fatal("Pane did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "pane", true, "1")
+	})
+	t.Run("NewRemoteTabRequest.Rows", func(t *testing.T) {
+		var missing NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Rows.IsAbsent() {
+			t.Fatal("Rows did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "rows", false, "")
+		var nullValue NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\",\"rows\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Rows.IsNull() {
+			t.Fatal("Rows did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "rows", true, "null")
+		var presentValue NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\",\"rows\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Rows.Get(); !ok {
+			t.Fatal("Rows did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "rows", true, "1")
+	})
+	t.Run("NewRemoteTabRequest.Split", func(t *testing.T) {
+		var missing NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Split.IsAbsent() {
+			t.Fatal("Split did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "split", false, "")
+		var nullValue NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\",\"split\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Split.IsNull() {
+			t.Fatal("Split did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "split", true, "null")
+		var presentValue NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\",\"split\":{\"direction\":\"value\"}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Split.Get(); !ok {
+			t.Fatal("Split did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "split", true, "{\"direction\":\"value\"}")
+	})
+	t.Run("NewRemoteTabRequest.Title", func(t *testing.T) {
+		var missing NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\"}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Title.IsAbsent() {
+			t.Fatal("Title did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "title", false, "")
+		var nullValue NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\",\"title\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Title.IsNull() {
+			t.Fatal("Title did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "title", true, "null")
+		var presentValue NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\",\"title\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Title.Get(); !ok {
+			t.Fatal("Title did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "title", true, "\"value\"")
+	})
+	t.Run("NewRemoteTabOptions.Cols", func(t *testing.T) {
+		var missing NewRemoteTabOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Cols.IsAbsent() {
+			t.Fatal("Cols did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "cols", false, "")
+		var nullValue NewRemoteTabOptions
+		if err := json.Unmarshal([]byte("{\"cols\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Cols.IsNull() {
+			t.Fatal("Cols did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "cols", true, "null")
+		var presentValue NewRemoteTabOptions
+		if err := json.Unmarshal([]byte("{\"cols\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Cols.Get(); !ok {
+			t.Fatal("Cols did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "cols", true, "1")
+	})
+	t.Run("NewRemoteTabOptions.Pane", func(t *testing.T) {
+		var missing NewRemoteTabOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Pane.IsAbsent() {
+			t.Fatal("Pane did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "pane", false, "")
+		var nullValue NewRemoteTabOptions
+		if err := json.Unmarshal([]byte("{\"pane\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Pane.IsNull() {
+			t.Fatal("Pane did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "pane", true, "null")
+		var presentValue NewRemoteTabOptions
+		if err := json.Unmarshal([]byte("{\"pane\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Pane.Get(); !ok {
+			t.Fatal("Pane did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "pane", true, "1")
+	})
+	t.Run("NewRemoteTabOptions.Rows", func(t *testing.T) {
+		var missing NewRemoteTabOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Rows.IsAbsent() {
+			t.Fatal("Rows did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "rows", false, "")
+		var nullValue NewRemoteTabOptions
+		if err := json.Unmarshal([]byte("{\"rows\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Rows.IsNull() {
+			t.Fatal("Rows did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "rows", true, "null")
+		var presentValue NewRemoteTabOptions
+		if err := json.Unmarshal([]byte("{\"rows\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Rows.Get(); !ok {
+			t.Fatal("Rows did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "rows", true, "1")
+	})
+	t.Run("NewRemoteTabOptions.Split", func(t *testing.T) {
+		var missing NewRemoteTabOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Split.IsAbsent() {
+			t.Fatal("Split did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "split", false, "")
+		var nullValue NewRemoteTabOptions
+		if err := json.Unmarshal([]byte("{\"split\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Split.IsNull() {
+			t.Fatal("Split did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "split", true, "null")
+		var presentValue NewRemoteTabOptions
+		if err := json.Unmarshal([]byte("{\"split\":{\"direction\":\"value\"}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Split.Get(); !ok {
+			t.Fatal("Split did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "split", true, "{\"direction\":\"value\"}")
+	})
+	t.Run("NewRemoteTabOptions.Title", func(t *testing.T) {
+		var missing NewRemoteTabOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Title.IsAbsent() {
+			t.Fatal("Title did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "title", false, "")
+		var nullValue NewRemoteTabOptions
+		if err := json.Unmarshal([]byte("{\"title\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Title.IsNull() {
+			t.Fatal("Title did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "title", true, "null")
+		var presentValue NewRemoteTabOptions
+		if err := json.Unmarshal([]byte("{\"title\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Title.Get(); !ok {
+			t.Fatal("Title did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "title", true, "\"value\"")
 	})
 	t.Run("NewRemoteTerminalTabRequest.Cols", func(t *testing.T) {
 		var missing NewRemoteTerminalTabRequest
@@ -57430,6 +57742,24 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 			t.Fatal("missing required field pane decoded successfully")
 		}
 	})
+	t.Run("NewRemoteTabRequest.Kind", func(t *testing.T) {
+		var decoded NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"session_id\":\"value\",\"session_name\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field kind decoded successfully")
+		}
+	})
+	t.Run("NewRemoteTabRequest.SessionID", func(t *testing.T) {
+		var decoded NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_name\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field session_id decoded successfully")
+		}
+	})
+	t.Run("NewRemoteTabRequest.SessionName", func(t *testing.T) {
+		var decoded NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field session_name decoded successfully")
+		}
+	})
 	t.Run("NewRemoteTerminalTabRequest.SessionID", func(t *testing.T) {
 		var decoded NewRemoteTerminalTabRequest
 		if err := json.Unmarshal([]byte("{\"session_name\":\"value\",\"terminal_id\":\"value\"}"), &decoded); err == nil {
@@ -66745,6 +67075,24 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 			t.Fatal("required non-nullable field pane accepted null")
 		}
 	})
+	t.Run("NewRemoteTabRequest.Kind", func(t *testing.T) {
+		var decoded NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":null,\"session_id\":\"value\",\"session_name\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field kind accepted null")
+		}
+	})
+	t.Run("NewRemoteTabRequest.SessionID", func(t *testing.T) {
+		var decoded NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":null,\"session_name\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field session_id accepted null")
+		}
+	})
+	t.Run("NewRemoteTabRequest.SessionName", func(t *testing.T) {
+		var decoded NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field session_name accepted null")
+		}
+	})
 	t.Run("NewRemoteTerminalTabRequest.SessionID", func(t *testing.T) {
 		var decoded NewRemoteTerminalTabRequest
 		if err := json.Unmarshal([]byte("{\"session_id\":null,\"session_name\":\"value\",\"terminal_id\":\"value\"}"), &decoded); err == nil {
@@ -70069,6 +70417,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValues(t *testing.T) {
 			t.Fatal("invalid constrained field side decoded successfully")
 		}
 	})
+	t.Run("NewRemoteTabRequest.Kind", func(t *testing.T) {
+		var decoded NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"__cmux_invalid__\",\"session_id\":\"value\",\"session_name\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("invalid constrained field kind decoded successfully")
+		}
+	})
 	t.Run("NotifyRequest.Level", func(t *testing.T) {
 		var decoded NotifyRequest
 		if err := json.Unmarshal([]byte("{\"body\":\"value\",\"title\":\"value\",\"level\":\"__cmux_invalid__\"}"), &decoded); err == nil {
@@ -71399,6 +71753,16 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 			t.Fatal("invalid constrained field side encoded successfully")
 		}
 	})
+	t.Run("NewRemoteTabRequest.Kind", func(t *testing.T) {
+		var decoded NewRemoteTabRequest
+		if err := json.Unmarshal([]byte("{\"kind\":\"terminal\",\"session_id\":\"value\",\"session_name\":\"value\"}"), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		decoded.Kind = NewRemoteTabRequestKind("__cmux_invalid__")
+		if _, err := json.Marshal(decoded); err == nil {
+			t.Fatal("invalid constrained field kind encoded successfully")
+		}
+	})
 	t.Run("NotifyRequest.Level", func(t *testing.T) {
 		var decoded NotifyRequest
 		if err := json.Unmarshal([]byte("{\"body\":\"value\",\"title\":\"value\"}"), &decoded); err != nil {
@@ -71867,12 +72231,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2027
-	generatedOptionalNullableFieldCount    = 1409
+	generatedFieldShapeCount               = 2039
+	generatedOptionalNullableFieldCount    = 1421
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 437
-	generatedRequiredFieldCount            = 1687
-	generatedRequiredNonnullableFieldCount = 1506
-	generatedConstrainedFieldCount         = 150
-	generatedEncodedConstrainedFieldCount  = 150
+	generatedRequiredFieldCount            = 1690
+	generatedRequiredNonnullableFieldCount = 1509
+	generatedConstrainedFieldCount         = 151
+	generatedEncodedConstrainedFieldCount  = 151
 )

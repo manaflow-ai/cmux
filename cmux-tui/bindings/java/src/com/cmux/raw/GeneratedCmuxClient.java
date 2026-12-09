@@ -583,6 +583,11 @@ public abstract class GeneratedCmuxClient {
         return EmptyResult.fromWire(result);
     }
 
+    public final Object detachedConversation() throws CmuxException {
+        Object result = execute(Commands.DETACHED_CONVERSATION, Map.of());
+        return Wire.immutableJson(result);
+    }
+
     public final Object deviceSetup(DeviceSetupRequest request) throws CmuxException {
         Object result = execute(Commands.DEVICE_SETUP, request.toWire());
         return Wire.immutableJson(result);
@@ -921,6 +926,11 @@ public abstract class GeneratedCmuxClient {
         return NewConversationTabResult.fromWire(result);
     }
 
+    public final Object newDetachedConversation(NewDetachedConversationRequest request) throws CmuxException {
+        Object result = execute(Commands.NEW_DETACHED_CONVERSATION, request.toWire());
+        return Wire.immutableJson(result);
+    }
+
     public final Object newFrontendBrowserTab(NewFrontendBrowserTabRequest request) throws CmuxException {
         Object result = execute(Commands.NEW_FRONTEND_BROWSER_TAB, request.toWire());
         return Wire.immutableJson(result);
@@ -934,6 +944,11 @@ public abstract class GeneratedCmuxClient {
     public final PaneSurfaceResult newPaneRight(NewPaneRightRequest request) throws CmuxException {
         Object result = execute(Commands.NEW_PANE_RIGHT, request.toWire());
         return PaneSurfaceResult.fromWire(result);
+    }
+
+    public final Object newRemoteTab(NewRemoteTabRequest request) throws CmuxException {
+        Object result = execute(Commands.NEW_REMOTE_TAB, request.toWire());
+        return Wire.immutableJson(result);
     }
 
     public final Object newRemoteTerminalTab(NewRemoteTerminalTabRequest request) throws CmuxException {

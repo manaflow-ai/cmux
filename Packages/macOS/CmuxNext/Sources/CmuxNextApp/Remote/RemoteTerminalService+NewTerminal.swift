@@ -8,12 +8,13 @@ extension RemoteTerminalService {
     /// The one resolver of every create without its own target (split, new tab, the New Tab page, New Chat): the
     /// computer and folder of `tab`, the focused tab of a pane homed on `home`.
     func origin(of tab: TabModel?, home: DaemonService) -> WorkOrigin {
-        guard let tab, tab.kind == .remoteTerminal, let ref = tab.remote, ref.sessionID != home.identity?.sessionID else { return .home }
+        guard let tab, let ref = tab.remote, tab.kind == .remoteTerminal || ref.kind == .conversation, ref.sessionID != home.identity?.sessionID else { return .home }
         let daemon = services.machines.daemon(session: ref.sessionID)
         if daemon === home { return .home }
         guard let machine = ConnectedMachine(daemon) else { return .notConnected(name: daemon == nil ? ref.sessionName : machineName(ref)) }
         let reported = services.cache.existingTerminal(tab.id)?.session.model.workingDirectory
-        return .machine(machine, name: machineName(ref), folder: reported.flatMap(TabModel.path(reported:)) ?? machine.daemon.store.tab(terminal: ref.terminalID)?.cwd)
+        let folder = ref.kind == .terminal ? reported.flatMap(TabModel.path(reported:)) ?? machine.daemon.store.tab(terminal: ref.terminalID)?.cwd : nil
+        return .machine(machine, name: machineName(ref), folder: folder)
     }
     /// The refusal of a new terminal on `daemon` while it is not connected, with the machine's name.
     func notConnected(_ daemon: DaemonService) -> String {
@@ -29,8 +30,7 @@ extension RemoteTerminalService {
         case .notConnected(let name):
             services.registry.refuse(RemoteStrings.notConnected(name))
         case .machine(let machine, _, let folder):
-            if let edge, edge == .right || edge == .bottom,
-               splitNow(on: machine, beside: pane, home: home, cwd: cwd ?? folder, direction: Self.direction(edge), typing: typing, finished: finished) { return true }
+            if let edge, splitNow(on: machine, beside: pane, home: home, cwd: cwd ?? folder, edge: edge, typing: typing, finished: finished) { return true }
             if let failure = openTerminal(on: machine.daemon, in: pane, home: home, cwd: cwd ?? folder, splitting: edge.map(Self.direction),
                                           typing: typing, edge: edge, finished: finished) {
                 services.registry.refuse(failure: failure)
@@ -38,24 +38,43 @@ extension RemoteTerminalService {
         }
         return true
     }
-    /// Why a new chat beside `tab` cannot open: `tab` is another computer's, a chat of that computer cannot sit in a
-    /// workspace homed here yet, and one of this Mac would break D3. Nil on the pane's own computer.
-    func chatRefusal(besides tab: TabModel?, home: DaemonService) -> String? {
+    /// Where a new chat beside `tab` runs (D3): here, or on `tab`'s computer as a detached conversation there with a
+    /// reference tab here. Refused while that computer is not connected, is this Mac in a workspace of another computer,
+    /// or either daemon is too old for the reference (the refusal names the computer to update).
+    func chatPlace(besides tab: TabModel?, home: DaemonService) throws(AgentTabRefusal) -> RemoteChatPlace {
         switch origin(of: tab, home: home) {
-        case .home: nil
-        case .machine(_, let name, _), .notConnected(let name): RemoteStrings.chatNeedsComputerWorkspace(name)
+        case .home:
+            return .here
+        case .notConnected(let name):
+            throw AgentTabRefusal(message: RemoteStrings.notConnected(name))
+        case .machine(let machine, let name, let folder):
+            guard !machine.daemon.isLocal else { throw AgentTabRefusal(message: RemoteStrings.chatNeedsComputerWorkspace(name)) }
+            let chats = [DaemonCapability.detachedConversations, .agentSessionStart, .agentSessionAttach].allSatisfy { machine.daemon.supports($0.rawValue) }
+            guard chats else { throw AgentTabRefusal(message: RemoteStrings.chatNeedsUpdate(name)) }
+            guard home.supports(DaemonCapability.remoteObjectTabs.rawValue) else { throw AgentTabRefusal(message: RemoteStrings.chatNeedsUpdate(sessionName(of: home))) }
+            return .machine(machine, folder: folder)
         }
     }
-    /// ``chatRefusal(besides:home:)``, refused (true) when there is one; nothing opens.
-    func refusesChat(besides tab: TabModel?, home: DaemonService) -> Bool {
-        guard let refusal = chatRefusal(besides: tab, home: home) else { return false }
-        services.registry.refuse(refusal)
-        return true
+    /// ``chatPlace(besides:home:)`` for a new chat (`asks` false: an existing session or a page, always here); nil when
+    /// refused, with the refusal said.
+    func chatPlace(besides tab: TabModel?, home: DaemonService, asks: Bool) -> RemoteChatPlace? {
+        guard asks else { return .here }
+        do throws(AgentTabRefusal) {
+            return try chatPlace(besides: tab, home: home)
+        } catch {
+            services.registry.refuse(error.message)
+            return nil
+        }
     }
-    /// Page `key`, opened beside `source`, chose a terminal or a chat: a terminal opens on `source`'s computer and the
-    /// page closes once it exists (a refusal keeps it); a chat there is refused. False for any other choice or source.
+    /// Page `key`, opened beside `source`, chose a terminal or a chat: either opens on `source`'s computer and the page
+    /// closes once it exists (a refusal keeps it). False for any other choice or source.
     func openFromPage(_ key: String, request: AgentPaneOpenTab, besides source: TabModel?, in pane: PaneController) -> Bool {
-        if request.kind == .agent { return refusesChat(besides: source, home: pane.daemon) }
+        if request.kind == .agent, case .machine = origin(of: source, home: pane.daemon) {
+            guard let place = chatPlace(besides: source, home: pane.daemon, asks: true) else { return true }
+            let seed = AgentPaneSeedSource(AgentPaneSeed(cwd: place.folder, prompt: request.text.isEmpty ? nil : request.text))
+            pane.openAgentTab(seed: seed, placed: false, place: place, then: { [weak pane] _ in pane?.close([StripTabID(key)]) })
+            return true
+        }
         guard request.kind == .terminal, request.cloudTerminal == nil, case .machine = origin(of: source, home: pane.daemon) else { return false }
         // Run: one line with its newline (a line break refuses, as on this Mac); `!`: typed as is.
         guard let text = request.run ? NewTabPage.command(request.text) : .some(request.text.isEmpty ? nil : request.text) else { return true }
@@ -68,19 +87,20 @@ extension RemoteTerminalService {
 }
 
 extension RemoteTerminalService {
-    /// A split from another computer's terminal shows in one frame, before it answers (design 4.8): the reference tab
+    /// A split from another computer's terminal shows in one frame on any side, before it answers (design 4.8): the reference tab
     /// names a terminal id chosen here and its pane shows now with its stand-in (`remote-terminal-tab-split-v1`), while
     /// `machine` makes the terminal; the pane attaches once both are done, and a refusal on either side takes the other
     /// back. False (nothing done) when the pane is not shown or a daemon cannot: the caller's path then waits for both.
-    func splitNow(on machine: ConnectedMachine, beside pane: PaneModel, home: DaemonService, cwd: String?, direction: SplitDirection,
+    func splitNow(on machine: ConnectedMachine, beside pane: PaneModel, home: DaemonService, cwd: String?, edge: PaneEdge,
                   typing: String?, finished: (@MainActor (SurfaceID?) -> Void)?) -> Bool {
+        let direction = Self.direction(edge)
         guard BrowserTabSplitCommand.isServed(remoteTerminalsBy: home), machine.daemon.supports(DaemonCapability.detachedTerminals.rawValue),
               let homeConnection = home.connection, let controller = services.paneController(for: pane), let content = controller.workspace else { return false }
         let ref = RemoteTerminalRef(sessionID: machine.session, terminalID: TerminalID.generate(), sessionName: sessionName(of: machine.daemon))
         let size = paneProjectedSplitTerminalSize(controller, axis: direction == .right ? .horizontal : .vertical) ?? servicesSinglePaneTerminalSize(services)
         let title = RemoteStrings.terminalOn(ref.sessionName), handle = pane.handle, intent = content.beginFocusIntent()
         expect(ref)
-        let send = BrowserTabSplitCommand(pane: handle, direction: direction, remote: ref, title: title)
+        let send = BrowserTabSplitCommand(pane: handle, direction: direction, remote: ref, title: title, before: edge == .left || edge == .top)
             .intendNow(on: home, layout: controller.isPinnedDockPane ? nil : content.layoutModel, shown: controller.layoutPaneID,
                        shownStandIn: { content.expectFocus(on: $0, generation: intent) })
         content.applyCurrent()

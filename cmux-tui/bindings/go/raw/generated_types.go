@@ -15479,7 +15479,7 @@ type Tab struct {
 	ProgramStatus Presence[ShownProgramStatus] `json:"-"`
 	// How the tab relaunches after a restart.
 	Relaunch Presence[JSONValue] `json:"-"`
-	// A remote terminal tab's record.
+	// A remote-object tab's record (remote-terminal-tabs-v1): session_id, session_name, kind (terminal or conversation, remote-object-tabs-v1) and id; a terminal's also terminal_id. A conversation reference is a tab of kind conversation with this record and no conversation record.
 	Remote                          *JSONValue             `json:"remote,omitempty"`
 	ShortID                         *string                `json:"short_id,omitempty"`
 	Size                            RequiredNullable[Size] `json:"-"`

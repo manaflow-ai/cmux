@@ -15672,6 +15672,12 @@
         "nullable": true
       }
     },
+    "request:detached-conversation": {
+      "/id": {
+        "ty": "string",
+        "required": true
+      }
+    },
     "request:device-setup": {
       "/allow_agents": {
         "ty": "boolean"
@@ -16862,6 +16868,16 @@
         "nullable": true
       }
     },
+    "request:new-detached-conversation": {
+      "/harness": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/id": {
+        "ty": "string",
+        "required": true
+      }
+    },
     "request:new-frontend-browser-tab": {
       "/activate": {
         "ty": "boolean"
@@ -17089,6 +17105,72 @@
         "nullable": true
       }
     },
+    "request:new-remote-tab": {
+      "/cols": {
+        "ty": "uint16",
+        "nullable": true
+      },
+      "/id": {
+        "ty": "string",
+        "required": true
+      },
+      "/kind": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "conversation",
+          "terminal"
+        ]
+      },
+      "/pane": {
+        "ty": "uint64",
+        "nullable": true
+      },
+      "/rows": {
+        "ty": "uint16",
+        "nullable": true
+      },
+      "/session_id": {
+        "ty": "string",
+        "required": true
+      },
+      "/session_name": {
+        "ty": "string",
+        "required": true
+      },
+      "/split": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/split/around": {
+        "ty": "uint64",
+        "nullable": true
+      },
+      "/split/direction": {
+        "ty": "string",
+        "required": true
+      },
+      "/split/pane_id": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/split/sizing": {
+        "ty": "enum",
+        "nullable": true,
+        "values": [
+          "even",
+          "halve"
+        ]
+      },
+      "/split/split_id": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/title": {
+        "ty": "string",
+        "nullable": true
+      }
+    },
     "request:new-remote-terminal-tab": {
       "/cols": {
         "ty": "uint16",
@@ -17109,6 +17191,34 @@
       "/session_name": {
         "ty": "string",
         "required": true
+      },
+      "/split": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/split/around": {
+        "ty": "uint64",
+        "nullable": true
+      },
+      "/split/direction": {
+        "ty": "string",
+        "required": true
+      },
+      "/split/pane_id": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/split/sizing": {
+        "ty": "enum",
+        "nullable": true,
+        "values": [
+          "even",
+          "halve"
+        ]
+      },
+      "/split/split_id": {
+        "ty": "string",
+        "nullable": true
       },
       "/terminal_id": {
         "ty": "string",
@@ -18745,10 +18855,10 @@
         "required": true,
         "values": [
           "claim",
-          "running",
+          "delete",
           "pause",
           "resume",
-          "delete"
+          "running"
         ]
       },
       "/workspace_key": {
@@ -23537,6 +23647,12 @@
       }
     },
     "response:detach-client": {},
+    "response:detached-conversation": {
+      "/data": {
+        "ty": "json",
+        "required": true
+      }
+    },
     "response:device-setup": {
       "/data": {
         "ty": "json",
@@ -27238,6 +27354,12 @@
         "ty": "string"
       }
     },
+    "response:new-detached-conversation": {
+      "/data": {
+        "ty": "json",
+        "required": true
+      }
+    },
     "response:new-frontend-browser-tab": {
       "/data": {
         "ty": "json",
@@ -27312,6 +27434,12 @@
       },
       "/data/workspace_id": {
         "ty": "string"
+      }
+    },
+    "response:new-remote-tab": {
+      "/data": {
+        "ty": "json",
+        "required": true
       }
     },
     "response:new-remote-terminal-tab": {

@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '6108a0b59b95244e3f6e97480ee64f96e5bae6cde9adc04aae568af494fa4353'
+IR_SHA256 = 'f3356857d22c62145551e9187e79a33a8629e01e65ef5ac302401af1b8fe55fd'
 
 
 @dataclass(frozen=True)
@@ -1581,6 +1581,17 @@ COMMANDS = {
             'surface': CommandFieldMetadata(12, 'shared-sizing-v1'),
         },
     ),
+    'detached-conversation': CommandMetadata(
+        'detached-conversation',
+        'control',
+        12,
+        'detached-conversations-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'id': CommandFieldMetadata(None, None),
+        },
+    ),
     'device-setup': CommandMetadata(
         'device-setup',
         'local-admin',
@@ -2430,6 +2441,18 @@ COMMANDS = {
             'workspace': CommandFieldMetadata(None, None),
         },
     ),
+    'new-detached-conversation': CommandMetadata(
+        'new-detached-conversation',
+        'control',
+        12,
+        'detached-conversations-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'harness': CommandFieldMetadata(None, None),
+            'id': CommandFieldMetadata(None, None),
+        },
+    ),
     'new-frontend-browser-tab': CommandMetadata(
         'new-frontend-browser-tab',
         'control',
@@ -2498,6 +2521,25 @@ COMMANDS = {
             'terminal_id': CommandFieldMetadata(12, 'terminal-placement-env-v1'),
             'url': CommandFieldMetadata(12, 'pane-browser-kind-v1'),
             'width': CommandFieldMetadata(None, None),
+        },
+    ),
+    'new-remote-tab': CommandMetadata(
+        'new-remote-tab',
+        'control',
+        12,
+        'remote-object-tabs-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'cols': CommandFieldMetadata(None, None),
+            'id': CommandFieldMetadata(None, None),
+            'kind': CommandFieldMetadata(None, None),
+            'pane': CommandFieldMetadata(None, None),
+            'rows': CommandFieldMetadata(None, None),
+            'session_id': CommandFieldMetadata(None, None),
+            'session_name': CommandFieldMetadata(None, None),
+            'split': CommandFieldMetadata(None, 'remote-object-tabs-v1'),
+            'title': CommandFieldMetadata(None, None),
         },
     ),
     'new-remote-terminal-tab': CommandMetadata(

@@ -827,8 +827,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "33cf81fc240061ea5f7342c6723a1ccff9d5cf176030ce6ee2eef06726d45e6a",
-      "size": 89988
+      "sha256": "2fd1b88f3be8c00d3db98f7d996a5ed91d44d6bdee6cef79572e46c20fba8b44",
+      "size": 90823
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1391,6 +1391,11 @@
       "size": 970
     },
     {
+      "path": "DetachedConversationRequest.java",
+      "sha256": "962b6200405a4d37c56d9fda265929b2d3b96b5eea60a65549a5687ab36582a6",
+      "size": 1431
+    },
+    {
       "path": "DetachedEvent.java",
       "sha256": "ab49d0d78a1038c08e4bda985b06937a48bb5deddf9c48ea33b4cb73c4d69a59",
       "size": 4555
@@ -1557,8 +1562,8 @@
     },
     {
       "path": "GeneratedCmuxClient.java",
-      "sha256": "c29290868449b4c52fc864d7ec1822b893c233b7c97e2cfe8fac1a393686a462",
-      "size": 76176
+      "sha256": "5d177bcb79ffc72229150a62b0b0859be06771566975aa37822238656d31fa4b",
+      "size": 76834
     },
     {
       "path": "GetBlobRequest.java",
@@ -2141,6 +2146,11 @@
       "size": 6124
     },
     {
+      "path": "NewDetachedConversationRequest.java",
+      "sha256": "4b562b598c6142f80dd7430924a3f3e1c3cb8ab7347c478b5c974cde90d1bf16",
+      "size": 2180
+    },
+    {
       "path": "NewFrontendBrowserTabRequest.java",
       "sha256": "d23d0bde2d71fa3e6bddd5639fddd31bba5956cbc8e60c8163d8b8d38a3e6723",
       "size": 12698
@@ -2154,6 +2164,16 @@
       "path": "NewPaneRightRequest.java",
       "sha256": "8330cab9bd2b3b54d537487e74ddbab4278e2b46e8effac0729bb23990dc3474",
       "size": 10174
+    },
+    {
+      "path": "NewRemoteTabRequest.java",
+      "sha256": "679d299cf37fe56e8c7d347630eb8f62e2c5bb47eb866d6bbd2895294dc67032",
+      "size": 6941
+    },
+    {
+      "path": "NewRemoteTabRequestKind.java",
+      "sha256": "f832b1f4675d871cff157eca68a0dc7843d95c7cb0d01f31f6bdfdfbd64f4b72",
+      "size": 955
     },
     {
       "path": "NewRemoteTerminalTabRequest.java",
@@ -2392,7 +2412,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "d794d24b7e88328bebb1a84f931aa5f6885707e6c76527f0e55b2d517078a008",
+      "sha256": "06d951be183988997610924dc87e49dd85393f6e6b7190a654801357e31efbec",
       "size": 8753
     },
     {
@@ -3387,8 +3407,8 @@
     },
     {
       "path": "Tab.java",
-      "sha256": "22f08fd45fe85d7e7466049bf2e84b2dc229acda67ef6cfd1bb72b47ebaeb37f",
-      "size": 33013
+      "sha256": "2df74b211cba169c5f5b9921a3dac4aee15d07ab5f2ab25b4488f4706349f7be",
+      "size": 33257
     },
     {
       "path": "TabAddedEvent.java",
@@ -4012,7 +4032,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "6108a0b59b95244e3f6e97480ee64f96e5bae6cde9adc04aae568af494fa4353",
+  "ir_sha256": "f3356857d22c62145551e9187e79a33a8629e01e65ef5ac302401af1b8fe55fd",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

@@ -218,6 +218,16 @@ public final class AgentPaneSeedSource {
     /// A read from another tab is still to come: the seed's folder is not known yet.
     public var pending: Bool { read != nil }
 
+    /// Set by ``startsIn(_:)``: the folder the seed starts in, whatever its read says.
+    private var pinnedCwd: (folder: String?, set: Bool) = (nil, false)
+
+    /// The chat starts in `folder` (nil: its machine's own default), whatever the seed read: a chat on another computer
+    /// never starts in a folder of the pane's computer (remote-spaces-DESIGN.md D3).
+    public func startsIn(_ folder: String?) {
+        pinnedCwd = (folder, true)
+        if read == nil, value != nil { value?.cwd = folder }
+    }
+
     /// The seed without taking its draft or prompt: where a chat on another machine starts
     /// (its folder and harness) before the page's handshake takes the rest.
     public func peek() async -> AgentPaneSeed? {
@@ -225,6 +235,7 @@ public final class AgentPaneSeedSource {
             self.read = nil
             value = await agentPaneFirst(within: limit, read)
             surface = value?.surface
+            if pinnedCwd.set { value?.cwd = pinnedCwd.folder }
         }
         return value
     }
@@ -236,6 +247,7 @@ public final class AgentPaneSeedSource {
             self.read = nil
             value = await agentPaneFirst(within: limit, read)
             surface = value?.surface
+            if pinnedCwd.set { value?.cwd = pinnedCwd.folder }
         }
         if let late = lateDraft {
             lateDraft = nil

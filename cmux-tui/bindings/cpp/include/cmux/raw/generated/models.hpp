@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "6108a0b59b95244e3f6e97480ee64f96e5bae6cde9adc04aae568af494fa4353";
+inline constexpr std::string_view kProtocolIrSha256 = "f3356857d22c62145551e9187e79a33a8629e01e65ef5ac302401af1b8fe55fd";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -440,6 +440,7 @@ struct DeleteTerminalCommandsRequest;
 struct DeleteWorkspaceGroupRequest;
 struct DetachAttachedViewRequest;
 struct DetachClientRequest;
+struct DetachedConversationRequest;
 struct DeviceSetupRequest;
 struct ExportLayoutRequest;
 struct FeedLocalHandoffAbortRequest;
@@ -516,9 +517,11 @@ struct MoveWorkspaceToGroupRequest;
 struct NewBrowserTabRequest;
 struct NewConversationTabRequest;
 struct NewConversationTabResult;
+struct NewDetachedConversationRequest;
 struct NewFrontendBrowserTabRequest;
 struct NewPaneRequest;
 struct NewPaneRightRequest;
+struct NewRemoteTabRequest;
 struct NewRemoteTerminalTabRequest;
 struct NewRowRequest;
 struct NewScreenRequest;
@@ -797,6 +800,7 @@ struct CloudAttachmentUploadResultStored;
 struct ConversationAttachmentUploadResultStored;
 enum class CopyRequestMode;
 enum class IdsRequestKind;
+enum class NewRemoteTabRequestKind;
 enum class SubscribeRequestTreeEvents;
 enum class ZoomPaneRequestMode;
 enum class AppsCloudMachineEventKind;
@@ -3121,6 +3125,11 @@ enum class DetachReason {
     superseded,
 };
 
+struct DetachedConversationRequest {
+    std::string id{};
+    friend bool operator==(const DetachedConversationRequest&, const DetachedConversationRequest&) = default;
+};
+
 struct DetachedEvent {
     std::optional<SizeDetachActor> by{};
     std::optional<DetachReason> reason{};
@@ -4516,6 +4525,12 @@ struct NewConversationTabResult {
     friend bool operator==(const NewConversationTabResult&, const NewConversationTabResult&) = default;
 };
 
+struct NewDetachedConversationRequest {
+    Field<std::string> harness{};
+    std::string id{};
+    friend bool operator==(const NewDetachedConversationRequest&, const NewDetachedConversationRequest&) = default;
+};
+
 struct NewFrontendBrowserTabRequest {
     std::optional<bool> activate{};
     Field<Id> after{};
@@ -4571,6 +4586,24 @@ struct NewPaneRightRequest {
     Field<std::string> url{};
     Field<float> width{};
     friend bool operator==(const NewPaneRightRequest&, const NewPaneRightRequest&) = default;
+};
+
+enum class NewRemoteTabRequestKind {
+    terminal,
+    conversation,
+};
+
+struct NewRemoteTabRequest {
+    Field<std::uint16_t> cols{};
+    std::string id{};
+    NewRemoteTabRequestKind kind{};
+    Field<Id> pane{};
+    Field<std::uint16_t> rows{};
+    std::string session_id{};
+    std::string session_name{};
+    Field<ConversationTabSplit> split{};
+    Field<std::string> title{};
+    friend bool operator==(const NewRemoteTabRequest&, const NewRemoteTabRequest&) = default;
 };
 
 struct NewRemoteTerminalTabRequest {
@@ -9724,6 +9757,12 @@ struct Codec<DetachClientRequest> {
 };
 
 template <>
+struct Codec<DetachedConversationRequest> {
+    static Result<Json> encode(const DetachedConversationRequest& value);
+    static Result<DetachedConversationRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<DeviceSetupRequest> {
     static Result<Json> encode(const DeviceSetupRequest& value);
     static Result<DeviceSetupRequest> decode(const Json& value);
@@ -10180,6 +10219,12 @@ struct Codec<NewConversationTabResult> {
 };
 
 template <>
+struct Codec<NewDetachedConversationRequest> {
+    static Result<Json> encode(const NewDetachedConversationRequest& value);
+    static Result<NewDetachedConversationRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<NewFrontendBrowserTabRequest> {
     static Result<Json> encode(const NewFrontendBrowserTabRequest& value);
     static Result<NewFrontendBrowserTabRequest> decode(const Json& value);
@@ -10195,6 +10240,12 @@ template <>
 struct Codec<NewPaneRightRequest> {
     static Result<Json> encode(const NewPaneRightRequest& value);
     static Result<NewPaneRightRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<NewRemoteTabRequest> {
+    static Result<Json> encode(const NewRemoteTabRequest& value);
+    static Result<NewRemoteTabRequest> decode(const Json& value);
 };
 
 template <>
@@ -11863,6 +11914,12 @@ template <>
 struct Codec<IdsRequestKind> {
     static Result<Json> encode(const IdsRequestKind& value);
     static Result<IdsRequestKind> decode(const Json& value);
+};
+
+template <>
+struct Codec<NewRemoteTabRequestKind> {
+    static Result<Json> encode(const NewRemoteTabRequestKind& value);
+    static Result<NewRemoteTabRequestKind> decode(const Json& value);
 };
 
 template <>

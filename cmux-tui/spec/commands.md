@@ -211,7 +211,14 @@ terminal_id:string, session_name:string}` and `title` (the recorded title,
 else `Terminal on <session_name>`). Such a tab has no `terminal_id`,
 `terminal_resource_id`, or `terminal_incarnation` field and reports null
 `url`, `cwd`, `git_branch`, and browser fields. Its snapshot is never in the
-tree (`remote-terminal-snapshot` reads it).
+tree (`remote-terminal-snapshot` reads it). With `remote-object-tabs-v1` the
+`remote` object also carries `kind:"terminal"` and `id` (the terminal id
+again). A reference to another session's detached conversation
+(`new-remote-tab {kind:"conversation"}`) is reported as `kind:"conversation"`
+with `remote:object{session_id:string, session_name:string,
+kind:"conversation", id:string}`, no `terminal_id` in it, no `conversation`
+record, and `title` (else `Chat on <session_name>`); the frontend attaches to
+the conversation on that session.
 
 Terminal tabs carry `terminal_host_fallback:
 "breakaway_denied"|"host_start_failed"|null`. It is null unless the terminal
@@ -3231,6 +3238,96 @@ Result:
 
 ```text
 object{surface:Id, snapshot:string|null}
+```
+
+### new-remote-tab
+
+| Field | Value |
+| --- | --- |
+| name | `new-remote-tab` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `remote-object-tabs-v1` |
+
+`new-remote-terminal-tab` for either kind of object of another session: a
+terminal (`kind:"terminal"`, `id` its host id; the same tab
+`new-remote-terminal-tab` makes) or a detached conversation
+(`kind:"conversation"`, `id` its detached conversation id, see
+`new-detached-conversation`). One stored reference serves both kinds;
+`update-remote-terminal-tab`, `remote-terminal-snapshot`, restore, Reopen
+Closed Tab and closing treat both alike. A reference stored before
+`remote-object-tabs-v1` loads as a terminal reference.
+
+Params:
+
+| Name | JSON type | Required/default | Constraints |
+| --- | --- | --- | --- |
+| `session_id` | string | required | As in `new-remote-terminal-tab` |
+| `session_name` | string | required | As in `new-remote-terminal-tab` |
+| `kind` | string | required | `terminal` or `conversation` |
+| `id` | string | required | 32 lowercase hex digits |
+| `pane`, `title`, `cols`, `rows`, `split` | | optional | As in `new-remote-terminal-tab` |
+
+Result:
+
+```text
+object{surface:Id, pane:Id, workspace:Id, tab_resource_id:string, content_resource_id:string}
+```
+
+### new-detached-conversation
+
+| Field | Value |
+| --- | --- |
+| name | `new-detached-conversation` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `detached-conversations-v1` |
+
+Creates a detached conversation: an agent chat of this machine with no
+workspace, pane or tab here, which another session's layout shows as a
+remote-object tab (`new-remote-tab {kind:"conversation"}`). It has a stable
+`surface` id (2^52 plus its row number), under which the agent-session verbs
+(`agent-session-start`, `agent-session-attach`, `agent-session-trust`,
+`agent-session-folders`, `agent-session-credentials`) reach it as an agent
+tab of this store. It starts with no session; the first
+`agent-session-start` on its surface binds one, once. Until then
+`agent-session-attach` refuses it. The same `id` again answers the
+conversation it made with `replayed:true`. Only a trusted carrier (the one
+`agent-session-start` accepts) may call it; the daemon advertises the
+capability only where it serves agent sessions.
+
+Params:
+
+| Name | JSON type | Required/default | Constraints |
+| --- | --- | --- | --- |
+| `id` | string | required | Client-minted, 32 lowercase hex digits |
+| `harness` | string | optional | The agent, as `agent-session-start` takes it |
+
+Result:
+
+```text
+object{id:string, surface:Id, session:string|null, harness:string|null, replayed:bool}
+```
+
+### detached-conversation
+
+| Field | Value |
+| --- | --- |
+| name | `detached-conversation` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `detached-conversations-v1` |
+
+Reads detached conversation `id`: its surface and, once started, its
+session. An unknown id fails. Same callers as `new-detached-conversation`.
+
+Params:
+
+| Name | JSON type | Required/default | Constraints |
+| --- | --- | --- | --- |
+| `id` | string | required | 32 lowercase hex digits |
+
+Result:
+
+```text
+object{id:string, surface:Id, session:string|null, harness:string|null}
 ```
 
 ### new-workspace

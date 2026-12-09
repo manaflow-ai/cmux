@@ -27,6 +27,8 @@ public struct BrowserTabSplitCommand: Sendable {
     /// Set: the tab is another computer's terminal `remote` (`new-remote-terminal-tab {pane, split}`,
     /// `remote-terminal-tab-split-v1`), not a page, and its stand-in shows `url` as its title.
     public private(set) var remote: RemoteTerminalRef?
+    /// The new pane goes before `pane` (a left or up split, ``ConversationTabSplit/before``).
+    public private(set) var before = false
 
     /// - Parameters:
     ///   - pane: the pane the split is made from.
@@ -46,9 +48,11 @@ public struct BrowserTabSplitCommand: Sendable {
 
     /// A tab of another computer's terminal `ref` straight in a new split of `pane`, its stand-in titled `title`: the
     /// split shows in the caller's turn, before that computer has made the terminal (``isServed(remoteTerminalsBy:)``).
-    public init(pane: CmuxNextDaemon.PaneID, direction: SplitDirection, remote ref: RemoteTerminalRef, title: String) {
+    /// `before`: the pane goes on the left or top of `pane` (Split Left, Split Up).
+    public init(pane: CmuxNextDaemon.PaneID, direction: SplitDirection, remote ref: RemoteTerminalRef, title: String, before: Bool = false) {
         self.init(pane: pane, direction: direction, url: title)
         remote = ref
+        self.before = before
     }
 
     /// Whether `daemon` makes a remote-terminal tab straight in a split, under the client's pane id.
@@ -95,13 +99,14 @@ public struct BrowserTabSplitCommand: Sendable {
         let provisional = ProvisionalPane(holding: remote.map { tab.remoteTerminal($0, title: url) } ?? tab.browser(url, engine: engine, profile: profile))
             .wrapping(insertion?.around)
             .sized(atomicPolicy)
+            .placed(before: before)
         minted?(provisional.paneID)
         let transaction = ClientTransactionID.generate(), store = daemon.store
         store.intend(.splitPane(pane: pane, direction: direction, ratio: 0.5, provisional: provisional), transaction: transaction)
         shownStandIn?(tab.surface)
         let request = ConversationTabSplit(direction: direction, paneID: provisional.paneID,
                                            splitID: daemon.supports(DaemonCapability.splitClientSplitID.rawValue) ? provisional.splitID : nil,
-                                           around: insertion?.around, sizing: atomicPolicy)
+                                           around: insertion?.around, sizing: atomicPolicy, before: before)
         return { create in
             let surface: SurfaceID
             do { surface = try await create(request) } catch {

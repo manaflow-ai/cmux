@@ -2853,7 +2853,7 @@ pub struct Tab {
     /// How the tab relaunches after a restart.
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub relaunch: Optional<JsonValue>,
-    /// A remote terminal tab's record.
+    /// A remote-object tab's record (remote-terminal-tabs-v1): session_id, session_name, kind (terminal or conversation, remote-object-tabs-v1) and id; a terminal's also terminal_id. A conversation reference is a tab of kind conversation with this record and no conversation record.
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub remote: Option<JsonValue>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]

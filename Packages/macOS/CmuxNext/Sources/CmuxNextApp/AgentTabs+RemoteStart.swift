@@ -4,6 +4,7 @@ import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextTabs
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import Foundation
 
 /// New agent chats in a workspace of another machine (SSH, owner Cloud VM; cx-k21v): the tab's
@@ -16,9 +17,19 @@ extension AgentTabStore {
         return AgentTabRemoteStart.registryPrefix + id.lowercased()
     }
 
+    /// The chat tab `place` makes in `pane` of `daemon`: here the store's own conversation tab; for another computer's chat,
+    /// its detached conversation there and the reference tab here (``RemoteConversations``).
+    func createChat(_ place: RemoteChatPlace, _ pane: PaneID, _ daemon: DaemonService, _ record: AgentSessionRef, _ key: String,
+                    _ transaction: ClientTransactionID, _ split: ConversationTabSplit?) async throws -> (created: AgentTabCreated, sequence: UInt64?) {
+        guard case .machine(let machine, _) = place else { return try await create(pane, daemon, record, key, transaction, split) }
+        let made = try await RemoteConversations.create(on: daemon, machine: machine, sessionName: record.hostName ?? machine.daemon.machineID, pane: pane, split: split)
+        return (AgentTabCreated(key: made.key, surface: made.surface), made.sequence)
+    }
+
     /// Tab `key` as its machine's store lists it (surface, session once started); waits for a tab
-    /// being created, starts nothing; nil until the tree lists it (the start reads it again).
-    func existingRemoteChat(_ key: String, machine: String? = nil) async throws -> (surface: UInt64, session: String?)? {
+    /// being created, starts nothing; nil until the tree lists it (the start reads it again). `target`: the conversation
+    /// on another computer a reference tab shows, whose surface and session there are the chat's.
+    func existingRemoteChat(_ key: String, machine: String? = nil, target: RemoteConversationTarget? = nil) async throws -> (surface: UInt64, session: String?)? {
         let scoped = tabKey(key, machine: machine)
         if let pending = remoteCreations[scoped] { _ = try await pending.value() }
         let key = resolveRemote(key, machine: scoped.machine)
@@ -26,11 +37,12 @@ extension AgentTabStore {
         guard let (record, store) = record(for: scopedKey), let tab = store.tab(id: key), !ProvisionalTab.isProvisional(key) else {
             return nil
         }
-        if let session = sessions[scopedKey] ?? record.session {
+        let found = try await target?.resolve()
+        if let session = sessions[scopedKey] ?? record.session ?? found?.session {
             let seed = await remoteSeeds[scopedKey]?.peek()
             onRemoteChatStarted?(record.host, session, seed?.cwd ?? tab.cwd, record.harness)
         }
-        return (tab.surface.rawValue, sessions[scopedKey] ?? record.session)
+        return (found?.surface ?? tab.surface.rawValue, sessions[scopedKey] ?? record.session ?? found?.session)
     }
 
     /// Starts tab `key`'s chat on its machine (`agent-session-start`) once, from the page's first
@@ -38,7 +50,7 @@ extension AgentTabStore {
     func startRemoteChat(_ key: String, machine: String, machineName: String? = nil, cwd: String? = nil, harness: String? = nil, model: String? = nil,
                          personKey: AgentSessionAttachClient.PersonKey? = nil, ownerLink: AgentSessionAttachClient.OwnerLink? = nil,
                          teammate: AgentSessionAttachClient.Teammate? = nil, reconnect: AgentSessionAttachClient.Reconnect? = nil,
-                         endpoint: @escaping AgentSessionAttachClient.EndpointProvider) async throws
+                         target: RemoteConversationTarget? = nil, endpoint: @escaping AgentSessionAttachClient.EndpointProvider) async throws
         -> AgentTabRemoteStart.Started {
         let scoped = resolvedRemoteKey(AgentTabKey(machine: machine, key: key)) // a start under the provisional id outlives its dropped alias
         if let running = remoteStarts[scoped] { return try await running.value }
@@ -47,7 +59,7 @@ extension AgentTabStore {
         let task = Task<AgentTabRemoteStart.Started, any Error> { [weak self] in
             guard let self else { throw CancellationError() }
             return try await runRemoteStart(key, machine: machine, machineName: machineName, cwd: cwd, harness: harness, model: model, personKey: personKey,
-                                            ownerLink: ownerLink, teammate: teammate, reconnect: reconnect, endpoint: endpoint)
+                                            ownerLink: ownerLink, teammate: teammate, reconnect: reconnect, target: target, endpoint: endpoint)
         }
         remoteStarts[scoped] = task
         defer { for entry in remoteStarts.entries where entry.value == task { _ = remoteStarts.removeValue(forKey: entry.key) } } // wherever a rekey moved it
@@ -57,7 +69,7 @@ extension AgentTabStore {
     private func runRemoteStart(_ key: String, machine: String, machineName: String?, cwd chosen: String?, harness chosenHarness: String?, model chosenModel: String?,
                                 personKey: AgentSessionAttachClient.PersonKey?, ownerLink: AgentSessionAttachClient.OwnerLink?,
                                 teammate: AgentSessionAttachClient.Teammate?, reconnect: AgentSessionAttachClient.Reconnect?,
-                                endpoint: @escaping AgentSessionAttachClient.EndpointProvider) async throws
+                                target: RemoteConversationTarget?, endpoint: @escaping AgentSessionAttachClient.EndpointProvider) async throws
         -> AgentTabRemoteStart.Started {
         let scoped = resolvedRemoteKey(AgentTabKey(machine: machine, key: key))
         if let pending = remoteCreations[scoped] { _ = try await pending.value() }
@@ -66,9 +78,10 @@ extension AgentTabStore {
         guard let (record, store) = record(for: scopedKey), let tab = store.tab(id: key), !ProvisionalTab.isProvisional(key) else {
             throw AgentRemoteStartRefusal(code: "agent_session.unknown_tab", machine: machineName ?? machine)
         }
-        let surface = tab.surface.rawValue
+        let found = try await target?.resolve() // another computer's chat: its surface and session there
+        let surface = found?.surface ?? tab.surface.rawValue
         let seed = await remoteSeeds[scopedKey]?.peek()
-        if let session = sessions[scopedKey] ?? record.session {
+        if let session = sessions[scopedKey] ?? record.session ?? found?.session {
             onRemoteChatStarted?(record.host, session, chosen ?? seed?.cwd, chosenHarness ?? record.harness)
             return .init(surface: surface, session: session)
         }
@@ -79,7 +92,8 @@ extension AgentTabStore {
         // Only an absolute folder of that machine (a `~` or relative one is not its path).
         let absolute = { (path: String?) in path.flatMap { $0.hasPrefix("/") ? $0 : nil } }
         // Non-Cloud hosts keep the folder fallback and refusal; a Cloud host gets no cwd and makes `~/chats/<id>` (its unread link fails as that).
-        var fallback = absolute(chosen) ?? absolute(seed?.cwd) ?? (ownerLink == nil ? remoteFolderScoped?(scopedKey) ?? remoteFolder?(key) : nil)
+        // A reference tab's workspace folder is this computer's, never the chat's: that computer's own work folder instead.
+        var fallback = absolute(chosen) ?? absolute(seed?.cwd) ?? (ownerLink == nil && found == nil ? remoteFolderScoped?(scopedKey) ?? remoteFolder?(key) : nil)
         var supportsNoCwd = false
         if fallback == nil {
             let lister = AgentSessionAttachClient(surface: surface, reconnect: reconnect, endpoint: endpoint)

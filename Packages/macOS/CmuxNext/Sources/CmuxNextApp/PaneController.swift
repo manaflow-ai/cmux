@@ -306,10 +306,10 @@ final class PaneController: SurfacePresenter, PresentablePane {
         if !DesignSettings.shared.attention.showsOnTab { item.isUnread = false }
         if services.agentTabs.terminalChat.freezes(tab, machine: daemon.machineID) { item = TerminalChatTabs.unmarked(item) } // a terminal its chat takes over changes nothing until it closes
         (item.isDormant, item.portMark) = (services.cache.dormantTabs.contains(tab.id), services.machineLinks.ports.mark(for: tab).map { TabPortMark(text: String($0.port), help: $0.help) }) // a terminal's port mark: its program's listening port
-        if tab.kind == .remoteTerminal {
+        if tab.kind == .remoteTerminal || tab.remote?.kind == .conversation { // another computer's terminal or chat
             let (badge, name) = services.remoteTerminals.badge(for: tab)
             item.setMachineBadge(badge, name: name, cloud: false)
-            item.icon = .terminal
+            if tab.kind == .remoteTerminal { item.icon = .terminal }
         } else if tab.kind != .browser {
             item.setMachineBadge(machine, name: machine.flatMap { _ in services.machines.machineName(daemon.machineID) }, cloud: false); if daemon.isLocal, CloudChatTabMark.isCloudV2(harness: tab.agentSession?.harness) || services.agentTabs.cloudTerminals.isMarked(tab.surface) { item.setCloudChatBadge(name: nil); item.machineBadgeHelp = item.machineBadge }
         } else {

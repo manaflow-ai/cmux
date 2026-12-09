@@ -1,5 +1,6 @@
 import CmuxNextAgentPane
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import enum CmuxNextLayout.NewChatPlacement
 
 extension PaneController {
@@ -30,9 +31,10 @@ extension PaneController {
     @discardableResult
     func openAgentTab(session: String? = nil, seed: AgentPaneSeedSource? = nil,
                       newTab: (page: AgentPaneNewTab, handler: NewTabPageHandler)? = nil, spare: AgentPaneView? = nil,
-                      linked: Bool = false, placed: Bool = true, select: Bool = true, then: (@MainActor (String) -> Void)? = nil, failed: (@MainActor () -> Void)? = nil) -> Bool {
-        // A new chat beside another computer's terminal: refused until a chat of that computer can sit here (D3).
-        if session == nil, newTab == nil, services.remoteTerminals.refusesChat(besides: selectedTab, home: daemon) {
+                      linked: Bool = false, placed: Bool = true, select: Bool = true, place: RemoteChatPlace? = nil,
+                      then: (@MainActor (String) -> Void)? = nil, failed: (@MainActor () -> Void)? = nil) -> Bool {
+        // A new chat beside another computer's tab runs on that computer (D3), from this pane's tab even when it opens in a chat dock.
+        guard let place = place ?? services.remoteTerminals.chatPlace(besides: selectedTab, home: daemon, asks: session == nil && newTab == nil) else {
             failed?()
             return false
         }
@@ -40,6 +42,6 @@ extension PaneController {
         let open = NewChatPlacement.opening(from: self, placed: placed && newTab == nil, select: select, then: then)
         return services.agentTabs.openTab(in: open.target, session: session, seed: seed, newTab: newTab, spare: spare,
                                           linked: linked, select: open.select, hidden: open.hidden, split: open.split,
-                                          then: open.then, failed: failed)
+                                          place: place, then: open.then, failed: failed)
     }
 }

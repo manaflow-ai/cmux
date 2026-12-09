@@ -62,7 +62,7 @@ enum PaneHandlers {
             let aimed = pane === focused ? invocation : PanePlacementRouting.aimed(invocation, at: pane.pane, on: pane.daemon.machineID, from: focused)
             // The longer side first; the other axis when only it has room; split refuses when neither has.
             let (preferred, fitting) = PanePlacementRouting.autoLayoutDirection(ctx, pane)
-            split(ctx, aimed, direction: fitting ?? preferred)
+            split(ctx, aimed, direction: fitting ?? preferred, besides: focused.selectedTab) // the focused tab's computer (D3), wherever it lands
         })
     }
 
@@ -70,7 +70,8 @@ enum PaneHandlers {
     /// can split a background workspace). Left and up split right or down with the new pane first (`split-before-v1`),
     /// or on an older daemon split, then swap the original into the new slot, so the new pane lands on
     /// that side. A shown workspace focuses the new pane.
-    static func split(_ ctx: AppActionContext, _ invocation: ActionInvocation, direction: PaneDirection, insertion: DividerInsertion? = nil) {
+    /// `besides`: the tab whose computer the new terminal runs on, when not the split pane's selected one (New Pane).
+    static func split(_ ctx: AppActionContext, _ invocation: ActionInvocation, direction: PaneDirection, insertion: DividerInsertion? = nil, besides: TabModel? = nil) {
         guard let pane = ctx.daemonPane(invocation) else { return }
         let controller = ctx.services.paneController(for: pane)
         // A person's split of a browser tab, the New Tab page or a chat opens the New Tab page (cx-jfo7),
@@ -85,7 +86,7 @@ enum PaneHandlers {
         if !page, CloudChatFocus.openOnCloud(.terminal, pane: pane, invocation: invocation, namesPlace: insertion != nil,
                                              cwd: invocation["cwd"]?.stringValue, split: splitDirection, services: ctx.services) { return }
         // From another machine's terminal in a mixed workspace: a terminal on that machine in its folder (remote-spaces-DESIGN.md D3).
-        if !page, insertion == nil, ctx.services.remoteTerminals.openTerminal(besides: controller?.selectedTab, in: pane, home: ctx.services.daemon(for: pane),
+        if !page, insertion == nil, ctx.services.remoteTerminals.openTerminal(besides: besides ?? controller?.selectedTab, in: pane, home: ctx.services.daemon(for: pane),
                                                                                cwd: invocation["cwd"]?.stringValue, edge: edge(direction)) { return }
         // The pane's own daemon: a CLI run can target a pane of a machine
         // other than the active window's.

@@ -1,8 +1,11 @@
-//! `remote-terminal-tabs-v1`: the store record of a remote-terminal tab
+//! `remote-terminal-tabs-v1`: the store record of a remote-object tab
 //! (plans/cmux-next/data-model.md 1.2b): a tab in this session's layout that
-//! references a terminal on another session. The home workspace store owns
-//! the reference; the other session's host owns the terminal, and this
-//! daemon never attaches, spawns or bootstraps anything for it.
+//! references a terminal, or (`remote-object-tabs-v1`) a detached
+//! conversation, on another session. The home workspace store owns the
+//! reference; the other session owns the object, and this daemon never
+//! attaches, spawns or bootstraps anything for it. One record serves both
+//! kinds (`kind`, default `terminal`, so a row stored before the column loads
+//! as a terminal); the `terminal_id` column holds the object id of either.
 //!
 //! Like a conversation tab (state/conversation_tabs_store.rs) it reuses the
 //! frontend-rendered tab plumbing: a browser surface with no CDP target and a
@@ -15,7 +18,6 @@
 use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use serde::Serialize;
 use serde_json::json;
 
 use crate::workspace_registry::presentation_store::{
@@ -27,6 +29,12 @@ use cmux_json::JsonSet as _;
 pub(crate) const REMOTE_TERMINAL_TABS_CAPABILITY: &str = "remote-terminal-tabs-v1";
 /// The raw tab `kind` of a remote-terminal tab.
 pub(crate) const REMOTE_TERMINAL_KIND: &str = "remote-terminal";
+/// `new-remote-tab`: one reference for another session's terminal or
+/// detached conversation. A conversation reference is a raw tab of the
+/// existing `kind:"conversation"` with a `remote` object and no
+/// `conversation` record, so no reader meets a new tab kind (the tab kind
+/// enum only grows with a dated API version, spec/api-versioning.md).
+pub(crate) const REMOTE_OBJECT_TABS_CAPABILITY: &str = "remote-object-tabs-v1";
 /// The frontend record of a remote-terminal tab: no page is loaded.
 pub(crate) const REMOTE_TERMINAL_TAB_URL: &str = "about:blank";
 pub(crate) const REMOTE_TERMINAL_TAB_ENGINE: &str = "webkit";
@@ -48,28 +56,88 @@ pub(crate) fn create_remote_terminal_tabs_schema(
            snapshot TEXT
          );",
     )?;
+    add_kind(transaction)
+}
+
+/// The `kind` column (`remote-object-tabs-v1`): a row stored before it is a
+/// terminal reference.
+fn add_kind(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+    let present = transaction
+        .prepare("SELECT 1 FROM pragma_table_info('remote_terminal_tabs') WHERE name = 'kind'")?
+        .exists([])?;
+    if !present {
+        transaction.execute_batch(
+            "ALTER TABLE remote_terminal_tabs ADD COLUMN kind TEXT NOT NULL DEFAULT 'terminal'",
+        )?;
+    }
     Ok(())
 }
 
-/// The reference a remote-terminal tab holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct RemoteTerminalRecord {
+/// What a remote-object tab references on the other session: plain data, as
+/// the wire and the stored row name it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteObject {
+    /// A terminal's host id: 32 lowercase hex digits.
+    Terminal(String),
+    /// A detached conversation's id (`detached-conversations-v1`): 32
+    /// lowercase hex digits.
+    Conversation(String),
+}
+
+impl RemoteObject {
+    /// The object of a wire or stored `kind` and `id`.
+    pub fn from_parts(kind: &str, id: String) -> anyhow::Result<Self> {
+        match kind {
+            "terminal" => Ok(Self::Terminal(id)),
+            "conversation" => Ok(Self::Conversation(id)),
+            other => {
+                anyhow::bail!("bad request: kind {other:?} (want \"terminal\" or \"conversation\")")
+            }
+        }
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Terminal(_) => "terminal",
+            Self::Conversation(_) => "conversation",
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Terminal(id) | Self::Conversation(id) => id,
+        }
+    }
+
+    /// The raw tree `kind` of a tab that references it.
+    pub(crate) fn tab_kind(&self) -> &'static str {
+        match self {
+            Self::Terminal(_) => REMOTE_TERMINAL_KIND,
+            Self::Conversation(_) => super::conversation_tabs_store::CONVERSATION_KIND,
+        }
+    }
+}
+
+/// The reference a remote-object tab holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteObjectRecord {
     /// The other session's durable id: a lowercase UUID.
     pub session_id: String,
-    /// The terminal's host id on that session: 32 lowercase hex digits.
-    pub terminal_id: String,
+    /// The terminal or conversation on that session.
+    pub object: RemoteObject,
     /// The name the frontend shows for that session.
     pub session_name: String,
     pub title: Option<String>,
 }
 
-impl RemoteTerminalRecord {
+impl RemoteObjectRecord {
     pub fn validate(&self) -> anyhow::Result<()> {
         validate_session_id(&self.session_id)?;
+        let id = self.object.id();
         anyhow::ensure!(
-            self.terminal_id.len() == 32
-                && self.terminal_id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')),
-            "bad request: terminal_id must be 32 lowercase hex digits"
+            id.len() == 32 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')),
+            "bad request: {} id must be 32 lowercase hex digits",
+            self.object.kind()
         );
         validate_session_name(&self.session_name)?;
         if let Some(title) = &self.title {
@@ -78,21 +146,44 @@ impl RemoteTerminalRecord {
         Ok(())
     }
 
-    /// The tab title: the recorded one, else "Terminal on <session>".
+    /// The tab title: the recorded one, else "Terminal on <session>" or
+    /// "Chat on <session>".
     pub fn display_title(&self) -> String {
-        match &self.title {
-            Some(title) if !title.is_empty() => title.clone(),
-            _ => format!("Terminal on {}", self.session_name),
+        match (&self.title, &self.object) {
+            (Some(title), _) if !title.is_empty() => title.clone(),
+            (_, RemoteObject::Terminal(_)) => format!("Terminal on {}", self.session_name),
+            (_, RemoteObject::Conversation(_)) => format!("Chat on {}", self.session_name),
         }
     }
 
-    /// The tab's `remote` object on the wire.
+    /// The tab's `remote` object on the wire: `kind` and `id`, and for a
+    /// terminal also `terminal_id`, which clients before
+    /// `remote-object-tabs-v1` read.
     pub(crate) fn wire(&self) -> serde_json::Value {
-        json!({
+        let mut wire = json!({
             "session_id": self.session_id,
-            "terminal_id": self.terminal_id,
             "session_name": self.session_name,
-        })
+            "kind": self.object.kind(),
+            "id": self.object.id(),
+        });
+        if let RemoteObject::Terminal(id) = &self.object {
+            wire.set("terminal_id", json!(id));
+        }
+        wire
+    }
+
+    /// The record of a stored row's columns.
+    fn from_row(
+        session_id: String,
+        kind: String,
+        id: String,
+        session_name: String,
+        title: Option<String>,
+    ) -> rusqlite::Result<Self> {
+        let object = RemoteObject::from_parts(&kind, id).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, error.into())
+        })?;
+        Ok(Self { session_id, object, session_name, title })
     }
 }
 
@@ -120,7 +211,7 @@ fn validate_session_name(value: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Changes to a remote-terminal record: `None` leaves a field unchanged;
+/// Changes to a remote-object record: `None` leaves a field unchanged;
 /// `Some(None)` clears the title or the snapshot.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemoteTerminalUpdate {
@@ -149,15 +240,17 @@ pub struct RemoteTerminalChange {
 pub(crate) fn write_remote_terminal(
     transaction: &Transaction<'_>,
     browser_id: &str,
-    record: &RemoteTerminalRecord,
+    record: &RemoteObjectRecord,
 ) -> anyhow::Result<()> {
     transaction.execute(
-        "INSERT INTO remote_terminal_tabs(browser_id, session_id, terminal_id, session_name, title)
-         VALUES(?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO remote_terminal_tabs(
+           browser_id, session_id, kind, terminal_id, session_name, title)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             browser_id,
             record.session_id,
-            record.terminal_id,
+            record.object.kind(),
+            record.object.id(),
             record.session_name,
             record.title
         ],
@@ -165,13 +258,13 @@ pub(crate) fn write_remote_terminal(
     Ok(())
 }
 
-/// Every remote-terminal record whose placeholder browser is not
+/// Every remote-object record whose placeholder browser is not
 /// tombstoned, keyed by that browser's content id.
 pub(crate) fn read_remote_terminals(
     connection: &Connection,
-) -> anyhow::Result<HashMap<String, RemoteTerminalRecord>> {
+) -> anyhow::Result<HashMap<String, RemoteObjectRecord>> {
     let mut statement = connection.prepare(
-        "SELECT r.browser_id, r.session_id, r.terminal_id, r.session_name, r.title
+        "SELECT r.browser_id, r.session_id, r.kind, r.terminal_id, r.session_name, r.title
          FROM remote_terminal_tabs AS r
          WHERE NOT EXISTS (
            SELECT 1 FROM resource_browsers AS b
@@ -181,12 +274,13 @@ pub(crate) fn read_remote_terminals(
     let rows = statement.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?,
-            RemoteTerminalRecord {
-                session_id: row.get(1)?,
-                terminal_id: row.get(2)?,
-                session_name: row.get(3)?,
-                title: row.get(4)?,
-            },
+            RemoteObjectRecord::from_row(
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            )?,
         ))
     })?;
     rows.collect::<Result<HashMap<_, _>, _>>().map_err(Into::into)
@@ -203,7 +297,7 @@ pub(crate) fn update_remote_terminal(
     registry: &mut WorkspaceRegistry,
     browser_id: &str,
     update: &RemoteTerminalUpdate,
-) -> anyhow::Result<(RemoteTerminalRecord, RemoteTerminalChange)> {
+) -> anyhow::Result<(RemoteObjectRecord, RemoteTerminalChange)> {
     if let Some(Some(snapshot)) = &update.snapshot {
         anyhow::ensure!(
             snapshot.len() <= MAX_SNAPSHOT_BYTES,
@@ -214,18 +308,19 @@ pub(crate) fn update_remote_terminal(
     let tx = db.unchecked_transaction()?;
     let (before, snapshot_before) = tx
         .query_row(
-            "SELECT session_id, terminal_id, session_name, title, snapshot
+            "SELECT session_id, kind, terminal_id, session_name, title, snapshot
              FROM remote_terminal_tabs WHERE browser_id = ?1",
             [browser_id],
             |row| {
                 Ok((
-                    RemoteTerminalRecord {
-                        session_id: row.get(0)?,
-                        terminal_id: row.get(1)?,
-                        session_name: row.get(2)?,
-                        title: row.get(3)?,
-                    },
-                    row.get::<_, Option<String>>(4)?,
+                    RemoteObjectRecord::from_row(
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    )?,
+                    row.get::<_, Option<String>>(5)?,
                 ))
             },
         )
@@ -261,7 +356,7 @@ pub(crate) fn update_remote_terminal(
             &tx,
             "remote_terminal.updated",
             vec![browser_subject(browser_id)],
-            &json!({"browser_id": browser_id, "remote_terminal": record}),
+            &json!({"browser_id": browser_id, "remote_terminal": record.closed_wire()}),
         )?;
     }
     if change.snapshot {
@@ -289,43 +384,51 @@ pub(crate) fn read_snapshot(
         .ok_or_else(|| anyhow::anyhow!("browser {browser_id} is not a remote-terminal tab"))
 }
 
-/// The reference of the remote-terminal tab `tab_id` as a closed-history
-/// record (`remote` plus `title`), so Reopen Closed Tab brings it back as a
-/// remote-terminal tab; `None` when it is no remote-terminal tab.
+/// The reference of the remote-object tab `tab_id` as a closed-history
+/// record (`remote` plus `title`), so Reopen Closed Tab brings it back as the
+/// same kind of tab; `None` when it is no remote-object tab.
 pub(crate) fn tab_remote_wire(
     connection: &Connection,
     tab_id: &str,
 ) -> anyhow::Result<Option<serde_json::Value>> {
     let record = connection
         .query_row(
-            "SELECT r.session_id, r.terminal_id, r.session_name, r.title
+            "SELECT r.session_id, r.kind, r.terminal_id, r.session_name, r.title
              FROM resource_tabs AS t
              JOIN remote_terminal_tabs AS r ON r.browser_id = t.content_id
              WHERE t.public_id = ?1",
             [tab_id],
             |row| {
-                Ok(RemoteTerminalRecord {
-                    session_id: row.get(0)?,
-                    terminal_id: row.get(1)?,
-                    session_name: row.get(2)?,
-                    title: row.get(3)?,
-                })
+                RemoteObjectRecord::from_row(
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                )
             },
         )
         .optional()?;
-    Ok(record.map(|record| {
-        let mut wire = record.wire();
-        wire.set("title", json!(record.title));
-        wire
-    }))
+    Ok(record.map(|record| record.closed_wire()))
 }
 
-impl RemoteTerminalRecord {
-    /// The record [`tab_remote_wire`] stored for a closed tab.
+impl RemoteObjectRecord {
+    /// [`Self::wire`] plus the recorded title: the closed-history record.
+    pub(crate) fn closed_wire(&self) -> serde_json::Value {
+        let mut wire = self.wire();
+        wire.set("title", json!(self.title));
+        wire
+    }
+
+    /// The record [`tab_remote_wire`] stored for a closed tab. A record
+    /// stored before `remote-object-tabs-v1` has no `kind` or `id`: it names
+    /// a terminal by `terminal_id`.
     pub(crate) fn from_wire(value: &serde_json::Value) -> Option<Self> {
+        let kind = value["kind"].as_str().unwrap_or("terminal");
+        let id = value["id"].as_str().or_else(|| value["terminal_id"].as_str())?;
         Some(Self {
             session_id: value["session_id"].as_str()?.to_string(),
-            terminal_id: value["terminal_id"].as_str()?.to_string(),
+            object: RemoteObject::from_parts(kind, id.to_string()).ok()?,
             session_name: value["session_name"].as_str()?.to_string(),
             title: value["title"].as_str().map(str::to_string),
         })
