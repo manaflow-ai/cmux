@@ -6,5 +6,6 @@
   "author": "claude session for lucasr1b (viewer annotations send)",
   "owner": "lucasr1b (moves these lines with the PaneSendHost follow-up)",
   "receipt": "Review (independent read-only Claude subagent reviewer, not the author): SHIP at 8300d01bb138b708a7ca0559736cc4ab6cd3ad65",
-  "expiry": "2027-03-06"
+  "expiry": "2027-03-06",
+  "applied_sha": "cb3ab87aa9033ad6c0096c857a4365f1a4b91052"
 }

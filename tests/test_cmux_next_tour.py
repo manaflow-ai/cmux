@@ -637,7 +637,7 @@ class AppWindowCaptureTests(unittest.TestCase):
 # and window_snapshot takes any window's number (popovers, panels, sheets).
 WINDOWS = [
     {"id": 1, "kind": "main", "visible": True, "alpha": 1, "frame": {"x": 0, "y": 0, "width": 800, "height": 600}},
-    {"id": 7, "kind": "chiefPet", "class": "NSPanel", "visible": True, "alpha": 1,
+    {"id": 7, "kind": "notificationsPanel", "class": "NSPanel", "visible": True, "alpha": 1,
      "frame": {"x": 900, "y": 40, "width": 220, "height": 90}},
     {"id": 8, "kind": "panel", "visible": False, "alpha": 1, "frame": {"x": 0, "y": 0, "width": 300, "height": 200}},
     {"id": 9, "kind": "popover", "visible": True, "alpha": 1, "frame": {"x": 0, "y": 0, "width": 4, "height": 4}},
@@ -681,7 +681,7 @@ class EveryWindowCaptureTests(AppWindowCaptureTests):
             self.assertRegex(step["shot"], r"^shots/\d{2}-[a-z0-9-]+\.png$")
             stem = step["shot"][: -len(".png")]
             self.assertEqual(step["windows"], [
-                {"id": 7, "kind": "chiefPet", "shot": f"{stem}--w7.png"},
+                {"id": 7, "kind": "notificationsPanel", "shot": f"{stem}--w7.png"},
                 {"id": 11, "kind": "quickReply", "shot": f"{stem}--w11.png"},
                 {"id": 13, "kind": "sheet", "shot": f"{stem}--w13.png"},
             ])
