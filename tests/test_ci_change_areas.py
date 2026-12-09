@@ -472,7 +472,7 @@ def test_release_build_waits_for_linux_preflight_admission() -> None:
         "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
         " || github.event_name == 'pull_request'"
         " && github.event.pull_request.head.repo.full_name != github.repository"
-        " && 'ubuntu-24.04' || 'cmux-linux' }}"
+        " && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
     ) in admission
     assert 'TARGET_JOB: "linux-preflight"' in admission
     assert "actions/runs/{run_id}/jobs?filter=latest&per_page=100" in admission
@@ -4901,16 +4901,12 @@ def product_runner_output(key: str) -> str:
 
 
 PRODUCT_RUNNER_OUTPUT = product_runner_output(PRODUCT_RUNNER_KEYS["cli-product-tests"])
-# Compile admission may take the pinned labels admission-placement outputs in
-# this attempt (scripts/ci/admission_placement.py, spread-first) or, on attempt
-# 1, those pr_admission_runner carries (pr_runner_pool.py, warm affinity), a
-# JSON array whose first label is always pr_root_runner; CMUX_PRODUCT_RUNNER
-# restates it, the root label, which the consumers take.
-WARM_ADMISSION = ("needs.admission-placement.outputs.attempt == github.run_attempt && "
-                  "needs.admission-placement.outputs.runner && fromJSON(needs.admission-placement.outputs.runner) || "
-                  "github.run_attempt == 1 && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner)")
-WARM_ADMISSION_FIRST = WARM_ADMISSION.replace("fromJSON(needs.admission-placement.outputs.runner)",
-                                              "fromJSON(needs.admission-placement.outputs.runner)[0]") + "[0]"
+# Compile admission may take, on attempt 1, the pinned labels pr_admission_runner
+# carries (pr_runner_pool.py, warm affinity), a JSON array whose first label is
+# always pr_root_runner; CMUX_PRODUCT_RUNNER restates it, the root label, which the
+# consumers take. (#75170 deleted admission-placement, the other source of them.)
+WARM_ADMISSION = "github.run_attempt == 1 && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner)"
+WARM_ADMISSION_FIRST = WARM_ADMISSION + "[0]"
 
 
 # An overflow run's compile alone may take a free 12vcpu slot the picker names
@@ -4936,27 +4932,6 @@ def admission_route(runs_on: str) -> str:
     """Compile admission's runs-on without its warm labels: the route its consumers restate."""
     return runs_on.replace(WARM_ADMISSION + " || ", "").replace(OVERFLOW_ADMISSION, "inputs.pr_retry_runner")
 PRODUCT_XCODE_OUTPUT = "${{ needs.macos-compile-admission.outputs.xcode_app }}"
-# A consumer may take the label late-placement chose in this attempt once admission
-# finished (scripts/ci/late_placement.py). That label is derived from the
-# admission's own xcode_app output, so it keeps the consumer on the producer's
-# Xcode; late_placement_route strips it only while that stays true.
-LATE_KEYS = {
-    "cli-product-tests": "'cli-product'",
-}
-
-
-def late_placement_route(workflow: dict, name: str, runs_on: str) -> str:
-    """The consumer's runs-on without its late-placement branch, when that branch is Xcode-safe."""
-    late = workflow["jobs"].get("late-placement") or {}
-    steps = [step for step in late.get("steps", []) if step.get("id") == "place"]
-    if not steps or (steps[0].get("env") or {}).get("ADMISSION_XCODE_APP") != PRODUCT_XCODE_OUTPUT:
-        return runs_on
-    prefix = ("${{ needs.late-placement.outputs.attempt == github.run_attempt && "
-              "fromJSON(needs.late-placement.outputs.runners || '{}')["
-              + LATE_KEYS.get(name, "") + "] || ")
-    return runs_on.replace(prefix.removeprefix("${{ "), "", 1)
-
-
 def product_consumer_route_violations(workflow: dict) -> list[str]:
     """Consumers of the admission product whose pool or Xcode can differ from it.
 
@@ -4974,7 +4949,7 @@ def product_consumer_route_violations(workflow: dict) -> list[str]:
         violations.append("macos-compile-admission: missing xcode_app output")
     for name, job in app_host_product_consumers(workflow).items():
         cells = workflow_jobs.runs_on_cells(job)
-        runs_on = None if cells is None else [late_placement_route(workflow, name, cell) for cell in cells]
+        runs_on = cells
         xcode = workflow_jobs.effective_env(workflow, job).get("CMUX_CI_XCODE_APP")
         if name in PRODUCT_RUNNER_KEYS and runs_on == [product_runner_output(PRODUCT_RUNNER_KEYS[name])] \
                 and xcode == PRODUCT_XCODE_OUTPUT:
@@ -4999,20 +4974,8 @@ def test_app_host_product_consumers_run_on_the_producers_pool_and_xcode() -> Non
     cli = workflow["jobs"]["cli-product-tests"]
     cells = workflow_jobs.runs_on_cells(cli)
     assert cells is not None, "cli-product-tests: runs-on matrix does not resolve"
-    assert [late_placement_route(workflow, "cli-product-tests", cell) for cell in cells] == [PRODUCT_RUNNER_OUTPUT]
+    assert cells == [PRODUCT_RUNNER_OUTPUT]
     assert workflow_jobs.effective_env(workflow, cli)["CMUX_CI_XCODE_APP"] == PRODUCT_XCODE_OUTPUT
-
-
-def test_late_placement_must_keep_the_admissions_xcode() -> None:
-    # late-placement picks the owned root label for the admission's Xcode. If it
-    # stopped reading that output, its label could name another Xcode, and
-    # every consumer taking it would be reported.
-    workflow = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))
-    assert product_consumer_route_violations(workflow) == []
-    place = next(step for step in workflow["jobs"]["late-placement"]["steps"] if step.get("id") == "place")
-    place["env"]["ADMISSION_XCODE_APP"] = "${{ inputs.pr_xcode_app }}"
-    reported = {line.split(":", 1)[0] for line in product_consumer_route_violations(workflow)}
-    assert {"cli-product-tests"} <= reported, reported
 
 
 def test_product_consumer_guard_follows_a_new_admission_route() -> None:
@@ -5815,10 +5778,8 @@ def test_package_lane_routing_leaves_the_full_suite_jobs_alone() -> None:
         for job in yaml.safe_load(workflow)["jobs"]
         if "inputs.full_suite == 'true'" in workflow_job_block(job, MACOS_WORKFLOW)
     }
-    # admission-placement restates compile admission's condition, so it runs
-    # only when admission does.
     assert gated_jobs == full_suite_only | {
-        "swift-package-tests", "macos-compile-admission", "admission-placement", "cli-product-tests"
+        "swift-package-tests", "macos-compile-admission", "cli-product-tests"
     }, gated_jobs
     # Package routing must not independently request the shell regressions.
     cli_condition = next(
