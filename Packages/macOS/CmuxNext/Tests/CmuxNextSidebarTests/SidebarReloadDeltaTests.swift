@@ -121,8 +121,16 @@ import Testing
         shown("a member created", rows: 42) { model.setSections(Self.sections(top: top, a: a, b: b)) }
         a.remove(at: 7)
         shown("a member closed", rows: 41) { model.setSections(Self.sections(top: top, a: a, b: b)) }
+        // A member's own content, every member in its place: the set is shown as a patch of that row, so the list does
+        // not reload at all and no row is laid out by either road (this suite's first run: `list_reloads` 0 at both
+        // sizes, where this test had wrongly asked for one delta reload of the group's 41 rows).
         a[3] = Self.ws("a2", title: "another title") // the fourth member, as the moves above left the group
-        shown("a member's own content", rows: 41) { model.setSections(Self.sections(top: top, a: a, b: b)) }
+        let patched = Self.counts {
+            model.setSections(Self.sections(top: top, a: a, b: b))
+            sidebar.renderNow()
+        }
+        #expect(Self.showsTheModel(sidebar), "a member's own content: the list shows another layout than the full pass")
+        #expect(patched["list_reloads"] == 0 && patched["layout_rows"] == 0, "a member's own content at \(loose) loose rows: \(patched)")
         b.append(a.removeLast())
         shown("a member moved to another group", rows: 40 + 12) { model.setSections(Self.sections(top: top, a: a, b: b)) }
         // Three sets before one reload (the list held the first two): the list shows a layout three sets old.
