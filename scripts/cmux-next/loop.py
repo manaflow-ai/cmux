@@ -343,7 +343,8 @@ def cmd_status(args) -> int:
         lease = s.get("lease") or {}
         held = (f"LEASED {lease.get('holder')} ({lease.get('id')}, {int(lease.get('expires_at', 0) - time.time())} s left)"
                 if lease and not lease.get("lapsed") else None)
-        print(f"{s['host']}/{s['slot']}  {held or ('BUSY ' + str(s.get('owner')) if s.get('busy') else 'free')}  "
+        unhealthy = "UNHEALTHY " + "; ".join(s["unhealthy"]) if s.get("unhealthy") else None
+        print(f"{s['host']}/{s['slot']}  {held or ('BUSY ' + str(s.get('owner')) if s.get('busy') else unhealthy or 'free')}  "
               f"{s.get('branch')} @ {str(s.get('sha'))[:12]} (built {str(s.get('built_sha'))[:12]})  "
               f"last: {last.get('rung')} {last.get('total_s')} s  load {s.get('load')}")
     return 0
@@ -396,7 +397,8 @@ def split_lease(lease_id: str) -> tuple[str, str, str]:
 
 def lease_free(s: dict, now: float) -> bool:
     lease = s.get("lease")
-    return bool(s.get("slot") and s.get("ready")) and (not lease or (lease.get("expires_at") or 0) <= now)
+    return (bool(s.get("slot") and s.get("ready")) and s.get("state") != "unhealthy" and not s.get("unhealthy")
+            and (not lease or (lease.get("expires_at") or 0) <= now))
 
 
 def cmd_lease(args) -> int:
@@ -1772,20 +1774,73 @@ def window_title(slot: str) -> str:
     return f"cmux warm {slot}"
 
 
+# loop.py travels alone: warm-slot fetches this one file, and `remote` installs it on the slot Mac as
+# ~/.cache/cmux-loop/loop-HASH.py, so no scripts/measure/ sits beside it there. Reading the gate by its repo-relative
+# path made every lease die after the build with FileNotFoundError ~/.cache/measure/unattended_capture.py while the
+# slot read free (2026-12-09). The sibling gate answers when it is there (a checkout); otherwise this file's copy of
+# its rule does (tests/test_loop_lease.py's StandaloneCopy holds the two equal and runs loop.py alone).
+_CAPTURE_BYPASS_KEY = "forceBypassScreenCaptureAlert"
+_CAPTURE_MANAGED = Path("/Library/Managed Preferences/com.apple.applicationaccess.plist")
+
+
+def capture_gate_path() -> Path | None:
+    """scripts/measure/unattended_capture.py beside this file's checkout, or None when this copy travels alone."""
+    parents = SCRIPT.parents
+    gate = parents[1] / "measure/unattended_capture.py" if len(parents) > 1 else None
+    return gate if gate is not None and gate.is_file() else None
+
+
+def capture_refusal_inline(environ=None, managed: Path = _CAPTURE_MANAGED) -> str | None:
+    """unattended_capture.capture_refusal's rule, for a loop.py without scripts/measure/ beside it."""
+    import plistlib
+    env = os.environ if environ is None else environ
+    if (env.get("CMUX_CAPTURE_ATTENDED") or "").strip() == "1":
+        return None
+    if not any((env.get(name) or "").strip() not in ("", "0", "false") for name in ("CMUX_CI_JOB_ID", "GITHUB_ACTIONS", "CI")):
+        return None
+    try:
+        with Path(managed).open("rb") as stream:
+            if plistlib.load(stream).get(_CAPTURE_BYPASS_KEY) is True:
+                return None
+    except (OSError, ValueError, plistlib.InvalidFileException, AttributeError):
+        pass
+    return (f"unattended Mac without the MDM {_CAPTURE_BYPASS_KEY} restriction: a ScreenCaptureKit capture would leave "
+            f"macOS's screen-capture acknowledgement up with nobody to answer it (set CMUX_CAPTURE_ATTENDED=1 when a person "
+            "watches this screen)")
+
+
 def capture_refusal() -> str | None:
     """scripts/measure/unattended_capture.py's verdict: on an unattended Mac without the MDM screen-capture bypass,
     a Computer Use capture leaves macOS's acknowledgement up with nobody to answer it."""
+    gate = capture_gate_path()
+    if gate is None:
+        return capture_refusal_inline()
     import importlib.util
-    gate = Path(__file__).resolve().parents[1] / "measure/unattended_capture.py"
     spec = importlib.util.spec_from_file_location("unattended_capture", gate)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.capture_refusal()
 
 
+def slot_unmet(p, state: dict) -> list[str]:
+    """What a lease of this slot needs and this Mac lacks. A ready slot with any reads `unhealthy` in status, never
+    free, and `lease` refuses it before taking the lease or building (exit 4: the caller tries the next slot)."""
+    unmet = []
+    if not (p["checkout"] / "scripts/cmux-next/side-instance.sh").is_file():
+        unmet.append(f"no scripts/cmux-next/side-instance.sh in {p['checkout']}")
+    try:
+        capture_refusal()
+    except Exception as e:  # noqa: BLE001 - any failure of the gate is the reason the lease would die later
+        unmet.append(f"the capture gate does not load ({type(e).__name__}: {e})"[:300])
+    return unmet
+
+
 def shot(p, slot: str, out_png: str) -> dict:
     t = time.monotonic()
-    refused = capture_refusal()
+    try:
+        refused = capture_refusal()
+    except Exception as e:  # noqa: BLE001 - a broken gate skips the capture; it never takes the lease down
+        refused = f"capture gate failed ({type(e).__name__}: {e})"[:300]
     if refused:
         return {"ok": False, "path": out_png, "seconds": 0.0, "detail": refused, "skipped": True}
     res = side(p, "cli", side_name(slot), "--", "computer-use", "screenshot", "--out", out_png, "--window",
@@ -1843,6 +1898,12 @@ def remote_lease(args) -> int:
     out: dict = {"ok": False, "slot": args.slot, "side": side_name(args.slot), "window": window_title(args.slot)}
     if not state.get("ready"):
         out["error"] = f"slot-{args.slot} is not set up"
+        print(json.dumps(out))
+        return EXIT_NONE_FREE
+    unmet = slot_unmet(p, state)
+    if unmet:
+        out.update(error=f"slot-{args.slot} is unhealthy: {'; '.join(unmet)}", unhealthy=unmet,
+                   next=f"scripts/cmux-next/loop setup HOST --slot {args.slot} (repairs it), or lease another slot")
         print(json.dumps(out))
         return EXIT_NONE_FREE
     now = time.time()
@@ -1910,7 +1971,8 @@ def remote_lease(args) -> int:
         out["shows_note"] = ("the app runs an older build with this commit's live patches or web code on top"
                              if applied.get("rung") in ("swift-live", "web-live", "rust-swap", "none") else
                              "the app's CMUXCommit is not the leased commit")
-    out["ok"] = bool(applied.get("ok") and h["ok"] and s["ok"])
+    # A capture the unattended-Mac gate skipped proves nothing either way; it does not fail a lease that built and answers.
+    out["ok"] = bool(applied.get("ok") and h["ok"] and (s["ok"] or s.get("skipped")))
     if args.release:
         # RFD 0152's Release row: that commit's published Release app beside the slot's (`cmux app try REF --beside`;
         # it never builds here, an open PR's head goes into a NIGHTLY copy instead).
@@ -1998,8 +2060,11 @@ def remote_status(args) -> int:
         if lease:
             lease["lapsed"] = (lease.get("expires_at") or 0) <= time.time()
         state["lease"] = lease
+        unmet = slot_unmet(p, state) if state.get("ready") else []
+        state["unhealthy"] = unmet or None
         state["state"] = ("leased" if lease and not lease["lapsed"] else
-                          "busy" if state.get("busy") else "free" if state.get("ready") and state["running"] is not False
+                          "busy" if state.get("busy") else "unhealthy" if unmet else
+                          "free" if state.get("ready") and state["running"] is not False
                           else "down" if state.get("ready") else "setup")
         state["mode"] = MODES.get((state.get("last") or {}).get("rung") or "", "incremental")
         state["app_path"] = state.get("app")
