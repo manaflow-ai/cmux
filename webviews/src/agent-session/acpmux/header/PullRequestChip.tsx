@@ -60,22 +60,22 @@ export function PullRequestChip({
   return (
     <>
       {!anchored && (
-      <button
-        ref={(element) => {
-          buttonRef.current = element;
-          setButton(element);
-        }}
-        type="button"
-        className="acpmux-header-tool acpmux-header-pr"
-        data-state={pullRequest.state}
-        data-checks={checks.state}
-        data-finish={finish}
-        aria-label={label}
-        {...trigger}
-      >
-        <Icon name="git.pullrequest" size={14} />#{number}
-        {finish === "merged" && <FinishBurst />}
-      </button>
+        <button
+          ref={(element) => {
+            buttonRef.current = element;
+            setButton(element);
+          }}
+          type="button"
+          className="acpmux-header-tool acpmux-header-pr"
+          data-state={pullRequest.state}
+          data-checks={checks.state}
+          data-finish={finish}
+          aria-label={label}
+          {...trigger}
+        >
+          <Icon name="git.pullrequest" size={14} />#{number}
+          {finish === "merged" && <FinishBurst />}
+        </button>
       )}
       <Popover
         key={anchored?.seq}

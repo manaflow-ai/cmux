@@ -34,14 +34,20 @@ public import Foundation
     private var offeredNativeRowTools: Bool?
     /// Only a shared page host has the return event stream needed by native controls.
     var supportsNativeTools = false
-    /// Native Swift header tools in the pane's tab strip (``PaneToolbarView``): on in Flat, the default Window Style,
-    /// when the page uses the shared page host and `chrome.tabs.nativeRowTools` is on. They lay out in the same AppKit
-    /// pass as a divider or pane resize, so they move with it (Leo 2026-12-08: "get them to resize and move faster and
-    /// be more responsive when i move the dividers"). Shell and Connected Tab Sheet keep React's in-card header.
-    public var nativeToolsEnabled: Bool { !CornerFlush.isShellActive && supportsNativeTools && ChromeTunables.nativeRowTools.value }
-    /// In Shell Islands (Shell / Connected Tab Sheet), keep the chat inside the rounded card below the tab strip, its
-    /// React header tools in the card (#77306).
-    private var keepsHeaderInCard: Bool { CornerFlush.isShellActive }
+    /// Native Swift header tools in the pane's tab strip (``PaneToolbarView``), in every window style (Flat, Shell and
+    /// Connected Tab Sheet alike), when the page uses the shared page host and `chrome.tabs.nativeRowTools` is on. They
+    /// lay out in the same AppKit pass as a divider or pane resize, so they move with it (Leo 2026-12-08: "get them to
+    /// resize and move faster and be more responsive when i move the dividers"), and sit at the pane's top right in
+    /// every style (Leo 2026-12-09: "for that window style, let's also move the buttons to the top right, just like the
+    /// flat style. cuz then the buttons in swift in top right will be good.").
+    public var nativeToolsEnabled: Bool { supportsNativeTools && ChromeTunables.nativeRowTools.value }
+    /// Shell Islands (Shell / Connected Tab Sheet) with no native tools (an old page host, the tunable off): the chat
+    /// stays inside the rounded card below the tab strip, its React header tools in the card (#77306), and never
+    /// shares the tab row. With native tools every style takes the same path: the chat below the strip, its tools the
+    /// pane's buttons.
+    private var keepsHeaderInCard: Bool { Self.keepsHeaderInCard(nativeTools: nativeToolsEnabled) }
+    /// The one Shell rule, read by the chat's row and a launch frame's stand-in alike.
+    static func keepsHeaderInCard(nativeTools: Bool) -> Bool { !nativeTools && CornerFlush.isShellActive }
 
     /// The page loaded again and has not reported since: its tools keep their place in the row until it does
     /// (``sharedWidth(zoom:)``). A report, 0 included, ends it.
@@ -148,8 +154,9 @@ public import Foundation
     ///   below the tab strip (`shares = false`, zero `nativeHoles`, zero `holeFill`, `height: 0`),
     ///   and React receives `nativeRowTools: true` so it publishes its tools to Swift's `PaneToolbarView`
     ///   and omits its in-page `<header>` chrome.
-    /// - Shell / Connected Tab Sheet (`keepsHeaderInCard`) or no top strip (`height == 0`): the chat
-    ///   sits below the tab strip with `nativeRowTools: false`, so React renders its own in-card header.
+    /// - Shell / Connected Tab Sheet with native tools: the same as Flat. Without them (`keepsHeaderInCard`), or with
+    ///   no top strip (`height == 0`): the chat sits below the tab strip with `nativeRowTools: false`, so React renders
+    ///   its own (in-card) header.
     public static func offer(points height: CGFloat, trailingInset: CGFloat, to view: AgentPaneView) {
         let zoom = max(0.25, view.page.map { CGFloat($0.pageZoom) } ?? view.webView.pageZoom)
         let row = view.model.tabRow
@@ -290,7 +297,8 @@ extension PaneTabRowSharing where Self: AgentPaneView {
     /// Itself for a frame of the pane's whole size (±2 pt of pixel rounding): the chat's own view at quit, sharing the
     /// row. A frame of another size was taken below the strip or in another layout, and leaves the row to the strip.
     public func sharer(paneSize: CGSize, imageSize: CGSize?) -> PaneTabRowSharing? {
-        guard !CornerFlush.isShellActive, !ChromeTunables.nativeRowTools.value else { return nil }
+        let nativeTools = ChromeTunables.nativeRowTools.value
+        guard !nativeTools, !AgentPaneTabRow.keepsHeaderInCard(nativeTools: nativeTools) else { return nil }
         guard let imageSize, abs(imageSize.width - paneSize.width) <= 2, abs(imageSize.height - paneSize.height) <= 2 else { return nil }
         return self
     }

@@ -41,6 +41,7 @@ import {
   chatContentOverflow,
   SIDE_PANEL,
   sessionInfoTopOffset,
+  nativeSessionInfoTop,
   type PaneRoom,
   paneRoom,
   DISMISS_KEEPERS,
@@ -76,13 +77,8 @@ const columnSliding = (shell: HTMLElement) => {
 
 /// AppKit's top in page CSS pixels, below the same header or shared tab row as the web panel.
 function nativeTop(shell: HTMLElement | null | undefined, tabRowHeight: number, nativeRowTools = false): number {
-  const shellTop = Math.max(0, shell?.getBoundingClientRect().top ?? 0);
-  if (tabRowHeight > 0) return shellTop + tabRowHeight;
-  if (shell) {
-    const header = Number.parseFloat(getComputedStyle(shell).getPropertyValue("--acpmux-header-height"));
-    if (Number.isFinite(header)) return shellTop + header;
-  }
-  return shellTop + (nativeRowTools ? 0 : 28);
+  const header = shell ? Number.parseFloat(getComputedStyle(shell).getPropertyValue("--acpmux-header-height")) : NaN;
+  return nativeSessionInfoTop(shell?.getBoundingClientRect().top ?? 0, tabRowHeight, header, nativeRowTools);
 }
 
 /// Composer stack height (`.acpmux-dock` in `shell`) while `on`: from its highest child's top to the
@@ -365,7 +361,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   const dockHeight = useDockHeight(shell, drawn && stopsAboveComposer);
   const tabRow = useTabRow();
   const tabRowHeight = tabRow.height;
-  const sessionInfoTop = sessionInfoTopOffset(tabRowHeight);
+  const sessionInfoTop = sessionInfoTopOffset(tabRowHeight, tabRow.nativeRowTools === true);
   const [measuredNativeTop, setMeasuredNativeTop] = useState(() =>
     nativeTop(shell, tabRowHeight, tabRow.nativeRowTools === true),
   );

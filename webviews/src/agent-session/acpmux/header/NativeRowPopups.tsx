@@ -21,9 +21,19 @@ export function useNativeRowPopup(): NativeRowPopupRequest | null {
 export function nativeRowPopupAnchor(rect: NativeRowPopupRect) {
   const bottom = rect.y + rect.height;
   const top = Math.max(0, bottom - 1);
-  return {
-    getBoundingClientRect: () => new DOMRect(rect.x, top, rect.width, Math.max(1, bottom - top)),
+  const height = Math.max(1, bottom - top);
+  // A plain rect: what Floating UI reads of a virtual element (a DOMRect needs a DOM).
+  const box = {
+    x: rect.x,
+    y: top,
+    left: rect.x,
+    top,
+    width: rect.width,
+    height,
+    right: rect.x + rect.width,
+    bottom: top + height,
   };
+  return { getBoundingClientRect: () => ({ ...box, toJSON: () => box }) as DOMRect };
 }
 
 /// Closes the popup as the host must hear it: Escape gives the keyboard back to the button; a pick or a press outside
