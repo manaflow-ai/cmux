@@ -51,6 +51,9 @@ SHARED_NIGHTLY_GROUPS = {
     # A newer run's pending matrix job replacing an older one only withholds the older build (its waits fail closed);
     # the newer build is the one checked, so no backlog of stale checks builds up on the one host.
     "macos-matrix-nightly": "macos-matrix-vm-host",
+    # The source admission job only admits a build sha (queue: max, one group per sha) and builds nothing:
+    # a newer run queued behind it for the same sha waits its turn.
+    "admit-nightly-next-source": "nightly-next-source-admission-",
 }
 
 

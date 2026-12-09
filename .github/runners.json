@@ -291,7 +291,10 @@
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "auto-resume-nightly-notarization.yml#generate-deltas": "apple-app-build",
+    "auto-resume-nightly-notarization.yml#generate-deltas": {
+      "class": "apple-app-build",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "auto-resume-nightly-notarization.yml#staple-outer": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
