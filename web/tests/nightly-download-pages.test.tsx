@@ -133,11 +133,18 @@ describe("nightly download pages", () => {
   test("/next leads with the live cmux NEXT window, with the hero capture for no-JS visitors", () => {
     const html = render(NextNightlyPage, "en");
     const label = withNextEditionName(enMessages.next.landing.heroAlt);
-    // One labelled image for assistive tech; the animated window inside is hidden from it.
-    expect(html).toContain(`class="cmux-demo" data-ui="system" role="img" aria-label="${label}"`);
-    expect(html).toContain('class="stage" aria-hidden="true"');
-    // The first frame is the hero capture's window: its workspaces and the git tab.
-    for (const text of ["web app", "api server", "release notes", "Launch", "Product"]) {
+    // Interactive cmux NEXT window region with keyboard/screen-reader access.
+    expect(html).toContain(`class="cmux-demo" data-ui="system" role="region" aria-label="${label}"`);
+    expect(html).toContain('class="stage cm-stage"');
+    // The initial interactive frame matches cmux NEXT's live split workspace.
+    for (const text of [
+      "Chief",
+      "Fix rate limiter race",
+      "eu-west staging",
+      "PR #418 · rate-limit",
+      "git diff",
+      "Opus 5.5",
+    ]) {
       expect(html).toContain(`>${text}<`);
     }
     // Without JavaScript the real capture shows instead.
