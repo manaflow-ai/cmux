@@ -52,6 +52,10 @@ final class TerminalFramePresenter {
     static let passOrder: CFIndex = 1_999_999
     /// Refreshes a terminal whose bounds changed without a present is watched for its frame.
     static let watchLimit = 240
+    /// Passes a size drawn ahead waits for its terminal's first frame (``TerminalSurfaceView/showsNoFrame``): the commit
+    /// after a pass shows that frame, and one more pass is for a display pass that had nothing to draw yet. A size that
+    /// still waits then is dropped, and the terminal's next placement asks its own.
+    static let firstFramePasses = 2
     /// What the presenters did, cumulative (diagnostics and tests).
     struct Stats: Equatable {
         var passes = 0
@@ -66,8 +70,10 @@ final class TerminalFramePresenter {
         /// Passes that kept a zooming terminal's drawn frame of its new size for its program's repaint
         /// (``keepsForRepaint(_:of:age:)``).
         var repaintKeeps = 0
-        /// Sizes drawn ahead of a spring's next refresh (``TerminalSurfaceView/applyAhead()``).
+        /// Sizes drawn ahead of a spring's next refresh (``TerminalSurfaceView/applyAhead(unshown:)``).
         var drawnAhead = 0
+        /// Passes that kept a size drawn ahead back because its terminal showed no frame yet (``firstFramePasses``).
+        var firstFrameWaits = 0
         var longestPass: Duration = .zero
     }
 
@@ -78,6 +84,8 @@ final class TerminalFramePresenter {
         weak var view: TerminalSurfaceView?
         /// The refresh it was made in: its group.
         var epoch: UInt64
+        /// A size drawn ahead: the passes it has waited for its terminal's first frame (``firstFramePasses``).
+        var firstFrameWaits = 0
     }
 
     private struct Watch {
@@ -98,7 +106,8 @@ final class TerminalFramePresenter {
     private var commits: [ObjectIdentifier: Watch] = [:]
     private var epoch: UInt64 = 0
     /// Terminals whose spring's next size goes to Ghostty after this turn's pass (``drawAhead(_:)``); one whose frame
-    /// still waits keeps its entry until that frame lands.
+    /// still waits keeps its entry until that frame lands, and one that shows no frame yet until its first frame shows
+    /// (``firstFramePasses``).
     private var aheads: [ObjectIdentifier: Request] = [:]
     /// Terminals' grid-report windows that end at a refresh (``TerminalGridReportCoalescer/frameTicked()``).
     private var gridReports: [ObjectIdentifier: GridReports] = [:]
@@ -146,7 +155,7 @@ final class TerminalFramePresenter {
     }
 
     /// `view`'s spring gives it a new size at the next refresh: the size goes to Ghostty after this turn's pass, once this
-    /// refresh's frame is presented (``TerminalSurfaceView/applyAhead()``).
+    /// refresh's frame is presented (``TerminalSurfaceView/applyAhead(unshown:)``).
     func drawAhead(_ view: TerminalSurfaceView) {
         aheads[ObjectIdentifier(view)] = Request(view: view, epoch: epoch)
         armPass()
@@ -318,8 +327,16 @@ final class TerminalFramePresenter {
             // Its frame of this refresh still waits: the next size goes once that frame lands (a newer one wanted at it
             // would drop the frame).
             guard view.frameOwnership.inFlight == nil else { continue }
+            // Nothing of it shows yet: Ghostty shows a first frame itself, at the size it has then. The size goes once
+            // that frame shows (the commit after this pass, usually), never before it.
+            let unshown = view.showsNoFrame
+            if unshown, ahead.firstFrameWaits < Self.firstFramePasses {
+                aheads[id]?.firstFrameWaits += 1
+                stats.firstFrameWaits += 1
+                continue
+            }
             aheads[id] = nil
-            view.applyAhead()
+            view.applyAhead(unshown: unshown)
             if view.frameOwnership.ahead != nil { stats.drawnAhead += 1 }
         }
         if requests.isEmpty, aheads.isEmpty { passObserver = nil }
