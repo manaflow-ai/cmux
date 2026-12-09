@@ -48,6 +48,7 @@ import email.utils
 import http.client
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -62,7 +63,7 @@ import urllib.request
 # down. Feed read failures warn; GitHub failures mark health unavailable.
 TRANSPORT = (OSError, http.client.HTTPException)
 
-sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import github_api  # noqa: E402
 
 # Exit status is part of the workflow's durable health signal.  A stale feed
