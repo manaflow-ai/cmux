@@ -17,7 +17,7 @@ import {
 } from "../shared/codexClassNames";
 import { insertComposerToken } from "../shared/composerTokens";
 import { isComposingEnter } from "../shared/keyboard";
-import { renderMarkdownFragment, renderPlainTextHTML } from "../shared/markdown";
+import { renderMarkdownFragment, renderPlainTextFragment } from "../shared/markdown";
 import { codexModelLabel, providerBadgeLabel } from "../shared/providerDisplay";
 import {
   formatRateLimitPercent,
@@ -413,7 +413,8 @@ function updateTranscriptTurn(row: HTMLDivElement, entry: TranscriptEntry): void
     case "user": {
       row.className = "codex-user-turn group flex w-full flex-col items-end justify-end gap-1";
       const text = row.querySelector(".text-size-chat");
-      (text ?? row).innerHTML = renderPlainTextHTML(entry.text);
+      const target = text ?? row;
+      target.replaceChildren(renderPlainTextFragment(entry.text, target.ownerDocument));
       break;
     }
     case "assistant": {
@@ -436,7 +437,7 @@ function updateTranscriptTurn(row: HTMLDivElement, entry: TranscriptEntry): void
       const content = row.firstElementChild as HTMLDivElement | null;
       if (content) {
         content.className = "codex-notice-content text-size-chat-sm";
-        content.innerHTML = renderPlainTextHTML(entry.text);
+        content.replaceChildren(renderPlainTextFragment(entry.text, content.ownerDocument));
       }
       break;
     }
@@ -446,7 +447,7 @@ function updateTranscriptTurn(row: HTMLDivElement, entry: TranscriptEntry): void
       if (entry.output) {
         const output = document.createElement("pre");
         output.className = "codex-tool-activity-output text-size-chat-sm";
-        output.innerHTML = renderPlainTextHTML(entry.output);
+        output.replaceChildren(renderPlainTextFragment(entry.output, output.ownerDocument));
         row.append(output);
       }
       break;
@@ -470,13 +471,13 @@ function activityContentElement(entry: TranscriptEntry): HTMLDivElement {
 
   const action = document.createElement("span");
   action.className = "codex-tool-activity-action";
-  action.innerHTML = renderPlainTextHTML(entry.text);
+  action.replaceChildren(renderPlainTextFragment(entry.text, action.ownerDocument));
   text.append(action);
 
   if (entry.detail) {
     const detail = document.createElement("span");
     detail.className = "codex-tool-activity-detail";
-    detail.innerHTML = ` ${renderPlainTextHTML(entry.detail)}`;
+    detail.replaceChildren(renderPlainTextFragment(` ${entry.detail}`, detail.ownerDocument));
     text.append(detail);
   }
 

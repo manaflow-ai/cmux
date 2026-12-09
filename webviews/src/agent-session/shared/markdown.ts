@@ -105,10 +105,6 @@ export function escapeMarkdownRawHTML(source: string): string {
   return output;
 }
 
-export function renderPlainTextHTML(source: string): string {
-  return escapeTextHTML(source).replace(/\n/g, "<br>");
-}
-
 export function renderPlainTextFragment(source: string, targetDocument: Document = document): DocumentFragment {
   const fragment = targetDocument.createDocumentFragment();
   const lines = source.split("\n");

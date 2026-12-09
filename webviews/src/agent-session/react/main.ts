@@ -29,7 +29,7 @@ import {
   initialFooterCollapseState,
   type FooterCollapseState,
 } from "../shared/footerCollapse";
-import { renderMarkdownFragment, renderPlainTextHTML } from "../shared/markdown";
+import { renderMarkdownFragment } from "../shared/markdown";
 import { promptTextWithAttachments } from "../shared/promptAttachments";
 import { promptTextWithAutoContext } from "../shared/promptMentions";
 import { promptTextWithPlanMode } from "../shared/promptModes";
@@ -73,6 +73,12 @@ import {
 } from "./proseMirrorPromptEditor";
 
 const h = React.createElement;
+
+// Keep untrusted transcript text in React text nodes; only line breaks become elements.
+function plainTextChildren(text: string): React.ReactNode[] {
+  return text.split("\n").flatMap((line, index) =>
+    index === 0 ? [line] : [h("br", { key: index }), line]);
+}
 
 const USER_MESSAGE_COLLAPSED_LINE_COUNT = 20;
 const SHELL_OUTPUT_TOP_FADE_STYLE: React.CSSProperties = {
@@ -1094,10 +1100,7 @@ const TranscriptTurn = React.memo(function TranscriptTurn({
       return h(
         "div",
         { className: `codex-notice-turn ${entry.tone ?? "warning"}` },
-        h("div", {
-          className: "codex-notice-content text-size-chat-sm",
-          dangerouslySetInnerHTML: { __html: renderPlainTextHTML(entry.text) },
-        }),
+        h("div", { className: "codex-notice-content text-size-chat-sm" }, ...plainTextChildren(entry.text)),
       );
     case "activity":
       return h(ToolActivityTurn, { copy, entry });
@@ -1193,15 +1196,9 @@ function ToolActivityTurn({ copy, entry }: { copy?: AgentSessionCopy; entry: Tra
         className:
           "codex-tool-activity-text shrink overflow-hidden [mask-image:linear-gradient(to_right,black_calc(100%_-_0.25rem),transparent)] [mask-repeat:no-repeat] pr-1 group-hover/collapsed-tool-activity:text-token-foreground",
       },
-      h("span", {
-        className: "codex-tool-activity-action",
-        dangerouslySetInnerHTML: { __html: renderPlainTextHTML(entry.text) },
-      }),
+      h("span", { className: "codex-tool-activity-action" }, ...plainTextChildren(entry.text)),
       entry.detail
-        ? h("span", {
-            className: "codex-tool-activity-detail",
-            dangerouslySetInnerHTML: { __html: ` ${renderPlainTextHTML(entry.detail)}` },
-          })
+        ? h("span", { className: "codex-tool-activity-detail" }, ...plainTextChildren(` ${entry.detail}`))
         : null,
     ),
   );
@@ -1292,8 +1289,7 @@ function ToolActivityTurn({ copy, entry }: { copy?: AgentSessionCopy; entry: Tra
                     "codex-tool-activity-output vertical-scroll-fade-mask [--edge-fade-distance:2rem] box-border flex flex-col gap-1.5 overflow-x-auto overflow-y-auto whitespace-pre p-2 font-vscode-editor font-medium text-size-code-sm text-token-description-foreground max-h-[140px]",
                   onScroll: handleOutputScroll,
                   ref: outputRef,
-                  dangerouslySetInnerHTML: { __html: renderPlainTextHTML(entry.output) },
-                }),
+                }, ...plainTextChildren(entry.output)),
                 outputFadeEdges.top
                   ? h("div", {
                       "aria-hidden": true,
@@ -1643,8 +1639,7 @@ function UserMessageText({ copy, text }: { copy?: AgentSessionCopy; text: string
     h("div", {
       className: "codex-user-message-content text-size-chat relative w-full min-w-0 mb-px",
       "data-collapsed": isCollapsed ? "true" : undefined,
-      dangerouslySetInnerHTML: { __html: renderPlainTextHTML(text) },
-    }),
+    }, ...plainTextChildren(text)),
     shouldCollapse
       ? h(
           "button",
