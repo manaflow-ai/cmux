@@ -9,9 +9,11 @@ import UIKit
 /// this phone's disk, or one whose rows are being measured, shows it only once the wait has
 /// lasted ``diskDelay``: those are a few milliseconds, and a spinner for them would only blink.
 ///
-/// Each is a plain view over the list's content, in space the layout already keeps (the session
-/// line's bottom padding or the place kept for it, the gap under the last row, the room kept
-/// for turns not held): no row, no cell, no item, so it moves and resizes nothing.
+/// Each is a plain view over the list's content, in a block the layout keeps at that edge for as
+/// long as turns can still come from it (`ChatTranscriptList.keepEdgeBlocks`): ``outer`` of
+/// space, the spinner, ``inner`` of space, then the first (or last) row. No row, no cell, no
+/// item, so it moves and resizes nothing; a page that lands goes in on the far side of the
+/// block with the reader's rows held.
 @MainActor
 final class ChatEdgeSpinners {
     /// What an edge waits for.
@@ -27,10 +29,15 @@ final class ChatEdgeSpinners {
 
     /// A wait on this phone shorter than this shows nothing.
     static let diskDelay: Double = 0.3
-    /// The spinner's side: `CmuxSpinnerScale.inline`, which fits the 20 pt under the session line.
-    static let side: CGFloat = 14
-    /// The least free space, in points, a spinner is drawn in.
-    static let space: CGFloat = 20
+    /// The spinner's side.
+    static let side: CGFloat = 20
+    /// Space between the spinner and the rows' first (or last) content.
+    static let inner: CGFloat = 94
+    /// Space on the spinner's other side, to the end of the list. At rest the list's top inset ends
+    /// about 15 pt under the header's buttons, so the spinner rests 80 pt under them.
+    static let outer: CGFloat = 65
+    /// The whole block: ``outer``, the spinner, ``inner``.
+    static let block: CGFloat = outer + side + inner
 
     @MainActor private final class State {
         // placeholder-ok: turns that are not on this phone have nothing cached to stand in for them

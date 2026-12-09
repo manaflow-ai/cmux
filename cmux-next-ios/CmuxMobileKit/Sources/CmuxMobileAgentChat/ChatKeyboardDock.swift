@@ -1432,7 +1432,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             view.layoutIfNeeded()
             // The top of the rows held: with room kept above them for turns not held
             // (`ChatListLength`), the jump still goes to the oldest row there is, not into the room.
-            scroll(to: CGPoint(x: 0, y: list.layout.room.before - pinnedTop), animated: animated)
+            scroll(to: CGPoint(x: 0, y: list.topRest - pinnedTop), animated: animated)
             // Turns before the first one shown are still to come: the jump goes on to them.
             topIntent = list.readOlderForTop()
             topIntentOldest = list.oldestTurnShown
@@ -1462,7 +1462,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             topIntent = false
             return
         }
-        let top = list.layout.room.before - pinnedTop
+        let top = list.topRest - pinnedTop
         let oldest = list.oldestTurnShown
         if oldest != topIntentOldest, scrollView.contentOffset.y > top + 0.5 {
             // No animation: the rows that were at the top a moment ago are a page below now.
@@ -1483,7 +1483,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private func landAtTop() {
         view.setNeedsLayout()
         view.layoutIfNeeded()
-        UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: list.layout.room.before - pinnedTop) }
+        UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: list.topRest - pinnedTop) }
         lastOffsetY = scrollView.contentOffset.y
         updateJump()
     }

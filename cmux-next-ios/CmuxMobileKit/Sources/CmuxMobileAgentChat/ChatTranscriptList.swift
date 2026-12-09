@@ -809,6 +809,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let lookup = ChatRowLookup(context: ChatRowContext(store: store, surface: surface, turns: source.turns))
         self.lookup = lookup
         builder = ChatTranscriptBuilder(diffs: store.diffs, mode: source.mode)
+        builder.hidesLineWhileOlder = steady != nil && source.pagesHistory
         builder.turnRows = source.turnRows
         let layout = ChatTranscriptLayout()
         self.layout = layout
@@ -872,6 +873,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         source = .chat(store)
         lookup.context = ChatRowContext(store: store, surface: surface, turns: source.turns)
         builder = ChatTranscriptBuilder(diffs: store.diffs, mode: source.mode)
+        builder.hidesLineWhileOlder = steady != nil && source.pagesHistory
         rows = [:]
         revisions.removeAll()
         lookup.layouts.reset()
@@ -1048,12 +1050,50 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
     }
 
+    /// The block of room kept at each edge turns can still come from (`ChatEdgeSpinners.block`):
+    /// before the first row while older turns are on the Mac, on disk or waiting for their heights,
+    /// after the last while newer ones are on disk or waiting. It is room, not a row, and it is set
+    /// only here, inside a reload, which holds the reader's rows.
+    ///
+    /// The top block goes when the chat's first turn is in the list. A reader who is looking at
+    /// the block then, with fewer rows gone in above them than the block is tall, has no offset to
+    /// be held by: what is missing stays as room until a later reload can take it.
+    func keepEdgeBlocks(older waitingAbove: Bool, newer waitingBelow: Bool, anchors: [(id: String, top: CGFloat)], offset: CGFloat) {
+        guard steady != nil, source.pagesHistory else { return }
+        let older = store.hasEarlierHistory || waitingAbove
+        let newer = store.newerOnDisk > 0 || waitingBelow
+        let first = layout.items.first?.gap ?? 0
+        let before = older ? ChatEdgeSpinners.block - first : 0
+        let after = newer ? max(0, ChatEdgeSpinners.block - layout.trailingGap) : 0
+        if length != nil {
+            // As long as the whole chat: the room for the turns not held is the block, and more.
+            layout.room = (max(layout.room.before, before), max(layout.room.after, after))
+            return
+        }
+        var room = (before: max(0, before), after: after)
+        if !older, layout.room.before > 0 {
+            layout.room.before = 0
+            if let held = anchors.first(where: { layout.top(of: $0.id) != nil }), let top = layout.top(of: held.id) {
+                let lowest = -collectionView.adjustedContentInset.top
+                room.before = min(ChatEdgeSpinners.block, max(0, lowest - (offset + top - held.top)).rounded(.up))
+            }
+        }
+        layout.room = room
+    }
+
+    /// Where the list rests at its top: the rows' top, with the paging block in sight above them
+    /// while it is kept.
+    var topRest: CGFloat {
+        let before = layout.room.before
+        guard steady != nil, source.pagesHistory, store.hasEarlierHistory || steadyWaitingTurns > 0 else { return before }
+        return max(0, before - ChatEdgeSpinners.block + (layout.items.first?.gap ?? 0))
+    }
+
     /// The spinner at the edge a page is waited for (`ChatEdgeSpinners`): at once for a page the
     /// Mac reads, after `ChatEdgeSpinners.diskDelay` for one off this phone's disk or one whose
-    /// rows are being measured. Each sits in space the layout keeps already: the session line's
-    /// bottom padding (or the place kept for the line while a page waits above), the gap under
-    /// the last row, and, where the list is as long as the whole chat (`ChatListLength`) and the
-    /// reader is over the room kept for turns not held, the middle of what they see.
+    /// rows are being measured. Each sits in its edge's block (`keepEdgeBlocks`), and, where the
+    /// list is as long as the whole chat (`ChatListLength`) and the reader is over the room kept
+    /// for turns not held, in the middle of what they see.
     func placeEdgeSpinners() {
         let list = collectionView
         guard source.pagesHistory, loaded, !surface.holdsTranscript, !shownIDs.isEmpty else {
@@ -1080,24 +1120,21 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var bottom = ChatEdgeSpinners.Wait.none
         if (store.isLoadingNewer && !(store.isSeeking && overBefore)) || steadyWaitingBelow > 0 { bottom = .phone }
 
-        let space = ChatEdgeSpinners.space
+        let side = ChatEdgeSpinners.side, inner = ChatEdgeSpinners.inner
         var topCenter: CGPoint?
         if top != .none {
             if overBefore {
                 topCenter = CGPoint(x: seen.midX, y: seen.midY)
-            } else if shownIDs.first == "session-start", let lineTop = layout.top(of: "session-start"),
-                      let height = layout.height(of: "session-start"), height >= space + 8 {
-                topCenter = CGPoint(x: seen.midX, y: lineTop + height - space / 2)
-            } else if before >= space {
-                topCenter = CGPoint(x: seen.midX, y: before - space / 2)
+            } else if let first = shownIDs.first, let firstTop = layout.top(of: first), firstTop - inner - side >= 0 {
+                topCenter = CGPoint(x: seen.midX, y: firstTop - inner - side / 2)
             }
         }
         var bottomCenter: CGPoint?
         if bottom != .none {
             if overAfter {
                 bottomCenter = CGPoint(x: seen.midX, y: seen.midY)
-            } else if layout.trailingGap >= space {
-                bottomCenter = CGPoint(x: seen.midX, y: rowsEnd - layout.trailingGap / 2)
+            } else if layout.room.after + layout.trailingGap >= inner + side {
+                bottomCenter = CGPoint(x: seen.midX, y: rowsEnd - layout.trailingGap + inner + side / 2)
             }
         }
         // More than a screen away: nothing is drawn (and nothing turns) until the reader nears it.
@@ -1659,26 +1696,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let offsetBefore = collectionView.contentOffset.y
         let applyStart = CACurrentMediaTime()
         defer { ChatPerfSignal.count("chat.applyMs", (CACurrentMediaTime() - applyStart) * 1000) }
-        // The session line is the first turn's row. An older page that waits above for its heights
-        // takes it out of the list until it goes in (the line is that page's then): the row under
-        // it, and where it is now.
-        let underLine: (id: String, top: CGFloat)? = steady != nil && length == nil && loaded && shownIDs.first == "session-start"
-            && shownIDs.count > 1 ? layout.top(of: shownIDs[1]).map { (shownIDs[1], $0) } : nil
         layout.setItems(items)
         keepRoom(turnsInList: staged.count - waitingAbove - waitingBelow, waitingAbove: waitingAbove, waitingBelow: waitingBelow)
-        if steady != nil, length == nil {
-            if waitingAbove > 0, ids.first != "session-start" {
-                // Its place is kept while the page waits. A reader at the very top (Jump to top
-                // going on through each older page) has no offset above to be held by: the list
-                // shrank by the line's height under them, and every row on screen moved up by it
-                // (28 pt), once for each page.
-                if let underLine, ids.first == underLine.id, let top = layout.top(of: underLine.id) {
-                    layout.room.before = max(0, underLine.top - top)
-                }
-            } else if layout.room.before != 0 {
-                layout.room.before = 0
-            }
-        }
+        keepEdgeBlocks(older: waitingAbove > 0, newer: waitingBelow > 0, anchors: steadyAnchors, offset: offsetBefore)
         // A row whose cell type changes (native and SwiftUI) is reloaded; reconfiguring one
         // must dequeue the same cell type.
         var reconfigure: [String] = []
