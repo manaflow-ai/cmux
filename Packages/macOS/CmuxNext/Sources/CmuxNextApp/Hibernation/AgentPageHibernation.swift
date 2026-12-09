@@ -20,7 +20,10 @@ import os
 /// it again builds the page on the same chat (``AgentTabStore/view(for:)``), which acpmux replays with
 /// its draft. Its last frame is drawn under the pane until the new page paints.
 ///
-/// Another machine's chat and pages with shell runs stay loaded. Untouched local New Tabs use
+/// Another machine's chat goes by the same clocks while its page can be built again there (its
+/// machine's link is up and attaches chats, ``remoteMayRelease``); while it is released a page-less
+/// wire keeps its turn state and names (``ReleasedRemoteChatWatches``). Pages with shell runs stay
+/// loaded. Untouched local New Tabs use
 /// the warm-page cap and keep their native context; edited New Tabs stay loaded. New Tabs,
 /// Chief chats and crashed pages do not freeze.
 @MainActor
@@ -65,6 +68,12 @@ final class AgentPageHibernation: HiddenChatPagesHost {
     /// while its tab does not draw (restored or opened in the background) starts its hidden clock at
     /// the next plan, as an adopted browser tab does.
     var isRendering: (String) -> Bool = { _ in true }
+    /// Whether hidden chat `key` of another machine may let its page go now: its machine's link is up and
+    /// its pane host attaches chats there, so showing it builds the page again (else the pane would show
+    /// the "runs on" notice). Injected by the App; false keeps every remote page (tests set their own).
+    var remoteMayRelease: (String) -> Bool = { _ in false }
+    /// The page-less wires of released remote chats (``ReleasedRemoteChatWatches``).
+    let remoteWatches = ReleasedRemoteChatWatches()
     /// Builds a shown chat again when that lets a later renderer exit (``RendererPackingRun``); nil in tests.
     private(set) var packing: RendererPackingRun<AgentPageHibernation>?
     /// The engine's live pages and a chat's browser id; the pane showing tab `key` lets its page go, runs `swap` and
@@ -96,6 +105,21 @@ final class AgentPageHibernation: HiddenChatPagesHost {
             // The session the page runs, as its rebuild uses it: a refused bind leaves the record on the old one.
             record.session = tabs.existingView(scoped.key, machine: scoped.machine)?.model.sessionId ?? tabs.sessions[tabs.resolvedKey(scoped)] ?? record.session
             return record
+        }
+        remoteMayRelease = { [weak services] key in
+            guard let tabs = services?.madeAgentTabs else { return false }
+            let parsed = AgentTabKey(relaunchStorageKey: key)
+            let resolved = tabs.resolvedKey(parsed.machine.isEmpty ? tabs.tabKey(parsed.key) : parsed)
+            guard let daemon = tabs.daemon(for: resolved), !daemon.isLocal, daemon.isLive else { return false }
+            return tabs.host(for: resolved) is AgentTabRemoteHost
+        }
+        remoteWatches.route = { [weak services] key in
+            guard let tabs = services?.madeAgentTabs else { return nil }
+            let parsed = AgentTabKey(relaunchStorageKey: key)
+            let resolved = tabs.resolvedKey(parsed.machine.isEmpty ? tabs.tabKey(parsed.key) : parsed)
+            guard tabs.views[resolved] == nil, let host = tabs.host(for: resolved) as? AgentTabRemoteHost,
+                  let session = tabs.sessions[resolved] ?? tabs.record(for: resolved)?.0.session else { return nil }
+            return try? await host.handshake(sessionId: session).connection?.remote
         }
         // A run without the watch (showcase, the mock pane) has no turns to wait for.
         turnsWatched = { AgentTurnStateFeed.shared == nil || AgentTurnStateStore.shared.watching }
@@ -141,6 +165,14 @@ final class AgentPageHibernation: HiddenChatPagesHost {
             return Set(pages.keys.filter { ids.contains(AgentTabKey(relaunchStorageKey: $0).key) || ids.contains(drawnTab($0)) })
         }
         pages.sync(changed) { !AgentTabKey(relaunchStorageKey: $0).machine.isEmpty || isRendering(drawnTab($0)) } // the cache keys renderers by tab id: a page whose id two machines share stays awake
+        // A released remote chat shown again (its new page's wire takes over) or closed ends its watch.
+        remoteWatches.reconcile { [weak self] key in self?.remoteWatchStands(key) ?? false }
+    }
+    /// Whether released remote chat `key` still has a tab and no page.
+    private func remoteWatchStands(_ key: String) -> Bool {
+        guard let tabs = store() else { return false }
+        let resolved = tabs.resolvedKey(scopedKey(key, in: tabs))
+        return tabs.views[resolved] == nil && tabs.record(for: resolved) != nil
     }
     /// The tab that draws page `storageKey`.
     func drawnTab(_ storageKey: String, own: String? = nil) -> String { own ?? AgentTabKey(relaunchStorageKey: storageKey).key }
@@ -181,8 +213,9 @@ final class AgentPageHibernation: HiddenChatPagesHost {
         return tabs.remoteSeeds[scoped] == nil && tabs.remoteCreations[scoped] == nil && tabs.remoteStarts[scoped] == nil
     }
 
-    /// A chat of this Mac's acpmux with a session, off screen, not a New Tab page, and no shell
-    /// command run in it.
+    /// A chat with a session, off screen, not a New Tab page, and no shell command run in it: of this
+    /// Mac's acpmux, or of another machine's while its page can be built again there (``remoteMayRelease``;
+    /// an unreachable machine's chat keeps its page, which still holds its transcript).
     func pageMayRelease(_ key: String, onScreen: Bool) -> Bool {
         guard let tabs = store() else { return false }
         let scoped = scopedKey(key, in: tabs)
@@ -192,11 +225,30 @@ final class AgentPageHibernation: HiddenChatPagesHost {
         }
         // A crashed page keeps its notice: a rebuild would reload it without the person's Reload.
         guard let view = tabs.views[resolved], !view.showsCrashNotice, !(onScreen && AgentPaneHibernationCapture(view: view).isOnScreen), view.model.newTab == nil, !view.model.shell.hasRuns,
-              tabs.newTabPages[resolved] == nil, let (record, _) = tabs.record(for: resolved),
-              tabs.hostKind(record, listedHere: true) == .local,
-              tabs.daemon(for: resolved)?.isLocal != false else { return false }
+              tabs.newTabPages[resolved] == nil, let (record, _) = tabs.record(for: resolved) else { return false }
+        switch chatPlace(record, resolved, in: tabs) {
+        case .local: break
+        case .remote: guard remoteMayRelease(key) else { return false }
+        case .chief, nil: return false
+        }
         return (tabs.sessions[resolved] ?? view.model.sessionId ?? record.session) != nil
             && tabs.remoteSeeds[resolved] == nil && tabs.remoteCreations[resolved] == nil && tabs.remoteStarts[resolved] == nil
+    }
+
+    /// Where tab `resolved`'s chat runs, as its rebuild takes it (``AgentTabStore/view(for:)``): this Mac's
+    /// acpmux (a tab its own tree lists), another machine's through the tab's session daemon, or a Chief home.
+    private func chatPlace(_ record: AgentSessionRef, _ resolved: AgentTabKey, in tabs: AgentTabStore) -> AgentPaneHostKind? {
+        let daemonLocal = tabs.daemon(for: resolved)?.isLocal != false
+        let kind = tabs.hostKind(record, listedHere: daemonLocal)
+        return kind == .local && !daemonLocal ? nil : kind
+    }
+
+    /// Whether tab `key` is a chat of another machine.
+    func pageIsRemoteChat(_ key: String) -> Bool {
+        guard let tabs = store() else { return false }
+        let resolved = tabs.resolvedKey(scopedKey(key, in: tabs))
+        guard let (record, _) = tabs.record(for: resolved) else { return false }
+        return chatPlace(record, resolved, in: tabs) == .remote
     }
 
     /// A page in Chromium (or still making its browser), not a crashed or New Tab page, not a Chief chat.
@@ -246,6 +298,7 @@ final class AgentPageHibernation: HiddenChatPagesHost {
     private func letGo(_ key: String, page view: AgentPaneView, wake: AgentPaneWakeState?, in tabs: AgentTabStore, cause: String) {
         let storageScoped = AgentTabKey(relaunchStorageKey: key)
         if storageScoped.machine.isEmpty { displace(storageScoped.key) }
+        let remote = pageIsRemoteChat(key)
         // The tab keeps its session and every other state: the next show builds the page again.
         let scoped = tabs.views.entries.first(where: { $0.value === view })?.key ?? storageScoped
         let stored = tabs.resolvedKey(scoped)
@@ -255,6 +308,7 @@ final class AgentPageHibernation: HiddenChatPagesHost {
         tabs.retirer.retire(view)
         tabs.stopCustomizationWhenUnused()
         pages.released(key)
+        if remote { remoteWatches.start(key) } // its turn state and names came over the page's wire
         packing?.schedule() // the release may have made room in an older renderer
         // Notice, not info: the field log keeps it (the page is built again when shown).
         logger.notice("released agent page \(key, privacy: .public) cause=\(cause, privacy: .public); it is built again when shown")
@@ -267,6 +321,7 @@ final class AgentPageHibernation: HiddenChatPagesHost {
     /// turn known and idle, not pinned or paired), not archived in flight, and no release of it running.
     func recycleExemption(_ key: String) -> String? {
         if let exemption = keepsPage(key, onScreen: false) { return exemption.rawValue }
+        if pageIsRemoteChat(key) { return "another machine's chat" } // hidden-page release only
         if pageArchived(key) { return "archived" }
         return pages.releaseRuns(key) ? "a release runs" : nil
     }
@@ -300,7 +355,7 @@ final class AgentPageHibernation: HiddenChatPagesHost {
 extension AgentPageHibernation: RendererPackingHost {
     func packingMayMove(_ key: String, _ page: AgentPaneView) -> Bool {
         guard AgentTabKey(relaunchStorageKey: key).machine.isEmpty, page.pageDrawsOverCovers, page.model.hasPainted,
-              AgentPaneHibernationCapture(view: page).isOnScreen, pageTurnsKnown(), !pageTurnBusy(key) else { return false }
+              AgentPaneHibernationCapture(view: page).isOnScreen, pageTurnsKnown(), !pageTurnBusy(key), !pageIsRemoteChat(key) else { return false }
         return pageMayRelease(key, onScreen: false)
     }
     func packingBrowser(_ page: AgentPaneView) -> Int32? { browserID(page) }
