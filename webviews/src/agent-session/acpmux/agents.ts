@@ -20,6 +20,7 @@ const KNOWN: Record<string, string> = {
   aider: "Aider",
   deepseek: "DeepSeek",
   openclaw: "OpenClaw",
+  kiro: "Kiro",
   // acpmux's built-in Chief harness (`cmux chief acp`): the person's chat with their Chief.
   chief: "Chief",
 };
@@ -49,8 +50,9 @@ export function knownAgentName(id: string): string | undefined {
 
 /// The catalog's name when the daemon gave a real one, else the display name for the id.
 export function agentName(id: string, name?: string): string {
-  // The bridge's profile name ("Cloud V2") is never said: the place is.
-  if (id === CLOUD_BRIDGE) return agentDisplayName(id);
+  // The bridge's profile name ("Cloud V2") is never said: the place is. A name a picker gave its entry (the agent
+  // the chat runs, or cmux for the plan's included models) is that entry's.
+  if (id === CLOUD_BRIDGE && (!name || name === id || /^cloud[ -]?v2$/i.test(name))) return agentDisplayName(id);
   return name && name !== id ? name : agentDisplayName(id);
 }
 

@@ -66,7 +66,7 @@ PY
 else
   [[ -n "${reload_config[0]:-}" ]] || reload_config=(--config bench)
   git submodule update --init --depth 1 ghostty ghostty-next >/dev/null
-  CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" "${reload_config[@]}" >"$out/reload.log" 2>&1 \
+  CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} >"$out/reload.log" 2>&1 \
     || { tail -n 40 "$out/reload.log" >&2; grep -E "error:|BUILD FAILED" "$out/reload.log" | head -n 60 >&2 || true; exit 1; }
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
   if [[ -z "$app" || ! -d "$app" ]]; then

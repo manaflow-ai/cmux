@@ -31,7 +31,7 @@ pub static ACTIONS: &[Action] = &[
         category: "notifications",
         symbol: "speaker.wave.2",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 110).style("choices").folder("options").label(t("Localizable", "menu.notificationSound", "Notification Sound"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         arguments: &[args::SOUND.optional(), args::EVENT.optional(), args::VOLUME.optional(), args::FILE.optional()],
         targets: &["workspace-group"],
         cli_name: "notification set-group-sound",

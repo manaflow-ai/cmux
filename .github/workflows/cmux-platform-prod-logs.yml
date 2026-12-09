@@ -4,11 +4,11 @@ name: cmux-platform production logs
 # persisted Workers Logs for one exact machine (vm_...) or team (team_...). cmux-platform's own worker-log-read.yml
 # gets HTTP 403 on every production query (its deploy credential has no observability read; run 43721494003), and
 # no agent could read those lines without a person's dashboard login. The platform Workers share cmux-api's account
-# (cmux-platform-production binds cmux-api's Durable Objects), so this is cmux-api-prod-logs.yml with the same
+# (cmux-platform-production binds cmux-api's Durable Objects), so this is prod-reads.yml#cmux-api-prod-logs with the same
 # credentials and guards: the public log and summary contain only row_count and a private HQ comment pointer, never row
 # bodies or a public Actions artifact, and the reader verifies that HQ is private before querying.
 # Dispatch only, from feat-cmux-next. Existing credentials only: Cloudflare read and the HQ-only issues-write App
-# token used by cmux-api-prod-logs.yml. A mint, privacy-check or upload failure has no public fallback.
+# token used by prod-reads.yml#cmux-api-prod-logs. A mint, privacy-check or upload failure has no public fallback.
 on:
   workflow_dispatch:
     inputs:
@@ -51,7 +51,7 @@ env:
 jobs:
   logs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment: cmux-next-production
     # A `count` reads up to 7 days in 6-hour chunks per needle; a window read takes a minute.
     timeout-minutes: 45

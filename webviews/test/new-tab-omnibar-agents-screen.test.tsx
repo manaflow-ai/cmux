@@ -248,11 +248,15 @@ test("with a staged file a start row is not offered; the file stays for the prom
   };
   const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
   setComposerSettings({ attachmentView: "strip" });
-  await render(calls, undefined, () => ({ text: "", attachments: [file] }));
-  await type("codex cmux");
-  await until(() => host.querySelectorAll(".acpmux-attachments .acpmux-attachment").length === 1);
-  await until(() => options().length > 0);
-  expect(options().map(label)).not.toContain("Codex in ~/fun/cmux");
-  expect(calls).toHaveLength(0);
-  expect(host.querySelectorAll(".acpmux-attachments .acpmux-attachment").length).toBe(1);
+  try {
+    await render(calls, undefined, () => ({ text: "", attachments: [file] }));
+    await type("codex cmux");
+    await until(() => host.querySelectorAll(".acpmux-attachments .acpmux-attachment").length === 1);
+    await until(() => options().length > 0);
+    expect(options().map(label)).not.toContain("Codex in ~/fun/cmux");
+    expect(calls).toHaveLength(0);
+    expect(host.querySelectorAll(".acpmux-attachments .acpmux-attachment").length).toBe(1);
+  } finally {
+    setComposerSettings({ attachmentView: "inline" });
+  }
 });
