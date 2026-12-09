@@ -1235,7 +1235,11 @@ fn from_a_hub_machine_names_its_chats_on_that_machine() {
         as_harness: None,
         send_env: Vec::new(),
     };
-    from_hub_machine(&mut args, "vm-b");
+    let machine = serde_json::json!({"daemonId": "d-b"});
+    assert_eq!(
+        from_hub_machine(&mut args, "vm-b".into(), machine.clone()),
+        ("vm-b".into(), machine)
+    );
     assert_eq!(args.sessions, vec!["vm-b/01a21a8f", "other-host/abc"]);
     assert_eq!(args.from, None);
 }
