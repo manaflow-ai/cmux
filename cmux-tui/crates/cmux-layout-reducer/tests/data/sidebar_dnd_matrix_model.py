@@ -109,6 +109,9 @@ AIMS = [
     ("list.end.folded", "ends-folded", "GF", "bottom", "end of the list (it ends with a folded group)"),
     ("band.end.empty", "ends-empty", "PGE", "under", "end of the band (under the open empty pinned group that ends it)"),
     ("list.end.empty", "ends-empty", "GE", "under", "end of the list (under the open empty group that ends it)"),
+    ("list.top.open", "ends-open", "w1", "upper", "top of the list, the band ends with an open pinned group"),
+    ("list.top.folded", "ends-folded", "w1", "upper", "top of the list, the band ends with a folded pinned group"),
+    ("list.top.empty", "ends-empty", "w1", "upper", "top of the list, the band ends with an open empty pinned group"),
 ]
 
 # ---------------------------------------------------------------- the model

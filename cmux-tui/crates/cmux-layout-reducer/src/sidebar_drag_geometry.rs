@@ -733,19 +733,16 @@ impl Geometry {
         self.level(&hit.slot) + i64::from(hit.zone == Zone::Into)
     }
 
-    /// The slot under `(x, y)` (or the nearest one above or below the slots),
-    /// its zone and the move a drop there makes. A drop a group's rows refuse
-    /// goes before or after the whole group instead, by which half of the
-    /// group's block holds the point, climbing to the nearest enclosing group
-    /// that takes it.
-    pub fn hit(&self, x: f64, y: f64) -> Option<Hit> {
-        let line = self.line_at(y)?;
-        let slot = slot_in(line, x)?;
+    /// The drop at `(x, y)` read on `slot` ([`Self::hit`] finds the slot): its
+    /// zone and the move a drop there makes. A drop a group's rows refuse goes
+    /// before or after the whole group instead, by which half of the group's
+    /// block holds the point, climbing to the nearest enclosing group that takes it.
+    fn hit_slot(&self, slot: &Slot, x: f64, y: f64) -> Hit {
         if slot.kind == SlotKind::Group
             && !self.allows(slot, Zone::Into)
             && let Some(around) = self.around(&slot.key, y)
         {
-            return Some(around);
+            return around;
         }
         let zone = zone(slot, x, y);
         // An open header's bottom quarter sits right over its first member: a drop there goes before that member.
@@ -754,12 +751,12 @@ impl Geometry {
             && let Some(first) = self.first_member.get(&slot.key)
             && self.allows(first, Zone::Before)
         {
-            return Some(Hit {
+            return Hit {
                 slot: first.clone(),
                 zone: Zone::Before,
                 target: Some(target(first, Zone::Before)),
                 refusal: None,
-            });
+            };
         }
         // A header whose side refuses the drop while its group takes it: the whole header drops into the group
         // (a row of the list over a pinned group's header: it may join the group and never sits beside it).
@@ -775,18 +772,18 @@ impl Geometry {
         if self.allows(slot, zone) {
             let hit =
                 Hit { slot: slot.clone(), zone, target: Some(target(slot, zone)), refusal: None };
-            return Some(self.outlined(hit, x, y));
+            return self.outlined(hit, x, y);
         }
         if let Some(parent) = &slot.parent
             && let Some(around) = self.around(parent, y)
         {
-            return Some(around);
+            return around;
         }
         let refusal = self
             .table(slot)
             .and_then(|t| t.refusal.clone())
             .unwrap_or_else(|| "refused".to_owned());
-        Some(Hit { slot: slot.clone(), zone, target: None, refusal: Some(refusal) })
+        Hit { slot: slot.clone(), zone, target: None, refusal: Some(refusal) }
     }
 
     /// A drop right before or after the slot keyed `key` (a section's slot:
@@ -1103,6 +1100,9 @@ pub fn respond(request: &Request) -> Reply {
         .collect();
     Reply { answers }
 }
+
+#[path = "sidebar_drag_geometry_hit.rs"]
+mod hit;
 
 #[cfg(test)]
 #[path = "sidebar_drag_geometry_tests.rs"]

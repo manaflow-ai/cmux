@@ -540,15 +540,68 @@ impl Geometry {
     }
 
     /// The slot under `(x, y)` (or the nearest one above or below the slots), its zone and the move a drop
-    /// there makes.
+    /// there makes ([`Self::hit_slot`]).
+    ///
+    /// A place a section's first row refuses on its upper half is the place after the last row of the section
+    /// over it when that row takes the drop ([`Self::under_the_row_over`]).
+    pub fn hit(&self, x: f64, y: f64) -> Option<Hit> {
+        let index = self.slot_in(self.line_at(y)?, x)?;
+        let hit = self.hit_slot(index, x, y)?;
+        Some(self.under_the_row_over(&hit, x, y).unwrap_or(hit))
+    }
+
+    /// The one row of the line right over `row`, when nothing but row spacing is between them.
+    fn row_over(&self, row: &Slot) -> Option<usize> {
+        let edge = row.frame.min_y() - SAME_EDGE;
+        let at = self.lines.partition_point(|line| {
+            line.first()
+                .and_then(|first| self.slots.get(*first))
+                .is_some_and(|slot| slot.frame.min_y() < edge)
+        });
+        let &[index] = self.lines.get(at.checked_sub(1)?)?.as_slice() else { return None };
+        let over = self.slots.get(index)?;
+        (row.frame.min_y() - over.frame.max_y() <= over.frame.height()).then_some(index)
+    }
+
+    /// A drop refused on the upper half of a section's first row (a row, a group's header or the section's own
+    /// header), read as a point under the row right over it, which is another section's last: after that row,
+    /// or after the groups that end at it, as a point there reads. None when the drop is taken, when the point
+    /// is on the row's lower half, when the row over it is of the same section (the two rows mean one place
+    /// there, and the table has refused it) or when that row names no place either.
+    ///
+    /// The line between two rows is drawn once and a gap opens there once, but where one section ends and the
+    /// next begins the two rows answer differently: the list's first row refuses a pinned workspace before
+    /// it, while the Pinned band's last row takes it after it. The card of a drag is read on the row under
+    /// the gap it opened, so the place after the band's last row was lost the moment its gap opened, and a
+    /// folded group there left only its header's lower quarter for it.
+    fn under_the_row_over(&self, hit: &Hit, x: f64, y: f64) -> Option<Hit> {
+        let slot = self.slots.get(hit.slot)?;
+        if hit.target.is_some()
+            || y >= slot.frame.mid_y()
+            || !matches!(slot.kind, Kind::Row | Kind::Group | Kind::Section)
+        {
+            return None;
+        }
+        let index = self.row_over(slot)?;
+        let over = self.slots.get(index)?;
+        if over.section == slot.section
+            || !matches!(over.kind, Kind::Row | Kind::Group | Kind::EmptyGroup)
+        {
+            return None;
+        }
+        // A place before a block (a group around `over` that takes the drop on its upper half) is not at this
+        // line.
+        self.hit_slot(index, x, over.frame.max_y())
+            .filter(|above| above.target.is_some() && above.zone != Zone::Before)
+    }
+
+    /// The drop at `(x, y)` read on the slot at `index`: its zone and the move a drop there makes.
     ///
     /// A drop a group's rows refuse (a dragged group lands beside rows only at its own level or above; a
     /// workspace of another machine) goes before or after the whole group instead, by which half of the
     /// group's block holds the point: over its header or any of its member rows, climbing to the nearest
     /// enclosing group that takes it.
-    pub fn hit(&self, x: f64, y: f64) -> Option<Hit> {
-        let line = self.line_at(y)?;
-        let index = self.slot_in(line, x)?;
+    fn hit_slot(&self, index: usize, x: f64, y: f64) -> Option<Hit> {
         let slot = self.slots.get(index)?;
         if slot.kind == Kind::Group
             && !self.allows(slot, Zone::Into)
