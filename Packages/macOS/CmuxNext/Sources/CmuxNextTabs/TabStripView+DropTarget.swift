@@ -28,6 +28,27 @@ extension TabStripView: TabDropTargetProviding {
         return frame.width > 0 ? frame.minX...frame.maxX : nil
     }
 
+    /// Where `payload`'s tab (or group: its chip through its last member) rests in this strip, on screen: its slot as
+    /// laid out now, not where a move shows it this frame. A drag the session cancels (Escape, no target, its own
+    /// place) lands its ghost here, where the restored tab is, not where the tab was when it left the strip, a slot or
+    /// more away mid-reorder (Leo 2026-12-09: "put it back to the end, an animation kinda plays erroneously").
+    public func restingScreenFrame(of payload: TabDragPayload) -> CGRect? {
+        guard let window else { return nil }
+        let frame: CGRect?
+        switch payload {
+        case .tab(let id, _, _):
+            frame = cells[TabID(id)]?.frame
+        case .tabGroup(let id, _, _, _):
+            let group = TabGroupID(id)
+            frame = groups.chips[group].map { chip in
+                let maxX = displayed.filter { $0.groupID == group }.compactMap { cells[$0.id]?.frame.maxX }.max() ?? chip.frame.maxX
+                return CGRect(x: chip.frame.minX, y: chip.frame.minY, width: maxX - chip.frame.minX, height: chip.frame.height)
+            }
+        }
+        guard let frame, frame.width > 0.5 else { return nil }
+        return window.convertToScreen(tabsClip.convert(frame, to: nil))
+    }
+
     public func dropExited() {
         groups.dropPayload = nil
         hidePhantom()

@@ -142,6 +142,6 @@ extension TabStripView {
     public func restoreDetachedGroup(_ id: TabGroupID) {
         guard groups.detachedGroupID == id else { return }
         groups.detachedGroupID = nil
-        sync(fromModel: false)
+        sync(fromModel: false, restoring: true) // at its place, as a tab's restore
     }
 }
