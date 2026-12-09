@@ -858,10 +858,10 @@ class PullRequestTiers(unittest.TestCase):
             self.assertTrue(_runs(line, token, "x.sh"), line)
         self.assertTrue(_runs('source "$(dirname "${BASH_SOURCE[0]}")/lib/x.sh"', "lib/x.sh", "y.sh"))
         self.assertFalse(_runs('cp "${ROOT}/scripts/x.sh" out', "scripts/x.sh", "y.sh"))
-        # Two scripts deep: reload.sh runs build-acpmux.sh, which runs or sources these.
-        self.assertIn("scripts/cmux-next/build-acpmux.sh", reads)
-        self.assertIn("scripts/ci/tailnet-go.sh", reads)
-        self.assertIn("scripts/ci/acpmux-build-features.sh", reads)
+        # Two scripts deep: sign-cmux-bundle.sh runs sign-cmux-bundle-helpers.sh, which runs codesign-retry.sh.
+        # (reload.sh no longer runs build-acpmux.sh: the app bundles the multi-call cmux binary.)
+        self.assertIn("scripts/sign-cmux-bundle.sh", reads["scripts/sign-cmux-bundle-helpers.sh"])
+        self.assertIn("scripts/sign-cmux-bundle-helpers.sh", reads["scripts/codesign-retry.sh"])
         bundle = route_module.WEBVIEW + route_module.BUNDLE_INPUTS + route_module.CHECKED_WEB_BUNDLES
         in_bundle = lambda path: any(fnmatch.fnmatch(path, p) for p in bundle)  # noqa: E731
         # ci-web's bundle --check stands in for the app compile for the web bundles' own inputs, and for what
