@@ -549,7 +549,11 @@ impl Mux {
                 "changed": true,
             });
             let commit = if project_resource {
-                registry.commit_with_active_workspace(
+                // This close ends no terminal: the record states each one that it leaves
+                // running with no view (`resource_content/left_running_terminals.rs`).
+                let left_running = self
+                    .terminals_left_running_by_workspace_close_locked(&registry, &state, index)?;
+                registry.commit_workspace_close_leaving_terminals(
                     mutation,
                     fingerprint,
                     expected_generation,
@@ -559,6 +563,7 @@ impl Mux {
                     &desired,
                     desired_active_workspace,
                     &committed_result,
+                    left_running,
                 )?
             } else {
                 registry.commit_for_resource_effect(

@@ -31,6 +31,7 @@ use split_ids::ensure_split_public_ids;
 
 mod closed_workspace_projection;
 mod full_projection;
+mod left_running_terminals;
 mod live_screen;
 mod projection_crosscheck;
 mod published_screens;
