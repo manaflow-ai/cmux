@@ -51,7 +51,7 @@ import { VirtualTranscript } from "/src/agent-session/acpmux/App.tsx";
 import { turnViewFrom } from "/src/agent-session/acpmux/conversation/turns.ts";
 import { viewFolds, NO_FOLD_TOGGLES } from "/src/agent-session/acpmux/conversation/viewFolds.ts";
 import { shapeThoughts, withTurnEndKept } from "/src/agent-session/acpmux/conversation/thoughts.ts";
-import { TurnEndKeep } from "/src/agent-session/acpmux/conversation/turnEndKeep.ts";
+import { TurnEndKeep, withoutTurnEndHidden } from "/src/agent-session/acpmux/conversation/turnEndKeep.ts";
 import { foldsToHold, withHeldFolds } from "/src/agent-session/acpmux/conversation/turnEndHold.ts";
 const turnEndKeep = new TurnEndKeep();
 let lastShown;
@@ -90,9 +90,20 @@ window.__completion = {
     folds = viewFolds(transcriptViewOfDetail(level), expanded, NO_FOLD_TOGGLES);
   },
   show(rows, working, sync) {
-    // As App.tsx shapes them: what the turn end would take off screen stays (turnEndKeep.ts).
-    const kept = turnEndKeep.keptFor(SESSION, working, rows);
-    const shaped = shapeThoughts(withTurnEndKept(rows, kept), working, showsThoughts(detail));
+    // As App.tsx shapes them: what the turn end would take off screen stays, and the work rows the
+    // live turn never drew stay undrawn (turnEndKeep.ts), read from the rows on screen now.
+    const onScreen = [...document.querySelectorAll(".acpmux-row[data-row-id]")]
+      .filter((node) => {
+        const box = node.getBoundingClientRect();
+        return box.bottom > 0 && box.top < window.innerHeight && box.height > 0;
+      })
+      .map((node) => node.getAttribute("data-row-id"));
+    const kept = turnEndKeep.keptFor(SESSION, working, rows, onScreen.length > 0 ? onScreen : undefined);
+    const shaped = shapeThoughts(
+      withTurnEndKept(withoutTurnEndHidden(rows, turnEndKeep.hidden), kept),
+      working,
+      showsThoughts(detail),
+    );
     // The folds the end holds join the pane's, as useTurnActions heldOpen does.
     let shown = turnViewFrom(shaped, withHeldFolds(folds, turnEndKeep.folds), { working });
     // The pass that saw the turn end holds each fold it would close over rows on screen, as
@@ -293,6 +304,13 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
     thinking: {
       live: [prompt, thought(true), reply(REPLY, true)],
       end: [prompt, thought(false), reply(REPLY, false), summary("completed")],
+    },
+    // As the live app runs it: the thought finished, a call ran, then the reply streams. The
+    // running turn folds its work under "Working for" and draws no thought row; the end's
+    // "Worked for" (opened at Thinking) would draw it over the reply.
+    "thinking-folded": {
+      live: [prompt, thought(false), c1, reply(REPLY, true)],
+      end: [prompt, thought(false), c1, reply(REPLY, false), summary("completed")],
     },
     tools: {
       live: [prompt, c1, c2, reply(REPLY, true)],
@@ -540,6 +558,8 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
           await settle(page);
           await record(page);
           const before = await stop(page).then((rec) => rec.frames[0]!);
+          // The live app's running turn draws no thought row (its work folds under "Working for").
+          if (kind === "thinking-folded") expect(before.thoughts, "thought rows the live turn drew").toBe(0);
           expect(before.fromEnd, "the followed view sits at the content's end").toBeLessThanOrEqual(1);
           expect(Object.keys(before.boxes).filter((key) => key.startsWith("row:")).length).toBeGreaterThan(2);
 
@@ -556,7 +576,7 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
           // footer comes under it. The followed view keeps its end in view, so every row moves up
           // together by what was added, as a streamed line moves them (Chromium counts no layout
           // shift); nothing moves within, and nothing above it goes.
-          const appends = kind === "error" || (kind === "cancelled" && detail === "thinking");
+          const appends = kind === "error";
           if (appends) {
             expect(report.heightDelta, "the end only adds under what was drawn").toBeGreaterThan(0);
             const by = report.movers.map((mover) => Number(mover.split(" ").at(-1)));

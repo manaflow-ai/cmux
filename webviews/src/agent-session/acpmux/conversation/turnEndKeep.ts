@@ -83,6 +83,35 @@ export function stoppedFoldClosed(rows: readonly AcpmuxRow[]): string | undefine
   return undefined;
 }
 
+/// The ended turn's work rows (activity rows, back to its prompt) the reader never had on screen
+/// while it ran (`drawn`), save those the live turn drew in its own lines (`live`): the running
+/// turn folds its work under a closed "Working for" (liveTurnWork.experiment.ts `folded`) and its
+/// live line says what it does now, so a thought, or a call stopped mid-run, draws as no row of
+/// its own; the end's "Worked for" opened them over the reply (Thinking opens it, and a stopped
+/// turn's fold opens). `seen`: the turn's rows that were on screen, which the hold watches.
+export function undrawnTurnRows(
+  rows: readonly AcpmuxRow[],
+  drawn: ReadonlySet<string>,
+  live: ReadonlySet<string>,
+): { hidden: Set<string>; seen: Set<string> } {
+  const hidden = new Set<string>();
+  const seen = new Set<string>();
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.kind === "user") break;
+    if (drawn.has(row.id)) seen.add(row.id);
+    else if (row.kind === "activity" && !live.has(row.id)) hidden.add(row.id);
+  }
+  return { hidden, seen };
+}
+
+/// `rows` without the rows in `hidden`: an ended turn draws only the rows its live turn drew until
+/// they are off screen (`TurnEndKeep.hidden`).
+export function withoutTurnEndHidden(rows: AcpmuxRow[], hidden: ReadonlySet<string>): AcpmuxRow[] {
+  if (hidden.size === 0) return rows;
+  return rows.filter((row) => !hidden.has(row.id));
+}
+
 /// What one chat's turn end keeps on screen, until it is off it.
 export class TurnEndKeep {
   private session: string | undefined;
@@ -100,19 +129,33 @@ export class TurnEndKeep {
   folds: ReadonlySet<string> = new Set();
   /// The rows those folds keep on screen: the hold lets go once none is on screen.
   private watched: ReadonlySet<string> = new Set();
+  /// Every row the running turn had on screen, read on each working pass (`onScreen`).
+  private drawn: Set<string> = new Set();
+  /// Ended turns' work rows the reader never saw while they ran (`undrawnTurnRows`), drawn as the
+  /// live turn drew them (as no row) until what was on screen is off it.
+  hidden: ReadonlySet<string> = new Set();
 
   /// The rows to draw as the live turn drew them in this pass, given whether the chat works. The
   /// pass that sees the turn end keeps the rows the live turn drew a thought in, and its footer.
-  keptFor(session: string | undefined, working: boolean, rows: readonly AcpmuxRow[]): ReadonlySet<string> {
+  /// `onScreen`: the rows on screen now (VirtualTranscript `onScreenNow`), the live turn's drawn rows.
+  keptFor(
+    session: string | undefined,
+    working: boolean,
+    rows: readonly AcpmuxRow[],
+    onScreen?: readonly string[] | null,
+  ): ReadonlySet<string> {
     if (session !== this.session) {
       this.session = session;
       this.working = working;
       this.live = new Set();
+      this.drawn = new Set();
       this.ended = false;
       this.footerDue = false;
       this.clear();
     }
     if (working) {
+      if (!this.working) this.drawn = new Set();
+      if (onScreen) for (const id of onScreen) this.drawn.add(id);
       this.working = true;
       this.footerDue = false;
       this.live = new Set([...liveThoughtRows(rows), ...liveCallRows(rows)]);
@@ -123,7 +166,19 @@ export class TurnEndKeep {
       this.ended = true;
       this.footerDue = true;
       if (this.live.size > 0) this.kept = new Set([...this.kept, ...this.live]);
+      if (onScreen) for (const id of onScreen) this.drawn.add(id);
+      // Only a pass that knows what was on screen hides anything: with no transcript to read, the
+      // end draws as it shapes.
+      const { hidden, seen } =
+        this.drawn.size > 0
+          ? undrawnTurnRows(rows, this.drawn, this.live)
+          : { hidden: new Set<string>(), seen: new Set<string>() };
+      if (hidden.size > 0) {
+        this.hidden = new Set([...this.hidden, ...hidden]);
+        this.watched = new Set([...this.watched, ...seen]);
+      }
       this.live = new Set();
+      this.drawn = new Set();
     }
     if (this.footerDue) {
       const footer = endedFooter(rows);
@@ -154,7 +209,7 @@ export class TurnEndKeep {
 
   /// Whether anything is kept.
   get holding(): boolean {
-    return this.kept.size > 0 || this.folds.size > 0;
+    return this.kept.size > 0 || this.folds.size > 0 || this.hidden.size > 0;
   }
 
   /// Lets go of what is kept once no kept or watched row is on screen (`onScreen`, the rows truly in
@@ -170,5 +225,6 @@ export class TurnEndKeep {
     this.kept = new Set();
     this.folds = new Set();
     this.watched = new Set();
+    this.hidden = new Set();
   }
 }

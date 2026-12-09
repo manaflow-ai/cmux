@@ -10,7 +10,7 @@
 import { expect, test } from "bun:test";
 import { layoutConversation, type AcpmuxRow } from "../model";
 import { shapeThoughts, withTurnEndKept } from "./thoughts";
-import { liveCallRows, liveThoughtRows, stoppedFoldClosed, TurnEndKeep } from "./turnEndKeep";
+import { liveCallRows, liveThoughtRows, stoppedFoldClosed, TurnEndKeep, withoutTurnEndHidden } from "./turnEndKeep";
 
 const THOUGHT =
   "The user wants the jump gone. The thought stays where it was drawn until it leaves the screen, so nothing under it moves.";
@@ -150,4 +150,33 @@ test("the turn's end keeps its calls on their own lines, as the live turn drew t
   expect([...kept].sort()).toEqual(["c1", "c2", "s1"]);
   expect(keep.release(["c2", "a1"])).toBe(false);
   expect(keep.release(["p2"])).toBe(true);
+});
+
+test("the end draws no work row the live turn never drew, until what was on screen is off it", () => {
+  // As the live app runs a turn: its work folds under "Working for", so the reader saw the prompt,
+  // the call and the reply, never the thought; the end's "Worked for" would open the thought over it.
+  const call = row("c1", "activity", 2_000, {
+    items: [{ kind: "tool", text: "Read", tool: { id: "c1", kind: "read", title: "Read", status: "completed" } }],
+  });
+  const done = row("think", "activity", 1_000, {
+    items: [{ kind: "thought", text: THOUGHT, startedAt: 1_000, endedAt: 1_900 }],
+  });
+  const keep = new TurnEndKeep();
+  const live = [prompt, done, call, reply];
+  keep.keptFor("chat", true, live, ["p1", "c1", "a1"]);
+  const end = [...live, summary];
+  keep.keptFor("chat", false, end, ["p1", "c1", "a1"]);
+  expect([...keep.hidden]).toEqual(["think"]);
+  expect(ids(withoutTurnEndHidden(end, keep.hidden))).toEqual(["p1", "c1", "a1", "s1"]);
+  // Still on screen: held. Off screen: let go, and the thought draws again.
+  expect(keep.release(["a1", "s1"])).toBe(false);
+  expect(keep.release(["later"])).toBe(true);
+  expect(keep.hidden.size).toBe(0);
+});
+
+test("with no rows on screen to read, the end hides nothing", () => {
+  const keep = new TurnEndKeep();
+  keep.keptFor("chat", true, [prompt, thinking(false), reply]);
+  keep.keptFor("chat", false, [prompt, thinking(false), reply, summary]);
+  expect(keep.hidden.size).toBe(0);
 });

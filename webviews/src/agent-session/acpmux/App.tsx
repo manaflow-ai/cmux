@@ -779,7 +779,7 @@ import { PermissionPanel } from "./permissions/Panel";
 import { groupAskedCalls, groupsHoldStack } from "./permissions/askRows";
 import { usePermissionUpkeep } from "./permissions/upkeep";
 import { shapeThoughts, withTurnEndKept } from "./conversation/thoughts";
-import { TurnEndKeep } from "./conversation/turnEndKeep";
+import { TurnEndKeep, withoutTurnEndHidden } from "./conversation/turnEndKeep";
 import { checkpointStrings } from "./checkpoints/strings";
 import { QUICK_MESSAGES, useEscapeToDismiss, type PaneSurface } from "./paneSurface";
 import { QuickSurface } from "./QuickSurface";
@@ -2935,8 +2935,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // An ended turn's rows keep the thought the live turn drew until it is off screen, so the end
     // takes nothing out from under a reader (conversation/turnEndKeep.ts). Shaped again when it lets go.
     void turnEndLetGo;
-    const kept = turnEndKeep.current!.keptFor(shownSessionId, rowsWorking, recapped);
-    return shapeThoughts(withTurnEndKept(recapped, kept), rowsWorking, chatThoughts);
+    // The rows on screen now (the live turn's, while it works): the end draws only the work rows
+    // the reader saw while it ran, until they are off screen (turnEndKeep.ts `undrawnTurnRows`).
+    const keep = turnEndKeep.current!;
+    const kept = keep.keptFor(shownSessionId, rowsWorking, recapped, transcriptOnScreen.current?.());
+    return shapeThoughts(withTurnEndKept(withoutTurnEndHidden(recapped, keep.hidden), kept), rowsWorking, chatThoughts);
   }, [
     snapshot.rows,
     snapshot.permissionGroups,
