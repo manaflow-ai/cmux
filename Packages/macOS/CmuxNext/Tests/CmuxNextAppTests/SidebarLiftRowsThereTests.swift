@@ -11,7 +11,8 @@ import Testing
 /// faded in, or waited frames for one, while the views that drew that part of the window a frame before, the
 /// group's own, were all moved onto the card, which is cut and shows three of them.
 /// The rows a lift brings in now take those views and are whole in the lift's turn, and the card gets the rows past
-/// its cut one a committed frame, for its landing.
+/// its cut after the frames that follow, for its landing: a parked view each while one waits, else one made a frame.
+/// A landed card's row views park, so a drag after the first finds them and makes none.
 /// Counts and identities, not times: they never flake. Prints `LIFT-ROWS-THERE` lines.
 @MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(5))) struct SidebarLiftRowsThereTests {
     /// An open group that fills a 600 pt window, loose workspaces under it; no view parked, no spare made.
@@ -92,5 +93,37 @@ import Testing
         #expect(Self.cardRows(block) >= 10, "the card holds \(Self.cardRows(block)) rows for its landing after \(frames) frames")
         #expect(!block.waits(above: depth), "a row a landing shows still waits for its view after \(frames) frames")
         #expect(drag.liftBlock?.owed.isEmpty == true, "lifted rows are still owed a view after \(frames) frames")
+    }
+
+    /// The row views on a group's card went with the card when it landed: every drag of an open group made the
+    /// card's rows again, a frame at a time while it was held, and a drop sooner than that made the rest in its own
+    /// turn. They park now. A second drag's card takes them, several a frame, and the drag makes no row view.
+    @Test func aSecondDragsCardTakesTheRowViewsTheFirstOnesLeft() throws {
+        let h = Rig.make(members: 400)
+        defer { h.window.close() }
+        _ = try Rig.lift(h)
+        var frames = 0
+        while frames < 300, h.frames.next() { frames += 1 }
+        Rig.end(h)
+        while frames < 600, h.frames.next() { frames += 1 } // what the landing left for the frames after it
+        let parked = h.list.rowPool.parkedWorkspaceRows
+        let made = SidebarPerfCounters.count(.rowViewsMade)
+        let drag = try Rig.lift(h)
+        defer { Rig.end(h) }
+        let block = try #require(drag.liftBlock, "the lifted group's card has no block of rows")
+        var most = 0, turns = 0
+        while turns < 300 {
+            let had = Self.cardRows(block)
+            guard h.frames.next() else { break }
+            turns += 1
+            most = max(most, Self.cardRows(block) - had)
+        }
+        let nowMade = SidebarPerfCounters.count(.rowViewsMade) - made
+        print("LIFT-ROWS-THERE second drag: parked before it=\(parked) row views made=\(nowMade) card rows=\(Self.cardRows(block)) "
+            + "after \(turns) frames, most in one frame=\(most)")
+        #expect(parked >= 10, "the first drag's card left \(parked) workspace row views parked")
+        #expect(nowMade == 0, "the second drag made \(nowMade) row views")
+        #expect(most > 1 && most <= SidebarListView.cardRowsPerFrame, "a frame gave the second card \(most) rows at most")
+        #expect(!block.waits(above: SidebarListLift.landingDepth(h.list)), "a row a landing shows still waits after \(turns) frames")
     }
 }
