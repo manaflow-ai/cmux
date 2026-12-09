@@ -240,7 +240,7 @@ export default function NextLandingPage() {
   };
 
   const downloads = (location: string) => (
-    <div className="flex flex-wrap items-center justify-center gap-3">
+    <div className="flex flex-wrap items-center gap-3">
       <DownloadButton location={location} macHref={CMUX_NEXT_DOWNLOAD_PATH} />
       <GitHubButton location="next" />
     </div>
@@ -257,8 +257,7 @@ export default function NextLandingPage() {
       <SiteHeader edition="next" />
 
       <main className="mx-auto w-full max-w-2xl px-6 py-16 sm:py-24">
-        <div className="text-center">
-        <div className="mb-10 flex items-center justify-center gap-4">
+        <div className="mb-10 flex items-center gap-4">
           <BrandLogoLink className="shrink-0">
             <img src="/logo.png" alt="cmux icon" width={48} height={48} className="rounded-xl" />
           </BrandLogoLink>
@@ -281,7 +280,7 @@ export default function NextLandingPage() {
         )}
         <HeroSubtitle
           subtitle={t("landing.subtitle")}
-          className="text-base leading-[1.75] text-muted text-balance"
+          className="text-base leading-[1.75] text-muted text-pretty"
         />
 
         <div style={{ marginTop: 21, marginBottom: 10 }}>{downloads("next-hero")}</div>
@@ -292,7 +291,6 @@ export default function NextLandingPage() {
             {t("landing.docsLink")}
           </Link>
         </p>
-        </div>
 
         {/* The interactive cmux NEXT tour (#78178) and the demos bleed wider
             than the text column but stay inside the viewport with a 1.5rem
