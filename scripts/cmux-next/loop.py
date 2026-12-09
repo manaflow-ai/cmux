@@ -167,9 +167,19 @@ def remote_json(host: str, op: list[str], timeout=60):
 
 
 def all_slots(hosts: list[str]) -> list[dict]:
+    """Every host asked at once: one slow or unreachable host costs its own 30 s, not every later host's."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def ask(host: str):
+        try:
+            return remote_json(host, ["status"], timeout=30)
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as e:
+            return {"host": host, "error": str(e)[-300:]}
+
+    with ThreadPoolExecutor(max_workers=max(1, min(16, len(hosts)))) as pool:
+        answers = list(pool.map(ask, hosts))
     slots = []
-    for host in hosts:
-        out = remote_json(host, ["status"], timeout=30)
+    for host, out in zip(hosts, answers):
         if isinstance(out, dict) and "slots" in out:
             for s in out["slots"]:
                 s["host"] = host
@@ -612,6 +622,10 @@ def side(p, *args, check=True, timeout=600) -> subprocess.CompletedProcess:
 
 def health(p, slot: str) -> dict:
     t = time.monotonic()
+    if not (p["checkout"] / "scripts/cmux-next/side-instance.sh").is_file():
+        # A slot whose first setup is still cloning: answering here keeps `status` of the host's other slots working
+        # (it raised FileNotFoundError, and the whole host read unreachable).
+        return {"ok": False, "detail": "no checkout yet (setup running)", "seconds": 0.0}
     res = side(p, "cli", side_name(slot), "--", "ping", check=False, timeout=30)
     ok = res.returncode == 0 and "PONG" in (res.stdout or "").upper()
     detail = (res.stdout or res.stderr or "").strip().splitlines()
