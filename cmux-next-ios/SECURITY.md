@@ -565,8 +565,15 @@ checks only identity:
   on the Mac couldn't confirm its access, never to turn Full access on. A
   read is kept 1 s, so a switch reaches
   the next verb within a second. `daemon.updating` is the daemon lane's
-  only. Other lines on the lane are unchanged. A machine peer's Chief lane
-  is neither marked nor judged.
+  only. A Drive grant (`agent-session-share-*` with `role: "drive"`) is
+  refused there whatever the store says (`share.not_trusted`): the owner
+  sees the person's own connection and records no granting phone, so
+  nothing would hold that guest to Talk once the phone's Full access goes
+  off; Talk and View invites are judged as above. Only each new verb is
+  judged: an agent message queued or a turn started while Full access was
+  on is not ended when it goes off, as it is on a marked lane. Other lines
+  on the lane are unchanged. A machine peer's Chief lane is neither marked
+  nor judged.
 
 | Rule 2 question | Answer |
 | --- | --- |

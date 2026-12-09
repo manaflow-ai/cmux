@@ -291,6 +291,17 @@ impl AgentVerb {
         agent.then_some(Self { id, protocol: false })
     }
 
+    /// hostd's refusal of a share verb as the daemon refuses one from a connection that is not the
+    /// owner's own (cmux-tui `agent_session_share_fail.rs`), with its newline.
+    pub(crate) fn share_not_trusted(&self) -> Vec<u8> {
+        let mut answer = json!({"error": "only the owner's own local connection manages shares",
+            "error_code": "share.not_trusted", "id": self.id, "ok": false})
+        .to_string()
+        .into_bytes();
+        answer.push(b'\n');
+        answer
+    }
+
     /// hostd's refusal of the verb, with its newline, in its protocol's error shape: `reason` its
     /// `data.reason`, `retryable` for one that passes by itself, `message` the Mac's English for an
     /// iPhone without its own words for the reason.

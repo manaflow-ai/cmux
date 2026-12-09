@@ -18,6 +18,11 @@
 //!     [`ACCESS_UNCONFIRMED`], not retryable, whatever the owner.
 //!
 //!   A read is kept [`STORE_FRESH`]: the person's switch reaches the next verb after that.
+//!
+//!   A Drive grant (`agent-session-share-*`, `role: "drive"`) is refused whatever the store says,
+//!   `share.not_trusted` as the daemon answers a lane it does not serve as the Mac: the owner
+//!   records no granting phone for it, so nothing would hold its guest to Talk once the phone's
+//!   Full access goes off. Talk and View invites are judged as above.
 //! - Anything else on the lane (terminals, conversations) goes on as before.
 
 use std::path::{Path, PathBuf};
@@ -106,6 +111,9 @@ impl LaneGuard {
             Marked::Unmarked(unmarked) => unmarked,
         };
         let verb = AgentVerb::of(line)?;
+        if grants_drive(line) {
+            return Some(verb.share_not_trusted());
+        }
         Some(match self.standing().await {
             Standing::On => return None,
             Standing::Removed => verb.refused("device.revoked", PHONE_REMOVED, false),
@@ -128,6 +136,16 @@ impl LaneGuard {
         self.read = Some((Instant::now(), standing));
         standing
     }
+}
+
+/// Whether `line` is a share verb granting Drive (`agent-session-share-*` with `role: "drive"`): its
+/// guest prompts with no owner approval on the owner's own links, and on a lane hostd left unmarked
+/// the owner records no granting phone, so the guest would keep Drive after the phone's Full access
+/// goes off. hostd refuses it whatever the store says.
+fn grants_drive(line: &[u8]) -> bool {
+    let Ok(Value::Object(object)) = serde_json::from_slice::<Value>(line) else { return false };
+    object.get("cmd").and_then(Value::as_str).is_some_and(|cmd| cmd.starts_with("agent-session-share-"))
+        && object.get("role").and_then(Value::as_str) == Some("drive")
 }
 
 /// What the store at `store` (the app's acpmux socket) says of phone `device`.

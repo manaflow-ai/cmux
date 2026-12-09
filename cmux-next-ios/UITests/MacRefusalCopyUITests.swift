@@ -39,12 +39,12 @@ final class MacRefusalCopyUITests: XCTestCase {
 
     // MARK: A chat's first message (the start)
 
-    @MainActor func testStartOnAMacFinishingAnUpdateSaysTryAgainInAMoment() throws {
+    @MainActor func testStartOnAMacFinishingAnUpdateSaysSo() throws {
         try refusedStart("daemon.updating", look: "start-daemon-updating", quiet: true,
                          says: "cmux on \(Self.mac) is finishing an update")
     }
 
-    @MainActor func testStartOnAMacWhoseAgentServiceIsUpdatingSaysTryAgainInAMoment() throws {
+    @MainActor func testStartOnAMacWhoseAgentServiceIsUpdatingSaysSo() throws {
         try refusedStart("acpmux.outdated", look: "start-acpmux-outdated", quiet: true,
                          says: "cmux on \(Self.mac) is finishing an update")
     }

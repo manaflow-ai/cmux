@@ -826,7 +826,10 @@ fn close_on_removal(phone: &str, close: impl FnOnce() + Send + 'static) -> tokio
     })
 }
 
-async fn drop_watch_requires_reauthentication(drops: &mut tokio::sync::broadcast::Receiver<String>, phone: &str) -> bool {
+async fn drop_watch_requires_reauthentication(
+    drops: &mut tokio::sync::broadcast::Receiver<String>,
+    phone: &str,
+) -> bool {
     loop {
         match drops.recv().await {
             Ok(id) if id == phone => return true,

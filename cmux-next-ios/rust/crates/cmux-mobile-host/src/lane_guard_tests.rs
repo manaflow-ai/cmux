@@ -62,3 +62,60 @@ async fn an_unmarked_chief_lane_with_no_store_refuses_only_its_agent_verbs() {
     }
     assert_eq!(LaneGuard::default().refusal(start.as_bytes()).await, None);
 }
+
+/// An app's acpmux whose `_acpmux/pair_list` says phone `ab-12` is paired with Full access on.
+fn store_with_the_phone_on(dir: &tempfile::TempDir) -> PathBuf {
+    let path = dir.path().join("acpmux.sock");
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let (read, mut write) = socket.into_split();
+                let mut lines = BufReader::new(read).lines();
+                while let Ok(Some(_)) = lines.next_line().await {
+                    let devices = [json!({"name": "phone-ab-12", "role": "phone", "revoked_at": null,
+                        "full_access": true})];
+                    let answer =
+                        json!({"jsonrpc": "2.0", "id": 1, "result": {"tickets": [], "devices": devices}});
+                    let _ = write.write_all(format!("{answer}\n").as_bytes()).await;
+                }
+            });
+        }
+    });
+    path
+}
+
+/// T45: a Drive grant lets its guest prompt with no owner approval on the owner's own links. On a
+/// Chief lane hostd could not mark, the owner sees the person's own connection and records no
+/// granting phone, so the guest would keep Drive after the phone's Full access goes off. hostd
+/// refuses the Drive grant there as the daemon refuses one a lane it does not serve as the Mac
+/// (`share.not_trusted`), with the phone's Full access on too; a Talk or View invite, and the
+/// lane's other agent verbs while the store says on, go to the owner.
+#[tokio::test]
+async fn an_unmarked_chief_lane_never_grants_drive_even_with_full_access_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_with_the_phone_on(&dir);
+    let drive = json!({"id": "s1", "cmd": "agent-session-share-invite", "surface": 3, "role": "drive",
+        "account": "guest@example.com"})
+    .to_string();
+    let talk = json!({"id": "s2", "cmd": "agent-session-share-invite", "surface": 3, "role": "talk",
+        "account": "guest@example.com"})
+    .to_string();
+    let start = json!({"id": "a1", "cmd": "agent-session-start", "surface": 3}).to_string();
+    for unmarked in [Unmarked::SeparateAgentService, Unmarked::OwnerOutdated] {
+        let mut guard =
+            LaneGuard::new(Marked::Unmarked(unmarked), "AB-12", &Lane::Chief(Some(store.clone())));
+        let answer = guard.refusal(drive.as_bytes()).await.expect("the Drive grant is refused");
+        let answer: Value = serde_json::from_slice(&answer).unwrap();
+        assert_eq!(answer["id"], json!("s1"), "{answer}");
+        assert_eq!(answer["ok"], json!(false), "{answer}");
+        assert_eq!(answer["error_code"], json!("share.not_trusted"), "{answer}");
+        assert_eq!(guard.refusal(talk.as_bytes()).await, None);
+        assert_eq!(guard.refusal(start.as_bytes()).await, None);
+    }
+    // A marked lane's Drive grant is the owner's to judge: it records the granting phone.
+    assert_eq!(
+        LaneGuard::new(Marked::Served, "AB-12", &Lane::Chief(Some(store))).refusal(drive.as_bytes()).await,
+        None
+    );
+}

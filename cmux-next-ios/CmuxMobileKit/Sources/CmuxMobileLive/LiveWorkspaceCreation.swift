@@ -1653,8 +1653,8 @@ extension LiveWorkspaceCreationBackend {
         // (the daemon's `agent_session.not_trusted`, the mobile host's `not_trusted`), and never
         // said in the Mac's English: an older daemon there (`daemon.outdated`) reads as a Mac to
         // update; one still finishing an update after the quiet tries (its daemon,
-        // `daemon.updating`, or its agent service, `acpmux.outdated`: ``askedWhilePending``) says to
-        // try again in a moment; a phone the person removed from the Mac (`device.revoked`) says so;
+        // `daemon.updating`, or its agent service, `acpmux.outdated`: ``askedWhilePending``) says it is
+        // finishing an update; a phone the person removed from the Mac (`device.revoked`) says so;
         // Chief's lane, which takes this iPhone's chats only with Full access on
         // (`chief.separate_agent_service`, `chief.owner_outdated`) or could not confirm this
         // iPhone's access (`chief.access_unconfirmed`), says why, asked once.
