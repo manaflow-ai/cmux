@@ -17,6 +17,7 @@ import {
 import { GET } from "../app/connected/route";
 import { AUTO_OPEN_SCRIPT } from "../app/connected/page-html";
 import { createHash } from "node:crypto";
+import { config as proxyConfig } from "../proxy";
 
 async function page(query: string, language = "en"): Promise<string> {
   const response = await GET(
@@ -121,6 +122,12 @@ describe("connected page parameters", () => {
 });
 
 describe("connected page security", () => {
+  test("the locale proxy never redirects it to a localized path", () => {
+    const matcher = new RegExp(`^${proxyConfig.matcher[0]}$`);
+    expect(matcher.test("/connected")).toBe(false);
+    expect(matcher.test("/pricing")).toBe(true);
+  });
+
   test("sends no-referrer, noindex, no framing and a CSP that allows only the page's own script", async () => {
     const response = await GET(new NextRequest("https://cmux.com/connected?app=linear&status=ok"));
     const headers = response.headers;

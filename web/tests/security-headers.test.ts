@@ -30,6 +30,14 @@ describe("production security headers", () => {
     });
   });
 
+  test("the sign-in landing page sends no Referer, after the every-route rule", () => {
+    const index = (source: string) => securityHeaderRules.findIndex((rule) => rule.source === source);
+    expect(index("/connected")).toBeGreaterThan(index("/:path*"));
+    expect(securityHeaderRules[index("/connected")]!.headers).toEqual([
+      { key: "Referrer-Policy", value: "no-referrer" },
+    ]);
+  });
+
   test("caches only explicit-locale public marketing pages at the edge", () => {
     const docsRoute = securityHeaderRules.find(
       (rule) => rule.source === "/docs/:path*",
