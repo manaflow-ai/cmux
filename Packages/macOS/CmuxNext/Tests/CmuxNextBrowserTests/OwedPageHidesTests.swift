@@ -6,8 +6,8 @@ import Testing
 /// hold) over a page area that had already been emptied: the page was told hidden in the key's own turn, the toolbar
 /// with the old address left up to half a second later (film of 2026-12-07: page area emptied 8 refreshes after the
 /// key, the address row 25 refreshes after that). The hide is owed while the pane withdraws the tab, and applied when
-/// the view that still shows the page leaves, in the same turn when nothing keeps it, and after its limit whatever
-/// happened: no page stays shown past that.
+/// the view that still shows the page leaves, in the same turn when nothing keeps it, and after its limit once nothing
+/// keeps that view: no page stays shown past its toolbar.
 @MainActor
 struct OwedPageHidesTests {
     private final class Rig {
@@ -16,6 +16,8 @@ struct OwedPageHidesTests {
         var hidden = 0
         /// The work a hold took to run when the kept view leaves (`settle`'s `wait` said true).
         var atHoldEnd: [() -> Void] = []
+        /// Whether the pane's hold still keeps the page's toolbar on screen (a run of switches hands it on).
+        var kept = false
         lazy var hides: OwedPageHides = {
             let hides = OwedPageHides { [unowned self] key, event in rows.append("\(key) \(event)") }
             hides.clock = clock
@@ -28,7 +30,7 @@ struct OwedPageHidesTests {
         }
 
         func settle(_ key: String, held: Bool) {
-            hides.settle(key) { [unowned self] hide in
+            hides.settle(key, while: { [unowned self] in kept }) { [unowned self] hide in
                 if held { atHoldEnd.append(hide) }
                 return held
             }
@@ -102,6 +104,51 @@ struct OwedPageHidesTests {
         // The hold's late end finds nothing to do.
         rig.endHold()
         #expect(rig.hidden == 1)
+    }
+
+    /// A run of switches hands the pane's hold on, and the kept toolbar with it, for longer than one limit. The hide
+    /// applied at the bound left that toolbar over an emptied page until the run ended (film of 2026-12-08: seven
+    /// switches 90 ms apart, the address row over nothing for 28 refreshes).
+    @Test func aPageStaysUnderItsToolbarWhileARunOfSwitchesKeepsItPastTheLimit() async throws {
+        let rig = Rig()
+        rig.withdraw("a", owing: true, limit: .milliseconds(500))
+        rig.kept = true
+        rig.settle("a", held: true)
+        for _ in 0..<3 { // three limits pass: the hold is handed on each time
+            try await rig.clock.waitForSleeper()
+            rig.clock.advance(by: .milliseconds(500))
+            await rig.turn()
+            #expect(rig.hidden == 0, "the page left at the bound while its toolbar was still kept on screen")
+            #expect(rig.hides.owes("a"))
+        }
+        #expect(rig.rows.filter { $0 == "a page-hide kept" }.count == 3, "journalled \(rig.rows)")
+        rig.endHold()
+        #expect(rig.hidden == 1, "the page did not leave with its toolbar")
+        #expect(rig.rows.last?.hasPrefix("a page-hide applied by=hold ms=") == true, "journalled \(rig.rows)")
+        // The bound armed last does not hide it a second time.
+        rig.clock.advance(by: .seconds(2))
+        await rig.turn()
+        #expect(rig.hidden == 1)
+    }
+
+    /// The hold was cancelled (a teardown): it dropped the hide it was handed and keeps no view. The bound applies it.
+    @Test func aPageWhoseToolbarIsNoLongerKeptLeavesAtTheNextBound() async throws {
+        let rig = Rig()
+        rig.withdraw("a", owing: true, limit: .milliseconds(500))
+        rig.kept = true
+        rig.settle("a", held: true)
+        try await rig.clock.waitForSleeper()
+        rig.clock.advance(by: .milliseconds(500))
+        await rig.turn()
+        #expect(rig.hidden == 0)
+        rig.kept = false
+        rig.atHoldEnd = []
+        try await rig.clock.waitForSleeper()
+        rig.clock.advance(by: .milliseconds(500))
+        await rig.turn()
+        #expect(rig.hidden == 1, "a page whose toolbar is gone stayed shown past the bound")
+        #expect(!rig.hides.owes("a"))
+        #expect(rig.rows.last?.hasPrefix("a page-hide applied by=limit ms=") == true, "journalled \(rig.rows)")
     }
 
     @Test func noPageStaysShownPastTheLimitWhenThePaneNeverSettledIt() async throws {

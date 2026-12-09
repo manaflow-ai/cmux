@@ -167,10 +167,10 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     var rowContents = RowContentCache()
     /// The replies of the `sidebar_list_rules` folds, kept by the model across passes (``RustReplyCache``).
     var listRules = RustReplyCache<ListRule, ListReply>()
-    /// The `row_chip` rule's answers of these options (`WorkspaceRowContent.rowChip`); nil (the default) asks Rust for
-    /// every row of every layout, as before. On with `CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO=1` in the app's environment.
+    /// The `row_chip` rule's answers of these options (`WorkspaceRowContent.rowChip`): each state asked of Rust once and
+    /// kept. Nil asks for every row of every layout: `CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO=0` in the app's environment.
     var rowChips: RustReplyCache<String?, Bool>? = SidebarLayoutOptions.memoizesRowChips ? RustReplyCache() : nil
-    static let memoizesRowChips = ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO"] == "1"
+    static let memoizesRowChips = ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO"] != "0"
     /// The workspace list is hidden (`sidebar.showProjects` off): no rows.
     public var hidesWorkspaces = false
     /// `sidebar.groupBy`. Group by Folder: the only machine's loose rows sit under a header per

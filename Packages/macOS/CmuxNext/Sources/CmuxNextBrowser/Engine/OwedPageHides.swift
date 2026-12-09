@@ -6,9 +6,11 @@ import CmuxNextWakeups
 /// the tab, before the pane knows whether it keeps that tab's view on screen until the next tab's first frame (its
 /// paint hold). Kept, the view then showed the tab's toolbar and address over an emptied page area for the length of
 /// the hold, up to half a second. The pane withdraws the tab inside ``owing(_:limit:_:)``, so the hide asked for there
-/// (``hide(_:_:)``) is owed, and settles it once the next tab is in (``settle(_:until:)``): in the same turn when
-/// nothing keeps the view, with the kept view's leaving when a hold does, and after `limit` whatever happened. A tab
-/// shown again owes nothing (``shown(_:)``). No page is shown by this type: a hide is only ever applied later, once.
+/// (``hide(_:_:)``) is owed, and settles it once the next tab is in (``settle(_:while:until:)``): in the same turn when
+/// nothing keeps the view, with the kept view's leaving when a hold does, and after `limit` once nothing keeps the view
+/// any more (a run of switches hands the hold on, and the kept toolbar with it, for longer than one limit: the page
+/// stays under it). A tab shown again owes nothing (``shown(_:)``). No page is shown by this type: a hide is only ever
+/// applied later, once.
 public final class OwedPageHides {
     private struct Owed {
         let id: UInt64
@@ -16,6 +18,8 @@ public final class OwedPageHides {
         let bound: DemandTimer
         let limit: Duration
         let since: ContinuousClock.Instant
+        /// Whether the view that shows the page is still kept on screen when the bound fires (``settle(_:while:until:)``).
+        var kept: (() -> Bool)?
     }
 
     /// The tab a pane is withdrawing now, and how long its page's hide may stay owed.
@@ -26,8 +30,9 @@ public final class OwedPageHides {
     /// Times the bound; a test sets its own before the first hide.
     public var clock: any Clock<Duration> = ContinuousClock()
 
-    /// `journal`: one row when a hide becomes owed and one when it is applied (`by=` what applied it, `ms=` how long
-    /// the page stayed), for the frame checks of a running app.
+    /// `journal`: one row when a hide becomes owed, one each time its bound passes with its view still kept
+    /// (`page-hide kept`) and one when it is applied (`by=` what applied it, `ms=` how long the page stayed), for the
+    /// frame checks of a running app.
     public init(journal: ((_ key: String, _ event: String) -> Void)? = nil) {
         self.journal = journal
     }
@@ -64,13 +69,31 @@ public final class OwedPageHides {
 
     /// Settles what is owed for `key`, after the pane showed its next tab. `wait` is handed the hide and says whether
     /// something still shows the page's view and will run it when that view leaves (a paint hold that keeps it);
-    /// false: the hide is applied here.
-    public func settle(_ key: String, until wait: (@escaping () -> Void) -> Bool) {
+    /// false: the hide is applied here. `kept` is asked when the bound fires: true while that view is still kept on
+    /// screen. A run of switches hands the hold to each next tab, and the kept toolbar with it, for longer than one
+    /// limit; the hide applied at the bound left that toolbar over an emptied page until the run ended (film of
+    /// 2026-12-08: seven switches 90 ms apart, 28 refreshes). Kept, the hide stays owed one more limit; a hold that was
+    /// cancelled keeps nothing and drops the hide it was handed, so the bound applies it.
+    public func settle(_ key: String, while kept: (() -> Bool)? = nil, until wait: (@escaping () -> Void) -> Bool) {
         guard let entry = owed[key] else { return }
         let id = entry.id
         guard wait({ [weak self] in self?.apply(key, id, by: "hold") }) else { return apply(key, id, by: "settle") }
+        owed[key]?.kept = kept
         // Counted again from here: the hold that keeps the view began in this turn, and its own limit ends it first.
-        entry.bound.schedule(after: entry.limit) { @MainActor [weak self] in self?.apply(key, id, by: "limit") }
+        arm(key, id)
+    }
+
+    private func arm(_ key: String, _ id: UInt64) {
+        guard let entry = owed[key], entry.id == id else { return }
+        entry.bound.schedule(after: entry.limit) { @MainActor [weak self] in self?.bounded(key, id) }
+    }
+
+    /// The bound of hide `id` passed: applied, unless the view that shows the page is still kept on screen.
+    private func bounded(_ key: String, _ id: UInt64) {
+        guard let entry = owed[key], entry.id == id else { return }
+        guard entry.kept?() == true else { return apply(key, id, by: "limit") }
+        journal?(key, "page-hide kept")
+        arm(key, id)
     }
 
     private func apply(_ key: String, _ id: UInt64, by cause: String) {

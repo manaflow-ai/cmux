@@ -69,9 +69,43 @@ struct SidebarRowChipMemoTests {
         #expect((kept.rowChips?.calls ?? 0) <= 8)
     }
 
-    /// Off unless the app's environment turns it on.
-    @Test func theSwitchIsOffByDefault() {
-        #expect(SidebarLayoutOptions.memoizesRowChips == (ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO"] == "1"))
-        #expect((SidebarLayoutOptions().rowChips != nil) == SidebarLayoutOptions.memoizesRowChips)
+    /// Options nobody set up, as the model makes them for each reload (`SidebarModel.rowOptions`): one more layout of an
+    /// unchanged list asks the chip rule nothing. `CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO=0` in the environment is the way
+    /// back: then it asks once per row, as it did before the memo.
+    @Test(arguments: [40, 1_500])
+    func optionsKeepTheAnswersUnlessTheEnvironmentTurnsThatOff(_ total: Int) {
+        let off = ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO"] == "0"
+        let sections = Self.sections(total)
+        let options = SidebarLayoutOptions()
+        _ = SidebarLayout.make(sections: sections, metrics: .standard, options: options) // fills the row content cache
+        let calls = Self.calls { _ = SidebarLayout.make(sections: sections, metrics: .standard, options: options) }
+        print("SIDEBAR-ROW-CHIP-DEFAULT rows=\(total): bridge calls of one more layout with the options as made: \(calls), switched off: \(off)")
+        #expect(SidebarLayoutOptions.memoizesRowChips == !off)
+        #expect((options.rowChips != nil) == !off)
+        #expect(off ? calls >= total : calls == 0, "rows \(total): \(calls) bridge calls, switched off: \(off)")
+    }
+
+    /// One row whose chip state changes under one memo, as a row's does between the layouts of one list. After every
+    /// change the row draws the chip the rule gives the state it has now: the memo keeps the rule's yes or no per state
+    /// name, never a state, so a state that changes under the same name (working since another time) is read from the
+    /// row, and a name asked again after others answers as it did.
+    @Test func aRowsChipFollowsItsStateUnderOneMemo() {
+        var plain = SidebarLayoutOptions(), kept = SidebarLayoutOptions()
+        plain.rowChips = nil
+        kept.rowChips = RustReplyCache()
+        let earlier = Date(timeIntervalSince1970: 1_800_000_000), later = Date(timeIntervalSince1970: 1_800_000_600)
+        let walk: [SidebarPriorityEntry.State?] = [.working(since: earlier), .working(since: later), .needsYou, .done, .needsYou, .failed, nil,
+                                                   .lost, .ciFailing, .idle, .working(since: nil), .needsYou, nil, .failed, .done]
+        // The states that ask for the person (`row_chip` in the reducer): the only ones a row draws a chip for.
+        let asking: [SidebarPriorityEntry.State] = [.needsYou, .failed, .lost, .ciFailing]
+        var ws = Self.rows(1)[0]
+        for (step, state) in walk.enumerated() {
+            ws.agentChip = state
+            let a = plain.rowContent(ws, machine: nil), b = kept.rowContent(ws, machine: nil)
+            let expected: SidebarPriorityEntry.State? = state.flatMap { asking.contains($0) ? $0 : nil }
+            #expect(b.chip == expected, "step \(step), state \(String(describing: state)): drew \(String(describing: b.chip))")
+            #expect(a == b, "step \(step), state \(String(describing: state))")
+        }
+        #expect((kept.rowChips?.calls ?? 0) <= 8)
     }
 }
