@@ -130,10 +130,10 @@ fn the_result_names_the_sessions_it_handed_over() {
 
 #[test]
 fn an_update_with_a_visible_pause_gets_one_line_in_whole_seconds() {
-    let line = pause_line(&restart(1_000, 3_400, "old", "new")).expect("a visible pause");
+    let line = pause_line(&restart(1_000, 4_400, "old", "new")).expect("a visible pause");
     assert_eq!(line["text"], "Updated cmux · 3 s");
     assert_eq!(line["cause"], "update");
-    assert_eq!(line["gapMs"], 2_400);
+    assert_eq!(line["gapMs"], 3_400);
     assert_eq!((line["from"].clone(), line["to"].clone()), (json!("old"), json!("new")));
 }
 
@@ -142,6 +142,11 @@ fn a_restart_of_the_same_build_says_restarted() {
     let line = pause_line(&restart(0, 1_000, "same", "same")).expect("a visible pause");
     assert_eq!(line["text"], "Restarted cmux · 1 s");
     assert_eq!(line["cause"], "restart");
+    // Rounded to the nearest second: 1001 ms (the DEV build's handoff) reads 1 s, not 2.
+    assert_eq!(
+        pause_line(&restart(0, 1_001, "same", "same")).unwrap()["text"],
+        "Restarted cmux · 1 s"
+    );
 }
 
 #[test]

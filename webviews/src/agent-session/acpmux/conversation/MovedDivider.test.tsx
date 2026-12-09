@@ -121,8 +121,9 @@ describe("MovedDivider", () => {
 
 describe("restart pause (update_turns.rs pause_line)", () => {
   test("parses acpmux's pause record as an update with its gap", () => {
-    const pause = restartPauseFromRecord({ text: "Updated cmux · 3 s", cause: "update", gapMs: 2400 });
-    expect(pause).toEqual({ cause: "update", gapMs: 2400 });
+    const pause = restartPauseFromRecord({ text: "Updated cmux · 3 s", cause: "update", gapMs: 3400 });
+    expect(pause).toEqual({ cause: "update", gapMs: 3400 });
+    expect(restartPauseSeconds({ cause: "update", gapMs: 1001 })).toBe(1);
     expect(restartPauseKind(pause!)).toBe("updated");
     expect(restartPauseSeconds(pause!)).toBe(3);
   });

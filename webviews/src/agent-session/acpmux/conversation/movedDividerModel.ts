@@ -58,9 +58,9 @@ export function restartPauseFromRecord(msg: Record<string, unknown>): AcpmuxRest
   return { cause: msg.cause === "restart" ? "restart" : "update", gapMs };
 }
 
-/// The pause in whole seconds, never 0 ("Updated cmux · 3 s"), rounded up as acpmux's own text is.
+/// The pause to the nearest second, never 0 ("Updated cmux · 3 s"), as acpmux's own text is.
 export function restartPauseSeconds(pause: AcpmuxRestartPause): number {
-  return Math.max(1, Math.ceil(pause.gapMs / 1000));
+  return Math.max(1, Math.round(pause.gapMs / 1000));
 }
 
 /// The divider kind of a restart pause.

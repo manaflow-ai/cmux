@@ -133,7 +133,8 @@ pub fn pause_line(last: &Value) -> Option<Value> {
         return None;
     }
     let update = last.get("buildChanged").and_then(Value::as_bool).unwrap_or(false);
-    let secs = gap_ms.div_ceil(1_000).max(1);
+    // To the nearest second, never 0: a 1.0 s pause reads "1 s", not "2 s".
+    let secs = gap_ms.saturating_add(500).div_euclid(1_000).max(1);
     let verb = if update { "Updated" } else { "Restarted" };
     Some(json!({
         "text": format!("{verb} cmux · {secs} s"),
