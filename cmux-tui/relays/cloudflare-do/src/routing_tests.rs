@@ -22,10 +22,35 @@ fn claims(permission: RelayPermission, role: RelayRole) -> RelayTicketClaims {
 #[test]
 fn version_reports_only_a_full_commit_sha() {
     let sha = "0123456789abcdef0123456789abcdef01234567";
-    assert_eq!(version_body(Some(sha))["source_revision"], sha);
-    assert_eq!(version_body(None)["source_revision"], "unknown");
-    assert_eq!(version_body(Some("main"))["source_revision"], "unknown");
-    assert_eq!(version_body(Some(&sha.to_uppercase()))["source_revision"], "unknown");
+    let manifest = "https://files.cmux.com/cmux-relay/0123456789abcdef0123456789abcdef01234567/cloudflare/manifest.json";
+    let digest = "a".repeat(64);
+    assert_eq!(version_body(Some(sha), Some(manifest), Some(&digest))["source_revision"], sha);
+    assert_eq!(
+        version_body(Some(sha), Some(manifest), Some(&digest))["edge_manifest_url"],
+        manifest
+    );
+    assert_eq!(
+        version_body(Some(sha), Some(manifest), Some(&digest))["edge_manifest_sha256"],
+        digest
+    );
+    assert_eq!(version_body(None, None, None)["source_revision"], "unknown");
+    assert_eq!(version_body(None, None, None)["edge_manifest_url"], "unknown");
+    assert_eq!(
+        version_body(Some("main"), Some(manifest), Some(&digest))["source_revision"],
+        "unknown"
+    );
+    assert_eq!(
+        version_body(Some(&sha.to_uppercase()), Some(manifest), Some(&digest))["source_revision"],
+        "unknown"
+    );
+    assert_eq!(
+        version_body(Some(sha), Some("https://example.com/manifest.json"), Some(&digest))["edge_manifest_url"],
+        "unknown"
+    );
+    assert_eq!(
+        version_body(Some(sha), Some(manifest), Some("bad"))["edge_manifest_sha256"],
+        "unknown"
+    );
 }
 
 #[test]

@@ -215,12 +215,44 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/cmux-cloudflare-relay"
-          mkdir -p "$RUNNER_TEMP/edge-hashes"
+          edge="$RUNNER_TEMP/edge-hashes"
+          mkdir -p "$edge"
           (cd "$out" && find . -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.wasm' \) -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/edge-hashes/SHA256SUMS"
           test -s "$RUNNER_TEMP/edge-hashes/SHA256SUMS"
           bash "$GITHUB_WORKSPACE/scripts/ci/check-edge-hashes.sh" "$out" "$RUNNER_TEMP/edge-hashes/SHA256SUMS"
           bash "$GITHUB_WORKSPACE/scripts/ci/check-edge-hashes-test.sh"
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/edge-hashes/SOURCE_SHA"
+          python3 - "$out" "$edge" "https://files.cmux.com/cmux-relay/$GITHUB_SHA/cloudflare" "$GITHUB_SHA" <<'PY'
+          import hashlib
+          import json
+          import pathlib
+          import shutil
+          import sys
+
+          bundle = pathlib.Path(sys.argv[1])
+          edge = pathlib.Path(sys.argv[2])
+          base = sys.argv[3]
+          source = sys.argv[4]
+          # Keep the published file set byte-for-byte tied to SHA256SUMS. The
+          # manifest is metadata; the worker files themselves are published so
+          # a client can hash every edge byte after deployment.
+          entries = []
+          for line in (edge / "SHA256SUMS").read_text().splitlines():
+              digest, path = line.split("  ", 1)
+              relative = pathlib.PurePosixPath(path.removeprefix("./"))
+              source_file = bundle.joinpath(*relative.parts)
+              destination = edge.joinpath(*relative.parts)
+              destination.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(source_file, destination)
+              entries.append({
+                  "path": path,
+                  "sha256": digest,
+                  "url": f"{base}/{relative}",
+              })
+          manifest = {"schemaVersion": 1, "sourceRevision": source, "files": entries}
+          (edge / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          print(json.dumps(manifest, indent=2))
+          PY
           { echo "### cmux-cloudflare-relay edge build hashes ($GITHUB_SHA)"; echo '```'; cat "$RUNNER_TEMP/edge-hashes/SHA256SUMS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -445,6 +477,36 @@ jobs:
           cargo install --locked worker-build@0.8.5
       - name: Install pinned npm dependencies
         run: npm ci --no-audit --no-fund
+      - name: Download the immutable edge bundle
+        if: ${{ env.MODE != 'version' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-cloudflare-relay-edge-hashes-${{ needs.plan.outputs.sha }}
+          path: ${{ runner.temp }}/edge-hashes
+      - name: Publish immutable edge bundle
+        id: publish_edge
+        if: ${{ env.MODE != 'version' }}
+        working-directory: .
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/edge-hashes"
+          base="https://files.cmux.com/cmux-relay/$SHA/cloudflare"
+          while IFS= read -r -d '' file; do
+            relative="${file#"$dir"/}"
+            python3 .relay-tools/scripts/ci/upload-r2-object.py --write-once \
+              --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
+              --cache-control "public, max-age=31536000, immutable" --file "$file" \
+              --key "cmux-relay/$SHA/cloudflare/$relative"
+          done < <(find "$dir" -type f -print0 | sort -z)
+          digest="$(sha256sum "$dir/manifest.json" | cut -d' ' -f1)"
+          echo "url=$base/manifest.json" >> "$GITHUB_OUTPUT"
+          echo "sha=$digest" >> "$GITHUB_OUTPUT"
+          echo "Published: $base/manifest.json (sha256 $digest)"
       - name: Record the serving version (the rollback target)
         id: previous
         env:
@@ -488,10 +550,23 @@ jobs:
             # CMUX_RELAY_DIAG: staging answers GET /diag/v1/far-viewer (src/diag.rs), the probe an outside
             # vantage (Globalping) measures circuit placement with; production never sets it.
             npx --no-install wrangler deploy --config wrangler.toml --name "$WORKER" \
-              --var "CMUX_SOURCE_REVISION:$SHA" --var "CMUX_RELAY_VIEWER_CIRCUITS:$VIEWER_CIRCUITS" \
+              --var "CMUX_SOURCE_REVISION:$SHA" \
+              --var "CMUX_EDGE_MANIFEST_URL:${{ steps.publish_edge.outputs.url }}" \
+              --var "CMUX_EDGE_MANIFEST_SHA256:${{ steps.publish_edge.outputs.sha }}" \
+              --var "CMUX_RELAY_VIEWER_CIRCUITS:$VIEWER_CIRCUITS" \
               --var "CMUX_RELAY_DIAG:1" \
               --message "cmux $SHA (run $GITHUB_RUN_ID)"
           fi
+      - name: Read back the immutable edge bundle
+        if: ${{ env.MODE != 'version' }}
+        working-directory: .
+        run: |
+          set -euo pipefail
+          python3 .relay-tools/scripts/ci/verify-edge-publication.py \
+            --manifest-url "${{ steps.publish_edge.outputs.url }}" \
+            --version-url "https://$WORKER.$RELAY_HOST_SUFFIX/version" \
+            --expected-source "$SHA" \
+            --expected-manifest-sha256 "${{ steps.publish_edge.outputs.sha }}"
       - name: Health and /version check; roll back on red
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -873,6 +948,36 @@ jobs:
           cargo install --locked worker-build@0.8.5
       - name: Install pinned npm dependencies
         run: npm ci --no-audit --no-fund
+      - name: Download the immutable edge bundle
+        if: ${{ env.MODE != 'version' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-cloudflare-relay-edge-hashes-${{ needs.plan.outputs.sha }}
+          path: ${{ runner.temp }}/edge-hashes
+      - name: Publish immutable edge bundle
+        id: publish_edge
+        if: ${{ env.MODE != 'version' }}
+        working-directory: .
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/edge-hashes"
+          base="https://files.cmux.com/cmux-relay/$SHA/cloudflare"
+          while IFS= read -r -d '' file; do
+            relative="${file#"$dir"/}"
+            python3 .relay-tools/scripts/ci/upload-r2-object.py --write-once \
+              --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
+              --cache-control "public, max-age=31536000, immutable" --file "$file" \
+              --key "cmux-relay/$SHA/cloudflare/$relative"
+          done < <(find "$dir" -type f -print0 | sort -z)
+          digest="$(sha256sum "$dir/manifest.json" | cut -d' ' -f1)"
+          echo "url=$base/manifest.json" >> "$GITHUB_OUTPUT"
+          echo "sha=$digest" >> "$GITHUB_OUTPUT"
+          echo "Published: $base/manifest.json (sha256 $digest)"
       - name: Record the serving version (the rollback target)
         id: previous
         env:
@@ -908,8 +1013,21 @@ jobs:
             npx --no-install wrangler rollback "$VERSION" --name "$WORKER" -y --message "rollback by run $GITHUB_RUN_ID"
           else
             npx --no-install wrangler deploy --config wrangler.toml --name "$WORKER" \
-              --var "CMUX_SOURCE_REVISION:$SHA" --message "cmux $SHA (run $GITHUB_RUN_ID)"
+              --var "CMUX_SOURCE_REVISION:$SHA" \
+              --var "CMUX_EDGE_MANIFEST_URL:${{ steps.publish_edge.outputs.url }}" \
+              --var "CMUX_EDGE_MANIFEST_SHA256:${{ steps.publish_edge.outputs.sha }}" \
+              --message "cmux $SHA (run $GITHUB_RUN_ID)"
           fi
+      - name: Read back the immutable edge bundle
+        if: ${{ env.MODE != 'version' }}
+        working-directory: .
+        run: |
+          set -euo pipefail
+          python3 .relay-tools/scripts/ci/verify-edge-publication.py \
+            --manifest-url "${{ steps.publish_edge.outputs.url }}" \
+            --version-url "https://$WORKER.$RELAY_HOST_SUFFIX/version" \
+            --expected-source "$SHA" \
+            --expected-manifest-sha256 "${{ steps.publish_edge.outputs.sha }}"
       - name: Health and /version check; roll back on red
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
