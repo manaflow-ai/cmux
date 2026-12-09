@@ -247,7 +247,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         # Leo, 2026-12-08: "why cant we just use more blacksmith and namepsace to unstuck these NOW": the owned
         # JIT VM first, Blacksmith on a re-run (not the secret JIT VM, which starves with it), both literal.
         expected = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                    "github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || "
+                    "github.run_attempt == 1 && 'cmux-need-secret-nightly' || "
                     "'blacksmith-2vcpu-ubuntu-2404' }}")
         for job in ("request", "unstick"):
             with self.subTest(job=job):

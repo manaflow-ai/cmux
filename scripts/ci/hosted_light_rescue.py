@@ -955,7 +955,7 @@ BACKLOG_STALL = dt.timedelta(minutes=30)
 # A job queued alone on a one-job owned Linux label (owned_linux_spill.one_job(): cmux-gcp-*-jit-x64, cmux-need-*)
 # this long counts as stalled when its re-run spills to Namespace (RerunRoutes.spills_for_run()). Leo, 2026-12-08:
 # "ok and why aren't they just falling back to namespace/blacksmith?". That morning 81 jobs waited on cmux-need-gate
-# (oldest 36 min) and 41 on cmux-gcp-secret-jit-x64 while the GCP scaler was full; a one-job VM boots in 1-2 min, so
+# (oldest 36 min) and 41 on cmux-need-secret while the GCP scaler was full; a one-job VM boots in 1-2 min, so
 # 10 min is several boots past a normal wait, and the pass runs every 10 minutes.
 OWNED_LINUX_STALL = dt.timedelta(minutes=10)
 # Namespace runs every shape under one account-wide concurrent vCPU cap (.github/runner-vocabulary.json carriers.namespace;

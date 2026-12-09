@@ -200,7 +200,7 @@ FORK_HEAD_HOSTED_OPERAND = FORK_HEAD_TEST + " && 'ubuntu-24.04' || "
 PR_CONTROL_JIT_LINE = re.compile(
     r"^\s*runs-on:\s*" + re.escape("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ")
     + "(?:" + re.escape(FORK_HEAD_HOSTED_OPERAND) + ")?"
-    + re.escape("'cmux-gcp-pr-control-jit-x64' }}") + r"\s*(?:#.*)?$")
+    + re.escape("'cmux-need-gate-control' }}") + r"\s*(?:#.*)?$")
 # A trusted selector written out as the label it resolves to: the fork branch, then one Blacksmith or one-job JIT
 # literal (OWNED_EPHEMERAL_LABELS, checked where it is used), and no variable.
 LITERAL_EPHEMERAL_LINE = re.compile(
@@ -305,10 +305,10 @@ OWNED_EPHEMERAL_LABELS = frozenset({
     "cmux-need-gate",
     # The same gate carriers under the gate's old name: cla.yml and cla-policy-guard.yml keep it until a reviewed CLA
     # policy PR moves them (scripts/ci/validate-cla-policy.rb pins both files byte for byte from base).
-    "cmux-gcp-gate-jit-x64",
+    "cmux-need-gate",
     # web-complexity-trusted.yml's control label: a trusted policy file the complexity gate lets move only in its own
     # reviewed update.
-    "cmux-gcp-pr-control-jit-x64",
+    "cmux-need-gate-control",
 })
 # Values the selector test tries for LINUX_RUNNER: owned and hosted labels, case and list forms.
 ADVERSARIAL_VARIABLE_VALUES = (
@@ -1800,18 +1800,18 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         owner = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         flow = "on:\n  pull_request_target:\n    types: [opened]\njobs:\n  a:\n    runs-on: "
         bad = {
-            "owner branch only": owner + "'cmux-gcp-pr-control-jit-x64' }}",
+            "owner branch only": owner + "'cmux-need-gate-control' }}",
             "pull_request-only fork test": owner + "github.event_name == 'pull_request' && "
             "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || "
-            "'cmux-gcp-pr-control-jit-x64' }}",
-            "bare owned label": "cmux-gcp-gate-jit-x64",
+            "'cmux-need-gate-control' }}",
+            "bare owned label": "cmux-need-gate",
         }
         for why, runs_on in bad.items():
             with self.subTest(why=why):
                 self.assertTrue(pull_request_target_fork_errors("x.yml", flow + runs_on + "\n"), runs_on)
                 self.assertEqual(pull_request_target_fork_errors(
                     "x.yml", flow.replace("pull_request_target", "pull_request") + runs_on + "\n"), [])
-        good = owner + FORK_HEAD_HOSTED_OPERAND + "'cmux-gcp-pr-control-jit-x64' }}"
+        good = owner + FORK_HEAD_HOSTED_OPERAND + "'cmux-need-gate-control' }}"
         self.assertEqual(pull_request_target_fork_errors("x.yml", flow + good + "\n"), [])
         self.assertEqual(pull_request_target_fork_errors("x.yml", flow + "ubuntu-24.04\n"), [])
         self.assertTrue(PR_CONTROL_JIT_LINE.match("    runs-on: " + good))
@@ -1824,7 +1824,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                              "github.event.pull_request.head.repo.full_name": "outsider/cmux"}), "ubuntu-24.04")
             self.assertEqual(evaluate_runs_on(node, {**context, "github.event_name": event,
                              "github.event.pull_request.head.repo.full_name": "manaflow-ai/cmux"}),
-                             "cmux-gcp-pr-control-jit-x64")
+                             "cmux-need-gate-control")
 
     def test_merge_gating_checks_route_through_the_trusted_runner(self) -> None:
         """A GitHub Actions outage must not stop every merge; Blacksmith carries them."""
