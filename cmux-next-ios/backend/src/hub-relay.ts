@@ -38,6 +38,7 @@ export type HubSocketRole = HubRole | "viewer"
 interface HubAttachment {
   readonly device: string
   readonly role: HubSocketRole
+  readonly epoch: number
   /** The room's session id (a UUID), from the Worker. */
   readonly session: string
 }
@@ -76,8 +77,12 @@ export class HubRelay extends DurableObject<Env> {
     const device = req.headers.get("x-cmux-hub-device") ?? ""
     const role = (req.headers.get("x-cmux-hub-role") ?? "") as HubSocketRole
     const session = req.headers.get("x-cmux-hub-session") ?? ""
-    if (!device || !session || !["mac", "vm", "viewer"].includes(role)) return new Response("bad hub join", { status: 400 })
-    if (await this.ctx.storage.get("closed") || await this.ctx.storage.get(`revoked:${device}`))
+    const epoch = Number(req.headers.get("x-cmux-hub-epoch"))
+    if (!device || !session || !["mac", "vm", "viewer"].includes(role) || !Number.isSafeInteger(epoch) || epoch < 1)
+      return new Response("bad hub join", { status: 400 })
+    const closed = await this.ctx.storage.get<number>("closed") ?? 0
+    const revoked = await this.ctx.storage.get<number>(`revoked:${device}`) ?? 0
+    if (epoch <= closed || epoch <= revoked)
       return new Response("hub access revoked", { status: 403 })
     // One socket per source role and per viewer device: a newer join (a redial, a roam) replaces the older.
     const tag = tagOf(role, device)
@@ -89,7 +94,7 @@ export class HubRelay extends DurableObject<Env> {
     const pair = new WebSocketPair()
     const [client, server] = [pair[0], pair[1]]
     this.ctx.acceptWebSocket(server, [tag, role === "viewer" ? "viewer" : "source", `device:${device}`])
-    const att: HubAttachment = { device, role, session }
+    const att: HubAttachment = { device, role, session, epoch }
     server.serializeAttachment(att)
     this.attachments.set(server, att)
     server.send(JSON.stringify({ type: "joined", hub: HUB_VERSION, sources: { mac: this.source("mac") !== undefined, vm: this.source("vm") !== undefined } }))
@@ -99,18 +104,21 @@ export class HubRelay extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client, headers })
   }
 
-  /** A removed device loses its live hub sockets; the tombstone covers a concurrent join. */
-  async closeDevice(device: string, code: number, reason: string): Promise<void> {
-    await this.ctx.storage.put(`revoked:${device}`, true)
+  /** Close the removed registration while allowing a later registration of the same device id. */
+  async closeDevice(device: string, cutoff: number, code: number, reason: string): Promise<void> {
+    const key = `revoked:${device}`
+    await this.ctx.storage.put(key, Math.max(cutoff, await this.ctx.storage.get<number>(key) ?? 0))
     for (const ws of this.ctx.getWebSockets(`device:${device}`)) {
+      if ((this.attachment(ws)?.epoch ?? 0) > cutoff) continue
       try { ws.close(code, reason) } catch {}
     }
   }
 
   /** Account deletion closes every participant in this room and rejects late joins. */
-  async closeAll(code: number, reason: string): Promise<void> {
-    await this.ctx.storage.put("closed", true)
+  async closeAll(cutoff: number, code: number, reason: string): Promise<void> {
+    await this.ctx.storage.put("closed", Math.max(cutoff, await this.ctx.storage.get<number>("closed") ?? 0))
     for (const ws of this.ctx.getWebSockets()) {
+      if ((this.attachment(ws)?.epoch ?? 0) > cutoff) continue
       try { ws.close(code, reason) } catch {}
     }
   }

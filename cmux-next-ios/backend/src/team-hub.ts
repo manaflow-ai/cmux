@@ -530,6 +530,9 @@ export class TeamHub extends DurableObject<Env> {
     // A hub room may outlive its signaling sockets. Keep its id so device/account deletion can
     // close already connected viewers and sources without inspecting the sealed frames.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS hub_rooms (room_name TEXT PRIMARY KEY)`)
+    // Retained across account deletion so a delayed join from an earlier registration cannot reopen a room.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS hub_auth_epoch (id INTEGER PRIMARY KEY, value INTEGER NOT NULL, purged INTEGER NOT NULL)`)
+    this.sql.exec(`INSERT INTO hub_auth_epoch (id, value, purged) VALUES (1, 1, 0) ON CONFLICT(id) DO NOTHING`)
     // Each Mac's standby key (PROTOCOL.md "Starting cmux from a phone"): its public point and the newest
     // `issuedAtMs` a standby socket was opened with (an older one is a replay). Never in the database.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS standby_keys (device_id TEXT PRIMARY KEY, public_key TEXT NOT NULL, last_issued INTEGER NOT NULL, updated_at INTEGER NOT NULL)`)
@@ -700,6 +703,7 @@ export class TeamHub extends DurableObject<Env> {
    */
   async register(d: HubDevice): Promise<void> {
     this.bind({ ownerKey: d.ownerKey, space: d.space ?? "" })
+    this.sql.exec(`UPDATE hub_auth_epoch SET value = value + 1 WHERE id = 1`)
     this.sql.exec(`DELETE FROM forgotten WHERE device_id = ?`, d.deviceId)
     const prevTeam = this.sql.exec<{ team_id: string | null }>(`SELECT team_id FROM devices WHERE device_id = ?`, d.deviceId).toArray()[0]?.team_id ?? null
     const prevMac = this.macRow(d.deviceId)
@@ -785,6 +789,8 @@ export class TeamHub extends DurableObject<Env> {
    */
   async forgetDevice(owner: HubOwner, deviceId: string): Promise<void> {
     this.bind(owner)
+    const cutoff = this.hubAuthEpoch()
+    this.sql.exec(`UPDATE hub_auth_epoch SET value = value + 1 WHERE id = 1`)
     const hubRooms = this.sql.exec<{ room_name: string }>(`SELECT room_name FROM hub_rooms`).toArray()
     this.sql.exec(`DELETE FROM devices WHERE device_id = ?`, deviceId)
     this.sql.exec(`INSERT INTO forgotten (device_id) VALUES (?) ON CONFLICT(device_id) DO NOTHING`, deviceId)
@@ -813,7 +819,7 @@ export class TeamHub extends DurableObject<Env> {
     this.sql.exec(`DELETE FROM mailbox WHERE mac = ? OR from_device = ?`, deviceId, deviceId)
     this.sql.exec(`DELETE FROM mailbox_seq WHERE mac = ? OR from_device = ?`, deviceId, deviceId)
     await Promise.all(hubRooms.map(({ room_name }) =>
-      this.env.HUB_RELAY.get(this.env.HUB_RELAY.idFromName(room_name)).closeDevice(deviceId, 4002, "removed")
+      this.env.HUB_RELAY.get(this.env.HUB_RELAY.idFromName(room_name)).closeDevice(deviceId, cutoff, 4002, "removed")
     ))
   }
 
@@ -834,6 +840,8 @@ export class TeamHub extends DurableObject<Env> {
   /** Account data deletion (`DELETE /v1/me`): close every socket with 4002 `removed` and wipe this hub. */
   async purge(owner: HubOwner): Promise<void> {
     this.bind(owner)
+    const cutoff = this.hubAuthEpoch()
+    this.sql.exec(`UPDATE hub_auth_epoch SET value = value + 1, purged = 1 WHERE id = 1`)
     const hubRooms = this.sql.exec<{ room_name: string }>(`SELECT room_name FROM hub_rooms`).toArray()
     for (const ws of this.ctx.getWebSockets()) {
       this.setAttach(ws, { ...this.attach(ws), replaced: true })
@@ -847,11 +855,11 @@ export class TeamHub extends DurableObject<Env> {
     // Before `meta` (the owner key names the relay objects) goes.
     for (const r of this.sql.exec<{ session_id: string }>(`SELECT session_id FROM relay_sessions`).toArray())
       this.closeRelay(r.session_id, RELAY_CLOSE.removed, "removed")
-    await Promise.all(hubRooms.map(({ room_name }) =>
-      this.env.HUB_RELAY.get(this.env.HUB_RELAY.idFromName(room_name)).closeAll(4002, "removed")
-    ))
     for (const t of ["macs", "devices", "sessions", "meta", "forgotten", "turn_pushes", "mailbox", "mailbox_seq", "mailbox_day", "relay_sessions", "hub_rooms", "standby_keys"]) this.sql.exec(`DELETE FROM ${t}`)
     this.ownerKey = null
+    await Promise.all(hubRooms.map(({ room_name }) =>
+      this.env.HUB_RELAY.get(this.env.HUB_RELAY.idFromName(room_name)).closeAll(cutoff, 4002, "removed")
+    ))
   }
 
   /**
@@ -946,12 +954,26 @@ export class TeamHub extends DurableObject<Env> {
     return row.kind === "mac" ? "mac" : "phone"
   }
 
-  /** Register a room before joining it. A device deletion that wins the race refuses the join. */
-  async hubJoin(owner: HubOwner, roomName: string, deviceId: string): Promise<boolean> {
+  /** Snapshot for a store-backed device that this hub has not yet seen. */
+  async hubAdmissionEpoch(owner: HubOwner): Promise<number> {
     this.bind(owner)
-    if (this.sql.exec(`SELECT 1 FROM forgotten WHERE device_id = ?`, deviceId).toArray().length > 0) return false
+    return this.hubAuthEpoch()
+  }
+
+  /** Register a room before joining it. The epoch rejects a delayed join after revocation. */
+  async hubJoin(owner: HubOwner, roomName: string, deviceId: string, storeEpoch?: number): Promise<number | null> {
+    this.bind(owner)
+    if (this.sql.exec(`SELECT 1 FROM forgotten WHERE device_id = ?`, deviceId).toArray().length > 0) return null
+    const device = this.sql.exec<{ owner_key: string }>(`SELECT owner_key FROM devices WHERE device_id = ?`, deviceId).toArray()[0]
+    const epoch = this.hubAuthEpoch()
+    if (device && device.owner_key !== ownerOf(owner).ownerKey) return null
+    if (!device && (storeEpoch !== epoch || this.sql.exec<{ purged: number }>(`SELECT purged FROM hub_auth_epoch WHERE id = 1`).toArray()[0]!.purged !== 0)) return null
     this.sql.exec(`INSERT INTO hub_rooms (room_name) VALUES (?) ON CONFLICT(room_name) DO NOTHING`, roomName)
-    return true
+    return epoch
+  }
+
+  private hubAuthEpoch(): number {
+    return this.sql.exec<{ value: number }>(`SELECT value FROM hub_auth_epoch WHERE id = 1`).toArray()[0]!.value
   }
 
   /** The colo this hub runs in (diagnostics: a hub stays where it was first created). */
