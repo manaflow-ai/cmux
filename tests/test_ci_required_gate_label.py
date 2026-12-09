@@ -36,17 +36,14 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 from required_status_checks import REQUIRED_CHECKS  # noqa: E402
+from owned_linux_spill import unrung  # noqa: E402  (attempt 1's label; the Namespace re-run is owned_linux_spill's)
 
 GATE_LABEL = "cmux-need-gate"
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 GATE_OPERAND = "vars.CI_GATE_SKIP_FLEET != '1' && '" + GATE_LABEL + "' || "
 GATE_VALUE = FORK_BRANCH + "'" + GATE_LABEL + "' }}"
-# The two CLA jobs keep the gate's old name: scripts/ci/validate-cla-policy.rb runs from base and pins cla.yml and
-# cla-policy-guard.yml byte for byte, so their label moves only in a reviewed CLA policy PR (a successor pin on main,
-# then a trusted exact-head review). The owned pool serves this name too (owned_elastic_runners served_labels()).
-CLA_GATE_LABEL = "cmux-gcp-gate-jit-x64"
-CLA_PINNED = {("cla.yml", "CLAAssistant"), ("cla-policy-guard.yml", "validate")}
-CLA_GATE_VALUE = FORK_BRANCH + "'" + CLA_GATE_LABEL + "' }}"
+FORK_HEAD_OPERAND = ("startsWith(github.event_name, 'pull_request') && "
+                     "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || ")
 # (workflow file, job) -> the required check it reports, or the required check it gates (a job the reporting
 # job needs: the check cannot start before it ends).
 GATE_JOBS = {
@@ -89,7 +86,7 @@ def load(name: str) -> dict:
 
 def runs_on(job: dict) -> str:
     value = job.get("runs-on", "")
-    return " ".join(value) if isinstance(value, list) else str(value)
+    return unrung(" ".join(value) if isinstance(value, list) else str(value))
 
 
 def all_jobs():
@@ -144,8 +141,10 @@ class RequiredGateLabelTest(unittest.TestCase):
                 continue
             with self.subTest(workflow=name, job=job_id, check=check):
                 value = runs_on(load(name)["jobs"][job_id])
-                self.assertEqual(value, POOL_VALUE if (name, job_id) in POOL_JOBS else
-                                 CLA_GATE_VALUE if (name, job_id) in CLA_PINNED else GATE_VALUE)
+                want = POOL_VALUE if (name, job_id) in POOL_JOBS else GATE_VALUE
+                # A pull_request_target workflow sends a fork head to GitHub-hosted first (test_ci_fork_runner_routing
+                # test_a_pull_request_target_fork_head_takes_github_hosted_first); the label after it is unchanged.
+                self.assertIn(value, {want, want.replace(FORK_BRANCH, FORK_BRANCH + FORK_HEAD_OPERAND, 1)})
 
     def test_a_staged_job_keeps_the_admitted_selector_until_its_step(self) -> None:
         for (name, job_id), step in sorted(STAGED.items()):

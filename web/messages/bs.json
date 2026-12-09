@@ -3640,6 +3640,8 @@
         }
       },
       "demosTitle": "Pogledajte",
+      "demosPrevious": "Prethodno",
+      "demosNext": "Sljedeće",
       "demos": {
         "columns": {
           "caption": "Kolone se skrolaju u stranu; svaka zadržava svoju širinu.",

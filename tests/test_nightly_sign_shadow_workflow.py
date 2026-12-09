@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """nightly-sign.yml in shadow mode cannot sign, notarize or publish (no network).
 
-nightly-sign.yml runs from main on every completed "Nightly macOS build" run
-(cmuxterm-hq#2053). Until the comparison runs are done it must stay inert:
+nightly-sign.yml runs from main when dispatched for one completed "Nightly
+macOS build" run (cmuxterm-hq#2053; dispatch only since RFD 0272 phase 0).
+Until the comparison runs are done it must stay inert:
 
 - every job is gated `vars.NIGHTLY_SIGN == 'shadow' && (...)`, so with the
   variable unset (the default) or set to any other value no job runs;
@@ -129,10 +130,12 @@ def check_workflow() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
     document = yaml.safe_load(text)
     on = triggers(document)
-    workflow_run = on.get("workflow_run") or {}
-    check(workflow_run.get("workflows") == ["Nightly macOS build"], "nightly-sign.yml must trigger on Nightly macOS build only")
-    check(workflow_run.get("types") == ["completed"], "nightly-sign.yml must trigger on completed runs")
-    check(set(on) <= {"workflow_run", "workflow_dispatch"}, f"nightly-sign.yml has extra triggers: {sorted(on)}")
+    # Dispatch only (RFD 0272 phase 0): a workflow_run trigger created a run per Nightly macOS build that
+    # skipped every job while NIGHTLY_SIGN is unset; the controller dispatches a source run in shadow mode.
+    check(set(on) == {"workflow_dispatch"}, f"nightly-sign.yml must be dispatch only, got triggers: {sorted(on)}")
+    inputs = (on.get("workflow_dispatch") or {}).get("inputs") or {}
+    check({"source_run_id", "source_run_attempt"} <= set(inputs),
+          "nightly-sign.yml dispatch must take source_run_id and source_run_attempt")
     check(document.get("permissions") == {}, "nightly-sign.yml must grant no workflow-level permissions")
     check(not re.search(r"\bsecrets\b", text), "nightly-sign.yml must not name secrets in any form")
     check(set(document) <= WORKFLOW_KEYS, f"nightly-sign.yml has unexpected top-level keys {sorted(map(str, document))}")

@@ -101,7 +101,12 @@ TICK_WORKFLOW = "nightly-next-tick.yml"
 # daemon tests gate the promotion (no daemon-tests.json, no request), and the
 # nightly-next run's sign job gates publication. A job queued this long has no
 # runner on its label; the alarm names it with that label.
-GATE_RUNS = (("cmux-tui-artifacts.yml", "feat-cmux-next"), ("nightly.yml", "nightly-next"))
+# The golden compile's verdict (it writes the status the promote needs) and the tick itself (it moves nightly-next)
+# gate too: on 2026-12-08 the verdict waited 31 min on cmux-need-secret-nightly and the tick sat queued on the
+# starved cmux-gcp-nightly-jit-x64 from 04:02Z, nightly-next stood still for 2 hours, and nothing paged (Leo:
+# "apparently the nightlies are stuck again? let's unstick this one and keep unsticking as things go").
+GATE_RUNS = (("cmux-tui-artifacts.yml", "feat-cmux-next"), ("nightly.yml", "nightly-next"),
+             ("nightly-golden-compile.yml", "feat-cmux-next"), ("nightly-next-tick.yml", "main"))
 GATE_QUEUED_MINUTES = 10.0
 # A gate job queued this long pages the coordinator (alarm_due()) without waiting FEED_ALARM_AFTER: on 2026-11-18
 # the tree publication jobs of cmux-tui artifacts run 44289517882 sat queued on blacksmith-4vcpu-ubuntu-2404 while

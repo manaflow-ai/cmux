@@ -5377,6 +5377,8 @@
         }
       },
       "demosTitle": "See it",
+      "demosPrevious": "Previous",
+      "demosNext": "Next",
       "demos": {
         "columns": {
           "caption": "Columns scroll sideways; each keeps its width.",

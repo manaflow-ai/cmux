@@ -3637,6 +3637,8 @@
         }
       },
       "demosTitle": "살펴보기",
+      "demosPrevious": "이전",
+      "demosNext": "다음",
       "demos": {
         "columns": {
           "caption": "열은 옆으로 스크롤되고, 각 열은 너비를 유지합니다.",

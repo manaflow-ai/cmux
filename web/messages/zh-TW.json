@@ -3639,6 +3639,8 @@
         }
       },
       "demosTitle": "看看效果",
+      "demosPrevious": "上一張",
+      "demosNext": "下一張",
       "demos": {
         "columns": {
           "caption": "欄可橫向捲動，每欄保持自己的寬度。",

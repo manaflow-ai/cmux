@@ -1985,6 +1985,10 @@ path = "tests/test_ci_linux_runs_on_no_variable.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_runner_vocabulary.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_download_artifact_stall.py"
 lane = "linux-guard"
 
@@ -2721,5 +2725,13 @@ path = "tests/test_nightly_gate_job_names.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_no_provider_named_runs_on.py"
+path = "tests/test_ci_owned_linux_spill.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_apt_ensure.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cla_guard_lander_successor.py"
 lane = "linux-guard"

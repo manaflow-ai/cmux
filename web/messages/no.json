@@ -3637,6 +3637,8 @@
         }
       },
       "demosTitle": "Se det",
+      "demosPrevious": "Forrige",
+      "demosNext": "Neste",
       "demos": {
         "columns": {
           "caption": "Kolonner ruller sidelengs; hver beholder bredden sin.",

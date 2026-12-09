@@ -3642,6 +3642,8 @@
         }
       },
       "demosTitle": "Voir en images",
+      "demosPrevious": "Précédent",
+      "demosNext": "Suivant",
       "demos": {
         "columns": {
           "caption": "Les colonnes défilent sur le côté ; chacune garde sa largeur.",

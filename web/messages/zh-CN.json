@@ -3640,6 +3640,8 @@
         }
       },
       "demosTitle": "看看效果",
+      "demosPrevious": "上一张",
+      "demosNext": "下一张",
       "demos": {
         "columns": {
           "caption": "列横向滚动，每列保持自己的宽度。",

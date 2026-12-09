@@ -3617,6 +3617,8 @@
         }
       },
       "demosTitle": "មើលវា",
+      "demosPrevious": "មុន",
+      "demosNext": "បន្ទាប់",
       "demos": {
         "columns": {
           "caption": "ជួរឈររមូរទៅចំហៀង ហើយនីមួយៗរក្សាទទឹងរបស់វា។",

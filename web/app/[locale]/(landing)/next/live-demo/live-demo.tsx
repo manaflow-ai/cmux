@@ -2,14 +2,19 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppWindow } from "./app-window";
+import { chatDone } from "./chat-frame";
+import { paletteRows } from "./command-palette";
 import { Cursor } from "./cursor";
 import {
   AGENT_ASK,
   AGENT_DONE,
+  CHAT_PROMPT,
+  CHAT_TITLE,
   CONTENT_W,
   DEV_OUTPUT,
   DIVIDER,
   GIT_HELP,
+  SPACES,
   type BrowserTab,
   type Line,
   type NewTab,
@@ -25,9 +30,10 @@ import "./live-demo.css";
 class Stop extends Error {}
 
 /**
- * A live, animated cmux NEXT window for the /next hero: a pointer changes the
- * background, opens a terminal tab and a dev server, opens a browser from the
- * New Tab box, then answers an agent in another workspace, and loops.
+ * A live, animated cmux NEXT window for the /next hero: ⌘⇧P sets Appearance: Dark from the command
+ * palette, a pointer opens a terminal tab and a dev server, opens a browser from the New Tab box,
+ * answers an agent in another workspace, asks a new agent chat a question there (the chat is cmux
+ * NEXT's own agent pane, public/next/live/chat), switches to the other space and back, and loops.
  *
  * It is drawn in HTML and CSS, matched pixel for pixel to the real NIGHTLY
  * captures in /public/next (the same window as the `hero` shot). The 1100x720
@@ -80,10 +86,15 @@ export function LiveDemo({ label }: { label: string }) {
 
   useEffect(() => {
     let alive = true;
+    // The story's one pending timer, cleared when the demo unmounts.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The wait for the agent chat's turn, ended when the demo unmounts.
+    let chat: ReturnType<typeof chatDone> | undefined;
     const wait = (ms: number) =>
       new Promise<void>((res, rej) => {
         if (!alive) return rej(new Stop());
-        setTimeout(() => {
+        timer = setTimeout(() => {
+          timer = undefined;
           if (!alive) return rej(new Stop());
           const v = visible.current;
           if (v.on) return res();
@@ -148,8 +159,8 @@ export function LiveDemo({ label }: { label: string }) {
         for (const t of p.tabs) if (t.id === id) return t as BrowserTab;
       throw new Error(id);
     };
-    const newTab = (d: State, id: string) => {
-      for (const p of d.workspaces.web.panes)
+    const newTab = (d: State, id: string, ws = "web") => {
+      for (const p of d.workspaces[ws].panes)
         for (const t of p.tabs) if (t.id === id) return t as NewTab;
       throw new Error(id);
     };
@@ -191,33 +202,44 @@ export function LiveDemo({ label }: { label: string }) {
       await stream("web", "t-git", GIT_HELP, 14);
       await wait(500);
 
-      // 2. Change the background from the account menu.
-      set((d) => {
-        d.cursor = { ...d.cursor, x: 560, y: 760, dur: 0 };
-      });
-      await wait(30);
-      await move("avatar");
-      await click();
-      set((d) => {
-        d.menu = true;
-      });
-      await wait(380);
-      for (const [i, pause] of [
-        [2, 650],
-        [3, 700],
-        [1, 900],
-      ] as const) {
-        await move(`wall-${i}`, 0.5, 0.35);
-        await click();
+      // 2. ⌘⇧P: the command palette finds Appearance: Dark, picked with the arrow keys and Return.
+      const press = async (keys: string[], ms: number) => {
         set((d) => {
-          d.wallpaper = i;
+          d.keys = keys;
         });
-        await wait(pause);
-      }
-      await move({ x: 640, y: 420 });
-      await click();
+        await wait(ms);
+      };
+      await press(["⌘", "⇧", "P"], 220);
       set((d) => {
-        d.menu = false;
+        d.palette = { query: "", sel: 0 };
+      });
+      await wait(900);
+      set((d) => {
+        d.keys = null;
+      });
+      for (const ch of "appearance") {
+        set((d) => {
+          if (d.palette) d.palette = { query: d.palette.query + ch, sel: 0 };
+        });
+        await wait(60 + Math.random() * 55);
+      }
+      await wait(450);
+      const dark = paletteRows("appearance").findIndex((r) => r.id === "appearance.mode.dark");
+      for (let i = 1; i <= dark; i++) {
+        await press(["↓"], 90);
+        set((d) => {
+          if (d.palette) d.palette.sel = i;
+        });
+        await wait(300);
+      }
+      await press(["↩"], 260);
+      set((d) => {
+        d.palette = null;
+        d.appearance = "dark";
+      });
+      await wait(250);
+      set((d) => {
+        d.keys = null;
       });
       await wait(300);
 
@@ -303,6 +325,9 @@ export function LiveDemo({ label }: { label: string }) {
       // 5. An agent in another workspace needs you: its row lights up.
       set((d) => {
         d.workspaces.api.ring = true;
+        const p = d.workspaces.api.panes[0];
+        p.ring = true;
+        if (p.tabs[0].kind === "terminal") p.tabs[0].unread = true;
         term(d, "api", "t-agent").lines.push(...AGENT_ASK);
       });
       await wait(900);
@@ -315,6 +340,9 @@ export function LiveDemo({ label }: { label: string }) {
       await wait(900);
       await move({ x: 600, y: 520 });
       set((d) => {
+        const p = d.workspaces.api.panes[0];
+        p.ring = false;
+        if (p.tabs[0].kind === "terminal") p.tabs[0].unread = false;
         const t = term(d, "api", "t-agent");
         t.lines.splice(t.lines.length - AGENT_ASK.length, AGENT_ASK.length);
         t.lines.push(
@@ -329,13 +357,65 @@ export function LiveDemo({ label }: { label: string }) {
       await stream("api", "t-agent", AGENT_DONE, 260);
       await wait(1300);
 
-      // 6. Back to the web app, then loop.
+      // 6. A question in a New Tab starts an agent chat: cmux NEXT's own agent pane runs the turn.
+      await move("plus-a1");
+      await click();
+      set((d) => {
+        const p = d.workspaces.api.panes[0];
+        p.tabs.push({ kind: "newtab", id: "c1", title: "New Tab", typing: "", chat: true });
+        p.active = p.tabs.length - 1;
+      });
+      await wait(700);
+      await move("nt-box-c1", 0.25, 0.3);
+      await click();
+      for (const ch of CHAT_PROMPT) {
+        set((d) => {
+          newTab(d, "c1", "api").typing += ch;
+        });
+        await wait(40 + Math.random() * 45);
+      }
+      await wait(350);
+      // Enter: the tab becomes the chat, which sends the question and works.
+      chat = chatDone(20000);
+      set((d) => {
+        const p = d.workspaces.api.panes[0];
+        p.tabs[p.active] = { kind: "agent", id: "c1", title: CHAT_TITLE };
+      });
+      await move({ x: 760, y: 640 });
+      await chat.promise;
+      chat = undefined;
+      await wait(2200);
+
+      // 7. Spaces: the green dot slides the sidebar to the other space's workspaces, and back.
+      await move("space-home");
+      await click();
+      set((d) => {
+        d.space = 1;
+        d.ws = SPACES[1].home;
+      });
+      await wait(2600);
+      await move("space-work");
+      await click();
+      set((d) => {
+        d.space = 0;
+        d.ws = "api";
+      });
+      await wait(1300);
+
+      // 8. Back to the web app, group the dev tabs, then loop.
       await move("ws-web", 0.35, 0.5);
       await click();
       set((d) => {
         d.ws = "web";
       });
-      await wait(1800);
+      await wait(700);
+      set((d) => {
+        const p = d.workspaces.web.panes[1];
+        if (!p) return;
+        p.groups = [{ id: "dev", name: "Dev", color: "green" }];
+        for (const t of p.tabs) t.group = "dev";
+      });
+      await wait(1400);
       set((d) => {
         d.leaving = true;
         d.cursor.shown = false;
@@ -358,6 +438,8 @@ export function LiveDemo({ label }: { label: string }) {
     });
     return () => {
       alive = false;
+      clearTimeout(timer);
+      chat?.cancel();
     };
   }, []);
 

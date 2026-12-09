@@ -270,6 +270,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_linux_runs_on_no_variable.py
 
+      - name: Validate the runner vocabulary and its derived overflow pools
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_runner_vocabulary.py
+
       - name: Validate every artifact download fails a stalled download
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_download_artifact_stall.py
@@ -916,6 +920,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cla_quota_rerun.py
 
+      - name: Validate the CLA guard admits exactly the lander-bot successor pin
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_cla_guard_lander_successor.py
+
       - name: Validate shallow complexity comparison fetching
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_fetch_complexity_base.py
@@ -1230,6 +1238,10 @@ jobs:
       - name: Validate every workflow guard is wired
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_guards_are_wired.py
+
+      - name: Validate apt package installation helper
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_apt_ensure.py
 
       - name: Validate CLA metadata routing
         if: ${{ matrix.group == 'ci' }}
@@ -1998,6 +2010,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_secret_jobs_secret_jit.py
 
+      - name: Validate one-job owned Linux labels spill to Namespace on a re-run
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_owned_linux_spill.py
+
       - name: Validate the CEF publish checksum check
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_check_cef_sums.py
@@ -2087,8 +2103,7 @@ jobs:
         if: ${{ matrix.group == 'quality-determinism' }}
         run: |
           if ! command -v zsh >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y zsh
+            bash scripts/ci/apt-retry.sh -y zsh
           fi
           python3 tests/test_issue_15067_bash_watcher_churn.py
           python3 tests/test_issue_1138_sidebar_pr_polling.py
@@ -2190,6 +2205,11 @@ jobs:
           python-version: "3.9"
 
       - name: Install workflow guard Python dependencies
+        # A runner whose toolcache Python carries an EXTERNALLY-MANAGED marker
+        # refuses a plain install (PEP 668); this job's Python is its own, so
+        # allow it. Older pips ignore the variable.
+        env:
+          PIP_BREAK_SYSTEM_PACKAGES: "1"
         run: python3 -m pip install --disable-pip-version-check --no-input PyYAML==6.0.3 bashlex==0.18
 
       - name: Validate SwiftPM lockfile policy
@@ -2226,6 +2246,11 @@ jobs:
           python-version: "3.9"
 
       - name: Install workflow guard Python dependencies
+        # A runner whose toolcache Python carries an EXTERNALLY-MANAGED marker
+        # refuses a plain install (PEP 668); this job's Python is its own, so
+        # allow it. Older pips ignore the variable.
+        env:
+          PIP_BREAK_SYSTEM_PACKAGES: "1"
         run: python3 -m pip install --disable-pip-version-check --no-input PyYAML==6.0.3 bashlex==0.18
 
       - name: Validate cmux-tui client commit resolution
@@ -2262,6 +2287,11 @@ jobs:
           python-version: "3.9"
 
       - name: Install workflow guard Python dependencies
+        # A runner whose toolcache Python carries an EXTERNALLY-MANAGED marker
+        # refuses a plain install (PEP 668); this job's Python is its own, so
+        # allow it. Older pips ignore the variable.
+        env:
+          PIP_BREAK_SYSTEM_PACKAGES: "1"
         run: python3 -m pip install --disable-pip-version-check --no-input PyYAML==6.0.3 bashlex==0.18
 
       - name: Validate source-lint guard structure

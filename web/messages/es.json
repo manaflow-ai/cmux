@@ -3639,6 +3639,8 @@
         }
       },
       "demosTitle": "Míralo",
+      "demosPrevious": "Anterior",
+      "demosNext": "Siguiente",
       "demos": {
         "columns": {
           "caption": "Las columnas se desplazan hacia los lados; cada una mantiene su ancho.",

@@ -21,6 +21,7 @@ import {
 } from "@/app/[locale]/components/cta-styles";
 import { NextShot } from "./next-shot";
 import { LiveDemo } from "./live-demo/live-demo";
+import { DemoSlides } from "./demo-slides";
 
 export async function generateMetadata({
   params,
@@ -244,7 +245,7 @@ export default function NextLandingPage() {
   };
 
   return (
-    <div className="min-h-screen">
+    <div className="min-h-screen overflow-x-clip">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
@@ -327,8 +328,11 @@ export default function NextLandingPage() {
         </section>
 
         <section className="mb-16">
-          <SectionTitle>{t("landing.demosTitle")}</SectionTitle>
-          <div className="relative left-1/2 -translate-x-1/2 w-[min(1100px,100vw_-_3rem)] grid gap-x-8 gap-y-10 md:grid-cols-2">
+          <DemoSlides
+            title={<SectionTitle>{t("landing.demosTitle")}</SectionTitle>}
+            previousLabel={t("landing.demosPrevious")}
+            nextLabel={t("landing.demosNext")}
+          >
             {DEMOS.map(({ key, shot }) => (
               <figure key={key}>
                 <NextShot name={shot} alt={t(`landing.demos.${key}.alt`)} />
@@ -337,7 +341,7 @@ export default function NextLandingPage() {
                 </figcaption>
               </figure>
             ))}
-          </div>
+          </DemoSlides>
         </section>
 
         <section className="mb-10">
