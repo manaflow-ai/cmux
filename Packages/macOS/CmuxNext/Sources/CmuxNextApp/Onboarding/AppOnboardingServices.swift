@@ -103,10 +103,8 @@ final class AppOnboardingServices: OnboardingServices {
     func importTargets() async -> [ImportTargetChoice] { services.browserProfiles.ordered.map { ImportTargetChoice(id: $0.id, name: $0.name) } }
     func earlierImportTargets() async -> [String: String] { await owner.importStore.movedSources() }
 
-    /// Touch ID, or the Mac's password where there is none. Only a Mac with
-    /// no login password at all goes on without it; any other failure stops
-    /// the import, since an "Always Allow" on the Keychain prompt means no
-    /// prompt follows.
+    /// Touch ID, or the Mac's password where there is none. Only a Mac with no login password at all goes on without it;
+    /// any other failure stops the import, since an "Always Allow" on the Keychain prompt means no prompt follows.
     func authorizePasswordRead(reason: String) async -> Bool {
         let context = LAContext()
         var unavailable: NSError?
@@ -116,7 +114,9 @@ final class AppOnboardingServices: OnboardingServices {
         return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
     }
 
-    func openExternal(_ url: URL) { NSWorkspace.shared.openInBackground(url) }
+    func openExternal(_ url: URL) { _ = NSWorkspace.shared.openInForeground(url) } // in front: onboarding steps aside for it
+    func signInToCmux() { _ = services.registry.perform("palette.auth.signIn", invocation: ActionInvocation(origin: .user)) }
+    func openBilling(plan: String?) { _ = services.registry.perform(plan == nil ? "billing.openPortal" : "palette.pro.upgrade", invocation: ActionInvocation(arguments: plan.map { ["plan": .string($0), "source": .string("onboarding")] } ?? [:], origin: .user)) }
     func importFromFiles(into profile: String?) { BrowserFileImport(services: services).run(profile: profile ?? BrowserProfileRecord.defaultID) }
 
     /// Computer Use Setup's grants (`ComputerUseSetup`, the same state the palette action and Settings show). The step

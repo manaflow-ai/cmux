@@ -504,9 +504,14 @@ jobs:
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    # A one-job owned runner is minted for this job and destroyed afterward. Never LINUX_RUNNER,
-    # which may name a persistent host, since this job adds an OS user and holds the stack secrets.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds account secrets; the pool maps this provider-agnostic label
+    # A one-job VM made for this job and thrown away after it. Never LINUX_RUNNER, which may name a
+    # persistent host, since this job adds an OS user and holds the stack secrets. It runs about 60
+    # sudo calls (useradd, systemctl, loginctl, nsenter), so never the owned label cmux-need-secret:
+    # its runner user has no sudo by design (runs 47957250763 "sudo: a password is required",
+    # 47894668022 "nsenter: cannot open /proc/1/ns/mnt") and its slot volume is sized
+    # for small jobs (48006446762 "No space left on device" in the acpmux build). 16 vCPU: one acpmux
+    # rustc peaks at 13.6 GiB (tests/test_ci_owned_linux_secret_jobs_no_sudo.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-16vcpu-ubuntu-2404' }} # ephemeral-required: holds account secrets and needs root on a VM thrown away after the job
     timeout-minutes: 90
     env:
       HUB_ORIGIN: https://cmux-platform-development.debussy.workers.dev

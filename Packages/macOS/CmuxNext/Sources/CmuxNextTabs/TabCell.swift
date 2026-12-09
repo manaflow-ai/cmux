@@ -43,7 +43,7 @@ final class TabCell {
             guard oldValue != isLifted else { return }
             updateLift()
             // The flush corner's foot comes off while the tab is lifted, and back on the drop.
-            if cornerFoot > 0, isSelected { layoutLayers() }
+            if cornerFoot > 0, isSelected, !ConnectedSheetTabDrag.keepsConnected(self) { layoutLayers() }
         }
     }
     /// The strip's window is main (in front); off, the selected tab's fill is dimmer (never
@@ -88,8 +88,8 @@ final class TabCell {
     var cornerFeetSkipsLeading = false {
         didSet { if cornerFeetSkipsLeading != oldValue, isSelected { layoutLayers() } }
     }
-    /// The selected tab runs into the card (``cornerFoot``); a lifted (dragged) tab is a pill again.
-    var runsIntoCard: Bool { cornerFoot > 0 && isSelected && !isLifted }
+    /// The selected tab runs into the card (``cornerFoot``); stays connected during in-strip drag on Connected Tab Sheet.
+    var runsIntoCard: Bool { cornerFoot > 0 && isSelected && (!isLifted || ConnectedSheetTabDrag.keepsConnected(self)) }
     /// The active website's chrome color (0xAARRGGBB), applied while this tab connects into the card.
     var siteChromeARGB: UInt32? {
         didSet { if oldValue != siteChromeARGB, isSelected { updateColors(animated: false) } }
@@ -360,7 +360,7 @@ final class TabCell {
         let elevation = PopupStyle.elevation2
         backgroundLayer.shadowRadius = elevation.layerRadius
         backgroundLayer.shadowOffset = elevation.layerOffset(flipped: true)
-        Motion.tabs.set(backgroundLayer, "shadowOpacity", to: Float(isLifted ? elevation.alpha : 0), fade: .lift)
+        Motion.tabs.set(backgroundLayer, "shadowOpacity", to: Float(isLifted && !ConnectedSheetTabDrag.keepsConnected(self) ? elevation.alpha : 0), fade: .lift)
         updateStacking()
         if isLifted { titleFade.stopMarquee(animated: false) }
         // The lifted fill reads as solid from the first frame, so nothing it
@@ -397,23 +397,14 @@ final class TabCell {
             let floatingHoverPill = CornerFlush.isShellActive && !fillsSelection && !multi && !isLifted
                 && isHovered && DesignSettings.shared.showsHoverFills
             if shellActivePill {
-                let tokens = themeScope.tokens
-                let dark = tokens.isDark
-                let frosted = !WindowBackdrop.current(tokens, reduceTransparency: ReduceTransparency.shared.isEnabled).panesPaintBackground
-                    && !ReduceTransparency.shared.isEnabled
-                let highlighted = isWindowMain || isLifted
-                let fg = tokens.textPrimary.withAlpha(1).nsColor
-                let pillFill = Palette.shellActiveTabFill(highlighted: highlighted)
-                let pillBorder: NSColor = dark
-                    ? fg.withAlphaComponent(highlighted ? (frosted ? 0.12 : 0.09) : 0.05)
-                    : fg.withAlphaComponent(highlighted ? 0.08 : 0.05)
-                backgroundLayer.backgroundColor = pillFill.cgColor
-                backgroundLayer.borderWidth = Metrics.lineWidth(0.5)
-                backgroundLayer.borderColor = pillBorder.cgColor
+                let pill = ShellActiveTabPill.current(highlighted: isWindowMain || isLifted)
+                backgroundLayer.backgroundColor = pill.fill.cgColor
+                backgroundLayer.borderWidth = pill.borderWidth
+                backgroundLayer.borderColor = pill.border.cgColor
                 if !isLifted {
-                    backgroundLayer.shadowRadius = dark ? 2 : 1.5
+                    backgroundLayer.shadowRadius = pill.shadowRadius
                     backgroundLayer.shadowOffset = CGSize(width: 0, height: 1)
-                    backgroundLayer.shadowOpacity = Float(dark ? (isWindowMain ? 0.24 : 0.10) : (isWindowMain ? 0.07 : 0.035))
+                    backgroundLayer.shadowOpacity = pill.shadowOpacity
                 }
             } else if floatingHoverPill {
                 let tokens = themeScope.tokens
@@ -437,7 +428,7 @@ final class TabCell {
             let folderCGColor = site?.fill ?? (Palette.folderTabFill ?? selection).cgColor
             if runsIntoCard { backgroundLayer.backgroundColor = gooFill == nil ? folderCGColor : nil }
             for feet in [cornerFeetLayer, gooFill] { feet?.fillColor = folderCGColor }
-            if isLifted && !shellActivePill {
+            if isLifted && !shellActivePill && !runsIntoCard {
                 // The floating-card token (`Palette.elevatedBackground`, the window a step toward the text) keeps the
                 // tabs sliding under it quiet: solid when opaque, thicker glass when translucent.
                 // glass-opaque-allow: `dragLiftFill` keeps it translucent over glass; solid only in an opaque window.
@@ -573,8 +564,8 @@ final class TabCell {
         backgroundLayer.frame = pillFrame
         layoutNeedsYouGlow(pill: pillFrame, onPath: onPath)
         layoutSeparator(slot: slot, pill: bounds)
-        // At most half the pill's height: a capsule (`appearance.tabShape` rounded) on a pill shorter than the tab.
-        backgroundLayer.cornerRadius = min(m.cornerRadius, pillFrame.height / 2)
+        // At most half the pill's height; inset Connected Tab Sheet pills subtract 1 pt to stay concentric.
+        backgroundLayer.cornerRadius = min(floatsInConnectedSheet ? max(4, m.cornerRadius - 1) : m.cornerRadius, pillFrame.height / 2)
         // A folder tab takes the circular curve of its shade cut-out and fillets (``folderPath()``, ``feetPath``), so a
         // squircle `tabs.cornerCurve` leaves no halo of shade at its top corners.
         backgroundLayer.cornerCurve = runsIntoCard ? .circular : Metrics.tabCornerCurve
