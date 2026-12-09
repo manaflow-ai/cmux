@@ -364,6 +364,15 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         #else
         var extra: [String] = []
         #endif
+        // An agent's or a test's copy that no person looks at (a parked side copy, a background DEV try) draws its
+        // windows anyway: Chromium otherwise draws nothing in a background window, so a popover opened there stays
+        // invisible to window shots (2026-12-09: the native top right buttons' popovers read as "not drawn" on a
+        // background DEV build and drew in front). Only development and side bundles read it; the person's app
+        // never does. Release side copies too: `cmux app try` copies the NIGHTLY.
+        if dev || bundle.split(separator: ".").contains(where: { $0.hasPrefix("side-") }),
+           environment[Self.unthrottleBackgroundKey] == "1" {
+            extra += Self.backgroundUnthrottleSwitches.filter { !extra.contains($0) }
+        }
         // meet-browser.sh runs the published app in a disposable side bundle. CEF initializes
         // with empty argv, so translate the harness request into its two browser-process switches.
         if bundle.split(separator: ".").last?.hasPrefix("side-meetbrowser-") == true,
@@ -386,6 +395,16 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
             inTreePages: inTreePages
         )
     }
+
+    /// Set by agent and test launchers (side-instance.sh launch, dev-build-try) for a copy no person looks at.
+    static let unthrottleBackgroundKey = "CMUX_NEXT_CEF_UNTHROTTLE_BACKGROUND"
+
+    /// Chromium's background throttles, off so a background window still draws its frames.
+    static let backgroundUnthrottleSwitches = [
+        "disable-background-timer-throttling",
+        "disable-renderer-backgrounding",
+        "disable-backgrounding-occluded-windows",
+    ]
 
     static func extraSwitches(_ value: String?) -> [String] {
         (value ?? "")

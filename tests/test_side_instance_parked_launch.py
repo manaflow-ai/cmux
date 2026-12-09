@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_side_instance_remake_clears_old_identity as remake  # noqa: E402
 
 SCRIPT = remake.SCRIPT
+UNTHROTTLE = "CMUX_NEXT_CEF_UNTHROTTLE_BACKGROUND=1"
 
 # open [-n] [-g] [--env K=V]... [--stderr FILE] APP [--args ...]: the park display (it has --ready-file) writes its
 # ready line unless FAKE_PARK_FAIL is set; anything else is the copy. Each is a `sleep` whose pid goes to state.json.
@@ -216,7 +217,19 @@ class SideInstanceParkedLaunchTests(unittest.TestCase):
         self.assertIn("no park display", result.stderr)
         self.assertEqual(self.copy_open()[0], "-n")
         self.assertIn("-g", self.copy_open())
-        self.assertNotIn("--env", self.copy_open())
+        self.assertNotIn("CMUX_NEXT_NO_ACTIVATE=1", self.copy_open())
+        self.assertIn(UNTHROTTLE, self.copy_open(), "a fallen-back parked copy still draws in the background")
+
+    def test_only_a_copy_no_person_looks_at_draws_in_the_background(self):
+        """Chromium draws nothing in a background window, so a parked copy's popovers read as "not drawn" to a window
+        shot (2026-12-09); a measurement's --shown copy keeps the throttles, and --front needs none."""
+        for flags, env, wanted in (((), {}, True), (("--shown",), {}, False), (("--front",), {}, False),
+                                   (("--shown",), {"CMUX_SIDE_UNTHROTTLE": "1"}, True)):
+            with self.subTest(flags=flags, env=env):
+                result = self.side("launch", "probe", *flags, **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(UNTHROTTLE in self.copy_open(), wanted)
+                self.side("stop", "probe")
 
     def park_opens(self) -> int:
         return sum("--ready-file" in args for args in self.opens()) if self.open_log.exists() else 0

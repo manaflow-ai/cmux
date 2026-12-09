@@ -50,6 +50,8 @@
 #                                             launch was before parked: measurements and fleet display
 #                                             recordings keep it with CMUX_SIDE_PLACEMENT=shown)
 #                                   --front   in front, active: for a person who asked to look at it
+#                                   A parked copy draws its background windows (CMUX_NEXT_CEF_UNTHROTTLE_BACKGROUND=1);
+#                                   --shown keeps Chromium's background throttles unless CMUX_SIDE_UNTHROTTLE=1
 #                                   Leo, 2026-11-22: "when you guys are testing stuff on [a test Mac], if you're
 #                                   trying to capture or whatever, ideally you guys are in some sort of
 #                                   background"
@@ -782,6 +784,13 @@ PY
       open_args+=(--env HOME="$dir/home" --env PATH="$(fresh_path)")
     fi
     [[ "$placement" == front ]] || open_args+=(-g)
+    # A parked copy is one no person looks at, and Chromium draws nothing in a background window: its popovers and
+    # menus stayed invisible to window shots (2026-12-09). It draws anyway (CEFSwitches, CMUX_NEXT_CEF_UNTHROTTLE_
+    # BACKGROUND), also when the park display falls back to --shown. An explicit --shown is a measurement's and keeps
+    # Chromium's background throttles unless CMUX_SIDE_UNTHROTTLE=1; --front is in front already.
+    if [[ "$placement" == parked || ( "$placement" == shown && "${CMUX_SIDE_UNTHROTTLE:-}" == 1 ) ]]; then
+      open_args+=(--env CMUX_NEXT_CEF_UNTHROTTLE_BACKGROUND=1)
+    fi
     if [[ "$placement" == parked ]]; then
       # The app never activates and no window of it becomes key; every window opens on the park display's screen
       # (TestWindowPlacement, WindowPlacement). A build older than those knobs opens behind, as --shown.
