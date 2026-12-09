@@ -59,7 +59,7 @@ ghostty_zig_version_is_compatible() {
 }
 
 # A zig compatible with `required` other than the one on PATH, or nothing (exit 1): $CMUX_ZIG, then installs named
-# zig-MAJOR.MINOR.* beside the PATH zig's real location (the build fleet's tools/zig-X.Y.Z/zig), then Homebrew's
+# zig-MAJOR.MINOR.* beside the PATH zig's real location (a tools/zig-X.Y.Z/zig layout), then Homebrew's
 # versioned zig@MAJOR.MINOR (under GHOSTTY_ZIG_BREW_PREFIXES, default /opt/homebrew /usr/local).
 ghostty_compatible_zig_near() {
   local zig_path="${1:-}" required="${2:-}"
@@ -113,9 +113,9 @@ ghostty_require_compatible_zig() {
   zig_path="$(command -v zig)"
 
   if ! ghostty_zig_version_is_compatible "$actual" "$required"; then
-    # The zig on PATH is another series, but a matching one is often installed beside it: the build fleet keeps
-    # tools/zig-0.16.0 and tools/zig-0.17.0 with tools/bin/zig pointing at one (hosted#305: every fallback build of
-    # GhosttyKit on a fleet Mac failed on 0.17 while 0.16 sat next to it). Use the first compatible one, first on PATH.
+    # The zig on PATH is another series, but a matching one is often installed beside it: a build Mac may keep
+    # tools/zig-0.16.0 and tools/zig-0.17.0 with tools/bin/zig pointing at one, and a fallback GhosttyKit build there
+    # failed on 0.17 while 0.16 sat next to it. Use the first compatible one, first on PATH.
     local other
     if other="$(ghostty_compatible_zig_near "$zig_path" "$required")"; then
       export PATH="$(dirname "$other"):$PATH"

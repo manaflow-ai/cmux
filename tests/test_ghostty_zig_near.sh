@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# ghostty_require_compatible_zig uses a compatible zig installed beside the PATH one (the build fleet's
-# tools/zig-0.16.0 next to tools/bin/zig -> ../zig-0.17.0/zig), and still refuses when none matches (hosted#305).
+# ghostty_require_compatible_zig uses a compatible zig installed beside the PATH one (a build Mac
+# keeping tools/zig-0.16.0 next to tools/bin/zig -> ../zig-0.17.0/zig), and still refuses when none matches.
 set -euo pipefail
-here="$(cd "$(dirname "$0")/../../.." && pwd)"
+here="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/repo/ghostty" "$tmp/tools/bin" "$tmp/tools/zig-0.16.0" "$tmp/tools/zig-0.17.0"
