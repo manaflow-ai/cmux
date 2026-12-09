@@ -1596,7 +1596,8 @@ jobs:
           # The same key as cmux-tui-spec.yml's clippy job computes.
           inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
-          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
+          # The checkout and CARGO_HOME, both in cargo's fingerprints (tests/test_r2_cargo_key_cargo_home.py).
+          workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
           {
             echo "target-prefix=cmux-tui-spec-clippy-cargo-v2-$workspace-"
             echo "target-key=cmux-tui-spec-clippy-cargo-v2-$workspace-$inputs"

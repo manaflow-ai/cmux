@@ -44,7 +44,7 @@ public struct AutoArchiveCandidates {
             item: item, workspace: workspace.id, title: title(workspace),
             lastActive: newest == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(newest) / 1000),
             pinned: workspace.pinned,
-            running: tabs.contains { $0.commandSinceMs != nil } || StatusMapping.shared.isWorking(tabs: tabs),
+            running: tabs.contains { $0.runningCommandSinceMs != nil } || StatusMapping.shared.isWorking(tabs: tabs),
             needsAttention: asks || workspace.unreadCount > 0 || workspace.markedUnread)
     }
 }

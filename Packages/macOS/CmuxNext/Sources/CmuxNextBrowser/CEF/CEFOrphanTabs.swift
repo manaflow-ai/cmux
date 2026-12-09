@@ -153,6 +153,10 @@ final class CEFOrphanTabs {
         return true
     }
 
+    /// The spare page `browser` loads a tab's address before that tab takes it (`CEFSpareWindow.loadAhead`): its
+    /// display events are kept for the tab from now on, as an adopted tab's are.
+    func keepEarlyEvents(of browser: Int32) { earlyEvents[browser] = [] }
+
     /// The events `browser` had before its tab took it, in order; it keeps none after.
     func takeEarlyEvents(_ browser: Int32) -> [CEFShimEvent] {
         earlyEvents.removeValue(forKey: browser) ?? []
