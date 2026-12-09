@@ -1,9 +1,9 @@
 {
   "schema": "cmux.perf.sim/1",
   "profiles": {
-    "cosmic-gray": {
-      "description": "The captured working day (captures/cosmic-gray-2026-11-21.json): its workspaces and panes, its streaming chats as fake agent terminals, its pages; steady layout churn.",
-      "capture": "cosmic-gray-2026-11-21",
+    "baseline": {
+      "description": "The captured working day (captures/baseline-2026-11-21.json): its workspaces and panes, its streaming chats as fake agent terminals, its pages; steady layout churn.",
+      "capture": "baseline-2026-11-21",
       "max_panes_per_workspace": 4,
       "busy_terminals": 0,
       "busy_sleep_s": 0.02,
@@ -20,7 +20,7 @@
     },
     "unreasonable": {
       "description": "The captured working day four times over, every count multiplied, plus 32 busy output loops, a 10,000-event burst every 5 s and churn as fast as the app takes it.",
-      "capture": "cosmic-gray-2026-11-21",
+      "capture": "baseline-2026-11-21",
       "scale": 4,
       "max_panes_per_workspace": 10,
       "busy_terminals": 8,

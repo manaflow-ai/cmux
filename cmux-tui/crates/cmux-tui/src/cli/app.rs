@@ -55,8 +55,8 @@ mod open;
 mod open_link;
 mod options;
 mod page;
-mod perf;
 mod passkey;
+mod perf;
 mod perf_doctor;
 mod phone;
 mod published;
@@ -240,7 +240,6 @@ pub(super) enum AppCommand {
     /// `cmux perf profile|compare|ab|sim` (app/perf.rs).
     Perf(perf::Command),
     /// Edit the web UI live (app/live.rs).
-
     Live(live::Command),
     Try(try_cmd::Command), // `cmux app try <PR|branch|sha>|undo|status` (app/try_cmd.rs)
     /// Build as a try line (try_cmd/share.rs).
@@ -1192,15 +1191,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         }
         AppCommand::Version => return Ran::Done(version::run(global)),
         AppCommand::Nightly(command) => return Ran::Done(nightly::run(global, &command)),
-        | AppCommand::Perf(_)
-        | AppCommand::Record(_)
-        | AppCommand::WebPieces(_)
-        | AppCommand::Phone { .. }
-        | AppCommand::WebCas(_)
-        | AppCommand::Ui(_)
-        | AppCommand::PerfDoctor(_)
-        | AppCommand::Version => panic!("expected a call"),
-
+        AppCommand::Perf(command) => return Ran::Done(perf::run(global, &command)),
         AppCommand::Try(command) => return Ran::Done(try_cmd::run(global, &command)),
         AppCommand::Share(command) => return Ran::Done(try_cmd::run_share(global, &command)),
         AppCommand::Published(parsed) => return Ran::Done(published::run(global, &parsed)),
