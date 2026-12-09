@@ -30,8 +30,6 @@ def tearDownModule() -> None:
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import gh_expressions  # noqa: E402
-sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-
 import head_tier  # noqa: E402
 import pr_router  # noqa: E402
 
