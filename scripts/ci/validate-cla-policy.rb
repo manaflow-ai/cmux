@@ -380,17 +380,18 @@ CLA_SIGNATURES_PATH_PATTERN = %r{\Asignatures/version[0-9]+(?:\.[0-9]+)?/cla\.js
 # script. Its candidate structure is checked as data, and every policy change
 # requires trusted review without a fragile follow-up hash bump.
 # The App-token guard (the GUARD_APP_TOKEN_STEP layout below) with the owned
-# one-job runner triple (CLA_OWNED_GATE_RUNNER_GUARD_*, 2026-12-04). The
-# previous pins were 908bfe26aae86ef5a72615583d6f6c9f6fa2345ffaa4fdbcac403d5216c36d49
+# one-job runner triple (CLA_OWNED_GATE_RUNNER_GUARD_*, 2026-12-04), runs-on on the
+# provider-agnostic cmux-need-gate (2026-12-09). The previous pins were
+# e6a3d555b4fafca58f7a20d592d9a67c96a29a0497eb6f36e4e293a53d412ad4 (cmux-gcp-gate-jit-x64), 908bfe26aae86ef5a72615583d6f6c9f6fa2345ffaa4fdbcac403d5216c36d49
 # (the gate triple) and 9ffdce443e15c05f7771cd548686f913e2f3b78a59491da4d5004805c53f0a41
 # (the #13871 guard); any other bytes, earlier ones included, need a trusted
 # review. tests/test_cla_guard_metadata_routing.py keeps this equal to the
 # workflow's digest.
-EXPECTED_GUARD_WORKFLOW_DIGEST = "e6a3d555b4fafca58f7a20d592d9a67c96a29a0497eb6f36e4e293a53d412ad4"
+EXPECTED_GUARD_WORKFLOW_DIGEST = "7b9c67a121e79df4453f198adbf6db390b584171960536bb7a5c6851608ecbcb"
 # The guard workflow remains pinned to its reviewed immutable bytes. The CLA
 # policy itself is validated structurally, then authorized by an exact-head
 # trusted review.
-EXPECTED_GUARD_SCRIPT_DIGEST = "cdac16d07dd772429b4d084bbe1ea3aace1b1767bb3db29587265418463bebbb"
+EXPECTED_GUARD_SCRIPT_DIGEST = "2ddbd7e12a152e1d3fe7a2d2948853f2ad44c281f3c01cdea80f5c12dfe9b946"
 # Migration marker for the base v2 guard validator. That validator requires
 # the literal EXPECTED_WORKFLOW_DIGEST while it checks this candidate. The v3
 # validator does not use this inert marker for policy authorization.

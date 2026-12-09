@@ -21,13 +21,9 @@ PROVIDER_NAMED = re.compile(
 LABEL_KEY = re.compile(r"^\s*-?\s*(?:runs-on|runner|runs_on|pool|labels|[A-Za-z_]*RUNNER[A-Za-z_]*|[A-Z_]*_POOL|"
                        r"runner_label|label)\s*:", re.I)
 LIST_ITEM = re.compile(r"^\s*-\s+")
-# Files kept on a provider-named label, each with the reason. The CLA workflow and its guard are pinned byte for byte
-# by scripts/ci/validate-cla-policy.rb (base-controlled: a runs-on change needs a reviewed successor pin on main first
-# and a trusted exact-head review), so their label moves in that reviewed policy PR. The owned pool serves
-# cmux-gcp-gate-jit-x64 meanwhile (owned_elastic_runners served_labels()).
+# Files kept on a provider-named label, each with the reason. cla.yml and cla-policy-guard.yml moved to cmux-need-gate
+# in a reviewed CLA policy PR (scripts/ci/validate-cla-policy.rb pins their bytes).
 KEPT = {
-    ".github/workflows/cla.yml": "CLA policy pin: moves in a reviewed CLA policy PR",
-    ".github/workflows/cla-policy-guard.yml": "CLA policy pin: moves in a reviewed CLA policy PR",
     # A trusted policy file: the web complexity gate refuses any change to it outside its own reviewed update.
     ".github/workflows/web-complexity-trusted.yml": "web complexity trusted policy: moves in its own reviewed update",
 }
