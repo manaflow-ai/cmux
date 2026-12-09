@@ -279,6 +279,26 @@ perl -e 'alarm 30; exec @ARGV' ssh mmxb 'echo ok' >/dev/null 2>"$work/ssh-first.
 write_config "{\"mac-b\": {\"url\": \"ssh://$t_user@mmxb:$t_ws_port\"}}"
 export ACPMUX_MOVE_PEERS="{\"$t_user@mmxb\": {\"binary\": \"$t_acpmux\", \"acpmux_home\": \"$t_home/.acpmux\"}}"
 start_daemon || exit 3
+# The peer link up before the first lap: a move waits for this Mac to list the chat on the target, up to 5 s,
+# and only a connected link lists it (session_move.rs await_arrival); an idle one is dialed only on use.
+t0=$(ms) link=""
+for i in $(seq 1 60); do
+  link="$(perl -e 'alarm 10; exec @ARGV' "$cli" --json machine ls 2>"$work/machine-ls.err" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    sys.exit()
+rows = d.get("machines") or d.get("peers") or d.get("rows") or (d if isinstance(d, list) else [])
+for r in rows:
+    if isinstance(r, dict) and r.get("name") == "mac-b":
+        print(r.get("link") or r.get("state") or r.get("status") or json.dumps(r)[:200])
+')"
+  case "$link" in connected|idle|offline|authFailed|updateRequired) break ;; esac
+  perl -e 'select(undef,undef,undef,0.5)'
+done
+"$cli" --json machine ls >"$out/machine-ls.json" 2>&1
+say "peer link mac-b: ${link:-not listed} after $(( $(ms) - t0 )) ms"
 status=0
 python3 -I scripts/measure/mac-move-matrix.py laps --cli "$cli" --peer mac-b --ssh mmxb --target-home "$t_home" \
   --home "$HOME" --harness "$harness" --laps "$laps" --out "$out" --client "$client" --role "$role" 2>&1 | tee -a "$out/run.log"
