@@ -21,10 +21,14 @@ fn git_repo() -> tempfile::TempDir {
 #[test]
 fn the_switch_beats_the_setting() {
     let on = json!({"agents": {"collate": {"enabled": true}}});
+    let off = json!({"agents": {"collate": {"enabled": false}}});
     assert!(enabled_with(Some(&on), None));
     assert!(!enabled_with(Some(&on), Some("0")));
+    assert!(enabled_with(Some(&off), Some("1")));
+    assert!(!enabled_with(Some(&off), None));
     assert!(enabled_with(None, Some("1")));
-    assert!(!enabled_with(None, None), "off by default");
+    assert!(!enabled_with(None, Some("0")));
+    assert!(enabled_with(None, None), "on by default");
 }
 
 #[test]
