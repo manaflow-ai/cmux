@@ -7,10 +7,11 @@ import Testing
 /// 1. `AppliedWaits` + `IntentLog`: an earlier unrelated snapshot advancing `appliedSequence`
 ///    below a `.resync` echo's sequence must never confirm the transaction, drop the pending
 ///    intent, or release a barriered `whenApplied(tx, reaching:)` waiter.
-/// 2. `PaneDeltaApply.detachMovedTabs`: when incremental `move-tab-to-split` / `move-tab-to-column`
+/// 2. `PaneDeltaApply.applyPaneAdded`: when incremental `move-tab-to-split` / `move-tab-to-column`
 ///    emits `pane-added` carrying the moved tab before `tab-changed`, the source pane immediately
-///    drops the moved tab, preserving `presence` and avoiding duplicate tabs even when split across
-///    batches while `Intent.splitTab` (`ProvisionalTabSplit`) is pending.
+///    drops the moved tab while adopting the existing `TabModel` in place — preserving `===`
+///    identity, `presence`, and optimistic client state even when split across batches while
+///    `Intent.splitTab` (`ProvisionalTabSplit`) is pending.
 /// 3. Live `cmux-tui` same-tree daemon tests verifying causal reply ordering (`tab-changed(tx)`
 ///    before `ok: true`) and incremental `move-tab-to-split` / `move-tab-to-column` deltas
 ///    across both multi-tab and single-tab emptying source panes with zero resync snapshots.
@@ -204,11 +205,14 @@ struct TabDragCausalBarrierTests {
         let presence = AgentPresence(surface: s2, activity: .editing, agent: "claude", session: "sess", tool: "edit", path: nil, line: nil, updatedAtMs: 42)
         store.holdPresence(presence)
         let originalTab = try #require(store.tab(surface: s2))
+        let unreadMarker = TabNotification(notification: NotificationID(rawValue: 7), unread: true)
+        originalTab.notification = unreadMarker
         originalTab.expectMarkedUnread(true)
         originalTab.expectNotificationRead()
+        try #require(originalTab.readingNotification == unreadMarker.notification)
 
         let made = PaneID(rawValue: 40)
-        let movedSnap = TabSnapshot(surface: s2, title: "two-moved")
+        let movedSnap = TabSnapshot(surface: s2, title: "two-moved", notification: unreadMarker)
         let followup = store.apply(batch: [
             DaemonEventEnvelope(sequence: 1, event: .paneAdded(PaneDelta(
                 workspace: WorkspaceHandle(rawValue: 1),
@@ -224,7 +228,9 @@ struct TabDragCausalBarrierTests {
         #expect(movedTab === originalTab, "brand-new pane-added must adopt the existing TabModel instead of constructing a fresh instance")
         #expect(movedTab.presence == presence)
         #expect(movedTab.expectsMarkedUnread(true))
-        #expect(movedTab.title == "two-moved")
+        #expect(movedTab.readingNotification == unreadMarker.notification)
+        #expect(!movedTab.hasUnread)
+        #expect(movedTab.titleText == "two-moved")
         #expect(store.panesByHandle[p1]?.tabs.map(\.surface) == [s1])
         #expect(store.panesByHandle[made]?.tabs.map(\.surface) == [s2])
     }

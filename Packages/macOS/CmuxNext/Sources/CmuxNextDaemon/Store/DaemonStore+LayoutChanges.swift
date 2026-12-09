@@ -32,32 +32,17 @@ enum PaneDeltaApply {
         let paneID = PaneModel.identity(delta.entity)
         let target = screen.panes.first(where: { $0.id == paneID }) ?? store.provisionalPanes[paneID]
         var movedAny = false
-        let adopt: (TabSnapshot) -> TabModel = { snap in
-            var adopted: TabModel?
-            for record in store.index.tabs(onSurface: snap.surface) {
-                guard let holder = store.index.pane(holding: record), holder !== target else { continue }
-                _ = holder.removeTab(surface: snap.surface)
-                store.index.remove(record)
-                if adopted == nil { adopted = record }
-                movedAny = true
-            }
-            if let adopted {
-                adopted.update(snap)
-                return adopted
-            }
-            return TabModel(snap)
-        }
         let pane: PaneModel
         if let existing = screen.panes.first(where: { $0.id == paneID }) {
-            existing.update(delta.entity, adopt: adopt)
+            existing.update(delta.entity) { adoptTab($0, excluding: target, in: store, movedAny: &movedAny) }
             pane = existing
         } else {
             let index = min(max(delta.index ?? screen.panes.count, 0), screen.panes.count)
             if let provisional = store.provisionalPanes.removeValue(forKey: paneID) {
-                provisional.update(delta.entity, adopt: adopt)
+                provisional.update(delta.entity) { adoptTab($0, excluding: target, in: store, movedAny: &movedAny) }
                 pane = provisional
             } else {
-                pane = PaneModel(delta.entity, adopt: adopt)
+                pane = PaneModel(delta.entity) { adoptTab($0, excluding: target, in: store, movedAny: &movedAny) }
             }
             screen.panes.insert(pane, at: index)
         }
@@ -72,5 +57,26 @@ enum PaneDeltaApply {
         }
         if movedAny { store.index.noteTabOrderChanged() }
         store.indexed(pane, in: screen)
+    }
+
+    @MainActor private static func adoptTab(
+        _ snap: TabSnapshot,
+        excluding target: PaneModel?,
+        in store: DaemonStore,
+        movedAny: inout Bool
+    ) -> TabModel {
+        var adopted: TabModel?
+        for record in store.index.tabs(onSurface: snap.surface) {
+            guard let holder = store.index.pane(holding: record), holder !== target else { continue }
+            _ = holder.removeTab(surface: snap.surface)
+            store.index.remove(record)
+            if adopted == nil { adopted = record }
+            movedAny = true
+        }
+        if let adopted {
+            adopted.update(snap)
+            return adopted
+        }
+        return TabModel(snap)
     }
 }
