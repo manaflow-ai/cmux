@@ -5,8 +5,10 @@
 //! whose next line was read before its `set-client-info` ran, was treated as the Mac's own view.
 //!
 //! The link, the `daemon` service and the Unix socket are real; only the daemon is fake. It holds
-//! its answer to the mark for a while and records when each line arrived.
+//! its answer to the mark for a while and records when each line arrived. So is this Mac's pairing
+//! store, the app's acpmux ([`Store`]).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -134,6 +136,89 @@ fn fake_daemon(
     (seen, task)
 }
 
+/// This phone's record in this Mac's pairing store ([`Store`]).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Phone {
+    /// Its live record, Full access on.
+    On,
+    /// Its live record, Full access off.
+    Off,
+    /// Its record revoked: the person removed the phone.
+    Removed,
+    /// No record of it yet.
+    Unpaired,
+    /// No acpmux answers on the app's socket.
+    Unanswered,
+}
+
+/// This Mac's pairing store as the app's acpmux serves it on its unix socket: every
+/// `_acpmux/pair_list` is answered with the records of [`Store::set`]'s phone now, beside another
+/// phone's, and counted.
+#[derive(Clone, Default)]
+struct Store {
+    devices: Arc<Mutex<Value>>,
+    reads: Arc<AtomicUsize>,
+}
+
+impl Store {
+    fn set(&self, phone: Phone) {
+        let record = |revoked_at: Value, full_access: bool| {
+            let name = "phone-t45-phone";
+            json!({"name": name, "role": "phone", "revoked_at": revoked_at, "full_access": full_access})
+        };
+        let other = json!({"name": "phone-other", "role": "phone", "revoked_at": null, "full_access": true});
+        *self.devices.lock().unwrap() = match phone {
+            Phone::On => json!([other, record(Value::Null, true)]),
+            Phone::Off => json!([other, record(Value::Null, false)]),
+            Phone::Removed => json!([other, record(json!("2026-12-08T00:00:00Z"), true)]),
+            Phone::Unpaired | Phone::Unanswered => json!([other]),
+        };
+    }
+
+    fn reads(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
+    }
+
+    /// Serves the store on `path` (nothing there for [`Phone::Unanswered`]).
+    fn serve(&self, path: &std::path::Path, phone: Phone) -> Option<tokio::task::JoinHandle<()>> {
+        self.set(phone);
+        if phone == Phone::Unanswered {
+            return None;
+        }
+        let listener = tokio::net::UnixListener::bind(path).unwrap();
+        let store = self.clone();
+        Some(tokio::spawn(async move {
+            let mut clients = tokio::task::JoinSet::new();
+            loop {
+                tokio::select! {
+                    accepted = listener.accept() => {
+                        let (stream, _) = accepted.unwrap();
+                        let store = store.clone();
+                        clients.spawn(async move {
+                            let (read, mut write) = stream.into_split();
+                            let mut lines = BufReader::new(read).lines();
+                            while let Ok(Some(line)) = lines.next_line().await {
+                                let request: Value = serde_json::from_str(&line).unwrap();
+                                if request["method"] != "_acpmux/pair_list" {
+                                    continue;
+                                }
+                                store.reads.fetch_add(1, Ordering::SeqCst);
+                                let devices = store.devices.lock().unwrap().clone();
+                                let result = json!({"tickets": [], "devices": devices});
+                                let answer = json!({"jsonrpc": "2.0", "id": request["id"], "result": result});
+                                if write.write_all(format!("{answer}\n").as_bytes()).await.is_err() {
+                                    return;
+                                }
+                            }
+                        });
+                    }
+                    _ = clients.join_next(), if !clients.is_empty() => {}
+                }
+            }
+        }))
+    }
+}
+
 struct Host {
     phone: Link,
     host: tokio::task::JoinHandle<()>,
@@ -141,6 +226,8 @@ struct Host {
     chief: tokio::task::JoinHandle<()>,
     seen: Seen,
     chief_seen: Seen,
+    store: Store,
+    store_task: Option<tokio::task::JoinHandle<()>>,
     _sockets: tempfile::TempDir,
 }
 
@@ -164,16 +251,18 @@ enum ChiefAcpmux {
 }
 
 async fn host(mark_ok: bool) -> Host {
-    host_with(mark_ok, true, ChiefAcpmux::Shared, None).await
+    host_with(mark_ok, true, ChiefAcpmux::Shared, None, Phone::On).await
 }
 
 /// [`host`], its daemons serving a phone's lane or older than it (`serves_lane`), the Chief's
-/// owner dialing `acpmux` with `refuses` its answer to the phone there ([`Dials::refuses`]).
+/// owner dialing `acpmux` with `refuses` its answer to the phone there ([`Dials::refuses`]), and
+/// the app's acpmux holding `phone`'s record ([`Store`]).
 async fn host_with(
     mark_ok: bool,
     serves_lane: bool,
     acpmux: ChiefAcpmux,
     refuses: Option<&'static str>,
+    phone: Phone,
 ) -> Host {
     let sockets = tempfile::tempdir().unwrap();
     let listener = tokio::net::UnixListener::bind(sockets.path().join("main.sock")).unwrap();
@@ -197,6 +286,8 @@ async fn host_with(
     };
     let dials = Dials { probe, refuses };
     let (chief_seen, chief) = fake_daemon(chief_listener, mark_ok, serves_lane, dials);
+    let store = Store::default();
+    let store_task = app.as_deref().and_then(|app| store.serve(app, phone));
     let config = Arc::new(ServiceConfig {
         tui_socket_dir: sockets.path().to_owned(),
         default_session: "main".into(),
@@ -229,7 +320,7 @@ async fn host_with(
             .await;
         }
     });
-    Host { phone, host, daemon, chief, seen, chief_seen, _sockets: sockets }
+    Host { phone, host, daemon, chief, seen, chief_seen, store, store_task, _sockets: sockets }
 }
 
 /// The connection of `seen` that carried the phone's request `id`.
@@ -257,6 +348,9 @@ impl Host {
         self.host.abort();
         self.daemon.abort();
         self.chief.abort();
+        if let Some(store) = &self.store_task {
+            store.abort();
+        }
         let _ = self.host.await;
         let _ = self.daemon.await;
         let _ = self.chief.await;
@@ -389,17 +483,18 @@ async fn answers(channel: &mut Channel, ids: &[&str]) -> std::collections::HashM
     answered
 }
 
-/// T45: a daemon (or a Chief owner) older than the phone's lane drops `phone-lane-v1` and does not
-/// say the phone back, so its links for the lane's agent verbs would be its own, the Mac app's.
-/// hostd refuses those verbs itself, and they never reach that daemon; the rest of the lane (here
-/// `conversation-list`) goes on. A daemon that says the phone back gets them. hostd ships with the
-/// app, so an older daemon or owner is the app's update still handing over (on NIGHTLY the Chief's
-/// owner from before the update is kept until it is idle): `daemon.updating`, retryable, which the
-/// phone retries quietly, never "Update cmux" on a Mac already updated.
+/// T45: a daemon older than the phone's lane drops `phone-lane-v1` and does not say the phone back,
+/// so its links for the lane's agent verbs would be its own, the Mac app's. hostd refuses those
+/// verbs itself, and they never reach that daemon; the rest of the lane (here `conversation-list`)
+/// goes on. A daemon that says the phone back gets them. hostd ships with the app, so an older
+/// daemon is the app's update still handing over: `daemon.updating`, retryable, which the phone
+/// retries quietly, never "Update cmux" on a Mac already updated. A Chief owner that does not say
+/// the phone back may stay older (one another install started is never handed over): hostd judges
+/// its lane by the phone's record instead, here Full access off (`chief.owner_outdated`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_daemon_older_than_the_lane_gets_none_of_its_agent_verbs() {
     for (serves_lane, service) in [(false, "daemon"), (false, "chief"), (true, "daemon"), (true, "chief")] {
-        let host = host_with(true, serves_lane, ChiefAcpmux::Shared, None).await;
+        let host = host_with(true, serves_lane, ChiefAcpmux::Shared, None, Phone::Off).await;
         let mut channel = host.phone.open(service, json!({})).await.unwrap();
         let lines = b"{\"id\":\"a1\",\"cmd\":\"agent-session-start\",\"surface\":3}\n{\"id\":\"p1\",\"cmd\":\"conversation-list\"}\n";
         channel.send(Bytes::from_static(lines)).await.unwrap();
@@ -415,10 +510,16 @@ async fn a_daemon_older_than_the_lane_gets_none_of_its_agent_verbs() {
         } else {
             assert!(carried("a1").is_none(), "{service}: the start reached a daemon older than the lane");
             assert_eq!(answered["a1"]["ok"], json!(false), "{service}: {}", answered["a1"]);
-            assert_eq!(answered["a1"]["data"]["reason"], json!("daemon.updating"), "{service}");
-            assert_eq!(answered["a1"]["data"]["retryable"], json!(true), "{service}");
-            let copy = "cmux on this Mac is finishing an update; try again in a moment";
-            assert_eq!(answered["a1"]["error"], json!(copy), "{service}");
+            let (reason, retryable) = match service {
+                "chief" => ("chief.owner_outdated", Value::Null),
+                _ => ("daemon.updating", json!(true)),
+            };
+            assert_eq!(answered["a1"]["data"]["reason"], json!(reason), "{service}");
+            assert_eq!(answered["a1"]["data"]["retryable"], retryable, "{service}");
+            if service == "daemon" {
+                let copy = "cmux on this Mac is finishing an update; try again in a moment";
+                assert_eq!(answered["a1"]["error"], json!(copy), "{service}");
+            }
         }
         channel.close("eof", "").await;
         host.stop().await;
@@ -431,14 +532,15 @@ const CHIEF_LINES: &[u8] = b"{\"id\":\"a1\",\"cmd\":\"agent-session-start\",\"su
 {\"id\":\"p1\",\"cmd\":\"conversation-list\"}\n";
 
 /// The Chief owner's answers to [`CHIEF_LINES`] on a host whose owner dials `acpmux`, with
-/// `refuses` that acpmux's answer to the phone, and the lines the owner got, in order; fails after
-/// 5 s.
+/// `refuses` that acpmux's answer to the phone, and the app's acpmux holding `phone`'s record; the
+/// lines the owner got, in order; and how often hostd read the store. Fails after 5 s.
 async fn chief_answers(
     serves_lane: bool,
     acpmux: ChiefAcpmux,
     refuses: Option<&'static str>,
-) -> (std::collections::HashMap<String, Value>, Vec<Value>) {
-    let host = host_with(true, serves_lane, acpmux, refuses).await;
+    phone: Phone,
+) -> (std::collections::HashMap<String, Value>, Vec<Value>, usize) {
+    let host = host_with(true, serves_lane, acpmux, refuses, phone).await;
     let mut channel = host.phone.open("chief", json!({})).await.unwrap();
     channel.send(Bytes::from_static(CHIEF_LINES)).await.unwrap();
     let answered = tokio::time::timeout(Duration::from_secs(5), answers(&mut channel, &["a1", "m1", "p1"]))
@@ -446,69 +548,147 @@ async fn chief_answers(
         .unwrap_or_else(|_| panic!("{acpmux:?}: the phone's lines waited past 5 s"));
     let connection = host.chief_connection_with("p1").expect("the list reached the Chief's owner");
     let lines = connection.lock().unwrap().lines.iter().map(|(line, _)| line.clone()).collect();
+    let reads = host.store.reads();
     channel.close("eof", "").await;
     host.stop().await;
-    (answered, lines)
+    (answered, lines, reads)
 }
 
 /// T45: the Chief's owner runs a phone's agent verbs on the acpmux it dials itself, its build's
 /// (`~/.acpmux` for NIGHTLY, `~/.acpmux/builds/<key>` for STABLE and DEV), which is the app's,
 /// where the phone's record is, whatever acpmux the Chief's brain uses. hostd marks the lane the
 /// phone's there for every build, so that acpmux's answer to the phone (Full access off, the
-/// phone removed) reaches it; before, only NIGHTLY's Chief lane was marked.
+/// phone removed) reaches it; before, only NIGHTLY's Chief lane was marked. hostd reads no store
+/// for such a lane: acpmux judges it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn on_the_apps_acpmux_the_chief_lane_is_the_phones_for_every_build() {
     for acpmux in [ChiefAcpmux::Shared, ChiefAcpmux::BuildHome] {
         for reason in ["remote.cwd_outside_roots", "device.revoked"] {
-            let (answered, lines) = chief_answers(true, acpmux, Some(reason)).await;
+            let (answered, lines, reads) = chief_answers(true, acpmux, Some(reason), Phone::Off).await;
             let hostd: Vec<&Value> = lines[..2].iter().map(|line| &line["id"]).collect();
             assert_eq!(hostd, [ACPMUX_PROBE_ID, REMOTE_MARK_ID], "{acpmux:?}: {lines:?}");
             for id in ["a1", "m1"] {
                 assert_eq!(answered[id]["data"]["reason"], json!(reason), "{acpmux:?}: {}", answered[id]);
             }
             assert_eq!(answered["p1"]["ok"], json!(true), "{acpmux:?}: {}", answered["p1"]);
+            assert_eq!(reads, 0, "{acpmux:?}: hostd read the store for a lane acpmux judges");
         }
     }
 }
 
-/// T45: an owner that dials another acpmux than the app's (an `ACPMUX_HOME` the app runs with)
-/// has no record of the phone there, and a lane named as the phone would be `device.pending` for
-/// good; one with no acpmux says `null`. Either way hostd asks, gets no match, and does not mark
-/// the lane: the phone's lines get, at once, exactly the answers of a Chief lane hostd never
-/// marks (an app that names no acpmux, as before T45), and reach the owner unchanged.
-async fn unmarked_as_before(acpmux: ChiefAcpmux) {
-    let (before, before_lines) = chief_answers(true, ChiefAcpmux::Unnamed, Some("device.pending")).await;
-    let (answered, lines) = chief_answers(true, acpmux, Some("device.pending")).await;
-    assert_eq!(answered, before, "{acpmux:?}");
-    assert_eq!(answered["a1"]["ok"], json!(true), "{acpmux:?}: {}", answered["a1"]);
-    assert_eq!(lines[0], json!({"cmd": "set-client-info", "id": ACPMUX_PROBE_ID}), "{acpmux:?}");
-    assert_eq!(lines[1..], before_lines[..], "{acpmux:?}: the owner got other lines than before");
+/// How hostd answers an agent verb on a Chief lane it judges by the phone's record, with
+/// `unmarked` the reason the lane is not the phone's: `None` when the verb goes to the owner, else
+/// the refusal's reason and whether it is retryable.
+fn judged(phone: Phone, unmarked: &'static str) -> Option<(&'static str, bool)> {
+    match phone {
+        Phone::On => None,
+        Phone::Removed => Some(("device.revoked", false)),
+        Phone::Unpaired => Some(("device.pending", true)),
+        Phone::Off | Phone::Unanswered => Some((unmarked, false)),
+    }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_owner_on_another_acpmux_leaves_the_chief_lane_unmarked_as_before() {
-    unmarked_as_before(ChiefAcpmux::Other).await;
+/// [`chief_answers`] for each record the phone may have, on a lane hostd does not mark the phone's
+/// (an owner dialing `acpmux`): the owner never gets the mark, the phone's conversation list goes
+/// on, and its agent start and mobile chat send reach the owner only as [`judged`] says, by the
+/// phone's record read from the app's acpmux (none when nothing answers there). Every case is run
+/// and each wrong one said.
+async fn judged_by_the_store(acpmux: ChiefAcpmux, serves_lane: bool, unmarked: &'static str) {
+    let mut wrong = Vec::new();
+    for phone in [Phone::Off, Phone::Removed, Phone::Unpaired, Phone::Unanswered, Phone::On] {
+        let (answered, lines, reads) = chief_answers(serves_lane, acpmux, None, phone).await;
+        let outcome = |id: &str| {
+            let answer = &answered[id];
+            let reason = answer["data"]["reason"].as_str().unwrap_or("none").to_owned();
+            (answer["ok"] != true).then(|| (reason, answer["data"]["retryable"].as_bool().unwrap_or(false)))
+        };
+        let expected = judged(phone, unmarked).map(|(reason, retryable)| (reason.to_owned(), retryable));
+        let owner: Vec<&str> = lines.iter().map(|line| line["id"].as_str().unwrap_or("none")).collect();
+        let reached = if expected.is_none() {
+            vec![ACPMUX_PROBE_ID, "a1", "m1", "p1"]
+        } else {
+            vec![ACPMUX_PROBE_ID, "p1"]
+        };
+        let seen = (outcome("a1"), outcome("m1"), outcome("p1"), owner, reads > 0);
+        let want = (expected.clone(), expected, None, reached, phone != Phone::Unanswered);
+        if seen != want {
+            wrong.push(format!(
+                "{acpmux:?}, {phone:?}: (a1, m1, p1, owner's lines, store read) {seen:?}, want {want:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
 
+/// T45: an owner that dials another acpmux than the app's (an `ACPMUX_HOME` the app runs with, a
+/// DEV build attached to another acpmux, builds that share one Chief home), or none (`null`), has
+/// no record of the phone there, so hostd cannot mark the lane the phone's; unmarked, the owner
+/// would run the phone's agent verbs on its own links, as the Mac app, whatever the phone's Full
+/// access says. hostd judges each by the phone's record in the app's pairing store instead: Full
+/// access on, it goes on as the person; off, or no store answering, refused
+/// (`chief.separate_agent_service`); a removed phone `device.revoked`; one with no record yet
+/// `device.pending`, retryable.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_owner_without_an_acpmux_leaves_the_chief_lane_unmarked_as_before() {
-    unmarked_as_before(ChiefAcpmux::NoAcpmux).await;
+async fn an_owner_on_another_acpmux_serves_the_chief_lane_by_the_phones_record() {
+    for acpmux in [ChiefAcpmux::Other, ChiefAcpmux::NoAcpmux] {
+        judged_by_the_store(acpmux, true, "chief.separate_agent_service").await;
+    }
 }
 
 /// T45: an owner that says nothing of its acpmux is older than the check, and so than the lane
-/// (both came at once). It still dials the app's acpmux, as its own build's, and would run the
-/// phone's agent verbs there by the Mac app's rights: hostd refuses them itself
-/// (`daemon.updating`, retryable) and they never reach it, as on a daemon lane older than the
-/// lane. The rest of the lane goes on, unmarked.
+/// (both came at once), and may stay so: an owner another install started (one sharing NIGHTLY's
+/// Chief home after a reboot) is never handed over. It dials its own build's acpmux and would run
+/// the phone's agent verbs there by the Mac app's rights: hostd judges them by the phone's record,
+/// refusing them unless Full access is on (`chief.owner_outdated`, not retryable: nothing says it
+/// passes).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_owner_older_than_the_check_gets_none_of_the_chief_lanes_agent_verbs() {
-    let (answered, lines) = chief_answers(false, ChiefAcpmux::Unreported, None).await;
+async fn an_owner_older_than_the_check_serves_the_chief_lane_by_the_phones_record() {
+    judged_by_the_store(ChiefAcpmux::Unreported, false, "chief.owner_outdated").await;
+}
+
+/// T45: an app that names no acpmux to hostd leaves it no pairing store to read: the phone's agent
+/// verbs on its Chief lane are refused (`chief.separate_agent_service`), whatever its owner dials,
+/// and never reach the owner; the rest of the lane goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_the_apps_acpmux_the_chief_lanes_agent_verbs_are_refused() {
+    let (answered, lines, _) = chief_answers(true, ChiefAcpmux::Unnamed, None, Phone::On).await;
     for id in ["a1", "m1"] {
         assert_eq!(answered[id]["ok"], json!(false), "{}", answered[id]);
-        assert_eq!(answered[id]["data"]["reason"], json!("daemon.updating"), "{}", answered[id]);
-        assert_eq!(answered[id]["data"]["retryable"], json!(true), "{}", answered[id]);
+        assert_eq!(answered[id]["data"]["reason"], json!("chief.separate_agent_service"), "{}", answered[id]);
+        assert_eq!(answered[id]["data"]["retryable"], Value::Null, "{}", answered[id]);
     }
     assert_eq!(answered["p1"]["ok"], json!(true), "{}", answered["p1"]);
     let ids: Vec<&Value> = lines.iter().map(|line| &line["id"]).collect();
     assert_eq!(ids, [ACPMUX_PROBE_ID, "p1"], "{lines:?}");
+}
+
+/// The phone's mobile chat send `id` on `channel`, and its answer.
+async fn chat_send(channel: &mut Channel, id: &str) -> Value {
+    let line = json!({"id": id, "cmd": "mobile-chat-send", "session_id": "s", "text": "hi"});
+    channel.send(Bytes::from(format!("{line}\n"))).await.unwrap();
+    answers(channel, &[id]).await.remove(id).unwrap()
+}
+
+/// T45: the person's Full access switch reaches an open Chief lane hostd judges: once its read of
+/// the store is older than a second, the next agent verb after a switch off is refused, and the
+/// next after a switch on goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_access_switch_reaches_the_next_agent_verb_on_a_judged_chief_lane() {
+    let host = host_with(true, true, ChiefAcpmux::Other, None, Phone::On).await;
+    let mut channel = host.phone.open("chief", json!({})).await.unwrap();
+    let answer = chat_send(&mut channel, "m1").await;
+    assert_eq!(answer["ok"], json!(true), "Full access on: {answer}");
+    host.store.set(Phone::Off);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let answer = chat_send(&mut channel, "m2").await;
+    assert_eq!(answer["ok"], json!(false), "Full access off: {answer}");
+    assert_eq!(answer["data"]["reason"], json!("chief.separate_agent_service"), "{answer}");
+    host.store.set(Phone::On);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let answer = chat_send(&mut channel, "m3").await;
+    assert_eq!(answer["ok"], json!(true), "Full access on again: {answer}");
+    assert!(host.chief_connection_with("m2").is_none(), "the send made while off reached the owner");
+    assert!(host.chief_connection_with("m3").is_some());
+    channel.close("eof", "").await;
+    host.stop().await;
 }
