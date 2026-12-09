@@ -20,7 +20,9 @@ if [[ -x "$acpmux_bin" && ( -z "${CMUX_TUI_TREE_KEY:-}" ||
 else
   acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
   # Another commit of this checkout's own tree may have built it already (acpmux-tree-cache.sh).
-  if ! bash scripts/ci/acpmux-tree-cache.sh restore "$acpmux_bin"; then
+  # Restored under the name the save below writes: the codegen-unit override is part of the entry's name, and a
+  # restore without it asked for an entry no step ever saved (every DEV Release compile missed, cmux#77081).
+  if ! CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 bash scripts/ci/acpmux-tree-cache.sh restore "$acpmux_bin"; then
     # DEV daily may have selected an ancestor's tree before HEAD's tree was published.
     # Try HEAD's attested companion once. build-acpmux.sh checks its architecture and
     # uses Cargo if the companion is unavailable.

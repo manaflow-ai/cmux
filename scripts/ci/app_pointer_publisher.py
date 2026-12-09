@@ -48,6 +48,7 @@ from typing import Callable, Optional
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import deadline_http  # noqa: E402
 
 UPLOADER = HERE / "upload-r2-object.py"
 TIMEOUT = 20
@@ -220,8 +221,7 @@ def digest_or_none(commit: str) -> str | None:
 def http_get(url: str) -> bytes | None:
     request = urllib.request.Request(url, headers={"Cache-Control": "no-cache", "User-Agent": "cmux-app-pointer"})
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            return response.read()
+        return deadline_http.request(request, TIMEOUT, raise_errors=True)[1]
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return None
