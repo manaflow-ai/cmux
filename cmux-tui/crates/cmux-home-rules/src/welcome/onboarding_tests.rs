@@ -53,15 +53,15 @@ fn begin_starts_once_on_a_fresh_install() {
 #[test]
 fn next_and_back_walk_the_steps() {
     let none = Context::default();
-    let end = apply(State { reopened: true, write_failed: true, ..shown(Step::Meet) }, Event::Next, &none);
+    let end = apply(
+        State { reopened: true, write_failed: true, ..shown(Step::Meet) },
+        Event::Next,
+        &none,
+    );
     assert_eq!(end.store, Some("done"));
     assert_eq!(end.state, State { decided: true, write_failed: true, ..State::default() });
     let first = State { write_failed: true, ..shown(Step::Meet) };
-    assert_eq!(
-        apply(first, Event::Back, &none).state,
-        first,
-        "Back on the only step does nothing"
-    );
+    assert_eq!(apply(first, Event::Back, &none).state, first, "Back on the only step does nothing");
     let hidden = State { write_failed: true, ..State::default() };
     for event in [Event::Next, Event::Back, Event::Finish] {
         let out = apply(hidden, event, &none);
@@ -141,7 +141,11 @@ fn ops_wire() {
         json!({"view": {"shows": false, "decided": true, "step": "meet", "reopened": false, "writeFailed": false,
         "index": 0, "canGoBack": false, "isLast": true, "holdsWelcome": false}, "store": "done", "started": false})
     );
-    let back = call("onboarding", &json!({"state": {"shows": true, "decided": true, "step": "meet"}, "event": "back"})).unwrap();
+    let back = call(
+        "onboarding",
+        &json!({"state": {"shows": true, "decided": true, "step": "meet"}, "event": "back"}),
+    )
+    .unwrap();
     assert_eq!(back["view"]["step"], json!("meet"), "the view's derived keys are read past");
     let launch = call("onboarding", &json!({"event": "launch"})).unwrap();
     assert_eq!(

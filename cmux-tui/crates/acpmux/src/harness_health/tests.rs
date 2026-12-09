@@ -421,16 +421,16 @@ fn transparency_reports_auth_source_and_endpoint_without_keychain() {
         program: "claude".into(),
         family: "claude".into(),
         check: vec![],
-        env: BTreeMap::from([(
-            "ANTHROPIC_API_KEY".into(),
-            "not-returned-anywhere".into(),
-        )]),
+        env: BTreeMap::from([("ANTHROPIC_API_KEY".into(), "not-returned-anywhere".into())]),
         login: None,
         unresolved: vec![],
         probe_error: None,
     };
     let (src, ep) = super::transparency_for(&claude, true, Auth::SignedIn);
-    assert!(src.as_deref().is_some_and(|s| s.contains("ANTHROPIC_API_KEY") && !s.contains("not-returned")));
+    assert!(
+        src.as_deref()
+            .is_some_and(|s| s.contains("ANTHROPIC_API_KEY") && !s.contains("not-returned"))
+    );
     assert_eq!(ep.as_deref(), Some("api.anthropic.com"));
 
     let agy = Subject {
