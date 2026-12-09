@@ -112,7 +112,8 @@ jobs:
     # The place job's live route on attempt 1 (an idle owned Mac's side label, else a free Blacksmith slot),
     # then the side label while Blacksmith macOS is off (docs/ci/cmux-next-workflow-notes.md#note-350), else the pool.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && needs.place.outputs.runner || vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
-    timeout-minutes: 60
+    # 60 min, plus the cmux-tui client build of a tree no cmux-tui-artifacts run published (below).
+    timeout-minutes: 90
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
       contents: read
@@ -145,6 +146,14 @@ jobs:
               export GHOSTTYKIT_ARCHIVE_CACHE_DIR="$CI_SHARED_CACHE_DIR/ghosttykit-archives"
             fi
             ./scripts/download-prebuilt-ghosttykit.sh
+          fi
+          # The bundle takes this tree's cmux-tui client set. cmux-tui-artifacts never publishes a tree a newer push
+          # replaced, and reload.sh's fetch then waits 45 min and fails (run 48288381175): build the set here instead,
+          # as a fleet step does (reload.sh, build-cmux-tui-client.sh).
+          if ! scripts/cmux-next/pin-cmux-tui.sh probe 2>/dev/null | grep -q ': ready ('; then
+            echo "cmux-tui for this tree is not published: building its client set on this runner"
+            CMUX_TUI_CLIENT_LOCAL="$(scripts/cmux-next/build-cmux-tui-client.sh --print-path)"
+            export CMUX_TUI_CLIENT_LOCAL
           fi
           export CMUX_LIVE_CODE_SEED_DERIVED_DATA="$RUNNER_TEMP_DIR/live-seed-dd"
           export CMUX_LIVE_CODE_SEED_OUT="$RUNNER_TEMP_DIR/live-seed-out"
