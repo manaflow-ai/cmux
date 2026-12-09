@@ -17,8 +17,9 @@ import CmuxNextWakeups
 ///   another size (the pane changed since the last rest) the pane keeps what it showed until the page drew there
 ///   (``PageDrawnSize/redrawIfStale()``), as for any page.
 ///
-/// One page waits per app. A page a tab showed is kept when its tab closes and is the next open's page, on the
-/// section it was left on; while no kept page waits, the pool's next spare is made into the next open's page.
+/// Pages wait per app, not per window: one made ahead at most, and one a tab showed, kept when its tab closes (a
+/// page kept before is closed then). The kept one is the next open's page, on the section it was left on; with
+/// none kept, the one made ahead is.
 ///
 /// It costs no web process more than the parked spare did: the page made ahead is that spare, the pool builds no
 /// other one until it is first shown, and whatever drops the spare (memory pressure, the last window closed, a
@@ -27,7 +28,7 @@ import CmuxNextWakeups
 /// While it waits in the window WebKit counts the page visible, which is what keeps its frame drawn.
 @MainActor
 public final class KeptPage {
-    /// What the opens found and what was done ahead of them, since launch (tests, `debug.page_host_pool`).
+    /// What the opens found and what was done ahead of them, since launch (read by tests).
     public struct Counts: Sendable, Equatable {
         /// Pages made from the pool's ready spare, at rest.
         public var madeAhead = 0
