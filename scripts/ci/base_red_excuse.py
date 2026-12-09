@@ -9619,6 +9619,57 @@ def checkout_death(repo: str, base: str, sha: str, job: dict, log: str | None, g
     return f"actions/checkout step, which died before any step of this change ran ({error[:300]})"
 
 
+# A failed step's finding line that names a file: "path: ...", "path:12: ..." or "path:12:5: ..." (a lint's per-file
+# line, a compiler's error), with or without the runner's `##[error]` / `::error::` prefix.
+OWN_FILE_FINDING = re.compile(r"^(?:##\[error\]|::error[^:]*::)?\s*([\w.@+-]+(?:/[\w.@+-]+)*\.[A-Za-z0-9]+)"
+                              r":(?:\d+:)*\s")
+# A `::group::NAME (exit N)` unit inside one step (hq's "Fleet rule lints" runs 18 lints in one step this way): a unit
+# that exited 0 printed no finding, whatever its lines look like.
+GROUP_EXIT = re.compile(r"^(?:##\[group\]|::group::).*\(exit (\d+)\)\s*$")
+GROUP_END = re.compile(r"^(?:##\[endgroup\]|::endgroup::)")
+
+
+def own_file_findings(text: str) -> dict[str, str]:
+    """{path: the first finding line naming it} over TEXT, a failed_view's lines, skipping the units that exited 0."""
+    found: dict[str, str] = {}
+    passed = False
+    for line in lines_of(text):
+        if match := GROUP_EXIT.match(line):
+            passed = match.group(1) == "0"
+            continue
+        if GROUP_END.match(line):
+            passed = False
+            continue
+        if not passed and (match := OWN_FILE_FINDING.match(line)):
+            found.setdefault(match.group(1).removeprefix("./"), line)
+    return found
+
+
+def own_file_finding(repo: str, base: str, sha: str, name: str, view: "FailedView", github,
+                     run_reads: dict | None) -> str | None:
+    """Why red job NAME is the PR's own when a finding line of its failed steps (VIEW) names a file the PR changes,
+    else None. Such a red is never the base's, whatever the base prints: a lint's error line names only the lint
+    (`18-cmux_names_lint failed (exit 1)`), so a base red on other files read the same, and the per-file lines were
+    never compared. hq#51480 (2026-12-08) added `glaeda-gh` to build-fleet/fleet_client.py; its "Fleet rule lints"
+    printed `build-fleet/fleet_client.py: 1 glaeda-* references, ratchet 0` beside main's own red files, was excused
+    as main's red, merged, and main's Agent launch lint went red (the third in two days, after #50481). guard_group
+    and compile_errors_verdict refused a finding in a changed file already; this is the same rule for every job."""
+    findings = own_file_findings(view_text(view))
+    if not findings:
+        return None
+    try:
+        number, changed = pr_paths_once(repo, base, sha, github, run_reads)
+    except Final:
+        raise
+    except Refused:
+        return None  # no PR to read the files of (a push judged by --sha): nothing changes, as before
+    mine = sorted(path for path in findings if touched_by(path, changed))
+    if not mine:
+        return None
+    return (f"'{name}': #{number} changes {', '.join(mine)[:300]}, which its failed step names "
+            f"({findings[mine[0]][:300]}); a finding in a changed file is never a base red")
+
+
 def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_reads: dict,
               evidence: "Evidence") -> Head:
     """The one reader of red head JOB's raw log for judge(), which reads only its failed_view. Raw, it is read only
@@ -9689,6 +9740,9 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
     if own.crashes or (own.truncated and not chromium_without_diagnostics):
         raise Refused(f"'{name}': " + "; ".join(own.crashes + own.truncated[:1])[:800]
                       + " (a crash, a cut-short run or a failure no parser names is never a base red)")
+
+    if view is not UNPLACED and (mine := own_file_finding(repo, base, sha, name, view, github, run_reads)):
+        raise Refused(mine)
 
     def per_test(workflow_info: dict) -> str | None:
         return (gallery_crash_verdict(repo, base, name, job, head_log, workflow_info, github, evidence)

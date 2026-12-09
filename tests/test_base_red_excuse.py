@@ -1569,6 +1569,54 @@ class PortableGhLog(unittest.TestCase):
         self.assertTrue(text.endswith("tail\n"))
 
 
+class FindingInAChangedFile(unittest.TestCase):
+    """hq#51480 (2026-12-08, run 48173257310): "Fleet rule lints" failed `18-cmux_names_lint` on the PR's own
+    build-fleet/fleet_client.py and on files main was already red on; the error line, `18-cmux_names_lint failed (exit
+    1)`, read the same as main's, so the red was excused as main's, the PR merged and main's Agent launch lint went red.
+    A failed step's finding line that names a file the PR changes is the PR's, whatever the base prints."""
+    JOB, STEP = "Fleet rule lints", "Run lints"
+    MAIN = ["docs/handbook/network-transfer-stalls-the-whole-job.md: 1 glaeda-* references, ratchet 0; use the "
+            "cmux-* name (glaeda-mini-health -> cmux-mini-health)",
+            "tools/fleet-reconcilers/test_ci_ledger.py: 1 glaeda-* references, ratchet 0; use the cmux-* name "
+            "(glaeda-gh -> cmux-gh)"]
+    MINE = ("build-fleet/fleet_client.py: 1 glaeda-* references, ratchet 0; use the cmux-* name "
+            "(glaeda-gh -> cmux-gh)")
+
+    def lint_log(self, findings):
+        return log(self.JOB, self.STEP, "##[group]17-gh_auth_token_lint (exit 0)",
+                   "tools/gh_auth_token_lint.py: ok", "##[endgroup]",
+                   "##[group]18-cmux_names_lint (exit 1)", *findings, "##[endgroup]",
+                   "##[error]18-cmux_names_lint failed (exit 1); its log is in the group above", *findings,
+                   "failed: 18-cmux_names_lint")
+
+    def judge(self, head_findings, changed):
+        gh = FakeGitHub()
+        gh.jobs = {1: failed_job(1, 10, HEAD, self.JOB, self.STEP), 2: failed_job(2, 20, BASE_SHA, self.JOB, self.STEP)}
+        gh.logs = {1: self.lint_log(head_findings), 2: self.lint_log(self.MAIN)}
+        with unittest.mock.patch.object(excuse, "pr_paths", lambda *args: (51480, list(changed))):
+            return "\n".join(excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh))
+
+    def test_the_51480_shape_a_lint_naming_a_changed_file_is_never_excused(self):
+        with self.assertRaisesRegex(excuse.Refused, r"#51480 changes build-fleet/fleet_client.py, which its failed step "
+                                                    r"names .*a finding in a changed file is never a base red"):
+            self.judge([self.MINE] + self.MAIN, ["build-fleet/fleet_client.py", "build-fleet/fleet_client_test.py"])
+
+    def test_the_same_lint_red_only_on_files_the_pr_does_not_change_is_still_the_bases(self):
+        said = self.judge(self.MAIN, ["build-fleet/fleet_client.py"])
+        self.assertIn(f"excused '{self.JOB}'", said)
+
+    def test_a_unit_that_exited_0_names_no_finding(self):
+        # tools/gh_auth_token_lint.py is named only by its passing unit's own output.
+        said = self.judge(self.MAIN, ["tools/gh_auth_token_lint.py"])
+        self.assertIn(f"excused '{self.JOB}'", said)
+
+    def test_finding_lines_and_paths(self):
+        found = excuse.own_file_findings("\n".join([
+            "a/b.py:12:5: error: x", "##[error]c/d.rs:3: bad", "e.md: 1 refs", "plain words: no path",
+            "##[group]ok (exit 0)", "f.py: fine", "##[endgroup]"]))
+        self.assertEqual(sorted(found), ["a/b.py", "c/d.rs", "e.md"])
+
+
 class Excusing(unittest.TestCase):
     def setUp(self):
         self.gh = FakeGitHub()
