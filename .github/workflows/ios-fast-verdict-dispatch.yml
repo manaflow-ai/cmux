@@ -153,6 +153,8 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
+          # Read this run's jobs to name its red fast gate (ios_fast_verdict.py red-gate).
+          permission-actions: read
       - name: Post the verdict
         env:
           TOKENS: ${{ steps.status-token.outputs.token }} ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
@@ -175,10 +177,9 @@ jobs:
           elif [ "$PIPELINE" = skipped ] && [ "$FAST_GATES" = failure ]; then
             # Name the red gate: "pr pipeline did not start" read as an iOS failure on a head with no iOS change
             # (cmux#68795: the cmux-tui compile timed out at 25 min and ios-fast showed red for it).
-            gate=$(gh api "repos/$REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-              --jq '[.jobs[] | select(.conclusion == "failure" and (.name | startswith("cmux-next fast gates / ")) and (.name | test("fail-fast") | not)) | .name | ltrimstr("cmux-next fast gates / ")] | first // empty' 2>/dev/null || true)
-            gate="${gate:-unnamed}"; gate="${gate:0:60}"
-            state=error; desc="No verdict: fast gate '$gate' failed, so the iOS build did not start; rerun it"
+            # Each token, the App's first; a refusal (a rate limit) reads "could not check", never gh's error body
+            # as the gate's name (cmux#71008: "fast gate '{ "message": "API rate limit exceeded ...' failed").
+            state=error; desc=$(python3 -I scripts/ci/ios_fast_verdict.py red-gate)
           elif [ "$PIPELINE" = skipped ]; then
             state=error; desc="No verdict: the pr pipeline did not start on this head (fast gates red, or skipped); rerun it"
           elif [ "$RUN" = false ]; then
