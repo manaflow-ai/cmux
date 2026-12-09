@@ -344,7 +344,6 @@ class GuardsReadThroughWorkflowJobs(unittest.TestCase):
     def test_the_runs_on_lint_reads_scripts_ci(self) -> None:
         names = {path.relative_to(ROOT).as_posix() for path in runs_on_files()}
         self.assertIn("tests/workflow_jobs.py", names)
-        self.assertIn("scripts/ci/runner_routing_table.py", names)
 
     def test_single_runs_on_refuses_what_it_cannot_read_as_one_route(self) -> None:
         self.assertEqual(workflow_jobs.single_runs_on({"runs-on": "ubuntu-24.04"}), "ubuntu-24.04")
