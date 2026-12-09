@@ -35,15 +35,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import github_token_budget_lint as lint  # noqa: E402
+import gh_expressions  # noqa: E402
 from github_token_polling import Scripts  # noqa: E402
 
 # This run's id, as a workflow step, a github-script or a Python heredoc names it.
-RUN_ID = (r"(?:\$\{?GITHUB_RUN_ID\}?|\$\{\{\s*github\.run_id\s*\}\}|\{os\.environ\[['\"]GITHUB_RUN_ID['\"]\]\}"
+RUN_ID = (r"(?:\$\{?GITHUB_RUN_ID\}?|__CMUX_RUN_ID__|\$\{\{\s*github\.run_id\s*\}\}|\{os\.environ\[['\"]GITHUB_RUN_ID['\"]\]\}"
           r"|\$\{context\.runId\}|\{run_id\})")
 # A REST path under repos/OWNER/REPO (a run's web URL, $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/..., is
-# not one), or gh's run commands, which call the same endpoints.
+# not one), or gh's run commands, which call the same endpoints. Expressions are tokenized before this path scan so
+# a literal containing }} cannot shorten the path.
 # A cancel or force-cancel of this run is a write only REST can make, not a state read: it is not one either.
-STEP_READ = re.compile(r"repos/(?:\$\{\{[^}]*\}\}|[^\s\"'])*/actions/runs/" + RUN_ID + r"(?!\}?/(?:force-)?cancel\b)"
+STEP_READ = re.compile(r"repos/(?:__CMUX_EXPR__|[^\s\"'])*/actions/runs/" + RUN_ID + r"(?!\}?/(?:force-)?cancel\b)"
                        + r"|gh\s+run\s+(?:view|download|watch)\s+[\"']?" + RUN_ID)
 # A script that takes the run id from its env and builds the jobs path from it.
 SCRIPT_RUN_ID = re.compile(r"[\"']GITHUB_RUN_ID[\"']")
@@ -111,11 +113,21 @@ NAMES_REFUSAL = re.compile(r"\bgithub_refusal\b")
 SWALLOWS: set[str] = set()
 
 
+def _tokenized_step_text(text: str) -> str | None:
+    try:
+        return gh_expressions.EXPRESSION.sub(
+            lambda match: "__CMUX_RUN_ID__" if match.group(1).strip() == "github.run_id" else "__CMUX_EXPR__",
+            text,
+        )
+    except gh_expressions.Unterminated:
+        return None
+
+
 def step_reads_own_run(step: dict, job: dict, workflow: dict, scripts: Scripts) -> bool:
     if not isinstance(step, dict):
         return False
-    text = str(step.get("run") or (step.get("with") or {}).get("script") or "")
-    return bool(STEP_READ.search(text)) and lint.step_spends(step, job, workflow, scripts)
+    text = _tokenized_step_text(str(step.get("run") or (step.get("with") or {}).get("script") or ""))
+    return text is not None and bool(STEP_READ.search(text)) and lint.step_spends(step, job, workflow, scripts)
 
 
 def script_reads_own_run(text: str) -> bool:

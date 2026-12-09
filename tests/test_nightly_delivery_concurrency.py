@@ -1,10 +1,12 @@
 """Nightly and Dev delivery must never cancel started work."""
 
 from pathlib import Path
-import re
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import gh_expressions  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
@@ -103,12 +105,16 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
     # nightly-next run stays run-scoped, among them the tail a loop run dispatches after its GitHub release
     # (nightly_next_post_publish), so nothing replaces that tail and it never holds the push group. Only the
     # build-only Xcode 27.2 verification dispatch (#69631) comes before it, run-scoped, so it never joins that group.
-    assert re.match(r"nightly-build-\$\{\{[^}]*\}\}-\$\{\{ (inputs\.verify_xcode_27_2 && github\.run_id \|\| )?"
-                    r"github\.ref == 'refs/heads/nightly-next' && "
-                    r"\(\(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' && "
-                    r"inputs\.nightly_next_loop_retry != ''\) && \(vars\.NIGHTLY_NEXT_ONE_JOB != 'on' [^)]*\) && 'push' \|\| "
-                    r"format\('run-\{0\}', github\.run_id\)\) \|\|",
-                    top), top
+    expressions = gh_expressions.EXPRESSION.findall(top)
+    parts = gh_expressions.EXPRESSION.split(top)
+    assert len(expressions) == 2 and parts == ["nightly-build-", "-", ""], top
+    assert expressions[0].startswith(" github.ref_name == 'main' && 'nightly-shared' || github.ref_name "), top
+    assert expressions[1].startswith(
+        " inputs.verify_xcode_27_2 && github.run_id || github.ref == 'refs/heads/nightly-next' && "
+    ), top
+    assert "((github.event_name == 'push' || github.event_name == 'workflow_dispatch' && " in expressions[1], top
+    assert "inputs.nightly_next_loop_retry != '') && (vars.NIGHTLY_NEXT_ONE_JOB != 'on'" in expressions[1], top
+    assert "&& 'push' || format('run-{0}', github.run_id)) ||" in expressions[1], top
     assert "nightly_next_post_publish" not in top, top
     assert document["concurrency"]["cancel-in-progress"] is False
     for name, job in document["jobs"].items():

@@ -32,6 +32,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -826,7 +827,7 @@ def main() -> int:
     if unknown:
         print(f"unknown scenario {unknown}; --list names them", file=sys.stderr)
         return 3
-    work = Path(args.work or f"/tmp/cloud-move-matrix-{time.strftime('%Y%m%dT%H%M%S')}")
+    work = Path(args.work) if args.work else Path(tempfile.mkdtemp(prefix="cloud-move-matrix-"))
     out = Path(args.out) if args.out else work / "out"
     out.mkdir(parents=True, exist_ok=True)
     if not args.app:
