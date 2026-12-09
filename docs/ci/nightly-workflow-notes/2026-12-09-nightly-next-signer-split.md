@@ -5,9 +5,8 @@ if not just... signing most of the time? like they should be abel to just fit it
 locked down thing that just signs if we need to, and go simple toehrwise".
 Leo, 2026-12-09: "but it should be able to compile anywhere. it's just a build. like a dev build."
 
-Before: run 48254467498 compiled twice. `nightly-next-prebuild` (vars.NIGHTLY_NEXT_PREBUILD=on) compiled on the nightly
-pool for 2180 s, past the take step's 25 min bound, so `nightly-next-one` compiled again on the signer (Release build
-2769 s, cmux-tui bundle 986 s) while holding it; another run waited 10 min for a signer a trusted-main job held.
+Before: with the compile guest on, the signer waited for the guest's app only up to its bound, then compiled again
+while holding the signer.
 
 Now:
 
