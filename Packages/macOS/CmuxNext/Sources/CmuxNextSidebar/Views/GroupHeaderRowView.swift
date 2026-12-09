@@ -180,6 +180,19 @@ final class GroupHeaderRowView: SidebarRowView {
         onUnpin = nil
     }
 
+    /// Live drag-card preview: animates the lifted group header's leading pin icon in/out as the
+    /// dragged group crosses the Pinned ↔ Unpinned hairline divider before release.
+    func setDragPinPreview(pinned isPinned: Bool) {
+        guard pinned != isPinned else { return }
+        pinned = isPinned
+        if isPinned {
+            pin.image = NSImage.icon(.statePinned, size: SidebarStyle.pinGlyphSide, style: .solid)
+        }
+        needsLayout = true
+        needsDisplay = true
+        layoutSubtreeIfNeeded()
+    }
+
     private func resetGroupPinTransition() {
         groupPinAnimGeneration &+= 1
         lastPinGroupID = nil

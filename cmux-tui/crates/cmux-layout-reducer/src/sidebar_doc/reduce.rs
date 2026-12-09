@@ -713,14 +713,41 @@ pub(super) fn place(tx: &mut Tx, ids: &[ItemId], to: &Target) -> Result<(), Refu
         // pinned in another group or a workspace from the Pinned band) keeps
         // its pin in this one.
         let stays_pinned = |id: &ItemId| {
-            tx.doc
-                .item(id)
-                .filter(|item| item.body.workspace().is_some())
-                .is_some_and(|item| super::state::ItemPinState::classify(tx.doc, item).keeps_pin_in_group())
+            tx.doc.item(id).filter(|item| item.body.workspace().is_some()).is_some_and(|item| {
+                super::state::ItemPinState::classify(tx.doc, item).keeps_pin_in_group()
+            })
         };
         let (pinned, unpinned): (Vec<ItemId>, Vec<ItemId>) =
             moved.iter().cloned().partition(|id| stays_pinned(id));
         if !pinned.is_empty() && !unpinned.is_empty() {
+            if to.before.is_none() && to.after.is_none() && to.index.is_none() {
+                // Unanchored mixed drop into a group (e.g. onto its header or folded group):
+                // keep pinned and unpinned items contiguous across the group's pinned boundary.
+                let remaining_pinned = tx
+                    .doc
+                    .list_entries(&to.section, Some(group))
+                    .map(|set| {
+                        set.iter()
+                            .filter(|(_, id)| !moved_set.contains(id))
+                            .filter(|(_, id)| tx.doc.item(id).is_some_and(Item::pinned_in_group))
+                            .count()
+                    })
+                    .unwrap_or(0);
+                let at_pinned = Target {
+                    section: to.section.clone(),
+                    parent: to.parent.clone(),
+                    index: Some(i64::try_from(remaining_pinned).unwrap_or(i64::MAX)),
+                    ..Target::default()
+                };
+                place(tx, &pinned, &at_pinned)?;
+                let at_unpinned = Target {
+                    section: to.section.clone(),
+                    parent: to.parent.clone(),
+                    index: Some(i64::try_from(remaining_pinned + pinned.len()).unwrap_or(i64::MAX)),
+                    ..Target::default()
+                };
+                return place(tx, &unpinned, &at_unpinned);
+            }
             place(tx, &pinned, to)?;
             return place(tx, &unpinned, to);
         }

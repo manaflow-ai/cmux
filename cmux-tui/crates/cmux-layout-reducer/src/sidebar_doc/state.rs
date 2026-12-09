@@ -36,9 +36,7 @@ impl<'a> SectionRole<'a> {
         if section_id == PINNED_SECTION_ID {
             return Some(Self::PinnedBand);
         }
-        section_id
-            .strip_prefix(MACHINE_SECTION_PREFIX)
-            .map(|machine| Self::MachineList { machine })
+        section_id.strip_prefix(MACHINE_SECTION_PREFIX).map(|machine| Self::MachineList { machine })
     }
 
     pub fn of_section(section: &'a Section) -> Self {
@@ -94,7 +92,11 @@ impl<'a> ItemPinState<'a> {
             return Self::Untiered;
         }
         if item.archived() {
-            return if item.parent.is_some() { Self::UnpinnedInGroup } else { Self::UnpinnedTopLevel };
+            return if item.parent.is_some() {
+                Self::UnpinnedInGroup
+            } else {
+                Self::UnpinnedTopLevel
+            };
         }
         if item.parent.is_some() {
             return if item.pinned_in_group() {
@@ -184,11 +186,10 @@ impl<'a> DragTier<'a> {
                 Self::SingleLockedTop { section_id }
             }
             (Self::Untiered, _) => Self::Movable,
-            (Self::SingleLockedTop { section_id: a }, ItemPinState::LockedTop { section_id: b })
-                if a == b =>
-            {
-                Self::SingleLockedTop { section_id: a }
-            }
+            (
+                Self::SingleLockedTop { section_id: a },
+                ItemPinState::LockedTop { section_id: b },
+            ) if a == b => Self::SingleLockedTop { section_id: a },
             (Self::SingleLockedTop { .. }, _) => Self::MixedLockedTop,
             (Self::Movable, ItemPinState::LockedTop { .. }) => Self::MixedLockedTop,
             (Self::Movable, _) => Self::Movable,
@@ -208,6 +209,102 @@ impl<'a> DragTier<'a> {
             (Self::SingleLockedTop { .. }, _) => Err(Refusal::Pinned),
             (Self::MixedLockedTop, _) => Err(Refusal::Pinned),
         }
+    }
+}
+
+/// Aggregate pin-side classification of dragged workspaces when dropping inside a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraggedPinKind {
+    /// No workspaces in payload (groups or untiered items only): no pinned-run constraint.
+    None,
+    /// Every dragged workspace keeps a pin inside a group (`PinnedInBand` or `PinnedInGroup`).
+    AllPinned,
+    /// Every dragged workspace is unpinned inside a group.
+    AllUnpinned,
+    /// Drag mixes pinned and unpinned workspaces: only the exact pinned/unpinned boundary is legal.
+    Mixed,
+}
+
+/// Aggregate archive classification of a dragged payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraggedArchiveKind {
+    /// Empty payload.
+    None,
+    /// Every dragged item is active (not archived).
+    AllActive,
+    /// Every dragged item is archived.
+    AllArchived,
+    /// Drag mixes active and archived items.
+    Mixed,
+}
+
+impl DraggedArchiveKind {
+    pub const fn combine(self, archived: bool) -> Self {
+        match (self, archived) {
+            (Self::None, false) => Self::AllActive,
+            (Self::None, true) => Self::AllArchived,
+            (Self::AllActive, false) => Self::AllActive,
+            (Self::AllArchived, true) => Self::AllArchived,
+            (Self::AllActive, true) | (Self::AllArchived, false) | (Self::Mixed, _) => Self::Mixed,
+        }
+    }
+}
+
+impl DraggedPinKind {
+    pub const fn combine(self, item: ItemPinState<'_>, is_workspace: bool) -> Self {
+        if !is_workspace {
+            return self;
+        }
+        let pinned = item.keeps_pin_in_group();
+        match (self, pinned) {
+            (Self::None, true) => Self::AllPinned,
+            (Self::None, false) => Self::AllUnpinned,
+            (Self::AllPinned, true) => Self::AllPinned,
+            (Self::AllUnpinned, false) => Self::AllUnpinned,
+            (Self::AllPinned, false) | (Self::AllUnpinned, true) | (Self::Mixed, _) => Self::Mixed,
+        }
+    }
+
+    /// Computes `(before, after)` side acceptance for a staying sibling at `index` inside a
+    /// container with:
+    /// - `pinned_count`: count of leading pinned-in-group items (`0` for top-level lists),
+    /// - `active_end`: count of leading non-archived items (`pinned_count <= active_end <= total`),
+    /// - `total`: total staying siblings,
+    /// - `in_group`: whether this container is a group,
+    /// - `into_pinned_band`: whether this container is `sec_pinned` top-level (which auto-unarchives).
+    #[allow(clippy::too_many_arguments)] // one positional input per container fact, as the doc above lists
+    pub const fn container_sibling_sides(
+        self,
+        archive_kind: DraggedArchiveKind,
+        index: usize,
+        pinned_count: usize,
+        active_end: usize,
+        total: usize,
+        in_group: bool,
+        into_pinned_band: bool,
+    ) -> (bool, bool) {
+        let (min_idx, max_idx) = if into_pinned_band {
+            (0, active_end)
+        } else {
+            match archive_kind {
+                DraggedArchiveKind::AllArchived => (active_end, total),
+                DraggedArchiveKind::Mixed => (active_end, active_end),
+                DraggedArchiveKind::None | DraggedArchiveKind::AllActive => {
+                    if !in_group {
+                        (0, active_end)
+                    } else {
+                        match self {
+                            Self::None | Self::AllUnpinned => (pinned_count, active_end),
+                            Self::AllPinned => (0, pinned_count),
+                            Self::Mixed => (pinned_count, pinned_count),
+                        }
+                    }
+                }
+            }
+        };
+        let before = index >= min_idx && index <= max_idx;
+        let after = index + 1 >= min_idx && index < max_idx;
+        (before, after)
     }
 }
 
@@ -372,7 +469,10 @@ mod tests {
         check(&doc).expect("valid after adopt into sec_pinned");
         let adopted = doc.workspace_item(&w2).expect("w2 present");
         assert_eq!(adopted.section, PINNED_SECTION_ID);
-        assert!(adopted.extra.get("unpin_to").is_none(), "adopt into sec_pinned must not write bogus unpin_to");
+        assert!(
+            adopted.extra.get("unpin_to").is_none(),
+            "adopt into sec_pinned must not write bogus unpin_to"
+        );
 
         // Adopt w1 into machine list, archive it, then drag it into sec_pinned -> unarchives and pins cleanly.
         apply_in_place(&mut doc, &[Op::Adopt { refs: vec![w1.clone()], to: None }], &mut mint)

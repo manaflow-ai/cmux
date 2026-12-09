@@ -19,6 +19,8 @@ final class DragLiftView: NSView {
     /// The card is glass (any overlay material but the opaque one).
     var isGlass: Bool { background.material != .opaque }
     private let content: NSView
+    /// The live lifted row or block view carried on this card (used for live pin-icon enter/exit preview while dragging).
+    var liftContent: NSView { content }
     /// The card stands on the overlay material; false: the content alone (a Pin flight's picture of a row).
     private let hasSurface: Bool
     private var stack: [NSView] = []

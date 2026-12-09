@@ -46,6 +46,9 @@ import Foundation
     private var parents: [Int: Int] = [:]
     /// For a header's row: the last row under it whose slot is in its group, and the first one that is its member.
     private var ends: [Int: (last: Int?, first: Int?)] = [:]
+    /// For a header's row: member rows whose per-side acceptance has `before != after` (pinned prefix and/or
+    /// archived suffix boundaries), cached once per header so windowed geometry matches full geometry on large groups.
+    private var boundaries: [Int: [Int]] = [:]
     /// The window the last question was answered from; the next one near it is answered from it too.
     private var window: Window?
 
@@ -165,6 +168,7 @@ import Foundation
                 }
             }
             if rows.contains(header), let first = end.first { extra.insert(first) }
+            extra.formUnion(boundaryRows(of: header))
         }
         let indices = extra.subtracting(rows).union(rows).sorted()
         let entries = indices.flatMap { self.entries(at: $0) }
@@ -172,6 +176,32 @@ import Foundation
         geometry.outline = outline
         geometry.home = home
         return Window(rows: rows, entries: entries, geometry: geometry)
+    }
+
+    /// Direct member rows of `header` whose per-side acceptance has `before != after` (pinned prefix
+    /// and/or archived suffix boundary), cached once per group per drag.
+    private func boundaryRows(of header: Int) -> [Int] {
+        if let cached = boundaries[header] { return cached }
+        guard !acceptance.isEmpty, let groupID = entries(at: header).first?.slot.key else {
+            boundaries[header] = []
+            return []
+        }
+        let end = ends(of: header)
+        guard let last = end.last, last > header else {
+            boundaries[header] = []
+            return []
+        }
+        var found: [Int] = []
+        for index in (header + 1)...last {
+            guard let slot = entries(at: index).first?.slot, slot.parent == groupID else { continue }
+            let acc = acceptance[slot.key] ?? slot.item.flatMap { acceptance[$0] }
+            if let acc, acc.before != acc.after {
+                found.append(index)
+                if found.count == 2 { break }
+            }
+        }
+        boundaries[header] = found
+        return found
     }
 
     /// The acceptance table's entries for `entries`' slots (the reducer looks a slot up by its key, then by its item).

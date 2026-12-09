@@ -39,6 +39,8 @@ pub mod migrate;
 pub mod mirror;
 pub mod model;
 #[cfg(test)]
+mod model_check_tests;
+#[cfg(test)]
 mod nested_pin_tests;
 pub mod order_key;
 #[cfg(test)]

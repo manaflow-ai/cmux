@@ -98,6 +98,7 @@ extension SidebarListViewComponents {
         drag.restFrame.size.width += stepIn
         drag.morphs = rows.count == 1 && !stacked // a stack keeps its shape, as a group's block does
         drag.liftBlock = content as? SidebarLiftBlockView
+        captureDragLiftInitialPins(drag)
         // A group has a place between any two rows of a run of item rows: the runs draw in lines while it is dragged
         // (`SidebarListView+LineBlocks`). In place, before the drag reads the list: the lifted rows keep their frames.
         if case .group = payload { holdLines() }
@@ -191,8 +192,16 @@ extension SidebarListViewComponents {
         autoscroll.stop()
         if SidebarListPinDrop.finish(self, drag) { return }
         if let windowPoint, finishDragOut(drag, at: windowPoint) { return } // the release decides; none: a programmatic end
-        // A group dropped where it came from, or where nothing takes it, moves nothing: it goes back as for a cancel.
-        if let group = drag.group, group.slot == group.slots.origin || group.slots.drop(at: group.slot) == nil { return cancelDrag() }
+        // A non-document group dropped where it came from, or where nothing takes it, goes back as for a cancel.
+        // For a document group drag, `dropKeepsPlace` decides below so dragging the last pinned group across the
+        // hairline divider into index 0 of the unpinned list (same geometric slot, different section) succeeds.
+        if let group = drag.group {
+            if drag.docItems == nil {
+                if group.slot == group.slots.origin || drag.groupDrop == nil { return cancelDrag() }
+            } else if drag.docTarget == nil {
+                return cancelDrag()
+            }
+        }
         if let move = drag.chatMove, case let .workspaces(ids) = drag.payload {
             // A lone chat dropped on another machine: its Move to… takes the drop (`ChatMoveDrop`), and the row
             // travels there with the move's step (`SidebarChatMove`).
@@ -317,11 +326,82 @@ extension SidebarListViewComponents {
                 blockTarget = blockGap(docTarget, section: hit.slot.section, moving: drag.docItems ?? [])
             }
         }
-        guard target != drag.target || blockTarget != drag.blockTarget else { return }
+        guard target != drag.target || blockTarget != drag.blockTarget else {
+            updateDragLiftPinPreview(drag)
+            return
+        }
         drag.target = target
         drag.blockTarget = blockTarget
+        updateDragLiftPinPreview(drag)
         showDragLayout()
         morphLift(drag, point: point)
+    }
+
+    /// Records the lifted card's starting pin presentations so live pin previews during drag preserve
+    /// pin state inside groups and cleanly revert on cancel.
+    private func captureDragLiftInitialPins(_ drag: Drag) {
+        let root = drag.lift.liftContent
+        let views: [NSView] = [root] + root.subviews
+        for view in views {
+            if let row = view as? WorkspaceRowView, case let .workspace(id) = row.key {
+                drag.initialRowPins[id] = row.pinPresentation
+            }
+            if let header = view as? GroupHeaderRowView, case let .group(gid) = header.key {
+                drag.initialGroupPinned = model.group(gid)?.isPinned == true
+            }
+        }
+    }
+
+    /// Animates the pin icon on the floating drag card (`WorkspaceRowView` / `GroupHeaderRowView`)
+    /// live as the drag crosses between Pinned (`sec_pinned`) and Unpinned sections.
+    func updateDragLiftPinPreview(_ drag: Drag, revert: Bool = false) {
+        let root = drag.lift.liftContent
+        let views: [NSView] = [root] + root.subviews
+        let docTarget = revert ? nil : drag.docTarget
+        let targetIsPinnedSection: Bool? = {
+            if let docTarget {
+                return docTarget.section == SidebarDocStore.pinnedSection
+            }
+            if !revert, case let .position(pos)? = drag.target {
+                switch pos.section {
+                case .pinned, .custom(SidebarDocStore.pinnedSection): return true
+                case .machine, .custom: return false
+                }
+            }
+            return nil
+        }()
+
+        for view in views {
+            if let row = view as? WorkspaceRowView, case let .workspace(id) = row.key {
+                let initial = drag.initialRowPins[id] ?? row.pinPresentation
+                let next: WorkspacePinPresentation
+                if revert {
+                    next = initial
+                } else if let docTarget {
+                    if docTarget.parent != nil {
+                        next = initial.isPinned ? .pinnedInGroup : .unpinned
+                    } else if docTarget.section == SidebarDocStore.pinnedSection {
+                        next = .pinnedInBand
+                    } else {
+                        next = .unpinned
+                    }
+                } else if let targetIsPinnedSection {
+                    if case .intoGroup = drag.target {
+                        next = initial.isPinned ? .pinnedInGroup : .unpinned
+                    } else if case let .position(pos)? = drag.target, pos.group != nil {
+                        next = initial.isPinned ? .pinnedInGroup : .unpinned
+                    } else {
+                        next = targetIsPinnedSection ? .pinnedInBand : .unpinned
+                    }
+                } else {
+                    next = initial
+                }
+                row.setDragPinPreview(next)
+            } else if let header = view as? GroupHeaderRowView {
+                let nextPinned = revert ? drag.initialGroupPinned : (targetIsPinnedSection ?? drag.initialGroupPinned)
+                header.setDragPinPreview(pinned: nextPinned)
+            }
+        }
     }
 
     /// Shapes the card as the drop will look (DESIGN "Drag feel" 2): the
@@ -357,6 +437,7 @@ extension SidebarListViewComponents {
 
     func cancelDrag() {
         guard let drag else { return }
+        updateDragLiftPinPreview(drag, revert: true)
         autoscroll.stop()
         SidebarListPinDrop.end(self)
         self.drag = nil

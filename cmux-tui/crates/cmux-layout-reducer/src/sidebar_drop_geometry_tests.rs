@@ -22,7 +22,7 @@ fn slot(key: &str, parent: Option<&str>, frame: Frame, kind: Kind) -> Slot {
     }
 }
 fn accept(before: bool, into: bool, after: bool, refusal: Option<&str>) -> Acceptance {
-    Acceptance { before, into, after, refusal: refusal.map(Into::into) }
+    Acceptance { before, into, after, clamped: false, refusal: refusal.map(Into::into) }
 }
 fn t(before: Option<&str>, after: Option<&str>, parent: Option<&str>) -> Target {
     Target {

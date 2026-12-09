@@ -169,9 +169,12 @@ public nonisolated struct SidebarDragGeometry: Sendable {
 private nonisolated enum Wire {
     struct Acceptance: Encodable {
         var before, into, after: Bool
+        var clamped: Bool?
         var refusal: String?
         init(_ table: SidebarDocAcceptance) {
-            before = table.before; into = table.into; after = table.after; refusal = table.refusal
+            before = table.before; into = table.into; after = table.after
+            clamped = table.clamped ? true : nil
+            refusal = table.refusal
         }
     }
 

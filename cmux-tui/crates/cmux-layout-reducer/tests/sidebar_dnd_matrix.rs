@@ -360,6 +360,7 @@ fn moving_request(
                     before: got.before,
                     into: got.into,
                     after: got.after,
+                    clamped: got.clamped,
                     refusal: got.refusal.clone(),
                 };
                 (key.clone(), entry)
@@ -457,6 +458,7 @@ fn kept_geometry(slots: &[Slot], table: &BTreeMap<String, Acceptance>) -> kept::
                 before: got.before,
                 into: got.into,
                 after: got.after,
+                clamped: got.clamped,
                 refusal: got.refusal.clone(),
             };
             (key.clone(), entry)

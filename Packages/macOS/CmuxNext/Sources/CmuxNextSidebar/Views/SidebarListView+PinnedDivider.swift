@@ -15,8 +15,9 @@ extension SidebarListViewComponents {
             case .machine, .custom: false
             }
         }
-        guard let lastPinnedIndex = layout.rows.lastIndex(where: { isPinnedSection($0.section) && $0.height > 0 }),
-              let firstUnpinned = layout.rows[(lastPinnedIndex + 1)...].first(where: { !isPinnedSection($0.section) && $0.height > 0 })
+        let hidden = shownDrag?.hiddenKeys ?? []
+        guard let lastPinnedIndex = layout.rows.lastIndex(where: { isPinnedSection($0.section) && $0.height > 0 && !hidden.contains($0.key) }),
+              let firstUnpinned = layout.rows[(lastPinnedIndex + 1)...].first(where: { !isPinnedSection($0.section) && $0.height > 0 && !hidden.contains($0.key) })
         else { return nil }
 
         let thickness = Metrics.dividerThickness

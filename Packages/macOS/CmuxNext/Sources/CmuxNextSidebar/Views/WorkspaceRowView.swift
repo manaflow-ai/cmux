@@ -319,6 +319,21 @@ final class WorkspaceRowView: SidebarRowView {
         resetPinTransitionState()
     }
 
+    /// Live drag-card preview: updates the lifted row's pin presentation as the card crosses between
+    /// Pinned and Unpinned so the leading pin icon animates smoothly in/out before release.
+    func setDragPinPreview(_ presentation: WorkspacePinPresentation) {
+        guard pinPresentation != presentation else { return }
+        if lastPinWorkspaceID == nil, case let .workspace(id) = key { lastPinWorkspaceID = id }
+        pinPresentation = presentation
+        if presentation.isPinned && !isShowingPlaceholder {
+            pinMark.image = NSImage.icon(.statePinned, size: SidebarStyle.indicatorSize, style: .solid)
+            leadingPin.image = NSImage.icon(.statePinned, size: SidebarStyle.pinGlyphSide, style: .solid)
+        }
+        needsLayout = true
+        needsDisplay = true
+        layoutSubtreeIfNeeded()
+    }
+
     /// Resets any in-flight pin icon transition so recycled or newly bound rows snap cleanly with no ghost fade.
     func resetPinTransitionState() {
         pinAnimGeneration &+= 1

@@ -33,14 +33,17 @@ extension SidebarListViewComponents {
         fillDragRows(drag)
     }
 
-    /// A pointer move of a held group drag: the slot under the card's centre; the rows move only when it changes.
+    /// A pointer move of a held group drag: the slot under the card's centre; the rows move only when the slot or
+    /// its seam-side drop (Pinned vs Unpinned across the divider) changes.
     func updateGroupDrag(_ drag: Drag) {
         // Not while a change waits under the drag: its frozen base is what the list draws (`holdsChangeUnderDrag`).
         if !holdsChangeUnderDrag, drag.group.map({ $0.revision != model.sectionsRevision }) == true { rebaseGroupDrag(drag) }
         guard let group = drag.group else { return }
-        let slot = group.slots.slot(cardCentre: groupCardCentre(drag, group))
-        guard slot != group.slot else { return }
-        setGroupSlot(drag, slot)
+        let centre = groupCardCentre(drag, group)
+        let slot = group.slots.slot(cardCentre: centre)
+        let drop = group.slots.drop(at: slot, cardCentre: centre)
+        guard slot != group.slot || drop != drag.groupDrop else { return }
+        setGroupSlot(drag, slot, drop: drop)
         showDragLayout()
     }
 
@@ -52,7 +55,9 @@ extension SidebarListViewComponents {
         drag.restFrame.origin.y += shift
         let group = groupDrag(drag, groupTop: old.groupTop + shift, card: old.card, lead: old.lead, trail: old.trail, carried: old.carried)
         drag.group = group
-        setGroupSlot(drag, group.slots.slot(cardCentre: groupCardCentre(drag, group)))
+        let centre = groupCardCentre(drag, group)
+        let slot = group.slots.slot(cardCentre: centre)
+        setGroupSlot(drag, slot, drop: group.slots.drop(at: slot, cardCentre: centre))
     }
 
     /// The cut card's centre: its header's top (the card may reach a little above it, `SidebarListLift.blockFrame`)
@@ -62,13 +67,14 @@ extension SidebarListViewComponents {
     }
 
     /// Puts the card in `slot`: the drop it makes there (none accepted: back where it came from).
-    private func setGroupSlot(_ drag: Drag, _ slot: Int) {
+    private func setGroupSlot(_ drag: Drag, _ slot: Int, drop: SidebarGroupDrag.Drop?) {
         guard var group = drag.group else { return }
         group.stand(in: slot)
         drag.group = group
-        let drop = group.slots.drop(at: slot)
+        drag.groupDrop = drop
         drag.target = drop.map { .position($0.position) } ?? drag.origin.map(DropTarget.position)
         drag.docTarget = drop?.doc
+        updateDragLiftPinPreview(drag)
     }
 
     /// The landing frame of a dropped group: its slot's top at the cut card's height (the frame the drawn list leaves

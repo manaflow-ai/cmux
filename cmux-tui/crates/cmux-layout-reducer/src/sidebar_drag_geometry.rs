@@ -94,6 +94,8 @@ pub struct Acceptance {
     pub into: bool,
     #[serde(default)]
     pub after: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clamped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refusal: Option<String>,
 }
@@ -748,18 +750,39 @@ impl Geometry {
             return Some(around);
         }
         let zone = zone(slot, x, y);
-        // An open header's bottom quarter sits right over its first member: a drop there goes before that member.
-        if slot.kind == SlotKind::Group
-            && zone == Zone::After
-            && let Some(first) = self.first_member.get(&slot.key)
-            && self.allows(first, Zone::Before)
-        {
-            return Some(Hit {
-                slot: first.clone(),
-                zone: Zone::Before,
-                target: Some(target(first, Zone::Before)),
-                refusal: None,
-            });
+        // An open header's bottom quarter sits inside the group: before its first member if allowed,
+        // else clamped to the group's pinned boundary; an open empty group takes the drop `Into` itself.
+        if slot.kind == SlotKind::Group && !slot.collapsed && zone == Zone::After {
+            if let Some(first) = self.first_member.get(&slot.key) {
+                if self.allows(first, Zone::Before) {
+                    return Some(Hit {
+                        slot: first.clone(),
+                        zone: Zone::Before,
+                        target: Some(target(first, Zone::Before)),
+                        refusal: None,
+                    });
+                }
+                if self.table(first).is_some_and(|t| t.clamped)
+                    && self.allows(slot, Zone::Into)
+                    && let Some(boundary) =
+                        self.container_boundary(&slot.section, Some(&slot.key), y)
+                {
+                    return Some(boundary);
+                }
+            } else if !self.acceptance.is_empty()
+                // Truly empty: a group holding only tiles has no `first_member` but is not empty.
+                && !self.lines.iter().flatten().any(|s| s.parent.as_deref() == Some(slot.key.as_str()))
+                && y < slot.frame.max_y() - SAME_EDGE
+                && self.allows(slot, Zone::Into)
+            {
+                // An open empty group: its bottom quarter is the group's own body.
+                return Some(Hit {
+                    slot: slot.clone(),
+                    zone: Zone::Into,
+                    target: Some(target(slot, Zone::Into)),
+                    refusal: None,
+                });
+            }
         }
         // A header whose side refuses the drop while its group takes it: the whole header drops into the group
         // (a row of the list over a pinned group's header: it may join the group and never sits beside it).
@@ -777,10 +800,41 @@ impl Geometry {
                 Hit { slot: slot.clone(), zone, target: Some(target(slot, zone)), refusal: None };
             return Some(self.outlined(hit, x, y));
         }
-        if let Some(parent) = &slot.parent
-            && let Some(around) = self.around(parent, y)
+        if let Some(parent) = &slot.parent {
+            // Pointer well below the final row of the list (the empty drop zone under the list):
+            // drop after the outermost enclosing group rather than clamping back inside it.
+            let past_list = self
+                .lines
+                .last()
+                .and_then(|last| last.last())
+                .is_some_and(|last| last.key == slot.key)
+                && y >= slot.frame.max_y() + slot.frame.abs_height();
+            if past_list {
+                let hit = Hit {
+                    slot: slot.clone(),
+                    zone: Zone::After,
+                    target: Some(target(slot, Zone::After)),
+                    refusal: None,
+                };
+                let escaped = self.outlined(hit, x, y);
+                if escaped.slot != *slot {
+                    return Some(escaped);
+                }
+            }
+            if self.table(slot).is_some_and(|t| t.clamped)
+                && self.group_headers.get(parent).is_some_and(|h| self.allows(h, Zone::Into))
+                && let Some(boundary) = self.container_boundary(&slot.section, Some(parent), y)
+            {
+                return Some(boundary);
+            }
+            if let Some(around) = self.around(parent, y) {
+                return Some(around);
+            }
+        } else if slot.kind == SlotKind::Row
+            && self.table(slot).is_some_and(|t| t.clamped)
+            && let Some(boundary) = self.container_boundary(&slot.section, None, y)
         {
-            return Some(around);
+            return Some(boundary);
         }
         let refusal = self
             .table(slot)
@@ -823,6 +877,86 @@ impl Geometry {
             Zone::Into => table.into,
             Zone::After => table.after,
         }
+    }
+
+    /// The nearest legal boundary slot inside `(section, parent)`, derived directly from its
+    /// siblings' per-side acceptance (`DraggedPinKind::container_sibling_sides`: pinned prefix
+    /// and/or archived suffix), so the visual gap always matches where `reduce` will place the
+    /// dragged items (R5: the indicator is the drop).
+    fn container_boundary(&self, section: &str, parent: Option<&str>, y: f64) -> Option<Hit> {
+        let mut best: Option<(f64, Hit)> = None;
+        let mut consider = |slot: &Slot, zone: Zone| {
+            let edge_y = match zone {
+                Zone::Before => slot.frame.min_y(),
+                Zone::After => slot.frame.max_y(),
+                Zone::Into => slot.frame.mid_y(),
+            };
+            let dist = (edge_y - y).abs();
+            if best.as_ref().is_none_or(|(d, _)| dist < *d) {
+                best = Some((
+                    dist,
+                    Hit {
+                        slot: slot.clone(),
+                        zone,
+                        target: Some(target(slot, zone)),
+                        refusal: None,
+                    },
+                ));
+            }
+        };
+        let mut first_before: Option<&Slot> = None;
+        let mut last_after: Option<&Slot> = None;
+        for slot in self.lines.iter().flatten().filter(|s| {
+            s.section == section
+                && s.parent.as_deref() == parent
+                && !matches!(s.kind, SlotKind::Section | SlotKind::Tile)
+        }) {
+            let before = self.allows(slot, Zone::Before);
+            let after = self.allows(slot, Zone::After);
+            if before && !after {
+                if parent.is_some() || y >= slot.frame.min_y() - SAME_EDGE {
+                    consider(slot, Zone::Before);
+                }
+            } else if !before && after && (parent.is_some() || y <= slot.frame.max_y() + SAME_EDGE)
+            {
+                consider(slot, Zone::After);
+            }
+            if before && first_before.is_none() {
+                first_before = Some(slot);
+            }
+            if after {
+                last_after = Some(slot);
+            }
+        }
+        if let Some((_, hit)) = best {
+            return Some(hit);
+        }
+        // For top-level lists (`parent.is_none()`), only clamp when an explicit boundary
+        // (`before != after`, e.g. archived tail) exists — never turn a refused slot into a hit.
+        let group = parent?;
+        if let Some(slot) = first_before {
+            return Some(Hit {
+                slot: slot.clone(),
+                zone: Zone::Before,
+                target: Some(target(slot, Zone::Before)),
+                refusal: None,
+            });
+        }
+        if let Some(slot) = last_after {
+            return Some(Hit {
+                slot: slot.clone(),
+                zone: Zone::After,
+                target: Some(target(slot, Zone::After)),
+                refusal: None,
+            });
+        }
+        let header = self.group_headers.get(group)?;
+        Some(Hit {
+            slot: header.clone(),
+            zone: Zone::Into,
+            target: Some(target(header, Zone::Into)),
+            refusal: None,
+        })
     }
 
     /// A drop before (upper half of the block) or after (lower half) the whole
