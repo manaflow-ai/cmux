@@ -37,7 +37,7 @@ enum ServerHandlers {
             guard ServerHeadlessApproval.allows(origin: invocation.origin) else {
                 throw ActionFailure(message: RefusalStrings.text("refusal.server.inviteLocalOnly", "Pair machines from this Mac only."))
             }
-            menuBar.openInvite()
+            if !context.services.addDevice.openPairInvite(over: CloudHandlers.window(context)) { menuBar.openInvite() }
         })
         registry.bind("server.addServer", run: { invocation in
             // No code: the sheet. A code may come only from an in-process person action; the

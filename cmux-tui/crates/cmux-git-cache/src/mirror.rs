@@ -595,6 +595,16 @@ impl Mirrors {
         dir.join(PARTIAL_ONLY).is_file()
     }
 
+    /// Drops the partial-only mark (`PARTIAL_ONLY`): the disk holds a full mirror after all.
+    pub fn unmark_partial_only(dir: &Path) {
+        if std::fs::remove_file(dir.join(PARTIAL_ONLY)).is_ok() {
+            eprintln!(
+                "git-cache: {} has room for a full mirror: partial-only mark dropped",
+                dir.display()
+            );
+        }
+    }
+
     /// Marks the repository partial-only here (`PARTIAL_ONLY`); a filled mirror is left as it is.
     pub fn mark_partial_only(dir: &Path) {
         if Self::filled(dir) || Self::partial_only(dir) {

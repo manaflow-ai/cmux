@@ -1686,8 +1686,13 @@ def cmd_rig(args):
                     open(timing, "w").close()
                 reply["lines"] = lines
             elif cmd == "stop":
+                # A leg's stop ends what that leg started (marker, serve, observe), not the peer_relay: the
+                # pair script starts the relay once for every leg, so stopping it here refused every leg after
+                # the first (2026-11-30, A3 pair: key ran, then click, scroll and clipboard got
+                # "peer at http://127.0.0.1:65017 unreachable ... Connection refused"). quit still ends it.
                 for name in list(procs):
-                    stop(name)
+                    if name != "peer_relay":
+                        stop(name)
             elif cmd == "quit":
                 f.write((json.dumps(reply) + "\n").encode())
                 f.close()

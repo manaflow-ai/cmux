@@ -503,11 +503,6 @@
               "key": "appearance.fontSmoothing",
               "title": "Text smoothing",
               "summary": "Adjust macOS font antialiasing weight across dark and light surfaces."
-            },
-            {
-              "key": "appearance.borders",
-              "title": "Borders",
-              "summary": "Control whether cards, panes and chrome draw subtle hairline borders."
             }
           ]
         },
@@ -887,6 +882,11 @@
           "title": "Panes and Splits",
           "rows": [
             {
+              "key": "appearance.chromeStyle",
+              "title": "Window style",
+              "summary": "Choose Flat, Shell, or Connected Tab Sheet window chrome."
+            },
+            {
               "key": "layout.newPanePlacement",
               "title": "New panes",
               "summary": "Choose whether new terminals and browsers open as tabs or automatic splits."
@@ -915,6 +915,11 @@
               "key": "layout.dockColumnEdge",
               "title": "Docked column side",
               "summary": "Choose which edge pinned columns dock to."
+            },
+            {
+              "key": "appearance.borders",
+              "title": "Borders",
+              "summary": "Control whether cards, panes and chrome draw subtle hairline borders."
             }
           ]
         },
@@ -965,7 +970,6 @@
         "layout.scrollAreas",
         "layout.scrollModifier",
         "layout.pagesHandleCommandScroll",
-        "appearance.chromeStyle",
         "appearance.toolbarButtonStyle",
         "appearance.homeCardStyle",
         "appearance.titleAreaTone",
@@ -1386,11 +1390,6 @@
               "summary": "Adjust the display scale for agent chat panes; reset with ⌘0."
             },
             {
-              "key": "agentPane.display.layout.messages",
-              "title": "Message layout",
-              "summary": "Choose bubbles on the right or flat rows with an accent bar on the left."
-            },
-            {
               "key": "agentPane.display.layout.composer",
               "title": "Message box shape",
               "summary": "Choose rounded, pill, or docked square styling for the composer."
@@ -1628,19 +1627,7 @@
       "cut": []
     },
     "cloud": {
-      "sections": [
-        {
-          "id": "cloud-workspaces",
-          "title": "Cloud Workspaces",
-          "rows": [
-            {
-              "key": "cloud.useMyGitHubLogin",
-              "title": "Proxy GitHub login from this Mac",
-              "summary": "Proxy each Cloud chat's repo via this Mac's gh login; your token stays local."
-            }
-          ]
-        }
-      ],
+      "sections": [],
       "cut": []
     },
     "models": {
@@ -1802,6 +1789,11 @@
           "id": "style",
           "title": "Shortcuts and Layout",
           "rows": [
+            {
+              "key": "keyboard.shortcuts",
+              "title": "Keyboard shortcuts",
+              "summary": "View and customize shortcuts for every cmux command."
+            },
             {
               "key": "app.keyStyle",
               "title": "Navigation key style",

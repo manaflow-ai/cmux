@@ -131,7 +131,10 @@ import Testing
         #expect(!chrome.addressBar.annotateButton.isHidden, "replacement web tab restores Annotate Page immediately after retirement")
     }
 
-    @Test func wakingAddressPreservesTrailingOmnibarIconsAcrossPendingAndBlankStates() throws {
+    /// The chrome follows its tab's state in the turn after a change (`ObservationLoop`: one render per turn), so each
+    /// step lets that render run before the bar is read. Read in the step's own turn, the bar still shows what it
+    /// showed before, whatever the hold does.
+    @Test func wakingAddressPreservesTrailingOmnibarIconsAcrossPendingAndBlankStates() async throws {
         let engine = MockBrowserEngine(kind: .cef)
         let pageURL = try #require(URL(string: "https://example.com/app"))
         let otherURL = try #require(URL(string: "https://other.example/"))
@@ -161,6 +164,7 @@ import Testing
         // then emit `about:blank` while starting: the hold must survive `.addressPending` and keep every trailing icon.
         waking.simulate(.addressPending(pageURL))
         waking.simulate(.urlChanged(try #require(URL(string: "about:blank"))))
+        for _ in 0..<8 { await Task.yield() }
         #expect(bar.displayedText == "example.com/app")
         #expect(!bar.egressButton.isHidden)
         #expect(!bar.annotateButton.isHidden)
@@ -168,7 +172,115 @@ import Testing
 
         // Once a real load commits a different URL, the hold ends and the live address takes over.
         waking.load(otherURL)
+        for _ in 0..<8 { await Task.yield() }
         #expect(bar.displayedText == "other.example")
         #expect(!bar.annotateButton.isHidden)
+    }
+
+    @Test func releasingAClosedTabWipesTypedOmnibarTextAndHiddenState() async {
+        let pane = Pane()
+        defer { pane.tearDown() }
+        await pane.show(pane.a)
+        let bar = pane.chrome.addressBar
+        bar.controller.send(.focusGained(.keyboard))
+        bar.controller.send(.fieldChanged(OmnibarInput.Field(text: "secret draft", selection: NSRange(location: 12, length: 0)), .insert))
+        pane.chrome.isOmnibarHidden = true
+
+        BrowserTabRetirement(tab: pane.a, state: pane.stateA).retire()
+        #expect(bar.displayedText.isEmpty, "released chrome must not keep the closed tab's typed text: \(bar.displayedText)")
+        #expect(!bar.isEditing, "released chrome must not remain editing")
+        #expect(!pane.chrome.isOmnibarHidden, "released chrome must reset isOmnibarHidden")
+
+        await pane.show(pane.b)
+        #expect(bar.displayedText == "b.example")
+        #expect(!pane.chrome.isOmnibarHidden)
+    }
+
+    @Test func awaitNewTabClearsLeavingTabChromeAndRestoresOnCancel() async throws {
+        let pane = Pane()
+        defer { pane.tearDown() }
+        pane.stateA.bookmarkStar = .on
+        pane.stateA.machineBadge = { _ in ("Remote", "Remote machine") }
+        pane.stateA.egressSwitch = { _ in BrowserEgressSwitch(choice: .local, leavesFromCloud: false, machineName: "Cloud") }
+        pane.stateA.showsFocusModeIndicator = true
+        await pane.show(pane.a)
+        pane.chrome.isOmnibarHidden = true
+
+        pane.chrome.awaitNewTab()
+        let bar = pane.chrome.addressBar
+        #expect(bar.displayedText.isEmpty)
+        #expect(!pane.chrome.isOmnibarHidden, "awaiting new tab must not inherit the leaving tab's hidden omnibar")
+        #expect(bar.bookmarkStarState == .hidden)
+        #expect(bar.egressSwitch == nil)
+        #expect(!bar.showsFocusModeBadge)
+
+        // Cancelling the awaited tab rebinds tab A and brings back all of tab A's chrome state.
+        await pane.show(pane.a)
+        #expect(bar.displayedText == "a.example")
+        #expect(pane.chrome.isOmnibarHidden)
+        #expect(bar.bookmarkStarState == .on)
+        #expect(bar.egressSwitch != nil)
+        #expect(bar.showsFocusModeBadge)
+    }
+
+    @Test func firstTimeBrowserTabSwitchAvoidsDuplicateChromeUpdates() async {
+        let pane = Pane()
+        defer { pane.tearDown() }
+        await pane.show(pane.a)
+        var chromeUpdates = 0
+        pane.chrome.addressBar.benchProbe = { mark in
+            if mark == "chrome.update" { chromeUpdates += 1 }
+        }
+        await pane.show(pane.b)
+        #expect(chromeUpdates <= 1, "first-time browser tab switch should run updateChrome() at most once, got \(chromeUpdates)")
+    }
+
+    @Test func reentrantTabSwitchDuringOpenNeverLeaksTargetURLIntoLeavingTab() async throws {
+        let pane = Pane()
+        defer { pane.tearDown() }
+        pane.stateA.onOpenURL = { _, _ in
+            // Simulates Cmd-Return opening/focusing tab B synchronously inside OmnibarController.step.
+            pane.chrome.bind(pane.b, state: pane.stateB)
+        }
+        await pane.show(pane.a)
+        let bar = pane.chrome.addressBar
+        bar.controller.send(.focusGained(.keyboard))
+        bar.controller.send(.fieldChanged(OmnibarInput.Field(text: "https://target.example/", selection: NSRange(location: 23, length: 0)), .insert))
+        bar.controller.send(.key(.enter(.newForegroundTab)))
+        #expect(pane.chrome.shows(pane.stateB))
+        #expect(bar.displayedText == "b.example", "tab B must show its own URL, not the committed target: \(bar.displayedText)")
+
+        await pane.show(pane.a)
+        #expect(bar.displayedText == "a.example", "returning to tab A must show tab A's URL, never a stale committing URL: \(bar.displayedText)")
+    }
+
+    @Test func restorePreservesShowsFullURLsAndClearsPendingSearch() async {
+        let pane = Pane()
+        defer { pane.tearDown() }
+        await pane.show(pane.a)
+        let bar = pane.chrome.addressBar
+        bar.suggestionEngine.display.showsFullURLs = true
+        bar.controller.send(.showFullURLsChanged(true))
+        bar.beginSearch() // queues pendingSearch while unfocused on tab A
+
+        await pane.show(pane.b)
+        #expect(bar.controller.state.showsFullURLs, "restoring a fresh tab must keep showsFullURLs")
+        #expect(bar.displayedText == "https://b.example/", "fresh tab must honor showsFullURLs: \(bar.displayedText)")
+        bar.controller.send(.focusGained(.keyboard))
+        #expect(bar.controller.state.keyword == nil, "tab A's pendingSearch must not leak into tab B")
+    }
+
+    @Test func newTabOmnibarRowResetWipesTypedTextAndHiddenState() {
+        let actions = NewTabOmnibarRow.Actions(open: { _, _ in }, focusPage: {}, press: { _, _ in }, extensions: { nil })
+        let row = NewTabOmnibarRow(key: "nt-1", cardClip: NSView(), suggestions: { _ in OmniboxSuggestionEngine() }, history: nil, actions: actions)
+        let bar = row.chrome.addressBar
+        bar.controller.send(.focusGained(.keyboard))
+        bar.controller.send(.fieldChanged(OmnibarInput.Field(text: "typed on tab 1", selection: NSRange(location: 14, length: 0)), .insert))
+        row.chrome.isOmnibarHidden = true
+
+        row.resetOmnibarState()
+        #expect(bar.displayedText.isEmpty)
+        #expect(!bar.isEditing)
+        #expect(!row.chrome.isOmnibarHidden)
     }
 }

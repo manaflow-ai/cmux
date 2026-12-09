@@ -17,6 +17,7 @@ fn listeners_go_through_the_side_socket() {
         fn drop(&mut self) {
             HANDED_TO.store(0, Ordering::SeqCst);
             SUCCESSOR.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+            RECEIVED_MCP_GATEWAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
         }
     }
     let _reset = Reset;
@@ -26,8 +27,11 @@ fn listeners_go_through_the_side_socket() {
     // As every take-over start asks: the connections too, so the sender's end stays open while
     // this side reads it (macOS reads the peer pid only then).
     let sent = hand(&home, &path, std::process::id(), true).unwrap();
-    assert_eq!(sent, ["unix", "ws"]);
-    side.receive(&["unix".into(), "ws".into()], Some(std::process::id()));
+    // The lib tests share one process: a gateway or egress test running beside this one may have
+    // offered its listener too, and `hand` sends it after these two.
+    assert_eq!(sent[..2], ["unix", "ws"], "{sent:?}");
+    let kinds: Vec<String> = sent.iter().map(|k| (*k).to_owned()).collect();
+    side.receive(&kinds, Some(std::process::id()));
     assert!(!path.exists(), "the side socket is removed once used");
     let got = take_received();
     drop((unix, tcp));

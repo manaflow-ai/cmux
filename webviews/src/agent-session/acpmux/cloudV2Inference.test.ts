@@ -690,6 +690,36 @@ test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its i
   expect(
     withLocalCmuxEntry([{ id: "cmux-models", name: "cmux Models", endpoint: true, models: [] }], "Included", []),
   ).toEqual([]);
+  // The built-in one (id `cmux`, acpmux add_cmux_models) declares Particle-1 and shows only while the backend offers
+  // models to this person: signed out or with nothing offered, a pick could only be refused.
+  const builtIn = [{ id: "cmux", name: "cmux", endpoint: true as const, models: [{ id: "particle-ai/particle-1" }] }];
+  expect(withLocalCmuxEntry(builtIn, "Free with your cmux account")).toEqual([]);
+  expect(withLocalCmuxEntry(builtIn, "Free with your cmux account", [])).toEqual([]);
+  expect<unknown>(
+    withLocalCmuxEntry(builtIn, "Free with your cmux account", [{ ...offers[0]!, tier: "retained" as const }], () => ({
+      text: "Free · Non-ZDR",
+      title: "Free while signed in · shared-data mode",
+    })),
+  ).toEqual([
+    {
+      id: "cmux",
+      name: "cmux",
+      endpoint: true,
+      mark: "provider:cmux",
+      accountName: "Free with your cmux account",
+      models: [
+        {
+          id: "particle-ai/particle-1",
+          name: "Particle-1 (Lil Cmux)",
+          shortName: "Particle-1 (Lil Cmux)",
+          included: "Free · Non-ZDR",
+          includedTitle: "Free while signed in · shared-data mode",
+          efforts: ["none", "low", "medium", "high"],
+          defaultEffort: "medium",
+        },
+      ],
+    },
+  ]);
   // Empty built-in cmux-models with offers is filled with the backend's models, names and efforts.
   const filled = withLocalCmuxEntry(
     [{ id: "cmux-models", name: "cmux Models", endpoint: true, models: [] }],

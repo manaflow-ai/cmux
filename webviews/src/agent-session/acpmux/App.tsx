@@ -73,6 +73,8 @@ import { afterLatestFooter } from "./afterLatestFooter";
 import { setCloudPreviewContext, useCloudPreviewPorts } from "./cloudPreviewPorts";
 import { useChatCloudEnvironment } from "./chatCloudEnvironment";
 import { useChatCloudOptions } from "./cloudOptions/chatCloudOptions";
+import { useDefaultCloudSize } from "./cloudOptions/defaultSize";
+import { cachedCloudEnvironmentForStart, refreshCloudEnvironments } from "./cloudOptions/envQuick";
 import { NativeError } from "./nativeError";
 import { errorMessage, isStartCancelled, knownRefusalText, startErrorMessage } from "./transportErrors";
 import { pageHostClient } from "./pageHost";
@@ -506,9 +508,17 @@ import { writtenArtifacts } from "./conversation/writtenArtifactsModel";
 import { artifactVersions, finishedReplyDocuments } from "./conversation/artifactVersions";
 import { artifactLiveSource, mergeArtifactVersions } from "./conversation/artifactLive";
 import { RenderPages, renderPages, renderVersions } from "./conversation/renderCall";
+import { RenderActionContext, type RenderActionPayload } from "./conversation/renderFrame";
 import { ShortcutsContext, type ShortcutLabels } from "./shortcuts";
 import { revealedAsk, runRevealedAsk } from "./needsYou/askReveal";
-import { notifyRevealRowsChanged, revealedMessage, revealMessageWhenShown, revealTurnWhenShown } from "./links";
+import {
+  notifyRevealRowsChanged,
+  openAppLink,
+  revealedMessage,
+  revealMessageWhenShown,
+  revealTurnWhenShown,
+  settingsLink,
+} from "./links";
 import { useNeedsYou } from "./needsYou/useNeedsYou";
 import type { ChatImage } from "./conversation/chatImages";
 import { viewerImages } from "./summary/chatGallery";
@@ -539,6 +549,7 @@ import { subagentChipFacts } from "./subagents/subagentForkChipsModel";
 import { sessionModels } from "./modelCatalog";
 import { subagentForkChipsLook } from "./subagents/subagentForkChips.experiment";
 import { useExperimentArm } from "../../experiments/useExperimentArm";
+import { useShellCardHeaderHeight } from "./header/shellCard";
 import { runsUnderTabRow, type UnderHeaderLines } from "./header/underHeader";
 import { AutoSessionBanner } from "./autoSession/AutoSessionBanner";
 import { autoUnderHeader } from "./autoSession/autoSession";
@@ -668,7 +679,6 @@ import { cloudGitHubSignIn } from "./cloudGitHubSignIn";
 import { archiveRow, markUnreadRow } from "./header/archiveRow";
 import { archiveClosesTab, deleteClosesTab } from "./header/archiveClose";
 import { avatarRows } from "./header/avatarRow";
-import { useChatMini } from "./header/miniRow";
 import { removeAgentAvatar, setAgentAvatar, useAgentAvatar } from "./agentAvatar";
 import { instructionsRow, projectFilesRow } from "./header/instructionsRow";
 import { sideChatPlace, sideChatRefusal, sideChatRow } from "./header/sideChatRow";
@@ -5008,6 +5018,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     `${snapshot.sessionId ?? ""}:${newTabGeneration}`,
     snapshot.sessionId ? undefined : newTabProject?.page === newTabGeneration ? newTabProject.project : projectDraft,
   );
+  const hostDefaultCloudSize = useDefaultCloudSize();
   /// Run mode set for this new chat by the person (`sandboxModeRows.onMode`) or an automation.
   const applyRunMode = (mode: RunMode) => {
     if (mode === "cloud") cloudHint.used();
@@ -5279,7 +5290,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   cloudV2DraftTarget.current =
     cloudPicked && cloudOfferable && !cloudV2MachinePick()
       ? (() => {
-          const { size } = cloudOptions.forSend();
+          const size = cloudOptions.forSend().size ?? hostDefaultCloudSize;
           const harness = cloudAgentPicked?.harness ?? heldPick(snapshot).harness ?? switchView.intent?.harness;
           const agent = cloudV2Agent(
             cloudV2Model(
@@ -5471,6 +5482,21 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     document.addEventListener("click", pressed, true);
     return () => document.removeEventListener("click", pressed, true);
   }, [cloudV2Asks]);
+  useEffect(() => {
+    if (!cloudV2Picked) return;
+    void refreshCloudEnvironments(postNative, 10_000);
+    const onFocus = () => void refreshCloudEnvironments(postNative, 0);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void refreshCloudEnvironments(postNative, 0);
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [cloudV2Picked]);
+  const directProjectsRef = useRef<Project[]>(NO_PROJECTS);
   /// A Cloud start (cloudV2.ts): it opens a chat on the bridge harness through the harness switch and sends the
   /// prompt there. A build whose acpmux lists no bridge has no Cloud, and the start says so.
   const [startCloud] = useState(() =>
@@ -5480,6 +5506,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       on: () => cloudV2On(catalogRef.current),
       family: (harness) => catalogRef.current.find((entry) => entry.id === harness)?.family,
       admitted: (sessionId) => directClient.current?.cloudV2Admitted(sessionId) ?? Promise.resolve(undefined),
+      resolveEnvironment: (cwd, repo) => {
+        const knownRepo = cwd ? directProjectsRef.current.find((project) => project.cwd === cwd)?.repo : undefined;
+        return cachedCloudEnvironmentForStart(cwd, repo ?? knownRepo?.github ?? knownRepo?.name);
+      },
       open: async (harness, folder, picks, prompt) => {
         // This start takes the draft's standby: the next draft asks for its own.
         cloudV2Prewarm.sent();
@@ -6119,6 +6149,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     handoffError: !reviewing && !!snapshot.handoff?.error,
   };
   const soloUnder = runsUnderTabRow(soloTab, underHeader);
+  const shellCardHeight = useShellCardHeaderHeight();
+  const shellCardUnder = runsUnderTabRow(!inTabRow && !quick && shellCardHeight > 0, underHeader);
   // Ctrl-B backgrounds a Claude Code chat's running command or subagent; the command's row says so
   // (conversation/runInBackground.ts).
   const canBackground = backgroundsWork(snapshot.summary);
@@ -7156,15 +7188,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     [showToolRow],
   );
-  // The Quick Composer cannot show the Harnesses page: it registers no opener, so its + hides.
+  // Add new harness (+) opens Settings > Models directly instead of switching the tab to HarnessesScreen.
+  // The Quick Composer registers no opener, so its + stays hidden.
   useEffect(
     () =>
       quick
         ? undefined
         : registerHarnessesPage(() => {
-            setupContinuation.current = undefined;
-            setupStart.current = undefined;
-            setHarnessesOpen(true);
+            openAppLink(settingsLink("models"));
           }),
     [quick],
   );
@@ -9854,8 +9885,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     t,
   );
-  // What the host's mini shows (the Chief or one chat): the menu's Show in Mini row reads it.
-  useChatMini(quick ? undefined : snapshot.sessionId);
   useEffect(() => {
     const run = (event: Event) => {
       const name = (event as CustomEvent<unknown>).detail;
@@ -10837,6 +10866,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [sharesProjectList, newTabGeneration],
   );
   const directProjects = projectsAnswered ? loadedProjects.projects! : (keptProjects ?? NO_PROJECTS);
+  directProjectsRef.current = directProjects;
   // A chat on another machine: the folders its host listed for it.
   const machineFolders = projectsAnswered && loadedProjects.machine ? directProjects : undefined;
   const onNewTab = Boolean(newTab);
@@ -11289,6 +11319,36 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => offerDefaults(snapshot.summary, snapshot.catalog),
     [snapshot.summary, snapshot.catalog],
   );
+  const renderActionContext = useMemo(() => {
+    const canRun =
+      !remoteChat && snapshot.origin !== "remote" && snapshot.origin !== "peer" && !readOnlySubagent && !quick;
+    const sessionId = snapshot.sessionId;
+    if (!canRun) return { sessionId };
+    const onAction = async (payload: RenderActionPayload) => {
+      if (payload.action === "run-command") {
+        const reply = await callNative<{ executed?: boolean; id?: string; command?: string; cwd?: string }>(
+          "renderAction.runCommand",
+          {
+            command: payload.command,
+            ...(payload.cwd ? { cwd: payload.cwd } : {}),
+            ...(sessionId ? { sessionId } : {}),
+          },
+        );
+        if (reply?.executed && reply.id) {
+          shellRuns.attachHostRun(reply.id, reply.command ?? payload.command, {
+            cwd: reply.cwd ?? payload.cwd,
+            sessionId,
+          });
+        }
+        return;
+      }
+      await callNative("renderAction.openUrl", {
+        url: payload.url,
+        ...(sessionId ? { sessionId } : {}),
+      });
+    };
+    return { sessionId, onAction };
+  }, [remoteChat, snapshot.origin, snapshot.sessionId, readOnlySubagent, quick, shellRuns]);
   const transcriptContent = (
     <TranscriptChief.Provider value={chatChief}>
       {/* Quick Chat's panel has no room beside it: its fences have no Open preview. */}
@@ -11348,6 +11408,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 <VirtualTranscript
                                                                   key={chatPresentation}
                                                                   topInset={soloUnder ? tabRow.height : 0}
+                                                                  extraTopInset={shellCardUnder ? shellCardHeight : 0}
                                                                   rows={transcriptRows}
                                                                   streams={!childRows}
                                                                   earlier={
@@ -11732,6 +11793,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const folderAskView = pendingFolder ? (
     <NewTabFolderAsk
       ask={pendingFolder.ask}
+      agent={
+        snapshot.summary?.harness
+          ? chatAgentName({ harness: snapshot.summary.harness, model: snapshot.summary.model })
+          : t("trust.agent")
+      }
       current={freshChat && !snapshot.sessionId ? projectDraft : snapshot.summary?.cwd}
       error={pendingFolder.error}
       confirming={confirmingHere}
@@ -12868,6 +12934,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     premountsChatView,
     chatViewMount,
     soloUnder,
+    shellCardUnder,
     parkStyle,
     parked,
     chatName,
@@ -12997,7 +13064,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                 <ClaudeConnectContext.Provider value={modelConnect}>
                   <TranscriptRowsContext.Provider value={rowsRef}>
                     <ModelSwitchCatalog.Provider value={catalog}>
-                      <NoticeSlot>{pane}</NoticeSlot>
+                      <RenderActionContext.Provider value={renderActionContext}>
+                        <NoticeSlot>{pane}</NoticeSlot>
+                      </RenderActionContext.Provider>
                     </ModelSwitchCatalog.Provider>
                     {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
                     <InferenceConsentHost />

@@ -13,6 +13,14 @@ impl Surface {
         self.as_pty().and_then(|pty| pty.exit.lock().unwrap().clone())
     }
 
+    /// Record how a never-started placeholder terminal ended (e.g. PTY exhaustion on create),
+    /// so clients see its structured `end` immediately on the initial tab placement.
+    pub(crate) fn set_terminal_end(&self, end: TerminalEnd) {
+        if let Some(pty) = self.as_pty() {
+            *pty.exit.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(end);
+        }
+    }
+
     /// Record a process end on a test runtime, as a host's Exit frame does.
     #[cfg(test)]
     pub(crate) fn record_process_end_for_test(&self, exit: TerminalExit) {

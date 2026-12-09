@@ -43,8 +43,8 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
     public var moreIconSize: CGFloat?
     public var chipIconSize: CGFloat?
     public var annotateIconSize: CGFloat?
-    /// The star's ink height over its drawing side: 27 rows at 2x on a 23.5 pt side.
-    public static let starInkRatio: CGFloat = 13.5 / 23.5
+    /// The rounded Chromium bookmark star has 12.33 units of ink height on its 24-unit grid.
+    public static let starInkRatio: CGFloat = 12.33 / 24
 
     /// `browser.omnibar.height`'s allowed range in points (the settings row's range,
     /// `BrowserOmnibarSetting.heightRange`; `OmnibarDensityTests` keeps the two equal).
@@ -167,11 +167,11 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
                 ?? tokens.basedOn.flatMap(DensityPreset.init(rawValue:))
                 ?? fallbackPreset(level: tokens.level)
             let table: ToolbarIconTable = switch preset {
-            case .ultraCompact: ToolbarIconTable(toolbar: 18.5, chip: 15.0, annotate: 15.0, star: 19.0)
-            case .compact:      ToolbarIconTable(toolbar: 21.0, chip: 17.0, annotate: 17.5, star: 22.0)
-            case .cozy:         ToolbarIconTable(toolbar: 22.5, chip: 18.5, annotate: 18.5, star: 23.5)
-            case .comfortable:  ToolbarIconTable(toolbar: 24.0, chip: 20.0, annotate: 19.5, star: 25.0)
-            case .spacious:     ToolbarIconTable(toolbar: 26.5, chip: 22.0, annotate: 22.0, star: 28.0)
+            case .ultraCompact: ToolbarIconTable(toolbar: 18.5, chip: 15.0, annotate: 15.0, star: 21.0)
+            case .compact:      ToolbarIconTable(toolbar: 21.0, chip: 17.0, annotate: 17.5, star: 23.5)
+            case .cozy:         ToolbarIconTable(toolbar: 22.5, chip: 18.5, annotate: 18.5, star: 25.0)
+            case .comfortable:  ToolbarIconTable(toolbar: 24.0, chip: 20.0, annotate: 19.5, star: 27.0)
+            case .spacious:     ToolbarIconTable(toolbar: 26.5, chip: 22.0, annotate: 22.0, star: 29.5)
             }
             return (preset, table)
         }

@@ -181,6 +181,7 @@ import { useHarnessesListed } from "../catalog";
 import { agentName } from "../agents";
 import { type NewTabStartFailure, StartFailure } from "./StartFailure";
 import { openHarnessesPage } from "../harnesses/harnessesPage";
+import { openAppLink, settingsLink } from "../links";
 import type { SuggestionOrder } from "./suggestionOrder";
 import { newTabComposerTrailingGapArm } from "./composerGap.experiment";
 import { newTabIconColumnArm } from "./iconColumn.experiment";
@@ -822,7 +823,7 @@ export function NewTabScreen(props: Props) {
   const openSetup = useCallback((empty = false) => {
     if (onSetup.current)
       onSetup.current((agent) => resumeSend(() => continueAfterSetup.current(agent, undefined, empty === true)));
-    else openHarnessesPage();
+    else if (!openHarnessesPage()) openAppLink(settingsLink("models"));
   }, []);
   const wholeSelection = useRef(false);
   const composing = useRef(false);
