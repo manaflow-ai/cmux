@@ -433,3 +433,22 @@ test("a subagent group's change under a turn that draws its lines lets the turn 
   expect(callOnly(moved, started)).toBeUndefined();
   expect(callOnlyMiss()).toContain("follow-copied");
 });
+
+test("after a bypass let the turn go, a pass that drew the bypassed rows makes them the pane's own again", () => {
+  // The transcript's next pass drew the rows the bypasses moved on (a thought's row reads its own
+  // store), not the redraw's. Before, the turn was checked against the redraw's rows only, found its
+  // activity row stale, and each later call redrew the pane (replay-under-load RENDERS=1,
+  // `nodrawn(open:open:turnOf/user:activity:own:stale)`).
+  const first = snapshot([prompt, reply, work(1, [read("r1", "completed")])]);
+  paneDraws(first);
+  const later = { ...reply, version: 2, text: "Looking closer." } as AcpmuxRow;
+  const moved = snapshot([prompt, later, work(2, [read("r1", "completed"), read("r2", "completed")])]);
+  liveCallLine.follow(first, moved);
+  transcriptDraws(moved);
+  const started = after(
+    moved,
+    [prompt, later, work(3, [read("r1", "completed"), read("r2", "completed"), read("r3", "in_progress")])],
+    2,
+  );
+  expect(callOnly(moved, started)).toBeDefined();
+});
