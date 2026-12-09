@@ -524,3 +524,84 @@ fn duress_whole_pack_of_a_real_chat() {
         stats.encoded_bytes >> 20,
     );
 }
+
+/// This thread's CPU time.
+#[cfg(unix)]
+fn thread_cpu() -> Duration {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `t` is a valid timespec for the call to fill.
+    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
+    Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+}
+
+/// A compaction's outline packs only the records past the pack's last sealed segment once a
+/// seal trusts the pack (`compaction_outline.rs`), and the outline is the one a whole pack gives.
+#[test]
+fn a_compaction_outline_extends_a_trusted_pack() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    let hub = hub_with(&sessions, 1 << 20);
+    let id = "outline-grows";
+    let session = chat(&hub, id);
+    let mut text = Text(11);
+    grow(&hub, &session, &sessions, 3 << 20, &mut text);
+    assert!(!hub.seal_pack(id).unwrap().unwrap().extended, "a daemon's first seal is whole");
+    grow(&hub, &session, &sessions, (4 << 20) + (512 << 10), &mut text);
+    let seq = session.read_meta(|m| m.last_seq);
+    let outline = hub.compaction_outline_record(&session, seq).unwrap();
+    let m = manifest(&hub, id).unwrap();
+    assert!(m.segments.iter().filter(|s| s.sealed).count() >= 4, "extended to the new segments");
+    // The same outline from a pack made whole.
+    let store = hub.pack_store(id).unwrap();
+    let work = root.path().join("whole");
+    let (whole, _, _) = hub.pack_through(&session, seq, &store, &work).unwrap();
+    let again = crate::hub::transfer_out::compaction_outline::outline_record_for_tests(
+        &store, whole, id, seq,
+    );
+    assert_eq!(outline, again);
+}
+
+/// Duress: compactions of a long live chat, the log grown `ACPMUX_OUTLINE_STEP_MB` (2) between
+/// them to `ACPMUX_OUTLINE_MB` (64) in 8 MiB segments. Prints the CPU of each outline as it was
+/// made before (a pack through the summary from the log's first line) and now.
+/// `cargo test -p acpmux --lib outline_duress -- --ignored --nocapture`
+#[test]
+#[ignore = "duress measure"]
+#[cfg(unix)]
+fn outline_duress() {
+    let env = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let (total, step) =
+        (env("ACPMUX_OUTLINE_MB", 64) << 20, env("ACPMUX_OUTLINE_STEP_MB", 2) << 20);
+    let root = tempfile::tempdir().unwrap();
+    let (before, after) = (root.path().join("before"), root.path().join("after"));
+    let (old_hub, new_hub) = (hub(&before), hub(&after));
+    let id = "outline-duress";
+    let (old_chat, new_chat) = (chat(&old_hub, id), chat(&new_hub, id));
+    let (mut old_text, mut new_text) = (Text(5), Text(5));
+    let (mut old_cpu, mut new_cpu, mut n) = (Duration::ZERO, Duration::ZERO, 0u32);
+    let mut bytes = step;
+    while bytes <= total {
+        grow(&old_hub, &old_chat, &before, bytes, &mut old_text);
+        grow(&new_hub, &new_chat, &after, bytes, &mut new_text);
+        // Before: the outline packed through the summary, from the log's first line.
+        let seq = old_chat.read_meta(|m| m.last_seq);
+        let store = old_hub.pack_store(id).unwrap();
+        let work = root.path().join(format!("work-{n}"));
+        let at = thread_cpu();
+        let (m, _, _) = old_hub.pack_through(&old_chat, seq, &store, &work).unwrap();
+        crate::hub::transfer_out::compaction_outline::outline_record_for_tests(&store, m, id, seq);
+        old_cpu += thread_cpu() - at;
+        let seq = new_chat.read_meta(|m| m.last_seq);
+        let at = thread_cpu();
+        new_hub.compaction_outline_record(&new_chat, seq).unwrap();
+        new_cpu += thread_cpu() - at;
+        n += 1;
+        bytes += step;
+    }
+    println!(
+        "outline_duress: {} MiB log, {n} compactions: before {old_cpu:?} ({:?}/outline), after {new_cpu:?} ({:?}/outline)",
+        total >> 20,
+        old_cpu / n.max(1),
+        new_cpu / n.max(1)
+    );
+}

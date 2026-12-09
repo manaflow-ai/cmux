@@ -175,6 +175,8 @@ pub(super) mod page_rule;
 pub(super) mod reader;
 #[path = "inbox_restore.rs"]
 mod restore;
+#[path = "inbox_ledger.rs"]
+pub(super) mod ledger;
 #[path = "inbox_shown.rs"]
 mod shown;
 use shown::display_sender_name;
@@ -1925,7 +1927,7 @@ fn interrupted(prompt_id: &str) -> Value {
 }
 
 /// An `inbox_answered` record's notice and answer.
-fn answered_record(msg: &Value) -> Option<(String, super::queue::Answer)> {
+pub(in crate::hub) fn answered_record(msg: &Value) -> Option<(String, super::queue::Answer)> {
     let notice = msg.get("noticePromptId").and_then(Value::as_str)?.to_owned();
     if let Some(answer) = msg.get("answer") {
         return Some((notice, Ok(answer.clone())));

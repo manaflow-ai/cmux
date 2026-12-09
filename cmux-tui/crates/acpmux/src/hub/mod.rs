@@ -1398,6 +1398,8 @@ pub struct Hub {
     pub(super) pack_grown: Arc<StdMutex<std::collections::BTreeSet<String>>>,
     pub(super) pack_grown_wake: Arc<Notify>,
     pub(super) pack_checked: StdMutex<HashMap<String, u64>>,
+    /// What the log says of each resent inbox message, per chat (`inbox_ledger.rs`).
+    pub(super) inbox_ledgers: inbox::ledger::Ledgers,
     /// Tests: the level the cold segments' worker moves at, in place of the settings file's.
     #[cfg(test)]
     pub(super) cold_segments_level: StdMutex<Option<Option<i32>>>,
@@ -1974,6 +1976,7 @@ impl Hub {
             pack_grown: Default::default(),
             pack_grown_wake: Arc::new(Notify::new()),
             pack_checked: Default::default(),
+            inbox_ledgers: Default::default(),
             #[cfg(test)]
             cold_segments_level: Default::default(),
             adoption_ready: tokio::sync::watch::channel(true).0,
