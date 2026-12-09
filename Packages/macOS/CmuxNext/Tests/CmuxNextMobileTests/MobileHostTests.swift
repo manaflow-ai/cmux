@@ -116,11 +116,8 @@ import Testing
         #expect(mode?.intValue == 0o600)
     }
 
-    /// A stand-in hostd: reports online and one phone once it has a token,
-    /// asks for acpmux, and exits when stdin closes (as hostd does). With no site-data
-    /// exporter the folder switch is its first line and the token its second: no
-    /// `site_data_handoff` comes before them.
-    @Test(.timeLimit(.minutes(1))) func supervisorRunsHostdAndStops() async throws {
+    /// With two phones online, removing one leaves the other on the same hostd.
+    @Test(.timeLimit(.minutes(1))) func supervisorDropsOnlyTheRemovedPhoneAndThenStops() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-mobile-sup-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -133,23 +130,40 @@ import Testing
         read token
         case "$token" in *'"type":"token"'*) ;; *) exit 3 ;; esac
         echo '{"type":"online","device_id":"d","team_id":"personal-u"}'
-        echo '{"type":"phone_up","session_id":"s","phone_device_id":"phone","transport":"wireguard","path":"relay"}'
-        while read line; do :; done
+        echo '{"type":"phone_up","session_id":"s1","phone_device_id":"first","transport":"wireguard","path":"relay"}'
+        echo '{"type":"phone_up","session_id":"s2","phone_device_id":"second","transport":"wireguard","path":"relay"}'
+        while IFS= read -r line; do
+          case "$line" in
+            '{"phone_device_id":"first","type":"drop_phone"}')
+              echo '{"type":"phone_down","session_id":"s1","reason":"removed"}'
+              ;;
+          esac
+        done
         """.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
 
         let supervisor = MobileHostSupervisor()
-        let states = supervisor.states
+        var states = supervisor.states.makeAsyncIterator()
         await supervisor.start(.init(launch: Self.launch(executable: script), accessToken: { _ in "h.e.s" },
                                      acpmux: { nil }, log: directory.appendingPathComponent("log")))
-        var reached = false
-        for await state in states where state.phase == .online && state.phones.count == 1 {
-            #expect(state.phones.first?.phoneDeviceID == "phone")
-            reached = true
-            break
+        var sawBothPhones = false
+        var remainingPhones: Set<String>?
+        while let state = await states.next() {
+            let phoneIDs = Set(state.phones.map(\.phoneDeviceID))
+            if sawBothPhones {
+                if state.phase != .online { break }
+                if phoneIDs != ["first", "second"] {
+                    remainingPhones = phoneIDs
+                    break
+                }
+            } else if state.phase == .online && phoneIDs == ["first", "second"] {
+                sawBothPhones = true
+                await supervisor.drop(phoneDeviceIDs: ["first"])
+            }
         }
-        #expect(reached)
         await supervisor.stop()
+        #expect(sawBothPhones)
+        #expect(remainingPhones == ["second"])
         #expect(await supervisor.current.phase == .off)
         #expect(await supervisor.current.phones.isEmpty)
     }
