@@ -56,6 +56,7 @@ pub(super) fn run(args: &[String], global: &super::super::GlobalArgs, out: &Out)
 fn row_json(e: &EventKind) -> Value {
     json!({
         "name": e.name,
+        "class": e.class,
         "label": e.label,
         "summary": e.summary,
         "source": e.source,
@@ -215,9 +216,10 @@ fn acpmux_session_name(id: &str) -> Option<String> {
 fn tagged(kind: &EventKind, event: &Value) -> Value {
     let mut line = serde_json::Map::new();
     line.insert("event".into(), json!(kind.name));
+    line.insert("class".into(), json!(kind.class));
     if let Value::Object(fields) = event {
         for (k, v) in fields {
-            if k != "event" {
+            if k != "event" && k != "class" {
                 line.insert(k.clone(), v.clone());
             }
         }
@@ -258,6 +260,7 @@ fn read_pull_requests(since: &str) -> Result<Vec<Value>, Value> {
 pub(super) fn pull_request_line(pr: &Value) -> Value {
     json!({
         "event": "pr-opened",
+        "class": "pull_request.opened",
         "url": pr.get("url"),
         "repo": pr.pointer("/repository/nameWithOwner"),
         "number": pr.get("number"),
