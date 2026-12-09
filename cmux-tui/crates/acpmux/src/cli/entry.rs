@@ -53,6 +53,8 @@ impl Default for Invocation {
 /// Call it first in `main`, while no other thread runs: it removes variables
 /// from the process environment.
 pub unsafe fn process_main() -> Result<()> {
+    // A call's interactive deadline counts from here (`client_deadline::interactive_left`).
+    crate::client_deadline::mark_start();
     // A terminal's launch credential names that one terminal: this process
     // and everything it starts serve many, so it is dropped before any thread
     // exists (plans/cmux-next/identity.md section 2).
@@ -227,6 +229,11 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     let daemon = crate::daemon_priority::is_daemon_run(&args);
     let word_rule = runtime_workers(&args);
     let parsed = parse(args, invocation);
+    // A one-shot call is scheduled as the daemon is, not as the agent that called it
+    // (`daemon_priority.rs`): before the runtime starts, so its threads start there too.
+    if parsed.cli.command.as_ref().and_then(one_shot_kind).is_some() {
+        crate::daemon_priority::cli_join_daemon();
+    }
     runtime_with(daemon, workers_for(word_rule, parsed.cli.command.as_ref()))?
         .block_on(async_main(parsed))
 }

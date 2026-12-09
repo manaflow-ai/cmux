@@ -125,3 +125,23 @@ fn list_lines_show_state_target_age_and_the_waiting_ones_error() {
         ]
     );
 }
+
+/// `--no-wait`'s quick wait never runs a call past its interactive deadline (RFD 0124 R2): the
+/// full 500 ms on a fresh call, what is left less the reply's trip on a late one, and no wait at
+/// all (the queued delivery prints at once) once the deadline has passed. A starved daemon took
+/// `send` p99 to 738 ms on the bigchat duress leg, run 48146206105.
+#[test]
+fn quick_wait_keeps_the_send_inside_its_interactive_deadline() {
+    let ms = Duration::from_millis;
+    let left = crate::client_deadline::left_of;
+    assert_eq!(quick_wait(left(None)), Some(ms(450)));
+    assert_eq!(quick_wait(ms(2_000)), Some(ms(QUICK_WAIT_MS)));
+    assert_eq!(quick_wait(left(Some(ms(100)))), Some(ms(350)));
+    assert_eq!(quick_wait(left(Some(ms(450)))), None);
+    assert_eq!(quick_wait(left(Some(ms(3_000)))), None);
+    for spent in (0..600).step_by(25) {
+        if let Some(wait) = quick_wait(left(Some(ms(spent)))) {
+            assert!(ms(spent) + wait + REPLY_RESERVE <= crate::client_deadline::INTERACTIVE);
+        }
+    }
+}
