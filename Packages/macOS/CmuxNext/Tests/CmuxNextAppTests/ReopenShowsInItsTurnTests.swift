@@ -66,4 +66,84 @@ struct ReopenShowsInItsTurnTests {
                                             report: { "the strip ends as \(pane.orderedIDs.map(\.rawValue)), selected \(pane.stripModel.selectedID?.rawValue ?? "none"): want \(before) with \(closedID) selected" })
         }
     }
+
+    /// One tab as the strip lists it: its id and its group.
+    private struct Listed: Equatable, CustomStringConvertible {
+        let id: String, group: String?
+        var description: String { group.map { "\(id):\($0)" } ?? id }
+    }
+
+    /// A tab of a group comes back in its group. 2026-12-08, the film of the key on a group's first tab: the tab's
+    /// stand-in stood before the group's chip for 2 refreshes, then tab and chip crossed for about 5. The strip puts
+    /// a group's chip before the group's first member; the stand-in was a tab of no group, and the daemon lists a
+    /// reopened tab with no group too before it puts the tab back.
+    ///
+    /// Want: when the key's handler returns, the strip lists the reopened tab at its old slot in its group, every
+    /// other tab as it was; and whenever the strip lists it from then until the daemon's records say the group, it
+    /// is at that slot and in that group. `member`: which of the group's three tabs closes (first, middle, last).
+    ///
+    /// The time after the key's turn is sampled about once a millisecond: a strip listed for less than that
+    /// between two samples is not seen (no frame runs in this harness: the film asks that).
+    @Test(arguments: [0, 1, 2])
+    func aGroupsTabComesBackInItsGroupFromTheKeysTurn(_ member: Int) async throws {
+        try await PinnedPageTests.withApp { services, connection in
+            let store = services.daemon.store
+            let pane = try #require(services.windows.active?.focusedPane, "setup: no focused pane")
+            let model = pane.pane
+            // The pane's own tab, then three terminal tabs in one group.
+            var made: [SurfaceID] = []
+            for _ in 0..<3 {
+                let created = try await connection.newTab(in: model.handle, options: SpawnOptions())
+                made.append(created.surface)
+            }
+            try await PinnedPageTests.until({ made.allSatisfy { store.tab(surface: $0)?.terminalID != nil } }, report: { "setup: the new tabs are not listed" })
+            let group = try #require(try await connection.createTabGroup(tabs: made).groupID, "setup: the daemon made no group")
+            try await PinnedPageTests.until({ made.allSatisfy { store.tab(surface: $0)?.tabGroup == group } }, report: { "setup: the three tabs are not in one group" })
+            pane.syncStripFromStore()
+            let listed = { pane.stripModel.orderedTabs.map { Listed(id: $0.id.rawValue, group: $0.groupID?.rawValue) } }
+            let before = listed()
+            let closedID = try #require(store.tab(surface: made[member])?.id, "setup: no tab to close")
+            let slot = try #require(before.firstIndex { $0.id == closedID }, "setup: the strip does not list the tab to close: \(before)")
+            try #require(before.count(where: { $0.group == group.rawValue }) == 3 && slot > 0, "setup: the strip does not list the three tabs in the group after another tab: \(before)")
+            let kept = before.filter { $0.id != closedID }, seen = Set(store.closedItems.map(\.id))
+
+            #expect(services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: closedID), origin: .cli)))
+            let coordinator = services.machines.reopenCoordinator
+            try await PinnedPageTests.until({
+                store.tab(surface: made[member]) == nil && store.closedItems.contains { !seen.contains($0.id) }
+                    && !coordinator.shouldQueueReopen && listed() == kept
+            }, report: { "setup: the close did not settle: strip \(listed()), want \(kept); closed items \(store.closedItems.count)" })
+
+            // What is wrong with the reopened tab as the strip lists it now: nil when it is at its old slot, in its
+            // group, among the tabs that stayed. `listedOnce`: a strip that does not list exactly one tab beside
+            // those that stayed is wrong too (the key's turn); else it says nothing of the reopened tab.
+            let fault = { (listedOnce: Bool) -> String? in
+                let strip = listed(), stayed = Set(kept.map(\.id))
+                let back = strip.indices.filter { !stayed.contains(strip[$0].id) }
+                guard back.count == 1, let index = back.first else { return listedOnce ? "the strip lists \(strip): want one tab beside \(kept)" : nil }
+                if strip.filter({ stayed.contains($0.id) }) != kept { return "the strip lists \(strip): the tabs that stayed are not as they were (\(kept))" }
+                if index != slot { return "the strip lists \(strip): the reopened tab is at slot \(index), want \(slot)" }
+                return strip[index].group == group.rawValue ? nil : "the strip lists \(strip): the reopened tab at slot \(slot) is not in its group \(group.rawValue)"
+            }
+
+            // The key. No wait between it and the check of its turn.
+            #expect(services.registry.perform("reopenClosedBrowserPanel", invocation: ActionInvocation(origin: .user)), "the key did not run")
+            let inTurn = fault(true)
+            #expect(inTurn == nil, "the key's turn ends wrong: \(inTurn ?? "")")
+
+            // From the key's turn until the daemon's records say the group: the same slot, the same group.
+            let landed = { store.tab(idOrResource: closedID).map { !ProvisionalTab.isProvisional(surface: $0.surface) && $0.tabGroup == group } == true }
+            let clock = ContinuousClock(), limit = clock.now.advanced(by: .seconds(20))
+            var faults: [String] = [], samples = 0
+            while !(landed() && listed() == before) {
+                try #require(clock.now < limit, "the strip did not end as before the close: \(listed()), want \(before); the daemon's tab is listed in its group: \(landed())")
+                samples += 1
+                if let wrong = fault(false), faults.last != wrong { faults.append(wrong) }
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            #expect(faults.isEmpty, "between the key's turn and the daemon's group the reopened tab left its slot or its group (\(samples) samples):\n\(faults.joined(separator: "\n"))")
+            try await PinnedPageTests.until({ pane.stripModel.selectedID?.rawValue == closedID },
+                                            report: { "the strip ends with \(pane.stripModel.selectedID?.rawValue ?? "none") selected: want the reopened tab \(closedID)" })
+        }
+    }
 }
