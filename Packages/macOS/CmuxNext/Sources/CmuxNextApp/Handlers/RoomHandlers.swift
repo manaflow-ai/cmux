@@ -117,7 +117,7 @@ enum RoomHandlers {
                 }
                 return
             }
-            let patch = try RoomDefaultsArguments.patch(invocation)
+            let patch = try RoomDefaultsArguments.patch(invocation, onThisMac: !context.services.remoteSpaces.coordinator.resolution(for: room.id).isRemote)
             context.services.roomDefaults.apply(to: room.id, on: context.services.machines.local) { patch.applied(to: $0) }
         }
         // Destructive: the palette asks first (RoomConfirmation.clearDefaultsPrompt); automation passes `confirm`.
@@ -125,6 +125,9 @@ enum RoomHandlers {
             let room = try context.room(invocation)
             context.services.roomDefaults.apply(to: room.id, on: context.services.machines.local) { RoomDefaultsArguments.Patch.clear.applied(to: $0) }
         }
+        bind("space.setComputer") { try context.services.remoteSpaces.computers.setComputer($0) }
+        bind("space.setFolder") { try context.services.remoteSpaces.computers.setFolder($0) }
+        context.services.remoteSpaces.computers.installChoices()
         bind("space.delete") { invocation in
             let room = try context.room(invocation)
             let moveTo = try context.optionalRoom(invocation["moveTo"])?.id

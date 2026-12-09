@@ -36325,6 +36325,792 @@
           }
         }
       }
+    },
+    "rooms.refusal.defaultsMustBeText": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd and env take text; pass one empty (--cwd= or --env=) to clear it"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يأخذ cwd وenv نصًا؛ مرّر أحدهما فارغًا (--cwd= أو --env=) لمسحه"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd i env primaju tekst; proslijedite jedan prazan (--cwd= ili --env=) da ga obrišete"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd og env tager tekst; angiv en tom (--cwd= eller --env=) for at rydde den"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd und env nehmen Text; übergib einen leer (--cwd= oder --env=), um ihn zu löschen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd y env aceptan texto; pasa uno vacío (--cwd= o --env=) para borrarlo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd et env prennent du texte ; passez-en un vide (--cwd= ou --env=) pour l’effacer"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd ed env accettano testo; passane uno vuoto (--cwd= o --env=) per cancellarlo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd と env にはテキストを指定します。消去するには空で渡してください (--cwd= または --env=)"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd និង env ទទួលអត្ថបទ; ផ្ញើមួយទទេ (--cwd= ឬ --env=) ដើម្បីសម្អាតវា"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd와 env는 텍스트를 받습니다. 지우려면 빈 값으로 전달하세요 (--cwd= 또는 --env=)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd og env tar tekst; send en tom (--cwd= eller --env=) for å fjerne den"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd i env przyjmują tekst; przekaż jeden pusty (--cwd= lub --env=), aby go wyczyścić"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd e env recebem texto; passe um vazio (--cwd= ou --env=) para limpá-lo"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd и env принимают текст; передайте пустое значение (--cwd= или --env=), чтобы очистить его"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd และ env รับข้อความ; ส่งค่าว่าง (--cwd= หรือ --env=) เพื่อล้างค่านั้น"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd ve env metin alır; temizlemek için birini boş geçin (--cwd= veya --env=)"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd і env приймають текст; передайте порожнє значення (--cwd= або --env=), щоб очистити його"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd và env nhận văn bản; truyền một giá trị rỗng (--cwd= hoặc --env=) để xóa nó"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd 和 env 接受文本；传入空值（--cwd= 或 --env=）可清除"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd 和 env 接受文字；傳入空值（--cwd= 或 --env=）可清除"
+          }
+        }
+      }
+    },
+    "rooms.refusal.cwdMustBeAbsolute": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd must be an absolute directory or start with ~"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يجب أن يكون cwd مجلدًا مطلقًا أو يبدأ بـ ~"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd mora biti apsolutni direktorij ili počinjati sa ~"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd skal være en absolut mappe eller starte med ~"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd muss ein absolutes Verzeichnis sein oder mit ~ beginnen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd debe ser un directorio absoluto o empezar por ~"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd doit être un dossier absolu ou commencer par ~"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd deve essere una directory assoluta o iniziare con ~"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd は絶対パスのディレクトリか ~ で始まる必要があります"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd ត្រូវតែជាថតដាច់ខាត ឬចាប់ផ្ដើមដោយ ~"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd는 절대 경로 디렉터리이거나 ~로 시작해야 합니다"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd må være en absolutt mappe eller starte med ~"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd musi być katalogiem bezwzględnym lub zaczynać się od ~"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd deve ser um diretório absoluto ou começar com ~"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd должен быть абсолютным каталогом или начинаться с ~"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd ต้องเป็นไดเรกทอรีแบบสัมบูรณ์หรือขึ้นต้นด้วย ~"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd mutlak bir dizin olmalı veya ~ ile başlamalıdır"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd має бути абсолютним каталогом або починатися з ~"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd phải là thư mục tuyệt đối hoặc bắt đầu bằng ~"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd 必须是绝对目录或以 ~ 开头"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cwd 必須是絕對目錄或以 ~ 開頭"
+          }
+        }
+      }
+    },
+    "rooms.refusal.envMustBeObject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "env must be a JSON object of strings"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يجب أن يكون env كائن JSON من السلاسل"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env mora biti JSON objekt sa stringovima"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env skal være et JSON-objekt med strenge"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env muss ein JSON-Objekt aus Zeichenketten sein"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env debe ser un objeto JSON de cadenas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env doit être un objet JSON de chaînes"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env deve essere un oggetto JSON di stringhe"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env は文字列の JSON オブジェクトである必要があります"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env ត្រូវតែជាវត្ថុ JSON នៃខ្សែអក្សរ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env는 문자열로 된 JSON 객체여야 합니다"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env må være et JSON-objekt med strenger"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env musi być obiektem JSON z ciągami znaków"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env deve ser um objeto JSON de strings"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env должен быть JSON-объектом со строками"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env ต้องเป็นออบเจ็กต์ JSON ของสตริง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env, dizelerden oluşan bir JSON nesnesi olmalı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env має бути JSON-об’єктом із рядків"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env phải là đối tượng JSON gồm các chuỗi"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env 必须是由字符串组成的 JSON 对象"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "env 必須是由字串組成的 JSON 物件"
+          }
+        }
+      }
+    },
+    "refusal.space.folderMustBeFullPath": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعمل هذه المساحة على كمبيوتر آخر: يجب أن يكون مجلدها مسارًا كاملاً هناك يبدأ بـ /."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ovaj prostor radi na drugom računaru: njegova mapa mora biti puna putanja na tom računaru koja počinje sa /."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette område kører på en anden computer: mappen skal være en fuld sti der, som starter med /."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Space läuft auf einem anderen Computer: Sein Ordner muss dort ein vollständiger Pfad sein, der mit / beginnt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This space runs on another computer: its folder must be a full path there, starting with /."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este espacio se ejecuta en otro ordenador: su carpeta debe ser una ruta completa allí, que empiece por /."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet espace s’exécute sur un autre ordinateur : son dossier doit y être un chemin complet commençant par /."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo spazio è in esecuzione su un altro computer: la sua cartella deve essere un percorso completo lì, che inizia con /."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このスペースは別のコンピュータで動作しています。フォルダはそのコンピュータ上の / で始まるフルパスにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "លំហនេះដំណើរការលើកុំព្យូទ័រផ្សេង៖ ថតរបស់វាត្រូវតែជាផ្លូវពេញនៅទីនោះ ដែលចាប់ផ្ដើមដោយ /។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 스페이스는 다른 컴퓨터에서 실행됩니다. 폴더는 그 컴퓨터에서 /로 시작하는 전체 경로여야 합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette området kjører på en annen datamaskin: mappen må være en full bane der, som begynner med /."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ten obszar działa na innym komputerze: jego folder musi być tam pełną ścieżką zaczynającą się od /."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este espaço é executado em outro computador: a pasta deve ser um caminho completo lá, começando com /."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эта область работает на другом компьютере: её папка должна быть полным путём на нём, начинающимся с /."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "พื้นที่นี้ทำงานบนคอมพิวเตอร์เครื่องอื่น: โฟลเดอร์ต้องเป็นพาธเต็มบนเครื่องนั้นที่ขึ้นต้นด้วย /"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu alan başka bir bilgisayarda çalışıyor: klasörü orada / ile başlayan tam bir yol olmalıdır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цей простір працює на іншому комп’ютері: його тека має бути повним шляхом там, що починається з /."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không gian này chạy trên máy tính khác: thư mục của nó phải là đường dẫn đầy đủ trên máy đó, bắt đầu bằng /."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此空间运行在另一台电脑上：其文件夹必须是那台电脑上以 / 开头的完整路径。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此空間執行於另一台電腦上：其資料夾必須是那台電腦上以 / 開頭的完整路徑。"
+          }
+        }
+      }
+    },
+    "refusal.space.computerRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حدّد كمبيوتر المساحة: local لهذا الـ Mac، أو مضيفًا مثل user@host."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Navedite računar prostora: local za ovaj Mac ili host kao što je user@host."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angiv områdets computer: local for denne Mac eller en vært som user@host."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib den Computer des Spaces an: local für diesen Mac oder einen Host wie user@host."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name the space's computer: local for This Mac, or a host such as user@host."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indica el ordenador del espacio: local para este Mac, o un host como user@host."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indiquez l’ordinateur de l’espace : local pour ce Mac, ou un hôte comme user@host."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indica il computer dello spazio: local per questo Mac, oppure un host come user@host."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペースのコンピュータを指定してください。このMacなら local、またはホスト（例: user@host）。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ដាក់ឈ្មោះកុំព្យូទ័ររបស់លំហ៖ local សម្រាប់ Mac នេះ ឬម៉ាស៊ីនដូចជា user@host។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스페이스의 컴퓨터를 지정하세요. 이 Mac은 local, 또는 user@host 같은 호스트."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angi områdets datamaskin: local for denne Mac-en, eller en vert som user@host."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Podaj komputer obszaru: local dla tego Maca lub host, np. user@host."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Informe o computador do espaço: local para este Mac, ou um host como user@host."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Укажите компьютер области: local для этого Mac или хост, например user@host."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ระบุคอมพิวเตอร์ของพื้นที่: local สำหรับ Mac เครื่องนี้ หรือโฮสต์ เช่น user@host"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alanın bilgisayarını belirtin: bu Mac için local veya user@host gibi bir ana bilgisayar."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вкажіть комп’ютер простору: local для цього Mac або хост, наприклад user@host."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hãy nêu máy tính của không gian: local cho máy Mac này, hoặc một máy chủ như user@host."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请指定空间的电脑：这台 Mac 用 local，或如 user@host 的主机。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請指定空間的電腦：這台 Mac 用 local，或如 user@host 的主機。"
+          }
+        }
+      }
+    },
+    "refusal.space.folderRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حدّد مجلدًا على كمبيوتر المساحة، أو مرّر مجلدًا فارغًا لمسحه."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Navedite mapu na računaru prostora ili proslijedite praznu mapu da je obrišete."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angiv en mappe på områdets computer, eller angiv en tom mappe for at rydde den."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib einen Ordner auf dem Computer des Spaces an oder übergib einen leeren Ordner, um ihn zu entfernen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name a folder on the space's computer, or pass an empty folder to clear it."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indica una carpeta en el ordenador del espacio, o pasa una carpeta vacía para borrarla."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indiquez un dossier sur l’ordinateur de l’espace, ou passez un dossier vide pour l’effacer."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indica una cartella sul computer dello spazio, oppure passa una cartella vuota per rimuoverla."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スペースのコンピュータ上のフォルダを指定してください。空にするとクリアされます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ដាក់ឈ្មោះថតមួយនៅលើកុំព្យូទ័ររបស់លំហ ឬផ្ដល់ថតទទេដើម្បីសម្អាតវា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스페이스 컴퓨터의 폴더를 지정하거나, 빈 값을 넘겨 지우세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angi en mappe på områdets datamaskin, eller send en tom mappe for å fjerne den."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Podaj folder na komputerze obszaru lub przekaż pusty folder, aby go wyczyścić."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Informe uma pasta no computador do espaço, ou passe uma pasta vazia para limpá-la."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Укажите папку на компьютере области или передайте пустую папку, чтобы очистить её."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ระบุโฟลเดอร์บนคอมพิวเตอร์ของพื้นที่ หรือส่งโฟลเดอร์ว่างเพื่อล้างค่า"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alanın bilgisayarında bir klasör belirtin veya temizlemek için boş bir klasör verin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вкажіть теку на комп’ютері простору або передайте порожню теку, щоб очистити її."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hãy nêu một thư mục trên máy tính của không gian, hoặc truyền thư mục trống để xóa."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请指定空间电脑上的文件夹，或传入空文件夹以清除。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請指定空間電腦上的資料夾，或傳入空資料夾以清除。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

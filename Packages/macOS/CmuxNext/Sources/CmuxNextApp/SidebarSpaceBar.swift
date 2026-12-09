@@ -15,6 +15,7 @@ import CmuxNextSidebar
         let computers = windows.services.remoteSpaces.coordinator
         return SidebarMapping.spaces(local.store, image: IconAssetImages.shared.sidebarIcon(owner: local),
                                      hiding: instances.isEmpty ? incognito : incognito.union(instances),
-                                     computer: { computers.resolution(for: ProfileID(rawValue: $0)).remoteMachineID.map { MachineID($0) } })
+                                     computer: { computers.resolution(for: ProfileID(rawValue: $0)).remoteMachineID.map { MachineID($0) } },
+                                     attention: { windows.services.remoteSpaces.needsAttention($0) })
     }
 }

@@ -22,14 +22,18 @@ public nonisolated struct SidebarProfile: Hashable, Sendable, Identifiable {
     /// The Space's default computer when it is not this Mac (remote-spaces-DESIGN.md D1): while the Space is
     /// shown, a row of another computer, this Mac's too, carries its machine mark (D8, S19).
     public var computer: MachineID?
+    /// The space's computer needs the person (offline, sign-in, install): a small dot at the mark's corner.
+    public var needsAttention: Bool
 
-    public init(id: ProfileKey, name: String, color: GroupColor? = nil, icon: String? = nil, image: SidebarFavicon? = nil, computer: MachineID? = nil) {
+    public init(id: ProfileKey, name: String, color: GroupColor? = nil, icon: String? = nil, image: SidebarFavicon? = nil,
+                computer: MachineID? = nil, needsAttention: Bool = false) {
         self.id = id
         self.computer = computer
         self.name = name
         self.color = color
         self.icon = icon
         self.image = image
+        self.needsAttention = needsAttention
     }
 
     /// Whether `icon` is an emoji (drawn as text) rather than a symbol name.

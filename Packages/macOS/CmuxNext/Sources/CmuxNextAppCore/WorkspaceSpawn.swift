@@ -115,10 +115,11 @@ public struct WorkspaceSpawn: Sendable {
     /// Rust decides (`workspace_creation_spawn_facts`); no answer: not plain.
     public var isPlainNewTabPage: Bool { facts(local: true)?.plainNewTabPage ?? false }
 
-    /// The folder the workspace starts in: its own, else (on this Mac) its room's default and then the folder it
-    /// inherited, else the daemon's default (`workspace_creation_start_folder`); no answer: its own.
-    public func startFolder(roomFolder: String?, local: Bool, daemonDefault: String?) -> String? {
-        let request = StartFolderRequest(spawn: SpawnFacts(self), roomFolder: roomFolder, local: local,
+    /// The folder the workspace starts in: its own, else its room's default and (on this Mac) the folder it
+    /// inherited, else the daemon's default (`workspace_creation_start_folder`); no answer: its own. The room's
+    /// folder applies on this Mac, or on another computer when `roomOnDaemon` says that daemon is the room's.
+    public func startFolder(roomFolder: String?, local: Bool, roomOnDaemon: Bool? = nil, daemonDefault: String?) -> String? {
+        let request = StartFolderRequest(spawn: SpawnFacts(self), roomFolder: roomFolder, local: local, roomOnDaemon: roomOnDaemon,
                                          daemonDefault: daemonDefault, home: NSHomeDirectory())
         guard let answer = WorkspaceCreationFFI.call("start_folder", request, as: CwdReply.self) else { return cwd }
         return answer.cwd
@@ -171,10 +172,10 @@ public struct WorkspaceSpawn: Sendable {
     /// environment `app` and the room's defaults `room`; on another machine only the caller's keys and that machine's
     /// default folder. The environment goes only to a daemon that takes one (`sendsEnv`), and `keep` only to one that
     /// reaps terminals (`reaps`). Rust decides (`workspace_creation_terminal_start`); no answer: its own folder only.
-    public func terminalStart(app: [String: String], room: ProfileDefaults?, local: Bool, daemonDefault: String?,
+    public func terminalStart(app: [String: String], room: ProfileDefaults?, local: Bool, roomOnDaemon: Bool? = nil, daemonDefault: String?,
                               workspace: WorkspaceKey, terminal: TerminalID, sendsEnv: Bool, reaps: Bool) -> TerminalStart {
         let request = TerminalStartRequest(spawn: SpawnFacts(self), facts: TerminalStartFacts(
-            app: app, room: room, local: local, daemonDefault: daemonDefault, workspace: workspace.rawValue,
+            app: app, room: room, local: local, roomOnDaemon: roomOnDaemon, daemonDefault: daemonDefault, workspace: workspace.rawValue,
             terminal: terminal.rawValue, sendsEnv: sendsEnv, reaps: reaps, home: NSHomeDirectory()))
         guard let answer = WorkspaceCreationFFI.call("terminal_start", request, as: TerminalStartReply.self) else {
             return TerminalStart(env: nil, keep: nil, cwd: cwd)
@@ -268,6 +269,8 @@ private struct StartFolderRequest: Encodable {
     var spawn: SpawnFacts
     var roomFolder: String?
     var local: Bool
+    /// The daemon is the room's computer: its folder applies there too (an older app FFI ignores it).
+    var roomOnDaemon: Bool?
     var daemonDefault: String?
     var home: String
 }
@@ -320,6 +323,7 @@ private struct TerminalStartFacts: Encodable {
     var app: [String: String]
     var room: ProfileDefaults?
     var local: Bool
+    var roomOnDaemon: Bool?
     var daemonDefault: String?
     var workspace: String
     var terminal: String

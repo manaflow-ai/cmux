@@ -27,6 +27,7 @@ public enum SpaceComputerResolution: Sendable {
         case .local: nil
         case .remote(let daemon): daemon.machineID
         case .connecting(_, let machineID): machineID
+        case .cloud: nil
         }
     }
 
@@ -151,10 +152,13 @@ public final class RemoteSpaceCoordinator {
 
     /// Connects `destination` over SSH and binds `space` to that computer: once the remote daemon reports its
     /// session id, saves `default_session_id` and `follows` on this Mac's daemon, and only once its store mirrors
-    /// them clears the in-memory binding and shows the space (``Host/onSpaceReady``, the one path to ready).
-    /// Until then `resolution(for:)` answers from the pending host, so a new workspace never lands on this Mac.
+    /// them clears the in-memory binding and shows the space (``Host/onSpaceReady``, the one path to ready;
+    /// `showsWhenReady` false for a computer change, which makes no workspace). `follows` gains the session and
+    /// keeps the others, so a workspace the space shows stays in it. Until then `resolution(for:)` answers from
+    /// the pending host, so a new workspace never lands on this Mac.
     public func bind(space: ProfileID, destination: String, windowID: String? = nil,
-                     temporaryLocalWorkspace: String? = nil, offerInstall: Bool = true) throws {
+                     temporaryLocalWorkspace: String? = nil, offerInstall: Bool = true,
+                     showsWhenReady: Bool = true) throws {
         forget(space: space)
         let connected = try host.connectSSH(destination, offerInstall)
         pending[space] = PendingHost(machineID: connected.machineID, label: connected.label)
@@ -170,7 +174,10 @@ public final class RemoteSpaceCoordinator {
             guard let sessionID, !Task.isCancelled else { return }
             local.send("update-profile") { connection in
                 _ = try await connection.request(UpdateProfileRequest(profile: space, defaultSessionID: .set(sessionID)))
-                _ = try await connection.request(SetProfileFollowsRequest(profile: space, sessionIDs: [sessionID]))
+                let follows = try await connection.listPersonal().profiles.first(where: { $0.id == space })?.follows ?? []
+                if !follows.contains(sessionID) {
+                    _ = try await connection.request(SetProfileFollowsRequest(profile: space, sessionIDs: follows + [sessionID]))
+                }
                 try await connection.clearSpaceComputer(space)
             }
             for await saved in ObservationStream({
@@ -184,11 +191,12 @@ public final class RemoteSpaceCoordinator {
             self.bindTasks[space] = nil
             self.waitTasks.removeValue(forKey: space)?.cancel()
             if let temporaryLocalWorkspace { self.host.closeTemporaryLocalWorkspace(temporaryLocalWorkspace) }
-            self.host.onSpaceReady(space, daemon, windowID)
+            if showsWhenReady { self.host.onSpaceReady(space, daemon, windowID) }
         }
     }
 
-    /// Clears `space`'s remote binding so it targets This Mac again.
+    /// Clears `space`'s remote binding so it targets This Mac again. `follows` is kept: the workspaces the
+    /// space shows stay in it, on the computer they run on.
     public func unbindToLocal(space: ProfileID) {
         bindTasks[space]?.cancel()
         bindTasks[space] = nil
@@ -197,7 +205,6 @@ public final class RemoteSpaceCoordinator {
         pending[space] = nil
         host.localDaemon().send("update-profile") { connection in
             _ = try await connection.request(UpdateProfileRequest(profile: space, defaultSessionID: .clear))
-            _ = try await connection.request(SetProfileFollowsRequest(profile: space, sessionIDs: []))
             try await connection.clearSpaceComputer(space)
         }
     }

@@ -12,6 +12,19 @@ const GROUP: &str = "ProfileActionCatalog";
 #[rustfmt::skip]
 const FOLLOW_SESSION: Argument = Argument { name: "session", title: t("ProfileActions", "argument.space.followSession", "Session"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "personalSessions", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 
+/// The computer of Set Space Computer…: `local` (This Mac), a known host, or a new `user@host`
+/// (remote-spaces-DESIGN.md S8). The App lists the known hosts (`spaceComputers`: connected
+/// machines and `~/.ssh/config` aliases); the palette takes any other destination.
+#[rustfmt::skip]
+const CASES_SPACE_COMPUTER: &[EnumCase] = &[EnumCase { value: "local", title: t("ProfileActions", "argument.value.space.computer.local", "This Mac") }];
+#[rustfmt::skip]
+const SPACE_COMPUTER: Argument = Argument { name: "computer", title: t("ProfileActions", "argument.space.computer", "Computer"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "spaceComputers", pinned: CASES_SPACE_COMPUTER, other_title: Some(t("ProfileActions", "argument.space.computer.other", "Enter Host…")), allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+
+/// The folder of Set Space Folder…: an absolute path on the space's computer (`~` only on This
+/// Mac); empty clears it. Omitted, the App opens the folder picker over that computer's folders.
+#[rustfmt::skip]
+const SPACE_FOLDER: Argument = Argument { name: "folder", title: t("ProfileActions", "argument.space.folder", "Folder"), kind: ArgKind::String, required: false, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+
 #[rustfmt::skip]
 pub static ACTIONS: &[Action] = &[
     Action {
@@ -313,6 +326,34 @@ pub static ACTIONS: &[Action] = &[
         targets: &["room"],
         cli_name: "space clear-defaults",
         is_destructive: true,
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "space.setComputer",
+        group: GROUP,
+        title: t("ProfileActions", "action.space.setComputer", "Set Space Computer…"),
+        keywords: &["room", "profile", "computer", "machine", "host", "ssh", "remote", "this mac", "local"],
+        category: "workspace",
+        symbol: "desktopcomputer",
+        surfaces: PALETTE | CONTEXT_MENU,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 104).style("choices").folder("options").label(t("ProfileActions", "menu.space.setComputer", "Computer"))], ..SurfacePlan::DEFAULT },
+        arguments: &[SPACE_COMPUTER],
+        targets: &["room"],
+        cli_name: "space set-computer",
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "space.setFolder",
+        group: GROUP,
+        title: t("ProfileActions", "action.space.setFolder", "Set Space Folder…"),
+        keywords: &["room", "profile", "folder", "directory", "cwd", "path", "start"],
+        category: "workspace",
+        symbol: "folder",
+        surfaces: PALETTE | CONTEXT_MENU,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("profile", "identity", 105).folder("options").label(t("ProfileActions", "menu.space.setFolder", "Set Folder…"))], ..SurfacePlan::DEFAULT },
+        arguments: &[SPACE_FOLDER],
+        targets: &["room"],
+        cli_name: "space set-folder",
         ..Action::DEFAULT
     },
     Action {

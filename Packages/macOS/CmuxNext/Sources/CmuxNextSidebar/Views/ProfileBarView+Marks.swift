@@ -18,6 +18,8 @@ extension ProfileBarView {
     /// `emphasis`: while a swipe moves the chip, how close it is to this dot (1: on it), which sets the dot's
     /// alpha between its other-space and current-space look (`PagingChip.emphasis`); nil draws the state as it is.
     func draw(profile: SidebarProfile, in rect: NSRect, active: Bool, hovered: Bool, compact: Bool, emphasis: CGFloat? = nil) {
+        // Over the mark, whichever way it is drawn.
+        defer { if profile.needsAttention { drawAttention(in: rect) } }
         let alpha = emphasis.map { e in
             let other = Self.dotAlpha(profile, active: false, hovered: false)
             return other + (Self.dotAlpha(profile, active: true, hovered: false) - other) * e
@@ -76,6 +78,17 @@ extension ProfileBarView {
     /// spaces' colored dots are full strength too (`dotAlpha`). A space with no color draws in the label ink.
     // theme-scoped: called only from drawMarks(), inside performWithTheme
     func profileColor(_ profile: SidebarProfile, active: Bool) -> NSColor { profile.color?.markColor ?? Palette.textPrimary }
+
+    // theme-scoped: called only from draw(profile:...), inside performWithTheme
+    /// The space's computer needs the person (offline, sign-in, install): the needs-input dot, small, at the
+    /// mark's top trailing corner, so the mark itself (icon, emoji, color) stays as the person chose it.
+    func drawAttention(in rect: NSRect) {
+        let diameter = max(4, Metrics.roomDotDiameter / 2)
+        let reach = Metrics.smallIconSize / 2
+        let center = NSPoint(x: min(rect.midX + reach, rect.maxX - diameter / 2), y: max(rect.midY - reach, rect.minY + diameter / 2))
+        Palette.statusAttention.setFill()
+        NSBezierPath(ovalIn: NSRect(x: center.x - diameter / 2, y: center.y - diameter / 2, width: diameter, height: diameter)).fill()
+    }
 
     // theme-scoped: called only from drawMarks() inside performWithTheme
     /// The New Space +: the window's standard + (``PlusButtonLook``), its glyph, weight and ink, secondary at rest
