@@ -1,5 +1,6 @@
 import CmuxNextCompat
 public import CmuxNextDesign
+import CmuxNextPages
 public import CmuxNextWakeups
 public import Foundation
 
@@ -10,22 +11,20 @@ public import Foundation
 /// took about 2 s (``CEFFrameworkPrefetch``), and the first-frame gate (CMUX-571) held `CefInitialize` behind the frame
 /// that page is part of.
 ///
-/// Only the read and the gate's choice change. No Chromium code runs here; `CefInitialize` still runs on the main
-/// thread when the page (or the warm start) asks, and a launch whose last quit saved no page does nothing new and
-/// keeps the first-frame gate.
+/// A saved chat also starts the keychain preparation before its live page asks. `CefInitialize` still runs on the
+/// main thread when the page (or the warm start) asks. A launch with no saved chat keeps the first-frame gate.
 ///
 /// ```swift
 /// let chromium = CEFLaunchPrefetch()
 /// chromium.start(on: work) { savedPagesExist() }                       // in main
-/// cef.initializeAfter(chromium.initializeGate(firstFrame))             // once the engine exists
+/// chromium.preload(cef, firstFrame: firstFrame)                       // once the engine exists
 /// ```
 public nonisolated final class CEFLaunchPrefetch: Sendable {
     // concurrency-allow: a short critical section over one optional flag, written once by the lane thread and read
     // once by the main thread, with no I/O under it.
     private let restoresPage = Mutex<Bool?>(nil)
-    /// The gate handed out while the lane had not answered (``initializeGate(_:)``): opened early when the answer is
-    /// a saved page. Main-thread state; the lane reaches it through `MainDelivery`.
-    @MainActor private var pendingGate: FirstFrameGate?
+    /// When the engine asks before the lane answers, a saved page triggers preparation and opens its gate.
+    @MainActor private var pendingRestore: (@MainActor () -> Void)?
     private let locate: @Sendable () -> CEFRuntimeLayout?
     private let read: @Sendable (CEFRuntimeLayout) -> Void
 
@@ -45,17 +44,36 @@ public nonisolated final class CEFLaunchPrefetch: Sendable {
 
     /// On `work`'s files lane at ``WorkPriority/userVisible`` (its own serial slot, beside the launch snapshot and the
     /// saved pages' reads at user-blocking): asks `likely` whether the last quit left a page on screen, records the
-    /// answer for ``initializeGate(_:)``, and when it did, finds the runtime and reads its framework binary into the
+    /// answer for ``initializeGate(_:onRestore:)``, and when it did, finds the runtime and reads its framework binary into the
     /// file cache.
     public func start(on work: BackgroundWork, when likely: @escaping @Sendable () -> Bool) {
         work.post(.userVisible, mayBlock: .files) { [self] in
             let likely = likely()
             restoresPage.withLock { $0 = likely }
             // The engine may already have asked (a loaded Mac's lane ran behind `finishLaunching`): its gate opens now.
-            if likely { MainDelivery().run { [self] in pendingGate?.open(); pendingGate = nil } }
+            if likely {
+                MainDelivery().run { [self] in
+                    let restore = pendingRestore
+                    pendingRestore = nil
+                    restore?()
+                }
+            }
             guard likely, let layout = locate() else { return }
             read(layout)
         }
+    }
+
+    /// Map the framework even on a bare launch, where Home's Chief page will need it. If a saved chat is found,
+    /// overlap keychain preparation with the native launch frame.
+    @MainActor
+    public func preload(_ engine: CEFEngine, firstFrame: FirstFrameGate) {
+        engine.initializeAfter(initializeGate(firstFrame) { [weak engine] in
+            guard let engine, !WebDevOverride.current.isActive, !WebProjection.shared.isActive,
+                  engine.unavailableReason == nil else { return }
+            engine.adoptStores()
+            _ = CEFRuntime.shared.prepareKeychain(environment: ProcessInfo.processInfo.environment)
+        })
+        engine.preload()
     }
 
     /// What `CEFEngine.initializeAfter` gets: nil (`CefInitialize` at once) when the last quit left a page on screen,
@@ -64,14 +82,19 @@ public nonisolated final class CEFLaunchPrefetch: Sendable {
     /// unanswered lane kept the first-frame gate, so on a loaded launch a restored chat's `CefInitialize` and framework
     /// map waited behind the frame that chat is part of (a NIGHTLY cold chat open painted at 5,087 ms).
     @MainActor
-    public func initializeGate(_ firstFrame: FirstFrameGate) -> FirstFrameGate? {
+    func initializeGate(_ firstFrame: FirstFrameGate, onRestore: @escaping @MainActor () -> Void) -> FirstFrameGate? {
         switch restoresPage.withLock({ $0 }) {
-        case true?: return nil
+        case true?:
+            onRestore()
+            return nil
         case false?: return firstFrame
         case nil:
             let either = FirstFrameGate()
             firstFrame.whenOpen { [weak either] in either?.open() }
-            pendingGate = either
+            pendingRestore = {
+                onRestore()
+                either.open()
+            }
             return either
         }
     }

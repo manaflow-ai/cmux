@@ -228,7 +228,7 @@ final class CEFRuntime {
     /// The off-main library load; every concurrent first tab awaits it.
     private(set) var loadTask: Task<Result<CEFLoadedLibrary, BootError>, Never>?
     /// The keychain step of the first start (``CEFKeychainMigration``), off the main thread beside the framework load.
-    private var keychainTask: Task<CEFKeychainMigration.Outcome?, Never>?
+    private var keychainTask: Task<CEFKeychainMigration.Outcome, Never>?
     /// What the keychain step found, read when Chromium's switches are made (``applyNoKeychain(_:to:)``).
     private var keychainOutcome: CEFKeychainMigration.Outcome?
     /// Whether the running Chromium keeps its key in the mock keychain (a public constant): set when it starts,
@@ -313,16 +313,14 @@ final class CEFRuntime {
 
     /// Prepares cmux's own Safe Storage item before `CefInitialize` (``CEFKeychainMigration``): never a prompt, and
     /// nothing at all in a build on the mock keychain or with memory-only stores.
-    private func beginKeychainStep(environment: [String: String]) -> Task<CEFKeychainMigration.Outcome?, Never> {
+    func prepareKeychain(environment: [String: String]) -> Task<CEFKeychainMigration.Outcome, Never>? {
+        guard state != .ready, startError() == nil, let loginKeychain = stores.loginKeychain else { return nil }
+        if let keychainTask { return keychainTask }
         let bundle = Bundle.main.bundleIdentifier
+        guard !CEFSwitches.current(forkAPIVersion: 0, bundleIdentifier: bundle, environment: environment).useMockKeychain else { return nil }
+        CEFStartSteps.shared.point("keychain_scheduled")
         let item = CEFKeychainItem.forApplication(bundleIdentifier: bundle)
-        let mock = CEFSwitches.current(forkAPIVersion: 0, bundleIdentifier: bundle, environment: environment).useMockKeychain
-        let root = storage.root
-        let loginKeychain = stores.loginKeychain
-        let task = Task.detached(priority: .userInitiated) { () -> CEFKeychainMigration.Outcome? in
-            guard !mock, let loginKeychain else { return nil }
-            return CEFKeychainMigration.prepare(item: item, profileRoot: root, keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
-        }
+        let task = CEFKeychainMigration.prepareForStartup(item: item, root: storage.root, keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
         keychainTask = task
         return task
     }
@@ -438,13 +436,13 @@ final class CEFRuntime {
             loadTask = task
         }
         CEFStartSteps.shared.point("start_called")
-        let keychain = keychainTask ?? beginKeychainStep(environment: environment)
+        let keychain = prepareKeychain(environment: environment)
         let prep = beginLaunchPrep()
         // A utility-priority preload may still be running; the await below
         // raises its priority to this task's.
         let loaded = await task.value
         CEFStartSteps.shared.point("map_done")
-        if let outcome = await keychain.value {
+        if let outcome = await keychain?.value {
             keychainOutcome = outcome
             logger.notice("keychain item: \(String(describing: outcome), privacy: .public)")
         }

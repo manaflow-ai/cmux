@@ -41,8 +41,11 @@ struct CEFLaunchPrefetchTests {
         let prefetch = CEFLaunchPrefetch(locate: { Self.layout }, read: { reads.read($0) })
         prefetch.start(on: Self.work) { true }
         await Self.drain()
+        var preparations = 0
         #expect(reads.onMain == [false], "the framework was not read once, off the main thread")
-        #expect(prefetch.initializeGate(firstFrame) == nil, "CefInitialize still waits for the first frame the page is part of")
+        #expect(prefetch.initializeGate(firstFrame) { preparations += 1 } == nil)
+        await Self.mainTurn()
+        #expect(preparations == 1)
     }
 
     /// A launch whose last quit saved no page (Home, a terminal) reads nothing and keeps the first-frame gate.
@@ -52,7 +55,7 @@ struct CEFLaunchPrefetchTests {
         prefetch.start(on: Self.work) { false }
         await Self.drain()
         #expect(reads.onMain.isEmpty, "a launch with no saved page read Chromium's framework")
-        #expect(prefetch.initializeGate(firstFrame) === firstFrame, "a launch with no saved page dropped the first-frame gate")
+        #expect(prefetch.initializeGate(firstFrame) { Issue.record("unexpected restore preparation") } === firstFrame)
     }
 
     /// The engine asked before the lane answered and the last quit saved no page: the gate opens with the first frame,
@@ -60,7 +63,7 @@ struct CEFLaunchPrefetchTests {
     @Test func anUnansweredLaneWithNoSavedPageOpensWithTheFirstFrame() async {
         let firstFrame = Self.gate()
         let prefetch = CEFLaunchPrefetch(locate: { Self.layout }, read: { _ in })
-        let gate = try! #require(prefetch.initializeGate(firstFrame))
+        let gate = try! #require(prefetch.initializeGate(firstFrame) { Issue.record("unexpected restore preparation") })
         prefetch.start(on: Self.work) { false }
         await Self.drain()
         await Self.mainTurn()
@@ -74,13 +77,16 @@ struct CEFLaunchPrefetchTests {
     @Test func anUnansweredLaneThatFindsASavedPageOpensTheGateBeforeTheFirstFrame() async {
         let firstFrame = Self.gate()
         let prefetch = CEFLaunchPrefetch(locate: { Self.layout }, read: { _ in })
-        let gate = try! #require(prefetch.initializeGate(firstFrame))
+        var preparations = 0
+        let gate = try! #require(prefetch.initializeGate(firstFrame) { preparations += 1 })
         #expect(!gate.isOpen)
+        #expect(preparations == 0)
         prefetch.start(on: Self.work) { true }
         await Self.drain()
         await Self.mainTurn()
         #expect(gate.isOpen, "a restored chat's CefInitialize still waited for the first frame")
         #expect(!firstFrame.isOpen)
+        #expect(preparations == 1)
     }
 
     /// One main-queue turn: the lane's answer reaches the main thread through `MainDelivery`.
