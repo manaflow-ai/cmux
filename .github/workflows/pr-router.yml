@@ -216,7 +216,17 @@ jobs:
             exit 0
           fi
           ./scripts/ci/install-actionlint.sh
-          python3 -I scripts/ci/workflow_start_lint.py --actionlint "$RUNNER_TEMP/actionlint" --base HEAD^1
+          # A finding the change adds fails the route (exit 1). A lint that cannot finish inside its bound (124) or
+          # cannot run (2) judged nothing: the route goes on and posts cmux/land-tier, and workflow-file-lint.yml (every
+          # head that touches .github/) gives the verdict on its own check. On 2026-12-09 cmux#78407's ready-to-land
+          # router run timed out here linting all 348 workflows, the route never ran, nothing posted the land tier
+          # and the land queue waited on it; the lint now reads only the workflows the change reaches.
+          rc=0
+          timeout 90 python3 -I scripts/ci/workflow_start_lint.py --actionlint "$RUNNER_TEMP/actionlint" --base HEAD^1 || rc=$?
+          if [[ "$rc" == 1 ]]; then exit 1; fi
+          if [[ "$rc" != 0 ]]; then
+            echo "::warning title=workflow start lint::no verdict here (exit $rc), workflow-file-lint.yml gives it"
+          fi
       # The route step's previous-head reads (Actions runs, cmux/land-tier, compares) on the job token draw on the
       # repository's REST hour, which ran dry within minutes of each reset on 2026-11-28 (run 46159124593, 15:18Z:
       # "rate-limited until 15:55Z"); an unread answer keeps the affected landing tier, so 50 of 61 heavy update-branch
