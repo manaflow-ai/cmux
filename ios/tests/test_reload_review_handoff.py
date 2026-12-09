@@ -44,6 +44,7 @@ case "$1" in
   status) [[ "${FAKE_STATUS_FAIL:-0}" == 1 ]] && { echo 'cmux-ci: controller unreachable' >&2; exit 69; }
           cat "$FAKE_LOG/status.json" ;;
   publish-hq) exit 0 ;;
+  hq-root) [[ -n "${FAKE_HQ_ROOT:-}" ]] && printf '%s\trelease\tthe installed hq-tools release\n' "$FAKE_HQ_ROOT" ;;
   *) exit 9 ;;
 esac
 '''
@@ -91,7 +92,7 @@ class HandoffHarness(unittest.TestCase):
         end = text.index('\nif [[ "$REVIEW" -eq 1 ]]; then\n  review_resolve_phones')
         return text[start:end]
 
-    def handoff(self, phones=1, wait='', **env):
+    def handoff(self, phones=1, wait='', verify_remote=None, **env):
         targets = ' '.join(f'"0000814{i}-0000FA4E0000D0E0\tPhone{i} (iPhone17,4, 0000814{i}-0000FA4E0000D0E0)"'
                            for i in range(phones))
         script = ('set -uo pipefail\n'
@@ -101,7 +102,7 @@ class HandoffHarness(unittest.TestCase):
                   'review_phone_result() { REVIEW_PHONE_STATUS+="${REVIEW_PHONE_STATUS:+$\'\\n  \'}$1"; }\n'
                   + self.functions() +
                   f'\nREVIEW_TARGETS=({targets})\nREVIEW_IOS_RELOAD=("{self.bin}/ios-reload")\n'
-                  f'REVIEW_VERIFY_REMOTE="{self.bin}/verify-remote.sh"\n'
+                  f'REVIEW_VERIFY_REMOTE="{verify_remote or self.bin / "verify-remote.sh"}"\n'
                   'review_fleet_handoff; exit $?\n')
         run_env = {**os.environ, 'HOME': str(self.home), 'PATH': f'{self.bin}:/usr/bin:/bin',
                    'CMUX_CI': str(self.bin / 'cmux-ci'), 'FAKE_LOG': str(self.log), 'FAKE_STATE': str(self.state),
@@ -167,6 +168,21 @@ class ReviewReadyReportsRealJobStates(HandoffHarness):
         self.assertIn('installed, signed in (verify-iphone-auth PASS)', result.stdout)
         self.assertIn('fleet simulator, signed in (agent account)', result.stdout)
         self.assertNotIn('Resume', result.stdout)
+
+    def test_a_pruned_hq_tools_release_is_resolved_again_through_current(self):
+        # ws-cellular-fix, 2026-12-08: the versioned hq-tools path found at the start was pruned by an hq-tools
+        # update during the fleet wait, and the simulator check ran a file that no longer existed.
+        self.status([DONE_MAC, {'id': IOS_JOB, 'state': 'done', 'worker': 'aws-m4pro-2'}])
+        tools = Path(self.tmp.name) / 'hq-tools'
+        live = tools / 'versions' / ('2' * 40)
+        (live / 'scripts').mkdir(parents=True)
+        shutil.copy2(self.bin / 'verify-remote.sh', live / 'scripts/verify-remote.sh')
+        (tools / 'current').symlink_to(live.relative_to(tools))
+        pruned = tools / 'versions' / ('1' * 40) / 'scripts/verify-remote.sh'
+        result = self.handoff(FAKE_RC='0', verify_remote=pruned, FAKE_HQ_ROOT=str(live))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f'{tools}/current/scripts/verify-remote.sh', result.stdout)
+        self.assertIn('fleet simulator, signed in (agent account)', result.stdout)
 
     def test_a_status_read_that_fails_is_resumable_not_blocked(self):
         # cmux-ci status failed (controller restart) and neither job has a terminal receipt: nothing is known to

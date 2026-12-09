@@ -208,7 +208,7 @@ class FleetToolDiscoveryTests(unittest.TestCase):
     def resolve(self, layout, explicit=False, ios_dev=False, cmux_ci=True):
         text = RELOAD.read_text()
         funcs = ''.join(re.search(r'\n(%s\(\) \{\n.*?\n\})\n' % n, text, re.S).group(1) + '\n'
-                        for n in ('review_cmux_ci', 'review_resolve_fleet_tools'))
+                        for n in ('review_cmux_ci', 'review_resolve_fleet_tools', 'review_resolve_verify_remote'))
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             home = root / 'home'

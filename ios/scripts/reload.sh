@@ -685,13 +685,45 @@ review_resolve_fleet_tools() {
       fi
     done
   fi
-  for candidate in ${candidates[@]+"${candidates[@]}"}; do
+  review_resolve_verify_remote ${candidates[@]+"${candidates[@]}"}
+  [[ "${#REVIEW_IOS_RELOAD[@]}" -gt 0 ]]
+}
+
+# verify-remote.sh from the first candidate that has it. An installed hq-tools release is named by its stable
+# `current` link, not its versioned directory: hq-tools updates prune old versions, and a --review run waits on
+# the fleet for up to 30 min per phone, so a versioned path taken at the start was gone by the simulator check
+# (ws-cellular-fix, 2026-12-08: ".../hq-tools/versions/0990212.../scripts/verify-remote.sh: No such file").
+review_resolve_verify_remote() {
+  local candidate stable
+  REVIEW_VERIFY_REMOTE=""
+  for candidate in "$@"; do
+    if [[ "$candidate" == */hq-tools/versions/* ]]; then
+      stable="${candidate%%/versions/*}/current"
+      if [[ -x "$stable/scripts/verify-remote.sh" ]]; then
+        REVIEW_VERIFY_REMOTE="$stable/scripts/verify-remote.sh"
+        return 0
+      fi
+    fi
     if [[ -x "$candidate/scripts/verify-remote.sh" ]]; then
       REVIEW_VERIFY_REMOTE="$candidate/scripts/verify-remote.sh"
-      break
+      return 0
     fi
   done
-  [[ "${#REVIEW_IOS_RELOAD[@]}" -gt 0 ]]
+  return 1
+}
+
+# Re-resolve verify-remote.sh right before it runs when the path found at the start is gone.
+review_refresh_verify_remote() {
+  [[ -n "$REVIEW_VERIFY_REMOTE" && -x "$REVIEW_VERIFY_REMOTE" ]] && return 0
+  local cmux_ci candidate candidates=()
+  cmux_ci="$(review_cmux_ci)"
+  [[ -n "${CMUX_HQ_ROOT:-}" ]] && candidates+=("$CMUX_HQ_ROOT")
+  if [[ -n "$cmux_ci" ]]; then
+    while IFS=$'\t' read -r candidate _; do
+      [[ -n "$candidate" ]] && candidates+=("$candidate")
+    done < <("$cmux_ci" hq-root 2>/dev/null || true)
+  fi
+  review_resolve_verify_remote ${candidates[@]+"${candidates[@]}"}
 }
 
 REVIEW_SIM_STATUS=""
@@ -866,6 +898,7 @@ review_mac_status() {
 # signs in with the shared agent account, records it, takes a screenshot, deletes
 # the simulator and prints the local evidence directory. Nothing opens on this Mac.
 review_fleet_simulator() {
+  review_refresh_verify_remote
   local verify="$REVIEW_VERIFY_REMOTE" evidence
   if [[ -z "$verify" ]]; then
     REVIEW_SIM_STATUS="BLOCKED: no verify-remote.sh found (CMUX_HQ_ROOT, or the hq checkout or hq-tools release cmux-ci hq-root names)"
