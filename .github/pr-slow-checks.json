@@ -4,14 +4,14 @@
   "checks": {
     "transcript-replay per-kind (report only)": {
       "class": "post_merge",
-      "status": "moved",
+      "status": "queued",
       "workflow": "transcript-replay-perf-report.yml",
       "p50_s": 316,
       "p90_s": 1055,
       "n": 88,
       "why": "its header says it never fails a pull request and perf never blocks a merge; nightly perf benches keep the series",
       "owner": "rfd-lead-ci-v2",
-      "after_merge": "push to feat-cmux-next for the same paths (transcript-replay-perf-report.yml push trigger); pr_router.json post_merge_only keeps it off pull requests"
+      "after_merge": "push to feat-cmux-next for the same paths (transcript-replay-perf-report.yml push trigger); pr_router.json post_merge_only keeps it off pull requests: landed in manaflow-ai/cmux-infra#2939, here with the next ci-infra pin bump, then status moved"
     },
     "cmux-next fast gates / compile (changed cmux-tui crates)": {
       "class": "gate_allowed",
