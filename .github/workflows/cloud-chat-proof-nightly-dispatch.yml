@@ -1,3 +1,4 @@
+# Base-red claim: keep the nightly matrix self-contained and its API fallback available.
 name: Cloud chat proof nightly dispatcher
 
 # Leo 2026-11-08: "he creates a new workspace ... he selects the cloud button ... He can just start up Opus or
