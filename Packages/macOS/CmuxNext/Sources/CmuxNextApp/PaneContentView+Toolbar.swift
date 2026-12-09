@@ -6,8 +6,7 @@ import AppKit; import CmuxNextTabs
 extension PaneContentView {
     func installToolbar(replacing old: PaneToolbar?) {
         // Pins to a browser's band name the toolbar: they are made again for the new one.
-        let pinned = isBandActive
-        if pinned { releaseBand() }
+        let pinned = isBandActive; if pinned { releaseBand() }
         old?.view.removeFromSuperview()
         if let view = toolbar?.view { addSubview(view, positioned: .above, relativeTo: stripView); view.strip = stripView }
         if pinned { updateBand() }
@@ -17,6 +16,7 @@ extension PaneContentView {
     /// The trailing controls' width beside a strip `shown` tall (`layout()` hides it with the strip); `sharing`: beside a chat's tools in the row.
     func toolbarWidth(shown: CGFloat, sharing: Bool = false) -> CGFloat { shown > 0 ? toolbar?.view.paneWidth(in: bounds.width, sharing: sharing) ?? 0 : 0 }
 
+    func setPaneTouchesWindowTrailingEdge(_ touches: Bool) { stripView.touchesWindowTrailingEdge = touches }
     func setPaneShownZoomed(_ zoomed: Bool) { if zoomed, zoomIndicator == nil { zoomIndicator = PaneZoomIndicatorView(model: stripView.model) }; zoomIndicator?.show(zoomed: zoomed, controls: toolbar) } // the first shown zoom makes it (`layoutAgentTag` adds it)
 
     /// The trailing controls' constraints beside a strip pinned to a browser's band.

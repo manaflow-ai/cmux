@@ -40,6 +40,9 @@ public final class TabStripView: NSView {
 
     /// Empty strip space in the window's top row acts as a titlebar (`actsAsTitlebar`).
     public var dragsWindowFromEmptySpace = true
+    /// The pane touches the window's trailing edge (`PaneContentChrome.setPaneTouchesWindowTrailingEdge`): only then does
+    /// a top-row strip keep the window its drag room past + (`titlebarTrailingRoom`). True until the layout says.
+    public var touchesWindowTrailingEdge = true { didSet { if touchesWindowTrailingEdge != oldValue { needsLayout = true; superview?.needsLayout = true } } }
     /// The + button's tooltip ("New Tab"); nil: none.
     public var newTabToolTip: String? {
         get { newTabButton.themedToolTip }
