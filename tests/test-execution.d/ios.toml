@@ -250,6 +250,10 @@ path = "tests/test_ios_testflight_archive_log.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_asc_assign_group_retries_not_found.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_testflight_assignment_after_upload.py"
 lane = "linux-guard"
 
