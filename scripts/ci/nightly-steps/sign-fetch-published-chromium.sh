@@ -6,7 +6,10 @@
 #   sign-fetch-published-chromium.sh start|join|fetch <out-dir>
 #
 # `fetch` copies "Chromium Embedded Framework.framework" out of the DMG the feed serves now (the newest item's
-# full archive in $CHANNEL_FEED_BASE's feed for $NIGHTLY_VARIANT) into <out-dir>. sign-cef.sh puts that copy in the new app in place of its
+# full archive in $CHANNEL_FEED_BASE's feed for $NIGHTLY_VARIANT) into <out-dir>. It also copies the
+# on-demand runtime pin only from a verified Developer ID app of this channel and team. The pin
+# is sealed in that app's signature; cef-runtime-pack.sh compares the remote pin with it before
+# signing another app that reuses the pack. sign-cef.sh puts the framework copy in place of its
 # fresh signature only when both are the same code signed by the same signer, so while the Chromium engine
 # (cef-manifest.json) is unchanged every build ships the same framework bytes and each Sparkle delta leaves the
 # 270 MB framework out (Lawrence, relayed by Leo: "if chromium version doesn't change, update doesnt have to
@@ -21,6 +24,8 @@ state="$out.state"
 background_build="$(dirname "$0")/../background_build.py"
 case "$mode" in
   start)
+    # A reused runner slot must not hand a pin from an earlier job to this signer.
+    rm -rf "$out"
     python3 "$background_build" start --state "$state" published-chromium -- bash "$0" fetch "$out" ||
       echo "could not start the published Chromium framework fetch"
     exit 0 ;;
@@ -70,13 +75,31 @@ mkdir "$mnt"
 hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$work/app.dmg" ||
   skip "could not attach $dmg_url"
 attached=1
-framework=""
-for candidate in "$mnt"/*.app/Contents/Frameworks/"Chromium Embedded Framework.framework"; do
-  if [[ -d "$candidate" ]]; then framework="$candidate"; break; fi
+app=""
+for candidate in "$mnt"/*.app; do
+  if [[ -d "$candidate" ]]; then app="$candidate"; break; fi
 done
-[[ -n "$framework" ]] || skip "$dmg_url has no Chromium Embedded Framework.framework"
-# Copied aside and moved into place, so <out-dir> never holds half a framework.
-ditto "$framework" "$work/copy/Chromium Embedded Framework.framework" || skip "could not copy the framework"
+[[ -n "$app" ]] || skip "$dmg_url has no app"
+mkdir "$work/copy"
+framework="$app/Contents/Frameworks/Chromium Embedded Framework.framework"
+if [[ -d "$framework" ]]; then
+  ditto "$framework" "$work/copy/Chromium Embedded Framework.framework" || skip "could not copy the framework"
+fi
+prior_pin="$app/Contents/Resources/cef-runtime.json"
+if [[ -f "$prior_pin" && ! -L "$prior_pin" && -n "${CHANNEL_BUNDLE_ID:-}" ]] &&
+  /usr/bin/codesign --verify --strict "$app" >/dev/null 2>&1; then
+  signature="$(/usr/bin/codesign -dv --verbose=2 "$app" 2>&1 || true)"
+  if grep -Fxq "Identifier=$CHANNEL_BUNDLE_ID" <<< "$signature" &&
+    grep -Fxq 'TeamIdentifier=7WLXT3NR37' <<< "$signature"; then
+    cp "$prior_pin" "$work/copy/cef-runtime.json"
+  else
+    echo "no trusted Chromium runtime pin: published app has another identity" >&2
+  fi
+elif [[ -f "$prior_pin" ]]; then
+  echo "no trusted Chromium runtime pin: published app signature did not verify" >&2
+fi
+[[ -n "$(ls -A "$work/copy")" ]] || skip "$dmg_url has neither a reusable framework nor a trusted runtime pin"
+# Copied aside and moved into place, so <out-dir> never holds a partial result.
 rm -rf "$out"
 mv "$work/copy" "$out"
-echo "fetched the published Chromium framework of $dmg_url into $out"
+echo "fetched the verified Chromium reuse inputs of $dmg_url into $out"
