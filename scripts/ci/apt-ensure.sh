@@ -72,8 +72,35 @@ fi
 echo "apt-ensure: installing ${missing[*]}"
 export DEBIAN_FRONTEND=noninteractive
 # 9>&-: a service a package starts must not inherit the lock and hold it after this script ends.
-${as_root[@]+"${as_root[@]}"} apt-get update 9>&- || echo "apt-ensure: apt-get update failed; trying the install with the current lists" >&2
-${as_root[@]+"${as_root[@]}"} apt-get install -y "${missing[@]}" 9>&-
+# A mirror that stalls mid-download used to hang apt-get until the step's 5-minute timeout killed the job (cmux#77422,
+# jobs 147536483084 and 147566106785, 2026-12-08: both stopped after the last index Get). Bound every apt-get: a
+# 20 s network timeout, 3 retries, and a hard `timeout` per attempt, with a second attempt of each.
+# The mirror swap: apt-retry.sh beside this file (bounded calls, and a stalled or unreachable archive replaced by
+# the next mirror, including a runner image's own mirror+file list). A bounded retry against the same stalled mirror
+# only failed later (cmux#77041, #77030 twice, #77032 on 2026-12-08). A copy without apt-retry.sh runs the bounded
+# attempts below, as before.
+retry="$(dirname "${BASH_SOURCE[0]}")/apt-retry.sh"
+if [ -f "$retry" ]; then
+  bash "$retry" -y "${missing[@]}" 9>&- || true
+else
+  apt_opts=(-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=3)
+  bounded() {
+    local limit="$1"; shift
+    if command -v timeout >/dev/null 2>&1; then timeout -k 5 "$limit" "$@"; else "$@"; fi
+  }
+  updated=0
+  for attempt in 1 2; do
+    if bounded 50 ${as_root[@]+"${as_root[@]}"} apt-get "${apt_opts[@]}" update 9>&-; then updated=1; break; fi
+    echo "apt-ensure: apt-get update attempt $attempt failed or timed out" >&2
+  done
+  [ "$updated" -eq 1 ] || echo "apt-ensure: apt-get update failed; trying the install with the current lists" >&2
+  installed=0
+  for attempt in 1 2; do
+    if bounded 80 ${as_root[@]+"${as_root[@]}"} apt-get "${apt_opts[@]}" install -y "${missing[@]}" 9>&-; then installed=1; break; fi
+    echo "apt-ensure: apt-get install attempt $attempt failed or timed out" >&2
+  done
+  [ "$installed" -eq 1 ] || true
+fi
 
 still=()
 while IFS= read -r package; do still+=("$package"); done < <(missing_packages "${missing[@]}")

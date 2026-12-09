@@ -325,6 +325,9 @@ export function LiveDemo({ label }: { label: string }) {
       // 5. An agent in another workspace needs you: its row lights up.
       set((d) => {
         d.workspaces.api.ring = true;
+        const p = d.workspaces.api.panes[0];
+        p.ring = true;
+        if (p.tabs[0].kind === "terminal") p.tabs[0].unread = true;
         term(d, "api", "t-agent").lines.push(...AGENT_ASK);
       });
       await wait(900);
@@ -337,6 +340,9 @@ export function LiveDemo({ label }: { label: string }) {
       await wait(900);
       await move({ x: 600, y: 520 });
       set((d) => {
+        const p = d.workspaces.api.panes[0];
+        p.ring = false;
+        if (p.tabs[0].kind === "terminal") p.tabs[0].unread = false;
         const t = term(d, "api", "t-agent");
         t.lines.splice(t.lines.length - AGENT_ASK.length, AGENT_ASK.length);
         t.lines.push(
@@ -396,13 +402,20 @@ export function LiveDemo({ label }: { label: string }) {
       });
       await wait(1300);
 
-      // 8. Back to the web app, then loop.
+      // 8. Back to the web app, group the dev tabs, then loop.
       await move("ws-web", 0.35, 0.5);
       await click();
       set((d) => {
         d.ws = "web";
       });
-      await wait(1800);
+      await wait(700);
+      set((d) => {
+        const p = d.workspaces.web.panes[1];
+        if (!p) return;
+        p.groups = [{ id: "dev", name: "Dev", color: "green" }];
+        for (const t of p.tabs) t.group = "dev";
+      });
+      await wait(1400);
       set((d) => {
         d.leaving = true;
         d.cursor.shown = false;

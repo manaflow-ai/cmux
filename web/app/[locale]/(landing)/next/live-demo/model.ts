@@ -10,18 +10,22 @@ export type TerminalTab = {
   kind: "terminal";
   id: string;
   title: string;
+  group?: string;
   lines: Line[];
   /** What the user is typing at the prompt (shown after `prompt`). */
   input: string;
   prompt: string;
   /** Hide the prompt row while a program owns the screen. */
   busy?: boolean;
+  /** Unread notification dot in the tab pill (`TabUnreadMark`). */
+  unread?: boolean;
 };
 
 export type BrowserTab = {
   kind: "browser";
   id: string;
   title: string;
+  group?: string;
   url: string;
   /** Text typed into the address bar while it has focus. */
   typing: string | null;
@@ -33,6 +37,7 @@ export type NewTab = {
   kind: "newtab";
   id: string;
   title: string;
+  group?: string;
   /** Text typed into the box. */
   typing: string;
   /** What is typed is a question: the agent chat it starts loads behind the box while it is typed. */
@@ -47,6 +52,7 @@ export type AgentTab = {
   kind: "agent";
   id: string;
   title: string;
+  group?: string;
 };
 
 export type Tab = TerminalTab | BrowserTab | NewTab | AgentTab;
@@ -63,12 +69,24 @@ export type ListRow = {
 /** The window's logical size when it is not the stage's 1100x720 (it is scaled to fit). */
 export type Frame = { w: number; h: number; sidebarW: number };
 
+export type TabGroupColor = "green" | "blue" | "orange" | "purple" | "red" | "yellow" | "cyan" | "pink" | "grey";
+
+export type TabGroup = {
+  id: string;
+  name: string;
+  color: TabGroupColor;
+  collapsed?: boolean;
+};
+
 export type Pane = {
   id: string;
   tabs: Tab[];
+  groups?: TabGroup[];
   active: number;
   /** Column width in stage px. */
   width: number;
+  /** Unread notification attention ring around the pane content (`PaneOverlayView`). */
+  ring?: boolean;
 };
 
 export type Workspace = {
@@ -203,7 +221,7 @@ export function calYear(year: number, today: [number, number]): Line[] {
         if (i) plain += "  ";
         for (const [t, hi] of mm[r]) {
           if (hi) {
-            segs.push({ t: plain }, { t, c: "#0d1116", bg: "#e6edf3" });
+            segs.push({ t: plain }, { t, c: "#0d1116", bg: "#eef2f7" });
             plain = "";
           } else plain += t;
         }
@@ -252,6 +270,9 @@ export const GIT_HELP: Line[] = [
   "         the preceding -C <path>. If <path> is present but empty,",
   '         e.g.  -C "", then the current working directory is left',
   "         unchanged.",
+  "",
+  "         This option affects options that expect path name like",
+  "         --git-dir and --work-tree in that their interpretations of",
 ];
 
 export const DEV_OUTPUT: Line[] = [

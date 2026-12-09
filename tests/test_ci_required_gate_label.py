@@ -41,6 +41,8 @@ GATE_LABEL = "cmux-gcp-gate-jit-x64"
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 GATE_OPERAND = "vars.CI_GATE_SKIP_FLEET != '1' && '" + GATE_LABEL + "' || "
 GATE_VALUE = FORK_BRANCH + "'" + GATE_LABEL + "' }}"
+FORK_HEAD_OPERAND = ("startsWith(github.event_name, 'pull_request') && "
+                     "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || ")
 # (workflow file, job) -> the required check it reports, or the required check it gates (a job the reporting
 # job needs: the check cannot start before it ends).
 GATE_JOBS = {
@@ -138,7 +140,10 @@ class RequiredGateLabelTest(unittest.TestCase):
                 continue
             with self.subTest(workflow=name, job=job_id, check=check):
                 value = runs_on(load(name)["jobs"][job_id])
-                self.assertEqual(value, POOL_VALUE if (name, job_id) in POOL_JOBS else GATE_VALUE)
+                want = POOL_VALUE if (name, job_id) in POOL_JOBS else GATE_VALUE
+                # A pull_request_target workflow sends a fork head to GitHub-hosted first (test_ci_fork_runner_routing
+                # test_a_pull_request_target_fork_head_takes_github_hosted_first); the label after it is unchanged.
+                self.assertIn(value, {want, want.replace(FORK_BRANCH, FORK_BRANCH + FORK_HEAD_OPERAND, 1)})
 
     def test_a_staged_job_keeps_the_admitted_selector_until_its_step(self) -> None:
         for (name, job_id), step in sorted(STAGED.items()):

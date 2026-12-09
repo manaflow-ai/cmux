@@ -5170,6 +5170,8 @@
         }
       },
       "demosTitle": "使用例",
+      "demosPrevious": "前へ",
+      "demosNext": "次へ",
       "demos": {
         "columns": {
           "caption": "カラムは横にスクロールし、それぞれの幅を保ちます。",

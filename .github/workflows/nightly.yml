@@ -2430,8 +2430,18 @@ jobs:
 
       - name: Pause before attesting again
         if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
-        timeout-minutes: 16
-        run: sleep 900
+        # A fixed 15 min was not enough: run 47972178136 (1c88fdfdf, 12-08) was refused at 02:43Z and again at
+        # 02:58Z, inside the same rate-limit hour, and the built NIGHTLY failed. The repo's budget wait
+        # (gh_budget_wait.sh --reserve, which honors the job's deadline) holds until the job token's core budget is
+        # back; when it returns at once (the budget reads healthy or is unreadable), the old 15 min pause stands.
+        timeout-minutes: 42
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: "2400"
+        run: |
+          started=$SECONDS
+          bash scripts/ci/gh_budget_wait.sh --reserve 100 || true
+          if (( SECONDS - started < 60 )); then sleep 900; fi
 
       - name: Attest immutable SSH daemon assets (again)
         if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
