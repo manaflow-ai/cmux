@@ -264,6 +264,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       asset_sha256: ${{ steps.asset.outputs.asset_sha256 }}
+      app_artifact_id: ${{ steps.keep-app.outputs.artifact-id }}
     steps:
       # The zip comes from the public release download URL, not the REST API: the 11-29 02:10Z
       # published proofs (runs 46214572389, 46214575449) found the installation budget spent, and
@@ -296,6 +297,7 @@ jobs:
           echo "Pinned cmux-NEXT-DEV.zip sha256:$sha" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the pinned NEXT DEV zip for the proof jobs
+        id: keep-app
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cloud-chat-proof-published-app
@@ -714,13 +716,13 @@ jobs:
         if: env.CMUX_PROOF_BUILD == 'published' && steps.app-fetch.outputs.from == '' && steps.app-artifact.outcome != 'success'
         env:
           GH_TOKEN: ${{ github.token }}
+          # The resolve job's upload step output: this run is not listed over REST on github.token.
+          id: ${{ needs.resolve.outputs.app_artifact_id }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/published"
           mkdir -p "$dir"
           part="$dir/artifact.zip"
-          id="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=cloud-chat-proof-published-app" \
-            -q '.artifacts[0].id')"
           for attempt in 1 2 3 4 5 6 7 8; do
             if [ -s "$part" ] && python3 -I -m zipfile -t "$part" > /dev/null 2>&1; then break; fi
             if [ "$attempt" -eq 8 ]; then

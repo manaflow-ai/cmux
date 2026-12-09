@@ -3,6 +3,9 @@
 import json
 import os
 import re
+import os as _os, sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "scripts", "ci"))
+import gh_expressions as gh  # noqa: E402
 from pathlib import Path
 import sys
 import tarfile
@@ -764,7 +767,7 @@ def evaluate(expression, context):
     text = expression.strip()
     # A template (`a-${{ x }}${{ y }}`, #62221's ready_for_review group) is its literal text with each
     # expression's value in place, the way Actions renders one.
-    parts = re.split(r"\$\{\{(.*?)\}\}", text, flags=re.S)
+    parts = gh.EXPRESSION.split(text)
     if len(parts) > 3 or (len(parts) == 3 and (parts[0] or parts[2])):
         out = []
         for i, part in enumerate(parts):

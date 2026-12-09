@@ -23,6 +23,9 @@ import math
 import os
 import platform
 import re
+import os as _os, sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "scripts", "ci"))
+import gh_expressions as gh  # noqa: E402
 import signal
 import subprocess
 import sys
@@ -2623,8 +2626,8 @@ class PipelineTest(unittest.TestCase):
                 wf = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
                 self.assertIn("pull_request", wf.get("on", wf.get(True)))
                 # An agent gate (#67787) may wrap it: `${{ (<agent author>) && (<the condition>) }}`.
-                cond = re.sub(r"^\$\{\{ \(!startsWith\(github\.event_name, 'pull_request'\) \|\| \(.*?\)\)\) && \(",
-                              "${{ ", wf["jobs"][job]["if"])
+                inner = gh.STRIPPED.fullmatch(wf["jobs"][job]["if"]).group(1)
+                cond = "${{ " + re.sub(r"^\(!startsWith\(github\.event_name, 'pull_request'\) \|\| \(.*?\)\)\) && \(", "", inner)
                 self.assertTrue(cond.startswith(
                     "${{ (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') && "),
                     wf["jobs"][job]["if"])

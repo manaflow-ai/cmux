@@ -14,6 +14,9 @@ import io
 import os
 import struct
 import re
+import os as _os, sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "scripts", "ci"))
+import gh_expressions as gh  # noqa: E402
 import subprocess
 import sys
 import tempfile
@@ -1095,7 +1098,7 @@ python3() {
         wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-hot-verify.yml").read_text())
         step = next(s for s in wf["jobs"]["publish"]["steps"] if s.get("name") == "Post the proof record")
         # 2026-11-28, cmux#62400: the pool's token alone (pull_requests: read) was refused, and nothing said so.
-        posters = re.findall(r"\$\{\{.*?\}\}", step["env"]["POST_TOKENS"])
+        posters = ["${{" + body + "}}" for body in gh.EXPRESSION.findall(step["env"]["POST_TOKENS"])]
         # The first poster is a cmux-bot App token minted with issues: write (the record is an issue comment), by
         # step id rather than one pinned name: cmux#65745 moved it to its own step and this test kept the old id.
         first = re.fullmatch(r"\$\{\{ steps\.([\w-]+)\.outputs\.token \}\}", posters[0])

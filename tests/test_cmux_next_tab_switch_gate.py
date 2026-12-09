@@ -12,6 +12,9 @@ import re
 import shutil
 import subprocess
 import sys
+import os as _os, sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "scripts", "ci"))
+import gh_expressions as gh  # noqa: E402
 import tarfile
 import tempfile
 import unittest
@@ -378,7 +381,7 @@ def verdict_script():
         if line.strip() and not line.startswith(" " * 10):
             break
         body.append(line[10:])
-    return re.sub(r"\$\{\{[^}]*\}\}", "1", "\n".join(body)) + "\n"
+    return gh.EXPRESSION.sub(lambda _m: "1", "\n".join(body)) + "\n"
 
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

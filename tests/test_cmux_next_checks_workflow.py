@@ -21,6 +21,9 @@ import shutil
 import signal
 import subprocess
 import sys
+import os as _os, sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "scripts", "ci"))
+import gh_expressions as gh  # noqa: E402
 import tempfile
 import time
 import unittest
@@ -4777,7 +4780,7 @@ esac
                 fake = root / "python3"
                 fake.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$ARGS_FILE"\n')
                 fake.chmod(0o755)
-                script = re.sub(r"\$\{\{.*?\}\}", tmp, step["run"])
+                script = gh.EXPRESSION.sub(lambda _m: tmp, step["run"])
                 env = git_fixture_env.fixture_env({"PATH": tmp, "RUNNER_TEMP": tmp,
                       "ARGS_FILE": str(root / "args"), "FFI_REPIN": repin})
                 subprocess.run(["/bin/bash", "-eu", "-c", script], env=env, check=True,

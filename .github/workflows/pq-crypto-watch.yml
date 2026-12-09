@@ -14,6 +14,10 @@ on:
   push:
     branches: [feat-cmux-next]
     paths: [.github/workflows/pq-crypto-watch.yml]
+  # A change to this file runs on its pull request too, so it never first fails after the merge.
+  pull_request:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/pq-crypto-watch.yml]
 
 permissions: {}
 

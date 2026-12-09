@@ -5,6 +5,9 @@ network, no git). Run: python3 -I scripts/cmux-next/tests/test_perf_cron.py (not
 since lifted)."""
 import argparse, contextlib, datetime, hashlib, importlib.util, io, json, os, re, subprocess, tempfile, threading, time, unittest, urllib.error, urllib.request
 from unittest import mock
+import os as _os, sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "..", "..", "scripts", "ci"))
+import gh_expressions as gh  # noqa: E402
 # tests/git_fixture_env.py, loaded by path (`python3 -I` puts no script folder on sys.path): it drops inherited
 # GIT_DIR / GIT_INDEX_FILE / GIT_CONFIG redirects and turns off git's background maintenance in temp repos.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -2105,7 +2108,9 @@ class WebUiTests(unittest.TestCase):
         import re
         root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
         wf = open(os.path.join(root, ".github", "workflows", "cmux-next-perf-budgets.yml")).read()
-        cond = re.search(r"- name: Install Rust\n\s+if: \$\{\{ (.+?) \}\}", wf)
+        at = re.search(r"- name: Install Rust\n\s+if: (?=\$)", wf)
+        self.assertTrue(at)
+        cond = gh.STRIPPED.search(wf[at.end():])
         self.assertTrue(cond)
         self.assertEqual(cond.group(1), "!startsWith(matrix.part, 'web-ui')")
         for p in cron.PARTS:
@@ -5454,7 +5459,8 @@ class LinuxMatrixTests(unittest.TestCase):
                          "RUNNER_CLASS and the report's LINUX_RUNNER (a long part's own run takes the same label)")
         self.assertEqual(wf.count("inputs.linux_runner || needs.plan.outputs.linux_runner }}"), 1, "RUNNER_CLASS")
         # runs-on inlines the plan's linux_runner expression (cmux#76467: no picker job), so it takes the same label.
-        plan = re.search(r"^\s+linux_runner: \$\{\{ (.+?) \}\}", wf, re.M).group(1)
+        at = re.search(r"^\s+linux_runner: (?=\$)", wf, re.M)
+        plan = gh.STRIPPED.search(wf[at.end():]).group(1)
         self.assertIn(f"runs-on: ${{{{ inputs.linux_runner || ({plan}) }}}}", wf)
 
     def test_linux_class_changed_is_per_part(self):
@@ -6945,7 +6951,8 @@ class LinuxControllerRouteTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/feat-cmux-next' && inputs.tip_sha == '' && inputs.linux_matrix == '' }}", text)
         self.assertIn("    needs: [plan, measure, linux]\n    if: ${{ !cancelled() && needs.plan.result == 'success' }}", text)
         linux = text[text.index("\n  linux:\n"):text.index("\n  report:\n")]
-        cond = re.search(r"\n    if: \$\{\{ (.+) \}\}\n", linux).group(1)
+        at = re.search(r"\n    if: (?=\$)", linux)
+        cond = gh.STRIPPED.search(linux[at.end():]).group(1)
         for piece in ("!cancelled()", "inputs.linux_matrix != ''", "github.ref == 'refs/heads/feat-cmux-next'",
                       "needs.plan.result == 'success'"):
             self.assertIn(piece, cond)

@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import os as _os, sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "scripts", "ci"))
+import gh_expressions as gh  # noqa: E402
 import subprocess
 import sys
 import tempfile
@@ -359,7 +362,9 @@ class LandTierTests(unittest.TestCase):
 
     def test_the_route_job_runs_on_full_ci_added_and_skips_other_labels(self) -> None:
         text = (ROOT / ".github" / "workflows" / "pr-router.yml").read_text()
-        cond = re.search(r"^    if: \$\{\{ (.*) \}\}$", text.split("  route:", 1)[1], re.M).group(1)
+        route_text = text.split("  route:", 1)[1]
+        at = re.search(r"^    if: (?=\$)", route_text, re.M)
+        cond = gh.STRIPPED.search(route_text[at.end():]).group(1)
         group = re.search(r"^  group: (.*)$", text, re.M).group(1)
 
         def ev(expr: str, action: str, label: str) -> object:
@@ -392,7 +397,7 @@ class LandTierTests(unittest.TestCase):
             with self.subTest(action=action, label=label):
                 self.assertEqual(bool(ev(cond, action, label)), routes)
                 # A routed label shares the head's group (it supersedes the cheap run); another gets its own.
-                parts = re.findall(r"\$\{\{ (.*?) \}\}", group)
+                parts = [body.strip() for body in gh.EXPRESSION.findall(group)]
                 own = any(isinstance(ev(p, action, label), str) and "-label-" in ev(p, action, label) for p in parts)
                 self.assertEqual(own, action in ("labeled", "unlabeled") and not routes)
 

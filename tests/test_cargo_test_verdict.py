@@ -4,6 +4,9 @@ test the base passes is the change's own red."""
 import importlib.util
 import posixpath
 import re
+import os as _os, sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "scripts", "ci"))
+import gh_expressions as gh  # noqa: E402
 import subprocess
 import sys
 import tempfile
@@ -382,7 +385,8 @@ class BaseLogSave(unittest.TestCase):
         batch_calls_with_sha = re.search(r"uses: \./\.github/workflows/cmux-tui-spec\.yml\n    with:\n      sha: ", batch)
         steps = self.steps(text, "Save this push's test log for pull requests", "Save the base's last test log")
         for name, body in steps.items():
-            condition = re.search(r"^        if: \$\{\{(.*)\}\}$", body, re.M).group(1)
+            at = re.search(r"^        if: (?=\$)", body, re.M)
+            condition = gh.EXPRESSION.search(body[at.end():]).group(1)
             with self.subTest(step=name):
                 if "- feat-cmux-next" not in push_branches:
                     self.assertTrue(batch_calls_with_sha, "the post-merge batch no longer calls cmux-tui-spec.yml with "

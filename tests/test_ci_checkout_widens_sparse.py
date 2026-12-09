@@ -13,6 +13,9 @@ one of them runs). MUTUALLY_EXCLUSIVE names the pairs whose conditions exclude e
 not parse, each with why.
 """
 import re
+import os as _os, sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "scripts", "ci"))
+import gh_expressions as gh  # noqa: E402
 import sys
 import unittest
 from pathlib import Path
@@ -33,7 +36,7 @@ RESETS_GIT = re.compile(r"\brm\s+-[a-z]*r[a-z]*f?[a-z]*\s+[^\n;&|]*\.git\b|find 
 
 def condition(step):
     text = str(step.get("if") or "").strip()
-    m = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", text, re.S)
+    m = gh.STRIPPED.fullmatch(text)
     return re.sub(r"\s+", " ", m.group(1) if m else text).strip()
 
 

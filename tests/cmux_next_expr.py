@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import json
 import re
+import os as _os, sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "scripts", "ci"))
+import gh_expressions as gh  # noqa: E402
 
 
 class _UnsetIsEmpty(dict):
@@ -44,7 +47,7 @@ def evaluate(expression: str, context: dict):
     text = expression.strip()
     # A value of several `${{ }}` pieces (the concurrency group's ready_for_review suffix) is their strings joined,
     # with any literal text between them, as GitHub renders it.
-    pieces = re.split(r"\$\{\{(.*?)\}\}", text)
+    pieces = gh.EXPRESSION.split(text)
     if len(pieces) > 3 or len(pieces) == 3 and (pieces[0] or pieces[2]):
         return "".join(str(evaluate("${{" + piece + "}}", context)) if index % 2 else piece
                        for index, piece in enumerate(pieces))
