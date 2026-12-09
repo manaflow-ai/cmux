@@ -87,15 +87,13 @@ fn a_poisoned_lock_still_answers() {
     drop(lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
 }
 
-/// A writer that waits for a long read with `write_after_reads` does not stand in the lock's
-/// queue meanwhile, so reads that come after it still get in (a queued `write` would hold them
-/// all until the long read ends), and the writer takes the lock once the long read is done.
-#[test]
-fn a_polite_writer_holds_no_reader_behind_it() {
-    let lock = Arc::new(super::RwLock::new(()));
+/// Starts a thread that holds a read of `lock` until `done` is dropped; returns once it holds it.
+fn hold_read(
+    lock: &Arc<super::RwLock<()>>,
+) -> (std::thread::JoinHandle<()>, std::sync::mpsc::Sender<()>) {
     let (held_tx, held_rx) = std::sync::mpsc::channel();
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-    let long_read = std::thread::spawn({
+    let holder = std::thread::spawn({
         let lock = lock.clone();
         move || {
             let _held = lock.read().unwrap();
@@ -104,53 +102,68 @@ fn a_polite_writer_holds_no_reader_behind_it() {
         }
     });
     held_rx.recv_timeout(Duration::from_secs(10)).expect("the long read never took the lock");
+    (holder, done_tx)
+}
+
+/// Behind a long (background) read, `write_unless` stays out of the lock's queue: reads that
+/// come after it still get in (a queued `write` holds them all until the long read ends), and
+/// the writer takes the lock once the long read is done.
+#[test]
+fn a_writer_behind_a_slow_read_holds_no_reader_behind_it() {
+    let lock = Arc::new(super::RwLock::new(()));
+    let slow = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (long_read, done) = hold_read(&lock);
     let (wrote_tx, wrote_rx) = std::sync::mpsc::channel();
     let writer = std::thread::spawn({
-        let lock = lock.clone();
+        let (lock, slow) = (lock.clone(), slow.clone());
         move || {
-            drop(lock.write_after_reads(Duration::from_secs(60)).unwrap());
+            let guard = lock
+                .write_unless(
+                    || slow.load(std::sync::atomic::Ordering::SeqCst),
+                    Duration::from_secs(60),
+                )
+                .unwrap();
+            drop(guard);
             wrote_tx.send(()).unwrap();
         }
     });
     for _ in 0..40 {
-        assert!(lock.0.try_read().is_ok(), "a read queued behind the polite writer");
+        assert!(lock.0.try_read().is_ok(), "a read queued behind the writer");
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(wrote_rx.try_recv().is_err(), "the writer took the lock under the long read");
-    drop(done_tx);
+    slow.store(false, std::sync::atomic::Ordering::SeqCst);
+    drop(done);
     long_read.join().unwrap();
     wrote_rx.recv_timeout(Duration::from_secs(10)).expect("the writer never took the lock");
     writer.join().unwrap();
 }
 
-/// Past its patience the writer queues as `write` does (new reads then wait behind it), so a
-/// stream of reads never starves it, and it takes the lock once the long read ends.
+/// Behind short reads only, `write_unless` queues at once as `write` does (new reads wait
+/// behind it), so reads that keep overlapping never starve it.
 #[test]
-fn a_polite_writer_queues_after_its_patience() {
+fn a_writer_behind_short_reads_queues_at_once() {
     let lock = Arc::new(super::RwLock::new(()));
-    let (held_tx, held_rx) = std::sync::mpsc::channel();
-    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-    let long_read = std::thread::spawn({
-        let lock = lock.clone();
-        move || {
-            let _held = lock.read().unwrap();
-            held_tx.send(()).unwrap();
-            let _ = done_rx.recv_timeout(Duration::from_secs(30));
-        }
-    });
-    held_rx.recv_timeout(Duration::from_secs(10)).expect("the long read never took the lock");
+    let (read, done) = hold_read(&lock);
     let writer = std::thread::spawn({
         let lock = lock.clone();
-        move || drop(lock.write_after_reads(Duration::from_millis(20)).unwrap())
+        move || drop(lock.write_unless(|| false, Duration::from_secs(60)).unwrap())
     });
     let deadline = Instant::now() + Duration::from_secs(10);
     while lock.0.try_read().is_ok() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
     let queued = lock.0.try_read().is_err();
-    drop(done_tx);
-    long_read.join().unwrap();
+    drop(done);
+    read.join().unwrap();
     writer.join().unwrap();
-    assert!(queued, "the writer never queued after its patience");
-    assert!(lock.try_write().is_some());
+    assert!(queued, "the writer did not queue behind a short read");
+}
+
+/// `qos::background` marks its thread for `write_unless`'s callers, and puts it back after.
+#[test]
+fn background_work_is_marked_on_its_thread() {
+    assert!(!crate::qos::in_background());
+    assert!(crate::qos::background(crate::qos::in_background));
+    assert!(!crate::qos::in_background());
 }

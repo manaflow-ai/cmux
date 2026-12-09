@@ -72,17 +72,19 @@ impl<T> RwLock<T> {
         }
     }
 
-    /// The write lock once no reader holds it, without standing in the queue meanwhile: it
-    /// tries now, then again after waits that grow from 1 ms to 50 ms, for `patience`, and
-    /// only then waits in the queue as [`Self::write`] does. A queued writer holds every new
-    /// reader behind it (module docs), so a writer that waits behind one slow read stalls every
-    /// other read with it: Leo's NIGHTLY, 2026-12-09 04Z, a chat's stop (`ForkView::delete`)
-    /// queued behind a background checkpoint's cold-segment scan, and every chat's log read,
-    /// `prompt_stop_set` and list row queued behind that stop (attach p50 15 s). Reads that keep
-    /// coming never starve the writer for longer than `patience`. The waits leave the runtime's
-    /// workers, as [`Self::write`]'s does.
-    pub(crate) fn write_after_reads(
+    /// The write lock, but while `slow_holder()` says a long read holds the lock (background
+    /// work's scan of cold segments), it does not stand in the lock's queue: it tries again after
+    /// waits that grow from 1 ms to 50 ms, for at most `patience`. Otherwise, and past `patience`,
+    /// it waits in the queue as [`Self::write`] does. A queued writer holds every new reader
+    /// behind it (module docs), so a writer queued behind one long read stalls every other read
+    /// for the rest of it: Leo's NIGHTLY, 2026-12-09 04Z, a chat's stop (`ForkView::delete`)
+    /// queued behind a background checkpoint's scan, and every chat's log read,
+    /// `prompt_stop_set` and list row queued behind that stop (attach p50 15 s). Behind short
+    /// reads only, it queues at once, so reads that keep overlapping never starve it. The waits
+    /// leave the runtime's workers, as [`Self::write`]'s does.
+    pub(crate) fn write_unless(
         &self,
+        slow_holder: impl Fn() -> bool,
         patience: std::time::Duration,
     ) -> LockResult<RwLockWriteGuard<'_, T>> {
         match self.0.try_write() {
@@ -92,13 +94,18 @@ impl<T> RwLock<T> {
         }
         crate::qos::off_worker(|| {
             use cmux_tui_util::retry::{Attempt, Patience};
-            Patience::new("the reads before this write to end", patience)
+            Patience::new("a long read of this lock to end", patience)
                 .quiet()
                 .spaced(std::time::Duration::from_millis(1), std::time::Duration::from_millis(50))
-                .run(|| match self.0.try_write() {
-                    Ok(guard) => Ok(Ok(guard)),
-                    Err(TryLockError::Poisoned(poisoned)) => Ok(Err(poisoned)),
-                    Err(TryLockError::WouldBlock) => Err(Attempt::Retry(())),
+                .run(|| {
+                    if !slow_holder() {
+                        return Ok(self.0.write());
+                    }
+                    match self.0.try_write() {
+                        Ok(guard) => Ok(Ok(guard)),
+                        Err(TryLockError::Poisoned(poisoned)) => Ok(Err(poisoned)),
+                        Err(TryLockError::WouldBlock) => Err(Attempt::Retry(())),
+                    }
                 })
                 .unwrap_or_else(|()| self.0.write())
         })
