@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# CI's /tmp is ext4 (no reflink): the selection logic is what these test, so a plain copy stands in for the clone.
+os.environ.setdefault("CLOSEST_CACHE_ALLOW_COPY", "1")
 loader = importlib.machinery.SourceFileLoader("closest_cache", str(HERE / "closest-cache"))
 spec = importlib.util.spec_from_loader("closest_cache", loader)
 cc = importlib.util.module_from_spec(spec)
