@@ -134,6 +134,7 @@ from typing import Any, Protocol
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pr_runner_pool  # noqa: E402
 import simple_pool_picker  # noqa: E402
+import need_pools  # noqa: E402  (a cmux-need-* runner choice -> its carrier label)
 
 SMALL_RUNNER = pr_runner_pool.DEFAULT_RUNNER
 LARGE_RUNNER = pr_runner_pool.LARGE_RUNNER
@@ -488,6 +489,9 @@ def resolve(
 ) -> str:
     """The runner label for a workflow run, from its inputs and variables."""
     requested = (requested or "").strip()
+    # A cmux-need-* choice (the workflow's runner input) is the carrier label its pool maps to (need_pools).
+    if requested.startswith("cmux-need-"):
+        requested = need_pools.resolves_to(requested) or requested
     if requested and requested != "auto":
         if requested not in BLACKSMITH_NO_UI:
             # An owned pool asked for by name still takes its root runners, as auto_runner() does: glaeda gives

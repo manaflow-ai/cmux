@@ -23,6 +23,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 from owned_linux_spill import unrung  # noqa: E402  (attempt 1's label; the Namespace re-run is owned_linux_spill's)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import need_pools  # noqa: E402
+
+need_pools.read_workflows_unpinned()  # this file judges runner labels; tests/test_ci_need_pins.py judges pins
 WORKFLOWS = ROOT / ".github" / "workflows"
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 # switch variable -> the one label it may turn off

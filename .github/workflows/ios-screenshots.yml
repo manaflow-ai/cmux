@@ -60,7 +60,7 @@ on:
         type: choice
         options:
           - auto
-          - blacksmith-6vcpu-macos-26
+          - cmux-need-mac26-6c
           - owned
 # Capture-only needs nothing beyond reading the repository: checkout runs with
 # persist-credentials disabled, and artifact uploads use the runner's artifact
@@ -107,6 +107,8 @@ jobs:
           sparse-checkout: |
             scripts/ci/ios_runner_pool.py
             scripts/ci/e2e_runner_pool.py
+            scripts/ci/need_pools.py
+            .github/runners.json
             scripts/ci/pr_runner_pool.py
             scripts/ci/warm_distance.py
             scripts/ci/simple_pool_picker.py
@@ -356,7 +358,7 @@ jobs:
   app-store-upload:
     needs: [resolve-ref, screenshots]
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-need-mac26-6c-isolated' && 'blacksmith-6vcpu-macos-26' }}
     # No upload from CI has been timed yet. deliver deletes the version's screenshots
     # (overwrite_screenshots) before it uploads about 14 locales x 2 devices x 10 shots
     # and waits for Apple's processing, so a timeout part way leaves the pending

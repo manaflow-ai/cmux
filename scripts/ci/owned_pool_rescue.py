@@ -3543,6 +3543,9 @@ def retry_labels(workflow_text: str | None) -> set[str]:
     read, or routes a retry through a picker job's output (PICKED_RETRY) may route anywhere, so every
     picker label counts, and the rescue judges the worst of them (move_verdict())."""
     every = set(simple_pool_picker.BLACKSMITH)
+    # A need read (fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac15-6c']) counts as the label its pool maps it to.
+    import need_pools  # noqa: PLC0415  (scripts/ci)
+    workflow_text = need_pools.resolve_reads(workflow_text or "")
     if PICKED_RETRY.search(workflow_text or ""):
         return every
     found = set(BLACKSMITH_MACOS_LABEL.findall(workflow_text or "")) & every

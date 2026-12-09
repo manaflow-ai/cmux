@@ -29,7 +29,7 @@ jobs:
       contents: read
     outputs:
       dmg_sha256: ${{ steps.verify.outputs.dmg_sha256 }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || contains(fromJSON('["blacksmith-6vcpu-macos-26","blacksmith-12vcpu-macos-26"]'), fromJSON(vars.RUNNER_POOLS || '{}').macos_26) && fromJSON(vars.RUNNER_POOLS || '{}').macos_26 || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || contains(fromJSON(format('["{0}","{1}"]', fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac26-6c'], fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac26-12c'])), fromJSON(vars.RUNNER_POOLS || '{}').macos_26) && fromJSON(vars.RUNNER_POOLS || '{}').macos_26 || fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac26-6c'] }}
     timeout-minutes: 20
     env:
       TARGET_TAG: v0.64.25
@@ -69,7 +69,7 @@ jobs:
     # Production secrets: GitHub releases them only to protected refs (the
     # environment's deployment branch policy: main, tags v*).
     environment: release
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-need-mac26-6c-isolated' && 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 90
     env:
       TARGET_TAG: v0.64.25

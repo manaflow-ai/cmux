@@ -39,6 +39,11 @@ from test_ci_fork_runner_routing import (  # noqa: E402
     ADVERSARIAL_VARIABLE_VALUES, evaluate_runs_on, parse_expression, runner_label_errors)
 import signing_runner_variables as signing  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import need_pools  # noqa: E402
+
+need_pools.read_workflows_unpinned()  # this file judges runner labels; tests/test_ci_need_pins.py judges pins
+
 WORKFLOW = ROOT / ".github" / "workflows" / "ci-cloud-overflow-probe.yml"
 PIN = "/Applications/Xcode_26.6.app"
 NOW = dt.datetime(2026, 9, 29, 12, 0, tzinfo=dt.timezone.utc)

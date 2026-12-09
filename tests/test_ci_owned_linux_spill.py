@@ -55,7 +55,9 @@ class LabelClass(unittest.TestCase):
                       "nscloud-ubuntu-24.04-amd64-4x16", "glaeda-linux-arm64", "",
                       # nightly, deploy, release and signing labels keep their jobs owned on every attempt
                       "cmux-need-secret-nightly", "cmux-need-secret-nightly", "cmux-need-secret-deploy",
-                      "cmux-need-secret-release", "cmux-need-sign"):
+                      "cmux-need-secret-release", "cmux-need-sign",
+                      # pooled needs: .github/runners.json maps them to a carrier shape, no owned queue
+                      "cmux-need-mac26-6c", "cmux-need-mac15-6c", "cmux-need-windows-4c"):
             self.assertFalse(spill.one_job(label), label)
 
     def test_deploy_and_release_credentials_keep_the_owned_label(self) -> None:

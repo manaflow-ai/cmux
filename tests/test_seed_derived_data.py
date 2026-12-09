@@ -18,6 +18,12 @@ import git_fixture_env  # noqa: F401  (disables git auto maintenance)
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import seed_derived_data as seed  # noqa: E402
+import need_pools  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import need_pools  # noqa: E402
+
+need_pools.read_workflows_unpinned()  # this file judges runner labels; tests/test_ci_need_pins.py judges pins
 
 BUILD_TIME_NS = 1_700_000_000_000_000_000
 FAKE_R2 = """#!/usr/bin/env bash
@@ -752,6 +758,7 @@ def evaluate(expression, context):
     parses an empty x; fromJSON() and `[index]` read JSON arrays and objects.
     contains() on an array compares whole elements, as in Actions.
     """
+    expression = need_pools.resolve_reads(expression) if isinstance(expression, str) else expression
     text = expression.strip()
     if text.startswith("${{") and text.endswith("}}"):
         text = text[3:-2]
@@ -1081,8 +1088,8 @@ class Wiring(unittest.TestCase):
         # another image or Xcode.
         # The 12 vCPU pool comes first: it starts in seconds, and the first
         # entry alone publishes the app-host product.
-        runs_on, own, _ = seed_pools()
-        admission = load("ci-macos.yml")["jobs"]["macos-compile-admission"]["runs-on"]
+        runs_on, own, _ = (need_pools.resolve_reads(pool) for pool in seed_pools())
+        admission = need_pools.resolve_reads(load("ci-macos.yml")["jobs"]["macos-compile-admission"]["runs-on"])
         larger = "vars.MACOS_RUNNER_PR == 'blacksmith-6vcpu-macos-26' && 'blacksmith-12vcpu-macos-26'"
         self.assertIn(larger, runs_on)
         # Any other pool value is admission's pull-request pool, unchanged.
