@@ -593,12 +593,10 @@ impl Mux {
         // workspace close: the rows of that workspace, the workspace that
         // gets the focus, and the position of the ones after it
         // (`closed_workspace_projection_locked` names what it leaves to the
-        // full projection). Close Tab on a workspace's only tab took the
-        // full projection before: one read of the whole stored topology and
-        // a walk of each workspace's tree under both locks. A workspace
-        // close, a terminal close and a target that no longer lives in its
-        // stored workspace take the full projection; a scoped walk that
-        // meets a change outside its scope falls back to it.
+        // full projection). A workspace close, a terminal close and a target
+        // that no longer lives in its stored workspace take the full
+        // projection; a scoped walk that meets a change outside its scope
+        // falls back to it.
         let scoped = matches!(
             operation,
             ResourceOperation::TabClose
