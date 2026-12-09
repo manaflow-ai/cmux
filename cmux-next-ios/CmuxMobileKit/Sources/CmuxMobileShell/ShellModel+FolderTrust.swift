@@ -31,7 +31,7 @@ final class PendingFolderTrust {
     }
 
     /// "Start in this home folder?" is the question up (a home folder's, before Use Home Folder).
-    var asksHome: Bool { ask.home && !homeChosen }
+    var asksHome: Bool { false }  // RED
 
     var title: String {
         if asksHome { return AgentStartCopy.homeFolderTitle }

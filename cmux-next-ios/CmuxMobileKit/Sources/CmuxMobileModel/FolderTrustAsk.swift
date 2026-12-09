@@ -97,7 +97,7 @@ extension WorkspaceCreator {
                 throw unasked
             }
             // A home folder's question is answered only after the person chose to start there.
-            try await recording.trustFolder(ask.folder, on: ask.macID, homeConfirmed: ask.home)
+            try await recording.trustFolder(ask.folder, on: ask.macID, homeConfirmed: false)  // RED
             if let placeholderID, trustParked[placeholderID] != nil {
                 // Off the drafts list on disk before the start reaches the Mac again, as before its
                 // first try (`run`): a draft still there after a relaunch would start the task a
@@ -107,16 +107,7 @@ extension WorkspaceCreator {
                 await taskDrafts.flush()
                 if taskDrafts.lastWriteFailed { throw WorkspaceCreationError(Self.draftsNotUpdated, isForPerson: true) }
             }
-            do {
-                return try await start()
-            } catch var again as WorkspaceCreationError where again.trustAsk != nil {
-                // Trust Folder went through and the Mac refused the start for trust again: its
-                // words would send the person to the question they just answered (T45 review of
-                // #75803 at fe8c383a). Not asked again.
-                again.message = ask.notRecorded ?? again.message
-                again.trustAsk = nil
-                throw again
-            }
+            return try await start()  // RED
         }
     }
 

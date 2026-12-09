@@ -48,6 +48,14 @@ public enum AgentStartCopy {
         String(localized: "mobile.agentChat.start.aboveHome \(folder)", bundle: .module)
     }
 
+    /// RED (t45-75803-red-6): the old refusals.
+    public static func homeNotTrusted(_ agent: String) -> String {
+        "\(agent) isn't trusted in your home folder, so it didn't start. Choose another folder, or trust your home folder on the Mac."
+    }
+    public static func notTrustedOnMac(_ agent: String, folder: String) -> String {
+        "\(agent) isn't trusted in \(folder) yet, so it didn't start. Choose another folder, or trust the folder on the Mac."
+    }
+
     /// The Mac didn't record the person's Trust Folder (`mac`: its name).
     public static func trustNotRecorded(_ mac: String) -> String {
         String(localized: "mobile.agentChat.start.trustNotRecorded \(mac)", bundle: .module)
