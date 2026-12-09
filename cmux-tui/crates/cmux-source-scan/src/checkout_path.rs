@@ -91,7 +91,9 @@ pub fn writes_a_path(text: &str) -> bool {
             rest.starts_with('{') && !rest.starts_with("{{")
         })
     };
-    ["include!(", "include_str!(", "include_bytes!(", "#[path="].iter().any(|h| placeholder_after(h))
+    ["include!(", "include_str!(", "include_bytes!(", "#[path="]
+        .iter()
+        .any(|h| placeholder_after(h))
         || compact.contains("env!(\"CARGO_MANIFEST_DIR\")")
 }
 

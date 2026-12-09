@@ -48,7 +48,8 @@ fn the_ratchet_fails_on_growth_and_on_a_stale_row() {
     assert!(ratchet(&same, &known).is_empty());
     let grown = vec![("crates/a".to_string(), 3), ("crates/b".to_string(), 1)];
     assert_eq!(ratchet(&grown, &known).len(), 1);
-    let fresh = vec![("crates/a".to_string(), 2), ("crates/b".to_string(), 1), ("crates/c".to_string(), 1)];
+    let fresh =
+        vec![("crates/a".to_string(), 2), ("crates/b".to_string(), 1), ("crates/c".to_string(), 1)];
     assert_eq!(ratchet(&fresh, &known).len(), 1);
     let fewer = vec![("crates/a".to_string(), 1), ("crates/b".to_string(), 1)];
     assert!(ratchet(&fewer, &known)[0].contains("stale"));
@@ -91,7 +92,10 @@ fn this_checkout_keeps_its_path_out_of_cache_keys() {
             unlexed.push(format!("{}: unreadable", rel_path(&root, file)));
             continue;
         };
-        if !source.contains("CARGO_MANIFEST_DIR") && !source.contains("include") && !source.contains("path") {
+        if !source.contains("CARGO_MANIFEST_DIR")
+            && !source.contains("include")
+            && !source.contains("path")
+        {
             continue;
         }
         match manifest_dir_uses(&source) {
