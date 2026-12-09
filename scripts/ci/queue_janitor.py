@@ -4268,7 +4268,7 @@ def render_jobless_summary(decisions: Sequence[JoblessDecision], notes: Sequence
 # (lane/rd-host-heal-scope at 08139f38, created 2026-11-19 00:26Z) had its last two jobs queued on ubuntu-24.04 with
 # no runner from 11-20 14:19Z while run 44807860049 at the branch tip sat `pending` from 20:03Z. Run 44781509486
 # (lane/cloud-codex-failed-launch at 2af1e6e3, from 17:15Z) held run 44800231757 `pending` from 19:14Z the same way
-# once only its `drop this run's build artifacts` job was left, queued on cmux-gcp-nightly-jit-x64. A coordinator's
+# once only its `drop this run's build artifacts` job was left, queued on cmux-need-secret-nightly. A coordinator's
 # plain cancel left both reading `queued`. The concurrency-holder pass judges only pull request runs, the jobless
 # pass waits JOBLESS_AGE for the parked run, and neither acts on a truncated sweep, which is every sweep while
 # thousands of runs are queued.

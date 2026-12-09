@@ -28,7 +28,7 @@ class DecideMain(unittest.TestCase):
         # (actionlint reads a bare custom label as unknown). The nightly's own label, ranked first by the scaler: on
         # the secret JIT label it waited p50 45.9 min behind PR jobs (2026-12-06) and every tick was cancelled.
         self.assertEqual(jobs()["decide-main"]["runs-on"],
-                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}")
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
 
     def test_decide_holds_no_secret(self) -> None:
         body = yaml.safe_dump(jobs()["decide"], width=100000)
