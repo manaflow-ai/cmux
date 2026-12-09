@@ -674,5 +674,12 @@ class IdleFilesWrittenTests(unittest.TestCase):
         self.assertIsNone(cron.idle_files_written({"samples": [s]}))
 
 
+class WriterTraceTests(unittest.TestCase):
+    def test_the_bench_traces_each_windows_writers_unless_told_not_to(self):
+        self.assertEqual(cron.bench_env({"PATH": "/bin"})["CMUX_BENCH_FS_USAGE"], "1")
+        self.assertEqual(cron.bench_env({"PATH": "/bin"})["PATH"], "/bin")
+        self.assertEqual(cron.bench_env({"CMUX_BENCH_FS_USAGE": "0"})["CMUX_BENCH_FS_USAGE"], "0")
+
+
 if __name__ == "__main__":
     unittest.main()

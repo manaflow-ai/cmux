@@ -897,7 +897,7 @@ class FsUsage:
                 while rest and (self.ELAPSED_RE.match(rest[-1]) or rest[-1] in ("W", "R")):
                     rest.pop()
                 where = " ".join(p for p in rest if not p.startswith("/dev/disk")) or "?"
-                if call.startswith("WrData") or call.startswith("WrMeta"):
+                if call.startswith(("WrData", "WrMeta", "PgOut")):  # PgOut: a mapped file's dirty pages written back
                     key = (proc, call.split("[")[0], where)
                     device[key] = device.get(key, 0) + n
                 elif call in self.WRITE_CALLS:
