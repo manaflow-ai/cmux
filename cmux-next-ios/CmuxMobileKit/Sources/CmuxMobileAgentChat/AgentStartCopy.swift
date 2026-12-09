@@ -104,6 +104,10 @@ public enum AgentStartCopy {
     /// The Mac's reason when an older cmux runs Chief there, which takes this iPhone's chats only
     /// while its Full access is on (hostd, Chief's lane). Never asked again either.
     public static let chiefOwnerOutdatedReason = "chief.owner_outdated"
+    /// The Mac's reason when cmux there could not confirm this iPhone's access for Chief's lane
+    /// (its app's agent service silent or absent, or a record without the setting): opening cmux on
+    /// the Mac lets it confirm. Never asked again either.
+    public static let chiefUnconfirmedReason = "chief.access_unconfirmed"
 
     /// This iPhone was removed from the Mac: `mac` is its name, nil when the phone knows none.
     public static func removed(_ mac: String?) -> String {
@@ -145,12 +149,20 @@ public enum AgentStartCopy {
         return String(localized: "mobile.agentChat.refused.chiefOwnerOutdatedOn \(mac)", bundle: .module)
     }
 
+    /// cmux on the Mac could not confirm this iPhone's access for Chief's lane
+    /// (``chiefUnconfirmedReason``): `mac` is its name, nil when the phone knows none.
+    public static func chiefUnconfirmed(_ mac: String?) -> String {
+        guard let mac, !mac.isEmpty else { return String(localized: "mobile.agentChat.refused.chiefUnconfirmed", bundle: .module) }
+        return String(localized: "mobile.agentChat.refused.chiefUnconfirmedOn \(mac)", bundle: .module)
+    }
+
     /// The phone's own sentence for a Mac's refusal of this iPhone's agent chats, read from the
     /// reply's reason whatever its code says, never the Mac's English; nil for any other reason,
     /// which the caller says as before. A refusal of the channel, not of this iPhone (a replaced
     /// credential, a changed Full access), says the link's "Reconnecting to <Mac>…". Chief's lane
     /// says why Chief there takes this iPhone's chats only with Full access on
-    /// (``chiefSeparateReason``, ``chiefOwnerOutdatedReason``).
+    /// (``chiefSeparateReason``, ``chiefOwnerOutdatedReason``), or that cmux there could not confirm
+    /// this iPhone's access (``chiefUnconfirmedReason``).
     public static func refusal(_ reason: String?, mac: String? = nil) -> String? {
         guard let reason else { return nil }
         if reason == removedReason { return removed(mac) }
@@ -158,6 +170,7 @@ public enum AgentStartCopy {
         if updatingReasons.contains(reason) { return updating(mac) }
         if reason == chiefSeparateReason { return chiefSeparate(mac) }
         if reason == chiefOwnerOutdatedReason { return chiefOwnerOutdated(mac) }
+        if reason == chiefUnconfirmedReason { return chiefUnconfirmed(mac) }
         if reason == replacedReason || reason == accessChangedReason { return LinkError.reconnectingLine(macName: mac) }
         return nil
     }

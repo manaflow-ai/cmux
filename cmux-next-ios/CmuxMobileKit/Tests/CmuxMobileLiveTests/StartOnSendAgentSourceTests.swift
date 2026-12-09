@@ -318,8 +318,9 @@ import Testing
     /// before the update (`acpmux.outdated`, the daemon's `agent_session.not_trusted`), its daemon
     /// restarting (`daemon.updating`, the mobile host's `not_trusted`); or Chief's lane there
     /// takes this iPhone's chats only with Full access on (`chief.separate_agent_service`,
-    /// `chief.owner_outdated`, the mobile host's `not_trusted`). Each carries the Mac's English,
-    /// which never shows on the phone.
+    /// `chief.owner_outdated`, the mobile host's `not_trusted`) or could not confirm this iPhone's
+    /// access (`chief.access_unconfirmed`, the same). Each carries the Mac's English, which never
+    /// shows on the phone.
     static let macRefusals: [(reason: String, code: String, english: String)] = [
         ("device.revoked", "agent_session.not_trusted", "this phone was removed from this Mac"),
         ("daemon.outdated", "not_trusted", "this Mac's cmux daemon is older than this phone's lane"),
@@ -329,6 +330,8 @@ import Testing
          "Chief on this Mac runs on a separate agent service and takes this phone's agent chats only while its Full access is on"),
         ("chief.owner_outdated", "not_trusted",
          "an older cmux runs Chief on this Mac and takes this phone's agent chats only while its Full access is on"),
+        ("chief.access_unconfirmed", "not_trusted",
+         "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac, then try again"),
     ]
 
     /// What the phone says for a refusal in ``macRefusals`` (not `daemon.outdated`'s start, which is
@@ -339,6 +342,7 @@ import Testing
         case "daemon.updating", "acpmux.outdated": AgentStartCopy.updating(mac)
         case AgentStartCopy.chiefSeparateReason: AgentStartCopy.chiefSeparate(mac)
         case AgentStartCopy.chiefOwnerOutdatedReason: AgentStartCopy.chiefOwnerOutdated(mac)
+        case AgentStartCopy.chiefUnconfirmedReason: AgentStartCopy.chiefUnconfirmed(mac)
         default: nil
         }
     }

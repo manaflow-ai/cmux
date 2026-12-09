@@ -1656,7 +1656,8 @@ extension LiveWorkspaceCreationBackend {
         // `daemon.updating`, or its agent service, `acpmux.outdated`: ``askedWhilePending``) says to
         // try again in a moment; a phone the person removed from the Mac (`device.revoked`) says so;
         // Chief's lane, which takes this iPhone's chats only with Full access on
-        // (`chief.separate_agent_service`, `chief.owner_outdated`), says why, asked once.
+        // (`chief.separate_agent_service`, `chief.owner_outdated`) or could not confirm this
+        // iPhone's access (`chief.access_unconfirmed`), says why, asked once.
         if let reason = data?["reason"] as? String {
             if AgentStartCopy.outdatedReasons.contains(reason) { return .unsupported }
             // Still no pairing record for this iPhone after the quiet tries (``askedWhilePending``):

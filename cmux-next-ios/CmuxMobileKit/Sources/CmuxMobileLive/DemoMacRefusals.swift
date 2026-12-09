@@ -19,6 +19,7 @@ public enum DemoMacRefusals {
         case "chief.separate_agent_service":
             "Chief on this Mac runs on a separate agent service and takes this phone's agent chats only while its Full access is on"
         case "chief.owner_outdated": "an older cmux runs Chief on this Mac and takes this phone's agent chats only while its Full access is on"
+        case "chief.access_unconfirmed": "cmux on this Mac couldn't confirm this phone's access; open cmux on the Mac, then try again"
         default: "the Mac refused this phone's chat"
         }
     }
@@ -26,7 +27,7 @@ public enum DemoMacRefusals {
     /// The mobile host's own reasons, refused with its `not_trusted`; acpmux's come through the
     /// daemon's `agent_session.not_trusted`.
     nonisolated static let hostReasons: Set<String> = ["daemon.updating", "daemon.outdated", "chief.separate_agent_service",
-                                                       "chief.owner_outdated"]
+                                                       "chief.owner_outdated", "chief.access_unconfirmed"]
 
     /// The Mac's answer to `agent-session-start` refused with `reason`: the mobile host's
     /// `not_trusted` for its own reasons (``hostReasons``), the daemon's
