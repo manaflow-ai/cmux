@@ -902,7 +902,13 @@ jobs:
           # path under $CARGO_HOME/registry/src, so an entry saved under another CARGO_HOME restored as an exact
           # hit and then recompiled every dependency (tests/test_r2_cargo_key_cargo_home.py).
           workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
-          prefix="cmux-tui-cargo-v1-$LEG-$workspace-"
+          # The dependency entry is keyed on CARGO_HOME alone, not the checkout: the owned elastic runners give
+          # every slot its own checkout path (/data/work/elastic/wN/work/...), so a checkout-keyed entry hit only
+          # when a leg landed on the slot that saved it. The darwin tree leg missed cold (1958 crates, 26 min) in
+          # run 48373238450 (2026-12-09), the nightly's critical path. The workspace's own output is stripped before
+          # the save, and the per-commit delta below stays checkout-keyed. Cargo rebuilds what it cannot reuse.
+          cargo_home="$(printf '%s' "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
+          prefix="cmux-tui-cargo-v2-$LEG-$cargo_home-"
           {
             echo "target-prefix=$prefix"
             echo "target-key=$prefix$inputs"
@@ -2607,7 +2613,9 @@ jobs:
           chmod +x dist/binaries/cmux-tui-x86_64-unknown-linux-musl
           dist/binaries/cmux-tui-x86_64-unknown-linux-musl --version >/tmp/cmux-tui-version.txt 2>&1 || \
             dist/binaries/cmux-tui-x86_64-unknown-linux-musl --help >/tmp/cmux-tui-version.txt 2>&1
-          python3 -m venv /tmp/cmux-tui-wheel-smoke
+          # From python3's real file: a venv made through a linked python3 cannot find its standard library.
+          venv_python="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$(command -v python3)")"
+          "$venv_python" -m venv /tmp/cmux-tui-wheel-smoke
           /tmp/cmux-tui-wheel-smoke/bin/python -m pip install --no-index --find-links dist/pypi-wheels cmux=="$PYPI_VERSION"
           /tmp/cmux-tui-wheel-smoke/bin/cmux --help >/tmp/cmux-help.txt
           grep -i usage /tmp/cmux-help.txt

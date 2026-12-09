@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Read renderer placement in a scratch, stock Nightly, not CPU or memory.
 
-Run through cmux-ci on a Mac with Nightly installed. It opens two synthetic
-chats, then the composer and four peer tabs, with no renderer setting overrides.
-Prints one JSON receipt, exits nonzero unless both phases prove isolation, and
-never writes a performance sensor value.
+Run through cmux-ci on a Mac with Nightly installed. Stage the measured chats
+unfocused, then focus the composer and start four synthetic peer streams, as
+the sampler does. The peers stream through both placement reads.
+Prints one JSON receipt with no renderer overrides. Exits nonzero unless both
+phases prove isolation under streaming load; never writes a performance sample.
 """
 
 import importlib.util
@@ -12,13 +13,53 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import socket
+import subprocess
 import sys
 import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-ROLES = {"long": 100_000, "short": 50, "composer": 51, **{f"peer{n}": 51 + n for n in range(1, 5)}}
+PEERS = {f"peer{n}": 51 + n for n in range(1, 5)}
+ROLES = {"long": 100_000, "short": 50, "composer": 51, **PEERS}
+NIGHTLY_ID = "com.cmuxterm.app.nightly"
+NIGHTLY_TEAM = "7WLXT3NR37"
+NIGHTLY_REQUIREMENT = (
+    f'anchor apple generic and identifier "{NIGHTLY_ID}" '
+    'and certificate 1[field.1.2.840.113635.100.6.2.6] exists '
+    'and certificate leaf[field.1.2.840.113635.100.6.1.13] exists '
+    f'and certificate leaf[subject.OU] = "{NIGHTLY_TEAM}"'
+)
+
+
+def signed_nightly(app):
+    """Verify the sealed bundle and read the code identity of this architecture."""
+    def codesign(*args):
+        try:
+            return subprocess.run(["/usr/bin/codesign", *args, str(app)], check=True,
+                                  capture_output=True, text=True, timeout=120).stderr
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError(f"Nightly signature verification failed: {(exc.stderr or '').strip()}") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("Nightly signature verification timed out") from exc
+
+    codesign("--verify", "--deep", "--strict")
+    codesign("--verify", "-R=" + NIGHTLY_REQUIREMENT)
+    fields = dict(line.split("=", 1) for line in codesign("--display", "--verbose=4").splitlines() if "=" in line)
+    cdhash = fields.get("CDHash", "")
+    if (fields.get("Identifier") != NIGHTLY_ID or fields.get("TeamIdentifier") != NIGHTLY_TEAM
+            or not re.fullmatch("[0-9a-f]{40}", cdhash)):
+        raise RuntimeError("Nightly signature has no matching bundle ID, team and code hash")
+    return {"bundle_id": NIGHTLY_ID, "team_id": NIGHTLY_TEAM, "cdhash": cdhash}
+
+
+def verify_copy(copy_app, source, root, signature):
+    app = copy_app(source, root)
+    if signed_nightly(app) != signature:
+        raise RuntimeError("scratch Nightly code signature does not match the installed build")
+    return app
 
 
 def rpc(path, method, params, timeout=20):
@@ -78,6 +119,108 @@ def placement(report, tabs):
             "unattributed_browsers": unknown_browsers, "tabs": rows}
 
 
+def peer_snapshot(acp, peers):
+    """Read the exact local session IDs, rejecting missing or ambiguous rows."""
+    rows = acp.call("_acpmux/info", {"sessionIds": list(peers.values()), "row": True})["rows"]
+    states = {}
+    for role, sid in peers.items():
+        matches = [row for row in rows if row.get("sessionId") == sid]
+        states[role] = ({"status": matches[0].get("status"), "seq": matches[0].get("lastSeq")}
+                        if len(matches) == 1 else {"status": "missing" if not matches else "ambiguous", "seq": None})
+    return states
+
+
+def streams_advanced(before, after):
+    if set(before) != set(PEERS) or set(after) != set(PEERS):
+        return False
+    for role in PEERS:
+        previous, current = before[role], after[role]
+        if (previous["status"] != "running" or current["status"] != "running"
+                or type(previous["seq"]) is not int or type(current["seq"]) is not int
+                or current["seq"] <= previous["seq"]):
+            return False
+    return True
+
+
+def start_peers(daemon, acp, peers, seconds, evidence):
+    for role, sid in peers.items():
+        try:
+            subprocess.run([daemon.acpmux, "send", "--no-wait", sid, f"stream: {seconds}"],
+                           cwd=daemon.root, env=daemon.env(), capture_output=True, text=True, check=True, timeout=15)
+        except subprocess.SubprocessError as exc:
+            raise RuntimeError(f"could not start {role}: {getattr(exc, 'stderr', None) or exc}") from exc
+    deadline = time.monotonic() + 20
+    previous = peer_snapshot(acp, peers)
+    while time.monotonic() < deadline:
+        time.sleep(0.25)
+        current = peer_snapshot(acp, peers)
+        evidence["startup"] = {"before": previous, "after": current}
+        if streams_advanced(previous, current):
+            return
+        previous = current
+    raise RuntimeError("four peer streams did not start before opening tabs")
+
+
+def wait_for_renderer(path, role, tab, timeout=20):
+    """Wait for the selected tab to own a page with a live renderer, not for exclusivity."""
+    deadline = time.monotonic() + timeout
+    delay = 0.15
+    while (left := deadline - time.monotonic()) > 0:
+        report = rpc(path, "renderers.list", {"interval_ms": 0}, timeout=min(left, 5))
+        live_clients = {helper["client"] for helper in report["helpers"]
+                        if type(helper.get("client")) is int and helper["client"] > 0
+                        and type(helper.get("pid")) is int and helper["pid"] > 0}
+        owned = [page for page in report["pages"] if (page.get("owner") or {}).get("tab") == tab]
+        if len(owned) == 1 and live_clients.intersection(owned[0]["renderer_clients"]):
+            return owned[0]["browser"]
+        time.sleep(max(0, min(delay, deadline - time.monotonic())))
+        delay = min(delay * 2, 1.5)
+    raise RuntimeError(f"{role} tab never reported a live renderer after focus")
+
+
+def read_tabs(path, fleet, chats, receipt, start_load, read_peers):
+    tabs = {}
+    focused = receipt.setdefault("focused_browsers", {})
+
+    def open_role(role, *, focus=False):
+        open_result = rpc(path, "action.run", {"action": "agent.openSessionTab", "origin": "script", "focus": focus,
+                                             "args": {"session": chats[role]["session"]}}, timeout=120)
+        tab = fleet.find_tab(open_result)
+        if role in tabs:
+            if tab != tabs[role]:
+                raise RuntimeError(f"could not focus the staged {role} tab")
+            return
+        if not tab or tab in tabs.values():
+            raise RuntimeError(f"could not open a distinct tab for {role}")
+        tabs[role] = tab
+
+    def hydrate(role):
+        open_role(role, focus=True)
+        focused[role] = wait_for_renderer(path, role, tabs[role])
+
+    def snapshot(key):
+        before = read_peers()
+        rpc(path, "renderers.list", {"interval_ms": 1500})
+        phase = placement(rpc(path, "renderers.list", {"interval_ms": 0}), tabs)
+        after = read_peers()
+        phase.update(peers_before=before, peers_after=after, streams_advanced=streams_advanced(before, after))
+        receipt[key] = phase
+
+    pair_roles = ("long", "short", "composer")
+    for role in pair_roles:
+        open_role(role)
+    for role in pair_roles:
+        hydrate(role)
+    start_load()
+    snapshot("pair")
+    for role in PEERS:
+        open_role(role)
+    for role in PEERS:
+        hydrate(role)
+    hydrate("composer")
+    snapshot("all_tabs")
+
+
 def run(fleet, receipt):
     app = next((path for path in (Path("/Applications/cmux NIGHTLY.app"), Path.home() / "Applications/cmux NIGHTLY.app")
                 if (path / "Contents/Info.plist").is_file()), None)
@@ -98,6 +241,8 @@ def run(fleet, receipt):
         raise RuntimeError("refusing to read placement with launch overrides")
     if smoke.live_copies(info["CFBundleIdentifier"]):
         raise RuntimeError("refusing to launch beside a running Nightly")
+    signature = signed_nightly(app)
+    copy_app = smoke.copy_app
 
     with tempfile.TemporaryDirectory(prefix="chat-place-") as scratch:
         daemon = fleet.Daemon(acpmux, scratch)
@@ -108,28 +253,27 @@ def run(fleet, receipt):
             def prepare(env):
                 env.update(ACPMUX_HOME=daemon.home, ACPMUX_SOCKET=daemon.sock)
 
-            def read_placement(_process, path, _env, app_copy, _out, _report):
+            def read_placement(process, path, _env, app_copy, _out, _report):
                 with (app_copy / "Contents/Info.plist").open("rb") as handle:
                     copied = plistlib.load(handle)
                 if (copied.get("CMUXCommit"), copied.get("CFBundleVersion")) != stamp:
                     raise RuntimeError("installed Nightly moved before the copy was launched")
-                receipt.update(app_commit=stamp[0], app_version=stamp[1])
-                tabs = {}
-                for role, chat in chats.items():
-                    open_result = rpc(path, "action.run", {"action": "agent.openSessionTab", "origin": "script",
-                                                            "args": {"session": chat["session"]}, "focus": True}, timeout=120)
-                    tab = fleet.find_tab(open_result)
-                    if not tab or tab in tabs.values():
-                        raise RuntimeError(f"could not open a distinct tab for {role}")
-                    tabs[role] = tab
-                    rpc(path, "renderers.list", {"interval_ms": 1500})
-                    if role in ("short", "peer4"):
-                        key = "pair" if role == "short" else "all_tabs"
-                        receipt[key] = placement(rpc(path, "renderers.list", {"interval_ms": 0}), tabs)
+                receipt.update(app_commit=stamp[0], app_version=stamp[1], app_signature=signature, app_pid=process.pid)
+                peers = {role: chats[role]["session"] for role in PEERS}
+                acp = base.Acp(daemon.sock, timeout=5)
+                try:
+                    read_tabs(path, fleet, chats, receipt,
+                              lambda: start_peers(daemon, acp, peers, fleet.MAX_STREAM_SECONDS, receipt),
+                              lambda: peer_snapshot(acp, peers))
+                finally:
+                    acp.close()
+                if process.poll() is not None:
+                    raise RuntimeError("signed scratch Nightly exited during the placement read")
                 return []
 
             smoke.PREPARE_HOME = prepare
             smoke.AFTER_RENDER = read_placement
+            smoke.copy_app = lambda source, root: verify_copy(copy_app, source, root, signature)
             receipt["launch_exit"] = smoke.main(["--app", str(app), "--seconds", "5", "--startup-timeout", "120"])
         finally:
             daemon.stop()
@@ -141,16 +285,25 @@ def main():
     spec = importlib.util.spec_from_file_location("chats_felt_fleet", HERE / "chats-felt-fleet.py")
     fleet = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fleet)
-    receipt = {"schema": "chat-renderer-placement/v1", "kind": "placement-only"}
+    receipt = {"schema": "chat-renderer-placement/v3", "kind": "placement-only"}
     try:
         refusal = fleet.fleet_refusal() if sys.platform == "darwin" else "requires a macOS fleet worker"
         if refusal:
             raise RuntimeError(refusal)
         run(fleet, receipt)
+        no_load = [phase for phase in ("pair", "all_tabs")
+                   if receipt.get(phase, {}).get("streams_advanced") is not True]
+        if no_load:
+            raise RuntimeError("four live peer streams not proven in: " + ", ".join(no_load))
         failed = [phase for phase in ("pair", "all_tabs")
                   if receipt.get(phase, {}).get("pair_exclusive") is not True]
         if failed:
             raise RuntimeError("renderer isolation not proven in: " + ", ".join(failed))
+        tabs = receipt["all_tabs"]["tabs"]
+        unloaded = [role for role in ("composer", *PEERS)
+                    if tabs.get(role, {}).get("state") not in ("exclusive", "cohosted")]
+        if unloaded:
+            raise RuntimeError("expected chat pages not attributed: " + ", ".join(unloaded))
     except (OSError, RuntimeError, ValueError, KeyError) as exc:
         receipt["error"] = str(exc)
     print(json.dumps(receipt), flush=True)
