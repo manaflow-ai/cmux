@@ -10,13 +10,13 @@ import Foundation
 import Testing
 
 /// Leo 2026-10-21: "the nine avatars, we need to be able to just swap them out, just how ChatGPT
-/// does." The Chief Settings popover (the "Chief ›" pill on Home, and the pet's Chief Pet
-/// Settings…) shows every character at once (the nine, and Mochi since #25213), the current one
+/// does." The pet's settings rows (ChiefPetSettingsRows) show every character at once (the nine, and Mochi since #25213), the current one
 /// checked; one click swaps the pet's character (`home.chiefPetMascot`) and leaves Show Chief Pet
 /// (`home.chiefPetEnabled`) alone.
 @MainActor @Suite(.serialized) struct ChiefPetPopoverPickerTests {
     struct Harness {
-        let popover: HomeChiefSettingsView
+        /// Where the rows were added: every row the rows offer (the V3 Chief popover keeps only the switch).
+        let host: NSView
         let rows: ChiefPetSettingsRows
         let settings: SettingsController
         let url: URL
@@ -37,10 +37,10 @@ import Testing
             }
         }
 
-        /// The popover's controls a person picks a character with: one per character, by its name.
+        /// The rows' controls a person picks a character with: one per character, by its name.
         func characters() -> [NSButton] {
             let names = Set(ChiefPetPopoverPickerTests.names())
-            return ChiefPetPopoverPickerTests.descendants(of: popover).compactMap { $0 as? NSButton }
+            return ChiefPetPopoverPickerTests.descendants(of: host).compactMap { $0 as? NSButton }
                 .filter { $0.isAccessibilityElement() && names.contains($0.accessibilityLabel() ?? "") }
         }
 
@@ -68,7 +68,10 @@ import Testing
         view.subviews + view.subviews.flatMap(descendants)
     }
 
-    func make(_ json: String) async throws -> Harness {
+    /// The rows installed in a plain column that keeps every row they add: the V3 Chief popover
+    /// (`HomeChiefSettingsView.addAppearanceRow`) keeps only Show Chief Pet's switch and leaves the
+    /// character grid to Settings > Chief (#77080), so `inPopover` installs them there instead.
+    func make(_ json: String, inPopover: Bool = false) async throws -> Harness {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appending(path: "cnc-chief-pet-picker-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -81,11 +84,25 @@ import Testing
         let popover = HomeChiefSettingsView(muxHome: home, source: HomeChiefLocalEngine(files: HomeChiefFiles(muxHome: home), connection: { nil }))
         let rows = ChiefPetSettingsRows(settings: { settings }, homes: ChiefPetHomes(),
                                         picks: ChiefMascotPicks(defaults: nil, defaultChief: HomeChiefAvatars.defaultChief))
-        rows.install(in: popover, addRow: { popover.addAppearanceRow($0, control: $1) }, open: { false })
-        return Harness(popover: popover, rows: rows, settings: settings, url: url)
+        if inPopover {
+            rows.install(in: popover, addRow: { popover.addAppearanceRow($0, control: $1) }, open: { false })
+            return Harness(host: popover, rows: rows, settings: settings, url: url)
+        }
+        let column = NSStackView()
+        column.orientation = .vertical
+        rows.install(in: column, addRow: { _, control in column.addArrangedSubview(control) }, open: { false })
+        return Harness(host: column, rows: rows, settings: settings, url: url)
     }
 
-    @Test func thePopoverOffersEveryCharacterWithTheCurrentOneChecked() async throws {
+    /// The V3 Chief popover keeps Show Chief Pet and cuts the character grid (#77080): it stays in Settings > Chief.
+    @Test func theV3PopoverKeepsOnlyTheSwitch() async throws {
+        let h = try await make(#"{"home":{"chiefPetMascot":"moon"}}"#, inPopover: true)
+        defer { h.tearDown() }
+        #expect(h.characters().isEmpty)
+        #expect(Self.descendants(of: h.host).contains { $0 is NSSwitch })
+    }
+
+    @Test func theRowsOfferEveryCharacterWithTheCurrentOneChecked() async throws {
         let h = try await make(#"{"home":{"chiefPetMascot":"moon"}}"#)
         defer { h.tearDown() }
         let moon = try #require(Self.name(of: "moon"))

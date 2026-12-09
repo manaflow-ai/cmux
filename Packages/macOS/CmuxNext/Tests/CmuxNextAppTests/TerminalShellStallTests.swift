@@ -241,17 +241,17 @@ import Testing
         #expect(!off.statusLabelWaits)
     }
 
-    /// "Restoring…" under a reconnecting stall says "Restoring…" after its own short delay, never "Reconnecting
-    /// to the shell…".
-    @Test func aRestoreUnderARedialSaysOnlyRestoring() async throws {
+    /// A restore under a reconnecting stall says nothing: automatic recovery is quiet (#44800), and it never says
+    /// "Reconnecting to the shell…".
+    @Test func aRestoreUnderARedialSaysNothing() async throws {
         let clock = ManualClock()
         let view = TerminalHostView(clock: clock)
         view.showStatus(.restoring)
         view.showShellStall(.reconnecting)
-        try await clock.waitForSleeper()
-        clock.advance(by: .seconds(TerminalStatusBanner.restoringRevealDelay))
-        try await Self.until { view.statusText != nil }
-        #expect(view.statusText == "Restoring…")
+        clock.advance(by: .seconds(60))
+        view.showStatus(.restoring)
+        #expect(view.statusText == nil)
+        #expect(!view.statusLabelWaits)
     }
 
     /// Waits (a few main-actor turns) until `condition` holds: the reveal runs in the task the

@@ -39,7 +39,7 @@ import Testing
         let moon = try #require(ChiefPetPopoverPickerTests.name(of: "moon"))
         await saved.until { saved.checked() == [moon] }
         #expect(saved.settings.snapshot.homeChiefPetMascot == "moon")
-        #expect(saved.checked() == [moon], "the popover checks the saved character, by id")
+        #expect(saved.checked() == [moon], "the rows check the saved character, by id")
 
         // Another Chief's choice, in the app's defaults under the key it has always used.
         let suite = "cmux-chief-mascot-order-\(UUID().uuidString)"

@@ -80,6 +80,8 @@ import Testing
         let devbox = try #require(model.available.first)
         #expect(model.perform(.pick(devbox)))
         #expect(fake.added.map(\.0) == ["devbox"])
+        // The card opens on its home; Connect over SSH shows the network's computers.
+        model.choose(.network)
         let view = AddDeviceView(model: model)
         #expect(Self.texts(in: view).contains(AddDeviceStrings.sshConfig))
     }
@@ -109,6 +111,8 @@ import Testing
         await model.begin()
         #expect(model.way == .newDevice)
         #expect(model.offersOtherComputer)
+        // The card opens on its home; Install on a New Device is the setup screen.
+        model.choose(.newDevice)
         let view = AddDeviceView(model: model)
         #expect(Self.texts(in: view).contains(AddDeviceStrings.otherComputerHint))
         let other = try #require(AddDeviceShotsTests.find(view, id: "cmux.addDevice.button.otherComputer") as? NSButton)
@@ -130,6 +134,7 @@ import Testing
         let model = AddDeviceModel(services: fake.services())
         await model.begin()
         #expect(model.way == .network)
+        model.choose(.network)
         #expect(Self.texts(in: AddDeviceView(model: model)).contains(AddDeviceStrings.sshKeyHint))
         #expect(AddDeviceStrings.sshKeyHint.contains("key"))
     }
