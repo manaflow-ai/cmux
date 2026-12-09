@@ -15,17 +15,9 @@ func fail(_ message: String) -> Never {
     exit(2)
 }
 
-/// The accurate model can fail with a nil error on a Mac whose Neural Engine compiler is starved (on a heavily loaded Mac
-/// every read died after 35-80 s while the fast model read the same image). A failed accurate read
-/// falls back to the fast one, so a file is read less well rather than held unreadable.
 func recognize(_ image: CGImage) throws -> [String] {
-    do { return try recognizeOnce(image, level: .accurate) }
-    catch { return try recognizeOnce(image, level: .fast) }
-}
-
-func recognizeOnce(_ image: CGImage, level: VNRequestTextRecognitionLevel) throws -> [String] {
     let request = VNRecognizeTextRequest()
-    request.recognitionLevel = level
+    request.recognitionLevel = .accurate
     request.recognitionLanguages = ["en-US"]
     request.usesLanguageCorrection = false
     try VNImageRequestHandler(cgImage: image).perform([request])
