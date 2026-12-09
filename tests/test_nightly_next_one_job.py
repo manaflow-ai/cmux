@@ -307,7 +307,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
                        if self.PUBLICATION_SECRET.search(b) and i != warm_index]
         self.assertTrue(signing and publication)
         self.assertLess(first, min(signing), "the first check precedes the first signing secret")
-        self.assertEqual(min(publication), second + 1, "the second check sits right before the publication secrets")
+        # The publication fence precedes the first step that materializes publication credentials. Anchored
+        # aliases may expand to setup steps before that credential-bearing step, so adjacency is not guaranteed.
+        self.assertLess(second, min(publication), "the second check precedes the publication secrets")
         # The post-feed deltas are their own job now (nightly-next-deltas, ask-c0123d25e8): past the publication
         # check this job holds no signing secret, and the release no longer waits for the deltas.
         # One exception: the pre-warming .pkg's notarization (docs/ci/nightly-workflow-notes/
@@ -548,7 +550,14 @@ class NightlyNextOneJobTests(unittest.TestCase):
         # The source archive's own condition, after it passed (it blocks), never its soft outcome.
         archive = steps[names.index("Build the cmux-next source archive")]
         self.assertNotIn("continue-on-error", archive)
-        self.assertEqual(one_line(steps[mark].get("if")), "success() && " + one_line(archive.get("if")))
+        # The marker is narrower than the archive (it only applies to nightly-next, not RC), but it must
+        # still wait for the successful archive step and the same warm-cache prerequisites.
+        self.assertEqual(
+            one_line(steps[mark].get("if")),
+            "success() && inputs.nightly_next_unsigned_run == '' && "
+            "(needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') && "
+            "!env.LEFT_SLOT",
+        )
         key = "zig-packages-${{ hashFiles('ghostty/build.zig.zon', 'ghostty/build.zig.zon.json') }}"
         self.assertEqual(steps[restore]["with"]["key"], key)
         self.assertEqual(steps[probe]["env"]["KEY"], key)
