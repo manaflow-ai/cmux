@@ -566,10 +566,15 @@ impl Slots {
         self.give_slot(k, false);
     }
 
-    /// Every warm session, for ending them.
-    fn drain_warm(&self) -> Vec<Warm> {
+    /// Takes the warm sessions `mine` says are the caller's, their slots
+    /// freed: the compactors of other routes share these slots
+    /// (compactor_follow.rs).
+    fn drain_warm_where(&self, mine: impl Fn(&Warm) -> bool) -> Vec<Warm> {
         let mut st = self.lock();
-        let warm = std::mem::take(&mut st.warm);
+        let (warm, kept) = std::mem::take(&mut st.warm)
+            .into_iter()
+            .partition(|w| mine(w));
+        st.warm = kept;
         for w in &warm {
             if let Some(slot) = st.free.get_mut(w.slot) {
                 *slot = true;
@@ -768,7 +773,7 @@ impl AcpmuxCompactor {
                 if me.work.load(Ordering::SeqCst) != seen || !me.slots.idle() {
                     return;
                 }
-                let warm = me.slots.drain_warm();
+                let warm = me.slots.drain_warm_where(|w| me.owns(w));
                 if !warm.is_empty() {
                     me.say(&format!(
                         "compactor: no work for {} s, ending {} warm session(s)",
@@ -1293,7 +1298,13 @@ impl AcpmuxCompactor {
     /// The warm session name of `slot`; a restarted host ends the one a
     /// stopped host left when it starts its own there.
     fn warm_name(&self, slot: usize) -> String {
-        format!("{}-warm-{slot}", self.spec.name)
+        format!("{}-warm-{}", self.spec.name, slot + self.spec.slot_offset)
+    }
+
+    /// Whether this compactor started `w`: its preset is in this
+    /// compactor's slot range (the other routes' compactors share the slots).
+    fn owns(&self, w: &Warm) -> bool {
+        w.preset == slot_preset(&self.spec.preset, w.slot + self.spec.slot_offset)
     }
 
     /// Starts a warm session in `slot` (counted as warming by
@@ -1867,7 +1878,7 @@ impl Drop for AcpmuxCompactor {
     /// outlives the host idle.
     fn drop(&mut self) {
         self.idle_timer.stop();
-        for w in self.slots.drain_warm() {
+        for w in self.slots.drain_warm_where(|w| self.owns(w)) {
             self.end_warm(&w);
         }
     }

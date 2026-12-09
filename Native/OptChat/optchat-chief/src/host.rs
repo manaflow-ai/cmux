@@ -1703,7 +1703,11 @@ fn start(
                                     .map_or(0, |(_, o)| *o),
                                 ..spec
                             };
-                            let alternate = alternate.clone().or_else(|| {
+                            // The env's alternate and model fallback are
+                            // for the host's own family; another route takes
+                            // only its derived alternate.
+                            let own = r.family == compactor_family;
+                            let alternate = alternate.clone().filter(|_| own).or_else(|| {
                                 crate::compactor::derived_alternate(&r.harness, &admitted)
                             });
                             AcpmuxCompactor::new(port.clone(), spec, slots.clone())
@@ -1711,7 +1715,7 @@ fn start(
                                 .with_trace(trace.clone())
                                 .with_cache_ttl(ttl.clone())
                                 .with_alternate_harness(alternate)
-                                .with_model_fallback(model_fallback.clone())
+                                .with_model_fallback(model_fallback.clone().filter(|_| own))
                                 .with_warm(crate::compactor::WARM_SESSIONS)
                                 .shared() as Arc<dyn CompactModel>
                         })

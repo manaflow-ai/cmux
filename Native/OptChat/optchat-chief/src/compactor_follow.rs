@@ -69,10 +69,14 @@ impl RouteInputs {
 /// Claude Haiku on a Claude route; else the turns' model on the turns' own
 /// harness; else the harness's default.
 pub fn route(choice: &EngineChoice, inputs: &RouteInputs) -> Route {
+    // A set harness only when its presets are there: a followable one, or
+    // the Claude route (an open-source brain or a family whose slots could
+    // not be prepared compacts on the Claude route).
     let set = inputs
         .set_harness
         .clone()
-        .or_else(|| choice.compactor_harness.clone());
+        .or_else(|| choice.compactor_harness.clone())
+        .filter(|h| inputs.followable.contains_key(h) || *h == inputs.claude);
     let turn = choice
         .harness
         .clone()
@@ -312,6 +316,19 @@ mod tests {
             (r.harness.as_str(), r.model.as_deref()),
             ("antigravity", Some("gemini-4-carbon"))
         );
+    }
+
+    #[test]
+    fn a_set_compactor_harness_with_no_presets_compacts_on_the_claude_route() {
+        // An open-source brain, or codex after its slot homes failed.
+        let mut c = choice(Some("claude"), None);
+        c.compactor_harness = Some("openclaw".to_owned());
+        let r = route(&c, &inputs());
+        assert_eq!((r.harness.as_str(), r.model), ("claude", haiku()));
+        let mut no_codex = inputs();
+        no_codex.followable.remove("codex");
+        let r = route(&choice(Some("codex"), Some("gpt-6.1-sol")), &no_codex);
+        assert_eq!((r.harness.as_str(), r.model), ("claude", haiku()));
     }
 
     #[test]
