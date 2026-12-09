@@ -61,19 +61,31 @@ public struct TabAgentMarks {
     }
 
     /// Tab `key` (surface `surface`, in pane `pane` of `machine`) is about to get a page: it is an agent's
-    /// when an agent opened its surface or asked for its split, and it has no page yet (`hasPage`).
-    public mutating func claim(surface: SurfaceID, key: String, pane: String?, machine: String, hasPage: Bool) {
+    /// when an agent opened its surface or asked for its split, or when the daemon says an agent or a script
+    /// made it (`createdBy`, the tab's `extra.created_by`: `cmux tab create browser`, MCP; cmux#76601), and it
+    /// has no page yet (`hasPage`). A tab the person made (kind `person`, an unknown kind, or no record) never is.
+    public mutating func claim(surface: SurfaceID, key: String, pane: String?, machine: String, hasPage: Bool,
+                               createdBy: WorkspaceCreator? = nil) {
         let paneKey = pane.map { Self.paneKey(machine, $0) }
         let byPane = paneKey.map { panes[$0] != nil } ?? false
         let bySettledSplit = settled.remove(Self.surfaceKey(machine, surface)) != nil
         let bySurface = surfaces.remove(surface) != nil
-        let session = surfaceSessions.removeValue(forKey: surface)
+        let byCreator = Self.madeByAgent(createdBy)
+        let session = surfaceSessions.removeValue(forKey: surface) ?? (byCreator ? createdBy?.session : nil)
         // The agent opened it even when its page already exists (the agent's first call rebuilds that page).
-        if bySurface || bySettledSplit { opened.insert(key) }
-        guard bySurface || bySettledSplit || byPane, !hasPage else { return }
+        if bySurface || bySettledSplit || byCreator { opened.insert(key) }
+        guard bySurface || bySettledSplit || byPane || byCreator, !hasPage else { return }
         if byPane, let paneKey { panes[paneKey]?.insert(surface) }
         tabs.insert(key)
         if let session { sessions[key] = session }
+    }
+
+    /// An agent or a script made the tab, by the daemon's record of its creator.
+    static func madeByAgent(_ creator: WorkspaceCreator?) -> Bool {
+        switch creator?.kind {
+        case .agent?, .script?: true
+        case .person?, .other?, nil: false
+        }
     }
 
     private static func paneKey(_ machine: String, _ pane: String) -> String { machine + "\u{1F}" + pane }

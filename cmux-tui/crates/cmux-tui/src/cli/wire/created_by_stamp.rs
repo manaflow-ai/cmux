@@ -92,9 +92,10 @@ fn one_line(text: &str) -> Option<String> {
 }
 
 /// Adds the agent session's `created_by` to a create sent from one; true when the request
-/// changed. A `created_by` of kind `person` is left alone.
+/// changed. A `created_by` of kind `person` is left alone. Outside an agent session a browser tab
+/// still gets `{kind: "script"}` ([`stamp_script`]).
 pub(in crate::cli) fn stamp(request: &mut Value) -> bool {
-    let Some(session) = agent_session() else { return false };
+    let Some(session) = agent_session() else { return stamp_script(request) };
     stamp_with(request, &session, || {
         let mut facts = session_facts(&session);
         // The shell's own name for its session, when acpmux did not answer.
@@ -108,6 +109,26 @@ pub(in crate::cli) fn stamp(request: &mut Value) -> bool {
         }
         facts
     })
+}
+
+/// A browser tab the CLI makes outside an agent session is a script's (cmux#76601): the app
+/// treats a CLI, MCP or script browser as agent-driven (`NewAtPlacement.route`), and only a tab
+/// whose `created_by` names an agent or a script is the agent's when its page mounts, so its
+/// idle hidden page is discarded like any agent page (`HibernationPlanner.agentPageMinutes`).
+/// Only `tab.create_browser`: a workspace, space or terminal keeps today's record (a script
+/// workspace is placed by its creator). A `created_by` the caller sent is left alone.
+fn stamp_script(request: &mut Value) -> bool {
+    if request["operation"].as_str() != Some("tab.create_browser") {
+        return false;
+    }
+    let Some(params) = request.get_mut("params").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    if params.contains_key("created_by") {
+        return false;
+    }
+    params.insert("created_by".into(), json!({"kind": "script"}));
+    true
 }
 
 fn stamp_with(request: &mut Value, session: &str, facts: impl FnOnce() -> SessionFacts) -> bool {

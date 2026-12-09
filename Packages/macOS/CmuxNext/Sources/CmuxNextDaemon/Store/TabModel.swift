@@ -68,6 +68,9 @@ public final class TabModel: Identifiable {
     /// The device a browser tab emulates, as the daemon resolved it
     /// (`extra.emulation`, browser-devices-v1); the engine applies it as is.
     public internal(set) var emulation: JSONValue?
+    /// Who made the tab, from its record (`extra.created_by`); nil for a tab with no record of
+    /// its creator. Read once when the tab's page mounts (``TabAgentMarks/claim``), so not observed.
+    @ObservationIgnored public internal(set) var createdBy: WorkspaceCreator?
     /// Marked unread by hand (Mark Tab Unread, `tab-mark-unread-v1`): a flag on the tab record
     /// in the daemon, apart from ``notification``. Every client shows it; a client clears it
     /// when the person views the tab. This client's own write shows at once
@@ -411,6 +414,7 @@ public final class TabModel: Identifiable {
         if zoom != record.zoom { zoom = record.zoom }
         if userIcon != record.icon { userIcon = record.icon }
         if emulation != record.emulation { emulation = record.emulation }
+        if createdBy != record.createdBy { createdBy = record.createdBy }
         if recordAttention != record.attention { attentionGeneration &+= 1 }
         recordAttention = record.attention
         if pendingAttentionClear != record.attention { pendingAttentionClear = nil }

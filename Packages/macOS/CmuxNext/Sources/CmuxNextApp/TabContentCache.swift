@@ -207,7 +207,7 @@ final class TabContentCache {
         let key = tab.id
         let daemon = browserTabs.daemon(for: tab)
         claimAgentDriven(surface: tab.surface, key: key, pane: daemon.store.pane(containing: tab.surface)?.resourceID?.rawValue,
-                         machine: daemon.machineID)
+                         machine: daemon.machineID, createdBy: tab.createdBy)
         // A close the daemon makes (`cmux tab close`, another client) frees the page too.
         goneTabs.track(key, in: browserTabs.daemon(for: tab).store) { [weak self] in self?.release($0) }
         if let entry = browsers[key] ?? daemon.store.creations.standIn(replacedBy: tab.surface).flatMap({ moveBrowser($0, to: tab) ? browsers[key] : nil }) { if loadInBackground, let cefTab = entry.tab as? CEFTab { CEFBackgroundLoad.start(cefTab, inPane: ChromiumNewTabNow.paneID(for: tab, on: daemon, services: pageRequests.services)) }; return entry } // a stand-in's daemon tab takes its page, whichever asks first: one page, no blank frame (ask-08552f8ea0)
