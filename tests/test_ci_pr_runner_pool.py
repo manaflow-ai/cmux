@@ -2648,7 +2648,7 @@ class Wiring(unittest.TestCase):
                          f" && {dispatch_lane} || {MACOS_15_POOL_XCODE} }}}}")
         # #67486 moved compile admission to the macOS 26 pool, so its pin is the macOS 26 Xcode unless paid overflow.
         admission_pool = "(vars.CI_PAID_MACOS_OVERFLOW != '1' && vars.CMUX_CI_XCODE_APP_MACOS_26 || vars.CMUX_CI_XCODE_APP_MACOS_15)"
-        main_dispatch = main_dispatch.replace(f"|| {MACOS_15_POOL_XCODE} }}}}", "|| '' }}}}")
+        main_dispatch = main_dispatch.replace(f"|| {MACOS_15_POOL_XCODE} }}}}", "|| '' }}")
         main_dispatch = main_dispatch.replace(MACOS_15_POOL_XCODE, admission_pool)
         macos = self.workflow("ci-macos.yml")["jobs"]
         for job in ("macos-compile-admission",):

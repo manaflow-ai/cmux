@@ -6083,6 +6083,9 @@ def test_macos_jobs_use_lane_specific_xcode_pin_vars() -> None:
         "(github.event_name != 'pull_request' || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name))",
         1,
     )
+    # Off the pull-request lane no Xcode is pinned: select-ci-xcode.sh takes the booted macOS's (xcode-pins.txt).
+    assert admission_pin.endswith(" || (vars.CI_PAID_MACOS_OVERFLOW != '1' && vars.CMUX_CI_XCODE_APP_MACOS_26 || vars.CMUX_CI_XCODE_APP_MACOS_15) }}")
+    admission_pin = admission_pin.removesuffix(" || (vars.CI_PAID_MACOS_OVERFLOW != '1' && vars.CMUX_CI_XCODE_APP_MACOS_26 || vars.CMUX_CI_XCODE_APP_MACOS_15) }}") + " || '' }}"
     for job_name, pin in [
         ("macos-compile-admission", admission_pin),
     ]:
