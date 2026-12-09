@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextBridge
 import CmuxNextBrowser
+import CmuxNextBrowserTabs
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import CmuxNextSettings

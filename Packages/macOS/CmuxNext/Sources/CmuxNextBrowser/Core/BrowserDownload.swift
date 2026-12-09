@@ -31,6 +31,10 @@ public final class BrowserDownload: Identifiable {
     /// The site (origin) whose automatic-downloads setting blocked this
     /// download; its Site settings change the choice. Nil otherwise.
     public internal(set) var blockedSite: String?
+    /// Security warning for a dangerous or insecure download (CMUX-2530). While
+    /// non-nil, the file stays staged outside Downloads and cannot be opened or
+    /// dragged until the person explicitly chooses Keep Anyway or Discard.
+    public internal(set) var securityWarning: BrowserDownloadDanger?
 
     /// Where the file is written and lands (`BrowserDownloadPlacement`).
     @ObservationIgnored
@@ -44,6 +48,16 @@ public final class BrowserDownload: Identifiable {
     /// can: a web link, from a tab still open. False when it could not start.
     @ObservationIgnored
     var retryHandler: (() -> Bool)?
+    /// Validates a warned download in Chromium (API 44) or releases a staged file.
+    /// Returns false only if an engine validation call explicitly failed and the
+    /// warning must remain active.
+    @ObservationIgnored
+    var keepWarningHandler: (() -> Bool)?
+    /// Discards a warned download and deletes its staged file.
+    @ObservationIgnored
+    var discardWarningHandler: (() -> Void)?
+    @ObservationIgnored
+    private var finishedWhileWarned = false
     @ObservationIgnored
     private var finishHandlers: [(BrowserDownload) -> Void] = []
     @ObservationIgnored
@@ -105,7 +119,53 @@ public final class BrowserDownload: Identifiable {
         return item
     }
 
-    public var canPause: Bool { pauseHandler != nil && status == .inProgress }
+    public var canPause: Bool { pauseHandler != nil && status == .inProgress && securityWarning == nil }
+
+    /// True while the download awaits the person's Keep / Discard choice for a
+    /// dangerous or insecure download warning (CMUX-2530).
+    public var canKeepOrDiscardWarning: Bool { securityWarning != nil && status == .inProgress }
+
+    /// Flags this download with a danger or insecure-transport warning before it
+    /// lands in Downloads.
+    func flagSecurityWarning(_ danger: BrowserDownloadDanger) {
+        guard status == .inProgress else { return }
+        securityWarning = danger
+    }
+
+    /// Clears a previously raised warning (for example after engine validation).
+    func clearSecurityWarning() {
+        securityWarning = nil
+        if finishedWhileWarned {
+            finishedWhileWarned = false
+            complete(.finished)
+        }
+    }
+
+    /// Explicitly approves a dangerous or insecure download and lets it land.
+    public func keepAnyway() {
+        guard canKeepOrDiscardWarning else { return }
+        if let keepWarningHandler, !keepWarningHandler() {
+            return
+        }
+        securityWarning = nil
+        if finishedWhileWarned {
+            finishedWhileWarned = false
+            complete(.finished)
+        }
+    }
+
+    /// Rejects a dangerous or insecure download and removes its staged file.
+    public func discardWarning() {
+        guard canKeepOrDiscardWarning else { return }
+        securityWarning = nil
+        finishedWhileWarned = false
+        if let discardWarningHandler {
+            discardWarningHandler()
+        } else {
+            cancelHandler?()
+        }
+        complete(.cancelled)
+    }
 
     /// A failed or cancelled download its engine can start again.
     public var canRetry: Bool {
@@ -157,6 +217,17 @@ public final class BrowserDownload: Identifiable {
     /// cancelled download also leaves no file, and only the first end counts.
     func complete(_ end: Status) {
         guard status == .inProgress, end != .inProgress else { return }
+        if end == .finished, securityWarning != nil {
+            // Hold the staged file outside Downloads until the person clicks Keep Anyway or Discard,
+            // and notify listeners so the Downloads popup can surface the pending warning row.
+            finishedWhileWarned = true
+            fraction = 1
+            named()
+            let handlers = finishHandlers
+            finishHandlers = []
+            handlers.forEach { $0(self) }
+            return
+        }
         // A download that ends before its engine named it is named first.
         named()
         var end = end
@@ -180,6 +251,8 @@ public final class BrowserDownload: Identifiable {
         if end == .finished {
             fraction = 1
         }
+        securityWarning = nil
+        finishedWhileWarned = false
         status = end
         let handlers = finishHandlers
         finishHandlers = []

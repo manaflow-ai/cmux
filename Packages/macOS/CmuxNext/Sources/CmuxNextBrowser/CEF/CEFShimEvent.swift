@@ -122,6 +122,10 @@ nonisolated enum CEFShimEvent: Equatable, Sendable {
     case evaluateResult(token: Int32, status: Int, value: String)
     /// The text Chromium shows for the hovered link (STATUS_MESSAGE); empty when the pointer left it.
     case statusMessage(browser: Int32, text: String)
+    /// A tab's main-frame (`mainFrame`) or subframe request waits for Safe Browsing's verdict
+    /// (SAFE_BROWSING_CHECK; only while `safeBrowsingSetEnabled(1)`): answer it once with
+    /// `safeBrowsingAnswer(token, refuse)`.
+    case safeBrowsingCheck(browser: Int32, token: Int32, mainFrame: Bool, url: String)
     case unknown(kind: Int32)
 
     /// An event that shows in the tab's address, title and loading state: a browser Chromium
@@ -208,6 +212,10 @@ nonisolated enum CEFShimEvent: Equatable, Sendable {
         case 52: self = .authPrompt(browser: browser, token: request, host: s1, realm: s2, isSecure: a != 0)
         case 53: self = .jsDialog(browser: browser, token: request, type: Int32(truncatingIfNeeded: a), origin: s1, textJSON: s2)
         case 54: self = .jsDialogDismissed(browser: browser)
+        case 55: self = .safeBrowsingCheck(browser: browser, token: request, mainFrame: a == 1, url: s1)
+        case 56:
+            let download = CEFDownloadEvent(kind: kind, browser: browser, id: request, a: a, b: b, s1: s1, s2: s2)
+            self = download.map(Self.download) ?? .unknown(kind: kind)
         default: self = .unknown(kind: kind)
         }
     }
@@ -274,5 +282,27 @@ nonisolated struct CEFCreatedBy: Equatable, Sendable {
         userGesture = (packed >> 16) & 1 != 0
         let parts = features.split(separator: ",").compactMap { Double($0) }
         self.features = parts.count == 4 ? CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3]) : nil
+    }
+}
+
+extension CEFShimEvent {
+    var browserID: Int32? {
+        switch self {
+        case .address(let b, _), .title(let b, _), .favicon(let b, _), .loadingState(let b, _, _, _, _),
+             .loadStart(let b, _, _), .loadEnd(let b, _), .loadError(let b, _, _, _, _), .progress(let b, _),
+             .fullscreen(let b, _), .findResult(let b, _, _, _), .closeRequested(let b), .popup(let b, _, _, _), .linkTabCreatedBy(let b, _),
+             .afterCreated(let b, _, _, _), .beforeClose(let b), .chromeCommand(let b, _), .devToolsResult(let b, _, _, _), .tab(_, let b, _, _),
+             .reply(let b, _, _, _), .contextMenu(let b, _, _, _, _, _),
+             .devToolsWillOpen(let b), .devToolsOpened(let b, _, _), .devToolsClosed(let b, _),
+             .renderTerminated(let b, _, _, _), .renderUnresponsive(let b), .renderResponsive(let b),
+             .navigationReroute(let b, _, _), .localFileHandoff(let b, _), .externalURL(let b, _, _), .keyUnhandled(let b, _, _), .installPrompt(let b, _, _), .takeFocus(let b, _),
+             .devToolsMessage(let b, _), .authCallback(let b, _), .permissionPrompt(let b, _, _, _), .permissionDismissed(let b, _), .passwordPrompt(let b, _, _), .authPrompt(let b, _, _, _, _),
+             .beforeUnloadDialog(let b, _, _), .beforeUnloadDismissed(let b), .pageResource(let b, _, _, _), .pageDragEnter(let b, _),
+             .fileDialog(let b, _, _, _, _), .jsDialog(let b, _, _, _, _), .jsDialogDismissed(let b),
+             .pageMessage(let b, _, _, _), .statusMessage(let b, _), .safeBrowsingCheck(let b, _, _, _):
+            b
+        case .contextInitialized, .omniboxSuggestions, .preferenceChanged, .bookmarks, .download, .evaluateResult, .unknown:
+            nil
+        }
     }
 }

@@ -121,7 +121,7 @@ final class PageStatusViews {
         defer { renderedPhase = phase }
         switch phase {
         case .failed(let error):
-            let reloads = state.processExit == nil && !error.engineShowsPage && !error.isCertificateError
+            let reloads = state.processExit == nil && !error.engineShowsPage && !error.isSecurityInterstitial
                 && error.isTransientNetworkFailure && !error.sentForm
             guard reloads else { retryPending = false; loadRetry.stop(); return }
             if phase != renderedPhase || retryPending { loadRetry.failed() }
