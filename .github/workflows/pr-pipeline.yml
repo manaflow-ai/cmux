@@ -245,6 +245,8 @@ jobs:
         # input (`web/**`, `cmux-tui/**`) or the pipeline's own files runs in the post-merge batch, every linux step at
         # the merged tip (cmux-next-pr-pipeline-linux-batch.yml, whose judge bisects a new red).
         # vars.CI_PR_PIPELINE_LINUX_PR_SCOPE=0 runs the whole route on the pull request again.
+        # An edit here selects every Python test that reads .github/workflows: python-tests-reading-changes-1..4
+        # (ci/steps.d) run them in four parts balanced by measured seconds, one step ran past its timeout.
         env:
           CI_PR_PIPELINE_LINUX_PR_SCOPE: ${{ github.event_name == 'pull_request' && (vars.CI_PR_PIPELINE_LINUX_PR_SCOPE || '1') || '0' }}
           # tooling-tests-1..5 leave a step only a wide reach selects to the post-merge batch, as the job does.
