@@ -40,7 +40,10 @@ fn code_of(text: &str) -> String {
 
 /// The CLI names the crate's non-test code runs by CLI name, each with the files that do.
 fn cli_invoked_action_names() -> BTreeMap<String, BTreeSet<String>> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("src");
     let mut files = Vec::new();
     rust_sources(&root, &mut files);
     let nouns: BTreeSet<&str> = cmux_action_catalog::actions()

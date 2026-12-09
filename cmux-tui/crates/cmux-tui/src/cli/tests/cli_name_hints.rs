@@ -5,8 +5,10 @@
 //! `cmux settings show-crash-logs` printing only usage).
 
 fn catalog_actions() -> Vec<serde_json::Value> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../plans/cmux-next/action-surfaces.json");
+    let path = std::path::Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../plans/cmux-next/action-surfaces.json");
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
     let doc: serde_json::Value = serde_json::from_str(&text).expect("action-surfaces.json is JSON");

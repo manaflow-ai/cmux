@@ -8,8 +8,10 @@ use std::time::Duration;
 
 /// The shared vectors (schemas/automation-input/vectors.json).
 fn vectors() -> Value {
-    let path =
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../../schemas/automation-input/vectors.json");
+    let path = &format!(
+        "{}/../../../schemas/automation-input/vectors.json",
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+    );
     serde_json::from_str(&std::fs::read_to_string(path).expect("read the shared vectors"))
         .expect("parse the shared vectors")
 }

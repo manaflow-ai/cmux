@@ -182,7 +182,10 @@ fn a_signature_by_another_key_or_for_another_purpose_stays_unverified() {
 /// shredded): the CI signer's files verify here.
 #[test]
 fn a_package_the_ci_signer_signed_is_verified() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/apps/testdata/store-signed");
+    let fixture = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("src/apps/testdata/store-signed");
     let keys = std::fs::read_to_string(fixture.join("test-keys.json")).unwrap();
     let keys = cmux_signed_envelope::keys_from_json(&keys);
     assert_eq!(keys.len(), 1);
@@ -224,8 +227,10 @@ fn a_store_package_enforces_ml_dsa_87_partners_and_fails_closed() {
     let doc = payload(&app, "cmux/hello", PURPOSE);
     sign(&app, &doc, &pair, &key.0);
     // Load real ML-DSA-87 public key from the signed-envelope KAT fixture.
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../cmux-signed-envelope/tests/fixtures/openssl_ml_dsa_87.json");
+    let fixture = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../cmux-signed-envelope/tests/fixtures/openssl_ml_dsa_87.json");
     let parsed: Value = serde_json::from_str(&std::fs::read_to_string(fixture).unwrap()).unwrap();
     let pq_b64 = parsed["public_key"].as_str().unwrap();
     let pq_raw = base64::engine::general_purpose::STANDARD.decode(pq_b64).unwrap();

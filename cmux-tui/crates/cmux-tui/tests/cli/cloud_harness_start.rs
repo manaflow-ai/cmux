@@ -104,14 +104,19 @@ fn a_picker_harness_that_dies_at_start_signed_out_says_sign_in_required_naming_i
 }
 
 /// The test Claude Code (acpmux's stand-in for `claude -p`, no model sign-in).
-const FAKE_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../acpmux/tests/fake_claude.py");
+static FAKE_CLAUDE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "{}/../acpmux/tests/fake_claude.py",
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+    )
+});
 
 /// A Cloud VM of the caller's own whose acpmux runs Claude Code (the stand-in) at the
 /// full-access start level. `IS_SANDBOX=1` lets it take Bypass permissions also when the test
 /// runs as root, as on a Cloud VM, so a start that settles nothing stays in Bypass permissions.
 fn cloud_claude_vm(name: &str) -> Daemon {
     let config = json!({
-        "harnesses": {"claude": {"argv": ["python3", FAKE_CLAUDE], "kind": "claude-stdio",
+        "harnesses": {"claude": {"argv": ["python3", FAKE_CLAUDE.as_str()], "kind": "claude-stdio",
                                  "family": "claude", "env": {"IS_SANDBOX": "1"}}},
         "defaultHarness": "claude",
         "defaultPermissionMode": "fullAccess",

@@ -19,9 +19,19 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../acpmux/tests/fake_workflow_agent.py");
+static FAKE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "{}/../acpmux/tests/fake_workflow_agent.py",
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+    )
+});
 /// The stand-in agent that answers `envs: A,B` with its own environment.
-const PROBE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../acpmux/tests/fake_agent.py");
+static PROBE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "{}/../acpmux/tests/fake_agent.py",
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+    )
+});
 const SCRIPT: &str = ".cmux/workflows/proof.workflow.js";
 
 struct Machine {
@@ -40,9 +50,9 @@ impl Machine {
             dir.path().join("acpmux/config.json"),
             json!({
                 "defaultHarness":"fake", "permissionPolicy":"ask",
-                "harnesses":{"fake":{"argv":["python3",FAKE],"family":"fake"},
-                    "probe":{"argv":["python3",PROBE],"family":"fake"},
-                    "probe-marked":{"argv":["python3",PROBE],"family":"fake",
+                "harnesses":{"fake":{"argv":["python3",FAKE.as_str()],"family":"fake"},
+                    "probe":{"argv":["python3",PROBE.as_str()],"family":"fake"},
+                    "probe-marked":{"argv":["python3",PROBE.as_str()],"family":"fake",
                         "env":{"ACPMUX_CALLER_SUBAGENT":"general-purpose:a0a68e7af3df5967e"}}}
             })
             .to_string(),

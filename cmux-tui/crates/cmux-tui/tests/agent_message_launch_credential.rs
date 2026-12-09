@@ -23,7 +23,12 @@ mod agent_message_launch_credential {
     use std::time::Duration;
     use tokio::sync::mpsc;
 
-    const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../acpmux/tests/fake_agent.py");
+    static FAKE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        format!(
+            "{}/../acpmux/tests/fake_agent.py",
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+        )
+    });
     const NAME: &str = "CMUX_LAUNCH_CREDENTIAL";
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -37,7 +42,7 @@ mod agent_message_launch_credential {
             std::env::set_var("CMUX_TUI_SOCKET", &daemon.socket);
         }
         let mut cfg: Config = serde_json::from_value(json!({
-            "harnesses": {"fake": {"argv": ["python3", FAKE]}},
+            "harnesses": {"fake": {"argv": ["python3", FAKE.as_str()]}},
             "defaultHarness": "fake",
             "permissionPolicy": "approve-all",
         }))

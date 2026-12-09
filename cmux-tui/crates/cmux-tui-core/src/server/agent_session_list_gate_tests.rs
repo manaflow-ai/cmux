@@ -33,7 +33,10 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[test]
 fn no_gated_session_list_field_is_sent_outside_the_gate() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("src");
     let mut files = Vec::new();
     sources(&root, &mut files);
     assert!(files.len() > 100, "the crate's sources were read: {}", files.len());

@@ -228,7 +228,10 @@ fn tab_update_latency_while_the_history_feed_catches_up() {
         "p99_goal_ms": P99_GOAL_MS,
     });
     eprintln!("{report}");
-    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.build/bench");
+    let out = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../.build/bench");
     if std::fs::create_dir_all(&out).is_ok() {
         let _ = std::fs::write(out.join("history-feed-tab-update.json"), report.to_string());
     }

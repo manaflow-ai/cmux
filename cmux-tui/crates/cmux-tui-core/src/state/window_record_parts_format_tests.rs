@@ -21,7 +21,11 @@ const FIXTURES: &str = "persisted-formats/window-record-parts";
 /// Every fixture, oldest first: `(version, revision, path)` of `v<N>.json`
 /// and `v<N>-<revision>.json`.
 fn fixtures() -> Vec<(u32, u32, PathBuf)> {
-    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(FIXTURES);
+    let folder = PathBuf::from(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../..")
+    .join(FIXTURES);
     let mut all = std::fs::read_dir(&folder)
         .unwrap_or_else(|error| panic!("{folder:?}: {error}"))
         .filter_map(|entry| {

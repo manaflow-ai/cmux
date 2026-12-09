@@ -14,8 +14,10 @@ use serde_json::Value;
 use super::*;
 use crate::journal_checkpoint::JOURNAL_BOUNDARY_VERSION;
 
-const FIXTURES: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../../persisted-formats/journal-checkpoint-boundary-row");
+const FIXTURES: &str = &format!(
+    "{}/../../persisted-formats/journal-checkpoint-boundary-row",
+    std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+);
 
 /// `(version, revision, path)` of each fixture, oldest first: `v2.json` is `(2, 1)`,
 /// `v2-2.json` is `(2, 2)`.

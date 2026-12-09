@@ -14,7 +14,10 @@ use std::process::Command;
 
 #[test]
 fn the_macos_binary_resolves_computer_use_without_its_desktop_feature() {
-    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let manifest = &format!(
+        "{}/Cargo.toml",
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+    );
     let out = Command::new(env!("CARGO"))
         .args(["tree", "--manifest-path", manifest, "-p", "cmux-tui", "--target"])
         .args(["aarch64-apple-darwin", "-e", "features", "--prefix", "none", "--locked"])

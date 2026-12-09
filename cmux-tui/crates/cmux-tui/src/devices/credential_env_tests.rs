@@ -179,7 +179,8 @@ const ALLOWED: &[&str] = &[
 
 /// cmux-tui's whole tree: its crates, relays, bindings and build support (not vendored code).
 fn cmux_tui_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    Path::new(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak())
+        .join("../..")
 }
 
 /// Every `*.rs` under `dir`, without build output, vendored code and test files (their names

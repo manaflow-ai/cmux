@@ -428,8 +428,10 @@ const GALLERY_KINDS: [&str; 4] = ["sidebar", "session-info", "pane", "newtab"];
 /// scene the template really draws. On a difference it prints the template's ops to put there.
 #[test]
 fn every_view_kind_draws_the_scene_its_gallery_entry_shows() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../webviews/src/apps/scene/extTemplateScenes.json");
+    let fixture = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../webviews/src/apps/scene/extTemplateScenes.json");
     let Ok(text) = std::fs::read_to_string(&fixture) else {
         // A sparse checkout (`wt new --files`) may have no webviews/; CI always has it.
         assert!(std::env::var_os("CI").is_none(), "no {} on CI", fixture.display());

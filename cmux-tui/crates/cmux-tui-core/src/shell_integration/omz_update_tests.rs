@@ -142,7 +142,10 @@ fn oh_my_zsh_never_checks_for_updates_in_a_zsh_the_app_integrated() {
         return;
     };
     // affected-reads: ghostty-next Resources/cmux-cli-path
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../..");
     let ghostty = fs::canonicalize(root.join("ghostty-next/src/shell-integration")).unwrap();
     let layer = fs::canonicalize(root.join("Resources/cmux-cli-path")).unwrap();
     let base = temp_base("app");

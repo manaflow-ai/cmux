@@ -12,12 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use super::super::{OutputMode, UsageError};
 
-const PAGES_JSON: &str =
-    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/cmux-next/guide/pages.json"));
-const FULL: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../docs/cmux-next/guide/llms-full.txt"
-));
+const PAGES_JSON: &str = include_str!("../../../../../../docs/cmux-next/guide/pages.json");
+const FULL: &str = include_str!("../../../../../../docs/cmux-next/guide/llms-full.txt");
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(in crate::cli) struct Page {

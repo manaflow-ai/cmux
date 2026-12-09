@@ -242,7 +242,10 @@ fn report_and_sidecar() {
 /// `paths` are repo paths, so a rename of a source folder shows up here rather than as a silent miss.
 #[test]
 fn route_paths_exist_in_the_checkout() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../..");
     if !root.join("Packages/macOS/CmuxNext").is_dir() {
         return; // a sparse checkout with only cmux-tui
     }

@@ -9,8 +9,10 @@
 use super::*;
 use std::collections::BTreeSet;
 
-const FIXTURES: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../../persisted-formats/terminal-host-record");
+const FIXTURES: &str = &format!(
+    "{}/../../persisted-formats/terminal-host-record",
+    std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+);
 
 /// `(version, revision, path)` of each fixture, oldest first: `v4.json` is `(4, 1)`, `v4-2.json`
 /// is `(4, 2)`.

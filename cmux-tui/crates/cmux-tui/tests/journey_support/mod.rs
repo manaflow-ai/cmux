@@ -13,7 +13,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-pub const FAKE_AGENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../acpmux/tests/fake_agent.py");
+pub static FAKE_AGENT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "{}/../acpmux/tests/fake_agent.py",
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+    )
+});
 
 pub fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_cmux-tui")
@@ -70,7 +75,7 @@ impl Machine {
         }
         // Agent session ids as long as a real agent's: a guarded receive
         // refuses a short one.
-        let fake = json!({"argv": ["python3", FAKE_AGENT], "family": "fake",
+        let fake = json!({"argv": ["python3", FAKE_AGENT.as_str()], "family": "fake",
                           "env": {"FAKE_SESSION_PREFIX": "fake-session-"}});
         // The fake agent's `normal` mode asks: a chat moved back under the
         // Web's control must be in an asking mode.

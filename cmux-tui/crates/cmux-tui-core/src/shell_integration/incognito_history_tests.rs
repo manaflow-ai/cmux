@@ -130,7 +130,10 @@ fn run_explicit_command(
 /// The repo's Ghostty scripts and the app's layer, as the app bundles them.
 fn app_resources() -> (PathBuf, PathBuf) {
     // affected-reads: ghostty-next Resources/cmux-cli-path
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../..");
     (
         fs::canonicalize(root.join("ghostty-next/src/shell-integration")).unwrap(),
         fs::canonicalize(root.join("Resources/cmux-cli-path")).unwrap(),

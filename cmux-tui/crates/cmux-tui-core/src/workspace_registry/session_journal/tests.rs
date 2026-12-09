@@ -1022,7 +1022,10 @@ fn a_synth_registrys_first_kind_read_is_bounded_while_its_backfill_is_unfinished
         "reads": reads,
     });
     eprintln!("kind backfill slice: {numbers}");
-    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.build");
+    let out = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../.build");
     let _ = fs::create_dir_all(&out);
     let _ = fs::write(out.join("kind-backfill-slice.json"), numbers.to_string());
     drop(registry);

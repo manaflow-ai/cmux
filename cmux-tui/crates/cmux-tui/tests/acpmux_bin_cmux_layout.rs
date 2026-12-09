@@ -23,7 +23,12 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-const FAKE_AGENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../acpmux/tests/fake_agent.py");
+static FAKE_AGENT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "{}/../acpmux/tests/fake_agent.py",
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+    )
+});
 
 fn cmux_tui() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_cmux-tui"))
@@ -48,7 +53,7 @@ impl Machine {
         }
         fs::set_permissions(dir.join("acpmux"), fs::Permissions::from_mode(0o700)).unwrap();
         let config = json!({
-            "harnesses": {"fake": {"argv": ["python3", FAKE_AGENT], "family": "fake"}},
+            "harnesses": {"fake": {"argv": ["python3", FAKE_AGENT.as_str()], "family": "fake"}},
             "defaultHarness": "fake",
             "permissionPolicy": "approve-all",
         });

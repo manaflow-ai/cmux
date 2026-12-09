@@ -183,7 +183,10 @@ fn commands_of_usage(line: &str) -> Vec<Vec<String>> {
 /// writes), and one in backticks inside a message. A format argument stands for the extension's id
 /// after `apps install` or `ext remove`, and for its folder after the other verbs.
 fn commands_in_sources() -> Vec<(String, Vec<String>)> {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli");
+    let src = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("src/cli");
     let mut files = vec![src.join("ext.rs"), src.join("community.rs")];
     for entry in fs::read_dir(src.join("ext")).unwrap() {
         let path = entry.unwrap().path();
@@ -235,7 +238,13 @@ fn commands_in_sources() -> Vec<(String, Vec<String>)> {
                     .collect();
                 let place = format!(
                     "{}:{}",
-                    file.strip_prefix(env!("CARGO_MANIFEST_DIR")).unwrap_or(&file).display(),
+                    file.strip_prefix(
+                        std::env::var("CARGO_MANIFEST_DIR")
+                            .expect("cargo sets CARGO_MANIFEST_DIR")
+                            .leak()
+                    )
+                    .unwrap_or(&file)
+                    .display(),
                     number + 1
                 );
                 found.push((place, filled));

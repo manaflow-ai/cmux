@@ -1407,7 +1407,11 @@ fn standalone_holder_is_current() {
 /// `crate_dir` (its `src` and its `Cargo.toml`): it was built from them.
 fn built_after_its_sources(binary: &Path, crate_dir: &str) {
     let built = fs::metadata(binary).and_then(|meta| meta.modified()).unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(crate_dir);
+    let root = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("..")
+    .join(crate_dir);
     for source in walk(&root.join("src")).into_iter().chain([root.join("Cargo.toml")]) {
         let changed = fs::metadata(&source).and_then(|meta| meta.modified()).unwrap();
         assert!(

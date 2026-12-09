@@ -1257,8 +1257,10 @@ fn cmux_chat_here_checks_its_files_before_it_starts_a_chat() {
 /// acpmux's stand-in Claude Code: a prompt `peer-hold: <JSON>` writes the
 /// `system/peer_message_hold` line Claude Code 2.1.322 writes for another
 /// session's message it holds instead of giving it to the model.
-const FAKE_CLAUDE: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../acpmux/tests/fake_claude_auto.py");
+const FAKE_CLAUDE: &str = &format!(
+    "{}/../acpmux/tests/fake_claude_auto.py",
+    std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+);
 
 /// Bench round 6 (W7-A): a chat's Claude Code held another session's message
 /// and nothing showed it. `chat state` (and the `agents_chat_state` tool that

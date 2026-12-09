@@ -12,12 +12,17 @@ use serde_json::json;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../persisted-formats/window-docks");
+static FIXTURES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "{}/../../persisted-formats/window-docks",
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+    )
+});
 
 /// `(version, revision, path)` of each fixture, oldest first.
 fn fixtures() -> Vec<(u32, u32, PathBuf)> {
     let mut out = Vec::new();
-    for entry in std::fs::read_dir(FIXTURES).expect("read the window-docks fixtures") {
+    for entry in std::fs::read_dir(FIXTURES.as_str()).expect("read the window-docks fixtures") {
         let path = entry.unwrap().path();
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_owned();
         let Some(rest) = stem.strip_prefix('v') else { continue };
@@ -61,7 +66,7 @@ fn whole_record() -> WindowFrameRecord {
 #[test]
 fn cmux_next_persisted_window_docks_every_older_shape_loads() {
     let all = fixtures();
-    assert!(!all.is_empty(), "no fixtures in {FIXTURES}");
+    assert!(!all.is_empty(), "no fixtures in {FIXTURES.as_str()}");
     for (version, revision, path) in all {
         assert!(version <= PROJECTION_SCHEMA_VERSION, "{path:?} is newer than this build");
         let value = read(&path);
@@ -94,7 +99,7 @@ fn cmux_next_persisted_window_docks_writer_shape_has_a_fixture() {
     assert_eq!(
         shape(&written),
         shape(&read(&newest)),
-        "the record this build writes changed shape: add it as a new fixture in {FIXTURES}"
+        "the record this build writes changed shape: add it as a new fixture in {FIXTURES.as_str()}"
     );
 }
 

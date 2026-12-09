@@ -191,7 +191,10 @@ fn a_listing_answers_its_versions_and_whats_new() {
 /// each listing's versions start at its manifest's version.
 #[test]
 fn the_shipped_store_features_cloud_first() {
-    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../first-party-apps");
+    let tree = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../first-party-apps");
     let root = temp_dir();
     let supervisor = Supervisor::new(
         Config {

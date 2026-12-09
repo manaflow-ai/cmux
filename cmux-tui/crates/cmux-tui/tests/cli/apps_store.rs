@@ -1209,8 +1209,10 @@ fn the_customize_folder_installs_when_its_missing_parent_is_made_later() {
 #[test]
 fn the_documented_customize_template_installs_as_is() {
     let apps = Apps::new("customize-template");
-    let template =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/cmux-next/sidebar-customization");
+    let template = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../docs/cmux-next/sidebar-customization");
     let target = apps.dir.join("customize");
     std::fs::create_dir_all(&target).unwrap();
     for name in ["cmux-app.json", "main.js"] {
@@ -1249,7 +1251,10 @@ fn the_documented_customize_template_installs_as_is() {
 /// with a `STORE` marker, the folder the Mac app hands its daemon as
 /// `CMUX_APPS_DIRS`) into `root`; returns their app ids.
 fn copy_store_examples(root: &Path) -> Vec<String> {
-    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../samples/apps");
+    let samples = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../samples/apps");
     let mut ids = Vec::new();
     for entry in std::fs::read_dir(&samples).unwrap() {
         let dir = entry.unwrap().path();
@@ -1338,7 +1343,10 @@ fn the_store_examples_list_and_install_for_the_user() {
 fn a_first_party_store_app_built_into_the_store_folder_is_listed_not_installed() {
     let apps = Apps::new("fp-store");
     // affected-reads: samples/apps first-party-apps scripts/cmux-next/sync-app-runtime.sh scripts/cmux-next/store-package-sign.py Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform docs/cmux-next/sidebar-customization
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let repo = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../..");
     let quick_links = repo.join("samples/apps/quick-links");
     let first_party = apps.dir.join("fp-src");
     for (dir, markers) in
@@ -1684,7 +1692,10 @@ fn a_deployed_apps_listing_names_its_deploy_targets() {
 /// with a `BUNDLED` marker) into `root` the way `scripts/cmux-next/sync-app-runtime.sh`
 /// does: the v2 manifest (else v1), `dist/`, `assets/` and `catalog/`.
 fn copy_shipped_first_party(root: &Path) -> Vec<String> {
-    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../first-party-apps");
+    let tree = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../first-party-apps");
     let mut ids = Vec::new();
     for entry in std::fs::read_dir(&tree).unwrap() {
         let dir = entry.unwrap().path();
@@ -1720,7 +1731,10 @@ fn copy_shipped_first_party(root: &Path) -> Vec<String> {
 fn build_store_folder(apps: &Apps) -> Vec<String> {
     // affected-reads: samples/apps first-party-apps scripts/cmux-next docs/cmux-next/sidebar-customization
     // affected-reads: samples/apps first-party-apps scripts/cmux-next/sync-app-runtime.sh scripts/cmux-next/store-package-sign.py Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let repo = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../..");
     let platform = apps.dir.join("platform");
     let out = Command::new("bash")
         .arg(repo.join("scripts/cmux-next/sync-app-runtime.sh"))
@@ -1907,7 +1921,10 @@ fn every_shipped_store_listing_has_an_open_target_or_working_setting_switch() {
 fn a_command_only_store_listing_has_nothing_to_open_after_install() {
     let apps = Apps::new("command-only");
     copy_shipped_first_party(&apps.dir.join("first-party"));
-    let standup = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../samples/apps/standup");
+    let standup = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../samples/apps/standup");
     let status =
         Command::new("cp").arg("-R").arg(&standup).arg(apps.dir.join("bundled")).status().unwrap();
     assert!(status.success());

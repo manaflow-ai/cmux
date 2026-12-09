@@ -1877,7 +1877,10 @@ fn app_try_refuses_two_helpers_or_computer_use_and_swaps_nothing() {
 /// carries each one live, so a try never leaves a bundled helper on the installed build's code.
 #[test]
 fn app_try_live_set_covers_every_helper_app_the_app_bundles() {
-    let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/cmux-next");
+    let scripts = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../scripts/cmux-next");
     let mut helpers = Vec::new();
     for entry in fs::read_dir(&scripts).unwrap() {
         let path = entry.unwrap().path();

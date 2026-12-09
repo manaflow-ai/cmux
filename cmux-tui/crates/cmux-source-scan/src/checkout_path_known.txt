@@ -15,7 +15,6 @@ crates/cmux-app-host 2 :: tests and tools read fixtures by a compile-time path; 
 crates/cmux-app-manifest 9 :: tests and tools read fixtures by a compile-time path; read at run time as acpmux does
 crates/cmux-auth-coordinator 1 :: tests and tools read fixtures by a compile-time path; read at run time as acpmux does
 crates/cmux-bounded 2 :: tests and tools read fixtures by a compile-time path; read at run time as acpmux does
-crates/cmux-browser-host 1 :: tests and tools read fixtures by a compile-time path; read at run time as acpmux does
 crates/cmux-build-identity 4 :: tests and tools read fixtures by a compile-time path; read at run time as acpmux does
 crates/cmux-chat-markdown 2 :: tests and tools read fixtures by a compile-time path; read at run time as acpmux does
 crates/cmux-classic-import 1 :: tests and tools read fixtures by a compile-time path; read at run time as acpmux does
@@ -68,8 +67,6 @@ crates/cmux-terminal-sizing 1 :: tests and tools read fixtures by a compile-time
 crates/cmux-theme-pack 1 :: tests and tools read fixtures by a compile-time path; read at run time as acpmux does
 crates/cmux-theme-tokens 1 :: tests and tools read fixtures by a compile-time path; read at run time as acpmux does
 crates/cmux-transport 2 :: tests and tools read fixtures by a compile-time path; read at run time as acpmux does
-crates/cmux-tui 66 :: tests and tools read fixtures by a compile-time path; read at run time as acpmux does
-crates/cmux-tui-core 24 :: tests and tools read fixtures by a compile-time path; read at run time as acpmux does
 crates/cmux-wallpaper 2 :: tests and tools read fixtures by a compile-time path; read at run time as acpmux does
 crates/cmux-web-pieces 1 :: tests and tools read fixtures by a compile-time path; read at run time as acpmux does
 crates/coord-sim 1 :: tests and tools read fixtures by a compile-time path; read at run time as acpmux does

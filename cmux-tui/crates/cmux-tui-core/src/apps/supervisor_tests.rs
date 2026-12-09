@@ -1303,7 +1303,10 @@ fn the_shipped_first_party_directory_is_the_default_set() {
 /// is installed by default. No first-party app may vanish at the switch.
 #[test]
 fn every_bundled_first_party_app_loads_and_is_installed_by_default() {
-    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../first-party-apps");
+    let tree = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../first-party-apps");
     let mut bundled: Vec<(String, PathBuf)> = std::fs::read_dir(&tree)
         .expect("first-party-apps")
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -1422,8 +1425,10 @@ fn the_auto_cleanup_entry_switches_its_cmux_setting() {
     let root = temp_dir();
     let app = root.0.join("bundled/worktree-cleanup");
     std::fs::create_dir_all(&app).unwrap();
-    let shipped = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../first-party-apps/worktree-cleanup/cmux-app.v2.json");
+    let shipped = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../first-party-apps/worktree-cleanup/cmux-app.v2.json");
     std::fs::copy(shipped, app.join("cmux-app.v2.json")).unwrap();
     let f = fixture_with(&[ID], Duration::from_secs(60), root);
     let row = |f: &Fixture| {

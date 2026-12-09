@@ -1651,7 +1651,10 @@ fn ext_dev_reports_web_panes_and_fails_when_the_daemon_hosts_none() {
 /// checks `ext dev` runs first, and its page is one the daemon hosts.
 #[test]
 fn the_web_pane_example_is_a_valid_package() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/extensions/web-pane");
+    let dir = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../examples/extensions/web-pane");
     let pkg = dev::load_package(&dir).expect("valid package");
     assert_eq!(pkg.id, "local/web-pane");
     let pages = cmux_app_manifest::web_pages(&pkg.manifest);
@@ -1678,8 +1681,10 @@ fn served_web_pages(package: &Path) -> Vec<Value> {
 /// runs (a web pane has no export), and the result names the hosted page.
 #[test]
 fn once_loads_the_web_pane_example() {
-    let sample =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/extensions/web-pane");
+    let sample = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../examples/extensions/web-pane");
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("web-pane");
     for file in ["cmux-app.json", "web/index.html", "web/page.js", "web/page.css"] {

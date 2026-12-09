@@ -390,7 +390,10 @@ struct Link {
 
 fn links() -> Vec<Link> {
     let path = std::env::var_os("LINK_PROFILES").map(PathBuf::from).unwrap_or_else(|| {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../webviews/bench/link-profiles.json")
+        Path::new(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+        )
+        .join("../../../webviews/bench/link-profiles.json")
     });
     let parsed: Option<Vec<Link>> = fs::read(&path)
         .ok()

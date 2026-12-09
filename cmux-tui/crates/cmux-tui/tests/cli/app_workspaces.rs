@@ -16,10 +16,12 @@ const APP: &str = "cmux/inbox";
 /// The daemon's installed apps: the first-party packages of this checkout,
 /// with only [`APP`] installed by default.
 fn app_env(apps_dir: &std::path::Path) -> Vec<(String, String)> {
-    let first_party = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../first-party-apps")
-        .canonicalize()
-        .expect("first-party-apps exists in the checkout");
+    let first_party = std::path::Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../first-party-apps")
+    .canonicalize()
+    .expect("first-party-apps exists in the checkout");
     vec![
         ("CMUX_APPS_FIRST_PARTY_DIR".into(), first_party.display().to_string()),
         ("CMUX_APPS_DIRS".into(), apps_dir.display().to_string()),

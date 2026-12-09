@@ -269,7 +269,10 @@ fn the_contract_request_lines_get_the_answer_shapes_cmux_cloud_reads() {
     recorded.push(json!({ "request": r#"{"id":1,"cmd":"fs.stat","path":"/home/cmux/x"}"#,
         "answer": missing }));
     let text: String = recorded.iter().map(|record| format!("{record}\n")).collect();
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURE);
+    let fixture = std::path::Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join(FIXTURE);
     if std::env::var_os("CMUX_FS_UPDATE_FIXTURE").is_some() {
         std::fs::write(&fixture, &text).unwrap();
     }

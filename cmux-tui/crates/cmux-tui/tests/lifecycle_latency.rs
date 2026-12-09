@@ -224,7 +224,10 @@ fn lifecycle_latency_creates_and_closes_in_a_populated_session() {
         "generation": identity["generation"], "force": true, "end_terminals": true}));
     let text = report(&samples);
     eprint!("{text}");
-    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.build/perf-lifecycle");
+    let out = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../.build/perf-lifecycle");
     fs::create_dir_all(&out).unwrap();
     fs::write(out.join("latency.txt"), text).unwrap();
 }

@@ -177,7 +177,10 @@ fn chief_work_channels_reads_real_daemon_sessions_and_harness_commands() {
     }
     fs::set_permissions(root.join("chief/acpmux"), fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(root.join("chief/optchat/home-id"), "0123abcd\n").unwrap();
-    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../acpmux/tests/fake_claude.py");
+    let fake = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../acpmux/tests/fake_claude.py");
     let config = json!({
         "harnesses": {"claude": {"kind": "claude-stdio", "argv": ["python3", fake],
             "env": {"CLAUDE_CONFIG_DIR": root.join("claude")}}},

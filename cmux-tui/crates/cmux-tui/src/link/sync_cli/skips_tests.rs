@@ -5,9 +5,10 @@ use super::{LISTED, Skips, Why, heavy, secret};
 /// (`AgentPaneCloudFolderRefusal.secretFolders`), read from its source.
 #[test]
 fn credential_folders_are_the_apps_secret_folders() {
-    let swift = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
-        "../../../Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolder.swift",
-    );
+    let swift = std::path::Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolder.swift");
     let source = std::fs::read_to_string(&swift).unwrap();
     let list = source
         .split("public static let secretFolders = [")

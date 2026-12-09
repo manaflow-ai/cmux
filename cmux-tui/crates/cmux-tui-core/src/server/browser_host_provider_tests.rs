@@ -194,7 +194,11 @@ fn host_binary() -> PathBuf {
             let mut command = std::process::Command::new(env!("CARGO"));
             command
                 .args(["build", "-p", "cmux-browser-host", "--bin", "cmux-browser-host"])
-                .current_dir(env!("CARGO_MANIFEST_DIR"));
+                .current_dir(
+                    std::env::var("CARGO_MANIFEST_DIR")
+                        .expect("cargo sets CARGO_MANIFEST_DIR")
+                        .leak(),
+                );
             if profile_dir.file_name().is_some_and(|name| name == "release") {
                 command.arg("--release");
             }

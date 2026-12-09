@@ -19,7 +19,10 @@ use std::time::SystemTime;
 fn repo_root() -> PathBuf {
     // affected-reads: scripts/cmux-next/rust-live.py cmux-tui
     // affected-reads: scripts/cmux-next/rust-live.py cmux-tui .gitmodules
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap()
+    Path::new(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak())
+        .join("../../..")
+        .canonicalize()
+        .unwrap()
 }
 
 /// Workspace package name -> its folder, from `cargo metadata --no-deps`.

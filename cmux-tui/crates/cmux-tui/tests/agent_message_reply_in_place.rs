@@ -23,7 +23,12 @@ mod agent_message_reply_in_place {
     use std::time::Duration;
     use tokio::sync::mpsc;
 
-    const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../acpmux/tests/fake_agent.py");
+    static FAKE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        format!(
+            "{}/../acpmux/tests/fake_agent.py",
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+        )
+    });
 
     /// `f` off the runtime's threads: the daemon calls block.
     async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
@@ -60,7 +65,7 @@ mod agent_message_reply_in_place {
     async fn a_reply_in_place_is_a_stored_agent_message_and_goes_nowhere_else() {
         let daemon = Arc::new(blocking(|| Daemon::start_owner_with_acpmux("reply-in-place")).await);
         let mut cfg: Config = serde_json::from_value(json!({
-            "harnesses": {"fake": {"argv": ["python3", FAKE]}},
+            "harnesses": {"fake": {"argv": ["python3", FAKE.as_str()]}},
             "defaultHarness": "fake",
             "permissionPolicy": "approve-all",
         }))

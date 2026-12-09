@@ -36,7 +36,12 @@ mod cloud_harness_start;
 #[path = "events_until.rs"]
 mod events_until;
 
-const FAKE_AGENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../acpmux/tests/fake_agent.py");
+static FAKE_AGENT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "{}/../acpmux/tests/fake_agent.py",
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+    )
+});
 /// The app's install key, so one connection can prove itself the verified
 /// cmux app (it mints a page's gesture confirmations).
 const KEY_HEX: &str = "7e0d1c2b3a4958677665544332211000ffeeddccbbaa99887766554433221101";
@@ -55,7 +60,7 @@ impl Daemon {
     /// A machine whose acpmux has one harness, the test agent, as default.
     fn start(name: &str, host_kind: Option<&'static str>) -> Self {
         let config = json!({
-            "harnesses": {"fake": {"argv": ["python3", FAKE_AGENT], "family": "fake"}},
+            "harnesses": {"fake": {"argv": ["python3", FAKE_AGENT.as_str()], "family": "fake"}},
             "defaultHarness": "fake",
         });
         Self::start_with(name, host_kind, Some(config))
@@ -73,7 +78,7 @@ impl Daemon {
     /// A Cloud VM (an image stamp) whose own `vm-kind` record reads `kind`.
     fn start_cloud(name: &str, kind: &str) -> Self {
         let config = json!({
-            "harnesses": {"fake": {"argv": ["python3", FAKE_AGENT], "family": "fake"}},
+            "harnesses": {"fake": {"argv": ["python3", FAKE_AGENT.as_str()], "family": "fake"}},
             "defaultHarness": "fake",
         });
         Self::start_in(name, None, Some(config), Some(kind))
@@ -619,7 +624,7 @@ fn an_unknown_host_kind_value_keeps_the_detected_kind() {
 #[test]
 fn agent_session_start_refuses_a_codex_alias_before_any_agent_starts() {
     let config = json!({
-        "harnesses": {"fcx": {"argv": ["python3", FAKE_AGENT], "family": "codex"}},
+        "harnesses": {"fcx": {"argv": ["python3", FAKE_AGENT.as_str()], "family": "codex"}},
         "defaultHarness": "fcx",
     });
     let daemon = Daemon::start_with("alias", None, Some(config));
@@ -639,8 +644,8 @@ fn agent_session_start_refuses_a_codex_alias_before_any_agent_starts() {
 fn agent_session_start_starts_codex_on_the_callers_own_cloud_vm_only() {
     let config = json!({
         "harnesses": {
-            "fcx": {"argv": ["python3", FAKE_AGENT], "family": "codex"},
-            "fop": {"argv": ["python3", FAKE_AGENT], "family": "opencode"},
+            "fcx": {"argv": ["python3", FAKE_AGENT.as_str()], "family": "codex"},
+            "fop": {"argv": ["python3", FAKE_AGENT.as_str()], "family": "opencode"},
         },
         "defaultHarness": "fcx",
     });
@@ -748,7 +753,7 @@ fn a_machine_tab_binds_no_session_from_another_machine() {
 #[test]
 fn agent_session_start_starts_the_sample_harness_in_its_asking_mode() {
     let config = json!({
-        "harnesses": {"sample": {"argv": ["env", "FAKE_ASK_MODE=1", "python3", FAKE_AGENT],
+        "harnesses": {"sample": {"argv": ["env", "FAKE_ASK_MODE=1", "python3", FAKE_AGENT.as_str()],
                                  "family": "sample"}},
         "defaultHarness": "sample",
         "webAskingModes": {"sample": ["ask"]},
@@ -866,7 +871,7 @@ fn agent_session_start_relays_the_requested_model() {
 #[test]
 fn agent_session_trust_records_the_persons_answer_and_the_start_runs() {
     let config = json!({
-        "harnesses": {"sample": {"argv": ["env", "FAKE_ASK_MODE=1", "python3", FAKE_AGENT],
+        "harnesses": {"sample": {"argv": ["env", "FAKE_ASK_MODE=1", "python3", FAKE_AGENT.as_str()],
                                  "family": "sample"}},
         "defaultHarness": "sample",
         "webAskingModes": {"sample": ["ask"]},
@@ -928,7 +933,7 @@ fn agent_session_trust_records_the_persons_answer_and_the_start_runs() {
 #[test]
 fn only_the_agent_page_reads_folder_trust_and_its_answer_needs_the_persons_gesture() {
     let config = json!({
-        "harnesses": {"sample": {"argv": ["env", "FAKE_ASK_MODE=1", "python3", FAKE_AGENT],
+        "harnesses": {"sample": {"argv": ["env", "FAKE_ASK_MODE=1", "python3", FAKE_AGENT.as_str()],
                                  "family": "sample"}},
         "defaultHarness": "sample",
         "webAskingModes": {"sample": ["ask"]},
@@ -1045,7 +1050,7 @@ fn needs_keyed_start(reply: &Value, safe: bool, live: u64, remote: u64) {
 #[test]
 fn a_start_that_needs_the_person_key_says_whether_a_restart_is_safe() {
     let config = json!({
-        "harnesses": {"sample": {"argv": ["env", "FAKE_ASK_MODE=1", "python3", FAKE_AGENT],
+        "harnesses": {"sample": {"argv": ["env", "FAKE_ASK_MODE=1", "python3", FAKE_AGENT.as_str()],
                                  "family": "sample"}},
         "defaultHarness": "sample",
         "webAskingModes": {"sample": ["ask"]},
@@ -1093,7 +1098,7 @@ fn a_peer_session_makes_the_keyed_restart_unsafe() {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let configured = "p".repeat(32);
     let config = json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE_AGENT], "family": "fake"}},
+        "harnesses": {"fake": {"argv": ["python3", FAKE_AGENT.as_str()], "family": "fake"}},
         "defaultHarness": "fake",
         "websocket": {"listen": format!("127.0.0.1:{port}"), "token": configured},
     });

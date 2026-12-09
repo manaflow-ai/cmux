@@ -11,8 +11,10 @@ use serde_json::Value;
 use super::{DialService, parse, parse_serve, supervise, supervise_hub};
 
 fn children() -> Vec<Value> {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/fixtures/carrier-child-argv.json");
+    let path = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../spec/fixtures/carrier-child-argv.json");
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     let fixture: Value = serde_json::from_str(&text).unwrap();
