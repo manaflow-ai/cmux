@@ -882,18 +882,12 @@ impl Mux {
                 }
                 Err(error) => return Err(error),
             };
-            match self
-                .workspace_registry
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .create_journal_checkpoint(
-                    captured.source_sequence,
-                    crate::journal_checkpoint::JOURNAL_REDUCER_VERSION,
-                    &captured.state,
-                    &captured.blobs,
-                    origin,
-                    idempotency_key,
-                ) {
+            match crate::journal_checkpoint::commit_captured(
+                captured,
+                origin,
+                idempotency_key,
+                || self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner),
+            ) {
                 Ok(commit) => {
                     if !commit.journal.replayed {
                         self.publish_journal_event();

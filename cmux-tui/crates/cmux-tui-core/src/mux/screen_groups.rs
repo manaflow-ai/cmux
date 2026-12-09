@@ -121,6 +121,13 @@ pub(crate) fn workspace_screen_groups(
 }
 
 pub(super) fn locate_screen(state: &State, screen: ScreenId) -> Option<(usize, usize)> {
+    if let Some(ws_id) = state.resource_indexes.screen_workspace.get(&screen).copied()
+        && let Some(wi) = state.workspace_index(ws_id)
+        && let Some(si) =
+            state.workspaces[wi].screens.iter().position(|candidate| candidate.id == screen)
+    {
+        return Some((wi, si));
+    }
     state.workspaces.iter().enumerate().find_map(|(wi, workspace)| {
         workspace.screens.iter().position(|candidate| candidate.id == screen).map(|si| (wi, si))
     })

@@ -149,4 +149,37 @@ struct SidebarStructuralSpliceTests {
         h.sidebar.renderNow()
         #expect(SidebarPerfCounters.report(reset: true)["list_reloads"] ?? 0 > 0, "a parent change did not reload the list")
     }
+
+    /// A bulk close larger than `SidebarListViewComponents.maxSpliceEdits` (8) drops straight into
+    /// one full `SidebarLayout.make` pass instead of calling `removeLoose` R times.
+    @Test func aBulkCloseOverMaxSpliceEditsFallsBackToFullLayout() {
+        let h = Insert.make(100)
+        defer { h.window.close() }
+        // Close 20 rows at the top (Close Above / bulk close > 8 edits).
+        let kept = Array(h.rows.dropFirst(20))
+        let report = Close.set(h, kept)
+        #expect(h.sidebar.list.displayed == Insert.fullLayout(h), "bulk close layout must match full layout")
+        #expect(h.sidebar.list.displayed.rows.count == 80)
+        #expect(h.sidebar.list.workspaces[WorkspaceID("ci-0")] == nil)
+        #expect(h.sidebar.list.workspaces[WorkspaceID("ci-20")] != nil)
+        // Full layout rebuilt row caches once rather than splicing 20 individual removals.
+        #expect((report["row_cache_rows"] ?? 0) > 0, "bulk close of 20 rows should fall back to full layout: \(report)")
+    }
+
+    /// O(N) two-pointer drawn-section verification matches interleaved adds and closes without
+    /// array mutations, and rejects mismatched nodes or shells.
+    @Test func matchesDrawnSectionVerifiesInterleavedEditsInOnePass() {
+        let ws = { (id: String) in SidebarWorkspace(id: WorkspaceID(id), title: id) }
+        let (a, b, c, d, x, y) = (ws("a"), ws("b"), ws("c"), ws("d"), ws("x"), ws("y"))
+        let shown = Insert.sections([.workspace(a), .workspace(b), .workspace(c), .workspace(d)])[0]
+        let next = Insert.sections([.workspace(x), .workspace(b), .workspace(y), .workspace(d)])[0]
+        let valid = SidebarLooseEdits.Section(section: next, removedNodes: [0, 2], removed: [a, c], insertedNodes: [0, 2], before: nil)
+        #expect(SidebarListViewComponents.matchesDrawnSection(shown: shown, edit: valid))
+
+        let wrongRemoved = SidebarLooseEdits.Section(section: next, removedNodes: [0, 2], removed: [a, d], insertedNodes: [0, 2], before: nil)
+        #expect(!SidebarListViewComponents.matchesDrawnSection(shown: shown, edit: wrongRemoved))
+
+        let wrongOrder = SidebarLooseEdits.Section(section: next, removedNodes: [2, 0], removed: [c, a], insertedNodes: [0, 2], before: nil)
+        #expect(!SidebarListViewComponents.matchesDrawnSection(shown: shown, edit: wrongOrder))
+    }
 }

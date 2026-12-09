@@ -44,8 +44,14 @@ pub(crate) const CAPABILITY: &str = "layout-bulk-v1";
 /// tab that left before the commit.
 pub(crate) const BARE_CAPABILITY: &str = "layout-bulk-bare-v1";
 
-/// The most tabs one call closes, as for `close-tabs`.
+/// The most tabs one tab/pane/screen call closes, as for `close-tabs`.
 const MAX_BULK_TABS: usize = 4096;
+
+/// The most tabs one workspace-level bulk close handles: covers 1,000+ multi-tab
+/// workspaces in one commit while staying well below
+/// `MAX_JOURNAL_SEGMENT_UNCOMPRESSED_BYTES` (16 MiB) even at 1 tab/workspace so
+/// journal segment sealing never fails.
+pub(crate) const MAX_BULK_WORKSPACE_TABS: usize = 8_192;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -267,8 +273,9 @@ fn choose(
         let listed =
             items.iter().map(|item| item.id.as_str()).collect::<std::collections::HashSet<_>>();
         let mut gone = Vec::new();
+        let mut seen_gone = std::collections::HashSet::new();
         for id in ids {
-            if !listed.contains(id.as_str()) && !gone.contains(id) {
+            if !listed.contains(id.as_str()) && seen_gone.insert(id.as_str()) {
                 gone.push(id.clone());
             }
         }
@@ -354,9 +361,13 @@ impl Mux {
                 .collect::<Vec<_>>();
             anyhow::Ok((chosen, gone, surfaces, tab_ids, state.resource_revision))
         })?;
+        let max_tabs = match request.level {
+            BulkLevel::Workspace => MAX_BULK_WORKSPACE_TABS,
+            BulkLevel::Tab | BulkLevel::Pane | BulkLevel::Screen => MAX_BULK_TABS,
+        };
         anyhow::ensure!(
-            surfaces.len() <= MAX_BULK_TABS,
-            "bad request: layout.bulk closes at most {MAX_BULK_TABS} tabs"
+            surfaces.len() <= max_tabs,
+            "bad request: layout.bulk closes at most {max_tabs} tabs"
         );
         let ids = |level: BulkLevel| {
             if request.level == level {

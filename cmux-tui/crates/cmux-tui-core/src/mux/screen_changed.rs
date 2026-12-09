@@ -107,6 +107,33 @@ impl Mux {
         let Some(delta) = delta else { return };
         self.emit(MuxEvent::LayoutChanged(screen, Some(delta)));
     }
+
+    /// Emit `layout-changed` only for screens that are still live, filtering out dead screens
+    /// (e.g. screens belonging to closed workspaces) under one state lock instead of locking
+    /// `LAYOUT_EMIT` and `state` once per dead screen.
+    pub(super) fn emit_layout_changed_for_live_screens(&self, screens: Vec<ScreenId>) {
+        if screens.is_empty() {
+            return;
+        }
+        let live = self.with_state(|state| {
+            screens
+                .into_iter()
+                .filter(|screen| {
+                    state
+                        .resource_indexes
+                        .screen_workspace
+                        .get(screen)
+                        .and_then(|ws| state.workspace_index(*ws))
+                        .is_some_and(|wi| {
+                            state.workspaces[wi].screens.iter().any(|item| item.id == *screen)
+                        })
+                })
+                .collect::<Vec<_>>()
+        });
+        for screen in live {
+            self.emit_layout_changed(screen, None);
+        }
+    }
 }
 
 /// Names the splits of a screen the daemon is about to send

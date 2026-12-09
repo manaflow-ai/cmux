@@ -14,7 +14,7 @@
 //! for a kept one), exactly as a plain close leaves it.
 
 use super::*;
-use crate::mux::resource_content::WorkspaceRows;
+use crate::mux::terminal_runtime_index::remove_unplaced_terminal_from_state;
 use crate::workspace_registry::TopologyCloseCommit;
 use cmux_json::JsonSet as _;
 
@@ -165,20 +165,8 @@ impl Mux {
                 replayed: true,
             });
         }
-        let workspace = self.with_state(|state| match &request.target {
-            BatchCloseTarget::Tabs(_) | BatchCloseTarget::TabGroup(_) => None,
-            BatchCloseTarget::Pane(pane) => {
-                state.screen_of(*pane).map(|(workspace, _)| state.workspaces[workspace].id)
-            }
-            BatchCloseTarget::Screen(screen) => state
-                .workspaces
-                .iter()
-                .find(|workspace| workspace.screens.iter().any(|item| item.id == *screen))
-                .map(|workspace| workspace.id),
-            BatchCloseTarget::Workspace(workspace) => {
-                state.workspace_index(*workspace).map(|_| *workspace)
-            }
-        });
+        let (workspace, decorations_workspace) =
+            self.with_state(|state| Self::batch_close_target_workspaces(state, &request));
         if matches!(
             request.target,
             BatchCloseTarget::Pane(_)
@@ -190,15 +178,23 @@ impl Mux {
         }
         let lifecycle = workspace.map(|workspace| self.workspace_lifecycle(workspace));
         let workspace_lifecycle = lifecycle.as_ref().map(|lifecycle| lifecycle.lock().unwrap());
-        // A workspace close serializes that workspace only.
-        let notifications = match &request.target {
-            BatchCloseTarget::Workspace(workspace) => {
-                self.tree_decorations_of_workspace(*workspace)
-            }
-            _ => self.tree_decorations(),
+        // Single-workspace closes (workspace, pane, screen, single-workspace close-tabs)
+        // serialize that workspace only instead of walking every surface in the session.
+        let mut notifications = match decorations_workspace {
+            Some(workspace) => self.tree_decorations_of_workspace(workspace),
+            None => self.tree_decorations(),
         };
         let mut registry = self.workspace_registry.lock().unwrap();
         let mut state = self.lock_state_pinned(&registry).unwrap();
+        if decorations_workspace.is_some()
+            && Self::batch_close_target_workspaces(&state, &request).1 != decorations_workspace
+        {
+            drop(state);
+            drop(registry);
+            notifications = self.tree_decorations();
+            registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
+            state = self.lock_state_pinned(&registry).unwrap_or_else(PoisonError::into_inner);
+        }
         // The closed workspace's public id and its position before the close.
         let mut closed_workspace = None;
         if let BatchCloseTarget::Workspace(workspace) = &request.target {
@@ -209,6 +205,16 @@ impl Mux {
         }
 
         let mut tab_groups = None;
+        let mut affected_workspaces: Vec<WorkspacePublicId> = Vec::new();
+        let mut affected_workspace_set: HashSet<WorkspacePublicId> = HashSet::new();
+        let mut push_workspace = |ws: WorkspacePublicId| {
+            if affected_workspace_set.insert(ws.clone()) {
+                affected_workspaces.push(ws);
+            }
+        };
+        if let Some((ref ws, _)) = closed_workspace {
+            push_workspace(ws.clone());
+        }
         let mut plan = match &request.target {
             BatchCloseTarget::Tabs(surfaces) => {
                 let bare = request.room.as_ref().map_or(&request.bare[..], |room| &room.bare[..]);
@@ -226,6 +232,18 @@ impl Mux {
                 if request.skip_gone && surfaces.is_empty() && bare.is_empty() {
                     anyhow::bail!("close target disappeared");
                 }
+                for surface in surfaces {
+                    if let Some((index, _)) =
+                        state.pane_of(*surface).and_then(|pane| state.screen_of(pane))
+                    {
+                        push_workspace(state.workspaces[index].public_id.clone());
+                    }
+                }
+                for id in bare {
+                    if let Some(ws) = state.workspace_by_id(*id) {
+                        push_workspace(ws.public_id.clone());
+                    }
+                }
                 self.tabs_close_plan_locked(
                     surfaces,
                     bare,
@@ -239,6 +257,13 @@ impl Mux {
             BatchCloseTarget::TabGroup(group) => {
                 let mut groups = self.presentation_snapshot().tab_groups.clone();
                 let members = tab_groups::take_tab_group(&state, &mut groups, group)?;
+                for surface in &members {
+                    if let Some((index, _)) =
+                        state.pane_of(*surface).and_then(|pane| state.screen_of(pane))
+                    {
+                        push_workspace(state.workspaces[index].public_id.clone());
+                    }
+                }
                 tab_groups = Some(groups);
                 self.tabs_close_plan_locked(
                     &members,
@@ -250,24 +275,38 @@ impl Mux {
                     request.close_sizing,
                 )?
             }
-            BatchCloseTarget::Pane(pane) => self.resource_close_plan_locked(
-                ResourceOperation::PaneClose,
-                batch_slots(workspace, None, Some(*pane)),
-                &registry,
-                &state,
-                &notifications,
-                true,
-                request.close_sizing,
-            )?,
-            BatchCloseTarget::Screen(screen) => self.resource_close_plan_locked(
-                ResourceOperation::ScreenClose,
-                batch_slots(workspace, Some(*screen), None),
-                &registry,
-                &state,
-                &notifications,
-                true,
-                None,
-            )?,
+            BatchCloseTarget::Pane(pane) => {
+                if let Some((index, _)) = state.screen_of(*pane) {
+                    push_workspace(state.workspaces[index].public_id.clone());
+                }
+                self.resource_close_plan_locked(
+                    ResourceOperation::PaneClose,
+                    batch_slots(workspace, None, Some(*pane)),
+                    &registry,
+                    &state,
+                    &notifications,
+                    true,
+                    request.close_sizing,
+                )?
+            }
+            BatchCloseTarget::Screen(screen) => {
+                if let Some(ws) = state
+                    .workspaces
+                    .iter()
+                    .find(|ws| ws.screens.iter().any(|item| item.id == *screen))
+                {
+                    push_workspace(ws.public_id.clone());
+                }
+                self.resource_close_plan_locked(
+                    ResourceOperation::ScreenClose,
+                    batch_slots(workspace, Some(*screen), None),
+                    &registry,
+                    &state,
+                    &notifications,
+                    true,
+                    None,
+                )?
+            }
             BatchCloseTarget::Workspace(_) => self.resource_close_plan_locked(
                 ResourceOperation::WorkspaceClose,
                 batch_slots(workspace, None, None),
@@ -306,25 +345,13 @@ impl Mux {
                 result[key] = value.clone();
             }
         }
-        // A workspace close changes the closed workspace (its rows go) and the workspaces after it
-        // (their position): project the closed workspace's subtree alone, with the existing scoped
-        // walk, and state again only the workspaces after it. The full projection read the whole
-        // stored topology and checked one row and one public value for every workspace, under both
-        // locks, so one close cost 132 ms at 826 workspaces against 14 ms in an empty session. A
-        // walk that meets a change outside its scope falls back to the full projection, as for a
-        // tab close; the other closes of this path keep the full projection.
-        let projection = match closed_workspace {
-            Some((workspace, index)) => self.resource_effect_projection_scoped_rows_locked(
-                &registry,
-                &mut plan.state,
-                &[workspace],
-                WorkspaceRows::From(index),
-                json!({}),
-            )?,
-            None => {
-                self.resource_effect_projection_locked(&registry, &mut plan.state, json!({}))?
-            }
-        };
+        let projection = self.close_projection_locked(
+            &registry,
+            &state,
+            &mut plan.state,
+            &affected_workspaces,
+            plan.workspace_close.is_some() || closed_workspace.is_some(),
+        )?;
         let committed: TopologyCloseCommit = registry.commit_topology_close(
             request.mutation,
             request.operation,
@@ -441,7 +468,7 @@ impl Mux {
             );
         }
         if split_index_changed {
-            Self::rebuild_split_screen_index(&mut projected);
+            Self::reindex_workspaces_after_close(state, &mut projected, &changed_screens);
         }
         let mut selection_resync = selection_before != active_tree_selection(&projected);
         let emptied = self.close_emptied_workspaces_with_locked(
@@ -487,6 +514,14 @@ impl Mux {
             .filter_map(|view| view.terminal_public_id().cloned())
             .filter(|terminal| seen.insert(terminal.clone()))
             .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            return Ok((Vec::new(), Vec::new(), Vec::new()));
+        }
+        // Build the placed runtime set once for multi-terminal batches so each candidate check is
+        // O(1) instead of scanning `plan.state.surfaces` twice per ended terminal (O(T * S)).
+        let placed_runtimes: Option<HashSet<SurfaceId>> = (candidates.len() > 1).then(|| {
+            plan.state.surfaces.values().filter_map(|view| view.terminal_runtime_id()).collect()
+        });
         let mut runtimes = Vec::new();
         let mut public_ids = Vec::new();
         let mut ended = Vec::new();
@@ -496,7 +531,16 @@ impl Mux {
             };
             let content_id = ContentPublicId::Terminal(public_id.clone());
             let still_placed = !plan.state.placements_of_content(&content_id).is_empty()
-                || plan.state.surfaces.values().any(|view| view.shares_terminal_runtime(&runtime));
+                || match &placed_runtimes {
+                    Some(placed) => {
+                        runtime.terminal_runtime_id().is_some_and(|id| placed.contains(&id))
+                    }
+                    None => plan
+                        .state
+                        .surfaces
+                        .values()
+                        .any(|view| view.shares_terminal_runtime(&runtime)),
+                };
             if still_placed {
                 continue;
             }
@@ -508,9 +552,8 @@ impl Mux {
                 .terminal_record(&host.terminal_id)?
                 .with_context(|| format!("terminal {public_id} has no durable receipt"))?
                 .incarnation;
-            let (removed_runtime, views, _) =
-                remove_terminal_content_from_state(self, &mut plan.state, &public_id);
-            anyhow::ensure!(views.is_empty(), "ended terminal {public_id} kept a view");
+            let removed_runtime =
+                remove_unplaced_terminal_from_state(self, &mut plan.state, &public_id)?;
             if let Some(removed_runtime) = removed_runtime {
                 runtimes.push(removed_runtime);
             }
@@ -522,6 +565,50 @@ impl Mux {
             });
         }
         Ok((runtimes, public_ids, ended))
+    }
+
+    fn batch_close_target_workspaces(
+        state: &State,
+        request: &BatchCloseRequest,
+    ) -> (Option<WorkspaceId>, Option<WorkspaceId>) {
+        match &request.target {
+            BatchCloseTarget::Tabs(surfaces) => {
+                if !request.bare.is_empty() || request.room.is_some() {
+                    return (None, None);
+                }
+                let mut found: Option<WorkspaceId> = None;
+                for surface in surfaces {
+                    if let Some((index, _)) =
+                        state.pane_of(*surface).and_then(|pane| state.screen_of(pane))
+                    {
+                        let id = state.workspaces[index].id;
+                        if found.is_some_and(|prev| prev != id) {
+                            return (None, None);
+                        }
+                        found = Some(id);
+                    }
+                }
+                (None, found)
+            }
+            BatchCloseTarget::TabGroup(_) => (None, None),
+            BatchCloseTarget::Pane(pane) => {
+                let ws =
+                    state.screen_of(*pane).map(|(workspace, _)| state.workspaces[workspace].id);
+                (ws, ws)
+            }
+            BatchCloseTarget::Screen(screen) => {
+                let ws = state
+                    .workspaces
+                    .iter()
+                    .find(|workspace| workspace.screens.iter().any(|item| item.id == *screen))
+                    .map(|workspace| workspace.id);
+                (ws, ws)
+            }
+            BatchCloseTarget::Workspace(workspace) => {
+                let ws = state.workspace_index(*workspace).map(|_| *workspace);
+                (ws, ws)
+            }
+        }
     }
 }
 

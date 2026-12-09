@@ -32,6 +32,8 @@ mod agent_turn_end_commits;
 #[cfg(unix)]
 mod agent_turn_end_crash_order;
 pub(crate) mod at_rest_writers;
+#[cfg(unix)]
+mod batch_close_cost;
 mod cell_pixel_fanout;
 mod cell_pixels;
 #[cfg(unix)]

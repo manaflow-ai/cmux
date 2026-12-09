@@ -829,14 +829,7 @@ impl State {
     ) {
         self.resource_indexes.tabs.insert(identity.tab_id.clone(), slot);
         self.resource_indexes.tab_ids.insert(slot, identity.tab_id.clone());
-        let placements = self
-            .resource_indexes
-            .content_placements
-            .entry(identity.content_id.clone())
-            .or_default();
-        if !placements.contains(&slot) {
-            placements.push(slot);
-        }
+        self.resource_indexes.record_content_placement(identity.content_id.clone(), slot);
         self.resource_indexes.content_ids.insert(slot, identity.content_id.clone());
     }
 
@@ -915,11 +908,7 @@ impl State {
                             let old = indexes.tabs.insert(tab_id.clone(), *surface_id);
                             debug_assert!(old.is_none(), "duplicate tab public id");
                             indexes.tab_ids.insert(*surface_id, tab_id);
-                            indexes
-                                .content_placements
-                                .entry(content_id.clone())
-                                .or_default()
-                                .push(*surface_id);
+                            indexes.record_content_placement(content_id.clone(), *surface_id);
                             indexes.content_ids.insert(*surface_id, content_id);
                             indexes.tab_pane.insert(*surface_id, pane.id);
                         }
@@ -951,12 +940,10 @@ impl State {
             let Some(content_id) = self.resource_indexes.content_ids.get(slot) else { continue };
             indexes.tabs.insert(tab_id.clone(), *slot);
             indexes.tab_ids.insert(*slot, tab_id.clone());
-            let placements = indexes.content_placements.entry(content_id.clone()).or_default();
-            if !placements.contains(slot) {
-                placements.push(*slot);
-            }
+            indexes.record_content_placement(content_id.clone(), *slot);
             indexes.content_ids.insert(*slot, content_id.clone());
         }
+        indexes.sync_unplaced_catalog_terminals(self.terminal_catalog.keys());
         self.resource_indexes = indexes;
     }
 

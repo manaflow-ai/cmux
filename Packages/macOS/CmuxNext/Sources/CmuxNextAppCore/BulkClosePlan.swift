@@ -135,6 +135,37 @@ extension WorkspaceClose {
     /// How many single workspace closes one batch keeps in flight on a daemon without
     /// `layout-bulk-bare-v1`: well under its per-connection request queue (256).
     public static let singlesInFlight = 16
+
+    /// Live foreground program names across `members`, flattening tabs per daemon so all
+    /// terminals on one daemon share one bounded RPC concurrency window
+    /// (`ProcessAnswer.maxConcurrentReads`) instead of spawning R concurrent Tasks that
+    /// overflow the daemon's 256-slot request queue.
+    public static func runningProgramNames(in members: [(WorkspaceModel, DaemonService)]) async -> [String] {
+        guard !members.isEmpty else { return [] }
+        var daemons: [DaemonService] = []
+        var tabsByDaemon: [ObjectIdentifier: [TabModel]] = [:]
+        for (workspace, daemon) in members {
+            let key = ObjectIdentifier(daemon)
+            if tabsByDaemon[key] == nil {
+                daemons.append(daemon)
+                tabsByDaemon[key] = []
+            }
+            for screen in workspace.screens {
+                for pane in screen.panes { tabsByDaemon[key]?.append(contentsOf: pane.tabs) }
+            }
+        }
+        if daemons.count == 1, let daemon = daemons.first {
+            return await daemon.runningPrograms(of: tabsByDaemon[ObjectIdentifier(daemon)] ?? []).programNames
+        }
+        // task-owner: one bounded process-info lookup per daemon, all awaited right here.
+        let lookups = daemons.map { daemon in
+            let tabs = tabsByDaemon[ObjectIdentifier(daemon)] ?? []
+            return Task { @MainActor in await daemon.runningPrograms(of: tabs).programNames }
+        }
+        var programs: [String] = []
+        for lookup in lookups { programs += await lookup.value }
+        return programs
+    }
 }
 
 /// The closed items of one close, for its Undo: the new workspace items
@@ -148,16 +179,33 @@ public struct ClosedItemMatch: Sendable {
     public var group: String?
 
     public init(names: [String], group id: String?, fresh: [ClosedItem]) {
-        missing = names
+        var remaining: [String: Int] = Dictionary(minimumCapacity: names.count)
+        for name in names { remaining[name, default: 0] += 1 }
+        var matched: [String: Int] = [:]
         for item in fresh where item.kind == .workspace && item.group == nil {
             let carried = item.memberNames.isEmpty ? [item.name] : item.memberNames
             var took = false
             for name in carried {
-                guard let index = missing.firstIndex(of: name ?? "") else { continue }
-                missing.remove(at: index)
+                let key = name ?? ""
+                guard let count = remaining[key], count > 0 else { continue }
+                remaining[key] = count - 1
+                matched[key, default: 0] += 1
                 took = true
             }
             if took { workspaces.append(item.id) }
+        }
+        if matched.isEmpty {
+            missing = names
+        } else {
+            missing = []
+            missing.reserveCapacity(names.count)
+            for name in names {
+                if let skip = matched[name], skip > 0 {
+                    matched[name] = skip - 1
+                } else {
+                    missing.append(name)
+                }
+            }
         }
         group = id.flatMap { id in fresh.first { $0.group?.id == id }?.id }
     }

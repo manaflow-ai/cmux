@@ -288,6 +288,9 @@ impl Mux {
                                 .expect("reserved terminal placement index remains live")
                                 .push(surface_id);
                         }
+                        if let ContentPublicId::Terminal(ref terminal_id) = content_id {
+                            state.resource_indexes.unplaced_catalog_terminals.remove(terminal_id);
+                        }
                         state.resource_indexes.content_ids.insert(surface_id, content_id);
                         state.resource_indexes.tab_pane.insert(surface_id, pane);
                         super::fence_layout_undo_for_tab_membership(state, &[pane]);

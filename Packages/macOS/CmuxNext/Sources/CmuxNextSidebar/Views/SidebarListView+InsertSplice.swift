@@ -105,6 +105,46 @@ extension SidebarListViewComponents {
 // row cache, O(sessions) per change at 10,789 sessions with the daemon pushing a few changes a second. A batch of adds
 // and closes, a move to another computer's list, and a row whose new content changed its height splice now too.
 extension SidebarListViewComponents {
+    /// Maximum combined removed + inserted loose rows `spliceEdits()` will apply incrementally;
+    /// larger batches (e.g. bulk closes of 50-1,200 rows) drop straight into one O(K) `SidebarLayout.make`
+    /// instead of calling `removeLoose` R times (O(R * W) shifting/renumbering).
+    static let maxSpliceEdits = 8
+
+    /// Verifies in one O(N) two-pointer pass (zero array copies or element shifts) that `shown` equals
+    /// `edit.section` with `edit.insertedNodes` omitted and `edit.removed` restored at `edit.removedNodes`.
+    static func matchesDrawnSection(shown: SidebarSection, edit: SidebarLooseEdits.Section) -> Bool {
+        guard shown.hasShell(of: edit.section),
+              edit.removedNodes.count == edit.removed.count,
+              shown.nodes.count - edit.removedNodes.count + edit.insertedNodes.count == edit.section.nodes.count else {
+            return false
+        }
+        var si = 0, ni = 0, ri = 0, ii = 0
+        let shownNodes = shown.nodes, newNodes = edit.section.nodes
+        while si < shownNodes.count || ni < newNodes.count {
+            if ri < edit.removedNodes.count && edit.removedNodes[ri] == si {
+                let removed = SidebarNode.workspace(edit.removed[ri])
+                guard si < shownNodes.count,
+                      shownNodes[si].isSameCopy(as: removed) || shownNodes[si] == removed else { return false }
+                si += 1
+                ri += 1
+                continue
+            }
+            if ii < edit.insertedNodes.count && edit.insertedNodes[ii] == ni {
+                guard ni < newNodes.count else { return false }
+                ni += 1
+                ii += 1
+                continue
+            }
+            guard si < shownNodes.count, ni < newNodes.count,
+                  shownNodes[si].isSameCopy(as: newNodes[ni]) || shownNodes[si] == newNodes[ni] else {
+                return false
+            }
+            si += 1
+            ni += 1
+        }
+        return ri == edit.removedNodes.count && ii == edit.insertedNodes.count
+    }
+
     /// The layout with the model's last set's closed rows taken out and its added rows spliced in (`SidebarLooseEdits`),
     /// which rows that is, and the options it was laid out with; the list's row caches take the change. Nil (nothing
     /// changed) on the same terms as `spliceInsertion`: any other change, or any doubt, lays out in full.
@@ -112,25 +152,24 @@ extension SidebarListViewComponents {
         guard let edits = model.rowEdits, edits.to == model.sectionsRevision, edits.content == model.contentRevision,
               let base = spliceBase, base.revision == edits.from, drag == nil, settling == nil, landing == nil, external == nil,
               leaving.isEmpty else { return nil }
+        let totalEdits = edits.sections.reduce(0) { $0 + $1.removedNodes.count + $1.insertedNodes.count }
+        guard totalEdits <= Self.maxSpliceEdits else { return nil }
         var removedIDs: Set<WorkspaceID> = [], insertedIDs: Set<WorkspaceID> = []
         for edit in edits.sections {
             // The section the list drew is the set's without its added rows and with its closed ones back at their
-            // nodes (one compare per node of a changed section, no layout).
-            guard let shown = sections[edit.section.id] else { return nil }
+            // nodes (one compare per node of a changed section, no layout or array mutation).
+            guard let shown = sections[edit.section.id], edit.removedNodes.count == edit.removed.count else { return nil }
             // The very section the model held: its rows are the set's, known with no node read and no copy of the rows.
             let known = edit.before?.isDrawn(as: shown) == true
-            var drawn = known ? nil : Optional(edit.section)
-            for k in edit.insertedNodes.reversed() {
-                guard k < edit.section.nodes.count, case let .workspace(ws) = edit.section.nodes[k] else { return nil }
+            if !known, !Self.matchesDrawnSection(shown: shown, edit: edit) { return nil }
+            for k in edit.insertedNodes {
+                guard k >= 0, k < edit.section.nodes.count, case let .workspace(ws) = edit.section.nodes[k] else { return nil }
                 insertedIDs.insert(ws.id)
-                drawn?.nodes.remove(at: k)
             }
             for (k, ws) in zip(edit.removedNodes, edit.removed) {
-                if let count = drawn?.nodes.count, k > count { return nil }
-                drawn?.nodes.insert(SidebarNode.workspace(ws), at: k)
+                guard k >= 0, k < shown.nodes.count else { return nil }
                 removedIDs.insert(ws.id)
             }
-            if let drawn, !RustSidebarSections.Pair(from: [shown], to: [drawn]).isSame { return nil }
         }
         // A closed row is the list's; an added one is new to it, or one this set closes elsewhere (a move).
         guard removedIDs.allSatisfy({ workspaces[$0] != nil }),
