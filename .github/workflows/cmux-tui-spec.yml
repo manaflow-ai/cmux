@@ -1508,7 +1508,11 @@ jobs:
     # unit and was killed the same way. It holds no secret (its R2 reads are the public URL), so it asks the size word of
     # its measured class (.github/job-size-classes.json: l, 14.8 GiB peak): the owned runners give an l job 8 cores and
     # 32 GiB as its ceiling and admit it by its measured memory profile, and overflow picks the smallest shape holding l.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-l"]') }}
+    # While the overflow switch is on it reads its class pool (RUNNER_POOLS.overflow_linux_l, RFD 0185 5.12 step 2): the
+    # owned-only set had no overflow arm, so on 2026-12-09 run 48238956641 waited 3.5 h behind full owned hosts (their
+    # ticks: "behind an older job that does not fit", backfill, pressure) and was cancelled, while every cmux-linux job
+    # beside it overflowed. Switch off, or the key missing, it keeps the owned set.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l || fromJSON('["cmux-linux","cmux-l"]') }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

@@ -233,6 +233,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_gateway_jobs_on_linux.py
 
+      - name: Jobs on cmux-need-secret runners run no Docker
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_need_secret_runs_no_docker.py
+
       - name: Validate artifact compile and Linux retry wiring
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_tui_linux_retry_plan.py
@@ -1083,7 +1087,9 @@ jobs:
 
       - name: Test the cmux NEXT nightly reel builder
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
-        run: python3 tests/test_cmux_next_reel.py
+        run: |
+          python3 tests/test_cmux_next_reel_clip_count.py
+          python3 tests/test_cmux_next_reel.py
 
       - name: Test the cmux NEXT media tour's app window capture
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
