@@ -90,6 +90,11 @@ class BlindSpots(unittest.TestCase):
         pending = self.temp / "api-call-log" / "pending.log"
         return gh_calls(done.stderr + (pending.read_text() if pending.exists() else ""))
 
+    def test_step_bootstrap_survives_nounset_and_nested_shells(self) -> None:
+        done = self.step("set -u; printf 'outer\\n'; bash -euo pipefail -c \"printf 'nested\\n'\"")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["outer", "nested"])
+
     def test_python_in_isolated_mode_gets_the_hook(self) -> None:
         script = self.root / "probe.py"
         script.write_text("import http.client, sys\n"

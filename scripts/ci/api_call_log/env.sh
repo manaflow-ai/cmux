@@ -83,8 +83,10 @@ if [ -z "$_api_call_log_step" ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ -f "$API_
   _api_call_log_defer_step_wrappers() {
     trap - DEBUG
     export API_CALL_LOG_STEP_ACTIVE=1
-    _api_call_log_step=1
     . "${BASH_ENV:-$API_CALL_LOG_DIR/env.sh}" >/dev/null 2>&1 || true
+    # The sourced copy cleans up its bootstrap locals. Set this after the
+    # re-source so the step shell still enters the wrapper block below.
+    _api_call_log_step=1
     if [ -n "${_api_call_log_debug_trap:-}" ]; then eval "$_api_call_log_debug_trap"; fi
     unset _api_call_log_debug_trap
   }
@@ -211,4 +213,4 @@ EOF_API_CALL_LOG
 fi
 unset -f _api_call_log_setup 2>/dev/null || true
 unset _api_call_log_fd2 _api_call_log_flush _api_call_log_step 2>/dev/null || true
-if [ -n "$_api_call_log_x" ]; then unset _api_call_log_x; set -x; else unset _api_call_log_x; fi
+if [ -n "${_api_call_log_x:-}" ]; then unset _api_call_log_x; set -x; else unset _api_call_log_x; fi
