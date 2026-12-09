@@ -75,9 +75,16 @@ public actor DaemonClient {
     private var sequence: UInt64 = 0
     public var receivedPosition: UInt64 { sequence }
 
+    /// Whether `channel` was opened with `DeflatedMessage.channelArgs`. Only then is a line that starts
+    /// with 0x00 a compressed envelope; every other channel (terminal attach, input, host size, ...)
+    /// routes it as a text line, as before compression existed: a terminal stream can carry a
+    /// non-JSON line that starts with a NUL byte, and reading it as an envelope would end the channel.
+    private let compressed: Bool
+
     public init(channel: any LinkChannel, orderedEvents: Bool = false, eventCapacity: Int = Int.max,
-                latency: SurfaceLatencyReporter = .shared) {
+                compressed: Bool = false, latency: SurfaceLatencyReporter = .shared) {
         self.channel = channel
+        self.compressed = compressed
         self.latency = latency
         let eventBuffer = BoundedDaemonEventBuffer(capacity: eventCapacity, initiallyClosed: orderedEvents)
         self.eventBuffer = eventBuffer
@@ -387,14 +394,14 @@ public actor DaemonClient {
     private func drain() async throws -> Bool {
         while true {
             #if canImport(Compression)
-            if try await readEnvelopes() { return true }
+            if compressed, try await readEnvelopes() { return true }
+            var envelopeNext = false
             #endif
             // Only the new bytes are searched, and the lines that ended go in one removal. A
             // replay line of several MB (a `resized` replay holds the whole history) came in
             // 16 KiB chunks, each searched from the line's start: about 1 s for a 4 MB line and
             // 15 s for 16 MB on an M5 Max (terminal-speed micro-benchmark, 2026-12-04).
             var lineStart = 0
-            var envelopeNext = false
             while let newline = nextNewline(from: max(lineStart, searched)) {
                 let base = buffer.startIndex
                 let line = buffer.subdata(in: (base + lineStart)..<(base + newline))
@@ -404,17 +411,19 @@ public actor DaemonClient {
                 searched = lineStart
                 await route(line, counted: counted)
                 #if canImport(Compression)
-                if lineStart < buffer.count, buffer[base + lineStart] == DeflatedMessage.marker {
+                if compressed, lineStart < buffer.count, buffer[base + lineStart] == DeflatedMessage.marker {
                     envelopeNext = true
                     break
                 }
                 #endif
             }
             if lineStart > 0 { buffer.removeSubrange(buffer.startIndex..<(buffer.startIndex + lineStart)) }
+            #if canImport(Compression)
             if envelopeNext {
                 searched = 0
                 continue
             }
+            #endif
             searched = buffer.count
             return false
         }

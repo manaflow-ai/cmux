@@ -49,7 +49,7 @@ import Testing
             + small + Data([0x0A])
         for size in [1, 3, 9, 10, 500, 16 << 10, stream.count] {
             let channel = ChunkChannel()
-            let client = DaemonClient(channel: channel)
+            let client = DaemonClient(channel: channel, compressed: true)
             let answer = Task { try await client.request("list-workspaces") }
             try await Task.sleep(for: .milliseconds(10))
             for start in stride(from: 0, to: stream.count, by: size) {
@@ -69,7 +69,7 @@ import Testing
     @Test func aCompressedReplyCountsItsWireBytesAsProgress() async throws {
         let reply = Self.page(id: "m1")
         let channel = ChunkChannel()
-        let client = DaemonClient(channel: channel)
+        let client = DaemonClient(channel: channel, compressed: true)
         let answer = Task { try await client.request("list-workspaces") }
         try await Task.sleep(for: .milliseconds(10))
         let half = reply.envelope.count / 2
@@ -115,11 +115,37 @@ import Testing
         var bad = Self.page(id: "m1").envelope
         bad.replaceSubrange((bad.startIndex + 1)..<(bad.startIndex + 5), with: [0x7F, 0xFF, 0xFF, 0xFF])
         let channel = ChunkChannel()
-        let client = DaemonClient(channel: channel)
+        let client = DaemonClient(channel: channel, compressed: true)
         let answer = Task { try await client.request("list-workspaces") }
         try await Task.sleep(for: .milliseconds(10))
         channel.deliver(bad)
         await #expect(throws: LinkError.self) { try await answer.value }
+    }
+
+    /// A channel not opened with `DeflatedMessage.channelArgs` (terminal attach, input, host size)
+    /// never reads an envelope: a terminal line that starts with a NUL byte is delivered as the text
+    /// it is, in order, and the channel stays up (a later request is still answered), as before the
+    /// daemon channel could be compressed.
+    @Test func aChannelWithoutCompressionDeliversANulLineAsText() async throws {
+        let nulLine = Data([0x00, 0x7F, 0xFF, 0xFF, 0xFF]) + Data("terminal output".utf8)
+        let after = Data(#"{"event":"output","surface":1,"data":"aGk="}"#.utf8)
+        let reply = Data(#"{"id":"m1","ok":true,"data":{}}"#.utf8)
+        for size in [1, 4, 1 << 10] {
+            let channel = ChunkChannel()
+            let client = DaemonClient(channel: channel)
+            let answer = Task { try await client.request("list-workspaces") }
+            try await Task.sleep(for: .milliseconds(10))
+            let stream = nulLine + Data([0x0A]) + after + Data([0x0A]) + reply + Data([0x0A])
+            for start in stride(from: 0, to: stream.count, by: size) {
+                channel.deliver(stream.subdata(in: start..<min(start + size, stream.count)))
+            }
+            #expect(try await answer.value == reply, "chunks of \(size)")
+            channel.finish()
+            var events = client.events.makeAsyncIterator()
+            var seen: [Data] = []
+            while let line = await events.next() { seen.append(line) }
+            #expect(seen == [nulLine, after], "chunks of \(size)")
+        }
     }
 }
 

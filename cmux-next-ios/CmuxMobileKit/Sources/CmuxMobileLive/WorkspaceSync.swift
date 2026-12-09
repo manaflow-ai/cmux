@@ -418,7 +418,8 @@ public final class WorkspaceSync {
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
-        let client = DaemonClient(channel: channel, orderedEvents: true)
+        // The list's channel is opened with `DeflatedMessage.channelArgs` (LiveCoordinator+Links).
+        let client = DaemonClient(channel: channel, orderedEvents: true, compressed: true)
         await client.start()
         let replies = Task.detached { () -> [Result<DaemonClient.ReceivedLine, any Error>] in
             let replies = await client.requestsOrdered([
