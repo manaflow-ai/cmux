@@ -76,9 +76,6 @@ pub mod claude_peers;
 pub mod claude_stdio;
 pub mod claude_token;
 pub mod cli;
-#[cfg(unix)]
-#[path = "cli/host_broker_forward.rs"]
-pub mod host_broker_forward;
 #[path = "cli/list_read.rs"]
 pub(crate) mod list_read;
 #[path = "cli/machine_auth.rs"]

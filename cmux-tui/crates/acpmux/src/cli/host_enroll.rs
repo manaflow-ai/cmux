@@ -361,7 +361,7 @@ pub(crate) enum SshFailure {
 }
 
 impl SshFailure {
-    pub(super) fn of(stderr: &str) -> Self {
+    pub(crate) fn of(stderr: &str) -> Self {
         let s = stderr.to_ascii_lowercase();
         let any = |needles: &[&str]| needles.iter().any(|n| s.contains(n));
         // ssh prints the host key warning before anything else it reports.
@@ -399,7 +399,7 @@ impl SshFailure {
         }
     }
 
-    pub(super) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::NoRoute => "no route to the host",
             Self::SshOff => "ssh is off (connection refused)",
