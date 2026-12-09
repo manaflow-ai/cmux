@@ -693,8 +693,6 @@ name = "Cloud start"
 paths = [
   "cmux-tui/crates/cmux-cloud-start-core",
   "cmux-tui/crates/cmux-cloud-environment",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextCloudStart",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace",
 ]
 situations = ["main-thread"]
 benches = ["cloud-journey-first-text-production", "cloud-start-matrix-production"]
@@ -1075,6 +1073,10 @@ paths = [".github/review-bot-rules/**"]
 [[unit]]
 name = "github:scripts"
 paths = [".github/scripts/**"]
+
+[[unit]]
+name = "github:signer-handoff"
+paths = [".github/signer-handoff/**"]
 
 [[unit]]
 name = "github:workflows"
@@ -2010,14 +2012,6 @@ tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextClo
 [[unit]]
 name = "swift:CmuxNextCloudCredentials"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials/**"]
-
-[[unit]]
-name = "swift:CmuxNextCloudPlace"
-paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/**"]
-
-[[unit]]
-name = "swift:CmuxNextCloudStart"
-paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextCloudStart/**"]
 
 [[unit]]
 name = "swift:CmuxNextCloudUI"
@@ -3570,12 +3564,6 @@ dependents = ["cmux-host", "cmux-tui", "cmux-tui-lib"]
 name = "rust:cmux-auth-coordinator"
 paths = ["cmux-tui/crates/cmux-auth-coordinator/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-auth-coordinator"]
-
-[[unit]]
-name = "rust:cmux-auto-session"
-paths = ["cmux-tui/crates/cmux-auto-session/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-auto-session", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-cloud-api"]
-dependents = ["acpmux", "cmux-cloud-api"]
 
 [[unit]]
 name = "rust:cmux-autocloud"
@@ -5811,6 +5799,10 @@ paths = ["schemas/updater-gate/**"]
 [[unit]]
 name = "schemas:updater-role"
 paths = ["schemas/updater-role/**"]
+
+[[unit]]
+name = "schemas:web-media"
+paths = ["schemas/web-media/**"]
 
 [[unit]]
 name = "schemas:whats-new"
