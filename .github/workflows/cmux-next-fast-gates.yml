@@ -93,7 +93,7 @@ jobs:
     # An explicit rerun replaces the queued run in this PR-only concurrency group.
     # A light job: the persistent cmux-linux pool on every attempt, never GitHub-hosted Ubuntu (it left light
     # jobs queued for hours, cmux#45735).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}
     # Five minutes for resolve and the route, three more for the receipt steps (their own bound below).
     timeout-minutes: 8
     env:
@@ -624,7 +624,7 @@ jobs:
       ratchet: ${{ steps.prepare.outputs.ratchet }}
       # A pull request that does not merge cleanly into the base: post reports no verdict, not failure.
       unmergeable: ${{ steps.prepare.outputs.unmergeable }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Dispatches took 2.5 to 7.1 min on 11-08 and 11-09; cmux#38640's web lint alone took 302 s and its webviews
     # checks ran past 10 min twice, each a stopped run with no verdict. The gates get --budget-seconds 1260 (21 min)
     # below, more than the 15 minutes the whole job had before, so a slow runner never turns a passing run red; the
@@ -918,7 +918,7 @@ jobs:
   compile-route:
     name: compile route
     if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_COMPILE) != '0' && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -1005,7 +1005,7 @@ jobs:
     name: static checks (changed inputs)
     needs: compile-route
     if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_STATIC_CHECKS) != '0' && !(needs.compile-route.result == 'success' && needs.compile-route.outputs.static == 'false') && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1122,7 +1122,7 @@ jobs:
     needs: [compile-route, resolve]
     # A pull request does not ask the fleet to compile the Mac app. A dispatch still reads the verdict.
     if: ${{ github.event_name != 'pull_request' && !cancelled() && (needs.compile-route.outputs.swift == 'true' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 25
     permissions:
       contents: read
@@ -1219,7 +1219,7 @@ jobs:
     # (2026-12-08: about 53 job-hours of Mac time in 24 h, nearly all these compile reds). The package tests and the
     # iPhone build stay off on a pull request. tests/test_ci_pr_swift_test_compile.py.
     if: ${{ !cancelled() && format('{0}', vars.CI_FAST_SWIFT_TEST_COMPILE) != '0' && (needs.compile-route.outputs.swift_test_packages != '' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -1350,7 +1350,7 @@ jobs:
     name: compile (changed cmux-tui crates)
     needs: [compile-route, resolve]
     if: ${{ !cancelled() && (needs.compile-route.outputs.rust == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'ready-to-land') && !contains(github.event.pull_request.labels.*.name, 'full-ci') && format('{0}', vars.CI_COMPILE_RUST_LAND_TIER) != '0') || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.rust == 'true') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 70
     permissions:
       contents: read
@@ -1855,7 +1855,7 @@ jobs:
     # receipt skipped the only iPhone Rust compile and #69204 merged an E0027 into the base (main's App Review gate,
     # run 46374941196; fixed by #69489). The reach step below keeps a change outside the workspace's inputs cheap.
     if: ${{ (!cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.fast_gates != 'false') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -1966,7 +1966,7 @@ jobs:
     # A pull request push routes it on its merge ref; the landing dispatch on the head merged with the current tip, and
     # post folds its result into cmux-next/fast-gates (Leo, 2026-11-29: "thereforeshouldnt merge").
     if: ${{ !cancelled() && (needs.compile-route.outputs.locks == 'true' || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.locks == 'true') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -2022,7 +2022,7 @@ jobs:
     name: compile typescript (the routed workspaces typecheck)
     needs: [compile-route, resolve]
     if: ${{ !cancelled() && (needs.compile-route.outputs.ts_workspaces != '' || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.ts_workspaces != '') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -2131,7 +2131,7 @@ jobs:
     needs: [resolve, fast-gates]
     # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py).
     if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && ((!cancelled() && needs.fast-gates.outputs.ratchet == 'true') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 40
     permissions:
       contents: read
@@ -2216,7 +2216,7 @@ jobs:
     if: ${{ (always() && !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.post == 'true' && (needs.resolve.outputs.receipt_valid != 'true' || needs.resolve.outputs.receipt_audit == 'true')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # A light job that holds a write token (statuses), so the ephemeral-only linux_4 pool on every attempt, never
     # GitHub-hosted Ubuntu (it left light jobs queued for hours, cmux#45735).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}
     # 15 (the light jobs' limit): the post may wait up to POST_WAIT_SECONDS (14 min) for a spent budget's reset, only
     # when every token is spent.
     timeout-minutes: 15
@@ -2539,7 +2539,7 @@ jobs:
     name: merged before its gates went red
     needs: [fast-gates, compile-swift, compile-swift-tests, compile-rust, compile-ios-rust, cargo-locks, compile-ts]
     if: ${{ (failure() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_MERGED_PAST_RED) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       actions: write
@@ -2587,7 +2587,7 @@ jobs:
     name: report the lane receipt audit
     needs: [resolve, post]
     if: ${{ always() && !cancelled() && needs.resolve.outputs.receipt_audit == 'true' && startsWith(needs.resolve.outputs.receipt_producer, 'lane:') && (needs.post.outputs.state == 'success' || needs.post.outputs.state == 'failure') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || vars.CI_FORK_POOL == 'namespace' && 'nscloud-ubuntu-24.04-amd64-4x8' || 'blacksmith-4vcpu-ubuntu-2404') || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 3
     continue-on-error: true
     permissions:

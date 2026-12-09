@@ -52,6 +52,11 @@ OVERFLOW_SWITCH = re.compile(
     r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
     r"\s*}}\s*(?:\s#.*)?$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
+# RFD 0272: a fork pull request's branch picks its sponsored pool by vars.CI_FORK_POOL among literal labels named
+# here (`(vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || ... || 'blacksmith-4vcpu-ubuntu-2404')`). Every value it can
+# take is in the PR, so it is set aside like the fork branch; a pick that names cmux-* or reads anything else is not.
+FORK_POOL_PICK = re.compile(r"\((?:vars\.CI_FORK_POOL == '[a-z]+' && '(?:ubuntu|macos|windows|blacksmith|nscloud)-[a-z0-9.-]+' "
+                            r"\|\| )+'(?:ubuntu|macos|windows|blacksmith|nscloud)-[a-z0-9.-]+'\)")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
 WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
@@ -195,7 +200,7 @@ def linux_variable_lines() -> Counter:
     found: Counter = Counter()
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         for value in runs_on_values(path.read_text(encoding="utf-8")):
-            if VAR.search(OVERFLOW_SWITCH.sub("", value)) and is_linux(value):
+            if VAR.search(OVERFLOW_SWITCH.sub("", FORK_POOL_PICK.sub("''", value))) and is_linux(value):
                 found[path.name] += 1
     return found
 

@@ -422,9 +422,18 @@ ONE_LABEL_FORK_BRANCH = ("github.event_name == 'pull_request' && github.event.pu
                          "github.repository && 'ubuntu-24.04' || ")
 
 
+# RFD 0272: the fork branch may pick its sponsored pool from vars.CI_FORK_POOL (Blacksmith by default, Namespace,
+# or GitHub-hosted): `<fork pull request> && (vars.CI_FORK_POOL == 'github' && 'ubuntu-24.04' || ... || '<label>') || `.
+FORK_POOL_BRANCH = re.compile(
+    r"github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name != "
+    r"github\.repository && \((?:vars\.CI_FORK_POOL == '[a-z]+' && '[A-Za-z0-9._-]+' \|\| )+'[A-Za-z0-9._-]+'\) \|\| ")
+
+
 def without_fork_branch(runs_on):
     """`runs_on` with the one-label fork pull request branch taken out: what every own-branch run can take."""
-    return runs_on.replace(ONE_LABEL_FORK_BRANCH, "") if isinstance(runs_on, str) else runs_on
+    if not isinstance(runs_on, str):
+        return runs_on
+    return FORK_POOL_BRANCH.sub("", runs_on.replace(ONE_LABEL_FORK_BRANCH, ""))
 
 
 def disallowed_labels(runs_on, variables: Mapping[str, Iterable[str]] | None = None,
