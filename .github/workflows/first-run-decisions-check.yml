@@ -133,7 +133,7 @@ jobs:
     needs: app-fleet
     if: ${{ needs.app-fleet.outputs.job != '' }}
     # An ephemeral Blacksmith macOS 26 VM from the declared pool, as cmux-next-pair-e2e-vm.yml: a fresh Mac each run.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 15
     outputs:
       count: ${{ steps.walk.outputs.count }}
@@ -214,7 +214,7 @@ jobs:
     name: first run decisions post
     needs: [app-fleet, walk]
     if: ${{ !cancelled() && needs.app-fleet.outputs.pr != '' && needs.walk.result == 'success' && needs.walk.outputs.count != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: trusted pull-request-write token
     timeout-minutes: 10
     permissions:
       contents: read

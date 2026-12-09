@@ -19,6 +19,9 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "cmux-next"))
 import tab_switch_gate as gate  # noqa: E402
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "ci"))
+import gh_expressions  # noqa: E402
+
 
 def switch(**over):
     base = {"to_content_ms": 6.0, "display_frame_ms": 8.33, "blank_frames": 0, "wrong_frames": 0, "shift_px": 0,
@@ -378,7 +381,7 @@ def verdict_script():
         if line.strip() and not line.startswith(" " * 10):
             break
         body.append(line[10:])
-    return re.sub(r"\$\{\{[^}]*\}\}", "1", "\n".join(body)) + "\n"
+    return gh_expressions.EXPRESSION.sub("1", "\n".join(body)) + "\n"
 
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
