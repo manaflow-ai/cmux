@@ -132,19 +132,35 @@ function items(container: Element): HTMLElement[] {
   });
 }
 
+/** How many drawn px one of `bar`'s layout px is. A zoomed composer (New Tab's `--cmux-composer-zoom`) draws its
+ *  boxes larger than its layout widths, and the engines disagree on which a measure reads: Chromium's client rects
+ *  are drawn px and its clientWidth layout px, WebKit's are both layout px. The fit measures rects and divides by
+ *  this, so the room and the controls are always in one unit; mixed, a 1.5x composer's row thought its controls
+ *  1.5x wider than its room and gave up every label it had. */
+function drawnScale(bar: HTMLElement): number {
+  const layout = bar.offsetWidth;
+  const drawn = bar.getBoundingClientRect().width;
+  return layout > 0 && drawn > 0 ? drawn / layout : 1;
+}
+
+/** `element`'s width in layout px (drawnScale). */
+function boxWidth(element: Element, scale: number): number {
+  return element.getBoundingClientRect().width / scale;
+}
+
 /** The width `element` takes at `then`, from the width it takes now. */
-function widthAt(element: HTMLElement, then: Forms): number {
-  if (element.classList.contains("acpmux-chips")) return row(element, then);
+function widthAt(element: HTMLElement, then: Forms, scale: number): number {
+  if (element.classList.contains("acpmux-chips")) return row(element, then, scale);
   // A hidden item that may shrink (a footer item at rest) gives its
   // box up before a label goes: it counts at its min width, not the room it holds while there is some.
   const own = getComputedStyle(element);
   if (own.visibility === "hidden" && px(own.flexShrink) > 0) return px(own.minWidth);
-  let width = element.getBoundingClientRect().width;
+  let width = boxWidth(element, scale);
   for (const part of element.querySelectorAll("[data-fit-part]")) {
     const before = inRow(part);
     if (before === shows(part, then)) continue;
     const parent = part.parentElement;
-    const taken = part.getBoundingClientRect().width + (parent ? px(getComputedStyle(parent).columnGap) : 0);
+    const taken = boxWidth(part, scale) + (parent ? px(getComputedStyle(parent).columnGap) : 0);
     width += before ? -taken : taken;
   }
   // The mode chip hugs its label but the row keeps room for its longest mode (`.acpmux-mode-room`,
@@ -153,16 +169,16 @@ function widthAt(element: HTMLElement, then: Forms): number {
   for (const room of element.querySelectorAll<HTMLElement>(".acpmux-mode-room")) {
     const label = room.closest<HTMLElement>("[data-fit-part]");
     if (!label || !shows(label, then)) continue;
-    width += Math.max(0, room.getBoundingClientRect().width - label.getBoundingClientRect().width);
+    width += Math.max(0, boxWidth(room, scale) - boxWidth(label, scale));
   }
   return width;
 }
 
 /** The width a flex row's items take at `then`, gaps included. */
-function row(container: HTMLElement, then: Forms): number {
+function row(container: HTMLElement, then: Forms, scale: number): number {
   const children = items(container);
   const gap = px(getComputedStyle(container).columnGap);
-  return children.reduce((sum, child) => sum + widthAt(child, then), 0) + gap * Math.max(0, children.length - 1);
+  return children.reduce((sum, child) => sum + widthAt(child, then, scale), 0) + gap * Math.max(0, children.length - 1);
 }
 
 /**
@@ -209,12 +225,13 @@ export function rowStep(bar: HTMLElement): number {
   const style = getComputedStyle(bar);
   const room = bar.clientWidth - px(style.paddingLeft) - px(style.paddingRight);
   const width = paneWidth(bar);
-  return fitStep(stepOf(bar), (step) => row(bar, fitForms(width, step)), room, ROW_STEP_COUNT);
+  const scale = drawnScale(bar);
+  return fitStep(stepOf(bar), (step) => row(bar, fitForms(width, step), scale), room, ROW_STEP_COUNT);
 }
 
 /** The width `bar`'s controls take at its last step: the least it can be, with every label it can give up gone. */
 export function rowLeast(bar: HTMLElement): number {
-  return row(bar, fitForms(paneWidth(bar), ROW_STEP_COUNT));
+  return row(bar, fitForms(paneWidth(bar), ROW_STEP_COUNT), drawnScale(bar));
 }
 
 function show(bar: HTMLElement, step: number): void {
