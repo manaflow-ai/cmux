@@ -9,4 +9,27 @@ extension AgentPaneView {
         AgentPanePersonInput.record(model.transport.gestures, sources: eventSources, event: event)
         pageEvents.publish(.tabRowToolInvoked(id: id, menuItemId: menuItemID))
     }
+
+    /// Opens the page's own menu or popover for native button `id` (RFD 0207; Leo 2026-12-09: "can you have the swift
+    /// buttons then the display is in react? the popover/react?"): the page's web view takes the keyboard first, so its
+    /// arrows, typeahead and Escape work at once, then gets the button's frame in its CSS pixels. Above the page's
+    /// top when the strip sits over it; the page anchors to its bottom edge.
+    /// - Returns: false when the page cannot take it (no page events, no window): the button draws its own menu.
+    func openTabRowToolPopup(_ id: String, windowRect: CGRect) -> Bool {
+        guard model.tabRow.nativeToolsEnabled, let pageEvents, let window = webView.window else { return false }
+        AgentPanePersonInput.record(model.transport.gestures, sources: eventSources, event: NSApp.currentEvent)
+        let local = webView.convert(windowRect, from: nil)
+        let zoom = max(0.01, webView.pageZoom * webView.magnification)
+        let top = webView.isFlipped ? local.minY : webView.bounds.height - local.maxY
+        let css = CGRect(x: local.minX / zoom, y: top / zoom, width: local.width / zoom, height: local.height / zoom)
+        if window.firstResponder !== webView { window.makeFirstResponder(webView) }
+        pageEvents.publish(.tabRowToolPopup(id: id, rect: css))
+        return true
+    }
+
+    /// Closes the page's popup for native button `id` (the same button pressed again).
+    func closeTabRowToolPopup(_ id: String) {
+        guard let pageEvents else { return }
+        pageEvents.publish(.tabRowToolPopup(id: id, rect: nil))
+    }
 }
