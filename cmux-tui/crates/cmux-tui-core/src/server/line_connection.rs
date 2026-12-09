@@ -131,6 +131,9 @@ pub(super) fn serve_line_connection(
     }
     // Until its first request a local connection may go to a new owner
     // (server/takeover.rs `first_line`).
+    // Its first request is served here: say when its answer is queued.
+    #[cfg(unix)]
+    let mut takeover_asked = false;
     #[cfg(unix)]
     let mut takeover_fresh =
         matches!(transport, ClientTransport::Unix) && super::takeover::fresh(&mux, client);
@@ -183,6 +186,7 @@ pub(super) fn serve_line_connection(
                 })
             });
             read.fill(0);
+            takeover_asked = !handed;
             if handed {
                 zeroize_string(&mut line);
                 let _ = surface_scheduler.close_and_wait(CONNECTION_SURFACE_SHUTDOWN_TIMEOUT);
@@ -208,6 +212,8 @@ pub(super) fn serve_line_connection(
             disconnect_client(&mux, client, false);
             let _ = writer_thread.join();
             control.close();
+            #[cfg(unix)]
+            super::takeover::forget(&mux, client);
             drop(connection_permit);
             return;
         }
@@ -225,6 +231,8 @@ pub(super) fn serve_line_connection(
             disconnect_client(&mux, client, false);
             let _ = writer_thread.join();
             control.close();
+            #[cfg(unix)]
+            super::takeover::forget(&mux, client);
             drop(connection_permit);
             return;
         }
@@ -279,6 +287,10 @@ pub(super) fn serve_line_connection(
             }
         };
         zeroize_string(&mut line);
+        #[cfg(unix)]
+        if std::mem::take(&mut takeover_asked) {
+            super::takeover::answered(&mux, client);
+        }
         // A host proxy binds a teammate only on its first line (agent_session_proxy.rs).
         #[cfg(unix)]
         if !first_line_done {

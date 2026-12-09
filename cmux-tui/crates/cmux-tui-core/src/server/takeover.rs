@@ -62,6 +62,10 @@ const MAX_HANDED_READ: usize = 16 << 20;
 /// outcome before this owner answers it (its refusal).
 const FIRST_LINE_WITHIN: Duration = Duration::from_secs(5);
 
+/// How long the handed shutdown waits for the first requests this owner is
+/// answering before it tells their connections.
+const ASKED_WITHIN: Duration = Duration::from_secs(1);
+
 /// How long an owner that handed its listener stays, at its exit, for the
 /// fresh connections to send their first request.
 const FRESH_WITHIN: Duration = Duration::from_secs(2);
@@ -107,6 +111,10 @@ pub(super) struct ListenerHandover {
     /// is handed they are not told of the shutdown or closed; their first
     /// request goes to the new owner ([`first_line`]). Locked after `phase`.
     fresh: Mutex<HashSet<u64>>,
+    /// Fresh connections whose first request this owner is answering: the
+    /// shutdown tells them only after that answer ([`wait_answered`]).
+    asking: Mutex<HashSet<u64>>,
+    answered: Condvar,
 }
 
 enum Phase {
@@ -146,6 +154,8 @@ pub(super) fn register(
         changed: Condvar::new(),
         handed: AtomicBool::new(false),
         fresh: Mutex::new(HashSet::new()),
+        asking: Mutex::new(HashSet::new()),
+        answered: Condvar::new(),
     });
     lock(&HANDOVERS).insert(path.to_owned(), handover.clone());
     Some(handover)
@@ -297,6 +307,43 @@ pub(super) fn forget(mux: &Mux, client: u64) {
     let Some(path) = mux.bound_socket_path.get() else { return };
     if let Some(handover) = entry(path) {
         lock(&handover.fresh).remove(&client);
+        answered_on(&handover, client);
+    }
+}
+
+/// The first request of `client`, served here, has its answer queued.
+pub(super) fn answered(mux: &Mux, client: u64) {
+    let Some(path) = mux.bound_socket_path.get() else { return };
+    if let Some(handover) = entry(path) {
+        answered_on(&handover, client);
+    }
+}
+
+fn answered_on(handover: &ListenerHandover, client: u64) {
+    if lock(&handover.asking).remove(&client) {
+        handover.answered.notify_all();
+    }
+}
+
+/// At the handed shutdown, before the connections are told: wait (bounded)
+/// until each first request this owner is answering, other than the
+/// shutdown's own, has its answer queued, so the answer goes before the
+/// notice instead of the connection closing unanswered.
+pub(super) fn wait_answered(mux: &Mux, requesting_client: u64) {
+    let Some(path) = mux.bound_socket_path.get() else { return };
+    let Some(handover) = entry(path) else { return };
+    let deadline = Instant::now() + ASKED_WITHIN;
+    let mut asking = lock(&handover.asking);
+    while asking.iter().any(|client| *client != requesting_client) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        asking = handover
+            .answered
+            .wait_timeout(asking, left)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0;
     }
 }
 
@@ -354,6 +401,7 @@ pub(super) fn first_line(
     };
     if !handed {
         lock(&handover.fresh).remove(&client);
+        lock(&handover.asking).insert(client);
     }
     handed
 }
