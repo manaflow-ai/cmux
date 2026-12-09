@@ -1225,3 +1225,118 @@ fn a_pinned_groups_last_member_carried_past_the_end_and_back_rests_where_it_was(
         }
     }
 }
+
+/// A travel onto a folded group's header from above, as a hand carries a row down onto it. Seen 2026-12-09
+/// with an archived group: a row carried down in a steady drag until the pointer was on the middle of the folded
+/// header, and let go there, did not join the group. The place the drag held read "top level, after the group".
+///
+/// The card's bottom lights the header a quarter in. The list draws no gap for a drop into a group, so the gap
+/// the card had open over the header closes, and the header slides up a row from under the still card. A point
+/// either way then flips nothing, and the drag holds "into the group" while the card's bottom is on the band as
+/// it was drawn when the row was lifted. The reducer, given that drop, makes the row the group's member. A card
+/// carried on until it rests under the header is after the group. A live folded group, and an archived one.
+#[test]
+fn a_row_carried_down_onto_a_folded_groups_header_joins_the_group() {
+    let fixture = matrix().fixtures["ends-folded"].clone();
+    for archived in [false, true] {
+        let at = format!("archived {archived}");
+        let mut doc = document(&fixture);
+        let mut minted = 0;
+        let mut mint = || {
+            minted += 1;
+            format!("itm_minted_{minted}")
+        };
+        let group = fixture.item("GF");
+        if archived {
+            let archive = Op::Archive { items: vec![group.clone()] };
+            if let Err(refusal) = apply_in_place(&mut doc, &[archive], &mut mint) {
+                panic!("{at}: the group does not archive: {refusal}");
+            }
+        }
+        let rows = rows(&doc);
+        let row = fixture.item("w3");
+        let dragged = vec![row.clone()];
+        let table = table(&doc, &rows, &dragged);
+        let slots = slots(&rows, &dragged.iter().cloned().collect(), SPACED);
+        let drawn = |name: &str| {
+            let key = fixture.item(name);
+            slots.iter().find(|slot| slot.key == key).unwrap_or_else(|| panic!("{name} is drawn"))
+        };
+        let (under, header) = (drawn("w4"), drawn("GF"));
+        assert!(header.collapsed, "{at}: the group is drawn folded");
+        assert_eq!(
+            header.y,
+            under.y + SPACED,
+            "{at}: the group is the row after the lifted row's place"
+        );
+        // The lifted row's own place, where its gap is open from the first move: before the row under it.
+        let home = moving::Target {
+            section: under.section.clone(),
+            parent: under.parent.clone(),
+            before: under.item.clone(),
+            after: None,
+            index: None,
+        };
+        let into = moving::Target {
+            section: header.section.clone(),
+            parent: header.item.clone(),
+            before: None,
+            after: None,
+            index: None,
+        };
+        let mut travel = Travel {
+            slots: &slots,
+            table: &table,
+            home: home.clone(),
+            held: Some(home),
+            changed_up: None,
+            top: under.y,
+        };
+        // The card's bottom a quarter into the header, which is drawn one gap under its slot.
+        let lit = header.y + SPACED + ROW_HEIGHT / 4.0 - ROW_HEIGHT;
+        travel.to(lit - 1.0);
+        assert_ne!(travel.held, Some(into.clone()), "{at}: a point short of the header's quarter");
+        for top in [lit, lit + 1.0, lit - 1.0, lit] {
+            travel.to(top);
+            assert_eq!(
+                travel.held,
+                Some(into.clone()),
+                "{at}: the header lit, the card's top at {top}"
+            );
+        }
+        // The card's bottom at the far end of the band as it was drawn at the lift.
+        travel.to(header.y + SPACED + 3.0 * ROW_HEIGHT / 4.0 - ROW_HEIGHT);
+        assert_eq!(
+            travel.held,
+            Some(into.clone()),
+            "{at}: at the far end of the band as drawn at the lift"
+        );
+        // Carried on to rest under the header: not into the group.
+        let mut on = Travel {
+            slots: &slots,
+            table: &table,
+            home: travel.home.clone(),
+            held: travel.held.clone(),
+            changed_up: travel.changed_up,
+            top: travel.top,
+        };
+        on.to(header.y + SPACED);
+        assert_ne!(on.held, Some(into.clone()), "{at}: at rest under the header");
+        let drop = Target {
+            section: into.section,
+            parent: into.parent,
+            before: None,
+            after: None,
+            index: None,
+        };
+        let moved = Op::Move { items: dragged, to: drop };
+        if let Err(refusal) = apply_in_place(&mut doc, &[moved], &mut mint) {
+            panic!("{at}: the reducer refuses the drop the drag held: {refusal}");
+        }
+        if let Err(refusal) = check(&doc) {
+            panic!("{at}: the drop breaks the document: {refusal}");
+        }
+        let parent = doc.item(&row).and_then(|item| item.parent.clone());
+        assert_eq!(parent, Some(group), "{at}: the row is the group's member");
+    }
+}

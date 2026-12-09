@@ -5,6 +5,8 @@ use super::*;
 
 #[path = "sidebar_drag_geometry_end_tests.rs"]
 mod end;
+#[path = "sidebar_drag_geometry_header_tests.rs"]
+mod header;
 
 fn slot(key: &str, kind: SlotKind, parent: Option<&str>, y: f64, height: f64) -> Slot {
     Slot {
@@ -884,8 +886,9 @@ fn a_groups_end_keeps_half_a_row_for_each_of_its_two_places() {
 
 /// What follows the group is another group's header, open or folded. Coming down: last in the first group,
 /// then between the two, then into the second (its header's middle band, as on every header). Coming up the
-/// mirror; there "between" is the header's upper quarter, as on every header, and "last in the first group" the
-/// half row and the spacing over the gap.
+/// mirror. There the header stays lit while the card's centre is on its middle half (the header's own file),
+/// 15 points more of the way up than the card's top is on it, and the ten points left before the first group's
+/// last row gives way are shared: between the two, then last in the first group.
 #[test]
 fn a_group_right_after_a_group_reads_last_in_the_first_then_between_them_then_into_the_second() {
     for folded in [false, true] {
@@ -928,7 +931,7 @@ fn a_group_right_after_a_group_reads_last_in_the_first_then_between_them_then_in
         assert_eq!(order(&up), ["into", "between", "last"], "folded {folded} up: {up:?}");
         assert_eq!(
             (held(&up, "into"), held(&up, "between"), held(&up, "last")),
-            (15, 8, 17),
+            (30, 5, 5),
             "folded {folded} up: {up:?}"
         );
     }

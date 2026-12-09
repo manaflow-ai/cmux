@@ -14,7 +14,7 @@
 //! section's first row that refuses the drop is therefore read as a point
 //! under the last row of the section over it.
 
-use super::{Geometry, Hit, SlotKind, Zone, slot_in};
+use super::{Geometry, Hit, Slot, SlotKind, Zone};
 
 impl Geometry {
     /// The slot under `(x, y)` (or the nearest one above or below the slots),
@@ -51,6 +51,23 @@ impl Geometry {
         Some(self.hit_slot(over, x, over.frame.max_y()))
             .filter(|above| above.target.is_some() && above.zone != Zone::Before)
     }
+}
+
+/// The tile under `x` on a flowed line (binary search), else the line's only slot.
+pub(super) fn slot_in(line: &[Slot], x: f64) -> Option<&Slot> {
+    if line.len() <= 1 {
+        return line.first();
+    }
+    let (mut low, mut high) = (0usize, line.len() - 1);
+    while low < high {
+        let mid = (low + high).div_ceil(2);
+        if line.get(mid).is_some_and(|s| s.frame.min_x() <= x) {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    line.get(low)
 }
 
 #[cfg(test)]

@@ -808,7 +808,8 @@ impl Geometry {
     /// turning-back hysteresis. At the end of a group the card's place decides
     /// between the two drops the one gap means ([`Self::at_block_end`],
     /// [`Self::entering`]), with thresholds of its own for a turn, and for
-    /// rows that were lifted from that end ([`Self::home`]).
+    /// rows that were lifted from that end ([`Self::home`]). On a group's
+    /// header the card's centre decides ([`header`]).
     #[allow(clippy::too_many_arguments)]
     pub fn edge_y(
         &self,
@@ -821,8 +822,17 @@ impl Geometry {
         current: Option<&Target>,
         reversing: bool,
     ) -> Option<f64> {
+        let card = header::Card { top, bottom, x, moving_up, gap_y, gap_height };
+        if self.off_a_header(&card, current) {
+            return None;
+        }
         if let Some(y) = self.at_block_end(top, bottom, x, moving_up, gap_y, gap_height, current) {
             return Some(y);
+        }
+        match self.on_header(&card, current) {
+            Some(header::Reads::At(y)) => return Some(y),
+            Some(header::Reads::Held) => return None,
+            None => {}
         }
         let edge = if moving_up { top } else { bottom };
         let y = base_y(edge, gap_y, gap_height);
@@ -839,23 +849,6 @@ impl Geometry {
         let past = self.hit(x, if moving_up { y + margin } else { y - margin });
         (past.and_then(|h| h.target) == candidate.target).then_some(y)
     }
-}
-
-/// The tile under `x` on a flowed line (binary search), else the line's only slot.
-fn slot_in(line: &[Slot], x: f64) -> Option<&Slot> {
-    if line.len() <= 1 {
-        return line.first();
-    }
-    let (mut low, mut high) = (0usize, line.len() - 1);
-    while low < high {
-        let mid = (low + high).div_ceil(2);
-        if line.get(mid).is_some_and(|s| s.frame.min_x() <= x) {
-            low = mid;
-        } else {
-            high = mid - 1;
-        }
-    }
-    line.get(low)
 }
 
 /// The zone of `slot` that `(x, y)` is in.
@@ -1037,6 +1030,8 @@ pub fn respond(request: &Request) -> Reply {
 
 #[path = "sidebar_drag_geometry_end.rs"]
 mod end;
+#[path = "sidebar_drag_geometry_header.rs"]
+mod header;
 #[path = "sidebar_drag_geometry_hit.rs"]
 mod hit;
 

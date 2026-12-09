@@ -164,12 +164,15 @@ fn a_card_under_the_folded_group_that_ends_the_band_keeps_the_bands_end_for_a_ro
     let at = |bottom: usize| {
         places.iter().find(|(point, _)| *point == bottom).and_then(|(_, target)| target.clone())
     };
-    // On the header's middle the header is lit: into the group, on purpose.
+    // On the header's middle the header is lit: into the group, on purpose. It stays lit while the card's bottom
+    // is anywhere the band is drawn with a gap open over the header (to 63: the header's own file), so the header
+    // that slides up from under a card keeps it.
     assert_eq!(at(34), Some(into("f", BAND)));
-    // From the header's lower quarter (40) the gap is open under the group (48 to 72). The card keeps the place
-    // while its bottom edge crosses the gap and the upper half of the row under it: a row and a half under the
-    // band's last row (44 to 81), where it was lost at the gap's top edge (48).
-    assert_eq!(held(&places, &end), (40, 81, 42));
+    assert_eq!(at(63), Some(into("f", BAND)));
+    // From there, the card clear of the header (its top at 44), the gap is open under the group (48 to 72). The
+    // card keeps the place while its bottom edge crosses the gap and the upper half of the row under it, to a
+    // row and a half under the band's last row (81), where it was lost at the gap's top edge (48).
+    assert_eq!(held(&places, &end), (64, 81, 18));
     assert_eq!(at(82), None);
     assert_eq!(at(100), None);
 }
