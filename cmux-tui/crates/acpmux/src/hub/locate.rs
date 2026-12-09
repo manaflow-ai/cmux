@@ -537,7 +537,7 @@ fn prefer_live_local<'a>(found: Vec<&'a Value>, query: &str) -> Vec<&'a Value> {
             (Some(name), Some(peer)) => {
                 name.strip_prefix(peer).and_then(|rest| rest.strip_prefix('/')).or(Some(name))
             }
-            (name, None) => name,
+            (name, _) => name,
         };
         short == Some(query)
             || r.pointer("/tags/session.alias").and_then(Value::as_str) == Some(query)
