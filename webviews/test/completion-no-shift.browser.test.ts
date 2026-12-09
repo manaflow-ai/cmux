@@ -591,6 +591,10 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
           await frames(page, 2);
           const report = measure(await stop(page));
           console.log(`COMPLETION-NO-SHIFT ${JSON.stringify({ engine: name, detail, kind, ...report })}`);
+          if (kind.includes("cancel") || kind === "error")
+            console.log(
+              `ROWS ${name} ${detail} ${kind} ${JSON.stringify({ before: report.rowsBefore, after: report.rowsAfter, movers: report.movers, delta: report.heightDelta })}`,
+            );
           // Every end, the error's and the Stop's too, draws its news in the line the live turn held
           // (the failure in the footer line, turn-error-card `line`): nothing on screen moves.
           expect(report.movers, `what the ${kind} completion moved (px)`).toEqual([]);

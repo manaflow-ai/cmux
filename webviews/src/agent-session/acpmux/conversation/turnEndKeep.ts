@@ -134,8 +134,6 @@ export class TurnEndKeep {
   private live: ReadonlySet<string> = new Set();
   /// The turn ended before its footer came: the next passes look for it.
   private footerDue = false;
-  /// The call the live line drew as the turn ended (`liveLineCall`), if any.
-  private lineCall: string | undefined;
   /// Set by the pass that saw the turn end; taken once by the pane's shaping (`takeEnded`).
   private ended = false;
   /// Ended turns' rows drawn as the live turn drew them (`turnEndKept`: thoughts.ts
@@ -165,7 +163,6 @@ export class TurnEndKeep {
       this.working = working;
       this.live = new Set();
       this.drawn = new Set();
-      this.lineCall = undefined;
       this.ended = false;
       this.footerDue = false;
       this.clear();
@@ -176,7 +173,6 @@ export class TurnEndKeep {
       this.working = true;
       this.footerDue = false;
       this.live = new Set([...liveThoughtRows(rows), ...liveCallRows(rows)]);
-      this.lineCall = liveLineCall(rows);
       return this.kept;
     }
     if (this.working) {
@@ -202,14 +198,7 @@ export class TurnEndKeep {
       const footer = endedFooter(rows);
       if (footer !== undefined) {
         this.footerDue = false;
-        // A Stop that cut a running call leaves that call in the live line's place, on its own line:
-        // the slot stays filled, so its footer keeps no line of its own (it would add one under the
-        // call), and shows on hover as any empty footer.
-        const callStays =
-          this.lineCall !== undefined &&
-          stoppedFoldClosed(rows) !== undefined &&
-          rows.some((row) => row.id === this.lineCall);
-        if (!callStays) this.kept = new Set([...this.kept, footer]);
+        this.kept = new Set([...this.kept, footer]);
         // A stopped turn's fold stays closed as the live turn drew it, while its footer is on screen.
         const closed = stoppedFoldClosed(rows);
         if (closed !== undefined) this.folds = new Set([...this.folds, closed]);
