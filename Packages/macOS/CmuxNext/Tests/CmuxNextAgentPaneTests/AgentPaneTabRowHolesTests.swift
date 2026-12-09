@@ -47,7 +47,44 @@ struct AgentPaneTabRowHolesTests {
         .sorted { $0.minX < $1.minX }
     }
 
+    private func legacyWebTabRow() -> () -> Void {
+        let store = TunableStore.shared
+        store.activate(file: nil)
+        store.register(DesignTunables.all)
+        let key = ChromeTunables.nativeRowTools.key
+        let previous = store.override(key)
+        store.set(key, .bool(false))
+        return { store.set(key, previous) }
+    }
+
+    @Test func flatModeWithNativeToolsByDefaultPunchesNoHoles() async throws {
+        let store = TunableStore.shared
+        store.activate(file: nil)
+        store.register(DesignTunables.all)
+        let key = ChromeTunables.nativeRowTools.key
+        let previous = store.override(key)
+        store.set(key, nil)
+        defer { store.set(key, previous) }
+        let previousStyle = DesignSettings.shared.chromeStyle
+        DesignSettings.shared.chromeStyle = .flat
+        defer { DesignSettings.shared.chromeStyle = previousStyle }
+
+        let (view, page) = try await chromiumChat()
+        view.model.tabRow.report(width: 120)
+        #expect(view.model.tabRow.nativeToolsEnabled)
+        #expect(view.model.tabRow.sharedWidth(zoom: view.webView.pageZoom) == nil)
+        #expect(view.model.tabRow.sharedNeed(zoom: view.webView.pageZoom) == nil)
+
+        AgentPaneTabRow.offer(points: 36, trailingInset: 60, to: view)
+        #expect(holes(page, in: view).isEmpty)
+        #expect(view.model.tabRow.holeFill == nil)
+        #expect(view.model.tabRow.event.value["height"]?.doubleValue == 0)
+        #expect(view.model.tabRow.event.value["nativeRowTools"]?.boolValue == true)
+    }
+
     @Test func aChromiumChatInTheTabRowLeavesTheTabsAndToolbarUncovered() async throws {
+        let restore = legacyWebTabRow()
+        defer { restore() }
         let (view, page) = try await chromiumChat()
         view.model.tabRow.report(width: 120)
         let tools = try #require(view.model.tabRow.sharedWidth(zoom: view.webView.pageZoom))
@@ -69,6 +106,8 @@ struct AgentPaneTabRowHolesTests {
     /// only have one tab there?" The pane hides that tab, so the page shows through the row's leading
     /// end too: only the pane's toolbar stays uncovered.
     @Test func aLoneTabLeavesOnlyTheToolbarUncovered() async throws {
+        let restore = legacyWebTabRow()
+        defer { restore() }
         let (view, page) = try await chromiumChat()
         view.model.tabRow.report(width: 120)
         view.model.tabRow.tabsShown = false // PaneTabRowSharing.setTabRowTabs, as the pane calls it before the offer
@@ -103,6 +142,8 @@ struct AgentPaneTabRowHolesTests {
 
     /// The chat hands its pane the fill with each offer, in its own theme scope, and drops it with the row.
     @Test func aLoneChromiumChatHandsThePaneItsSurfaceForTheToolbar() async throws {
+        let restore = legacyWebTabRow()
+        defer { restore() }
         let (view, _) = try await chromiumChat()
         view.model.tabRow.report(width: 120)
         view.model.tabRow.tabsShown = false
@@ -133,6 +174,8 @@ struct AgentPaneTabRowHolesTests {
     }
 
     @Test func aChatOutOfTheRowCoversNothing() async throws {
+        let restore = legacyWebTabRow()
+        defer { restore() }
         let (view, page) = try await chromiumChat()
         view.model.tabRow.report(width: 120)
         AgentPaneTabRow.offer(points: 36, trailingInset: 60, to: view)
@@ -145,6 +188,8 @@ struct AgentPaneTabRowHolesTests {
     }
 
     @Test func theHolesFollowThePanesWidth() async throws {
+        let restore = legacyWebTabRow()
+        defer { restore() }
         let (view, page) = try await chromiumChat()
         view.model.tabRow.report(width: 120)
         AgentPaneTabRow.offer(points: 36, trailingInset: 60, to: view)
@@ -168,6 +213,8 @@ struct AgentPaneTabRowHolesTests {
     /// leaves the row's top point uncovered across the tools too, so the rim runs the whole width, and
     /// the holes never overlap (the fork masks with them even-odd: an overlap would cover it again).
     @Test func theWindowsTopRimStaysUncoveredAcrossTheTools() async throws {
+        let restore = legacyWebTabRow()
+        defer { restore() }
         let (view, page) = try await chromiumChat()
         view.model.tabRow.report(width: 120)
         for (tabs, inset) in [(true, CGFloat(60)), (false, 60), (true, 0), (false, 0)] {
@@ -193,6 +240,8 @@ struct AgentPaneTabRowHolesTests {
     /// strip's mouse, so the tab showed no close button on hover and its right-click opened the chat's menu. The holes
     /// follow the page back in place.
     @Test func thePagesHolesFollowItBackFromWhereItWaited() async throws {
+        let restore = legacyWebTabRow()
+        defer { restore() }
         let (view, page) = try await chromiumChat()
         view.model.tabRow.report(width: 120)
         AgentPaneTabRow.offer(points: 36, trailingInset: 60, to: view)

@@ -110,7 +110,7 @@ enum MacTurnFold {
             if drawsLine {
                 drewLine = true
                 let status = final ? turn.status : .completed
-                out.append(.worked(Line(id: segment.anchorKey, label: label(status, durationMs, calls: callsIn(work)),
+                out.append(.worked(Line(id: segment.anchorKey, label: label(status, durationMs, calls: callsIn(work), cause: final ? turn.stopCause : nil),
                                         open: open, empty: false, alone: said == nil)))
                 // Another agent's message that started the turn: the opened fold's first entry.
                 if foldsPrompt, first, open { out.append(.prompt) }
@@ -132,7 +132,7 @@ enum MacTurnFold {
         }
         // A failed turn with nothing to fold still says how long it ran.
         if turn.status == .failed, !drewLine, let ms = workedMs(turn) {
-            out.insert(.worked(Line(id: key(turnID: turn.id), label: label(.failed, ms, calls: 0), open: false, empty: true, alone: true)),
+            out.insert(.worked(Line(id: key(turnID: turn.id), label: label(.failed, ms, calls: 0, cause: turn.stopCause), open: false, empty: true, alone: true)),
                        at: foldsPrompt && out.first == .prompt ? 1 : 0)
         }
         return out
@@ -144,13 +144,29 @@ enum MacTurnFold {
         if case .notice(let notice) = row, case .compaction = notice.kind { true } else { false }
     }
 
-    static func label(_ status: AgentTurn.Status, _ ms: Double?, calls: Int) -> String {
+    /// `cause`: what stopped the turn (`stopCause`, acpmux hub/stop_cause.rs), as the Mac's
+    /// `turnTimeKey` reads it: "You stopped after" only for the person's own Stop (Leo, 2026-12-08:
+    /// "it shouldnt really say "you stopped"").
+    static func label(_ status: AgentTurn.Status, _ ms: Double?, calls: Int, cause: String? = nil) -> String {
         guard let ms else { return calls == 0 ? "" : (calls == 1 ? "1 tool call" : "\(calls) tool calls") }
         let time = formatDuration(ms)
+        if cause == "restart", status != .completed, status != .running { return "Interrupted by restart after \(time)" }
         switch status {
         case .failed: return "Failed after \(time)"
-        case .cancelled: return "You stopped after \(time)"
+        case .cancelled: return stoppedLabel(cause, time)
         case .completed, .running: return "Worked for \(time)"
+        }
+    }
+
+    /// A stopped turn's words by what stopped it (turns.ts `stoppedKey`).
+    static func stoppedLabel(_ cause: String?, _ time: String) -> String {
+        switch cause {
+        case "person": "You stopped after \(time)"
+        case "restart": "Interrupted by restart after \(time)"
+        case "quit": "Interrupted by quit after \(time)"
+        case "moved": "Interrupted by move after \(time)"
+        case "message": "Interrupted by a message after \(time)"
+        default: "Stopped after \(time)"
         }
     }
 
