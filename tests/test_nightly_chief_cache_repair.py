@@ -105,10 +105,12 @@ class ChiefCacheRepairTests(unittest.TestCase):
         # background Chief build starts.
         self.assertLess(self.names.index("Set up Bun (cmux-next web bundles)"),
                         self.names.index("Build the OptChat Chief (cmux-next)"))
-        chief_step = self.step("Build the OptChat Chief (cmux-next)")["run"]
-        self.assertLess(chief_step.index("build-optchat-inspector-web.sh --out"),
-                        chief_step.index("nightly-steps/chief-build.sh"))
-        self.assertIn("export CMUX_NEXT_OPTCHAT_INSPECTOR_PAGE=", chief_step)
+        page_step = "Build the OptChat Chief memory inspector page (cmux-next)"
+        self.assertLess(self.names.index("Set up Bun (cmux-next web bundles)"), self.names.index(page_step))
+        self.assertLess(self.names.index(page_step), self.names.index("Build the OptChat Chief (cmux-next)"))
+        page_run = self.step(page_step)["run"]
+        self.assertIn("build-optchat-inspector-web.sh --out", page_run)
+        self.assertIn('CMUX_NEXT_OPTCHAT_INSPECTOR_PAGE=$inspector_dir/index.html" >> "$GITHUB_ENV"', page_run)
         # build-web-bundles.sh writes the page with the other bundles and never compares it.
         bundles = BUNDLES.read_text(encoding="utf-8")
         self.assertNotIn("generated file is stale", bundles)

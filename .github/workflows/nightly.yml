@@ -1857,19 +1857,23 @@ jobs:
         with:
           bun-version: "1.4.4"
 
-      - &x24
-        name: Build the OptChat Chief (cmux-next)
-        id: chief-build
+      # The inspector page the Chief compiles in is build output (RFD 0048): made
+      # here in the foreground, so its webviews `bun install` never runs beside
+      # the web bundle step's; the background Chief build reads this copy.
+      - &x24page
+        name: Build the OptChat Chief memory inspector page (cmux-next)
         if: *shared-if-2
-        # The inspector page the Chief compiles in is build output (RFD 0048): made
-        # here in the foreground, so its webviews `bun install` never runs beside
-        # the web bundle step's; the background Chief build reads this copy.
         run: |
           set -euo pipefail
           inspector_dir="$RUNNER_TEMP/cmux-next-optchat-inspector"
           scripts/cmux-next/build-optchat-inspector-web.sh --out "$inspector_dir"
-          export CMUX_NEXT_OPTCHAT_INSPECTOR_PAGE="$inspector_dir/index.html"
-          bash scripts/ci/nightly-steps/chief-build.sh
+          echo "CMUX_NEXT_OPTCHAT_INSPECTOR_PAGE=$inspector_dir/index.html" >> "$GITHUB_ENV"
+
+      - &x24
+        name: Build the OptChat Chief (cmux-next)
+        id: chief-build
+        if: *shared-if-2
+        run: bash scripts/ci/nightly-steps/chief-build.sh
 
       - &x25
         name: Build the cmux-next iPhone host (cmux-mobile-host)
@@ -7008,6 +7012,7 @@ jobs:
       - *x23
       - *restore-bun-web-bundles
       - *x26
+      - *x24page
       - *x24
       - *x25
       - *x26node
@@ -7576,6 +7581,7 @@ jobs:
       - *x23
       - *restore-bun-web-bundles
       - *x26
+      - *x24page
       - *x24
       - *x25
       - *x26node
@@ -7761,6 +7767,7 @@ jobs:
       - *x23
       - *restore-bun-web-bundles
       - *x26
+      - *x24page
       - *x24
       - *x25
       - *x26node
