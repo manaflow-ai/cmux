@@ -111,7 +111,6 @@ tunable browserHost.helperPrototype = false
 tunable browserPage.drawKeysAtOnce = false
 tunable browserPage.noFrameRateLimit = false
 tunable browserPage.sparePage = true
-tunable chiefPet.uploadAffordance = .tile
 tunable chrome.cornerFlush = .flush
 tunable chrome.interfaceSize = false
 tunable chrome.mainPane.curved = true

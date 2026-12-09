@@ -132,7 +132,7 @@ impl Brain {
             self.ttl_stale.clone(),
             self.settings.session_dir.clone(),
             self.turn_harness().to_owned(),
-            self.compactor_harness().map(str::to_owned),
+            self.compactor_harness(),
         );
         let spawned = std::thread::Builder::new()
             .name("turn".into())
