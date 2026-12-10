@@ -643,6 +643,25 @@ jobs:
         if: steps.stored.outputs.hit != 'true'
         run: scripts/cmux-next/private-bun.sh
 
+      - name: Set up pinned Rust
+        if: steps.stored.outputs.hit != 'true'
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      # The Go libtailscale's go.mod asks for (go >= 1.27.1), as cmux-tui.yml's macOS job pins it.
+      # Not daemon/remote/go.mod: that is cmuxd-remote's exact Go (1.26.x), and setup-go
+      # sets GOTOOLCHAIN=local, so cmux-tailnet's build.rs then refused it.
+      - name: Install Go for the embedded tailnet archive
+        if: ${{ (runner.os == 'macOS' || matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: cmux-tui/crates/cmux-tailnet/go-version
+          cache: false
+
+      - name: Install Rust target
+        if: steps.stored.outputs.hit != 'true'
+        shell: bash
+        run: rustup target add ${{ matrix.target }}
+
       # The React Compiler's output for the pane bundle (CMUX_VITE_TRANSFORM_CACHE,
       # scripts/agent-pane/reactCompilerPlugin.mjs). The Babel pass was 51 of the 60 s this step took
       # on the x86_64 thin leg (job 140256154463); with the cache filled, the pane bundle took 11 s.
@@ -702,25 +721,6 @@ jobs:
           backend: r2
           path: ${{ steps.pane-compiler-cache.outputs.dir }}
           key: ${{ steps.pane-compiler-cache.outputs.key }}
-
-      - name: Set up pinned Rust
-        if: steps.stored.outputs.hit != 'true'
-        uses: ./.github/actions/setup-cmux-tui-rust
-
-      # The Go libtailscale's go.mod asks for (go >= 1.27.1), as cmux-tui.yml's macOS job pins it.
-      # Not daemon/remote/go.mod: that is cmuxd-remote's exact Go (1.26.x), and setup-go
-      # sets GOTOOLCHAIN=local, so cmux-tailnet's build.rs then refused it.
-      - name: Install Go for the embedded tailnet archive
-        if: ${{ (runner.os == 'macOS' || matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: cmux-tui/crates/cmux-tailnet/go-version
-          cache: false
-
-      - name: Install Rust target
-        if: steps.stored.outputs.hit != 'true'
-        shell: bash
-        run: rustup target add ${{ matrix.target }}
 
       - name: Test the cargo groups runner
         if: ${{ (runner.os == 'Linux') && steps.stored.outputs.hit != 'true' }}
