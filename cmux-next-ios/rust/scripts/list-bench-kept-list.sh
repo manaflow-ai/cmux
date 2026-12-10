@@ -18,10 +18,11 @@
 #   bad       TURN over TLS, 1.5 s round trips, 0.13 Mbit/s (16 KB/s: a 64 KiB page in about 4 s,
 #             as measured on a phone on 2026-12-09), a chat offering 150 KB/s
 #   bad-rtt   as bad with 3.8 s round trips
+#   measured  as bad with no chat: the list has the 16 KB/s to itself (4 s a page)
 set -uo pipefail
 root="$(pwd)"
 sizes="${SIZES:-300 1488 3550}"
-profiles="${PROFILES:-good relay bad bad-rtt}"
+profiles="${PROFILES:-good relay measured bad bad-rtt}"
 limit="${LIMIT:-900}"
 away="${AWAY:-600}"
 # A row of a real Mac is about 960 bytes slim (68 to a 64 KiB page); the rig's workspaces have no tabs.
@@ -49,6 +50,7 @@ link() { # profile -> flags
     good)    echo "--row turn --relay-rtt 60 --mbit 8" ;;
     relay)   echo "--row turn-tls --relay-rtt 300 --mbit 1.5 --chat-kbs 150" ;;
     bad)     echo "--row turn-tls --relay-rtt 1500 --mbit 0.13 --chat-kbs 150" ;;
+    measured) echo "--row turn-tls --relay-rtt 1500 --mbit 0.13" ;;
     bad-rtt) echo "--row turn-tls --relay-rtt 3800 --mbit 0.13 --chat-kbs 150 --stall-s 30" ;;
   esac
 }
