@@ -381,6 +381,14 @@ jobs:
             n=$((n + 1))
           done < "$work/checkouts"
           [ "$n" -gt 0 ] || fail "no cmux checkout accepted the trusted CI script overlay"
+          # The host-mirror checkout of .publish-tooling is intentionally sparse and has no .git. Keep the
+          # trusted source list beside it so warm-checkout can re-lay the same files after resetting the workspace.
+          if [ -d "$GITHUB_WORKSPACE/.publish-tooling/scripts/ci" ]; then
+            find "$src" -type f -print | sed "s#^$src/##" | LC_ALL=C sort > "$GITHUB_WORKSPACE/.publish-tooling/.cmux-infra-scripts.list" \
+              || fail "could not write the cmux-infra scripts provenance list"
+            [ -s "$GITHUB_WORKSPACE/.publish-tooling/.cmux-infra-scripts.list" ] \
+              || fail "cmux-infra scripts provenance list is empty"
+          fi
           echo "cmux-infra ${sha:0:12} scripts/ci laid over $n checkout(s)"
       - name: Every routing label has an online runner
         id: census

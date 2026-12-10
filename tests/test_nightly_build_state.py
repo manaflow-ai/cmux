@@ -191,12 +191,21 @@ class DedicatedBuilder(unittest.TestCase):
         self.assertEqual(self.build()[0], 'mode=clean')
 
     def test_a_module_or_link_structure_change_makes_it_clean(self):
-        for name in ('Packages/macOS/CmuxNext/Package.swift', 'cmux.xcodeproj/project.pbxproj', 'Config/Release.xcconfig',
+        for name in ('cmux.xcodeproj/project.pbxproj', 'Config/Release.xcconfig',
                      'Sources/module.modulemap'):
             with self.subTest(name=name):
                 self.build()
                 self.commit({name: f'changed {name}\n'})
                 self.assertEqual(self.build()[0], 'mode=clean')
+
+    def test_a_package_manifest_rebuilds_affected_targets_incrementally(self):
+        # SwiftPM feeds the changed manifest into its package graph and Xcode recompiles the affected target.
+        # The kept DerivedData remains available for unrelated targets, so a manifest-only edit must not force a
+        # whole-app clean build. Package.resolved remains a clean trigger because it can move every package binary.
+        self.build()
+        self.commit({'Packages/macOS/CmuxNext/Package.swift': '// add one dependency\n'})
+        mode, kept_object, _ = self.build()
+        self.assertEqual((mode, kept_object), ('mode=incremental', True))
 
     def test_a_prototype_package_or_import_change_stays_incremental(self):
         self.build()

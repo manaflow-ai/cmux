@@ -41,6 +41,11 @@ class Relay(unittest.TestCase):
         git(self.tool, "commit", "-qm", "workflow commit")
         (self.tool / "scripts/ci/spm_artifact_preflight.py").write_text("fixed\n")
         (self.tool / "scripts/ci/new_in_infra.py").write_text("new\n")
+        (self.tool / ".cmux-infra-scripts.list").write_text(
+            "scripts/ci/new_in_infra.py\n"
+            "scripts/ci/same.sh\n"
+            "scripts/ci/spm_artifact_preflight.py\n"
+        )
         # The workspace after the warm checkout: the build sha's pinned copies, and a file only cmux has.
         for name in ("spm_artifact_preflight.py", "same.sh"):
             (self.ws / "scripts/ci" / name).write_text("pinned\n")
@@ -53,6 +58,13 @@ class Relay(unittest.TestCase):
         return subprocess.run(["bash", str(STEPS / "relay-infra-overlay.sh")], env=e, text=True,
                               capture_output=True, check=True)
 
+    def run_relay_unchecked(self, **env: str) -> subprocess.CompletedProcess:
+        e = {**os.environ, "GITHUB_WORKSPACE": str(self.ws), "RUNNER_TEMP": str(self.tmp)}
+        e.pop("CI_INFRA_SHA", None)
+        e.update(env)
+        return subprocess.run(["bash", str(STEPS / "relay-infra-overlay.sh")], env=e, text=True,
+                              capture_output=True, check=False)
+
     def read(self, rel: str) -> str:
         return (self.ws / rel).read_text()
 
@@ -62,17 +74,25 @@ class Relay(unittest.TestCase):
         self.assertEqual(self.read("scripts/ci/new_in_infra.py"), "new\n")
         self.assertEqual(self.read("scripts/ci/cmux_only.sh"), "cmux\n")
         self.assertEqual(self.read("scripts/ci/same.sh"), "pinned\n")
-        self.assertIn("infra overlay re-laid after the warm checkout: 2 file(s)", r.stdout)
+        self.assertIn("infra overlay re-laid after the warm checkout: 3 file(s)", r.stdout)
 
     def test_a_job_with_no_overlay_is_left_alone(self) -> None:
         r = self.run_relay()
         self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "pinned\n")
         self.assertNotIn("::warning", r.stdout)
 
-    def test_a_tooling_dir_that_is_not_git_warns_by_name(self) -> None:
+    def test_a_mirror_served_tooling_without_git_uses_the_provenance_list(self) -> None:
         subprocess.run(["mv", str(self.tool / ".git"), str(self.tmp / "gone")], check=True)
         r = self.run_relay(CI_INFRA_SHA=SHA)
-        self.assertIn("::warning title=infra overlay lost::", r.stdout)
+        self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "fixed\n")
+        self.assertEqual(self.read("scripts/ci/new_in_infra.py"), "new\n")
+        self.assertNotIn("::warning", r.stdout)
+
+    def test_a_missing_trusted_file_fails_by_name_before_copying(self) -> None:
+        (self.tool / "scripts/ci/new_in_infra.py").unlink()
+        r = self.run_relay_unchecked(CI_INFRA_SHA=SHA)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("new_in_infra.py", r.stdout)
         self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "pinned\n")
 
 
@@ -81,6 +101,11 @@ class Wiring(unittest.TestCase):
         text = (STEPS / "warm-checkout.sh").read_text()
         self.assertIn("relay-infra-overlay.sh", text)
         self.assertLess(text.index('git reset -q --hard "$BUILD_SHA"'), text.index("relay-infra-overlay.sh"))
+
+    def test_ci_infra_overlay_records_the_trusted_files_for_mirror_checkouts(self) -> None:
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn(".cmux-infra-scripts.list", text)
+        self.assertIn('find "$src" -type f -print', text)
 
 
 if __name__ == "__main__":
