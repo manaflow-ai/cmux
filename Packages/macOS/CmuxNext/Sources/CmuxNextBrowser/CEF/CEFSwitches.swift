@@ -325,6 +325,8 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         "no-default-browser-check",
         "disable-search-engine-choice-screen",
         "enable-features=IPH_DemoMode:chosen_feature/IPH_Dummy",
+        // Chromium 159 Views ABH dialog leaves HTTP-only pages blank in in-tree CEF; keep full-page interstitial (CMUX-2526).
+        "disable-features=HttpsFirstDialogUi",
     ]
 
     /// Switches for this process. `CMUX_NEXT_CEF_LOAD_EXTENSIONS` is a
@@ -388,9 +390,6 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     }
 
     static func extraSwitches(_ value: String?) -> [String] {
-        (value ?? "")
-            .split(separator: ":")
-            .map { String($0.drop { $0 == "-" }) }
-            .filter { !$0.isEmpty }
+        (value ?? "").split(separator: ":").map { String($0.drop { $0 == "-" }) }.filter { !$0.isEmpty }
     }
 }

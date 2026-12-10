@@ -30,7 +30,7 @@ extension CertificateWarningCommand {
     @MainActor
     public func unavailableReason(on tab: (any BrowserTab)?) -> String? {
         guard let tab else { return Strings.certificateWarningNotShown }
-        guard tab is any BrowserCertificateBypassing, let error = tab.state.loadError, error.isCertificateError,
+        guard tab is any BrowserCertificateBypassing, let error = tab.state.loadError, error.isSecurityInterstitial,
               !error.engineShowsPage, error.failingURL?.host() != nil else {
             return Strings.certificateWarningNotShown
         }

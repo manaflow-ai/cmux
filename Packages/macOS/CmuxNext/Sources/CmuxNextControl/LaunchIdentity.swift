@@ -224,6 +224,15 @@ public struct LaunchIdentity: Sendable, Equatable {
     /// names it for a fence experiment. Kept through the strip like ``inTreePagesKey``; another cmux's goes.
     public static let resizeFenceOverrideKey = "CMUX_CEF_RESIZE_FENCE_MS"
 
+    /// Safe Browsing relay/test environment variables (`SafeBrowsingConfiguration.resolve`, CMUX-2524):
+    /// allowed through the launch strip in DEBUG builds when not inherited from another cmux process,
+    /// and always stripped in Release builds (which read only their signed Info.plist).
+    public static let safeBrowsingEnvKeys: Set<String> = [
+        "CMUX_SAFE_BROWSING_API",
+        "CMUX_SAFE_BROWSING_ENDPOINT",
+        "CMUX_SAFE_BROWSING_API_KEY",
+    ]
+
     /// Whether this launch ignores every layer: the argument, the variable set to anything but
     /// empty, `0`, `false` or `no`, or Option and Shift held as the app starts (`keysHeld`).
     public static func ignoresCustomizations(arguments: [String] = ProcessInfo.processInfo.arguments,
@@ -254,6 +263,7 @@ public struct LaunchIdentity: Sendable, Equatable {
             guard inherited(key) else { return false }
             if key == disableAutoUpdateKey || key == devKeepHelpersKey { return false }
             if key == captureShellHomeKey, isDebugBuild, !fromOtherCmux { return false }
+            if safeBrowsingEnvKeys.contains(key), isDebugBuild, !fromOtherCmux { return false }
             if key == liveCodeDirKey || key == noCustomizationsKey || key == egressModeKey || key == traceFileKey
                 || key == inTreePagesKey || key == resizeFenceOverrideKey, !fromOtherCmux { return false }
             if cloudSelectionKnobs.contains(key) { return fromOtherCmux && !namesThisApp }

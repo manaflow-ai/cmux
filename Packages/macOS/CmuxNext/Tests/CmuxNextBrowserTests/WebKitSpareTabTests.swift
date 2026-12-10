@@ -4,6 +4,7 @@ import CmuxNextCompat
 import CmuxNextWakeups
 import Foundation
 import Testing
+import WebKit
 import CmuxNextWakeupsTestSupport
 
 /// A new WebKit tab takes the tab made ahead at an idle moment (`WebKitSpareTab`) instead of building its
@@ -64,6 +65,39 @@ import CmuxNextWakeupsTestSupport
 
         try await rig.idle()
         #expect(rig.spare.tab != nil && rig.spare.tab !== second, "the next idle moment made the next spare")
+    }
+
+    @Test func webKitWarningsStayOffAcrossTogglesAndSpareAdoption() async throws {
+        let rig = rig()
+        defer { rig.spare.drop() }
+        let first = rig.engine.makeWebKitTab()
+        defer { first.close() }
+        #expect(!first.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+
+        let service = SafeBrowsingService(backend: nil)
+        service.isEnabled = false
+        rig.engine.configureSafeBrowsing(service)
+        try await rig.idle()
+        let waiting = try #require(rig.spare.tab)
+        #expect(!waiting.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+
+        service.isEnabled = true
+        rig.engine.syncSafeBrowsing()
+        #expect(!first.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+        let adopted = rig.engine.makeWebKitTab()
+        defer { adopted.close() }
+        #expect(adopted === waiting)
+        #expect(!adopted.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+
+        let popupConfiguration = WKWebViewConfiguration()
+        popupConfiguration.preferences.isFraudulentWebsiteWarningEnabled = true
+        let popup = rig.engine.makeWebKitTab(webViewConfiguration: popupConfiguration)
+        defer { popup.close() }
+        #expect(!popup.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+
+        service.isEnabled = false
+        rig.engine.syncSafeBrowsing()
+        #expect(!adopted.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
     }
 
     /// The idle moment is one with no input from the person. A terminal that prints (an agent at work, a build) and an

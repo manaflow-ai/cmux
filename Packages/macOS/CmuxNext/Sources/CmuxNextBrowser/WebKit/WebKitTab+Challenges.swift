@@ -35,6 +35,7 @@ extension WebKitTab: BrowserCertificateBypassing {
     }
 
     public func proceedPastCertificateError() {
+        if engine?.proceedPastSecurityWarning(in: self) == true { return }
         guard let url = state.loadError?.failingURL, let host = url.host() else { return }
         engine?.allowCertificateException(host: host, profile: profileID)
         load(url)

@@ -325,6 +325,27 @@ static void APopupTabTakesItsPopupBeforeTheLinkOpen() {
   Check(link >> 32 == 5 && (link & 0xffff) == 4, "the link's tab still takes the link open");
 }
 
+// CMUX-2530: each download token records its browser id and Chromium download id
+// so the host can query/validate danger and insecure download status, and
+// NoteSecurity deduplicates repeated update ticks.
+static void SecurityLookupAndNoteSecurityDeduplicate() {
+  Table table(SameProfile);
+  const int token = table.Begin(1, 42, "before", 7);
+  int browser_id = 0;
+  uint32_t chromium_id = 0;
+  Check(table.Lookup(token, &browser_id, &chromium_id) && browser_id == 7 && chromium_id == 42,
+        "Lookup returns browser id and chromium download id");
+  Check(!table.Lookup(token + 99, &browser_id, &chromium_id), "unknown token fails Lookup");
+  Check(table.NoteSecurity(token, 1, 0), "first non-zero danger reports");
+  Check(!table.NoteSecurity(token, 1, 0), "identical danger does not re-emit");
+  Check(table.NoteSecurity(token, 1, 3), "adding insecure warning re-emits");
+  Check(!table.NoteSecurity(token, 1, 3), "identical danger+insecure does not re-emit");
+  Check(table.NoteSecurity(token, 6, 2), "validated transition reports");
+  table.Finish(token);
+  Check(!table.Lookup(token, &browser_id, &chromium_id), "finished download leaves Lookup");
+  Check(!table.NoteSecurity(token, 2, 4), "finished download ignores NoteSecurity");
+}
+
 int main() {
   TokensAreUniqueAcrossProfiles();
   TokensAreNeverReused();
@@ -332,6 +353,7 @@ int main() {
   AnEarlyCancelIsHeld();
   ClearReleasesEverything();
   OnlyWebSchemesDownload();
+  SecurityLookupAndNoteSecurityDeduplicate();
   PopupsMatchByURL();
   APopupForAnotherURLIsNotTaken();
   AnUnknownTabURLTakesNothing();
