@@ -10,7 +10,17 @@
 // lacks it. --best-effort (postinstall) warns instead of failing.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -39,6 +49,45 @@ function sources() {
   return hash.digest("hex").slice(0, 16);
 }
 
+// A toolchain linked from the fleet's read-only toolchain store cannot take a target: `rustup target add` fails
+// "Read-only file system" or "Cross-device link" (NIGHTLY run 48524142823, nightly-next-prebuild on a nightly-only
+// mini; macos-cross-parity run 48495863092). Then the target's rust-std for this exact channel is unpacked into a
+// sysroot under the cargo target dir, whose other targets link to the toolchain's own, and only the wasm build
+// reads it (--sysroot in the wasm target's RUSTFLAGS). The host toolchain is untouched.
+function overlaySysroot(run, target) {
+  const sysroot = run("rustc", ["--print", "sysroot"]).trim();
+  if (existsSync(join(sysroot, "lib", "rustlib", TARGET, "lib")) && !process.env.CMUX_GITHUB_REFS_WASM_OVERLAY) return null;
+  const channel = /^\s*channel\s*=\s*"([^"]+)"/m.exec(readFileSync(join(tui, "rust-toolchain.toml"), "utf8"))?.[1];
+  if (!channel) throw new Error(`no channel in cmux-tui/rust-toolchain.toml for the ${TARGET} rust-std`);
+  const root = join(target, "wasm-sysroot", channel);
+  const rustlib = join(root, "lib", "rustlib");
+  if (existsSync(join(rustlib, TARGET, "lib"))) return root;
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(rustlib, { recursive: true });
+  for (const entry of readdirSync(join(sysroot, "lib", "rustlib"))) {
+    if (entry !== TARGET) symlinkSync(join(sysroot, "lib", "rustlib", entry), join(rustlib, entry));
+  }
+  const name = `rust-std-${channel}-${TARGET}`;
+  const url = `https://static.rust-lang.org/dist/${name}.tar.xz`;
+  const tmp = mkdtempSync(join(target, "wasm-sysroot", ".dl-"));
+  try {
+    const archive = join(tmp, `${name}.tar.xz`);
+    const get = (from, to) =>
+      execFileSync("curl", ["-fsSL", "--retry", "3", "--max-time", "300", "-o", to, from], { stdio: ["ignore", "inherit", "inherit"] });
+    get(url, archive);
+    get(`${url}.sha256`, `${archive}.sha256`);
+    const want = readFileSync(`${archive}.sha256`, "utf8").trim().split(/\s+/)[0];
+    const got = createHash("sha256").update(readFileSync(archive)).digest("hex");
+    if (want !== got) throw new Error(`${url}: sha256 ${got} is not the published ${want}`);
+    execFileSync("tar", ["-xJf", archive, "-C", tmp], { stdio: ["ignore", "inherit", "inherit"] });
+    renameSync(join(tmp, name, `rust-std-${TARGET}`, "lib", "rustlib", TARGET), join(rustlib, TARGET));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+  console.warn(`gen-github-refs-wasm: the ${channel} toolchain at ${sysroot} has no ${TARGET} and cannot take one; built with ${url} unpacked in ${root}`);
+  return root;
+}
+
 function build(key) {
   const env = { ...process.env, ...PROFILE };
   const run = (cmd, args) =>
@@ -47,10 +96,15 @@ function build(key) {
     if (!run("rustup", ["target", "list", "--installed"]).split("\n").includes(TARGET))
       run("rustup", ["target", "add", TARGET]);
   } catch {
-    // No rustup: cargo below says whether the target is there.
+    // No rustup, or a read-only toolchain: the overlay below supplies the target.
   }
   const target = process.env.CARGO_TARGET_DIR || join(tui, "target");
   env.CARGO_TARGET_DIR = target;
+  const overlay = overlaySysroot(run, target);
+  if (overlay) {
+    const key = "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS";
+    env[key] = `${env[key] ? `${env[key]} ` : ""}--sysroot=${overlay}`;
+  }
   run("cargo", [
     "build",
     "--manifest-path",
