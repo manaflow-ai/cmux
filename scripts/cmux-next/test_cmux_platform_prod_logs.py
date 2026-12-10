@@ -1529,6 +1529,16 @@ class CountTests(unittest.TestCase):
             self.assertNotIn(leak, text)
         self.assertEqual(set(json.loads(out)), {"row_count", "pointer"})
 
+    def test_vm_log_keeps_a_resent_start_with_its_state(self):
+        # A slow resume read: whether the 1 s hedge sent the start again, and at which VM state (hedgedStart).
+        msg = "cmux-vm start resent: the first start is unanswered and the VM has not started"
+        fields, why = logs.vm_log(f'timestamp=2026-12-10T14:49:21.000Z level=WARN fiber=#9 message="{msg}" '
+                                  f'state=starting resend=1 vmId={VM}')
+        self.assertIsNone(why)
+        self.assertEqual(fields, {"msg": msg, "level": "warn", "state": "starting", "resend": 1})
+        fields, _ = logs.vm_log(f'level=WARN message="{msg}" state={VM} resend=12')
+        self.assertEqual(fields, {"msg": msg, "level": "warn"})
+
     def test_count_sums_the_agent_reapers_deletes(self):
         def report(n):
             e = event(f'timestamp=2026-11-28T21:10:01.000Z level=INFO fiber=#3 message="cmux-vm agent reaper" '
