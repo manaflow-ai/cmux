@@ -145,11 +145,11 @@ class BodyChecksTests(unittest.TestCase):
                   ".gitmodules",
                   # The token pool the checks read GitHub through, and gh_http's own import.
                   "scripts/ci/ci_pool_tokens.py", "scripts/ci/gh_http.py", "scripts/ci/deadline_http.py",
-                  "scripts/ci/gh_budget_wait.sh",
-                  # gh_http's fleet settings (#78543).
-                  "scripts/ci/fleet_config.py"}
-        # The two read maps are built where they are read (cmux#76175): only the built form is accepted.
-        self.assertEqual(set(checkout["sparse-checkout"].split()), wanted)
+                  "scripts/ci/gh_budget_wait.sh"}
+        # While cmux#76175 lands, the base still commits the two read maps and checks them out; once its workflow
+        # change is on feat-cmux-next, only the built form is accepted (drop `committed` then).
+        committed = (wanted - set(ci_steps.BUILT_INPUTS_SPARSE)) | set(ci_steps.BUILT_INPUTS)
+        self.assertIn(set(checkout["sparse-checkout"].split()), (wanted, committed))
 
     def test_it_runs_on_drafts_and_the_labels_it_reads(self):
         on = WORKFLOW.get(True, WORKFLOW.get("on"))["pull_request"]
