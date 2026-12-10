@@ -25,7 +25,7 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
     /// the end state, the list between the batch and that page is checked against the Mac's list then
     /// (`mid`: closed, stale, duplicate, missing and out-of-order rows), and the rows must have been live.
     @MainActor func testProgressive3500() { matrix("snapshot", rows: 3500, gated: true, hold: 9) }
-    @MainActor func testProgressive1488() { matrix("snapshot", rows: 1488, gated: true, hold: 2.5) }
+    @MainActor func testProgressive1488() { matrix("snapshot", rows: 1488, gated: true, hold: 5) }
     @MainActor func testProgressive600() { matrix("snapshot", rows: 600, gated: true, hold: 2.5) }
 
     // MARK: Recorded tours (run with `video`): one slow read each, light and dark.
