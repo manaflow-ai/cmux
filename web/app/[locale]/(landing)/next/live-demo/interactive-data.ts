@@ -288,7 +288,6 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
   {
     id: "remove-chief-pets",
     title: "Apple Pay express checkout",
-    glow: "unread",
     kind: "split",
     chatTabTitle: "Apple Pay express checkout",
     modelId: "gemini-4-neon",
@@ -309,7 +308,6 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
   {
     id: "chief-onboarding",
     title: "Fix 1-cent VAT rounding",
-    glow: "unread",
     kind: "split",
     chatTabTitle: "Fix 1-cent VAT rounding",
     modelId: "gpt-6-astra",
@@ -330,7 +328,6 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
   {
     id: "remove-preview",
     title: "Move PDF invoices to queue",
-    glow: "unread",
     kind: "split",
     chatTabTitle: "Move PDF invoices to queue",
     browserTab: "github-pr",
@@ -344,7 +341,6 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
   {
     id: "fix-chat-bg",
     title: "Webhook retry backoff",
-    glow: "unread",
     kind: "split",
     chatTabTitle: "Webhook retry backoff",
     modelId: "gpt-6.1-sol",
@@ -360,7 +356,6 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
   {
     id: "settings-scan",
     title: "pricing-tiers",
-    glow: "unread",
     kind: "split",
     chatTabTitle: "Annual billing toggle",
     modelId: "gemini-4-flash",
@@ -376,7 +371,6 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
   {
     id: "omnidensity",
     title: "Coupon expiry checks",
-    glow: "unread",
     kind: "split",
     chatTabTitle: "Coupon expiry checks",
     modelId: "deepseek-v4.1-flash",
@@ -421,7 +415,6 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
   {
     id: "liquid-glass",
     title: "eu-west staging",
-    glow: "waiting",
     kind: "split",
     chatTabTitle: "Run eu-west DB migration",
     browserTab: "github-pr",

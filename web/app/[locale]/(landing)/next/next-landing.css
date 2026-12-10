@@ -635,3 +635,24 @@
 .next-cta h2 {
   text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35);
 }
+
+/* Light page: a dark painting dissolving into white reads as grey haze, so
+   the hero's painting becomes a framed panel with real edges (like the demo
+   desktops) and the tour hint reads light on it. */
+:root:not(.dark) .next-hero-art {
+  top: 0;
+  bottom: 0;
+  width: min(84rem, calc(100vw - 3rem));
+  border-radius: 20px;
+  opacity: 1;
+  -webkit-mask-image: none;
+  mask-image: none;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.06),
+    0 30px 70px -34px rgba(0, 0, 0, 0.45);
+}
+
+:root:not(.dark) .next-hero-stage .cm-tour-hint {
+  color: rgba(255, 255, 255, 0.82);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+}

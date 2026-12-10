@@ -377,8 +377,31 @@
   position: relative;
   width: 100%;
   height: 100%;
-  transform-style: preserve-3d;
-  will-change: transform;
+}
+
+/* Outer depth of field: the far edges of the shot go soft, like a macro lens. */
+.macro-dof-blur.is-far {
+  z-index: 18;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  -webkit-mask-image: radial-gradient(
+    ellipse 70% 58% at var(--macro-focus, 50% 50%),
+    transparent 46%,
+    rgba(0, 0, 0, 0.6) 74%,
+    #000 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 70% 58% at var(--macro-focus, 50% 50%),
+    transparent 46%,
+    rgba(0, 0, 0, 0.6) 74%,
+    #000 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .macro-plane {
+    transition: none;
+  }
 }
 
 .macro-dof-blur {
@@ -423,9 +446,11 @@
   inset: 0;
   z-index: 20;
   pointer-events: none;
-  opacity: 0.03;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.8) 0.5px, transparent 0.5px);
-  background-size: 3px 3px;
+  opacity: 0.11;
+  mix-blend-mode: overlay;
+  /* Film grain: fractal noise, like the macro reference shots. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
 }
 
 .macro-pause-btn {
@@ -571,8 +596,14 @@
   position: absolute;
   right: 112px;
   top: 48%;
-  transform: translateY(-50%) translateZ(48px) scale(1.06);
-  transform-origin: center center;
+  transform: translateY(-50%);
+  filter: drop-shadow(0 24px 32px rgba(0, 0, 0, 0.5));
+  transition: opacity 260ms ease-out;
+}
+
+/* Before Computer Use launches it, Calculator is not on the desktop yet. */
+.mc-cu-calc-lift.is-closed {
+  opacity: 0;
 }
 
 .sc-calc-win.mc-cu-calc-macro {
@@ -1634,3 +1665,902 @@
 
 .cm-diffv-row.is-add .cm-diffv-code { color: #e2f8d4; }
 .cm-diffv-row.is-del .cm-diffv-code { color: #f6c8c8; }
+
+/* cmux.com in the Browser Use scene (cmux-site-pages.tsx) */
+.mc-site-wrap {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+}
+
+.mc-site {
+  height: 100%;
+  background: #0a0a0a;
+  color: #ededed;
+  font-size: 12px;
+}
+
+.mc-site.is-loading {
+  background: linear-gradient(90deg, #0a0a0a, #141414 50%, #0a0a0a);
+}
+
+.mc-site-nav {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 44px;
+  padding: 0 18px;
+  color: #a1a1a1;
+}
+
+.mc-site-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-right: 6px;
+  color: #ededed;
+  font-weight: 600;
+}
+
+.mc-site-link {
+  padding: 3px 6px;
+  border-radius: 6px;
+  transition: background-color 160ms ease-out, color 160ms ease-out;
+}
+
+.mc-site-link.is-hover,
+.mc-site-link.is-on {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.mc-site-stars {
+  margin-left: auto;
+}
+
+.mc-site-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: linear-gradient(160deg, #58a6ff, #1f6feb);
+  color: #fff;
+}
+
+.mc-site-hero {
+  padding: 22px 28px 0;
+}
+
+.mc-site-hero .mc-site-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+}
+
+.mc-site-hero h4 {
+  margin: 16px 0 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.mc-site-caret {
+  display: inline-block;
+  width: 2px;
+  height: 0.95em;
+  margin-left: 2px;
+  vertical-align: -0.1em;
+  background: #ededed;
+  animation: mc-site-caret 1s steps(1) infinite;
+}
+
+@keyframes mc-site-caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+.mc-site-hero p {
+  max-width: 44ch;
+  margin: 8px 0 0;
+  line-height: 1.5;
+  color: #a1a1a1;
+}
+
+.mc-site-ctas {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.mc-site-cta {
+  padding: 6px 12px;
+  border-radius: 999px;
+  color: #ededed;
+}
+
+.mc-site-cta.is-primary {
+  background: #ededed;
+  color: #0a0a0a;
+  font-weight: 500;
+}
+
+.mc-site-hero ul {
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+  color: #a1a1a1;
+  line-height: 1.9;
+}
+
+.mc-site-hero strong {
+  color: #ededed;
+  font-weight: 500;
+}
+
+.mc-site-docs {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 22px;
+  padding: 18px;
+}
+
+.mc-site-docs nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: #a1a1a1;
+}
+
+.mc-site-docs nav span {
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+
+.mc-site-docs nav .is-on {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.mc-site-docs h4 {
+  margin: 2px 0 0;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.mc-site-docs p {
+  margin: 10px 0 0;
+  line-height: 1.55;
+  color: #a1a1a1;
+}
+
+.mc-site-docs code {
+  display: block;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #161616;
+  font-family: "Term Mono", ui-monospace, monospace;
+  font-size: 11.5px;
+}
+
+/* The badge cmux shows on a page an agent is driving. */
+.mc-site-badge {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px 6px 10px;
+  border-radius: 999px;
+  background: #1f6feb;
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  box-shadow: 0 8px 22px -6px rgba(31, 111, 235, 0.7);
+}
+
+.mc-site-badge-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #fff;
+  animation: mc-site-caret 1.2s ease-in-out infinite;
+}
+
+/* Tab groups, screens and rings (scene-groups-screens.tsx), measured off the
+   app captures public/next/groups-dark, screens-dark and rings-dark. */
+.mc-gs-win {
+  position: absolute;
+  left: 40px;
+  top: 20px;
+  display: flex;
+  width: 1100px;
+  height: 640px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0d1116;
+  color: #d5d9df;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font-size: 14px;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 40px 90px rgba(0, 0, 0, 0.7);
+}
+
+.mc-gs-sidebar {
+  position: relative;
+  display: flex;
+  flex: 0 0 229px;
+  flex-direction: column;
+  gap: 0;
+  padding: 0 8px 0 4px;
+  border-right: 1px solid #1d2126;
+  color: #b0b4bc;
+}
+
+.mc-gs-chrome {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  height: 42px;
+  padding-left: 10px;
+  color: #8b9098;
+}
+
+.mc-gs-lights {
+  display: inline-flex;
+  gap: 12px;
+  margin-right: 10px;
+}
+
+.mc-gs-lights i {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #373b41;
+}
+
+.mc-gs-chrome-plus {
+  margin-left: auto;
+  display: inline-flex;
+}
+
+.mc-gs-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
+.mc-gs-row.mc-gs-chief {
+  color: #e4e7eb;
+  font-weight: 500;
+}
+
+.mc-gs-row.is-active {
+  background: #1e2329;
+  color: #e4e7eb;
+}
+
+.mc-gs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 30px;
+  margin: 1px 0;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: #fff;
+  font-weight: 600;
+}
+
+.mc-gs-head.is-launch {
+  background: #78411a;
+}
+
+.mc-gs-head.is-product {
+  background: #57457d;
+}
+
+.mc-gs-head svg {
+  opacity: 0.7;
+}
+
+/* A group's workspaces hang off a rule in the group's color. */
+.mc-gs-kids {
+  margin-left: 0;
+  padding-left: 4px;
+  border-left: 2px solid;
+}
+
+.mc-gs-kids.is-launch {
+  border-color: #d6875e;
+}
+
+.mc-gs-kids.is-product {
+  border-color: #ae8fd7;
+}
+
+.mc-gs-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 999px;
+  background: #3c89f7;
+  box-shadow: 0 0 10px rgba(60, 137, 247, 0.7);
+}
+
+.mc-gs-foot {
+  position: absolute;
+  left: 14px;
+  right: 16px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #8b9098;
+}
+
+.mc-gs-avatar {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #e4e7eb;
+  color: #0d1116;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.mc-gs-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Screens sit side by side; switching slides the window to the next one. */
+.mc-gs-track {
+  display: flex;
+  height: calc(100% - 40px);
+  transition: transform 700ms cubic-bezier(0.65, 0, 0.25, 1);
+}
+
+.mc-gs-screen {
+  display: flex;
+  flex: 0 0 100%;
+  min-width: 0;
+}
+
+.mc-gs-pane {
+  position: relative;
+  display: flex;
+  flex: 0 0 290px;
+  flex-direction: column;
+  min-width: 0;
+  border-left: 1px solid #1d2126;
+}
+
+.mc-gs-pane.is-wide {
+  flex: 1;
+  border-left: 0;
+}
+
+/* The notification ring: a light border around the pane that finished. */
+.mc-gs-pane::after {
+  content: "";
+  position: absolute;
+  inset: 41px 2px 0 0;
+  border: 2px solid #adb1b7;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 260ms ease-out;
+}
+
+.mc-gs-pane.has-ring::after {
+  opacity: 1;
+}
+
+.mc-gs-tabbar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 42px;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.mc-gs-group {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-right: 6px;
+}
+
+/* The group's color runs under all of its tabs. */
+.mc-gs-group::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -6px;
+  height: 2px;
+  border-radius: 2px;
+}
+
+.mc-gs-group.is-dev::after {
+  background: #3dba70;
+}
+
+.mc-gs-group.is-review::after {
+  background: #6ea6e5;
+}
+
+.mc-gs-group-label {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.mc-gs-group.is-dev .mc-gs-group-label {
+  background: #0e6733;
+}
+
+.mc-gs-group.is-review .mc-gs-group-label {
+  background: #2d587c;
+}
+
+.mc-gs-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  min-width: 120px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: #8b9098;
+}
+
+.mc-gs-tab.is-active {
+  background: #13171c;
+  color: #e4e7eb;
+}
+
+.mc-gs-group.is-dev .mc-gs-tab.is-active {
+  background: #0e221d;
+}
+
+.mc-gs-group.is-review .mc-gs-tab.is-active {
+  background: #151e2d;
+}
+
+.mc-gs-tab-glyph {
+  font-family: "Term Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  letter-spacing: -0.04em;
+  opacity: 0.8;
+}
+
+.mc-gs-tab .mc-gs-dot {
+  margin-left: auto;
+}
+
+.mc-gs-tabbar-plus {
+  display: inline-flex;
+  margin-left: 8px;
+  color: #6d7279;
+}
+
+.mc-gs-term {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 4px 10px 0;
+  font-family: "Term Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  line-height: 17px;
+  white-space: pre;
+  color: #d5d9df;
+}
+
+.mc-gs-dim {
+  color: #8b9098;
+}
+
+/* The prompt holds the pane's last row; output scrolls up behind it. */
+.mc-gs-prompt {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 6px 10px 10px;
+  background: #0d1116;
+}
+
+.mc-gs-cursor {
+  display: inline-block;
+  width: 8px;
+  height: 16px;
+  vertical-align: -3px;
+  border: 1.5px solid #3c89f7;
+  border-radius: 1px;
+}
+
+.mc-gs-screens {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  height: 32px;
+}
+
+.mc-gs-screen-tab {
+  display: grid;
+  place-items: center;
+  flex: 0 0 200px;
+  height: 32px;
+  border-radius: 8px;
+  color: #8b9098;
+  transition: background-color 300ms ease-out, color 300ms ease-out;
+}
+
+.mc-gs-screen-tab + .mc-gs-screen-tab {
+  border-left: 1px solid #2a2e34;
+  border-radius: 0 8px 8px 0;
+}
+
+.mc-gs-screen-tab.is-active {
+  background: #181c22;
+  color: #e4e7eb;
+  border-radius: 8px;
+}
+
+.mc-gs-screens-plus {
+  display: inline-flex;
+  margin-left: 16px;
+  color: #6d7279;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-gs-track {
+    transition: none;
+  }
+}
+
+/* Diff viewer scene (scene-diff-viewer.tsx), matched to the team's capture
+   public/next/diff-dark.webp: agent chat with Edited file cards beside the
+   diff viewer's Last Turn diff. */
+.cmux-demo.mc-dvr-host {
+  left: 30px;
+  top: 24px;
+}
+
+.cmux-demo.mc-dvr-host .cm-window.mc-dvr-win {
+  width: 940px;
+  height: 512px;
+  overflow: hidden;
+}
+
+.cmux-demo .mc-dvr-chat {
+  flex: 0 0 410px;
+  min-width: 0;
+  height: 100%;
+}
+
+.cmux-demo .mc-dvr-chat .cm-chat-scroll {
+  overflow: hidden;
+}
+
+.cmux-demo .mc-dvr-placeholder {
+  display: flex;
+  align-items: center;
+  color: rgba(242, 244, 247, 0.42);
+}
+
+.cmux-demo .mc-dvr-edited {
+  margin-top: 10px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+  font-size: 12.5px;
+}
+
+.cmux-demo .mc-dvr-edited-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 6px 7px 5px;
+}
+
+.cmux-demo .mc-dvr-edited-ic {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(242, 244, 247, 0.8);
+}
+
+.cmux-demo .mc-dvr-edited-name {
+  color: #eceef1;
+  font-weight: 500;
+}
+
+.cmux-demo .mc-dvr-edited-undo {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: rgba(242, 244, 247, 0.72);
+}
+
+.cmux-demo .mc-dvr-edited-more {
+  display: grid;
+  place-items: center;
+  color: rgba(242, 244, 247, 0.6);
+}
+
+.cmux-demo .mc-dvr-edited-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.cmux-demo .mc-dvr-edited-path {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #eceef1;
+}
+
+.cmux-demo .mc-dvr-open {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  border-radius: 6px;
+  color: rgba(242, 244, 247, 0.6);
+}
+
+.cmux-demo .mc-dvr-edited-file .mc-dvr-counts {
+  margin-left: auto;
+}
+
+.cmux-demo .mc-dvr-edited-file .mc-dvr-open {
+  margin-left: 0;
+}
+
+.cmux-demo .mc-dvr-pr {
+  margin-left: auto;
+  padding: 3px 9px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  font-weight: 500;
+  color: #eceef1;
+}
+
+.cmux-demo .mc-dvr-when {
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: rgba(242, 244, 247, 0.42);
+}
+
+.cmux-demo .mc-dvr-counts {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmux-demo .mc-dvr-counts .is-add {
+  color: #9be15d;
+}
+
+.cmux-demo .mc-dvr-counts .is-del {
+  color: #f07178;
+}
+
+.cmux-demo .mc-dvr-viewer {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #0e1012;
+  color: #e6e8eb;
+  font-size: 12px;
+}
+
+.cmux-demo .mc-dvr-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.cmux-demo .mc-dvr-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px 0 9px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.13);
+  font-weight: 600;
+}
+
+.cmux-demo .mc-dvr-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.cmux-demo .mc-dvr-scroll {
+  transition: transform 900ms cubic-bezier(0.33, 0.8, 0.22, 1);
+}
+
+.cmux-demo .mc-dvr-file-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.02);
+  color: rgba(230, 232, 235, 0.7);
+}
+
+.cmux-demo .mc-dvr-file + .mc-dvr-file .mc-dvr-file-head {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.cmux-demo .mc-dvr-file-ic {
+  display: grid;
+  place-items: center;
+  color: #5ea8ff;
+}
+
+.cmux-demo .mc-dvr-path {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #eceef1;
+}
+
+.cmux-demo .mc-dvr-dir {
+  color: rgba(230, 232, 235, 0.5);
+}
+
+.cmux-demo .mc-dvr-file-counts {
+  margin-left: auto;
+}
+
+.cmux-demo .mc-dvr-fold {
+  height: 26px;
+  padding: 0 12px;
+  line-height: 26px;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 11.5px;
+  color: rgba(230, 232, 235, 0.5);
+}
+
+.cmux-demo .mc-dvr-row {
+  position: relative;
+  display: flex;
+  height: 21px;
+  align-items: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  white-space: pre;
+}
+
+.cmux-demo .mc-dvr-row.is-add {
+  background: rgba(155, 225, 93, 0.07);
+}
+
+.cmux-demo .mc-dvr-row.is-del {
+  background: rgba(240, 113, 120, 0.08);
+}
+
+.cmux-demo .mc-dvr-row.is-add::before,
+.cmux-demo .mc-dvr-row.is-del::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: #9be15d;
+}
+
+.cmux-demo .mc-dvr-row.is-del::before {
+  background: #f07178;
+}
+
+.cmux-demo .mc-dvr-ln {
+  flex: none;
+  width: 44px;
+  padding-right: 12px;
+  text-align: right;
+  color: rgba(230, 232, 235, 0.38);
+}
+
+.cmux-demo .mc-dvr-code {
+  font: inherit;
+  color: #e6e8eb;
+}
+
+.cmux-demo .mc-dvr-kw {
+  color: #5ea8ff;
+}
+
+.cmux-demo .mc-dvr-type {
+  color: #e6c07b;
+}
+
+.cmux-demo .mc-dvr-fn {
+  color: #6cc7ff;
+}
+
+.cmux-demo .mc-dvr-str {
+  color: #a8d98a;
+}
+
+.cmux-demo .mc-dvr-num {
+  color: #f0a36a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmux-demo .mc-dvr-scroll {
+    transition: none;
+  }
+}
+
+/* Light page: the dark scenes sit on a painted desktop instead of a black
+   slab, with a lighter vignette. */
+:root:not(.dark) .macro-viewport.is-dark {
+  background:
+    linear-gradient(rgba(8, 10, 14, 0.18), rgba(8, 10, 14, 0.18)),
+    url("/next/live/dahl-cloud-study.avif") center 45% / cover no-repeat;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.08),
+    0 30px 70px -34px rgba(0, 0, 0, 0.45);
+}
+
+:root:not(.dark) .macro-viewport.is-dark .macro-vignette {
+  background: radial-gradient(
+    ellipse 74% 76% at var(--macro-focus, 50% 50%),
+    rgba(5, 6, 8, 0) 55%,
+    rgba(5, 6, 8, 0.22) 100%
+  );
+}

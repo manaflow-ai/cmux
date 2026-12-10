@@ -3613,8 +3613,8 @@
           }
         },
         "use": {
-          "title": "브라우저와 Mac을 쓰는 에이전트",
-          "body": "어떤 채팅에서든 @Browser Use나 @Computer Use를 언급하세요. 에이전트가 채팅 옆 브라우저 분할에서, 또는 백그라운드에서 다른 앱으로 작업합니다.",
+          "title": "컴퓨터와 브라우저를 쓰는 에이전트",
+          "body": "어느 채팅에서든 @Computer Use 또는 @Browser Use를 멘션하세요. 에이전트가 앱을 열고 브라우저 분할 화면에서 사이트를 클릭해 나갑니다. 백그라운드에서 동작하며 커서를 가져가지 않습니다.",
           "browserLabel": "cmux: 에이전트가 브라우저 분할에서 cmux.com을 열고 문서를 찾음",
           "computerLabel": "cmux: Computer Use가 백그라운드에서 계산기를 열고 9 + 10을 계산",
           "points": {

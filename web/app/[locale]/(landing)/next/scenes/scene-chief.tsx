@@ -1,25 +1,55 @@
 "use client";
 
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { ChatPane } from "../live-demo/chat-pane";
 import { ChiefPane, type ChiefItem } from "../live-demo/chief-pane";
-import { INITIAL_WORKSPACES, PRIME_DIFF_LINES, type DemoWorkspace } from "../live-demo/interactive-data";
+import {
+  INITIAL_WORKSPACES,
+  MODEL_CATALOG,
+  PRIME_DIFF_LINES,
+  type ChatMessage,
+  type DemoWorkspace,
+} from "../live-demo/interactive-data";
 import { InteractiveSidebar } from "../live-demo/interactive-sidebar";
-import { Macro3DStage, useScenePlayer, type SceneSpec } from "./scene-player";
+import { CmuxKiteCursor } from "./cmux-ui-kit";
+import { Macro3DStage, useScenePlayer, type MacroCamera, type SceneSpec } from "./scene-player";
 
-type ChiefRealFrame = {
-  workspaces: DemoWorkspace[];
+/**
+ * The Chief recording (public/next/chief.mp4) as a scene: you type a task to
+ * Chief, Chief starts Claude on it in a workspace of its own and replies with
+ * a link, and the link takes you to that workspace, where Claude is already
+ * working on what Chief handed it.
+ */
+
+type View = "chief" | "workspace";
+
+type ChiefFrame = {
+  shot: MacroCamera;
+  view: View;
+  draft: string;
   items: ChiefItem[];
   typing: boolean;
-  draft: string;
+  spawned: boolean;
+  /** The cursor heads for Chief's link, then clicks it. */
+  cursor: "away" | "link";
+  pressing: boolean;
+  rippleKey: number;
+  sec: number;
 };
+
+const OPUS_MODEL = MODEL_CATALOG[0];
+const TASK = "send claude to make the Chief popover look native";
+const WS_ID = "native-chief-popover";
+const WS_TITLE = "Native Chief popover";
 
 const BASE_WS: DemoWorkspace[] = INITIAL_WORKSPACES.filter((ws) => ws.id !== "workspace-22");
 
-const SPAWNED_WS_WORKING: DemoWorkspace = {
-  id: "fix-next-contrast",
-  title: "Fix /next contrast",
+const SPAWNED_WS: DemoWorkspace = {
+  id: WS_ID,
+  title: WS_TITLE,
   status: "spinner",
   kind: "split",
-  chatTabTitle: "Fix /next contrast",
+  chatTabTitle: WS_TITLE,
   modelId: "opus-5.5",
   reasoning: "Medium",
   browserTab: "github-pr",
@@ -28,129 +58,146 @@ const SPAWNED_WS_WORKING: DemoWorkspace = {
   messages: [],
 };
 
-const SPAWNED_WS_READY: DemoWorkspace = {
-  ...SPAWNED_WS_WORKING,
-  status: "dot",
-  glow: "unread",
-};
-
-const BASE_MESSAGES: ChiefItem[] = [
+const EARLIER: ChiefItem[] = [
   { id: "t1", kind: "timestamp", label: "Today 5:18 PM" },
-  {
-    id: "u1",
-    kind: "outgoing",
-    text: "what landed on main today?",
-    receipt: "Read 5:18 PM",
-  },
+  { id: "u1", kind: "outgoing", text: "what are my agents working on?", receipt: "Read 5:18 PM" },
   {
     id: "a1",
     kind: "incoming",
     avatar: "CH",
-    hideAvatar: true,
-    noTail: true,
-    text: "3 PRs ready for review. All CI checks are green.",
-  },
-  {
-    id: "a2",
-    kind: "incoming",
-    avatar: "CH",
-    table: {
-      headers: ["PR", "Merged", "Title"],
-      rows: [
-        ["#418", "17:12", "Fix rate limiter race in Redis pipeline"],
-        ["#415", "16:28", "Idempotent Stripe webhook replay"],
-        ["#412", "14:54", "Banker's rounding for VAT invoices"],
-      ],
-    },
+    text: "Two are running: the landing page videos and the rate limiter fix. Nothing needs you right now.",
   },
 ];
 
-const USER_DELEGATE: ChiefItem = {
-  id: "u2",
-  kind: "outgoing",
-  text: "send claude to tighten dark-mode contrast on /next",
-  receipt: "Read 5:19 PM",
-};
+const ASK: ChiefItem = { id: "u2", kind: "outgoing", text: TASK, receipt: "Read 5:19 PM" };
 
-const CHIEF_SPAWNED: ChiefItem = {
-  id: "a3",
+const STARTED: ChiefItem = {
+  id: "a2",
   kind: "incoming",
   avatar: "CH",
-  text: "Started Opus 5.5 in ",
-  linkText: "Fix /next contrast",
-  linkTargetWs: "fix-next-contrast",
-  afterLink: ". Running visual checks now.",
+  text: "Sending Claude to make the Chief popover look native. It's working in ",
+  linkText: WS_TITLE,
+  linkTargetWs: WS_ID,
+  afterLink: ".",
 };
 
-const CHIEF_DONE: ChiefItem = {
-  id: "a4",
-  kind: "incoming",
-  avatar: "CH",
-  text: "Done in ",
-  linkText: "Fix /next contrast",
-  linkTargetWs: "fix-next-contrast",
-  afterLink: ". 42/42 checks green and ready to review.",
-};
+// Steep and close on one point; see scene-computer-use.tsx.
+const shot = (focusX: number, focusY: number, scale: number, turn = 0): MacroCamera => ({
+  perspective: 900,
+  rotateX: 19,
+  rotateY: -12 + turn,
+  rotateZ: -7 + turn / 2,
+  scale,
+  focusX,
+  focusY,
+});
 
-export const CHIEF_SCENE_SPEC: SceneSpec<ChiefRealFrame> = {
+const COMPOSER = shot(690, 470, 1.51, 8);
+const REPLY = shot(660, 420, 1.43, 8);
+const typed = (n: number) => TASK.slice(0, Math.round((TASK.length * n) / 5));
+
+const chiefStep = (id: string, durationMs: number, state: Partial<ChiefFrame>) => ({
+  id,
+  durationMs,
+  state: {
+    shot: COMPOSER,
+    view: "chief" as View,
+    draft: "",
+    items: EARLIER,
+    typing: false,
+    spawned: false,
+    cursor: "away" as const,
+    pressing: false,
+    rippleKey: 0,
+    sec: 0,
+    ...state,
+  },
+});
+
+export const CHIEF_SCENE_SPEC: SceneSpec<ChiefFrame> = {
   id: "chief",
   title: "Delegate to Chief",
   width: 1160,
-  height: 500,
-  staticStepIndex: 3,
+  height: 600,
+  staticStepIndex: 9,
   steps: [
-    {
-      id: "status-table",
-      durationMs: 2100,
-      state: {
-        workspaces: BASE_WS,
-        items: BASE_MESSAGES,
-        typing: false,
-        draft: "send claude to tighten dark-mode contrast on /next",
-      },
-    },
-    {
-      id: "typing",
-      durationMs: 1100,
-      state: {
-        workspaces: BASE_WS,
-        items: [...BASE_MESSAGES, USER_DELEGATE],
-        typing: true,
-        draft: "",
-      },
-    },
-    {
-      id: "spawned",
-      durationMs: 2300,
-      state: {
-        workspaces: [SPAWNED_WS_WORKING, ...BASE_WS],
-        items: [...BASE_MESSAGES, USER_DELEGATE, CHIEF_SPAWNED],
-        typing: false,
-        draft: "",
-      },
-    },
-    {
-      id: "done",
-      durationMs: 3600,
-      state: {
-        workspaces: [SPAWNED_WS_READY, ...BASE_WS],
-        items: [...BASE_MESSAGES, USER_DELEGATE, CHIEF_SPAWNED, CHIEF_DONE],
-        typing: false,
-        draft: "",
-      },
-    },
+    chiefStep("type-1", 380, { draft: typed(1) }),
+    chiefStep("type-2", 380, { draft: typed(2) }),
+    chiefStep("type-3", 380, { draft: typed(3) }),
+    chiefStep("type-4", 380, { draft: typed(4) }),
+    chiefStep("type-5", 700, { draft: typed(5) }),
+    chiefStep("sent", 1100, { items: [...EARLIER, ASK], typing: true, shot: REPLY }),
+    chiefStep("started", 1500, { items: [...EARLIER, ASK, STARTED], spawned: true, shot: REPLY }),
+    chiefStep("hover-link", 700, { items: [...EARLIER, ASK, STARTED], spawned: true, shot: REPLY, cursor: "link" }),
+    chiefStep("click-link", 450, {
+      items: [...EARLIER, ASK, STARTED],
+      spawned: true,
+      shot: REPLY,
+      cursor: "link",
+      pressing: true,
+      rippleKey: 1,
+    }),
+    chiefStep("workspace", 3600, {
+      view: "workspace",
+      items: [...EARLIER, ASK, STARTED],
+      spawned: true,
+      shot: shot(560, 200, 1.3, 6),
+      rippleKey: 1,
+      sec: 4,
+    }),
   ],
 };
 
+const HANDOFF: ChatMessage[] = [
+  {
+    id: "w-u1",
+    role: "user",
+    mention: { kind: "chat", label: "Chief" },
+    text: "Make the Chief popover look native: macOS popover material, system type, native rows for Harness, Model and Effort. Screenshot attached. Open a PR when it's green.",
+  },
+];
+
 const noop = () => {};
 
-/**
- * Flagship full-width 3D macro snippet using the real cmux NEXT InteractiveSidebar
- * and ChiefPane components from live-demo/.
- */
+/** Where Chief's link sits in the window, so the cursor can go click it. */
+function useLinkPoint(hostRef: RefObject<HTMLDivElement | null>, deps: unknown[]) {
+  const [point, setPoint] = useState({ x: 700, y: 420 });
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    const link = host?.querySelector<HTMLElement>(".cm-chief-link");
+    const win = host?.querySelector<HTMLElement>(".cm-window");
+    if (!link || !win) return;
+    let x = link.offsetWidth / 2;
+    let y = link.offsetHeight / 2;
+    let node: HTMLElement | null = link;
+    while (node && node !== win) {
+      x += node.offsetLeft;
+      y += node.offsetTop;
+      node = node.offsetParent as HTMLElement | null;
+    }
+    setPoint({ x: Math.round(x), y: Math.round(y) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  return point;
+}
+
 export function ChiefScene({ label }: { label: string }) {
   const player = useScenePlayer(CHIEF_SCENE_SPEC);
   const frame = player.step.state;
+  const hostRef = useRef<HTMLDivElement>(null);
+  const link = useLinkPoint(hostRef, [frame.items.length, frame.view]);
+  const workspaces = frame.spawned ? [SPAWNED_WS, ...BASE_WS] : BASE_WS;
+
+  const handoff: ChatMessage[] = [
+    ...HANDOFF,
+    {
+      id: "w-a1",
+      role: "assistant",
+      text: "",
+      workingLabel: `Working for ${frame.sec}s`,
+      workingActivity: "Locate repo, fetch base, view issue",
+    },
+  ];
 
   return (
     <Macro3DStage
@@ -159,24 +206,15 @@ export function ChiefScene({ label }: { label: string }) {
       height={CHIEF_SCENE_SPEC.height}
       label={label}
       tone="dark"
-      focalPoint="46% 52%"
-      camera={{
-        perspective: 1220,
-        rotateX: 15,
-        rotateY: -9,
-        rotateZ: -7.5,
-        scale: 1.09,
-        translateX: 12,
-        translateY: 20,
-      }}
+      camera={frame.shot}
       paused={player.paused}
       onTogglePause={player.togglePause}
     >
-      <div className="cmux-demo mc-real-host mc-chief-real-host" data-ready="1" inert>
+      <div ref={hostRef} className="cmux-demo mc-real-host mc-chief-real-host" data-ready="1" inert>
         <div className="cm-window mc-real-win mc-chief-real-win">
           <InteractiveSidebar
-            workspaces={frame.workspaces}
-            activeId="chief"
+            workspaces={workspaces}
+            activeId={frame.view === "workspace" ? WS_ID : "chief"}
             monet={false}
             activeBrowserTab={null}
             showNewTabRow={false}
@@ -187,16 +225,47 @@ export function ChiefScene({ label }: { label: string }) {
             onOpenPalette={noop}
           />
           <div className="mc-real-chief-pane">
-            <ChiefPane
-              items={frame.items}
-              typing={frame.typing}
-              draft={frame.draft}
-              onDraftChange={noop}
-              onSendMessage={noop}
-              onJumpToWorkspace={noop}
-              onUserInteract={noop}
-            />
+            {frame.view === "chief" ? (
+              <ChiefPane
+                items={frame.items}
+                typing={frame.typing}
+                draft={frame.draft}
+                onDraftChange={noop}
+                onSendMessage={noop}
+                onJumpToWorkspace={noop}
+                onUserInteract={noop}
+              />
+            ) : (
+              <ChatPane
+                tabTitle={WS_TITLE}
+                messages={handoff}
+                selectedModel={OPUS_MODEL}
+                reasoning="Medium"
+                fastMode={false}
+                permissionMode="bypass"
+                modelPickerOpen={false}
+                showRightSplit={false}
+                onToggleModelPicker={noop}
+                onCloseModelPicker={noop}
+                onSelectModel={noop}
+                onSelectReasoning={noop}
+                onToggleFast={noop}
+                onSelectPermission={noop}
+                onSendMessage={noop}
+                onResolvePermission={noop}
+                onOpenNewTab={noop}
+              />
+            )}
           </div>
+          {frame.view === "chief" && frame.spawned && (
+            <CmuxKiteCursor
+              x={frame.cursor === "link" ? link.x : link.x + 160}
+              y={frame.cursor === "link" ? link.y : link.y + 110}
+              z={24}
+              pressing={frame.pressing}
+              rippleKey={frame.rippleKey}
+            />
+          )}
         </div>
       </div>
     </Macro3DStage>

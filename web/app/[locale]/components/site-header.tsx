@@ -78,7 +78,10 @@ export function SiteHeader({
                 </BrandLogoLink>
               ) : (
                 <>
-                  <BrandLogoLink href={homeHref} className="flex items-center gap-2.5">
+                  <BrandLogoLink
+                    href={homeHref}
+                    className={`flex items-center ${edition === "next" ? "gap-1.5" : "gap-2.5"}`}
+                  >
                     <img
                       src="/logo.png"
                       alt="cmux"

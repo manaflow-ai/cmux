@@ -3616,8 +3616,8 @@
           }
         },
         "use": {
-          "title": "Agenti koji koriste vaš preglednik i vaš Mac",
-          "body": "Spomenite @Browser Use ili @Computer Use u bilo kojem chatu. Agent radi u podjeli preglednika pored svog chata ili u pozadini u vašim drugim aplikacijama.",
+          "title": "Agenti koji koriste tvoj računar i browser",
+          "body": "Spomeni @Computer Use ili @Browser Use u bilo kojem chatu. Agent otvara tvoje aplikacije i klikće kroz stranice u podijeljenom browseru, u pozadini, bez preuzimanja kursora.",
           "browserLabel": "cmux: agent otvara cmux.com u podjeli preglednika i pronalazi dokumentaciju",
           "computerLabel": "cmux: Computer Use otvara Kalkulator i sabira 9 + 10 u pozadini",
           "points": {

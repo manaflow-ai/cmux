@@ -3615,8 +3615,8 @@
           }
         },
         "use": {
-          "title": "會用瀏覽器和 Mac 的代理",
-          "body": "在任何聊天中提及 @Browser Use 或 @Computer Use。代理會在聊天旁的瀏覽器分割中工作，或在背景使用你的其他 App。",
+          "title": "會用你的電腦和瀏覽器的代理",
+          "body": "在任何聊天中提及 @Computer Use 或 @Browser Use。代理會開啟你的應用程式，並在瀏覽器分割畫面中點擊瀏覽網站，全程在背景進行，不占用你的游標。",
           "browserLabel": "cmux：代理在瀏覽器分割中開啟 cmux.com 並找到文件",
           "computerLabel": "cmux：Computer Use 在背景開啟計算機並計算 9 + 10",
           "points": {

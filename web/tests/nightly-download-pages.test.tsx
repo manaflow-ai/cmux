@@ -83,16 +83,16 @@ describe("nightly download pages", () => {
     }
     expect(html).toContain(`>${chief.title}</h3>`);
     expect(html).toContain(">Tab groups, screens, and rings</h3>");
-    expect(html).toContain(">Built-in diff viewer</h3>");
+    expect(html).toContain(">See what changed</h3>");
     expect(html).toContain(`>${use.title}</h3>`);
     expect(html).toContain(`>${sessions.title}</h3>`);
 
     // Concentrated real-app component keyframes render directly in SSR HTML.
     for (const token of [
-      "Fix /next contrast",
+      "Native Chief popover",
       "release notes",
-      "Last Turn",
-      "github.com/manaflow-ai/cmux/pull/418",
+      "Edited 2 files",
+      "The terminal built for coding agents",
       "Calculator: 9 + 10",
       "Schema Audit",
       "Gemini 4 Neon",
@@ -102,7 +102,7 @@ describe("nightly download pages", () => {
 
     // All feature points render directly without collapsed details toggles.
     expect(html).not.toContain("next-showcase-details");
-    for (const demo of [chief, use, sessions]) {
+    for (const demo of [chief, sessions]) {
       for (const point of Object.values(demo.points)) {
         expect(html).toContain(`>${point.title}</strong>`);
       }

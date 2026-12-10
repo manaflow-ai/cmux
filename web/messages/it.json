@@ -3616,8 +3616,8 @@
           }
         },
         "use": {
-          "title": "Agenti che usano il tuo browser e il tuo Mac",
-          "body": "Menziona @Browser Use o @Computer Use in qualsiasi chat. L'agente lavora in uno split del browser accanto alla sua chat, o nelle tue altre app in background.",
+          "title": "Agenti che usano il tuo computer e il tuo browser",
+          "body": "Menziona @Computer Use o @Browser Use in qualsiasi chat. L'agente apre le tue app e naviga nei siti in un pannello browser, in background, senza prenderti il cursore.",
           "browserLabel": "cmux: un agente apre cmux.com in uno split del browser e trova la documentazione",
           "computerLabel": "cmux: Computer Use apre la Calcolatrice e somma 9 + 10 in background",
           "points": {

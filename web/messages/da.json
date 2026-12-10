@@ -3613,8 +3613,8 @@
           }
         },
         "use": {
-          "title": "Agenter, der bruger din browser og din Mac",
-          "body": "Nævn @Browser Use eller @Computer Use i en hvilken som helst chat. Agenten arbejder i en browseropdeling ved siden af sin chat eller i dine andre apps i baggrunden.",
+          "title": "Agenter, der bruger din computer og browser",
+          "body": "Nævn @Computer Use eller @Browser Use i en hvilken som helst chat. Agenten åbner dine apps og klikker sig gennem sider i en browseropdeling, i baggrunden, uden at tage din markør.",
           "browserLabel": "cmux: en agent åbner cmux.com i en browseropdeling og finder dokumentationen",
           "computerLabel": "cmux: Computer Use åbner Lommeregner og lægger 9 + 10 sammen i baggrunden",
           "points": {

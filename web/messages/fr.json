@@ -3618,8 +3618,8 @@
           }
         },
         "use": {
-          "title": "Des agents qui utilisent votre navigateur et votre Mac",
-          "body": "Mentionnez @Browser Use ou @Computer Use dans n'importe quel chat. L'agent travaille dans un volet de navigateur à côté de son chat, ou dans vos autres apps en arrière-plan.",
+          "title": "Des agents qui utilisent votre ordinateur et votre navigateur",
+          "body": "Mentionnez @Computer Use ou @Browser Use dans n'importe quel chat. L'agent ouvre vos apps et parcourt des sites dans un panneau de navigateur, en arrière-plan, sans prendre votre curseur.",
           "browserLabel": "cmux : un agent ouvre cmux.com dans un volet de navigateur et trouve la documentation",
           "computerLabel": "cmux : Computer Use ouvre la Calculette et calcule 9 + 10 en arrière-plan",
           "points": {

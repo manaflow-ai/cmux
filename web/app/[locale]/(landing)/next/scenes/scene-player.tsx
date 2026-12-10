@@ -37,6 +37,13 @@ export type MacroCamera = {
   translateX?: number;
   translateY?: number;
   origin?: string;
+  /**
+   * A point on the plane (canvas px) the camera centers on and turns around,
+   * so it stays in focus while the rest falls off. Changing it between steps
+   * glides the camera there.
+   */
+  focusX?: number;
+  focusY?: number;
 };
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
@@ -72,7 +79,15 @@ export type ScenePlayback<T> = {
  * Auto-plays only while visible in the viewport, freezes on staticStepIndex
  * during SSR and under prefers-reduced-motion, and supports pause/replay.
  */
-export function useScenePlayer<T>(spec: SceneSpec<T>): ScenePlayback<T> {
+export function useScenePlayer<T>(
+  spec: SceneSpec<T>,
+  /** Called each time the last step finishes, before the run starts over. */
+  onEnd?: () => void,
+): ScenePlayback<T> {
+  const onEndRef = useRef(onEnd);
+  useEffect(() => {
+    onEndRef.current = onEnd;
+  });
   const stageRef = useRef<HTMLDivElement>(null);
   const reducedMotion = useSyncExternalStore<boolean | null>(
     subscribeReducedMotion,
@@ -119,6 +134,7 @@ export function useScenePlayer<T>(spec: SceneSpec<T>): ScenePlayback<T> {
     if (!isPlaying || spec.steps.length <= 1) return;
     const current = spec.steps[effectiveIndex] ?? spec.steps[0];
     const timer = setTimeout(() => {
+      if (effectiveIndex === spec.steps.length - 1) onEndRef.current?.();
       setStepIndex((idx) => (idx + 1) % spec.steps.length);
     }, current.durationMs);
     return () => clearTimeout(timer);
@@ -176,24 +192,15 @@ function PlayGlyph() {
   );
 }
 
-function buildCameraTransform(camera: MacroCamera): string {
-  const parts: string[] = [];
-  if (camera.perspective) parts.push(`perspective(${camera.perspective}px)`);
-  if (camera.translateX || camera.translateY) {
-    parts.push(`translate3d(${camera.translateX ?? 0}px, ${camera.translateY ?? 0}px, 0)`);
-  }
-  if (camera.rotateX) parts.push(`rotateX(${camera.rotateX}deg)`);
-  if (camera.rotateY) parts.push(`rotateY(${camera.rotateY}deg)`);
-  if (camera.rotateZ) parts.push(`rotateZ(${camera.rotateZ}deg)`);
-  if (camera.scale && camera.scale !== 1) parts.push(`scale(${camera.scale})`);
-  return parts.join(" ");
-}
+/** Height per width of a stage on a phone (see Macro3DStage). */
+const TALL_RATIO = 0.82;
 
 /**
- * Studio-lit 3D macro viewport for zoomed-in cmux UI snippets.
- * Scales an invariant width x height coordinate canvas with zero CLS,
- * applies a real CSS 3D camera angle, peripheral optical depth-of-field,
- * edge vignette fade, and a single subtle bottom-right pause control.
+ * Viewport for component-built cmux UI snippets. Scales an invariant
+ * width x height canvas with zero CLS and shows all of it, flat and still:
+ * no camera zoom, tilt, pan or blur, so what changes between steps is the
+ * UI itself and it stays easy to read. Scenes may still pass a camera; it
+ * is ignored. A single subtle pause control sits bottom-right.
  */
 export function Macro3DStage({
   stageRef,
@@ -201,8 +208,6 @@ export function Macro3DStage({
   height,
   label,
   tone = "dark",
-  camera,
-  focalPoint = "48% 50%",
   paused,
   onTogglePause,
   className,
@@ -213,42 +218,40 @@ export function Macro3DStage({
   height: number;
   label: string;
   tone?: "dark" | "light";
-  camera: MacroCamera;
+  /** Ignored: the stage stays flat and still. */
+  camera?: MacroCamera;
   focalPoint?: string;
   paused: boolean;
   onTogglePause: () => void;
   className?: string;
   children: ReactNode;
 }) {
-  const [scale, setScale] = useState(1);
+  // Wide stages show the whole canvas. On a phone the canvas would shrink
+  // past reading, so the stage gets a taller frame and crops the sides
+  // around the middle, where each scene keeps what matters.
+  const [fit, setFit] = useState({ scale: 1, offsetX: 0, tall: false });
 
   useLayoutEffect(() => {
     const el = stageRef.current;
     if (!el) return;
-    const fit = () => {
+    const measure = () => {
       const w = el.clientWidth;
-      if (w > 0) setScale(w / width);
+      if (w <= 0) return;
+      const tall = w < 640;
+      const scale = tall ? (w * TALL_RATIO) / height : w / width;
+      setFit({ scale, offsetX: tall ? (w - width * scale) / 2 : 0, tall });
     };
-    fit();
-    const ro = new ResizeObserver(fit);
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [stageRef, width]);
-
-  const cameraStyle: CSSProperties = {
-    transform: buildCameraTransform(camera),
-    transformOrigin: camera.origin ?? "center center",
-  };
-
-  const dofStyle = {
-    "--macro-focus": focalPoint,
-  } as CSSProperties;
+  }, [stageRef, width, height]);
 
   return (
     <div
       ref={stageRef}
       className={`macro-viewport is-${tone}${className ? ` ${className}` : ""}`}
-      style={{ aspectRatio: `${width} / ${height}` }}
+      style={{ aspectRatio: fit.tall ? `1 / ${TALL_RATIO}` : `${width} / ${height}` }}
       role="region"
       aria-label={label}
     >
@@ -257,15 +260,10 @@ export function Macro3DStage({
         style={{
           width,
           height,
-          transform: `scale(${scale})`,
+          transform: `translateX(${fit.offsetX}px) scale(${fit.scale})`,
         }}
       >
-        <div className="macro-plane" style={cameraStyle}>
-          {children}
-        </div>
-        <div className="macro-dof-blur" style={dofStyle} aria-hidden="true" />
-        <div className="macro-vignette" style={dofStyle} aria-hidden="true" />
-        <div className="macro-grain" aria-hidden="true" />
+        <div className="macro-plane">{children}</div>
       </div>
 
       <button

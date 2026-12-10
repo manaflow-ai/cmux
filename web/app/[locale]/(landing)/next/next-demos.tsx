@@ -1,4 +1,5 @@
 import { withNextEditionName } from "@/app/lib/next-edition";
+import { NextVideo } from "./next-video";
 import { CMUX_SCENES } from "./scenes/scene-registry";
 import { UseAgentSwitcher } from "./scenes/use-agent-switcher";
 import "./scenes/scenes.css";
@@ -22,18 +23,24 @@ export type NextDemosCopy = {
   sessions: DemoCopy;
 };
 
+// Only what the agent chat and its Changes view do in cmux NEXT
+// (feat-cmux-next webviews/src/agent-session/acpmux: changes/, conversation/).
 const DIFF_VIEWER_POINTS: Point[] = [
   {
-    title: "Last-turn diffs",
-    body: ": switch between changes from the latest turn or the full branch",
+    title: "Last turn",
+    body: ": just what the latest turn changed, or switch to uncommitted, staged or the whole branch",
   },
   {
-    title: "Inline file cards",
-    body: ": jump to any edit, preview it, or undo right from the chat turn",
+    title: "Undo",
+    body: ": put back everything a turn edited, right from its card in the chat",
   },
   {
-    title: "Collapsed context",
-    body: ": unmodified lines fold away so you only scan what changed",
+    title: "Folded context",
+    body: ": unmodified lines fold away so you read only the change",
+  },
+  {
+    title: "Create PR",
+    body: ": open a pull request from the same view",
   },
 ];
 
@@ -59,16 +66,15 @@ function ChapterPoints({
 
 /**
  * Five spaced, varied architectural chapters built from real cmux NEXT UI components:
- * 1. Centered flagship (Chief)
+ * 1. Centered flagship (Chief), first
  * 2. Asymmetric copy-left split (Tab groups, screens, and rings)
- * 3. Reversed asymmetric visual-left split (Built-in diff viewer)
+ * 3. Reversed asymmetric visual-left split (See what changed: the Changes view)
  * 4. Interactive full-width switcher stage (Browser Use / Computer Use)
  * 5. Split-header wide closer (Linked chats)
  */
 export function NextDemos({ copy }: { copy: NextDemosCopy }) {
   const { split, chief, use, sessions } = copy;
   const name = withNextEditionName;
-  const ChiefComponent = CMUX_SCENES.chief.Component;
   const GroupsScreensComponent = CMUX_SCENES["groups-screens"].Component;
   const DiffViewerComponent = CMUX_SCENES["diff-viewer"].Component;
   const LinkedChatsComponent = CMUX_SCENES["linked-chats"].Component;
@@ -81,15 +87,33 @@ export function NextDemos({ copy }: { copy: NextDemosCopy }) {
 
   return (
     <div className="next-chapters">
-      {/* Chapter 1: Centered editorial flagship */}
+      {/* Centered editorial flagship */}
       <section className="next-ch next-ch-centered">
         <div className="next-ch-centered-head">
           <h3 className="next-ch-title is-display">{chief.title}</h3>
           <p className="next-ch-body">{chief.body}</p>
         </div>
-        <ChiefComponent label={name(chief.label)} />
+        {/* The real Chief recording (iMessage-style chat, a task handed to
+            Claude, the link to its workspace), not a rebuilt scene. */}
+        <div className="macro-viewport is-dark next-ch-real-video">
+          <NextVideo
+            name="chief"
+            label={name(chief.label)}
+            width={1720}
+            height={1080}
+            className="block h-auto w-full"
+          />
+        </div>
         <ChapterPoints points={Object.values(chief.points)} columns={4} />
       </section>
+
+      {/* Opening chapter: agents that use your computer and browser */}
+      <UseAgentSwitcher
+        title={use.title}
+        body={use.body}
+        browserLabel={name(use.browserLabel)}
+        computerLabel={name(use.computerLabel)}
+      />
 
       {/* Chapter 2: Asymmetric split (copy left, oversized 3D macro right) */}
       <section className="next-ch next-ch-split next-ch-divided">
@@ -115,30 +139,19 @@ export function NextDemos({ copy }: { copy: NextDemosCopy }) {
         <div className="next-ch-split-media">
           <DiffViewerComponent
             label={name(
-              "cmux NEXT built-in diff viewer beside an agent chat with inline edited file cards",
+              "cmux NEXT agent chat with an Edited files card beside Changes showing the last turn's diff",
             )}
           />
         </div>
         <div className="next-ch-split-copy">
-          <h3 className="next-ch-title">Built-in diff viewer</h3>
+          <h3 className="next-ch-title">See what changed</h3>
           <p className="next-ch-body">
-            Review every agent edit per turn beside your chat with inline undo, folded unmodified
-            lines, and syntax-highlighted hunks.
+            Every turn ends with the files it edited. Open them in Changes beside the chat to read
+            the diff, undo the turn or open a PR.
           </p>
           <ChapterPoints points={DIFF_VIEWER_POINTS} columns={1} />
         </div>
       </section>
-
-      {/* Chapter 4: Interactive full-width switcher stage */}
-      <div className="next-ch-divided">
-        <UseAgentSwitcher
-          title={use.title}
-          body={use.body}
-          browserLabel={name(use.browserLabel)}
-          computerLabel={name(use.computerLabel)}
-          points={Object.values(use.points)}
-        />
-      </div>
 
       {/* Chapter 5: Split-header wide closer */}
       <section className="next-ch next-ch-bookend next-ch-divided">

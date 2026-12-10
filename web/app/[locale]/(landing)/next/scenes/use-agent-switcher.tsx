@@ -4,9 +4,8 @@ import { useState } from "react";
 import { BrowserUseScene } from "./scene-browser-use";
 import { ComputerUseScene } from "./scene-computer-use";
 
-type Point = { title: string; body: string };
-
 type Mode = "browser" | "computer";
+
 
 /**
  * Interactive full-width chapter for Browser Use and Computer Use.
@@ -18,15 +17,29 @@ export function UseAgentSwitcher({
   body,
   browserLabel,
   computerLabel,
-  points,
 }: {
   title: string;
   body: string;
   browserLabel: string;
   computerLabel: string;
-  points: Point[];
 }) {
-  const [active, setActive] = useState<Mode>("browser");
+  const [active, setActive] = useState<Mode>("computer");
+  // Each time a scene comes up it starts from its first step.
+  const [turn, setTurn] = useState(0);
+  // Computer Use plays, then Browser Use, and around, until a visitor picks one.
+  const [picked, setPicked] = useState(false);
+  // A scene that finishes its run hands over to the other one.
+  const next = () => {
+    if (picked) return;
+    setActive((mode) => (mode === "computer" ? "browser" : "computer"));
+    setTurn((n) => n + 1);
+  };
+
+  const pick = (mode: Mode) => {
+    setPicked(true);
+    if (mode !== active) setTurn((n) => n + 1);
+    setActive(mode);
+  };
 
   return (
     <section className="next-ch next-ch-switcher">
@@ -40,20 +53,20 @@ export function UseAgentSwitcher({
           <button
             type="button"
             role="tab"
-            aria-selected={active === "browser"}
-            className={`next-seg-btn${active === "browser" ? " is-active" : ""}`}
-            onClick={() => setActive("browser")}
+            aria-selected={active === "computer"}
+            className={`next-seg-btn${active === "computer" ? " is-active" : ""}`}
+            onClick={() => pick("computer")}
           >
-            Browser Use
+            Computer Use
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={active === "computer"}
-            className={`next-seg-btn${active === "computer" ? " is-active" : ""}`}
-            onClick={() => setActive("computer")}
+            aria-selected={active === "browser"}
+            className={`next-seg-btn${active === "browser" ? " is-active" : ""}`}
+            onClick={() => pick("browser")}
           >
-            Computer Use
+            Browser Use
           </button>
         </div>
       </div>
@@ -64,53 +77,51 @@ export function UseAgentSwitcher({
           aria-hidden={active !== "browser"}
           inert={active !== "browser"}
         >
-          <BrowserUseScene label={browserLabel} />
+          <BrowserUseScene
+            key={active === "browser" ? turn : -1}
+            label={browserLabel}
+            onEnd={active === "browser" ? next : undefined}
+          />
         </div>
         <div
           className={`next-switch-panel is-overlay${active === "computer" ? " is-active" : ""}`}
           aria-hidden={active !== "computer"}
           inert={active !== "computer"}
         >
-          <ComputerUseScene label={computerLabel} />
+          <ComputerUseScene
+            key={active === "computer" ? turn : -1}
+            label={computerLabel}
+            onEnd={active === "computer" ? next : undefined}
+          />
         </div>
       </div>
 
       <div className="next-switch-captions">
         <button
           type="button"
-          className={`next-switch-cap${active === "browser" ? " is-active" : ""}`}
-          onClick={() => setActive("browser")}
+          className={`next-switch-cap${active === "computer" ? " is-active" : ""}`}
+          onClick={() => pick("computer")}
         >
-          <span className="next-switch-cap-title">Browser Use</span>
+          <span className="next-switch-cap-title">Computer Use</span>
           <span className="next-switch-cap-body">
-            Mention <code>@Browser Use</code> to open tabs, inspect PRs, and click in real Chromium
-            beside your chat.
+            Mention <code>@Computer Use</code> and it opens your Mac apps and clicks for you, in the
+            background, without moving your cursor.
           </span>
         </button>
 
         <button
           type="button"
-          className={`next-switch-cap${active === "computer" ? " is-active" : ""}`}
-          onClick={() => setActive("computer")}
+          className={`next-switch-cap${active === "browser" ? " is-active" : ""}`}
+          onClick={() => pick("browser")}
         >
-          <span className="next-switch-cap-title">Computer Use</span>
+          <span className="next-switch-cap-title">Browser Use</span>
           <span className="next-switch-cap-body">
-            Mention <code>@Computer Use</code> to drive native Mac apps in the background without
-            moving your cursor.
+            Mention <code>@Browser Use</code> and it opens a site in a browser split beside the
+            chat, finds the link and clicks through.
           </span>
         </button>
       </div>
 
-      {points.length > 0 && (
-        <ul className="next-ch-points is-cols-3">
-          {points.map((point) => (
-            <li key={point.title}>
-              <strong>{point.title}</strong>
-              <span>{point.body}</span>
-            </li>
-          ))}
-        </ul>
-      )}
     </section>
   );
 }

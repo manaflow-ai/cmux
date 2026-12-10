@@ -3615,8 +3615,8 @@
           }
         },
         "use": {
-          "title": "Agentes que usan tu navegador y tu Mac",
-          "body": "Menciona @Browser Use o @Computer Use en cualquier chat. El agente trabaja en una división de navegador junto a su chat, o en tus otras apps en segundo plano.",
+          "title": "Agentes que usan tu ordenador y tu navegador",
+          "body": "Menciona @Computer Use o @Browser Use en cualquier chat. El agente abre tus apps y navega por sitios en un panel de navegador, en segundo plano, sin quitarte el cursor.",
           "browserLabel": "cmux: un agente abre cmux.com en una división de navegador y encuentra la documentación",
           "computerLabel": "cmux: Computer Use abre la Calculadora y suma 9 + 10 en segundo plano",
           "points": {

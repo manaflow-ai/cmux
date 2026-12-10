@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { navigateBrowserTab } from "./browser-nav";
 import { ChiefPane, INITIAL_CHIEF_ITEMS, type ChiefItem } from "./chief-pane";
 import {
   ART_OVERLAY_LAYERS,
@@ -60,7 +61,6 @@ import {
   createTourWorkspaceData,
   findPaneByTabKind,
   firstPaneId,
-  resolveBrowserTarget,
 } from "./tour-helpers";
 import {
   TOUR_CHAPTERS,
@@ -69,7 +69,9 @@ import {
   type TourStatus,
 } from "./use-demo-tour";
 import { usePaneDrag } from "./use-pane-drag";
+import { TryInCmuxCard } from "./try-in-cmux";
 import "./live-demo.css";
+import "./live-demo-interactive.css";
 
 function PlayIcon() {
   return (
@@ -201,30 +203,23 @@ function TourControlBar({
   );
 }
 
-function buildNewTabSubmission(
-  text: string,
-  tabId: string,
-  model: ModelOption,
-  reasoning: ReasoningLevel,
-): PaneTab {
-  const kind = classifyNewTabText(text);
-  if (kind === "url") return createBrowserTabItem(resolveBrowserTarget(text), tabId);
-  if (kind === "cmd") return createTerminalTabItem(text.slice(0, 22), defaultSampleDiff(false), tabId);
-  const { userMsg, assistantMsg } = buildChatExchange(text, model.name, reasoning);
-  return createChatTabItem(text.slice(0, 24), [userMsg, assistantMsg], tabId, model.provider);
+/**
+ * What a visitor's New Tab entry opens: an address opens a browser tab; a
+ * prompt or a command gets the Download card (null), since only the real app
+ * runs agents and shells.
+ */
+function buildNewTabSubmission(text: string, tabId: string): PaneTab | null {
+  if (classifyNewTabText(text) !== "url") return null;
+  return { ...navigateBrowserTab(createBrowserTabItem("github-pr", tabId), text), browserBack: [] };
 }
 
-function buildQuickOpenTab(
-  kind: "chat" | "browser" | "terminal",
-  tabId: string,
-  model: ModelOption,
-  reasoning: ReasoningLevel,
-): PaneTab {
-  if (kind === "browser") return createBrowserTabItem("x-home", tabId);
-  if (kind === "terminal") return createTerminalTabItem("git diff", defaultSampleDiff(true), tabId);
-  const { userMsg, assistantMsg } = buildChatExchange("/prime", model.name, reasoning);
-  return createChatTabItem("New agent chat", [userMsg, assistantMsg], tabId, model.provider);
-}
+type TryPrompt = { paneId: string; text: string } | null;
+
+/** A visitor's own prompt in a pane (not Chief). */
+const paneTryPrompt = (prompt: TryPrompt) => (prompt && prompt.paneId !== "chief" ? prompt : null);
+
+/** A visitor's own Chief message. */
+const chiefTryText = (prompt: TryPrompt) => (prompt?.paneId === "chief" ? prompt.text : null);
 
 type DemoWindowStageProps = {
   stageRef: React.RefObject<HTMLDivElement | null>;
@@ -270,6 +265,14 @@ type DemoWindowStageProps = {
   onRunCommand: (id: string) => void;
   onSelectBackground: (id: DemoBackgroundId) => void;
   onClosePalette: () => void;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  onBack: () => void;
+  onForward: () => void;
+  onReorderWorkspace: (id: string, beforeId: string | null) => void;
+  /** A visitor's own Chief message: the Download card over Chief's composer. */
+  chiefTryText: string | null;
+  onDismissTry: () => void;
 };
 
 function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
@@ -313,6 +316,11 @@ function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
               onSelectWorkspace={p.onSelectWorkspace}
               onOpenNewTab={p.onOpenNewWorkspace}
               onOpenPalette={p.onTogglePalette}
+              canGoBack={p.canGoBack}
+              canGoForward={p.canGoForward}
+              onBack={p.onBack}
+              onForward={p.onForward}
+              onReorder={p.onReorderWorkspace}
             />
 
             {p.sidebarOpen && <div className="cm-vdivider" aria-hidden="true" />}
@@ -350,6 +358,12 @@ function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
                 />
               ) : (
                 p.activeLayout && <PaneRenderer node={p.activeLayout} cb={p.paneCallbacks} />
+              )}
+              {p.isChief && p.chiefTryText !== null && (
+                <TryInCmuxCard
+                  detail="This window is a preview. In cmux, Chief answers and starts agents for you."
+                  onDismiss={p.onDismissTry}
+                />
               )}
             </div>
 
@@ -467,6 +481,13 @@ export function LiveDemo({ label }: { label: string }) {
   const [tourOmnibarInput, setTourOmnibarInput] = useState<string | null>(null);
   const [tourProvider, setTourProvider] = useState<ProviderId | null>(null);
   const [tourDrag, setTourDrag] = useState<TourDragPreview | null>(null);
+  // A visitor's own prompt (paneId, or "chief"): answered with a Download card.
+  const [tryPrompt, setTryPrompt] = useState<{ paneId: string; text: string } | null>(null);
+  // The sidebar's back and forward arrows walk the workspaces you opened.
+  const [wsHistory, setWsHistory] = useState<{ back: string[]; forward: string[] }>({
+    back: [],
+    forward: [],
+  });
 
   const isChief = activeId === "chief";
   const activeWs = workspaces.find((w) => w.id === activeId) ?? workspaces[1];
@@ -966,53 +987,49 @@ export function LiveDemo({ label }: { label: string }) {
     (text: string) => {
       stopTourOnInteract();
       setChiefDraft("");
-      const outId = `out-${Date.now()}`;
-      setChiefItems((prev) => [...prev, { id: outId, kind: "outgoing", text, receipt: "Read just now" }]);
-      setChiefTyping(true);
-      clearTimeout(chiefReplyTimerRef.current);
-      chiefReplyTimerRef.current = setTimeout(() => {
-        setChiefTyping(false);
-        const num = wsCounterRef.current++;
-        const wsId = `chief-agent-${num}`;
-        const shortTitle = text.length > 26 ? `${text.slice(0, 26)}…` : text;
-        const { userMsg, assistantMsg } = buildChatExchange(text, "Opus 5.5", "Medium");
-        const spawned: DemoWorkspace = {
-          id: wsId,
-          title: shortTitle,
-          status: "spinner",
-          kind: "split",
-          chatTabTitle: shortTitle,
-          messages: [userMsg, assistantMsg],
-          browserTab: "github-pr",
-          diffTitle: "git diff",
-          diffLines: defaultSampleDiff(true),
-        };
-        setWorkspaces((prev) => [prev[0], spawned, ...prev.slice(1)]);
-        setLayouts((prev) => ({ ...prev, [wsId]: createWorkspaceLayout(spawned) }));
-        setChiefItems((prev) => [
-          ...prev,
-          {
-            id: `in-a-${Date.now()}`,
-            kind: "incoming",
-            avatar: "CH",
-            hideAvatar: true,
-            noTail: true,
-            text: "Sending an Opus agent to handle that now.",
-          },
-          {
-            id: `in-b-${Date.now() + 1}`,
-            kind: "incoming",
-            avatar: "CH",
-            text: "Claude Opus is on it: ",
-            linkText: shortTitle,
-            linkTargetWs: wsId,
-            afterLink: ".",
-          },
-        ]);
-      }, 950);
+      setTryPrompt({ paneId: "chief", text });
     },
     [stopTourOnInteract],
   );
+
+  /** Open a workspace from the sidebar, remembering where you were for Back. */
+  const visitWorkspace = useCallback(
+    (id: string) => {
+      if (id !== activeId) {
+        setWsHistory((h) => ({ back: [...h.back, activeId].slice(-20), forward: [] }));
+      }
+      setActiveId(id);
+    },
+    [activeId],
+  );
+
+  const stepWorkspaceHistory = (direction: "back" | "forward") => {
+    stopTourOnInteract();
+    const { back, forward } = wsHistory;
+    const exists = (id: string) => id === "chief" || workspaces.some((w) => w.id === id);
+    if (direction === "back") {
+      const target = [...back].reverse().find(exists);
+      if (!target) return;
+      setWsHistory({ back: back.slice(0, back.lastIndexOf(target)), forward: [activeId, ...forward] });
+      setActiveId(target);
+      return;
+    }
+    const target = forward.find(exists);
+    if (!target) return;
+    setWsHistory({ back: [...back, activeId], forward: forward.slice(forward.indexOf(target) + 1) });
+    setActiveId(target);
+  };
+
+  const reorderWorkspace = (id: string, beforeId: string | null) => {
+    stopTourOnInteract();
+    setWorkspaces((prev) => {
+      const moving = prev.find((w) => w.id === id);
+      if (!moving) return prev;
+      const rest = prev.filter((w) => w.id !== id);
+      const at = beforeId ? rest.findIndex((w) => w.id === beforeId) : rest.length;
+      return [...rest.slice(0, at < 0 ? rest.length : at), moving, ...rest.slice(at < 0 ? rest.length : at)];
+    });
+  };
 
   const tourLocked = tour.status === "playing" || tour.status === "paused";
 
@@ -1041,22 +1058,33 @@ export function LiveDemo({ label }: { label: string }) {
     }
   };
 
+  const markWorkspaceRead = (id: string) =>
+    setWorkspaces((prev) =>
+      prev.map((w) => (w.id === id && w.status === "dot" ? { ...w, status: undefined } : w)),
+    );
+
+  // The pane whose unread notification the active workspace's dot stands for.
+  const attentionPaneId =
+    !isChief && workspaces.find((w) => w.id === activeId)?.status === "dot" ? `pane-term-${activeId}` : null;
+
   const handleSelectWorkspace = (id: string) => {
     stopTourOnInteract();
     setModelPickerPaneId(null);
     setPaletteQuery(null);
-    setActiveId(id);
-    setFocusedPaneId(`pane-term-${id}`);
+    visitWorkspace(id);
     const targetWs = workspaces.find((w) => w.id === id);
+    // An unread dot is a terminal's notification: its pane keeps the white
+    // attention ring until it is focused, so land on the chat beside it.
+    const ringPane = targetWs?.status === "dot" && layouts[id] ? findPane(layouts[id], `pane-term-${id}`) : null;
+    setFocusedPaneId(ringPane ? `pane-chat-${id}` : `pane-term-${id}`);
     if (targetWs?.modelId) {
       const found = MODEL_CATALOG.find((m) => m.id === targetWs.modelId);
       if (found) setSelectedModel(found);
       if (targetWs.reasoning) setReasoning(targetWs.reasoning);
     }
-    // Blue dots are unread indicators: mark as read when opened, keeping persistent workspace colors.
-    setWorkspaces((prev) =>
-      prev.map((w) => (w.id === id && w.status === "dot" ? { ...w, status: undefined } : w)),
-    );
+    // Blue dots are unread indicators. One whose terminal can show the ring stays until that pane is
+    // focused; any other is read on opening. Persistent workspace colors stay either way.
+    if (!ringPane) markWorkspaceRead(id);
   };
 
   const effectiveDrag = activeDrag ?? tourDrag;
@@ -1077,10 +1105,12 @@ export function LiveDemo({ label }: { label: string }) {
     draggingTabId: effectiveDrag?.tab.id ?? null,
     railDrag: activeDrag?.rail ?? null,
     focusedPaneId,
+    attentionPaneId,
     dropTarget: effectiveDropTarget,
     totalPanes: activeLayout ? countPanes(activeLayout) : 1,
     onFocusPane: (paneId) => {
       setFocusedPaneId(paneId);
+      if (paneId === attentionPaneId) markWorkspaceRead(activeId);
     },
     onSelectTab: (paneId, tabId) => {
       stopTourOnInteract();
@@ -1100,13 +1130,19 @@ export function LiveDemo({ label }: { label: string }) {
     },
     onTabPointerDown: startTabDrag,
     onDividerPointerDown: startDividerDrag,
-    onCycleProject: () => {
+    projectIndex: projectIdx,
+    machineIndex: machineIdx,
+    onSelectProject: (index) => {
       stopTourOnInteract();
-      setProjectIdx((i) => (i + 1) % PROJECTS.length);
+      setProjectIdx(index);
     },
-    onCycleMachine: () => {
+    onSelectMachine: (index) => {
       stopTourOnInteract();
-      setMachineIdx((i) => (i + 1) % MACHINES.length);
+      setMachineIdx(index);
+    },
+    onNeedsApp: (paneId) => {
+      stopTourOnInteract();
+      setTryPrompt({ paneId, text: "" });
     },
     onSelectPermission: (mode) => {
       stopTourOnInteract();
@@ -1138,15 +1174,9 @@ export function LiveDemo({ label }: { label: string }) {
       stopTourOnInteract();
       setFastMode((f) => !f);
     },
-    onSendChatMessage: (paneId, tabId, text) => {
+    onSendChatMessage: (paneId, _tabId, text) => {
       stopTourOnInteract();
-      const { userMsg, assistantMsg } = buildChatExchange(text, selectedModel.name, reasoning);
-      mutateActiveLayout((l) =>
-        updateTabInPane(l, paneId, tabId, (tab) => ({
-          ...tab,
-          messages: [...(tab.messages ?? []), userMsg, assistantMsg],
-        })),
-      );
+      setTryPrompt({ paneId, text });
     },
     onResolvePermission: (paneId, tabId, messageId, decision) => {
       stopTourOnInteract();
@@ -1192,12 +1222,11 @@ export function LiveDemo({ label }: { label: string }) {
     },
     onNewTabSubmit: (paneId, tabId, text) => {
       stopTourOnInteract();
-      const nextTab = buildNewTabSubmission(text, tabId, selectedModel, reasoning);
-      mutateActiveLayout((l) => updateTabInPane(l, paneId, tabId, () => nextTab));
-    },
-    onNewTabQuickOpen: (paneId, tabId, kind) => {
-      stopTourOnInteract();
-      const nextTab = buildQuickOpenTab(kind, tabId, selectedModel, reasoning);
+      const nextTab = buildNewTabSubmission(text, tabId);
+      if (!nextTab) {
+        setTryPrompt({ paneId, text });
+        return;
+      }
       mutateActiveLayout((l) => updateTabInPane(l, paneId, tabId, () => nextTab));
     },
     onSplitFromChat: (paneId, kind) => {
@@ -1208,6 +1237,20 @@ export function LiveDemo({ label }: { label: string }) {
           : createBrowserTabItem("localhost");
       mutateActiveLayout((l) => splitPaneWithTab(l, paneId, newTab, "right"));
     },
+    onSplitPane: (paneId, direction) => {
+      stopTourOnInteract();
+      mutateActiveLayout((l) => splitPaneWithTab(l, paneId, createNewTabItem(), direction));
+    },
+    onNewBrowserTab: (paneId) => {
+      stopTourOnInteract();
+      mutateActiveLayout((l) => addTabToPane(l, paneId, createBrowserTabItem("x-home")));
+    },
+    onUpdateTab: (paneId, tabId, update) => {
+      stopTourOnInteract();
+      mutateActiveLayout((l) => updateTabInPane(l, paneId, tabId, update));
+    },
+    tryPrompt: paneTryPrompt(tryPrompt),
+    onDismissTryPrompt: () => setTryPrompt(null),
   };
 
   const activeBrowser = activeLayout ? activeBrowserTabInTree(activeLayout) : null;
@@ -1263,7 +1306,7 @@ export function LiveDemo({ label }: { label: string }) {
             stopTourOnInteract();
             setModelPickerPaneId(null);
             setPaletteQuery(null);
-            setActiveId("chief");
+            visitWorkspace("chief");
           }}
           onSelectWorkspace={handleSelectWorkspace}
           onOpenNewWorkspace={() => runCommand("newWorkspace")}
@@ -1297,6 +1340,13 @@ export function LiveDemo({ label }: { label: string }) {
             setPaletteQuery(null);
             setPaletteSubpage("root");
           }}
+          canGoBack={wsHistory.back.length > 0}
+          canGoForward={wsHistory.forward.length > 0}
+          onBack={() => stepWorkspaceHistory("back")}
+          onForward={() => stepWorkspaceHistory("forward")}
+          onReorderWorkspace={reorderWorkspace}
+          chiefTryText={chiefTryText(tryPrompt)}
+          onDismissTry={() => setTryPrompt(null)}
           onClosePalette={() => {
             setPaletteQuery(null);
             setPaletteSubpage("root");

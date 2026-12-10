@@ -1,16 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ClaudeMark, GeminiMark, OpenAIMark, OpenCodeMark, TerminalGlyph } from "./brand-marks";
+import { ClaudeMark, GeminiMark, OpenAIMark, OpenCodeMark } from "./brand-marks";
 import { PackIcon, TOOLBAR_GLYPH } from "./browser-toolbar-icons";
-import { ArrowUp, ChevronDown, Globe, Laptop, Mic, Plus, SquarePlus } from "./icons";
+import { ArrowUp, Laptop, Mic, Plus, SquarePlus } from "./icons";
 import {
+  MACHINES,
+  PROJECTS,
   type ModelOption,
   type PermissionMode,
   type ProviderId,
   type ReasoningLevel,
 } from "./interactive-data";
 import { ModelPickerPopover } from "./model-picker-popover";
+import { NewTabPicker } from "./new-tab-pickers";
 import { PermissionMenuButton } from "./permission-popover";
 
 type Props = {
@@ -27,8 +30,12 @@ type Props = {
   tourOmnibarOpen?: boolean;
   tourOmnibarInput?: string | null;
   tourProvider?: ProviderId | null;
-  onCycleProject: () => void;
-  onCycleMachine: () => void;
+  projectIndex: number;
+  machineIndex: number;
+  onSelectProject: (index: number) => void;
+  onSelectMachine: (index: number) => void;
+  /** Something only the real app does (open a folder, add a host). */
+  onNeedsApp: () => void;
   onSelectPermission: (mode: PermissionMode) => void;
   onToggleModelPicker: () => void;
   onCloseModelPicker: () => void;
@@ -36,7 +43,6 @@ type Props = {
   onSelectReasoning: (r: ReasoningLevel) => void;
   onToggleFast: () => void;
   onSubmitPrompt: (text: string) => void;
-  onQuickOpen?: (kind: "chat" | "browser" | "terminal") => void;
 };
 
 type OmniSuggestion = {
@@ -87,24 +93,6 @@ function ProviderInlineMark({ provider }: { provider: ModelOption["provider"] })
   if (provider === "gemini") return <GeminiMark size={13} idSuffix="nt" />;
   if (provider === "opencode") return <OpenCodeMark size={12} />;
   return <ClaudeMark size={13} />;
-}
-
-function AgentChatBubbleIcon() {
-  return (
-    <svg
-      width="11.5"
-      height="11.5"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.45"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M13.5 7.6c0 2.75-2.46 5-5.5 5a6.1 6.1 0 0 1-2.55-.55L2.5 13l.78-2.38A4.65 4.65 0 0 1 2.5 7.6c0-2.76 2.46-5 5.5-5s5.5 2.24 5.5 5Z" />
-    </svg>
-  );
 }
 
 function NewTabOmnibar({
@@ -254,6 +242,13 @@ function NewTabOmnibar({
   );
 }
 
+const MACHINE_HINTS: Record<string, string> = {
+  "This Mac": "local",
+  "cmux Cloud · 16 vCPU": "cloud",
+  "build-box (SSH)": "ssh",
+};
+const MACHINE_OPTIONS = MACHINES.map((label) => ({ label, hint: MACHINE_HINTS[label] }));
+
 /**
  * Pixel-perfect cmux NEXT New Tab page with interactive top omnibar dropdown (6.36.11 / 6.36.19 PM),
  * slim toolbar icons (6.37.29 PM), Project + Machine pickers, and Centered Composer + Model Picker.
@@ -272,8 +267,11 @@ export function NewTabPane({
   tourOmnibarOpen = false,
   tourOmnibarInput = null,
   tourProvider = null,
-  onCycleProject,
-  onCycleMachine,
+  projectIndex,
+  machineIndex,
+  onSelectProject,
+  onSelectMachine,
+  onNeedsApp,
   onSelectPermission,
   onToggleModelPicker,
   onCloseModelPicker,
@@ -281,7 +279,6 @@ export function NewTabPane({
   onSelectReasoning,
   onToggleFast,
   onSubmitPrompt,
-  onQuickOpen,
 }: Props) {
   const [localInput, setLocalInput] = useState("");
   const [localUrlInput, setLocalUrlInput] = useState("");
@@ -330,16 +327,26 @@ export function NewTabPane({
       <div className={`cm-nt-center${compact ? " is-compact" : ""}`}>
         <div className="cm-nt-stack">
           <div className="cm-nt-pickers">
-            <button type="button" className="cm-nt-pick" onClick={onCycleProject}>
-              <span className="cm-nt-proj-thumb" aria-hidden="true" />
-              <span>{project}</span>
-              <ChevronDown size={10} strokeWidth={1.9} className="cm-nt-chev" />
-            </button>
-            <button type="button" className="cm-nt-pick" onClick={onCycleMachine}>
-              <Laptop size={13} strokeWidth={1.7} className="cm-nt-laptop" />
-              <span>{machine}</span>
-              <ChevronDown size={10} strokeWidth={1.9} className="cm-nt-chev" />
-            </button>
+            <NewTabPicker
+              icon={<span className="cm-nt-proj-thumb" aria-hidden="true" />}
+              label={project}
+              options={PROJECTS.map((label) => ({ label }))}
+              selected={projectIndex}
+              filterPlaceholder="Filter projects"
+              action="Open Folder…"
+              onSelect={onSelectProject}
+              onAction={onNeedsApp}
+            />
+            <NewTabPicker
+              icon={<Laptop size={13} strokeWidth={1.7} className="cm-nt-laptop" />}
+              label={machine}
+              options={MACHINE_OPTIONS}
+              selected={machineIndex}
+              filterPlaceholder="Filter machines"
+              action="Add Remote Host…"
+              onSelect={onSelectMachine}
+              onAction={onNeedsApp}
+            />
           </div>
 
           <div className="cm-nt-card">
@@ -417,22 +424,6 @@ export function NewTabPane({
             </div>
           </div>
 
-          {compact && onQuickOpen && (
-            <div className="cm-nt-quick">
-              <button type="button" className="cm-nt-quick-btn" data-tour="nt-quick-chat" onClick={() => onQuickOpen("chat")}>
-                <AgentChatBubbleIcon />
-                <span>Agent chat</span>
-              </button>
-              <button type="button" className="cm-nt-quick-btn" data-tour="nt-quick-browser" onClick={() => onQuickOpen("browser")}>
-                <Globe size={11} strokeWidth={1.8} />
-                <span>Browser</span>
-              </button>
-              <button type="button" className="cm-nt-quick-btn" data-tour="nt-quick-terminal" onClick={() => onQuickOpen("terminal")}>
-                <TerminalGlyph size={11} />
-                <span>Terminal</span>
-              </button>
-            </div>
-          )}
         </div>
       </div>
     </>
