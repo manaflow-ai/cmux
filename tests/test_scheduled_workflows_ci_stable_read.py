@@ -170,6 +170,12 @@ def main() -> int:
         f.append("human-gate-detector.yml: must lay ci-stable over detector/scripts/ci (53 h red, 2026-12-07..09)")
     elif "path: detector/scripts/ci" not in hg:
         f.append("human-gate-detector.yml: the lay step must cover detector/scripts/ci, the copy the detector runs")
+    # The detector imports its scripts/ci neighbours (pr_author, job_deadline since #78511, ...). A file-by-file sparse
+    # list missed job_deadline and run 48489353836 died on ModuleNotFoundError, so the checkout takes the whole folder.
+    det = re.search(r"path: detector\n\s+sparse-checkout: \|\n((?:\s{12}\S.*\n)+)", hg)
+    if not det or [x.strip() for x in det.group(1).splitlines()] != ["scripts/ci/"]:
+        f.append("human-gate-detector.yml: the detector checkout must sparse-check out all of scripts/ci/ (its imports "
+                 "live there; a per-file list missed job_deadline.py, run 48489353836)")
     if f:
         print("\n".join(f))
         return 1
