@@ -1,4 +1,4 @@
-//! `cmux vm logout --machine vm_… [--provider claude|codex|gemini|all] [--json]`: break glass.
+//! `cmux vm logout --machine vm_… [--provider claude|codex|gemini|pi|all] [--json]`: break glass.
 //! Signs the person's agent VM out of an agent provider, and reads back that no login stays (G4
 //! of cmuxterm-hq docs/findings/2026-11-29-autocloud-first-run-cases.md).
 //!
@@ -22,7 +22,7 @@ use super::cloud_start_chat::{Runner, self_runner, step_result};
 use super::{GlobalArgs, OutputMode};
 
 pub(super) const USAGE: &str =
-    "usage: cmux vm logout --machine VM_ID [--provider claude|codex|gemini|all] [--json]
+    "usage: cmux vm logout --machine VM_ID [--provider claude|codex|gemini|pi|all] [--json]
 
 Break glass: sign your agent VM out of an agent provider. On the VM it runs each
 provider CLI's own logout, removes that CLI's login files, and reads back that no

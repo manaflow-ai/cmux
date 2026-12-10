@@ -13,7 +13,8 @@
 //!    with a sign-in of that provider still running in the store stopped before it;
 //! 2. then the login files it may leave: Claude's `.credentials.json` and the API key a sign-in
 //!    card saved (`settings.json` `env.ANTHROPIC_API_KEY`), Codex's `auth.json`, Gemini's
-//!    `oauth_creds.json`, `google_accounts.json` and `.env`'s `GEMINI_API_KEY` line. Other
+//!    `oauth_creds.json`, `google_accounts.json` and `.env`'s `GEMINI_API_KEY` line, Pi's
+//!    `auth.json` (every provider it signed in; Pi's `/logout` is in its TUI only). Other
 //!    settings and `.env` lines stay;
 //!    Antigravity's `antigravity-acp/acp_token.json` and `antigravity-cli/antigravity-oauth-token`
 //!    and the `GEMINI_API_KEY` line a sign-in card saved for it (the same `.env` line as Gemini CLI's:
@@ -44,10 +45,11 @@ use super::{Agent, Cli, LoginError, dotenv_key, lock_table, signed_in_at, write_
 pub const STILL_SIGNED_IN: &str = "still_signed_in";
 
 /// The providers `cmux vm logout --provider` names, in the order `all` signs them out.
-pub const PROVIDERS: [Agent; 5] =
-    [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Antigravity, Agent::OpenCode];
+pub const PROVIDERS: [Agent; 6] =
+    [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Antigravity, Agent::OpenCode, Agent::Pi];
 
-/// `claude|codex|gemini|antigravity|opencode` as an [`Agent`]; `all` is every one of [`PROVIDERS`].
+/// `claude|codex|gemini|antigravity|opencode|pi` as an [`Agent`]; `all` is every one of
+/// [`PROVIDERS`].
 pub fn providers(word: &str) -> Option<Vec<Agent>> {
     match word.trim() {
         "all" => Some(PROVIDERS.to_vec()),
@@ -63,7 +65,7 @@ pub enum CliLogout {
     Failed,
     /// The CLI is not on this machine.
     Missing,
-    /// The provider's CLI has no logout (Gemini).
+    /// The provider's CLI has no logout (Gemini; Pi's `/logout` is in its TUI only).
     None,
 }
 
@@ -85,6 +87,8 @@ fn login_files(agent: Agent) -> &'static [&'static str] {
         Agent::Claude => &[".credentials.json"],
         Agent::Codex => &["auth.json"],
         Agent::Gemini => &["oauth_creds.json", "google_accounts.json"],
+        // Pi keeps every provider's key and OAuth token in this one file.
+        Agent::Pi => &["auth.json"],
         Agent::Antigravity => {
             &["antigravity-acp/acp_token.json", "antigravity-cli/antigravity-oauth-token"]
         }

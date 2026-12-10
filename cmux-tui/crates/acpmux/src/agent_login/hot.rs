@@ -19,7 +19,8 @@ pub(super) fn offer(agent: Agent, output: &str) -> Option<Offer> {
             | Agent::Grok
             | Agent::Cursor
             | Agent::Github
-            | Agent::OpenCode => None,
+            | Agent::OpenCode
+            | Agent::Pi => None,
         };
         if let Some(hot_agent) = hot_agent
             && let Some(slot) = acpmux_hot::daemon()
