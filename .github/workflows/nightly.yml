@@ -973,8 +973,7 @@ jobs:
           ./scripts/install-zig-ci.sh
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
 
-      # Restore only, no save: nothing restored the zig-packages entries this step saved (each was evicted
-      # unread), and the warm Macs keep ~/.cache/zig themselves.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-10-restore-only-no-save-nothing-restored-th-l976.md
       - name: Cache Zig packages
         if: inputs.nightly_next_unsigned_run == ''
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -1055,8 +1054,7 @@ jobs:
           path: ${{ runner.temp }}/source-archive
           if-no-files-found: error
           retention-days: 3  # retention-class: report
-          # A re-run of pick-nightly-build-runner re-runs this job after a success
-          # (owned_pool_rescue.repick_job()); its second upload replaces the first.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-a-re-run-of-pick-nightly-build-runner-re-l1058.md
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-ghostty-cli-helper-upload-ghostty-cli-helper-r.md
           overwrite: true
 
@@ -1082,8 +1080,7 @@ jobs:
           path: ${{ runner.temp }}/source-archive/*-licenses
           if-no-files-found: error
           retention-days: 3  # retention-class: report
-          # A re-run of pick-nightly-build-runner re-runs this job after a success
-          # (owned_pool_rescue.repick_job()); its second upload replaces the first.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-a-re-run-of-pick-nightly-build-runner-re-l1085.md
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-ghostty-cli-helper-upload-cmux-next-license-tr-2.md
           overwrite: true
 
@@ -1932,8 +1929,7 @@ jobs:
           TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ steps.web-node-pin.outputs.node_version }}" || true
 
-      # The webviews app's `vp build` must run on node: on bun it emits
-      # different bytes (build-web-bundles.sh).
+      # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-webviews-app-s-vp-build-must-run-on-l1935.md
       - &x27
         name: Setup Node (cmux-next web bundles)
         if: *shared-if-2
@@ -3211,8 +3207,7 @@ jobs:
           NIGHTLY_SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
         run: |
           set -euo pipefail
-          # Every primary leg uploaded its prepared app; no API call, so a spent
-          # installation rate limit cannot fail this no-op leg.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-every-primary-leg-uploaded-its-prepared-l3214.md
           if [ "$PRIMARY_RESULT" = success ]; then { echo "exists=true" >> "$GITHUB_OUTPUT"; echo PREPARE_REUSED=true >> "$GITHUB_ENV"; }; exit 0; fi
           # This read runs before the checkout (no budget wait yet); a refused one prepares here.
           if ! count="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$ARTIFACT&per_page=20" --jq '[.artifacts[] | select(.expired == false)] | length')"; then
@@ -3387,8 +3382,7 @@ jobs:
         if: inputs.nightly_next_unsigned_run != ''
         run: |
           set -euo pipefail
-          # Source-bound notices and entitlements stay at the original commit.
-          # Only the reviewed signing control and its two dependencies advance.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-source-bound-notices-and-entitlements-st-l3390.md
           for control in scripts/ci/signing-keychain.sh scripts/ci/lib/signing-runtime-guard.sh scripts/import-apple-developer-id-intermediates.sh; do
             cp ".nightly-signing-control/$control" "$control"
           done
@@ -3835,8 +3829,7 @@ jobs:
           set -euo pipefail
           SPARKLE_PRIVATE_KEY="$(./scripts/ci/nightly-sparkle-key.sh)"
           export SPARKLE_PRIVATE_KEY
-          # The new item carries the bundle's macOS floor (14.0 for cmux-next since 2026-10-13),
-          # so older macOS keeps the previous (legacy) items still in the feed.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-new-item-carries-the-bundle-s-macos-l3838.md
           SPARKLE_MINIMUM_SYSTEM_VERSION="$(python3 scripts/ci/appcast_minimum_system_version.py floor "$CHANNEL_APP_PATH")"
           export SPARKLE_MINIMUM_SYSTEM_VERSION
           # Why: docs/ci/nightly-workflow-notes/2026-12-10-nightly-next-ships-the-deltas-from-its-n-l3855.md
@@ -4930,8 +4923,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.runner-preflight.outputs.vm_route) }}
-    # The leg's pool label, routed by runner-preflight (vm_routes), read as that job's output so the fallback check
-    # settles it (VM_LEGS_MAX legs).
+    # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-leg-s-pool-label-routed-by-runner-pr-l4933.md
     runs-on: ${{ matrix.i == 0 && needs.runner-preflight.outputs.vm_host_0 || matrix.i == 1 && needs.runner-preflight.outputs.vm_host_1 || matrix.i == 2 && needs.runner-preflight.outputs.vm_host_2 || matrix.i == 3 && needs.runner-preflight.outputs.vm_host_3 || matrix.i == 4 && needs.runner-preflight.outputs.vm_host_4 || matrix.i == 5 && needs.runner-preflight.outputs.vm_host_5 }}
     # Each phase of the gate is bounded to about 20 min (NIGHTLY_MATRIX_* below); the step's 80 min is their sum, and
     # past it the leg reports "hung at <phase>" (Leo, 2026-12-06: "HOW ARE YOU NOT GOING IN TO THESE JOBS AND LOOKING
@@ -4981,8 +4973,7 @@ jobs:
           NIGHTLY_MATRIX_LEG: ${{ matrix.leg }}
           MAJOR: ${{ matrix.major }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/macos-matrix-gate.sh --majors "$MAJOR" --artifact "$DMG_ARTIFACT" --producers "$PRODUCERS"
-      # A step cut by its timeout may never run the gate's own trap: say where it stood, and leave the leg.json the
-      # retry route and the aggregate read.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-10-a-step-cut-by-its-timeout-may-never-run-l4984.md
       - name: Report where the leg stood
         if: always()
         continue-on-error: true
@@ -6874,9 +6865,12 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: recursive
-      # Claim before the CI-infra bootstrap steps can reach any secret-backed action.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-10-claim-before-the-ci-infra-bootstrap-step-l6877.md
       - name: Claim the whole Mac for signing
-        run: bash scripts/ci/signing-runner-claim.sh
+        shell: bash
+        run: |
+          if [ -f scripts/ci/signing-runner-claim.sh ]; then bash scripts/ci/signing-runner-claim.sh
+          else echo "Signing runner: no checkout yet; the claim gate holds the Mac, the publication-tooling claim runs the script"; fi
       - *ci-infra-scripts
       - *bring-mirror-checkout-action
       # Sparse with no .git: this Mac's warm workspace keeps its own .git, which the warm checkout below serves.
@@ -6894,7 +6888,8 @@ jobs:
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
         run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --install
-      # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-adoption-holds-the-r2-publication-ke-l6917.md
+      - *claim-publication-mac
+      # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-adoption-holds-the-r2-publication-ke-l6904.md
       - name: Refuse stray processes before the source adoption
         id: adopt-source-fence
         if: needs.admit-nightly-next-source.result == 'success'
@@ -8830,8 +8825,7 @@ jobs:
       - name: Summarize the reel
         if: steps.clips.outputs.found != 'false'
         run: |
-            # The page the reel lists its clips on: raw.githubusercontent.com shows
-            # index.html as text, so the summary carries the list itself.
+            # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-page-the-reel-lists-its-clips-on-raw-l8841.md
             python3 - "$RUNNER_TEMP/reel/reel.json" "$RUNNER_TEMP/reel.log" >> "$GITHUB_STEP_SUMMARY" <<'PY'
             import json, sys
             report = json.load(open(sys.argv[1]))
