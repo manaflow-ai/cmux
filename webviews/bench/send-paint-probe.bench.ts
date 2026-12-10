@@ -103,7 +103,8 @@ type Probe = {
   loaf: { start: number; duration: number; blocking: number; scripts: { fn: string; src: string; dur: number }[] }[];
   evt: { name: string; start: number; procStart: number; procEnd: number; duration: number }[];
 };
-function arm(prompt: string, assistantToken: string) {
+function arm(args: [string, string]) {
+  const [prompt, assistantToken] = args;
   const w = window as unknown as { __p: Probe; __stopFrames?: () => void };
   const p: Probe = {
     keydownTs: 0,
