@@ -411,7 +411,13 @@ def _acp_turns(events: list[dict]) -> list[Turn]:
             turn.feed(msg, at)
         elif kind == "turn_end":
             turn.mark("result", at)
-    return turns
+        elif kind == "turn_error":
+            raise RuntimeError(f"daemon turn failed: {msg.get('error') or msg}")
+        elif kind == "turn_result":
+            if msg.get("status") != "completed":
+                raise RuntimeError(f"daemon turn did not complete successfully: {msg}")
+            turn.mark("confirmed", at)
+    return [turn for turn in turns if "confirmed" in turn.m]
 
 
 def _daemon_pid(home: Path) -> int | None:
@@ -607,12 +613,28 @@ def arm_gui(a, run: int) -> list[dict]:
     app = App(a.app_socket)
     pane = a.pane
     t0 = now()
+    previous = app.rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}, 10) or {}
+    previous_sid = previous.get("sessionId")
     app.rpc("debug.agent_pane", {"action": "new_chat", "pane": pane, "harness": a.harness, "cwd": a.cwd}, 60)
+    deadline = now() + 60
+    sid = None
+    while now() < deadline:
+        state = app.rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}, 10) or {}
+        candidate = state.get("sessionId")
+        if candidate and candidate != previous_sid:
+            sid = candidate
+            break
+        time.sleep(0.05)
+    if not sid:
+        raise RuntimeError("gui did not confirm a fresh session after new_chat")
     selected = app.rpc("debug.agent_pane", {"action": "set_model", "pane": pane, "model": a.model, "effort": a.effort}, 60)
     if not isinstance(selected, dict) or selected.get("model") != a.model or selected.get("effort") != a.effort:
         raise RuntimeError(f"gui did not confirm model and effort: {selected}")
+    daemon = app.rpc("agent.acpmux", {}, 10)
+    if not isinstance(daemon, dict) or not daemon.get("home") or not daemon.get("socket_path"):
+        raise RuntimeError(f"gui did not identify its daemon: {daemon}")
+    daemon_identity = socket_identity(daemon["socket_path"])
     rows = []
-    sid = None
     for label, text in (("cold", PROMPT), ("warm", WARM_PROMPT)):
         def count(selector, text_only=False):
             result = app.rpc("debug.agent_pane", {"action": "query", "pane": pane, "selector": selector}, 10)
@@ -631,24 +653,28 @@ def arm_gui(a, run: int) -> list[dict]:
             if count(a.text_selector, text_only=True) > baseline_text and "first_token" not in marks:
                 marks["first_token"] = now()
             state = app.rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}, 10) or {}
-            sid = sid or state.get("sessionId")
+            if state.get("sessionId") != sid:
+                raise RuntimeError("gui session changed during measurement")
             if sid and "spawn" not in marks and label == "cold":
                 marks["spawn"] = now()
             if state.get("isWorking") is False and "first_token" in marks and now() - sent > 1:
                 marks["total"] = now()
                 break
             time.sleep(0.02)
-        row = {"arm": "gui", "turn": label, "run": run, "session_id": sid, "model": a.model, "effort": a.effort}
+        row = {"arm": "gui", "turn": label, "run": run, "session_id": sid, "model": a.model, "effort": a.effort,
+               "daemon_identity": daemon_identity}
         for k in ("first_tool", "first_token", "total"):
             row[k] = round((marks[k] - sent) * 1000) if k in marks else None
         if label == "cold" and "spawn" in marks:
             row["spawn"] = round((marks["spawn"] - t0) * 1000)
         rows.append(row)
-    if sid and a.acpmux_home:  # the daemon's stamps for the same turns: what the page added on top
-        for row, turn in zip(rows, _acp_turns(_events(Path(a.acpmux_home), sid))):
-            m = turn.metrics()
-            row["start_wait"] = m.get("start_wait")
-            row["daemon_first_token"] = m.get("first_token")
+    turns = _acp_turns(_events(Path(daemon["home"]), sid))
+    if len(turns) != len(rows):
+        raise RuntimeError(f"gui session {sid}: expected {len(rows)} successful terminal receipts, got {len(turns)}")
+    for row, turn in zip(rows, turns):  # this app's daemon stamps: what the page added on top
+        m = turn.metrics()
+        row["start_wait"] = m.get("start_wait")
+        row["daemon_first_token"] = m.get("first_token")
     return rows
 
 

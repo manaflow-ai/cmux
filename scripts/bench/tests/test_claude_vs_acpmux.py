@@ -124,6 +124,23 @@ class HarnessReceiptTest(unittest.TestCase):
             turn.feed({"type": "result", "is_error": True, "result": "provider unavailable"}, 2)
         self.assertIsNone(turn.metrics()["total"])
 
+    def test_daemon_requires_positive_terminal_receipt_after_partial_output(self):
+        events = [
+            {"kind": "turn_started", "at": 1000},
+            {"kind": "agent_message_chunk", "at": 2000},
+            {"kind": "turn_end", "at": 3000, "msg": {"stopReason": "end_turn"}},
+        ]
+        self.assertEqual(harness._acp_turns(events), [])
+        for status in ("failed", "cancelled", None):
+            with self.subTest(status=status), self.assertRaisesRegex(RuntimeError, "did not complete"):
+                harness._acp_turns(events + [{"kind": "turn_result", "at": 3000, "msg": {"status": status}}])
+        with self.assertRaisesRegex(RuntimeError, "daemon turn failed"):
+            harness._acp_turns(events + [{"kind": "turn_error", "at": 3000, "msg": {"error": "provider failed"}}])
+        confirmed = harness._acp_turns(events + [
+            {"kind": "turn_result", "at": 3000, "msg": {"status": "completed"}}])
+        self.assertEqual(len(confirmed), 1)
+        self.assertEqual(confirmed[0].metrics()["total"], 2000)
+
     def test_mcp_needs_successful_matching_responses(self):
         for text in ("", '{"id":1,"error":{"message":"failed"}}\n', '{"id":2,"result":{}}\n'):
             with self.subTest(text=text), self.assertRaises(RuntimeError):
@@ -203,10 +220,16 @@ class GuiMeasurementTest(unittest.TestCase):
     def test_gui_sets_model_and_requires_new_output_on_both_turns(self):
         args = self.args()
         sent, queries, selections = 0, 0, []
+        started = False
 
         def rpc(method, params, timeout):
-            nonlocal sent, queries
+            nonlocal sent, queries, started
+            if method == "agent.acpmux":
+                return {"home": "/observed/home", "socket_path": "/observed/daemon.sock"}
             action = params["action"]
+            if action == "new_chat":
+                started = True
+                return {"pending": True, "sessionId": "preceding-session"}
             if action == "set_model":
                 selections.append(params)
                 return {"model": args.model, "effort": args.effort}
@@ -214,7 +237,7 @@ class GuiMeasurementTest(unittest.TestCase):
                 sent += 1
                 queries = 0
             if action == "chat_state":
-                return {"sessionId": "observed-session", "isWorking": False}
+                return {"sessionId": "observed-session" if started else "preceding-session", "isWorking": False}
             if action == "query":
                 queries += 1
                 # The first poll still has only the preceding turn's DOM nodes.
@@ -222,8 +245,15 @@ class GuiMeasurementTest(unittest.TestCase):
                 return {"elements": [{"text": "visible output"}] * count}
             return {}
 
+        events = [event for index in (1, 2) for event in (
+            {"kind": "turn_started", "at": index * 1000},
+            {"kind": "turn_end", "at": index * 1000 + 100},
+            {"kind": "turn_result", "at": index * 1000 + 110, "msg": {"status": "completed"}},
+        )]
         with mock.patch.object(harness, "App") as app, \
                 mock.patch.object(harness, "now", side_effect=itertools.count(0, .4)), \
+                mock.patch.object(harness, "socket_identity", return_value={"pid": 1234, "sha256": "d" * 64}), \
+                mock.patch.object(harness, "_events", return_value=events) as recorded, \
                 mock.patch.object(harness.time, "sleep"):
             app.return_value.rpc.side_effect = rpc
             rows = harness.arm_gui(args, 1)
@@ -231,12 +261,26 @@ class GuiMeasurementTest(unittest.TestCase):
                          [("cold", "observed-session"), ("warm", "observed-session")])
         self.assertTrue(all(r["first_token"] >= 1200 for r in rows))
         self.assertEqual([(p["model"], p["effort"]) for p in selections], [(args.model, args.effort)])
+        recorded.assert_called_once_with(Path("/observed/home"), "observed-session")
 
     def test_gui_refuses_unconfirmed_model(self):
         with mock.patch.object(harness, "App") as app:
-            app.return_value.rpc.return_value = {"model": "other-model", "effort": "high"}
+            app.return_value.rpc.side_effect = [
+                {"sessionId": "previous"}, {"sessionId": "new"}, {"sessionId": "new"},
+                {"model": "other-model", "effort": "high"}]
             with self.assertRaisesRegex(RuntimeError, "did not confirm model"):
                 harness.arm_gui(self.args(), 1)
+
+    def test_gui_never_sends_to_a_pending_previous_session(self):
+        with mock.patch.object(harness, "App") as app, \
+                mock.patch.object(harness, "now", side_effect=itertools.count(0, 20)), \
+                mock.patch.object(harness.time, "sleep"):
+            app.return_value.rpc.return_value = {"pending": True, "sessionId": "previous"}
+            with self.assertRaisesRegex(RuntimeError, "fresh session"):
+                harness.arm_gui(self.args(), 1)
+        actions = [call.args[1]["action"] for call in app.return_value.rpc.call_args_list]
+        self.assertNotIn("set_model", actions)
+        self.assertNotIn("send_prompt", actions)
 
     def test_acpmux_model_argument_keeps_profile_and_requested_model(self):
         args = self.args()
