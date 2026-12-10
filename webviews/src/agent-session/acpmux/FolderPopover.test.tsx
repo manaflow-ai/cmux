@@ -11,13 +11,15 @@ let dom: JSDOM | undefined;
 const scope = globalThis as Record<string, unknown>;
 let saved: [string, boolean, unknown][] = [];
 
-afterEach(async () => {
+async function closePicker() {
   if (root) await act(async () => root?.unmount());
   await teardownDom(saved, { window: dom?.window, scope });
   root = undefined;
   dom = undefined;
   saved = [];
-});
+}
+
+afterEach(closePicker);
 
 async function openPicker(
   top: number,
@@ -132,8 +134,7 @@ test("Cloud picked for a chat from this Mac offers a typed path of this Mac (mac
   const thisMac = await openPicker(300, undefined, { sources: { cloudFolders: [] }, macPaths: true });
   await typePath(thisMac.window, thisMac.popup, path);
   expect(thisMac.popup().querySelector("[data-use-path]")?.textContent).toContain(path);
-  await act(async () => root?.unmount());
-  root = undefined;
+  await closePicker();
   const machine = await openPicker(300, undefined, { sources: { cloudFolders: [] } });
   await typePath(machine.window, machine.popup, path);
   expect(machine.popup().querySelector("[data-use-path]")).toBeNull();
