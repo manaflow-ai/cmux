@@ -86,7 +86,8 @@ FROZEN_LABEL_JOBS = {"publish"}
 # RFD 0021 route by need: the essential nightly controls take the same nightly pin, so no essential nightly job
 # shares a label with PR lanes (no PR job may ask for it: tests/test_ci_nightly_labels_reserved.py).
 NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight", "tree-owner-wait",
-                        "darwin-fallback-plan", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication",
+                        "darwin-fallback-plan", "verify-publish", "adopt-commit-manifest", "complete-tree-arm64",
+                        "verify-cdn-publication",
                         # #72187: a compile red ends the Linux legs' wait, and a lost leg's retry plan, on the same pin.
                         "stop-linux-legs-on-compile-red", "linux-retry-plan")
 # Trunk runs go ahead of pull request jobs (Leo, 2026-12-05: "fix it then"; nightly-next sat 17 commits behind while

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import pytest
 from pathlib import Path
 import subprocess
 import sys
@@ -605,3 +606,85 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def _lane_fixture(tmp_path: Path):
+    """The manifest and assets of a lane build: x86_64 Linux and the macOS arm64 trio, no aarch64 Linux."""
+    assets, manifest, source, uploader = _fixture(tmp_path)
+    names = publisher.companion_names("x86_64")
+    data = json.loads(manifest.read_text())
+    data["binaries"] = {n: d for n, d in data["binaries"].items() if n in names}
+    manifest.write_text(json.dumps(data))
+    for name in publisher.COMPANION_NAMES:
+        if name not in names:
+            (assets / name).unlink()
+    source.write_text(json.dumps({"key": "b" * 40, "commit": "a" * 40, "binaries": {}}))
+    _contents_uploader(uploader)
+    return assets, manifest, source, uploader
+
+
+def _uploads(tmp_path: Path) -> dict[str, str]:
+    uploads = [json.loads(line) for line in (tmp_path / "contents.jsonl").read_text().splitlines()]
+    return {item["key"].rsplit("/", 1)[-1]: item["text"] for item in uploads}
+
+
+@pytest.mark.skipif(not hasattr(publisher, "LINUX_TARGET_CHOICES"), reason="publisher copy predates --linux-targets")
+def test_a_lane_publication_carries_x86_64_only_and_says_so(tmp_path: Path) -> None:
+    assets, manifest, source, uploader = _lane_fixture(tmp_path)
+    digests = publisher.publish_tree(key="b" * 40, source_commit="a" * 40, assets_dir=assets, uploader=uploader,
+                                     endpoint_url="https://r2.example", bucket="cmux-binaries", manifest_file=manifest,
+                                     source_file=source, linux_targets="x86_64")
+    assert not any("-aarch64-unknown-linux-" in name for name in digests)
+    by_key = _uploads(tmp_path)
+    linux = json.loads(by_key["completion-linux.json"])["binaries"]
+    assert sorted(linux) == sorted(n for n in publisher.companion_names("x86_64") if n not in publisher.GATE_NAMES)
+    assert sorted(json.loads(by_key["completion.json"])["binaries"]) == sorted(publisher.GATE_NAMES)
+
+
+@pytest.mark.skipif(not hasattr(publisher, "LINUX_TARGET_CHOICES"), reason="publisher copy predates --linux-targets")
+def test_a_lane_publication_still_refuses_a_missing_x86_64_target(tmp_path: Path) -> None:
+    assets, manifest, source, uploader = _lane_fixture(tmp_path)
+    (assets / "cmux-tui-x86_64-unknown-linux-musl").unlink()
+    try:
+        publisher.publish_tree(key="b" * 40, source_commit="a" * 40, assets_dir=assets, uploader=uploader,
+                               endpoint_url="https://r2.example", bucket="cmux-binaries", manifest_file=manifest,
+                               source_file=source, linux_targets="x86_64")
+    except publisher.PublicationError as error:
+        assert "cmux-tui-x86_64-unknown-linux-musl" in str(error)
+    else:
+        raise AssertionError("a lane tree without x86_64 must not publish")
+
+
+@pytest.mark.skipif(not hasattr(publisher, "LINUX_TARGET_CHOICES"), reason="publisher copy predates --linux-targets")
+def test_the_missing_target_alone_is_added_and_the_write_once_markers_stay(tmp_path: Path) -> None:
+    assets, manifest, source, uploader = _fixture(tmp_path)
+    _contents_uploader(uploader)
+    only = publisher.companion_names("aarch64")
+    data = json.loads(manifest.read_text())
+    data["binaries"] = {n: d for n, d in data["binaries"].items() if n in only}
+    manifest.write_text(json.dumps(data))
+    for name in publisher.COMPANION_NAMES:
+        if name not in only:
+            (assets / name).unlink()
+    digests = publisher.publish_tree(key="b" * 40, source_commit="a" * 40, assets_dir=assets, uploader=uploader,
+                                     endpoint_url="https://r2.example", bucket="cmux-binaries", manifest_file=manifest,
+                                     linux_targets="aarch64")
+    assert sorted(digests) == sorted(only)
+    uploads = [json.loads(line) for line in (tmp_path / "contents.jsonl").read_text().splitlines()]
+    keys = [item["key"].rsplit("/", 1)[-1] for item in uploads]
+    assert "completion.json" not in keys and "completion-linux.json" not in keys and "source.json" not in keys
+    assert keys[-1] == publisher.AARCH64_MARKER
+    assert sorted(json.loads(uploads[-1]["text"])["binaries"]) == sorted(only)
+
+
+@pytest.mark.skipif(not hasattr(publisher, "LINUX_TARGET_CHOICES"), reason="publisher copy predates --linux-targets")
+def test_list_companions_filters_by_linux_targets() -> None:
+    def listed(*args: str) -> list[str]:
+        result = subprocess.run([sys.executable, str(SCRIPT), "--list-companions", *args],
+                                check=True, capture_output=True, text=True)
+        return result.stdout.split()
+    assert listed() == list(publisher.COMPANION_NAMES)
+    assert listed("--linux-targets", "all") == list(publisher.COMPANION_NAMES)
+    lane = listed("--linux-targets", "x86_64")
+    assert lane and not any("-aarch64-unknown-linux-" in name for name in lane)
+    assert "cmux-tui-x86_64-unknown-linux-musl" in lane and "cmux-tui-aarch64-apple-darwin" in lane
