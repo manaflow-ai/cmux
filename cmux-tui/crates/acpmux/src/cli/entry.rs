@@ -167,6 +167,12 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if args.first().is_some_and(|a| a == crate::bg_hook::HOOK_ARG) {
         return crate::bg_hook::main(args.get(1).map(std::path::PathBuf::from));
     }
+    // The census of subagent stops misread as the person's (`stop_note.rs`).
+    if args.first().is_some_and(|a| a == crate::stop_note::CENSUS_ARG) {
+        let rest: Vec<String> =
+            args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        return crate::stop_note::census_main(&rest);
+    }
     // A parked wait (`parked_wait.rs`): one `sleep` handed to the platform, no CLI.
     if args.first().is_some_and(|a| a == crate::parked_wait::ARG) {
         let rest: Vec<String> =
