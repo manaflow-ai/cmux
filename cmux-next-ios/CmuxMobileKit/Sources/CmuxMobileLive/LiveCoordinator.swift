@@ -1027,7 +1027,10 @@ public final class LiveCoordinator {
         // The remembered Mac (one this phone picked) is the team's picked Mac: it takes the focus.
         // Every build is listed on its own (``MacRoster``).
         store.setPickedMac(remembered, teamID: team.id)
-        let next = LinkMachine.target(in: listedMacs(store.activeTeam ?? team), remembered: remembered, current: focusedMacID)
+        // A Mac this phone is linked to is there, whatever presence says for a moment.
+        let linked = Set(sessions.filter { $0.value.link.phase.isConnected }.keys)
+        let next = LinkMachine.target(in: listedMacs(store.activeTeam ?? team), remembered: remembered, current: focusedMacID,
+                                      linked: linked)
         // The focused Mac's session exists before the focus moves to it.
         if let next { _ = session(for: next) }
         setFocus(next?.id)

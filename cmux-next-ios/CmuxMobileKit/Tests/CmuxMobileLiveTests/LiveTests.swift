@@ -1255,6 +1255,21 @@ final class Seen: @unchecked Sendable {
         #expect(LinkMachine.target(in: [stale, e2e], remembered: nil, current: nil)?.id == "stale")
         #expect(LinkMachine.target(in: [], remembered: nil, current: nil) == nil)
     }
+
+    /// Presence calls the focused Mac offline for a moment (its signaling socket reconnecting)
+    /// while this phone's link to it is up: the focus stays, though another Mac is online. Without
+    /// a link it moves, as before.
+    @Test func aLinkedMacKeepsTheFocusThroughAPresenceBlip() {
+        var other = stale
+        other.isOnline = true
+        #expect(LinkMachine.target(in: [other, e2e], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "e2e")
+        #expect(LinkMachine.target(in: [other, e2e], remembered: nil, current: "e2e", linked: ["e2e"])?.id == "e2e")
+        #expect(LinkMachine.target(in: [other, e2e], remembered: "e2e", current: "e2e")?.id == "stale")
+        // A link to another Mac does not take the focus from the picked one that is online.
+        var picked = e2e
+        picked.isOnline = true
+        #expect(LinkMachine.target(in: [stale, picked], remembered: "e2e", current: "e2e", linked: ["stale"])?.id == "e2e")
+    }
 }
 
 @Suite struct ProbeRaceTests {

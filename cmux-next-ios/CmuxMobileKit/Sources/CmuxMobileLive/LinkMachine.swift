@@ -557,10 +557,22 @@ extension LinkMachine {
     /// is online, the target stays on it: "mobile mini is offline", then a redial
     /// when it is back. (Falling back to the list's first Mac named a Mac
     /// last seen hours ago in the offline banner.)
-    public static func target(in macs: [MacDevice], remembered: String?, current: String?) -> MacDevice? {
-        macs.first { $0.id == remembered && $0.isOnline }
-            ?? macs.first { $0.id == current && $0.isOnline }
-            ?? macs.first(where: \.isOnline)
+    ///
+    /// `linked` are the Macs this phone holds a connected link to: each counts as
+    /// online whatever presence says. Presence is signaling, the link is peer to
+    /// peer: a Mac whose signaling socket reconnects (its network changed, the
+    /// service restarted its hub) reads offline for a second or two while its link
+    /// is fine. Without this the focus moved to another online Mac at each such
+    /// blip and back when it ended, and Chief and the pairing prompt followed it
+    /// both ways, opening their channels on the other Mac each time (cellular,
+    /// 2026-12-09: a second Mac saw 17 channels opened in 11 s while the focused
+    /// Mac's signaling refreshed).
+    public static func target(in macs: [MacDevice], remembered: String?, current: String?,
+                              linked: Set<String> = []) -> MacDevice? {
+        func online(_ mac: MacDevice) -> Bool { mac.isOnline || linked.contains(mac.id) }
+        return macs.first { $0.id == remembered && online($0) }
+            ?? macs.first { $0.id == current && online($0) }
+            ?? macs.first(where: online)
             ?? macs.first { $0.id == remembered }
             ?? macs.first { $0.id == current }
             ?? macs.first
