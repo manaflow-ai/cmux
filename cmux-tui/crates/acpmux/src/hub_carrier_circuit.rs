@@ -34,6 +34,12 @@ impl HubCarrier {
         let answer = self.tickets.connect(daemon).await.map_err(|e| {
             if e.contains("machine.not_found") {
                 ticket_refusal(daemon, e)
+            } else if hub_unavailable(&e) {
+                format!(
+                    "{} {} no relay ticket: {e}",
+                    crate::protocol::peer_state::HUB_DOWN,
+                    crate::protocol::peer_state::CREDENTIAL_UNAVAILABLE
+                )
             } else {
                 format!(
                     "{} no relay ticket: {e}",
@@ -53,10 +59,17 @@ impl HubCarrier {
         // is the far machine's answer and is the same on every relay.
         // The nearest placed relay goes before them, never waiting on its measurement
         // (`hub_carrier_placed.rs`); an answer with none placed leaves the order as it was.
-        let order = placed::dial_order(
-            self.nearest.now(&answer.placed),
-            self.homes.order(daemon, rehome::candidates(&answer)),
-        );
+        // `ACPMUX_HUB_REGISTER_ALL=1`: the daemon holds every placed relay, so every one it
+        // measured reachable goes first, nearest first.
+        let nearest = self.nearest.now(&answer.placed);
+        let first = if placed::register_all() {
+            let ranked = self.nearest.ranked(&answer.placed);
+            if ranked.is_empty() { nearest.into_iter().collect() } else { ranked }
+        } else {
+            nearest.into_iter().collect::<Vec<_>>()
+        };
+        let order =
+            placed::dial_order(first, self.homes.order(daemon, rehome::candidates(&answer)));
         let mut last = String::from("the hub named no relay");
         let mut found = None;
         for relay in order {
@@ -236,6 +249,17 @@ impl CircuitTicket {
             (Some(Zeroizing::new(ticket.clone())), 1);
         Ok(ticket)
     }
+}
+
+/// The hub did not answer a ticket ask, or answered that it cannot now (408, 429, 5xx: the
+/// `mesh_http` refusal set), so the link's `cause` is `hubDown`, not the peer.
+pub(crate) fn hub_unavailable(error: &str) -> bool {
+    if error.starts_with("the hub: ") {
+        return true;
+    }
+    let Some(rest) = error.strip_prefix("the hub answered ") else { return false };
+    let status: u16 = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    status == 408 || status == 429 || (500..600).contains(&status)
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

@@ -127,8 +127,9 @@ pub enum DownCause {
     /// This machine's own network is down: the last attempt failed before it left this host
     /// (no route, no DNS).
     LocalNetwork,
-    /// The team hub does not answer, so a relayed link cannot be made. Not sent yet: it needs
-    /// the hub carrier's probe (carrier slice 3).
+    /// The team hub does not answer, so a relayed link cannot be made: the last dial could get
+    /// no relay ticket because the hub did not answer or answered 408, 429 or 5xx
+    /// ([`HUB_DOWN`]).
     HubDown,
     /// This machine's network works, and the peer (or its daemon) does not answer.
     PeerDown,
@@ -238,6 +239,10 @@ fn known_word<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
 /// What a dial writes first in its error when it could get no relay ticket (`hub_carrier.rs`):
 /// the platform's ticket mint refused or did not answer. `credential-unavailable`.
 pub const CREDENTIAL_UNAVAILABLE: &str = "credential-unavailable:";
+
+/// What a dial writes first in its error when the hub did not answer its ticket ask, or
+/// answered that it cannot now (`hub_carrier_circuit.rs`): the link's `cause` is `hubDown`.
+pub const HUB_DOWN: &str = "hub-down:";
 
 /// Why a down link is `offline` and what a person does about it (`reason`): a terminal named
 /// state, so a link that cannot heal on its own never reads as still connecting (design

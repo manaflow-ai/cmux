@@ -186,10 +186,24 @@ impl Nearest {
     }
 }
 
-/// The relays a dial tries, in order: the nearest placed relay, then the platform's.
-pub(crate) fn dial_order(nearest: Option<String>, platform: Vec<String>) -> Vec<String> {
+/// `ACPMUX_HUB_REGISTER_ALL=1`: the daemon registers on every placed relay it measured
+/// reachable, not only the nearest, and a dial tries every placed relay nearest first. Off by
+/// default until tried on a phone and a Mac.
+pub(crate) fn register_all() -> bool {
+    std::env::var_os("ACPMUX_HUB_REGISTER_ALL").is_some_and(|v| v == "1")
+}
+
+/// The relays a dial tries, in order: the placed relays (nearest first), then the platform's.
+pub(crate) fn dial_order(
+    placed: impl IntoIterator<Item = String>,
+    platform: Vec<String>,
+) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(platform.len() + 1);
-    out.extend(nearest);
+    for relay in placed {
+        if !out.contains(&relay) {
+            out.push(relay);
+        }
+    }
     for relay in platform {
         if !out.contains(&relay) {
             out.push(relay);

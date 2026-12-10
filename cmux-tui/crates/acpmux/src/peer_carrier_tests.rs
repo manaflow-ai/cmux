@@ -23,6 +23,12 @@ fn a_down_link_names_this_hosts_network_only_for_an_error_that_never_left_it() {
     );
     assert_eq!(cause(down, Some("connect timed out after 5s")), Some(DownCause::PeerDown));
     assert_eq!(cause(MachineLink::Offline, None), Some(DownCause::PeerDown));
+    let hub = "hub-down: credential-unavailable: no relay ticket: the hub answered 503 x";
+    assert_eq!(cause(down, Some(hub)), Some(DownCause::HubDown));
+    assert_eq!(
+        reason(PeerState::Offline, false, Some(hub)),
+        Some(OfflineReason::CredentialUnavailable)
+    );
     for up in [MachineLink::Connected, MachineLink::Degraded, MachineLink::Connecting] {
         assert_eq!(cause(up, Some("Network is unreachable")), None);
     }

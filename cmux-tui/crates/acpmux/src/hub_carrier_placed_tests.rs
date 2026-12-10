@@ -58,6 +58,15 @@ fn a_dial_tries_the_nearest_placed_relay_then_the_platforms() {
 }
 
 #[test]
+fn registered_on_every_placed_relay_a_dial_tries_them_all_nearest_first() {
+    let order = dial_order(
+        vec!["relay+wss://near.example".into(), "relay+wss://far.example".into()],
+        vec!["relay+wss://far.example".into(), "relay+do://a".into()],
+    );
+    assert_eq!(order, vec!["relay+wss://near.example", "relay+wss://far.example", "relay+do://a"]);
+}
+
+#[test]
 fn addresses_take_the_schemes_port() {
     assert_eq!(address("relay+wss://r.example"), Some(("r.example".into(), 443)));
     assert_eq!(address("relay+https://r.example:8443"), Some(("r.example".into(), 8443)));
