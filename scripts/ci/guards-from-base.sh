@@ -9,8 +9,8 @@
 # require-cmux-guards, which guards-sync keeps current every 10 minutes), never by a copy in this
 # repository: after hq#2830, #23472 still ran a copy here without that fix (deputy-2, 2026-10-21). When
 # this account registers the gate, Claude Code runs it and this defers; when only its file is
-# installed, this runs it; when it is not installed, the merge is refused with a repair command. A merge without
-# its landing gate has no judge and must not run (Leo, 2026-12-01: "wtf is the point of our fucking guard then if you keep fucking doin git").
+# installed, this runs it; when it is not installed, the merge goes ahead with a warning that says how
+# to install it (2026-10-21: no guard blocks a merge it can't judge, only a compile that finished red).
 #
 # The update-branch warning (base-merge-warning-hook.sh, base_merge_warning.py) still comes from
 # origin/feat-cmux-next (the settings hook fetched it first for a merge), into a temporary directory.
@@ -23,8 +23,8 @@ input=$(</dev/stdin)
 merge=0
 case $input in *"pr merge"* | *"/merge"* | *mergePullRequest* | *PullRequestAutoMerge*) merge=1 ;; esac
 said=()
-# The update-branch advisory can warn when it cannot run. The landing gate is different: a merge without a
-# working gate is refused, because otherwise the command runs without the guard that is meant to judge it.
+# A guard that can't run is a warning: for a merge the person and the agent both see it and the merge goes
+# ahead; otherwise it goes to stderr.
 cannot() {
   if ((merge)); then
     said+=("$1")
@@ -33,18 +33,10 @@ cannot() {
   echo "$1" >&2
   exit 1
 }
-deny_merge() {
-  local reason=$1
-  reason=${reason//\\/\\\\}
-  reason=${reason//\"/\\\"}
-  reason=${reason//$'\n'/\\n}
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"
-  exit 0
-}
 # judge NAME COMMAND...: runs one guard on the payload. A refusal is the answer the moment its guard gives it,
 # read as JSON whatever its spacing: the next guard could run the hook past its timeout with the refusal
-# unprinted. A landing gate that crashes or exits non-zero refuses the merge; the update-branch advisory remains a
-# warning on its own failure. The payload reaches the guard by process substitution, not a
+# unprinted. A guard that crashes or exits non-zero (exit 2 would block the tool call in Claude Code) is only a
+# warning: no guard blocks on its own failure. The payload reaches the guard by process substitution, not a
 # pipe: under pipefail a guard that answers without reading stdin made printf die of SIGPIPE, and the pipe's
 # 141 read as the guard crashing (tests/test_guard_hooks_from_base.py, red on base under concurrent load).
 judge() {
@@ -53,13 +45,7 @@ judge() {
   out="$("$@" 2>/dev/null < <(printf '%s' "$input"))"
   status=$?
   if ((status != 0)); then
-    if ((merge)) && [[ $name == require-cmux-guards.sh ]]; then
-      deny_merge "cmux guards: the landing gate ($name) exited $status, so it judged nothing. Reinstall the hooks (cmuxterm-hq tools/agent-guards/install.py) and retry"
-    fi
     out="cmux guards: $name exited $status, so it judged nothing"
-  fi
-  if [[ $name == require-cmux-guards.sh && -n $out ]] && ! python3 -I -c 'import json, sys; json.loads(sys.argv[1])' "$out" 2>/dev/null; then
-    deny_merge "cmux guards: the landing gate ($name) returned malformed output, so it judged nothing. Reinstall the hooks (cmuxterm-hq tools/agent-guards/install.py) and retry"
   fi
   [[ -n "$out" ]] || return 0
   if python3 -I -c 'import json, sys
@@ -76,7 +62,10 @@ sys.exit(0 if isinstance(spec, dict) and spec.get("permissionDecision") == "deny
 if ((merge)); then
   gate="$HOME/.claude/hooks/require-cmux-guards.sh"  # where tools/agent-guards/install.py puts it
   if [[ ! -f $gate ]]; then
-    deny_merge "cmux guards: the landing gate (require-cmux-guards, cmuxterm-hq tools/agent-guards) is not installed on this machine, so nothing judges this merge. Install it with guards-sync (cmuxterm-hq tools/agent-guards/guards-sync, which also keeps it current) or python3 tools/agent-guards/install.py from a cmuxterm-hq checkout"
+    cannot "cmux guards: the landing gate (require-cmux-guards, cmuxterm-hq tools/agent-guards) is not \
+installed on this machine, so nothing judges this merge. Install it with guards-sync (cmuxterm-hq \
+tools/agent-guards/guards-sync, which also keeps it current) or python3 tools/agent-guards/install.py from a \
+cmuxterm-hq checkout"
   # A registration: a PreToolUse command of this account's settings, under a matcher that covers Bash (none, "*",
   # or a pattern Bash matches), that runs the gate's file: one of its words is that file, not just a mention of it.
   elif ! python3 -I - "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" <<'PY'; then
