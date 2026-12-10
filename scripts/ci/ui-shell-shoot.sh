@@ -77,6 +77,9 @@ elif [ "$mode" = shoot ]; then
   done
 else
   products=("${HOST_PRODUCTS[@]}")
+  # --build-all is the hosts' only compile before a merge: the gallery (every host's scenes in one app, not a host)
+  # builds too, else a break in Sources/UiGallery reached feat-cmux-next unbuilt (cmux#77487, 2026-12-10).
+  if [ "$mode" = build ]; then products+=(cmux-ui-gallery); fi
 fi
 
 # swift build's compiler errors and its last lines: `tail -n 5` alone kept only "Failed frontend command" and hid the
