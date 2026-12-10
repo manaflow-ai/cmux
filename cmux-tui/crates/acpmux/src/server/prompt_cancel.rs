@@ -37,6 +37,9 @@ pub(super) struct PromptStop {
     state: Mutex<State>,
     /// Its caller's reader of the reply, revoked by the cancel.
     reader: Option<ReaderGone>,
+    /// What ends it for the phone the owner's peer daemon serves as its app, when that daemon
+    /// says the phone's Full access ended (`Pairing::app_claims`): held while it lives.
+    _claim: Option<crate::pairing::AppClaimStop>,
 }
 
 /// Whether a prompt's caller still reads its reply, read as a connection's `ended` is (true:
@@ -86,17 +89,38 @@ struct State {
 }
 
 impl PromptStop {
+    /// The stop of `conn`'s `session/prompt` (`params`) into `session`. One the owner's peer
+    /// daemon sent for the phone it serves as its app carries that phone's claim
+    /// (`owner_phone_app::claimed`): it is also stopped, as by a cancel, once that daemon says the
+    /// phone's Full access went off or the phone was removed, also when nothing there waits on it.
     pub(super) fn new(
         hub: &Arc<Hub>,
+        conn: &super::Conn,
+        params: &Value,
         session: &Arc<Session>,
         reader: Option<ReaderGone>,
     ) -> Arc<Self> {
-        Arc::new(Self {
-            hub: hub.clone(),
-            session: session.clone(),
-            state: Default::default(),
-            reader,
-        })
+        let claimed = super::remote_guard::owner_phone_app::claimed(conn, params);
+        let this = Arc::new_cyclic(|this: &std::sync::Weak<Self>| {
+            let this = this.clone();
+            let end = move || {
+                if let Some(stop) = this.upgrade() {
+                    stop.cancel();
+                }
+            };
+            let claim = claimed.is_some().then(|| Arc::new(end) as crate::pairing::AppClaimStop);
+            Self {
+                hub: hub.clone(),
+                session: session.clone(),
+                state: Default::default(),
+                reader,
+                _claim: claim,
+            }
+        });
+        if let (Some((key, at)), Some(stop)) = (claimed, &this._claim) {
+            hub.pairing.app_claims.claim(&key, at, stop);
+        }
+        this
     }
 
     /// `on_accepted`, which first notes the prompt id the chat took it under.
