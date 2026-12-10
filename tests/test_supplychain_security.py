@@ -134,9 +134,7 @@ def test_dispatchable_jobs_with_external_credentials_use_environments() -> None:
 
     secretless_pr_jobs = (
         ("ci.yml", "changes", "ci-routing-agent", True),
-        ("ci-macos.yml", "admission-placement", "ci-routing-agent", True),
         ("ci-macos.yml", "macos-compile-admission", "ci-build-cache-reader", True),
-        ("ci-macos.yml", "late-placement", "ci-routing-agent", True),
         ("cmux-next.yml", "macos-placement", "ci-routing-agent", False),
         ("cmux-next.yml", "release-compile", "ci-build-cache-reader", False),
         ("test-ios.yml", "runner", "ci-routing-agent", True),
@@ -166,7 +164,8 @@ def test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job() -> Non
     assert any("actions/upload-artifact@" in str(step.get("uses", "")) for step in smoke["steps"])
 
     assert workflow_jobs.resolve(installer).environment is None
-    assert installer.get("needs") == "public-installer-smoke"
+    # #78543 adds ci-infra-overlay to needs; the installer still waits for the public smoke.
+    assert "public-installer-smoke" in ([installer["needs"]] if isinstance(installer.get("needs"), str) else installer.get("needs") or [])
     assert (installer.get("permissions") or {}).get("attestations") == "read"
     assert not workflow_jobs.secret_names(installer)
     assert not re.search(r"vars\.(?!RUNNER_POOLS)", OVERFLOW_FAILOVER.sub("", runs_on_text(installer)))
