@@ -79,6 +79,9 @@ recorded ${old%% *}. Written by relock.ts apply (withFingerprint), as bake.ts --
 diff_text="$(git diff HEAD~1 HEAD -- "$lock")"
 if [ -n "${RELOCK_DRY_RUN:-}" ]; then echo "$diff_text"; report dry-run "$(git rev-parse HEAD)"; exit 0; fi
 git push -q --force origin "HEAD:refs/heads/${branch}"
+# GitHub refuses a body over 65536 characters: a longer diff is cut, the branch holds all of it.
+if [ "${#diff_text}" -gt 60000 ]; then diff_text="${diff_text:0:60000}
+... (cut at 60000 characters; the branch has the whole diff)"; fi
 body="$(printf '%s\n' \
   "The Cloud VM image bake measured the base snapshot's package list on two separate boots, and both read the same list. It differs from the lock, so the bake would refuse it (\`base fingerprint differs from the lock\`). This PR records it, written the way \`bake.ts --update-lock\` writes the fingerprint, and the run that measured it baked with it, so the roll went on." \
   "" \
@@ -90,12 +93,16 @@ body="$(printf '%s\n' \
   "" \
   '```diff' "$diff_text" '```' \
   "" "## Changelog" "" "none")"
+# The body goes through a file: as an argument, one over 128 KiB fails exec on Linux (E2BIG, exit 126).
+body_file="$(mktemp)"
+trap 'rm -f "$body_file"' EXIT
+printf '%s\n' "$body" > "$body_file"
 url="$(open_pr)"
 if [ -n "$url" ]; then
-  gh pr edit "$url" --repo "$repo" --title "$title" --body "$body" > /dev/null
+  gh pr edit "$url" --repo "$repo" --title "$title" --body-file "$body_file" > /dev/null
   report pr-updated "$url"
 else
-  url="$(gh pr create --repo "$repo" --base "$base" --head "$branch" --title "$title" --body "$body" | grep -Eo 'https://[^ ]+/pull/[0-9]+' | tail -1)"
+  url="$(gh pr create --repo "$repo" --base "$base" --head "$branch" --title "$title" --body-file "$body_file" | grep -Eo 'https://[^ ]+/pull/[0-9]+' | tail -1)"
   [ -n "$url" ] || { echo "relock-pr: gh pr create answered no pull request URL" >&2; exit 1; }
   report pr-opened "$url"
 fi
