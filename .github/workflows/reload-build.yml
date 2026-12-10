@@ -847,7 +847,13 @@ jobs:
           fi
 
           app_path="$(awk '/^App path:/{getline; sub(/^  /,""); print; exit}' "$log")"
-          [ -n "$app_path" ] && [ -d "$app_path" ] || { echo "could not locate built app" >&2; exit 1; }
+          if [ -z "$app_path" ] || [ ! -d "$app_path" ]; then
+            # reload.sh exited 0 with no "App path:": show its own log, where its summary went.
+            own_log="$(sed -n 's/^==> reload starting (tag: .*, log: \(.*\))$/\1/p' "$log" | tail -1)"
+            echo "::error title=reload-build::could not locate built app: reload.sh exited 0 but printed no \"App path:\" (its own log: ${own_log:-none})" >&2
+            [ -n "$own_log" ] && [ -f "$own_log" ] && tail -n 80 "$own_log" >&2
+            exit 1
+          fi
           echo "app_path=$app_path" >> "$GITHUB_OUTPUT"
           mkdir -p artifact
           ( cd "$(dirname "$app_path")" && ditto -c -k --sequesterRsrc --keepParent "$(basename "$app_path")" "$GITHUB_WORKSPACE/artifact/app.zip" )
@@ -1328,6 +1334,10 @@ jobs:
           print(f"{plists[0]} CMUXCommit {built} matches {commit}")
           PY
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        if: steps.once.outputs.exists != 'true'
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Publish and sign the Mac app build
         if: steps.once.outputs.exists != 'true'
         shell: bash
@@ -1337,6 +1347,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
         run: |
           set -euo pipefail
           zip="$RUNNER_TEMP/mac-app-artifact/app.zip"

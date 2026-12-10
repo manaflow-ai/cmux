@@ -68,7 +68,7 @@ public struct SidebarScaleFixture {
         return report(workspaces: workspaces, store: store, localHost: turns.localHost)
     }
 
-    /// The participant id of fixture Chief `index` (`agent_scale00`…); the bench names their mascots.
+    /// The participant id of fixture Chief `index` (`agent_scale00`…).
     public static func chief(_ index: Int) -> String { "agent_scale" + String(format: "%02d", index) }
 
     private static func report(workspaces: [WorkspaceModel], store: AgentLaneStore, localHost: String?) -> [String: Any] {

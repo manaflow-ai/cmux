@@ -512,6 +512,52 @@ def link_into_cache(blob: Path, cache: Path, url: str) -> Path:
     return entry
 
 
+def prepare_app_ffi(package: Path, source_packages: Path, store: Path, download=github_download) -> None:
+    """Prepare the golden workspace to resolve the current CCmuxAppFFI pin with checksum verification."""
+    pin_path = package / "app-ffi-pin.json"
+    pin_text = pin_path.read_text(encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("app_ffi_pin", Path(__file__).with_name("app_ffi_pin.py"))
+    pin = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pin)
+    _, checksum = pin.read(pin_text)
+    pin.check_manifest((package / "Package.swift").read_text(encoding="utf-8"), checksum)
+    url = json.loads(pin_text)["url"]
+
+    cache = source_packages / ".package-cache" / "artifacts"
+    entry = cache / swiftpm_cache_key(url)
+    if not entry.is_file() or entry.is_symlink() or sha256(entry) != checksum:
+        # The checksum-keyed store also holds a locally built zip while its release is still unpublished.
+        link_into_cache(stored_artifact(url, checksum, store, download), cache, url)
+    say(f"verified {pin.TARGET} archive ({checksum[:12]}) in the golden package cache")
+
+    # A local build can seed the same URL as its later release, with different bytes. SwiftPM rejects
+    # changes to an existing URL's checksum before reading the verified archive. Drop only that superseded
+    # artifact record after verifying the new archive; SwiftPM will hash and extract the zip normally.
+    state_file = source_packages / "workspace-state.json"
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+    artifacts = (state.get("object") or {}).get("artifacts") or []
+    keep = [artifact for artifact in artifacts if not (
+        artifact.get("targetName") == pin.TARGET
+        and artifact.get("source", {}).get("url") == url
+        and artifact["source"].get("checksum") != checksum
+    )]
+    if len(keep) == len(artifacts):
+        return
+    state["object"]["artifacts"] = keep
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=source_packages, delete=False) as handle:
+        pending = Path(handle.name)
+        try:
+            json.dump(state, handle)
+            handle.close()
+            pending.replace(state_file)
+        finally:
+            pending.unlink(missing_ok=True)
+    say(f"cleared superseded {pin.TARGET} workspace state for {url}")
+
+
 @contextlib.contextmanager
 def seed_lock(store: Path, wait: float = SEED_LOCK_WAIT_SECONDS):
     """The host's seed lock on `store`, held exclusively; after `wait` seconds of another holder, go on without."""
@@ -594,11 +640,20 @@ def main(argv=None) -> int:
                         default=Path(env_store) if env_store else (MAC_STORE if darwin else None),
                         help=f"persistent store (checksum-keyed); macOS default {MAC_STORE}")
     parser.add_argument("--package-path", action="append", default=[])
+    parser.add_argument("--prepare-app-ffi", nargs=2, type=Path, metavar=("PACKAGE", "SOURCE_PACKAGES"),
+                        help="verify the golden workspace's app FFI cache against its current pin")
     parser.add_argument("--command", help="the shell command about to run; seeds only for swift build|test")
     parser.add_argument("--directory", default=".", help="the directory --command runs in")
     parser.add_argument("--cache", type=Path, help="SwiftPM artifact cache (default: SwiftPM's own)")
     parser.add_argument("--swift", default=os.environ.get("SWIFT", "swift"))
     args = parser.parse_args(argv)
+    if args.prepare_app_ffi:
+        try:
+            prepare_app_ffi(*args.prepare_app_ffi, args.store)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"error: could not prepare app FFI cache: {error}", file=sys.stderr)
+            return 1
+        return 0
     paths = list(args.package_path)
     env: dict[str, str] = {}
     cache_path = None

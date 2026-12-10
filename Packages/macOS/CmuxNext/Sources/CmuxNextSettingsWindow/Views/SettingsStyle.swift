@@ -1,5 +1,6 @@
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// Theme colors and compact type for the Settings window. Colors are the
 /// tokens of the window's theme scope (`SettingsTheme`); selection and hover
@@ -40,6 +41,7 @@ struct SettingsCard<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: Metrics.space2) {
             if let title {
                 Text(title).font(SettingsStyle.header).foregroundStyle(SettingsStyle.secondary)

@@ -1218,6 +1218,11 @@ cmux Home, and your final reply of each turn is posted there.
   when to stop. Each one's report reaches you as a message,
   \"[id] report\", when it finishes. `{chief} tell ID \"message\"`
   sends a running subagent more instructions. Never wait or poll for them.
+- Messages: `send(text, attachments, reply_to)` is `{chief} send --reply-to ID
+  \"text\"` (or `{chief} send \"text\"`), run from your shell; with files,
+  `{chief} send '{{\"text\": \"...\", \"reply_to\": ID, \"attachments\":
+  [\"/abs/path.png\"]}}'`. `react(id, reaction)` is `{chief} react ID like`
+  and `stop()` is `{chief} stop`.
 - Versions: `cmux version --json` (or the `version` tool, which adds
   your engine) names this `cmux` CLI, the app its
   socket reaches (name, full version with the nightly build, channel,

@@ -2081,6 +2081,13 @@ def unguarded_plist_read(version: Version, index: int) -> tuple[bool, list[int]]
     return not guarded, [j + 1 for j in window + list(range(index + 1, last + 1))]
 
 
+# default-closure-await: `name: Type = { ... await ... }` in a parameter list (a `let` or `var` with a closure value is a
+# statement, not a default argument, also one inside a closure argument of the same line). One line: a default closure
+# that awaits on a later line, or after a nested brace, is not seen.
+DEFAULT_CLOSURE_AWAIT = (r"^(?!\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:\w+\s+)*?(?:let|var)\b).*?(?<!let\s)(?<!var\s)\b\w+\s*:\s*"
+                         r"(?:(?!\b(?:let|var)\b)[^=;{])*=\s*\{[^{}]*\bawait\b")
+
+
 RULES = (
     Rule("unchecked-sendable", "`@unchecked Sendable` / `nonisolated(unsafe)` without a safety argument",
          "it switches off the data-race checker; without a written argument nobody can review it",
@@ -2163,6 +2170,20 @@ RULES = (
          "# plist-exists: <what made the file just above>",
          matcher_rule(Matcher(PLIST_PRINT, PLIST_ALLOW, unguarded_plist_read, shell_code, shell_escape_window)),
          scope=("scripts/", ".github/workflows/")),
+    Rule("default-closure-await", "An async closure that awaits, written as a default argument",
+         "the compiler copies a public function's default argument into every module that calls it, and that copy of "
+         "an async closure has lost its isolation and its hop back to the caller's actor (Swift 6.3.3 and 6.4.2 with "
+         "NonisolatedNonsendingByDefault, Debug and Release). The caller trusts a nonisolated(nonsending) callee to "
+         "return on the caller's actor and does not hop either, so a @MainActor function goes on on the cooperative "
+         "pool after the await: a data race, and a trap at the first isolation check (cmux NIGHTLY crashed at every "
+         "launch, #76652: `BrowserHostProvider.init`'s default `dial`). An internal function's default is not copied "
+         "today; the rule reads every access level, since `public` arrives later without a look at the defaults",
+         "make the parameter optional with `= nil` and build the default in the body: `self.dial = dial ?? { try await "
+         "... }` (a body is never copied); a default that is a function reference (`= Type.function`) is fine too. For "
+         "work that never runs on the caller's actor, say so in the stored type (`@concurrent`): the caller then hops "
+         "back itself",
+         "// default-closure-allow: <why this closure cannot leave its caller's actor>",
+         line_rule(DEFAULT_CLOSURE_AWAIT, "default-closure-allow:")),
     Rule("raw-observation", "A direct `withObservationTracking` outside the tracked wrappers",
          "the test that keeps a local change O(changed items) (NewTabWakesDoNotGrowWithSessionTests) counts only the "
          "trackings the wrappers arm (CmuxNextCompat `ObservationWakes`): an observer on a raw call can read the whole "
@@ -3928,7 +3949,7 @@ def owner_route(repo: Path, ranges: list, listing=None, coordinator: str | None 
         if live.is_self(how):
             out.append(f"owner: {area} is held by {who} ({how}); you hold it, nobody told")
             continue
-        fallback = live.is_fallback(how)
+        fallback = live.is_fallback(how, who)
         if fallback:
             # No live holder: the pushing lane is the area's owner (Leo: "there are no boundaries"), so the
             # coordinator standing in hears nothing (the 2026-12-03 cmux34/fix-red-compile-verify-1203 sidebar flood).

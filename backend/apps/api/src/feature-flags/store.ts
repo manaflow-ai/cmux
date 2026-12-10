@@ -29,7 +29,7 @@ import type {
  * immutable row to `feature_flag_revisions`, and invalidate the local isolate cache immediately.
  */
 
-const ISOLATE_TTL_MS = 30_000
+const ISOLATE_TTL_MS = 5_000
 
 export interface ActorMeta {
   readonly actor: string

@@ -261,13 +261,13 @@ pub(crate) async fn rekey(
     // Before a candidate is written or sent: the lock is held from here to the rename, so no
     // adoption begins in between (`promote_pending_held` asks again under it).
     let depends = holder
-        .with_lock(|lock| Ok(crate::cli::mesh_node_key::adoption_depends_held(state_dir, lock)))
+        .with_lock(|lock| Ok(crate::mesh_node_key::adoption_depends_held(state_dir, lock)))
         .map_err(|_| unwritten())?;
     if depends {
         return Err(adopted());
     }
     let private = match holder
-        .with_lock(|lock| crate::cli::mesh_node_key::read_pending_held(state_dir, lock))
+        .with_lock(|lock| crate::mesh_node_key::read_pending_held(state_dir, lock))
         .map_err(|_| unwritten())?
     {
         Some(pending) => pending,
@@ -277,7 +277,7 @@ pub(crate) async fn rekey(
                 .map_err(|_| RpcError::internal("no randomness for a new WireGuard key"))?;
             holder
                 .with_lock(|lock| {
-                    crate::cli::mesh_node_key::write_pending_held(state_dir, lock, &private)
+                    crate::mesh_node_key::write_pending_held(state_dir, lock, &private)
                 })
                 .map_err(|_| unwritten())?;
             private
@@ -286,8 +286,7 @@ pub(crate) async fn rekey(
     let public = base64::engine::general_purpose::STANDARD
         .encode(PublicKey::from(&StaticSecret::from(*private)).to_bytes());
     let drop_pending = || {
-        let _ =
-            holder.with_lock(|lock| crate::cli::mesh_node_key::drop_pending_held(state_dir, lock));
+        let _ = holder.with_lock(|lock| crate::mesh_node_key::drop_pending_held(state_dir, lock));
     };
     let path = format!("/v1/machines/credentials/{}/wg-key", machine.id);
     let indeterminate = |message: &str| {
@@ -331,9 +330,8 @@ pub(crate) async fn rekey(
     }
     // The pending key over the key file; with this daemon's transport, every other user of the
     // node key (the hub carrier) takes it in the same step (`Transport::put_key`).
-    let mut write = || {
-        holder.with_lock(|lock| crate::cli::mesh_node_key::promote_pending_held(state_dir, lock))
-    };
+    let mut write =
+        || holder.with_lock(|lock| crate::mesh_node_key::promote_pending_held(state_dir, lock));
     let promoted = match &holder {
         Holder::Transport(transport) => transport.put_key(&private, &mut write),
         Holder::Lock(_) => write(),
@@ -385,7 +383,7 @@ fn refuse_stranding(state_dir: &Path, stranded: &[String]) -> Result<(), RpcErro
 
 /// The refusal of a rekey while the cmux link's adoption depends on this machine's node key.
 fn adopted() -> RpcError {
-    let code = crate::cli::mesh_node_key::ADOPTED;
+    let code = crate::mesh_node_key::ADOPTED;
     RpcError::new(
         -32000,
         "the cmux link serves this Mac's WireGuard key, and the Macs paired with it know it by \

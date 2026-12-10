@@ -128,6 +128,15 @@ extension SidebarListView {
         if SidebarPerfCounters.timed({ patchRowsNow(patched) }) { spliceBase = nil; showModelChange(animates: !model.sections.contains(where: \.hasProvisionalRows)) }
     }
 
+    /// Whether the model's last set only closed or moved one loose row of section `id` and the list has yet to show it
+    /// (`spliceRemoval`): the list's copy of that section is the one the splice starts from, so a row patch that comes
+    /// before the reload leaves it as drawn. The splice writes the section as the model has it, the patch included.
+    func awaitsRemovalSplice(in id: SectionID) -> Bool {
+        guard let removal = model.rowRemoval, removal.to == model.sectionsRevision, removal.content == model.contentRevision,
+              spliceBase?.revision == removal.from else { return false }
+        return removal.section.id == id || removal.insertion?.section.id == id
+    }
+
     /// Patches each row in place; true when one row's height changed.
     func patchRowsNow(_ patched: [SidebarWorkspace]) -> Bool {
         spacePages.cachesTookChange(at: model.structureRevision)
@@ -151,7 +160,7 @@ extension SidebarListView {
                 let nodeID = modelRows[path.section].nodes[path.node].id
                 if sections[sectionID].map({ SidebarRowIndex.lists(ws.id, in: nodeID, node: path.node, member: path.member, in: $0.nodes) }) == true {
                     sections[sectionID]?.setRow(listed, node: path.node, member: path.member)
-                } else {
+                } else if !awaitsRemovalSplice(in: sectionID) {
                     sections[sectionID] = modelRows[path.section] // another arrangement than the shown one: as the model has it
                 }
                 // A group header draws its members' activity and unread total when
@@ -201,6 +210,7 @@ extension SidebarListView {
             }
             pendingHeights?.rows[row.key] = nil // back to the height it shows: nothing left to move for it
             displayed.setContent(content, for: row.key)
+            keepPatch(content, for: row.key) // a held drag's look keeps it (`SidebarListView+HeldDragChange`)
             reconfigure(row.key)
         }
         return heightChanged

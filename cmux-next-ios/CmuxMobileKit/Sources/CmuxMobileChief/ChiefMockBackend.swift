@@ -16,6 +16,9 @@ public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoB
     public typealias Sleep = @Sendable (Duration) async -> Void
     let engine: Engine
     public let liveFeed = ChiefLiveFeed()
+    /// The conversation every mock Chief opens: its session's id once it has opened, and the Mac
+    /// Chief's row in New Message's demo (``MacHomeFeed/seedNewMessageRows(macID:macChief:moreChiefs:)``).
+    public static let conversationID = "conv_chief_local"
 
     /// `sleep` paces Chief (pass a no-op in tests); `now` stamps messages.
     /// `quiet`: a new conversation with people (New Message's demo) — no seeded transcript,
@@ -31,7 +34,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoB
         }
         // Opt-in synthetic live state for before/after simulator captures.
         if showsLiveDemo {
-            liveFeed.update(ChiefLive(key: "conv_chief_local\u{0}\(identity.chiefID)\u{0}demo-run", step: "demo-reply",
+            liveFeed.update(ChiefLive(key: "\(ChiefMockBackend.conversationID)\u{0}\(identity.chiefID)\u{0}demo-run", step: "demo-reply",
                 text: String(repeating: "Checking the sample project and writing up the results.\n", count: 800)
                     + "The checks passed. The reply keeps its newest words in view.",
                 activity: "Checking the sample project"))
@@ -143,7 +146,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoB
     actor Engine {
         let identity: ChiefIdentity
         let sleep: Sleep
-        let conversationID = "conv_chief_local"
+        let conversationID = ChiefMockBackend.conversationID
         private var messages: [ConversationMessage] = []
         private var eventSeq = 0
         private var continuation: AsyncStream<ConversationBackendEvent>.Continuation?
