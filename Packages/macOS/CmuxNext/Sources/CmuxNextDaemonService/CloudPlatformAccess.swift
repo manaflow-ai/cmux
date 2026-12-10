@@ -15,13 +15,13 @@ public struct CloudPlatformAccess {
     /// The platform's origin (the app's Cloud configuration).
     public let platform: @MainActor () -> URL?
     /// The install's access token for the signed-in team, read only once a call is allowed.
-    public let accessToken: @MainActor () async throws -> String
+    public let accessToken: @MainActor (String?) async throws -> String
 
     public init(
         allowed: @escaping @MainActor () -> Bool,
         connection: @escaping @MainActor () -> DaemonConnection?,
         platform: @escaping @MainActor () -> URL?,
-        accessToken: @escaping @MainActor () async throws -> String
+        accessToken: @escaping @MainActor (String?) async throws -> String
     ) {
         self.allowed = allowed
         self.connection = connection
@@ -32,7 +32,9 @@ public struct CloudPlatformAccess {
     /// One Cloud environment editor request (`cloud.environment.list/get/update/create/derive`), for the composer's
     /// Environment chip and Settings alike, so both edit the same environments.
     public func run(_ request: AgentPaneCloudEnvironmentRequest) async -> [String: Any] {
-        await request.run(allowed: allowed(), connection: connection(), platform: platform(), accessToken: accessToken)
+        await request.run(allowed: allowed(), connection: connection(), platform: platform()) {
+            try await accessToken(request.team)
+        }
     }
 
     /// Settings > Environment's vault (``SettingsVault``) over the same calls: the daemon's `vault-env` op with the
@@ -43,7 +45,7 @@ public struct CloudPlatformAccess {
             guard let daemon = readConnection(), let origin = readPlatform() else { throw DaemonError.notConnected }
             return try await daemon.request(
                 VaultEnvRequest(action: action, params: params, platformOrigin: origin.absoluteString,
-                                accessToken: try await readToken()),
+                                accessToken: try await readToken(nil)),
                 timeout: .seconds(30))
         }
     }
