@@ -69,7 +69,7 @@ cat > "$stub" <<EOF
 #!/bin/bash
 set -euo pipefail
 mkdir -p "$stubdir"
-printf 'built-from-checkout\n' > "$stubdir/CCmuxAppFFI.xcframework.zip"
+printf 'built-from-checkout %s\n' "\${CMUX_NIGHTLY_APP_FFI_ARCHS:-arm64}" > "$stubdir/CCmuxAppFFI.xcframework.zip"
 git rev-parse HEAD > "$stubdir/built-head"
 sum="\$(shasum -a 256 "$stubdir/CCmuxAppFFI.xcframework.zip" | awk '{print \$1}')"
 printf 'zip %s\nchecksum %s\n' "$stubdir/CCmuxAppFFI.xcframework.zip" "\$sum"
@@ -147,4 +147,15 @@ out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=5 run)" || fail "the pin did not move: 
 # Already pinned to HEAD's FFI sources: nothing to do.
 out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=0 run)" || fail "an already current tree failed: $out"
 [[ "$out" == *"already pins cmux-app-ffi-$v2"* ]] || fail "no already line: $out"
+
+# A current published arm64 pin and a warm arm64 cache cannot satisfy a universal Release build.
+out="$(CMUX_NIGHTLY_APP_FFI_BUILD="$stub" run --universal)" || fail "the universal build failed: $out"
+universal_sum="$(pinned | awk '{print $2}')"
+[[ "$(pinned)" == "$v2 $universal_sum" && "$universal_sum" != "$built_sum" && "$universal_sum" != "$sum1" ]] \
+  || fail "the universal build used the arm64 pin or cache: $(pinned)"
+grep -qx 'built-from-checkout arm64,x86_64' "$cache.built/universal/$v2/CCmuxAppFFI.xcframework.zip" \
+  || fail "both architectures were not requested"
+out="$(run --universal)" || fail "the verified universal cache was not reused: $out"
+[[ "$(pinned)" == "$v2 $universal_sum" ]] || fail "universal cache reuse changed the pinned build"
+[[ "$(git -C "$repo" rev-parse HEAD)" == "$u2" ]] || fail "the universal pin script committed"
 echo "nightly-app-ffi-tip-pin: ok"

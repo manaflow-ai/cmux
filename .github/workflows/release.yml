@@ -136,12 +136,9 @@ jobs:
 
   # A release bundles the cmux-tui of its own commit (cx-urd.9.1), as
   # nightly-next does: the daemon published for this commit's cmux-tui tree
-  # (pin-cmux-tui.sh resolve-exact; the publishing commit may be an older
-  # commit with the same tree key, its attested manifest carries the same
-  # sha256). Every pushed branch's cmux-tui-artifacts run publishes its head's
-  # tree, so a tag cut from a pushed commit is normally published already. An
-  # unpublished tree waits up to CMUX_TUI_TREE_WAIT_SECONDS, then fails with
-  # the publish command; a release never ships another commit's daemon.
+  # (the universal resolver may select an older publisher with the same tree
+  # key). Cut tags from a tested RC so its universal manifest is already
+  # available. If the tree is missing, wait for it up to CMUX_TUI_TREE_WAIT_SECONDS.
   resolve-release-cmux-tui-client:
     if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -566,9 +563,8 @@ jobs:
       # (scripts/cmux-next/cef-manifest.json) from the ensure-cef cache. This
       # step fills the cache from the private R2 bucket with the read-only key
       # (the GitHub release with CMUX_CEF_READ_TOKEN is the fallback); only
-      # this step gets the key. x86_64 Macs get the engine only when the
-      # manifest has an x86_64 artifact. With no readable source the app ships the browser
-      # as unavailable (warned below).
+      # this step gets the key. Require both architectures for the universal
+      # browser engine.
       - name: Fetch the Chromium engine
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         env:
@@ -577,12 +573,9 @@ jobs:
           CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY }}
           CMUX_CEF_R2_ENV_FILE: /dev/null
           GH_TOKEN: ${{ secrets.CMUX_CEF_READ_TOKEN }}
-        # The x86_64 engine (a manifest "x86_64" object) lets a universal
-        # build embed both slices (embed-cef.sh); without it this prints
-        # nothing and the universal app keeps the arm64 engine.
         run: |
-          scripts/cmux-next/ensure-cef.sh --optional
-          scripts/cmux-next/ensure-cef.sh --optional --arch x86_64
+          scripts/cmux-next/ensure-cef.sh --arch arm64
+          scripts/cmux-next/ensure-cef.sh --arch x86_64
           # The remote browser host the Embed remote browser host phase puts in
           # Contents/Helpers (phone browser tabs, arm64). From R2 with the same key;
           # unavailable, the app builds without it (the phase warns). A digest
@@ -650,12 +643,21 @@ jobs:
           bash scripts/ci/nightly-steps/chief-build.sh
           bash scripts/ci/nightly-steps/app-build-mobile-host.sh
 
+      - name: Prepare the universal app FFI for release
+        if: steps.guard_release_assets.outputs.skip_all != 'true' && hashFiles('Packages/macOS/CmuxNext/app-ffi-pin.json') != ''
+        env:
+          CMUX_SWIFTPM_ARTIFACT_CACHE: ${{ github.workspace }}/.spm-cache/.package-cache/artifacts
+        run: |
+          bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh --universal
+          python3 -I scripts/ci/swiftpm_prefetch_binary_artifacts.py --prepare-app-ffi Packages/macOS/CmuxNext .spm-cache
+
       - name: Build universal app (Release)
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: |
           CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath build-universal \
             -destination 'generic/platform=macOS' \
             -clonedSourcePackagesDirPath .spm-cache \
+            -packageCachePath "$PWD/.spm-cache/.package-cache" \
             ARCHS="arm64 x86_64" \
             ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO build
@@ -729,21 +731,9 @@ jobs:
           cmux_tui_commit="$CMUX_TUI_CLIENT_COMMIT"
           [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "resolve-release-cmux-tui-client produced no commit" >&2; exit 1; }
           manifest_url="https://files.cmux.com/cmux-tui/${cmux_tui_commit}/manifest.json"
-          # Only main and rc/** pushes build an Intel cmux-tui; a tree first published from
-          # feat-cmux-next has none (cmux-next is Apple silicon only, 2026-11-12). Such a
-          # release, tag or dry run, bundles an arm64-only CLI, and "Generate Sparkle
-          # appcast" offers its item to Apple silicon only, so Intel classic installs stay
-          # on classic (plans/cmux-next/classic-handoff-go-live-RUNBOOK.md, B0b).
-          tui_arch=universal
-          if ! curl -fsSL --retry 3 "$manifest_url" \
-              | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["binaries"].get("cmux-tui-x86_64-apple-darwin") else 1)'; then
-            echo "::warning title=arm64-only CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; this release bundles an arm64-only bin/cmux and its appcast item requires arm64."
-            tui_arch=arm64
-            echo "CMUX_TUI_ARM64_ONLY=1" >> "$GITHUB_ENV"
-          fi
           ./scripts/install-cmux-tui-client.sh \
             build-universal/Build/Products/Release/cmux.app \
-            --arch "$tui_arch" \
+            --arch universal \
             --manifest-url "$manifest_url" \
             --expected-commit "$cmux_tui_commit" \
             --require-capability wireguard-hub \
@@ -772,8 +762,14 @@ jobs:
           echo "Ghostty helper architectures: $HELPER_ARCHS"
           echo "App SDK version: $SDK_VERSION"
           [[ "$APP_ARCHS" == *arm64* && "$APP_ARCHS" == *x86_64* ]]
-          [[ "$CLI_ARCHS" == *arm64* && ( "$CLI_ARCHS" == *x86_64* || -n "${CMUX_TUI_ARM64_ONLY:-}" ) ]]
+          [[ "$CLI_ARCHS" == *arm64* && "$CLI_ARCHS" == *x86_64* ]]
           [[ "$HELPER_ARCHS" == *arm64* && "$HELPER_ARCHS" == *x86_64* ]]
+          frameworks="build-universal/Build/Products/Release/cmux.app/Contents/Frameworks"
+          for lib in libcmux_app_ffi.dylib libcmux_cef_shim.dylib 'Chromium Embedded Framework.framework/Chromium Embedded Framework'; do
+            for arch in arm64 x86_64; do
+              /usr/bin/lipo "$frameworks/$lib" -verify_arch "$arch"
+            done
+          done
           # bin/cmux is the cmux-tui binary; cmux-tui and acpmux are symlinks to it.
           # The cmux-next helpers bundled after the build (see "Bundle the OptChat Chief ...").
           for helper in optchat-chief cmux-mobile-host; do
@@ -1105,14 +1101,6 @@ jobs:
           grep -q 'sparkle:edSignature' appcast.xml
           grep -q 'cmux-macos.dmg' appcast.xml
           grep -q "<sparkle:minimumSystemVersion>${SPARKLE_MINIMUM_SYSTEM_VERSION}</sparkle:minimumSystemVersion>" appcast.xml
-          # An arm64-only bin/cmux (see "Install universal Ghostty CLI helper") must not reach
-          # Intel Macs: Sparkle 2.9+ skips an item that requires arm64 there. The item's
-          # EdDSA signature covers the DMG only, so the edit keeps it valid.
-          if [ -n "${CMUX_TUI_ARM64_ONLY:-}" ]; then
-            python3 tests/test_appcast_require_arm64.py
-            python3 scripts/cmux-next/appcast-require-arm64.py appcast.xml
-            grep -q '<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>' appcast.xml
-          fi
           # Classic cmux stable (main) reads releases/latest/download/appcast-<arch>.xml
           # (UpdateFeedResolver rewrites appcast.xml for cmux's own stable feeds). The
           # universal DMG serves both architectures, so the per-arch feeds are copies of

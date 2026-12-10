@@ -2026,6 +2026,12 @@ jobs:
           MINT: ${{ steps.golden-shadow-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare the universal app FFI for RC
+        if: inputs.nightly_next_unsigned_run == '' && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'rc' && contains(needs.decide.outputs.compile_archs, 'x86_64')
+        env:
+          CMUX_SWIFTPM_ARTIFACT_CACHE: ${{ github.workspace }}/.spm-cache/.package-cache/artifacts
+        run: bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh --universal
+
       - name: Build nightly app (Release)
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         env:
