@@ -159,7 +159,7 @@ impl Mux {
         let stated = self
             .personal_stated
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .map(|stated| stated.revision);
         let Some(stated) = stated else { return };
@@ -176,8 +176,7 @@ impl Mux {
     /// registry lock. The stated state is held across the read and the emit,
     /// so events leave in the order of the states they state.
     pub(crate) fn emit_personal_changed(&self, personal_revision: u64) {
-        let mut stated =
-            self.personal_stated.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut stated = self.personal_stated.lock().unwrap_or_else(PoisonError::into_inner);
         let stepped = self.personal_snapshot().and_then(|now| step(stated.as_ref(), &now));
         let (personal_revision, delta) = match stepped {
             // The state the last event stated, again (a commit that also passed `emit_personal_changed_if_moved`):
