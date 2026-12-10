@@ -22,21 +22,26 @@ let url = URL(string: opt("url", ""))!
 let framesDir = opt("frames", "")
 let gestures = Int(opt("gestures", "12"))!
 let lastAnswer = "Answer \(opt("turns", "40")):"
+// --target toolbar (Leo, 2026-12-10: "the post-highlight Add to chat thing it needs to also follow"): the
+// selection is kept and its Add to chat toolbar sampled in place of the marker.
+let target = opt("target", "marker")
+let sampled = target == "toolbar" ? ".cv-annotation-toolbar" : ".cv-annotation-marker"
 func say(_ line: String) { print(line); fflush(stdout) }
 func fail(_ why: String) -> Never { FileHandle.standardError.write("annotation-scroll: \(why)\n".data(using: .utf8)!); exit(2) }
 
 let pageScript = """
 (() => {
+  const TARGET = "\(sampled)";
   window.__sample = () => {
     const w = { frames: [], on: true, restyles: 0 };
     window.__sampled = w;
-    const markers = new MutationObserver((records) => { for (const r of records) if (r.target.closest && r.target.closest(".cv-annotation-marker")) w.restyles++; });
+    const markers = new MutationObserver((records) => { for (const r of records) if (r.target.closest && (r.target.closest(TARGET) || r.target.closest(".cv-annotation-toolbar-anchor"))) w.restyles++; });
     markers.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["style"] });
     w.stop = () => markers.disconnect();
     let last = performance.now();
     const tick = (now) => {
       const s = document.querySelector(".acpmux-scroll");
-      const m = document.querySelector(".cv-annotation-marker");
+      const m = document.querySelector(TARGET);
       const d = document.querySelector("#annotation-scroll-ref");
       const mr = m && m.getBoundingClientRect();
       const dr = d && d.getBoundingClientRect();
@@ -110,6 +115,17 @@ let pageScript = """
       await new Promise((r) => setTimeout(r, 300));
       const button = document.querySelector('.cv-annotation-toolbar__button');
       if (!button) return 'no toolbar';
+      if ("\(target)" === 'toolbar') {
+        // The reference dot: in the row, at the toolbar's centre, moved by the scroller as it moves the words.
+        const own = document.querySelector('.cv-annotation-toolbar').getBoundingClientRect();
+        const rb = row.getBoundingClientRect();
+        const dot = document.createElement('div');
+        dot.id = 'annotation-scroll-ref';
+        Object.assign(dot.style, { position: 'absolute', width: '6px', height: '6px', borderRadius: '3px', background: '#ff2a2a',
+          left: (own.left + own.width / 2 - rb.left - 3) + 'px', top: (own.top + own.height / 2 - rb.top - 3) + 'px', zIndex: 9, pointerEvents: 'none' });
+        row.appendChild(dot);
+        return 'ok';
+      }
       button.click();
       await new Promise((r) => setTimeout(r, 300));
       row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));

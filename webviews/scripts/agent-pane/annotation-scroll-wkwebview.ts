@@ -1,5 +1,6 @@
 // Leo, 2026-12-09: "this annotation thing is it possible to make it follow hte scroll a little more without
 // regressing perf? would it be doable with swift?"
+// Leo, 2026-12-10: "the post-highlight Add to chat thing it needs to also follow": ANNOTATION_SCROLL_TARGET=toolbar.
 //
 // A reply annotation's marker while the chat scrolls, in a real WKWebView (macOS only, no Playwright): the
 // papercut chat (TURNS finished turns, a stand-in acpmux), driven by
@@ -45,6 +46,8 @@ for (const stream of ["off", "on"])
     });
     let thinking: ReturnType<typeof setInterval> | undefined;
     const argv = [driver, "--url", pane.address(), "--stream", stream, "--turns", String(turns)];
+    // ANNOTATION_SCROLL_TARGET=toolbar: the selection's Add to chat toolbar in place of the marker.
+    if (process.env.ANNOTATION_SCROLL_TARGET) argv.push("--target", process.env.ANNOTATION_SCROLL_TARGET);
     if (framesRoot && run === 0) argv.push("--frames", `${framesRoot}/${label}-stream-${stream}`);
     const child = Bun.spawn(argv, { stdout: "pipe", stderr: "inherit" });
     const decoder = new TextDecoder();
