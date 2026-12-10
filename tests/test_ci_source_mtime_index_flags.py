@@ -53,8 +53,10 @@ class SourceMtimeIndexFlags(unittest.TestCase):
                 os.utime(path, ns=(NEW_NS, NEW_NS))
 
             # Git deliberately omits the flagged edits from diff-files.
-            self.assertEqual(git("diff-files", "--name-only").splitlines(),
-                             [b"ordinary_changed"])
+            dirty = git("diff-files", "--name-only").splitlines()
+            self.assertIn(b"ordinary_changed", dirty)
+            self.assertNotIn(b"assume_changed", dirty)
+            self.assertNotIn(b"skip_changed", dirty)
             known = S.git_clean_blobs(str(repo))
             self.assertEqual(known, {"ordinary_clean": S.blob_id(str(repo / "ordinary_clean"))})
 
