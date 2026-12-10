@@ -1,4 +1,5 @@
 @testable import CmuxNextApp
+import CmuxNextAppCore
 import CmuxNextBridge
 @testable import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -12,7 +13,7 @@ import Testing
 /// stand-in of a later create, placed at the top of the row before it, drew there too: a pile of new rows above the
 /// group's header, which then moved into the group as one block when the place came. The listed workspace now waits,
 /// with its stand-in drawn where it will rest, until the shown document places it (bounded: one the document never
-/// places lists its own row after `PendingWorkspaceRows.adoptWaitLimit`).
+/// places lists its own row after `ListedCreatePlaceWaits.limit`).
 @MainActor @Suite(.serialized)
 struct ListedCreateWaitsForItsPlaceTests {
     static let session = "s-local"
@@ -118,6 +119,18 @@ struct ListedCreateWaitsForItsPlaceTests {
             .group(SidebarGroup(id: GroupID("itm_gm"), name: "G", workspaces: [Self.ws("ws-new"), Self.ws("ws-member")])), .workspace(Self.ws("ws-loose")),
         ])]
         #expect(Self.place(of: "ws-new", in: rows.listing(placed, in: "w1", machines: machines, doc: doc)) == "group/ws-new")
+    }
+
+    @Test func aCreateTheDocumentNeverPlacesListsItsOwnRowAfterTheLimit() {
+        let machines = Self.machines(["ws-member", "ws-loose", "ws-new"])
+        let doc = Self.document(Self.projection(members: ["ws-member"]))
+        let rows = Self.rows(current: "ws-member")
+        var now = ContinuousClock.now
+        rows.placeWaits.now = { now }
+        #expect(Self.place(of: "ws-new", in: rows.listing(Self.listed(newFirst: true), in: "w1", machines: machines, doc: doc)) == nil)
+        now = now + ListedCreatePlaceWaits.limit + .milliseconds(1)
+        #expect(Self.place(of: "ws-new", in: rows.listing(Self.listed(newFirst: true), in: "w1", machines: machines, doc: doc)) == "0",
+                "a create the document never places stayed hidden")
     }
 
     @Test func noDocumentShownKeepsTheListedRow() {
