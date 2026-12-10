@@ -1519,11 +1519,14 @@ def remote_apply(args) -> int:
             else:
                 sha = args.sha
             out["sha"] = sha
-            clean = [] if getattr(args, "allow_clean", False) else needs_clean(
-                [f for _, f in changed_files(p, state["built_sha"], sha)])
+            # A change to build config (Package.swift, the project, ...) takes the slot's full rebuild, never a refusal:
+            # no subcommand set allow_clean, so `push --rebuild` of a lane that moved Package.swift read "needs a clean
+            # build" and the slot stayed wedged until someone hand-edited it (2026-12-10). Leo (2026-12-06): "stop
+            # needing this ceremony all the time". The JSON keeps mode=clean, the files, and phases.build's seconds.
+            clean = needs_clean([f for _, f in changed_files(p, state["built_sha"], sha)])
             if clean:
-                out.update(needs_clean=clean[:10], mode="clean", error=f"needs a clean build: {', '.join(clean[:3])}")
-                raise CleanBuild()
+                out.update(mode="clean", clean_files=clean[:10])
+                log(f"slot-{args.slot}: {', '.join(clean[:3])} changed: a full rebuild")
             if args.background:
                 os.environ["LOOP_BACKGROUND"] = "1"
             old_pins = git(p, "ls-tree", "HEAD", "ghostty", "ghostty-next", "homebrew-cmux", check=False)
@@ -1534,7 +1537,7 @@ def remote_apply(args) -> int:
             out["sha"] = sha
             phases["checkout"] = round(time.monotonic() - t, 2)
             rows = changed_files(p, state["built_sha"], sha)
-            rung = "rebuild" if args.rebuild else classify(rows)
+            rung = "rebuild" if args.rebuild or out.get("clean_files") else classify(rows)
             if rung == "swift-live" and state.get("build") != "live":
                 rung = "rebuild"  # a Debug slot has no live code build to patch
             # Rust edits since the build ride with Swift ones only by a rebuild.
@@ -1599,7 +1602,7 @@ def remote_apply(args) -> int:
             out["error"] = str(e)[-2000:]
         out["total_s"] = out["seconds"] = round(time.monotonic() - T, 2)
         out["mode"] = out.get("mode") or MODES.get(out.get("rung") or "", "incremental")
-        state["last"] = {k: out.get(k) for k in ("sha", "rung", "ok", "phases", "total_s", "error")}
+        state["last"] = {k: out.get(k) for k in ("sha", "rung", "mode", "ok", "phases", "total_s", "error")}
         state["last"]["ts"] = time.time()
         state["last"]["owner"] = getattr(args, "owner", None) or args.branch
         state["health"] = out.get("health")
@@ -2390,7 +2393,7 @@ def remote_release(args) -> int:
     return 0
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="loop", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="verb", required=True)
 
@@ -2546,8 +2549,11 @@ def main() -> int:
     s.add_argument("--out")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_shot)
+    return ap
 
-    args = ap.parse_args()
+
+def main() -> int:
+    args = build_parser().parse_args()
     try:
         return args.fn(args)
     except SlotBusy as e:
