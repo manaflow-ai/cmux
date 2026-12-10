@@ -178,7 +178,12 @@ final class ConversationScrollKnob: NSObject {
     /// offset at once (the layout pass that follows places it again).
     func scrolled(byFinger: Bool) {
         guard isOn else { return }
-        if byFinger { show() }
+        if byFinger {
+            show()
+            // It goes a moment after the last move, whatever ends the scroll (`rested` says so
+            // where the scroll view reports its rest; not every end of a scroll is reported).
+            if drag == nil { fadeLater(after: Self.rest, taking: Self.fade) }
+        }
         place()
     }
 
@@ -233,6 +238,10 @@ final class ConversationScrollKnob: NSObject {
     @objc private func fadeNow() {
         fadeWaits = false
         guard drag == nil else { return }
+        if let list, list.isTracking || list.isDragging || list.isDecelerating {
+            // A finger still holds the list, or it coasts: the indicator stays, as the system's does.
+            return fadeLater(after: Self.rest, taking: fadeTakes)
+        }
         hide(animated: true)
     }
 

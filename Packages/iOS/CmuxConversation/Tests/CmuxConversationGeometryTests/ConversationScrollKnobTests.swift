@@ -45,6 +45,29 @@ import Testing
 
     // MARK: The bar
 
+    /// The system's own bar, as measured on an iPhone 17 Pro for a conversation about ten screens
+    /// long (content 9,049.26 pt in a scroll view 874 pt tall, 224 pt of it under the header and
+    /// 142.04 pt under the composer, on a track 518.67 pt long): 47.67 pt long, and its top at
+    /// 227, 279.33, 331.67, 384 and 692 pt for the offsets below. The length counts the room
+    /// under the bars in the screen and in the content alike.
+    @Test func theBarIsAsLongAsTheSystemsForAShortConversation() {
+        let content: CGFloat = 9049.2552, bounds: CGFloat = 874, above: CGFloat = 224, below: CGFloat = 142.0433
+        let track: CGFloat = 518.6667, trackTop: CGFloat = 224
+        let measured: [(offset: CGFloat, top: CGFloat)] = [(-224, 227), (737.3333, 279.3333), (1698.6667, 331.6667), (2660, 384), (8317.3333, 692)]
+        for stop in measured {
+            let top = stop.offset + above
+            let bottom = stop.offset + bounds - below
+            let geometry = ConversationScrollKnobGeometry(
+                before: top, after: content - bottom, visible: bottom - top, all: content, track: track, margin: above + below
+            )
+            // The system draws on whole pixels: a third of a point here.
+            #expect(abs(geometry.bar.length - 47.6667) < 0.34, "length \(geometry.bar.length) at \(stop.offset)")
+            #expect(abs(trackTop + geometry.bar.top - stop.top) < 0.34, "top \(trackTop + geometry.bar.top) at \(stop.offset)")
+        }
+        // Without the room under the bars the bar would be at its shortest: 29 pt asked for.
+        #expect(ConversationScrollKnobGeometry(before: 0, after: 8541, visible: 507.96, all: content, track: track).bar.length == 36)
+    }
+
     @Test func theBarRunsFromOneEndOfItsTrackToTheOther() {
         var geometry = ConversationScrollKnobGeometry(before: 0, after: 9300, visible: 700, all: 10000, track: 640)
         #expect(geometry.scrolls)

@@ -25,14 +25,19 @@ public struct ConversationScrollKnobGeometry: Equatable, Sendable {
     /// How far the content is pulled past an end, in points: negative past the conversation's
     /// first message, positive past its newest.
     public var over: CGFloat = 0
+    /// The scroll view's room above and below the content (under the header and the composer),
+    /// added up. The system indicator's length is the scroll view's whole height over the
+    /// content with that room, so it counts in both.
+    public var margin: CGFloat = 0
 
-    public init(before: CGFloat = 0, after: CGFloat = 0, visible: CGFloat = 0, all: CGFloat = 0, track: CGFloat = 0, over: CGFloat = 0) {
+    public init(before: CGFloat = 0, after: CGFloat = 0, visible: CGFloat = 0, all: CGFloat = 0, track: CGFloat = 0, over: CGFloat = 0, margin: CGFloat = 0) {
         self.before = before
         self.after = after
         self.visible = visible
         self.all = all
         self.track = track
         self.over = over
+        self.margin = margin
     }
 
     /// The shortest the bar gets, its gap to each end of the track, and the shortest it is
@@ -53,7 +58,8 @@ public struct ConversationScrollKnobGeometry: Equatable, Sendable {
 
     public var length: CGFloat {
         let room = max(Self.shortest, track - Self.pad * 2)
-        return all > 0 ? min(max(Self.shortest, (track - Self.pad * 2) * visible / all), room) : Self.shortest
+        let margin = max(0, margin)
+        return all > 0 ? min(max(Self.shortest, (track - Self.pad * 2) * (visible + margin) / (all + margin)), room) : Self.shortest
     }
 
     /// How far the bar's top travels from the first message to the newest.
@@ -595,8 +601,8 @@ public struct ConversationScrollKnobModel: Sendable {
 
     /// The indicator for a screen that shows the content from `top` to `bottom` (the content's
     /// own coordinates), on a track `track` long.
-    public func geometry(top: CGFloat, bottom: CGFloat, track: CGFloat) -> ConversationScrollKnobGeometry {
-        var geometry = ConversationScrollKnobGeometry(track: track)
+    public func geometry(top: CGFloat, bottom: CGFloat, track: CGFloat, margin: CGFloat = 0) -> ConversationScrollKnobGeometry {
+        var geometry = ConversationScrollKnobGeometry(track: track, margin: margin)
         let content = window.contentHeight
         if weighsBlocks, window.isUsable, marks.count == window.seqs.count {
             let all = (marks.last ?? 0) + trail

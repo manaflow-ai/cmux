@@ -159,7 +159,7 @@ extension ConversationViewController {
         let inset = collectionView.adjustedContentInset
         let top = collectionView.contentOffset.y + inset.top
         let bottom = collectionView.contentOffset.y + collectionView.bounds.height - inset.bottom
-        return model.geometry(top: top, bottom: bottom, track: track.length)
+        return model.geometry(top: top, bottom: bottom, track: track.length, margin: inset.top + inset.bottom)
     }
 
     /// A scroll callback: the indicator shows while a finger scrolls, or the scroll coasts.
