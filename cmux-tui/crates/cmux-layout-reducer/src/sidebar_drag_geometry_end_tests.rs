@@ -198,3 +198,59 @@ fn the_lists_first_row_under_a_pinned_group_joins_it_as_under_any_group() {
         assert_eq!(end.place(drag.moved(96.0, X)), "under", "{end:?}");
     }
 }
+
+/// The pinned side of the mirror: the last pinned row, right under the pinned group that ends the pinned rows
+/// with it, is pressed, carried up into the group and brought back. The row under its slot is the list's first,
+/// which takes no pinned row, so the place under the group has one name, "after the group", and the point the
+/// rule looks for it at is on a row that refuses the drop.
+///
+/// It keeps its own place for a press's travel (7 points), is the group's last after that, and is after the
+/// group again once brought back clear of the last member (92), as the list's first row is first in the list.
+#[test]
+fn the_last_pinned_row_under_a_pinned_group_carried_in_and_back_is_after_the_group_again() {
+    let listed = [
+        ("p", BAND, SlotKind::Row, None),
+        ("g", BAND, SlotKind::Group, None),
+        ("m1", BAND, SlotKind::Row, Some("g")),
+        ("m2", BAND, SlotKind::Row, Some("g")),
+        ("w", LIST, SlotKind::Row, None),
+        ("n", LIST, SlotKind::Group, None),
+        ("n1", LIST, SlotKind::Row, Some("n")),
+    ];
+    let mut table = HashMap::new();
+    let mut slots = Vec::new();
+    for (index, (key, section, kind, parent)) in listed.into_iter().enumerate() {
+        // A pinned row: any place among the pinned rows and in their groups, none in the list.
+        let takes = if section == BAND {
+            acc(true, kind == SlotKind::Group, true, None)
+        } else {
+            acc(false, false, false, Some("pinned"))
+        };
+        table.insert(key.to_owned(), takes);
+        let mut row = slot(key, kind, parent, index as f64 * (H + S), H);
+        row.section = section.to_owned();
+        slots.push(row);
+    }
+    let home = at(BAND, after("g", None));
+    let last = at(BAND, after("m2", Some("g")));
+    let mut geometry = Geometry::new(&slots, table);
+    geometry.outline = Some(flat_outline());
+    geometry.home = Some(home.clone());
+    let place = |drop: Option<&Target>| match drop {
+        Some(drop) if *drop == home => "under",
+        Some(drop) if *drop == last => "last",
+        Some(_) => "else",
+        None => "none",
+    };
+    let places = |drops: &[Option<Target>]| -> Vec<&'static str> {
+        drops.iter().map(|drop| place(drop.as_ref())).collect()
+    };
+    let mut drag = Drag::held(&geometry, home.clone());
+    assert_eq!(drag.top, 96.0);
+    let up = runs(&places(&drag.walk(89.0, X)));
+    assert_eq!(up, [("under", 7)]);
+    assert_eq!(place(drag.moved(88.0, X)), "last");
+    let back = runs(&places(&drag.walk(96.0, X)));
+    assert_eq!(back.last(), Some(&("under", 5)), "{back:?}");
+    assert_eq!(drag.moved(96.0, X), Some(&home));
+}
