@@ -1,5 +1,7 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextHome
+import CmuxNextHomeModel
 import UniformTypeIdentifiers
 
 /// The Chief's avatar in the settings card: its picture (or text) in a disc;
@@ -113,15 +115,26 @@ final class HomeChiefAvatarButton: NSButton {
         return true
     }
 
-    /// The picture fills the disc; letters sit centered on the theme's fill, and an emoji (or any
-    /// other face that is not letters or digits) fills the disc itself, with no fill behind it.
+    /// The letters drawn as the header's monogram; nil for a picture or an emoji.
+    private(set) var monogram: String?
+
+    /// The picture fills the disc; letters draw as the header's monogram (``HomeChiefAvatar/monogramImage(_:side:light:)``,
+    /// one face in the header and here), and an emoji (or any other face that is not letters or digits)
+    /// fills the disc itself, with no fill behind it.
     func show(picture: NSImage?, text: String?) {
-        image = picture
-        imagePosition = picture == nil ? .noImage : .imageOnly
-        title = picture == nil ? (text ?? "") : ""
+        monogram = picture == nil ? text.flatMap { face in face.isEmpty || !face.allSatisfy { $0.isLetter || $0.isNumber } ? nil : face } : nil
+        image = picture ?? monogramImage()
+        imagePosition = image == nil ? .noImage : .imageOnly
+        title = image == nil ? (text ?? "") : ""
         font = showsEmoji ? Typography.system(size: size * Self.emojiScale, weight: TypeScale.regular)
             : Self.monogramFont(for: size)
         applyTheme()
+    }
+
+    /// The monogram at the disc's size in this view's appearance; nil without one.
+    private func monogramImage() -> NSImage? {
+        let light = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) != .darkAqua
+        return monogram.flatMap { HomeChiefAvatar.monogramImage($0, side: size, light: light) }
     }
 
     /// Text that is not a monogram (an emoji, a flag, a symbol) and so draws picture-sized.
@@ -136,15 +149,17 @@ final class HomeChiefAvatarButton: NSButton {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        if monogram != nil { image = monogramImage() }
         applyTheme()
     }
 
     private func applyTheme() {
         let scale = window?.backingScaleFactor ?? 2
+        let bare = showsEmoji || monogram != nil  // the face draws its own disc
         performWithTheme {
             layer?.backgroundColor = image == nil && !showsEmoji ? Palette.hoverFill.cgColor : nil
-            layer?.borderWidth = showsEmoji ? 0 : Metrics.lineWidth(1 / scale)
-            layer?.borderColor = showsEmoji ? nil : Palette.paneBorder.cgColor
+            layer?.borderWidth = bare ? 0 : Metrics.lineWidth(1 / scale)
+            layer?.borderColor = bare ? nil : Palette.paneBorder.cgColor
             contentTintColor = Palette.textPrimary
         }
     }

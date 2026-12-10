@@ -69,7 +69,7 @@ import Testing
             #expect(memberText == looseText, "\(id.rawValue): title starts at \(memberText), ungrouped at \(looseText)")
         }
         // The header bar starts on its members' pill edge, the ungrouped rows' too (Lawrence 2026-12-06), its name on
-        // their text column; its rail sits inside that edge (`SidebarGroupLineLayoutTests`).
+        // their text column; its rail runs in its lane beside that edge (`SidebarGroupRailLaneTests`).
         let header = try #require(list.rowViews[.group(Self.group)] as? GroupHeaderRowView)
         #expect(header.frame.minX == loose.frame.minX && header.frame.maxX == loose.frame.maxX,
                 "header spans \(header.frame.minX)...\(header.frame.maxX), rows \(loose.frame.minX)...\(loose.frame.maxX)")
@@ -116,10 +116,11 @@ import Testing
         }
     }
 
-    /// The members' line stays (the group's mark) and sits inside the pill edge its rows share with their header: it
-    /// never pushes them in, and it draws over their fills, so no row's fill covers it.
+    /// The members' line stays (the group's mark) and runs in its lane beside the pill edge its rows share with their
+    /// header: it never pushes them in, no row's fill is under it (`SidebarGroupRailLaneTests`), and it sits above the
+    /// rows, so nothing a row draws covers it.
     @Test(arguments: [GroupTint.palette(.blue), .none])
-    func theMembersLineRunsInsideTheRowsEdgeOverTheirFills(tint: GroupTint) throws {
+    func theMembersLineRunsBesideTheRowsEdge(tint: GroupTint) throws {
         let (sidebar, window) = Self.sidebar(selected: Self.leadID, tint: tint)
         defer { window.close() }
         let list = sidebar.list
@@ -131,14 +132,15 @@ import Testing
         for id in [Self.leadID, Self.otherID] {
             let member = try Self.row(sidebar, id)
             #expect(rail.minX == member.frame.minX + SidebarStyle.groupRailOffset(), "\(tint): the rail \(rail) left \(id.rawValue)'s edge \(member.frame)")
+            #expect(rail.maxX < member.frame.minX, "\(tint): the rail \(rail) runs over \(id.rawValue)'s fill \(member.frame)")
             let order = list.subviews
             #expect(try #require(order.firstIndex { $0 === member }) < #require(order.firstIndex { $0 === shownView }),
                     "\(tint): \(id.rawValue)'s fill covers the rail")
         }
     }
 
-    /// Lifting the group keeps the line on its rows on the card: neither the line nor the rows move sideways and no
-    /// member's fill covers the line.
+    /// Lifting the group keeps the line beside its rows on the card, which grows over the line's lane: neither the line
+    /// nor the rows move sideways and no member's fill covers the line.
     @Test(arguments: [GroupTint.palette(.blue), .none])
     func aLiftedGroupKeepsItsLineBesideItsRows(tint: GroupTint) throws {
         let (sidebar, window) = Self.sidebar(selected: Self.leadID, tint: tint)
@@ -154,8 +156,10 @@ import Testing
         }
         let lift = try #require(list.subviews.first { $0 is DragLiftView })
         let rail = line.blockRailLine?.frame ?? line.frame
-        #expect(lift.frame.minX == rail.minX - SidebarStyle.groupRailOffset(),
-                "\(tint): the card starts at its header's edge \(lift.frame.minX), the rail \(SidebarStyle.groupRailOffset()) pt in at \(rail.minX)")
+        let headerX = list.frame(for: header).minX
+        #expect(rail.minX == headerX + SidebarStyle.groupRailOffset(), "\(tint): the rail \(rail) left its lane beside the header at \(headerX)")
+        #expect(lift.frame.minX == min(rail.minX, headerX),
+                "\(tint): the card starts at \(lift.frame.minX), its header at \(headerX), its rail at \(rail.minX)")
         let block = try #require(Self.descendant(of: lift) { $0 is SidebarLiftBlockView })
         let members = block.subviews.compactMap { $0 as? WorkspaceRowView }
         let lines = block.subviews.compactMap { $0 as? GroupLineView }
