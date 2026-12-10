@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48558797953",
+  "recorded_at": "2026-12-10T13:52:23Z",
+  "reason": "cmux-tui 32753fde8ca3 changes the image's cmux-tui (pinned 24078fc59e0d)",
+  "dry_run": false,
+  "cmux_tui": "32753fde8ca387d2b2cce6343bdb32fa08ca35e7",
+  "fixes": [
+    {
+      "sha": "32753fde8ca387d2b2cce6343bdb32fa08ca35e7",
+      "mergedAt": "2026-12-10T05:06:17-08:00",
+      "subject": "acpmux: an updated harness shows its new reasoning levels at once (#79413)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T13:52:23Z",
+    "snapshot_id": "sh-6bea993856244635999d2dd20622a3fe",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48558797953): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "90b3e714483912ee040f26f9a288de4a082f2654",
+    "image": "cloud-native-auto-32753fde-48558797953-1",
+    "revision": "ci-48558797953-1",
+    "at": "2026-12-10T13:52:23Z"
+  },
+  "rolled_back": false
+}
