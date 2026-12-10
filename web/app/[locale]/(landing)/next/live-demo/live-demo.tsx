@@ -370,7 +370,7 @@ function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
                 <div
                   key={layer.id}
                   className={`cm-art-layer${p.effectiveBackground === layer.id ? " on" : ""}`}
-                  style={{ backgroundImage: layer.id === "desktop" ? "var(--next-wall)" : `url(${layer.image})` }}
+                  style={{ backgroundImage: layer.backgroundImage }}
                   aria-hidden="true"
                 />
               ))}

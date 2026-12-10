@@ -27,8 +27,8 @@ export type BackgroundPreset = {
   title: string;
   section: "Background" | "Art";
   thumb?: string;
-  /** The picture painted inside the window; defaults to `thumb`. */
-  layer?: string;
+  /** CSS background image when the wallpaper follows the page theme. */
+  backgroundImage?: string;
 };
 
 export const DEMO_BACKGROUNDS: BackgroundPreset[] = [
@@ -37,7 +37,7 @@ export const DEMO_BACKGROUNDS: BackgroundPreset[] = [
     id: "desktop",
     title: "Desktop Wallpaper",
     section: "Background",
-    layer: "/next/live/bierstadt-storm-rockies.avif",
+    backgroundImage: "var(--next-wall)",
   },
   { id: "none", title: "None", section: "Background" },
   {
@@ -69,8 +69,8 @@ export const DEMO_BACKGROUNDS: BackgroundPreset[] = [
 // Every background paints its own layer inside the window, so the window
 // never shows the page (and the faded edges of its painting) through it.
 export const ART_OVERLAY_LAYERS = DEMO_BACKGROUNDS.flatMap((b) => {
-  const image = b.layer ?? b.thumb;
-  return image ? [{ id: b.id, image }] : [];
+  const backgroundImage = b.backgroundImage ?? (b.thumb && `url(${b.thumb})`);
+  return backgroundImage ? [{ id: b.id, backgroundImage }] : [];
 });
 
 // `strokeWidth` is in the 24-unit box of the Lucide glyphs beside it, so it draws as thin as they do.
