@@ -41,6 +41,97 @@ fn race() -> Race {
 }
 
 #[test]
+fn race_update_time_advances_with_equal_or_backward_clocks() {
+    for (previous, now, expected) in [
+        (100, 99, 101),
+        (100, 100, 101),
+        (100, 150, 150),
+        (u64::MAX - 1, 0, u64::MAX),
+        (u64::MAX, 0, u64::MAX),
+    ] {
+        assert_eq!(next_race_update(previous, now), expected);
+    }
+}
+
+#[tokio::test]
+async fn race_mutations_advance_time_after_the_clock_moves_backward() {
+    let hub = memory_hub();
+    let parent = hub.insert_test_session(test_meta("parent", "idle", None));
+    let mut initial = race();
+    let previous = u64::MAX - 10;
+    initial.updated_at = previous;
+    initial.state = "running".into();
+    initial.candidates.clear();
+    let id = initial.id.clone();
+    parent.meta.lock().unwrap().races = Arc::new(vec![initial]);
+    hub.save_meta(&parent);
+
+    let reviewing = hub.race_update(&parent, &id, |r| r.state = "reviewing".into()).unwrap();
+    assert_eq!(reviewing.state, "reviewing");
+    assert_eq!(reviewing.updated_at, previous + 1);
+
+    let progress =
+        hub.race_progress(&parent, &id, |r| r.reason = Some("review started".into())).unwrap();
+    assert_eq!(progress.reason.as_deref(), Some("review started"));
+    assert_eq!(progress.updated_at, previous + 2);
+
+    let cancelled: Race =
+        serde_json::from_value(hub.race_cancel(&parent, &id).await.unwrap()).unwrap();
+    assert_eq!(cancelled.state, "cancelled");
+    assert!(!cancelled.cleanup_pending);
+    // Cancelling and finishing cleanup are separate persisted mutations.
+    assert_eq!(cancelled.updated_at, previous + 4);
+    assert_eq!(hub.store.load("parent").unwrap().unwrap().races.as_ref(), &vec![cancelled.clone()]);
+
+    let ignored = hub.race_update(&parent, &id, |r| r.state = "running".into()).unwrap();
+    assert_eq!(ignored, cancelled, "an inactive race ignores late active-state updates");
+    let progress =
+        hub.race_progress(&parent, &id, |r| r.reason = Some("cleanup verified".into())).unwrap();
+    assert_eq!(progress.reason.as_deref(), Some("cleanup verified"));
+    assert_eq!(progress.updated_at, previous + 5);
+    let cancelled_again: Race =
+        serde_json::from_value(hub.race_cancel(&parent, &id).await.unwrap()).unwrap();
+    assert_eq!(cancelled_again, progress, "finished cancellation changes nothing on retry");
+}
+
+#[test]
+fn imported_race_mutations_advance_time_once_per_changed_record() {
+    let previous = u64::MAX - 10;
+    for (state, owner_authorized, local, cleanup_pending) in [
+        ("running", false, false, false),
+        ("reviewing", false, false, false),
+        ("cancelled", true, false, false),
+        ("completed", false, true, false),
+        ("cancelled", false, false, true),
+    ] {
+        let mut initial = race();
+        initial.updated_at = previous;
+        initial.state = state.into();
+        initial.owner_authorized = owner_authorized;
+        initial.local = local;
+        initial.cleanup_pending = cleanup_pending;
+        let was_active = initial.active();
+        let mut races = Arc::new(vec![initial]);
+
+        settle_imported(&mut races);
+        let imported = races.first().unwrap();
+        assert_eq!(imported.updated_at, previous + 1);
+        assert!(!imported.owner_authorized && !imported.local && !imported.cleanup_pending);
+        assert_eq!(imported.state, if was_active { "failed" } else { state });
+        if was_active {
+            assert_eq!(
+                imported.reason.as_deref(),
+                Some("moved from another machine before it finished; not resumed")
+            );
+        }
+
+        let settled = races.clone();
+        settle_imported(&mut races);
+        assert_eq!(races, settled, "already-settled imports do not change their timestamp");
+    }
+}
+
+#[test]
 fn a_candidate_hint_leads_its_own_prompt_and_never_reaches_the_reviewer() {
     let mut race = race();
     race.candidates[0].target.hint = Some("Write the failing test first.".into());

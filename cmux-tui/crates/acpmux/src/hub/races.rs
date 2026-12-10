@@ -6,6 +6,11 @@ use std::collections::BTreeMap;
 
 pub use crate::race_records::{Candidate, Race, Target};
 
+// Preserve mutation order when wall time repeats or moves backward.
+fn next_race_update(previous: u64, now: u64) -> u64 {
+    now.max(previous.saturating_add(1))
+}
+
 impl Hub {
     pub fn race_get(&self, parent: &Session, id: &str) -> Result<Race, RpcError> {
         parent
@@ -37,7 +42,7 @@ impl Hub {
                 .ok_or_else(|| RpcError::invalid_params("race not found"))?;
             if race.active() {
                 change(race);
-                race.updated_at = now_ms();
+                race.updated_at = next_race_update(race.updated_at, now_ms());
             }
             race.clone()
         };
@@ -63,7 +68,7 @@ impl Hub {
                 .find(|r| r.id == id)
                 .ok_or_else(|| RpcError::invalid_params("race not found"))?;
             change(race);
-            race.updated_at = now_ms();
+            race.updated_at = next_race_update(race.updated_at, now_ms());
             race.clone()
         };
         self.save_meta_answered(parent)?;
@@ -643,7 +648,7 @@ impl Hub {
                 race.state = "cancelled".into();
                 race.reason = Some("Cancelled; worktrees retained for recovery".into());
                 race.cleanup_pending = true;
-                race.updated_at = now_ms();
+                race.updated_at = next_race_update(race.updated_at, now_ms());
             }
             race.clone()
         };
@@ -707,6 +712,9 @@ pub(super) fn settle_imported(races: &mut Arc<Vec<Race>>) {
         return;
     }
     for race in Arc::make_mut(races) {
+        if !race.owner_authorized && !race.local && !race.active() && !race.cleanup_pending {
+            continue;
+        }
         race.owner_authorized = false;
         race.local = false;
         if race.active() {
@@ -714,6 +722,7 @@ pub(super) fn settle_imported(races: &mut Arc<Vec<Race>>) {
             race.reason = Some("moved from another machine before it finished; not resumed".into());
         }
         race.cleanup_pending = false;
+        race.updated_at = next_race_update(race.updated_at, now_ms());
     }
 }
 
