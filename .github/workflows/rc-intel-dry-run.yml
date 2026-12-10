@@ -1,0 +1,97 @@
+name: RC Intel dry run
+
+# Leo, 2026-12-10: "make sure it's only for the release candiddate and its workflow an making it good without
+# actually releasing. just... make sure we can compile aon intel mac and the stuff is repeatable".
+#
+# Daily, and by dispatch, this moves branch rc/dry/intel-check to a feat-cmux-next commit (the tip by default) and
+# dispatches the RC build (nightly.yml) on it. decide.cjs reads an rc/dry/ ref as the RC build that publishes
+# nothing: track rc, variants universal + thin arm64 + thin x86_64, signed and notarized, then publish-nightly's
+# branch path (workflow artifacts only: no tag, release, feed or appcast). The ref is moved with the job token, so
+# GitHub starts no push run for it; the dispatch is the one build.
+#
+# It refuses to dispatch unless both the commit's own decide.cjs and the overlay's (ci-infra/stable, or
+# vars.CI_INFRA_PIN) know rc/dry/: a decide without it would read the ref as a real RC and publish it.
+#
+# verdict: when that build finishes, this workflow goes red with the failed jobs named if the RC build failed, so
+# a broken Intel compile, signature or notarization shows here every day.
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: feat-cmux-next commit (40 hex) to build; empty builds the tip
+        required: false
+        default: ''
+        type: string
+  workflow_run:
+    workflows: ["Nightly macOS build"]
+    branches: ["rc/dry/**"]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: rc-intel-dry-run-${{ github.event_name == 'workflow_run' && github.run_id || 'dispatch' }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    if: github.repository == 'manaflow-ai/cmux' && github.event_name != 'workflow_run'
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SHA_INPUT: ${{ inputs.sha }}
+      CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+      BRANCH: rc/dry/intel-check
+    steps:
+      - name: Move rc/dry/intel-check and dispatch the RC dry run
+        run: |
+          set -euo pipefail
+          sha="${SHA_INPUT:-$(gh api "repos/$REPO/commits/feat-cmux-next" -q .sha)}"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::not a commit: $sha"; exit 1; }
+          overlay="${CI_INFRA_PIN:-ci-infra/stable}"
+          for ref in "$sha" "$overlay"; do
+            if ! gh api "repos/$REPO/contents/scripts/ci/nightly-steps/decide.cjs?ref=$ref" -q .content \
+                | base64 -d | grep -q "startsWith('rc/dry/')"; then
+              echo "::error title=RC dry run refused::decide.cjs at $ref does not know rc/dry/, so this ref would publish as a real RC. Nothing dispatched."
+              exit 1
+            fi
+          done
+          if gh api "repos/$REPO/git/ref/heads/$BRANCH" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$REPO/git/refs/heads/$BRANCH" -f sha="$sha" -F force=true >/dev/null
+          else
+            gh api "repos/$REPO/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$sha" >/dev/null
+          fi
+          gh workflow run nightly.yml -R "$REPO" --ref "$BRANCH"
+          echo "RC dry run of $sha dispatched on $BRANCH: https://github.com/$REPO/actions/workflows/nightly.yml?query=branch%3A${BRANCH//\//%2F}" >> "$GITHUB_STEP_SUMMARY"
+
+  verdict:
+    if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_run'
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+      CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+    steps:
+      - name: Fail when the RC dry run failed
+        run: |
+          set -euo pipefail
+          failed="$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name' | paste -sd ';' -)"
+          echo "RC dry run $RUN_URL ($HEAD_BRANCH): $CONCLUSION${failed:+; failed: $failed}" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CONCLUSION" != success ]; then
+            echo "::error title=RC Intel dry run $CONCLUSION::$RUN_URL${failed:+ failed: $failed}"
+            exit 1
+          fi
