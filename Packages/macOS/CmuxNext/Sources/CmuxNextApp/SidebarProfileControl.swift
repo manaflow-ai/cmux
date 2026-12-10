@@ -61,6 +61,7 @@ import Observation
         let avatar = avatar(workspace: workspace)
         let menu = ProfileMenuBuilder(registry: services.registry).make(profile: ProfileMenuProfile(name: avatar.name), avatar: avatar.image(diameter: Double(Metrics.smallIconSize)))
         SidebarAccount.addRows(to: menu, account: SidebarAccount(services.cloud.auth), registry: services.registry, backend: services.cloud.configuration.backendLabel, accountFirst: services.settings?.snapshot.sidebarSections.profileMenuStyle == .account)
+        services.chiefMini.insertMenuItem(into: menu)
         return menu
     }
 }

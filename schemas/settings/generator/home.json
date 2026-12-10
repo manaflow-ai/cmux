@@ -8,6 +8,7 @@
     "chiefChat": ["chiefChatRows", null],
     "attachments": ["attachmentRows", null],
     "sidebar": ["sidebarRows", null],
+    "chiefMini": ["chiefMiniRows", null],
     "chiefDock": ["chiefDockRows", null],
     "chiefEngine": ["engineRows", null]
   }
