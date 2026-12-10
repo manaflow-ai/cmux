@@ -298,7 +298,7 @@ export function watchDockMotion(
   /// row, overflows already (taking the room scrolls it to the end by as much), and the stack stays
   /// inside the view. Else the room is taken at once (the rows' move read off the render).
   const riseFirst = (rise: number) => {
-    if (!list?.follows() || Math.abs(rise) < 0.5) return false;
+    if (!list?.follows() || !(rise >= 0.5)) return false;
     if (view.scrollHeight - view.clientHeight - view.scrollTop > 1) return false;
     if (view.scrollHeight - view.clientHeight < Math.abs(rise) + 1) return false;
     const stack = dock.getBoundingClientRect();
