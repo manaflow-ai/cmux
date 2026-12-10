@@ -10,9 +10,9 @@ let labOn = true;
 /// Whether AutoCloud is available in the current chat page.
 export const autoCloudLabOn = (): boolean => labOn;
 
-/// chatDisplay.ts only: the flag as the chat's settings say.
-export function setAutoCloudLab(on: boolean): void {
-  labOn = on;
+/// chatDisplay.ts only: retain the legacy setter while keeping AutoCloud shipped on.
+export function setAutoCloudLab(_on: boolean): void {
+  labOn = true;
 }
 
 /// A place-mode list while Cloud is available. The `lab` argument remains for callers compiled

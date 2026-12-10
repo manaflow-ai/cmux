@@ -191,7 +191,7 @@ const RETIRED_FULL_MAP = "full";
 /// Settings > Updates > Show Feature Tips (featureTips.tsx), off unless true. Sent with the chat's keys
 /// (Swift AgentPaneDisplaySetting.followedAppPaths). Not in ChatDisplay.
 export const FEATURE_TIPS_KEY = "updates.showFeatureTips";
-/// The AutoCloud feature flag (autoCloudLab.ts, Labs, default off): off, AutoCloud / moved-chat controls are gated for launch.
+/// The legacy AutoCloud Labs key, retained in the display payload for older hosts.
 export { LABS_AUTO_CLOUD_KEY };
 /// cmux-next.json only: command rules and presets naming background commands in the running tray
 /// (session-info/commandLabelSettings.ts; Swift CommandLabelsSetting). Not in ChatDisplay.
@@ -586,7 +586,7 @@ let unreadBanner: UnreadBannerMode = "off";
 let threadMinimapArm: ThreadMinimapArm | null = null;
 let chatDetail: ChatDetail = "normal";
 let featureTipsOn = false;
-let autoCloudLab = false;
+let autoCloudLab = true;
 let commandLabels = "null";
 /// Session Info sections the person turned off (session-info/shownSections.ts); none by default.
 const NO_HIDDEN_SECTIONS: readonly PickableSessionInfoSection[] = [];
