@@ -1779,6 +1779,12 @@ pub struct Config {
     /// 0 never switches. Unset: Settings' `agents.autoRetry.capacityFallbackAfter`, default 0 (off).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capacity_fallback_after: Option<u64>,
+    /// `capacityFallbackModels`: the models a capacity cut may move a chat to, in order (the first
+    /// that is not the chat's own model). Empty (the default) never switches: a capacity cut
+    /// retries the chat's own model with backoff and says so (`capacity_retry`). Set, switching
+    /// starts at `capacityFallbackAfter` (1 when that is 0 or unset). Leo, 2026-12-10, of a Sol-to-Astra capacity fallback: "uh. should we even do that tho? it feels a bit opinionated."
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capacity_fallback_models: Vec<String>,
     /// `autoResumeDiskFreeBytes`: how much free space a chat a full disk cut waits for before
     /// it goes on (`hub/auto_resume/disk_wait.rs`). Default 16 MiB.
     #[serde(default, skip_serializing_if = "Option::is_none")]

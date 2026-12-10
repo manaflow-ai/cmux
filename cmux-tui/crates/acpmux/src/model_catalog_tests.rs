@@ -233,10 +233,8 @@ fn a_small_or_unknown_model_has_no_capacity_fallback() {
     for running in ["claude-sonnet-5-5", "sonnet", "claude-haiku-5-5", "haiku", "m1", ""] {
         assert_eq!(capacity_fallback(&c, running), None, "{running}");
     }
-    // Codex's Sol falls back to the newest Astra (Leo, 2026-12-10: "force 6.2 sol or 6.2 astra, not 6.1");
-    // Astra is already the fallback: no move.
-    assert_eq!(capacity_fallback(&codex(), "gpt-6.2-sol").as_deref(), Some("gpt-6.2-astra"));
-    assert_eq!(capacity_fallback(&codex(), "gpt-6.2-astra"), None);
+    // Codex's models are in no fallback family.
+    assert_eq!(capacity_fallback(&codex(), "gpt-6.2-sol"), None);
 }
 
 #[test]
@@ -250,24 +248,22 @@ fn same_model_reads_aliases_as_their_ids() {
 }
 
 /// Codex's "Selected model is at capacity. Please try a different model." asks for another
-/// model; a plain overload does not. The model it moves to is its family's capacity fallback
-/// (Opus to Sonnet, Sol to the newest Astra), else the same family one version back
-/// (`gpt-6.2-astra` -> `gpt-6-astra`); a model with no older one of its family stays. Sol never
-/// falls back to `gpt-6.1-sol` (Leo, 2026-12-10: "not 6.1 for now. until next model drops").
+/// model; a plain overload does not. When the person turned switching on, it moves only to its
+/// family's capacity fallback (Opus to Sonnet), never one version back (`gpt-6.2-sol` ->
+/// `gpt-6.1-sol` before 2026-12-10); Codex models stay.
 #[test]
-fn a_capacity_error_that_asks_for_another_model_moves_one_version_back() {
+fn a_capacity_error_that_asks_for_another_model_moves_only_to_a_family_fallback() {
     assert!(asks_for_another_model("Selected model is at capacity. Please try a different model."));
     assert!(!asks_for_another_model("529 overloaded_error"));
     assert!(!asks_for_another_model("Selected model is at capacity."));
     assert!(!asks_for_another_model("try a different model: unknown id"));
     let codex = bundled_harness("codex").expect("bundled codex entry");
-    assert_eq!(asked_fallback(&codex, "gpt-6.2-sol").as_deref(), Some("gpt-6.2-astra"));
-    assert_eq!(asked_fallback(&codex, "gpt-6.1-sol").as_deref(), Some("gpt-6.2-astra"));
+    // No built-in Codex fallback at all: a switch is the person's to set up (Leo, 2026-12-10:
+    // "it feels a bit opinionated").
     for running in ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6.2-astra"] {
-        assert_ne!(asked_fallback(&codex, running).as_deref(), Some("gpt-6.1-sol"), "{running}");
-        assert_ne!(capacity_fallback(&codex, running).as_deref(), Some("gpt-6.1-sol"), "{running}");
+        assert_eq!(asked_fallback(&codex, running), None, "{running}");
+        assert_eq!(capacity_fallback(&codex, running), None, "{running}");
     }
-    assert_eq!(asked_fallback(&codex, "gpt-6.2-astra").as_deref(), Some("gpt-6-astra"));
     assert_eq!(asked_fallback(&codex, "gpt-5.5"), None);
     let claude = bundled_harness("claude").expect("bundled claude entry");
     let opus = claude.models.iter().find(|m| m.id.contains("opus")).unwrap().id.clone();

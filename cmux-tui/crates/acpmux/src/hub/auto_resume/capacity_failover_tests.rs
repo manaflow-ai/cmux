@@ -71,19 +71,18 @@ async fn automatic_restart_capacity_switch_and_restore_preserve_background_work(
     hub.shutdown_all().await;
 }
 
-#[tokio::test]
-async fn new_prompt_runs_on_the_selected_model_after_a_provider_requested_fallback() {
+/// A fake-agent hub whose config.json is `extra`, for the switching tests below.
+async fn codex_hub(extra: serde_json::Value) -> (Arc<Hub>, Arc<Session>) {
     use crate::hub::NewRequest;
-
-    const SELECTED: &str = "gpt-6.2-sol";
-    const FALLBACK: &str = "gpt-6.2-astra";
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
-    let mut config: crate::config::Config = serde_json::from_value(json!({
+    let mut doc = json!({
         "harnesses": {"fake": {"argv": ["python3", fake], "env": {"MODEL": "${model}"}}},
         "defaultHarness": "fake",
-        "capacityFallbackAfter": 0,
-    }))
-    .unwrap();
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        doc[k] = v.clone();
+    }
+    let mut config: crate::config::Config = serde_json::from_value(doc).unwrap();
     config.store.mode = crate::config::StoreMode::Memory;
     config.profile_sources = crate::config::ProfileSources::none();
     let store = crate::store::open(&config.store, std::path::Path::new("/unused")).unwrap();
@@ -92,6 +91,42 @@ async fn new_prompt_runs_on_the_selected_model_after_a_provider_requested_fallba
         .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() })
         .await
         .unwrap();
+    (hub, session)
+}
+
+/// Leo, 2026-12-10: "uh. should we even do that tho? it feels a bit opinionated." An error that
+/// asks for another model no longer switches by itself: with no fallback set up, the chat stays
+/// on its own model, and its next turn runs there.
+#[tokio::test]
+async fn a_provider_asking_for_another_model_switches_nothing_by_default() {
+    const SELECTED: &str = "gpt-6.2-sol";
+    let (hub, session) = codex_hub(json!({"capacityFallbackAfter": 0})).await;
+    hub.set_model(&session, SELECTED).await.unwrap();
+    hub.fail_over_on_capacity(
+        &session,
+        "cut",
+        1,
+        "Selected model is at capacity. Please try a different model.",
+    )
+    .await;
+    assert_eq!(session.meta().model_request.as_deref(), Some(SELECTED));
+    assert!(session.meta().capacity_fallback.is_none());
+    let response = hub
+        .prompt(&session, vec![json!({"type": "text", "text": "env: MODEL"})], "test", false)
+        .await
+        .unwrap();
+    assert_eq!(response["stopReason"], "end_turn", "{response}");
+    assert_eq!(hub.session_summary(&session)["preview"], format!("MODEL={SELECTED}"));
+    hub.shutdown_all().await;
+}
+
+/// The person's own fallback list switches, to its first model that is not the chat's own, and
+/// the chat's own model comes back on its next prompt.
+#[tokio::test]
+async fn the_persons_fallback_list_is_the_only_switch() {
+    const SELECTED: &str = "gpt-6.2-sol";
+    const FALLBACK: &str = "gpt-6.2-astra";
+    let (hub, session) = codex_hub(json!({"capacityFallbackModels": [SELECTED, FALLBACK]})).await;
     hub.set_model(&session, SELECTED).await.unwrap();
     hub.fail_over_on_capacity(
         &session,
@@ -102,27 +137,29 @@ async fn new_prompt_runs_on_the_selected_model_after_a_provider_requested_fallba
     .await;
     assert_eq!(session.meta().model_request.as_deref(), Some(FALLBACK));
     assert!(session.meta().capacity_fallback.unwrap().asked);
-
     let response = hub
         .prompt(&session, vec![json!({"type": "text", "text": "env: MODEL"})], "test", false)
         .await
         .unwrap();
     assert_eq!(response["stopReason"], "end_turn", "{response}");
-    let summary = hub.session_summary(&session);
-    assert_eq!(summary["preview"], format!("MODEL={SELECTED}"), "{summary}");
+    assert_eq!(hub.session_summary(&session)["preview"], format!("MODEL={SELECTED}"));
     assert!(session.meta().capacity_fallback.is_none());
     hub.shutdown_all().await;
 }
 
-/// An error that asks for another model switches at the first attempt, whatever the setting
-/// (acp-chief-issues 2026-11-25: Codex chats retried a full gpt-6.2-sol for hours); any other
-/// capacity error keeps the setting, 0 never switching.
+/// The switch attempt follows the setting alone; a fallback list with no attempt set switches
+/// from the first. An error that asks for another model changes nothing.
 #[test]
-fn an_error_that_asks_for_another_model_switches_at_once() {
-    assert_eq!(switch_after(0, true), 1);
-    assert_eq!(switch_after(3, true), 1);
+fn only_the_persons_settings_turn_switching_on() {
     assert_eq!(switch_after(0, false), 0);
     assert_eq!(switch_after(3, false), 3);
-    assert!(fails_over_at(1, switch_after(0, true)));
+    assert_eq!(switch_after(0, true), 1);
+    assert_eq!(switch_after(3, true), 3);
     assert!(!fails_over_at(1, switch_after(0, false)));
+}
+
+#[test]
+fn the_retry_notice_names_the_model_it_retries() {
+    assert_eq!(retry_text("gpt-6.2-sol", 5_000), "gpt-6.2-sol at capacity, retrying in 5s");
+    assert_eq!(retry_text("gpt-6.2-sol", 14_200), "gpt-6.2-sol at capacity, retrying in 15s");
 }
