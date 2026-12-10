@@ -28,14 +28,14 @@ import Testing
     /// A program's message names the session to answer (cmuxterm-hq lane-gh-broker 40-calls-tools.py).
     @Test func programLabelReadsIntoSenderAndMessage() {
         let text = """
-        [message 36f58d24cb26 from gcp-agent-lane-2/asks-reconciler (a program with no session, not Leo; answer gcp-agent-lane-1/coord-successor with `cmux agent send gcp-agent-lane-1/coord-successor ...`), relayed by the lane-gh broker; its text ends at "[end of message 36f58d24cb26]"]
+        [message 36f58d24cb26 from agent-lane-2/asks-reconciler (a program with no session, not Leo; answer agent-lane-1/coord-successor with `cmux agent send agent-lane-1/coord-successor ...`), relayed by the lane-gh broker; its text ends at "[end of message 36f58d24cb26]"]
 
         no PR after 2 h: ask-30e4a3c63d
 
         [end of message 36f58d24cb26]
         """
         #expect(RelayEnvelope(text) == RelayEnvelope(
-            id: "36f58d24cb26", sender: "gcp-agent-lane-2/asks-reconciler", body: "no PR after 2 h: ask-30e4a3c63d"
+            id: "36f58d24cb26", sender: "agent-lane-2/asks-reconciler", body: "no PR after 2 h: ask-30e4a3c63d"
         ))
         #expect(RelayEnvelope(text.replacingOccurrences(of: "a program with no session, not Leo", with: "Leo")) == nil)
     }
