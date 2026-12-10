@@ -54,7 +54,7 @@ public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImport
     func beginInstantCloseWorkspaces(_ ids: [String])
     func reconcileWindowMembership()
 
-    func realAppWindow() -> NSWindow?
+    func realAppWindow() -> NSWindow?; func ensureOnboardingWindow() async -> NSWindow?
     var ownsDedicatedOnboardingWindow: Bool { get }
     var onboardingWindowID: String? { get }
     func dedicatedOnboardingWorkspaceIDs() -> [String]
@@ -278,7 +278,7 @@ public nonisolated struct SplashSidebarMetrics: Codable, Equatable, Sendable {
 
 @MainActor
 public extension ImmersiveOnboardingAppAdapter {
-    func splashSidebarMetricsData() -> Data? { nil }
+    func splashSidebarMetricsData() -> Data? { nil }; func ensureOnboardingWindow() async -> NSWindow? { realAppWindow() }
     func allWorkspaceSummaries() -> [ImmersiveWorkspaceSummary] {
         daemon.store.workspaces.map { ImmersiveWorkspaceSummary(id: $0.id, displayName: $0.displayName) }
     }

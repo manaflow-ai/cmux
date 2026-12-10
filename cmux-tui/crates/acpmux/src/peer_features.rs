@@ -78,10 +78,10 @@ pub const PEER_FEATURES: &[PeerFeature] = &[
     PeerFeature { id: "harnessInventory", gates: &[m::MUX_HARNESS_INVENTORY] },
     // `acpmux last` asks the daemon for a session's replies only once it lists this
     // (`cli/last_reply.rs`); before, it pages `_acpmux/events`.
-    PeerFeature { id: crate::cli::last_reply::LAST_REPLY_FEATURE, gates: &[m::MUX_LAST] },
+    PeerFeature { id: crate::last_reply::LAST_REPLY_FEATURE, gates: &[m::MUX_LAST] },
     // `acpmux last` reads a session's replies from the daemon's per-chat slot only once it lists
     // this (`cli/last_reply.rs` `slot_replies`, `hub/reply_slot.rs`); the method is last-replies-v1's.
-    PeerFeature { id: crate::cli::last_reply::REPLY_SLOT_FEATURE, gates: &[] },
+    PeerFeature { id: crate::last_reply::REPLY_SLOT_FEATURE, gates: &[] },
     // `server/inventory_watch.rs` `FEATURE` (private to the server).
     PeerFeature { id: "harnessInventoryWatch", gates: &[m::MUX_HARNESS_INVENTORY_WATCH] },
     PeerFeature {
