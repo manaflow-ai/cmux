@@ -23,7 +23,10 @@
 //! - `after`: the setup (and its first page) on the main stream as before, then the pages on a
 //!   channel of their own on the input lane (its own stream); a stall is a failure only when
 //!   the link itself answers no probe, and a new channel goes on from the same snapshot while
-//!   it is under `--snapshot-idle-s` old (else it starts over, counted in `expired`).
+//!   it is under `--snapshot-idle-s` old (else it starts over, counted in `expired`). Past the
+//!   snapshot's first page (which says how many rows a page holds and how many there are), up
+//!   to `--window` page requests are on their way at once, each for its own rows: the pages
+//!   come back one after another with no round trip between them.
 //!
 //! `--drop-s N` closes the whole link every N seconds and dials again (a network change).
 //! `--row dpi` is a network that drops WireGuard over UDP: the link starts on TURN over UDP,
@@ -224,6 +227,8 @@ struct Args {
     drop_s: u64,
     redial_s: u64,
     limit_s: u64,
+    /// `after` only: how many page requests are on their way at once (1: each waits for the last).
+    window: u64,
 }
 
 fn args() -> Args {
@@ -248,6 +253,7 @@ fn args() -> Args {
         drop_s: 0,
         redial_s: 1,
         limit_s: 300,
+        window: 6,
     };
     let mut iter = std::env::args().skip(1);
     while let Some(flag) = iter.next() {
@@ -275,6 +281,7 @@ fn args() -> Args {
             "--drop-s" => parsed.drop_s = number(),
             "--redial-s" => parsed.redial_s = number(),
             "--limit" => parsed.limit_s = number(),
+            "--window" => parsed.window = number().max(1),
             other => eprintln!("ignoring unknown flag {other}"),
         }
     }
@@ -408,6 +415,8 @@ enum Bind {
     TimedOut,
     /// The channel or the link closed under it.
     Closed,
+    /// The snapshot expired: the read starts over on a new channel, at once.
+    Restart,
 }
 
 /// One reply: `Some(true)` a page, `Some(false)` "the snapshot is gone".
@@ -509,18 +518,29 @@ async fn bind(link: &cmux_mobile_link::Link, args: &Args, progress: &mut Progres
         progress.next = 0;
         progress.restarts += 1;
     }
+    // Pages asked for and not answered yet (the daemon answers a connection's requests in order).
+    let mut asked: std::collections::VecDeque<(u8, u64)> = std::collections::VecDeque::new();
+    let mut ask_next = progress.next;
     while progress.next < args.pages {
-        let kind = match args.policy.as_str() {
-            "before" => b'P',
-            _ if progress.next == 0 || !progress.snapshot => b'S',
-            _ => b'R',
-        };
-        if kind == b'S' {
-            progress.next = 0;
+        // One request at a time until the snapshot's first page is in; then a window of them.
+        let window = if after && progress.snapshot && progress.next > 0 { args.window } else { 1 };
+        while (asked.len() as u64) < window && ask_next < args.pages {
+            let kind = match args.policy.as_str() {
+                "before" => b'P',
+                _ if ask_next == 0 || !progress.snapshot => b'S',
+                _ => b'R',
+            };
+            if kind == b'S' {
+                progress.next = 0;
+                ask_next = 0;
+            }
+            if sender.send(ask(kind, ask_next)).await.is_err() {
+                return Bind::Closed;
+            }
+            asked.push_back((kind, ask_next));
+            ask_next += 1;
         }
-        if sender.send(ask(kind, progress.next)).await.is_err() {
-            return Bind::Closed;
-        }
+        let Some((kind, _)) = asked.pop_front() else { return Bind::Closed };
         match reply(link, &mut receiver, args, progress).await {
             Ok(true) => {
                 progress.snapshot = kind != b'P';
@@ -533,10 +553,12 @@ async fn bind(link: &cmux_mobile_link::Link, args: &Args, progress: &mut Progres
                 }
             }
             Ok(false) => {
+                // The snapshot is gone: what was asked from it is too. A new channel, a new read.
                 progress.expired += 1;
                 progress.restarts += 1;
                 progress.snapshot = false;
                 progress.next = 0;
+                return Bind::Restart;
             }
             Err(why) => {
                 if matches!(why, Bind::TimedOut) {
@@ -704,6 +726,7 @@ async fn main() {
                     Bind::Whole => return true,
                     Bind::Closed => return false,
                     Bind::TimedOut => tokio::time::sleep(Duration::from_secs(args.rebind_s)).await,
+                    Bind::Restart => {}
                 }
             }
         };
@@ -725,7 +748,7 @@ async fn main() {
     println!(
         "{{\"policy\":\"{}\",\"row\":\"{}\",\"path\":\"{}\",\"relay_rtt_ms\":{},\"mbit\":{},\"loss\":{},\
          \"chat_kbs\":{},\"browser_kbs\":{},\"drop_s\":{},\"pages\":{},\"page_kb\":{},\"serve_ms\":{},\
-         \"first_serve_ms\":{},\"complete\":{},\"first_rows_ms\":{},\"whole_ms\":{},\"binds\":{},\
+         \"first_serve_ms\":{},\"window\":{},\"complete\":{},\"first_rows_ms\":{},\"whole_ms\":{},\"binds\":{},\
          \"timeouts\":{},\"kept_alive\":{},\"restarts\":{},\"expired\":{},\"pages_read\":{},\
          \"pages_have\":{},\"dials\":{},\"drops\":{},\"dial_ms\":{},\"input_lane\":\"{}\",\
          \"chat_kb_s\":{:.0},\"browser_kb_s\":{:.0},\"seconds\":{:.1}}}",
@@ -742,6 +765,7 @@ async fn main() {
         args.page_kb,
         args.serve_ms,
         args.first_serve_ms,
+        if args.policy == "after" { args.window } else { 1 },
         progress.whole_ms.is_some(),
         optional(progress.first_rows_ms),
         optional(progress.whole_ms),

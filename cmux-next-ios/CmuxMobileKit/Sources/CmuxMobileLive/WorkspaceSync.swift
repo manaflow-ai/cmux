@@ -301,6 +301,9 @@ public final class WorkspaceSync {
     /// channel (`WorkspaceListLane`) opens on the same link and declares the same.
     @ObservationIgnored private weak var listLink: (any MacLink)?
     @ObservationIgnored private var listDevice: (id: String, name: String) = ("", "")
+    /// How many of a snapshot's pages are asked for at once (`snapshotPages`): enough that the link
+    /// is never idle between two pages, few enough that a read that is cut loses little.
+    nonisolated static let listWindow = 6
     /// How long a link has to answer the probe that asks whether a stalled reply's link is alive.
     nonisolated static let livenessProbe: Duration = .seconds(5)
 
@@ -1294,8 +1297,8 @@ public final class WorkspaceSync {
         let reader = listPages(for: client)
         do {
             let whole: Data = try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first,
-                                                       resume: resume, macID: macID, saved: saved, firstRows: firstRows,
-                                                       request: reader.page)
+                                                       resume: resume, macID: macID, window: Self.listWindow, saved: saved,
+                                                       firstRows: firstRows, request: reader.page)
             await reader.lane.close()
             return whole
         } catch {
@@ -1469,7 +1472,8 @@ public final class WorkspaceSync {
                     let reply: Data
                     do {
                         reply = try await Self.wholeList(params: params, pages: listsPages, snapshots: snapshots, resume: resume,
-                                                         macID: macID, saved: saved, firstRows: firstRows, request: reader.page)
+                                                         macID: macID, window: Self.listWindow, saved: saved,
+                                                         firstRows: firstRows, request: reader.page)
                         await reader.lane.close()
                     } catch {
                         await reader.lane.close()

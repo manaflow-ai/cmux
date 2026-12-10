@@ -101,6 +101,140 @@ import Testing
         }
     }
 
+    // MARK: - Several pages at once
+
+    /// A Mac that answers snapshot pages by their rows, from any number of requests at once: a page
+    /// holds at most `cap(after)` rows (the byte bound), whatever `limit` asks.
+    final class WindowDaemon: @unchecked Sendable {
+        let total: Int
+        let cap: @Sendable (Int) -> Int
+        private let lock = NSLock()
+        private var seen: [[String: Any]] = []
+        private var running = 0
+        private var most = 0
+        var holdsSnapshot = true
+
+        init(total: Int, cap: @escaping @Sendable (Int) -> Int) {
+            self.total = total
+            self.cap = cap
+        }
+
+        var requests: [[String: Any]] { lock.withLock { seen } }
+        var mostAtOnce: Int { lock.withLock { most } }
+
+        func answer(_ json: Data) async -> Data {
+            let params = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+            let held: Bool = lock.withLock {
+                seen.append(params)
+                running += 1
+                most = max(most, running)
+                return holdsSnapshot
+            }
+            // Long enough that the requests of one window overlap.
+            try? await Task.sleep(for: .milliseconds(20))
+            lock.withLock { running -= 1 }
+            var data: [String: Any] = ["registry_id": "reg", "generation": "gen", "workspace_revision": 7, "groups": [] as [Any]]
+            if params["since"] != nil {
+                data["delta"] = true
+                data["epoch"] = "e"
+                data["seq"] = 5
+                data["changed"] = [] as [Any]
+                data["removed"] = [] as [Any]
+                data["workspaces"] = [] as [Any]
+                return WholeListSnapshotTests.FakeDaemonLine.line(data)
+            }
+            if params["snapshot"] is String, !held {
+                return WholeListSnapshotTests.FakeDaemonLine.line(["snapshot_expired": true, "workspaces": [] as [Any], "total": 0])
+            }
+            let after = params["after"] as? Int ?? 0
+            let end = min(total, after + min(params["limit"] as? Int ?? total, cap(after)))
+            data["workspaces"] = (after..<end).map(Daemon.row)
+            data["total"] = total
+            if end < total { data["next"] = end }
+            data["snapshot"] = "s1"
+            data["page_tree_revision"] = "rev7"
+            if params["snapshot"] as? Bool == true {
+                data["epoch"] = "e"
+                data["seq"] = 5
+            }
+            return WholeListSnapshotTests.FakeDaemonLine.line(data)
+        }
+    }
+
+    /// Past the snapshot's first page, several pages are on their way at once, each asked for by its
+    /// rows; a page the Mac cut short is followed by one for the rows it left out; the rows join in
+    /// the Mac's order, and what is kept to go on from always ends where the joined rows end.
+    @Test func severalPagesOfASnapshotAreReadAtOnce() async throws {
+        // A page holds 12 rows, but only 5 at some positions (rows that are large).
+        let daemon = WindowDaemon(total: 203) { after in after % 4 == 1 ? 5 : 12 }
+        let kept = Kept()
+        let frontiers = Kept()
+        let reply = try await WorkspaceSync.wholeList(
+            params: WholeListSnapshotTests.json([:]), pages: true, snapshots: true, macID: "mac", window: 4,
+            saved: { resume in
+                kept.save(resume)
+                // Where the kept read goes on is where its rows end: no row is skipped or read twice.
+                if let resume { frontiers.show(resume.next == resume.rows.count ? 1 : 0) }
+            }
+        ) { await daemon.answer($0) }
+        #expect(WholeListSnapshotTests.ids(reply) == Array(0..<203))
+        #expect(daemon.mostAtOnce > 1)
+        #expect(daemon.mostAtOnce <= 4)
+        #expect(!frontiers.shown.isEmpty && frontiers.shown.allSatisfy { $0 == 1 })
+        #expect(kept.resume == nil)
+        // The first page asks for the snapshot; every page after names it and its rows (9 at most:
+        // three quarters of the 12 the first page held).
+        let pages = daemon.requests.filter { $0["snapshot"] is String }
+        #expect(pages.allSatisfy { ($0["limit"] as? Int ?? 0) <= 9 && $0["after"] != nil })
+        #expect(daemon.requests.filter { $0["snapshot"] as? Bool == true }.count == 1)
+        #expect(daemon.requests.last?["since"] != nil)
+    }
+
+    /// A read with several pages on their way that is cut goes on from where its joined rows ended,
+    /// and a snapshot the Mac dropped under such a read starts it over.
+    @Test func aWindowedReadGoesOnAndStartsOverLikeASerialOne() async throws {
+        let daemon = WindowDaemon(total: 120) { _ in 12 }
+        let kept = Kept()
+        do {
+            _ = try await WorkspaceSync.wholeList(params: WholeListSnapshotTests.json([:]), pages: true, snapshots: true,
+                                                  macID: "mac", window: 4, saved: { kept.save($0) }) { json in
+                let params = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+                if let after = params["after"] as? Int, after >= 60 { throw Cut() }
+                return await daemon.answer(json)
+            }
+            Issue.record("the cut read finished")
+        } catch {}
+        let resume = try #require(kept.resume)
+        #expect(resume.next == resume.rows.count)
+        #expect(resume.rows.count >= 12 && resume.rows.count <= 60)
+        let before = daemon.requests.count
+        let reply = try await WorkspaceSync.wholeList(params: WholeListSnapshotTests.json([:]), pages: true, snapshots: true,
+                                                      resume: resume, macID: "mac", window: 4,
+                                                      saved: { kept.save($0) }) { await daemon.answer($0) }
+        #expect(WholeListSnapshotTests.ids(reply) == Array(0..<120))
+        let asked = Array(daemon.requests[before...])
+        #expect(asked.filter { $0["snapshot"] as? Bool == true }.isEmpty)
+        #expect(asked.compactMap { $0["after"] as? Int }.min() == resume.rows.count)
+
+        // Dropped under a resumed read: one new snapshot, the whole list.
+        daemon.holdsSnapshot = false
+        let dropped = WindowDaemon(total: 120) { _ in 12 }
+        dropped.holdsSnapshot = false
+        let flips = Kept()
+        let again = try await WorkspaceSync.wholeList(params: WholeListSnapshotTests.json([:]), pages: true, snapshots: true,
+                                                      resume: resume, macID: "mac", window: 4) { json in
+            let params = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+            // The Mac holds the new snapshot it makes at the read's second first page.
+            if params["snapshot"] as? Bool == true {
+                dropped.holdsSnapshot = true
+                flips.show(1)
+            }
+            return await dropped.answer(json)
+        }
+        #expect(WholeListSnapshotTests.ids(again) == Array(0..<120))
+        #expect(flips.shown.count == 1)
+    }
+
     // MARK: - The list's own channel
 
     /// A `daemon` channel answered by `daemon`, recording each request's params.
