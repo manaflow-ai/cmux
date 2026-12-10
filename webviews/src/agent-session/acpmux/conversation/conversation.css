@@ -8402,10 +8402,16 @@ a.cv-sha:focus-visible {
 .acpmux-scroll[data-fade-top] {
   --acpmux-fade-top: 24px;
 }
-/* No soft edge above the composer: rows keep full ink down to the stack's top and stop there, as
-   the Codex app's do under its composer (Lucas, 2026-11-17: "remove the fade and just make it white
-   like how codex does it", of a line and its icons washed out at the composer's corner). The mask
-   still hides the rows under the stack; `--acpmux-fade-bottom` stays 0. */
+/* The bottom edge uses the same eased curve as the top. Keeping the reach on the scroller means a
+   streamed reply can update its distance without repainting every row; at the foot the last line
+   dissolves into the composer instead of ending on a hard horizontal cut. */
+.acpmux-scroll[data-fade-bottom] {
+  --acpmux-fade-bottom: 24px;
+}
+/* The composer keeps its own hard-protected stack area, as the Codex app does under its composer
+   (Lucas, 2026-11-17: "remove the fade and just make it white like how codex does it", of a line
+   and its icons washed out at the composer's corner). The transcript eases into that protected
+   area first; the mask still hides rows under the stack. */
 /* Jump to latest keeps its own glass. It does not widen the transcript's soft edge: a 56px band
    washed out almost three lines above the composer (Leo, 2026-10-27). */
 /* Find in Chat's bar sits in the top band. The band keeps fading the rows under the header while it
@@ -8444,6 +8450,13 @@ a.cv-sha:focus-visible {
     rgb(0 0 0 / 0.957) calc(var(--acpmux-fade-top, 0px) * var(--acpmux-fade-top-reach) * 0.875),
     #000 calc(var(--acpmux-fade-top, 0px) * var(--acpmux-fade-top-reach)),
     #000 calc(var(--acpmux-view-foot) - var(--acpmux-fade-bottom, 0px) * var(--acpmux-fade-bottom-reach)),
+    rgb(0 0 0 / 0.957) calc(var(--acpmux-view-foot) - var(--acpmux-fade-bottom, 0px) * var(--acpmux-fade-bottom-reach) * 0.875),
+    rgb(0 0 0 / 0.844) calc(var(--acpmux-view-foot) - var(--acpmux-fade-bottom, 0px) * var(--acpmux-fade-bottom-reach) * 0.75),
+    rgb(0 0 0 / 0.684) calc(var(--acpmux-view-foot) - var(--acpmux-fade-bottom, 0px) * var(--acpmux-fade-bottom-reach) * 0.625),
+    rgb(0 0 0 / 0.5) calc(var(--acpmux-view-foot) - var(--acpmux-fade-bottom, 0px) * var(--acpmux-fade-bottom-reach) * 0.5),
+    rgb(0 0 0 / 0.316) calc(var(--acpmux-view-foot) - var(--acpmux-fade-bottom, 0px) * var(--acpmux-fade-bottom-reach) * 0.375),
+    rgb(0 0 0 / 0.156) calc(var(--acpmux-view-foot) - var(--acpmux-fade-bottom, 0px) * var(--acpmux-fade-bottom-reach) * 0.25),
+    rgb(0 0 0 / 0.043) calc(var(--acpmux-view-foot) - var(--acpmux-fade-bottom, 0px) * var(--acpmux-fade-bottom-reach) * 0.125),
     transparent var(--acpmux-view-foot) var(--acpmux-dock-holes,)
   );
   -webkit-mask-image:

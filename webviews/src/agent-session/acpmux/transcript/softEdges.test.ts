@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { paintSoftEdges } from "./softEdges";
 
@@ -38,4 +39,12 @@ test("soft edges write nothing when nothing they draw changed", () => {
       resolve();
     }, 0),
   );
+});
+
+test("conversation mask eases the bottom edge when more transcript is below", () => {
+  const css = readFileSync(new URL("../conversation/conversation.css", import.meta.url), "utf8");
+  expect(css).toContain(".acpmux-scroll[data-fade-bottom]");
+  expect(css).toContain("--acpmux-fade-bottom: 24px");
+  expect(css).toContain("var(--acpmux-view-foot) - var(--acpmux-fade-bottom");
+  expect(css).toContain("rgb(0 0 0 / 0.316)");
 });
