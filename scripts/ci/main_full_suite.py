@@ -5,10 +5,10 @@ Pull requests run a subset of the suite unless labeled `full-ci`, and the
 merge queue that used to run the full suite before landing is off. Without a
 full-suite run on main, a break outside that subset would never show.
 
-Runs are continuous, one at a time: a push to main starts one when none is in
-flight, and each run's completion starts the next on the newest HEAD. A red
-result therefore covers only the commits that landed during one run, instead
-of a three-hour window. The three-hour schedule stays as a backstop.
+Runs are batched, one at a time: a push to main starts one when none is in
+flight and the last one ended at least the batch gap (DEFAULT_GAP_MINUTES) ago,
+on the newest HEAD. A red result covers the commits that landed during one run
+and its gap. The every-30-minutes schedule is the gap's tail and a backstop.
 
 `gate` decides whether main's HEAD still needs a full-suite run. It holds when
 the run that just completed was already at HEAD, so an idle main never loops,
@@ -35,8 +35,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -57,6 +59,12 @@ MAX_LOGGED_JOBS = 12
 MAX_LISTED_FAILURES = 20
 # Well past a full-suite run plus a long runner queue.
 STALE_IN_FLIGHT = timedelta(hours=6)
+# Batch gap (TAP / SubmitQueue style, goal ci-min-per-pr-14; Leo: "de facto, im asking for 99% fewer minutes
+# of ci time, period."): the next full-suite run starts this many minutes after the last one finished, on the
+# newest HEAD, so one run covers every merge since. Back to back, main ran 20 full suites a day (3,299 min on
+# 2026-11-26/27). The every-30-minutes schedule is the tail that checks the newest HEAD within the gap once it
+# passes. Repository variable MAIN_FULL_SUITE_GAP_MINUTES overrides it; 0 is back to back.
+DEFAULT_GAP_MINUTES = 30
 
 
 def is_main_full_suite_run(run: Mapping[str, object], branch: str) -> bool:
@@ -131,6 +139,39 @@ def latest_tested_run(runs: Iterable[Mapping[str, object]], branch: str = "main"
     ]
     tested.sort(key=lambda run: str(run.get("created_at") or ""), reverse=True)
     return tested[0] if tested else None
+
+
+def parse_minutes(value: str | None, default: int = DEFAULT_GAP_MINUTES) -> int:
+    try:
+        return max(0, int(str(value).strip()))
+    except (TypeError, ValueError):
+        return default
+
+
+def gap_reason(
+    runs: Iterable[Mapping[str, object]], gap_minutes: int, branch: str = "main", now: datetime | None = None,
+) -> str | None:
+    """Why the batch gap holds this dispatch, or None: the newest completed full-suite run (green, red or
+    cancelled) finished less than gap_minutes ago. No completed run in reach does not hold."""
+    if gap_minutes <= 0:
+        return None
+    done = [run for run in runs if is_main_full_suite_run(run, branch) and run.get("status") == "completed"]
+    finished = []
+    for run in done:
+        try:
+            finished.append((datetime.fromisoformat(str(run.get("updated_at") or run.get("created_at")).replace("Z", "+00:00")), run))
+        except ValueError:
+            continue
+    if not finished:
+        return None
+    end, last = max(finished, key=lambda item: item[0])
+    waited = ((now or datetime.now(timezone.utc)) - end).total_seconds() / 60
+    if waited >= gap_minutes:
+        return None
+    return (
+        f"run {last.get('id')} finished {waited:.0f} min ago, under the {gap_minutes} min batch gap; "
+        "the next push or the every-30-minutes schedule after the gap runs the newest HEAD"
+    )
 
 
 def failing_jobs(jobs: Iterable[Mapping[str, object]]) -> list[Mapping[str, object]]:
@@ -241,9 +282,78 @@ def concrete_failures(repo: str, jobs: list[Mapping[str, object]]) -> list[dict]
     return classify_failures.dedupe(found)
 
 
-def gh_json_lines(args: list[str]) -> list[dict]:
-    output = subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout
+def failed_command_message(error: subprocess.CalledProcessError) -> str:
+    """The command and what it printed on stderr: for gh, GitHub's own reason ("API rate limit exceeded
+    for installation", a missing permission), which capture_output otherwise hides (run 44010289849
+    showed only "returned non-zero exit status 1")."""
+    command = error.cmd if isinstance(error.cmd, str) else " ".join(str(part) for part in error.cmd)
+    stderr = error.stderr.decode("utf-8", "replace") if isinstance(error.stderr, bytes) else (error.stderr or "")
+    detail = " ".join(stderr.split())[-600:] or "(no stderr)"
+    return f"{command[:300]} failed with exit status {error.returncode}: {detail}"
+
+
+# gh's stderr for a GitHub 5xx or a dropped connection: the same read can succeed a few seconds later.
+# Run 46295286884 failed the issue sync on one `read: connection reset by peer` listing ci.yml's runs.
+TRANSIENT = re.compile(r"HTTP 5\d\d|bad gateway|service unavailable|gateway time-?out|timed? ?out|"
+                       r"connection (reset|refused|closed)|reset by peer|error connecting|unexpected EOF|"
+                       r"TLS handshake|temporary failure|something went wrong", re.I)
+READ_BACKOFF_S = (5, 20, 60)
+
+
+def gh_json_lines(args: list[str], sleep=time.sleep) -> list[dict]:
+    """A gh api read (every caller is a GET), retried on a transient transport or 5xx failure."""
+    for attempt, pause in enumerate((*READ_BACKOFF_S, None)):
+        try:
+            output = subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout
+            break
+        except subprocess.CalledProcessError as error:
+            stderr = error.stderr.decode("utf-8", "replace") if isinstance(error.stderr, bytes) else (error.stderr or "")
+            if pause is None or not TRANSIENT.search(stderr):
+                raise
+            print(f"::warning::gh api read failed (attempt {attempt + 1}), retrying in {pause}s: "
+                  f"{' '.join(stderr.split())[-200:]}", file=sys.stderr)
+            sleep(pause)
     return [json.loads(line) for line in output.splitlines() if line.strip()]
+
+
+# gh's stderr when GitHub's secondary (content-creation) rate limit or a 429 refuses a write. The refused write
+# never happened, so it is safe to send again. Run 48236585982 (2026-12-09 05:40Z) failed the whole issue sync on
+# one `POST .../issues/76082/comments` 403 ("... For more on scraping GitHub ... (HTTP 403)"): the issue gets a
+# comment every few hours, so the limit is the org's shared workflow-token budget, not this script's volume.
+SECONDARY_LIMIT = re.compile(r"secondary rate limit|abuse detection|scraping GitHub|HTTP 429|"
+                             r"exceeded a secondary|API rate limit exceeded", re.I)
+RETRY_AFTER = re.compile(r"retry[- ]after:?\s*(\d+)", re.I)
+# GitHub asks for at least a minute before a write retry after a secondary limit; the whole retry stays under
+# WRITE_DEADLINE_S so the report job never waits long on a tracking-issue comment.
+WRITE_BACKOFF_S = (60, 120)
+WRITE_DEADLINE_S = 240
+
+
+def gh_write(args: list[str], sleep=time.sleep) -> bool:
+    """A tracking-issue write (`gh api` POST/PATCH). A secondary-limit or 429 refusal is retried with backoff
+    (Retry-After when gh prints one, within WRITE_DEADLINE_S); still refused, it is a warning and False, not a
+    failed job: the next report run sees the run unreported and posts it then. Any other failure raises."""
+    waited = 0
+    for attempt, pause in enumerate((*WRITE_BACKOFF_S, None)):
+        try:
+            subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True)
+            return True
+        except subprocess.CalledProcessError as error:
+            stderr = error.stderr.decode("utf-8", "replace") if isinstance(error.stderr, bytes) else (error.stderr or "")
+            if not SECONDARY_LIMIT.search(stderr):
+                raise
+            hinted = RETRY_AFTER.search(stderr)
+            if hinted and pause is not None:
+                pause = max(pause, int(hinted.group(1)))
+            if pause is None or waited + pause > WRITE_DEADLINE_S:
+                print(f"::warning::GitHub rate-limited the tracking-issue write after {attempt + 1} attempt(s); "
+                      f"the next report run retries it: {failed_command_message(error)}", file=sys.stderr)
+                return False
+            print(f"::warning::GitHub rate-limited the tracking-issue write (attempt {attempt + 1}), retrying in "
+                  f"{pause}s: {' '.join(stderr.split())[-200:]}", file=sys.stderr)
+            sleep(pause)
+            waited += pause
+    return False
 
 
 def list_runs(repo: str, branch: str, extra: list[str]) -> list[dict]:
@@ -275,7 +385,8 @@ def command_gate(args: argparse.Namespace) -> int:
         )
     else:
         try:
-            held = in_flight_reason(list_runs(args.repo, args.branch, []), args.branch)
+            recent = list_runs(args.repo, args.branch, [])
+            held = in_flight_reason(recent, args.branch) or gap_reason(recent, args.gap_minutes, args.branch)
             if held is not None:
                 dispatch, reason = False, held
             else:
@@ -363,10 +474,10 @@ def command_report(args: argparse.Namespace) -> int:
         body = failure_body(run, jobs, read_extra_section(args.extra_section), failures, signature)
         if plan == "open":
             ensure_label(args.repo)
-            subprocess.run([
-                "gh", "api", f"repos/{args.repo}/issues",
+            gh_write([
+                f"repos/{args.repo}/issues",
                 "-f", f"title={ISSUE_TITLE}", "-f", f"body={body}", "-f", f"labels[]={ISSUE_LABEL}",
-            ], check=True, capture_output=True, text=True)
+            ])
         else:
             comments = gh_json_lines([
                 f"repos/{args.repo}/issues/{issue['number']}/comments", "--paginate",
@@ -375,22 +486,20 @@ def command_report(args: argparse.Namespace) -> int:
             repeat = repeat_report(comments, signature)
             if repeat is not None:
                 print(f"Same failures as comment {repeat}; editing it in place.")
-                subprocess.run([
-                    "gh", "api", "-X", "PATCH", f"repos/{args.repo}/issues/comments/{repeat}", "-f", f"body={body}",
-                ], check=True, capture_output=True, text=True)
+                gh_write(["-X", "PATCH", f"repos/{args.repo}/issues/comments/{repeat}", "-f", f"body={body}"])
             else:
-                subprocess.run([
-                    "gh", "api", f"repos/{args.repo}/issues/{issue['number']}/comments", "-f", f"body={body}",
-                ], check=True, capture_output=True, text=True)
+                gh_write([f"repos/{args.repo}/issues/{issue['number']}/comments", "-f", f"body={body}"])
     elif plan == "close":
-        subprocess.run([
-            "gh", "api", f"repos/{args.repo}/issues/{issue['number']}/comments",
+        # A rate-limited green comment skips the close too, so the issue never closes without its reason;
+        # the next report run finds it still open and does both.
+        if gh_write([
+            f"repos/{args.repo}/issues/{issue['number']}/comments",
             "-f", f"body=Full-suite CI on `main` is green again at {run.get('head_sha')}: {run_url}",
-        ], check=True, capture_output=True, text=True)
-        subprocess.run([
-            "gh", "api", "-X", "PATCH", f"repos/{args.repo}/issues/{issue['number']}",
-            "-f", "state=closed", "-f", "state_reason=completed",
-        ], check=True, capture_output=True, text=True)
+        ]):
+            gh_write([
+                "-X", "PATCH", f"repos/{args.repo}/issues/{issue['number']}",
+                "-f", "state=closed", "-f", "state_reason=completed",
+            ])
     return 0
 
 
@@ -404,6 +513,8 @@ def main(argv: list[str]) -> int:
     gate.add_argument("--head-sha", required=True)
     gate.add_argument("--force", action="store_true")
     gate.add_argument("--completed-sha", help="head SHA of the full-suite run whose completion triggered this gate")
+    gate.add_argument("--gap-minutes", type=parse_minutes, default=parse_minutes(os.environ.get("MAIN_FULL_SUITE_GAP_MINUTES")),
+                      help=f"minutes after the last full-suite run ends before the next starts (default {DEFAULT_GAP_MINUTES})")
     gate.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
     gate.set_defaults(handler=command_gate)
 
@@ -415,7 +526,11 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if not args.repo:
         parser.error("--repo or GITHUB_REPOSITORY is required")
-    return args.handler(args)
+    try:
+        return args.handler(args)
+    except subprocess.CalledProcessError as error:
+        print(f"::error::{failed_command_message(error)}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

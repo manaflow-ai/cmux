@@ -91,6 +91,9 @@ GATE_EXEMPT_REPORTING_READS = {
         "checks each runs-on variable's value for one machine; gating would check empty",
     ("ci-cloud-overflow-probe.yml", "CMUX_CI_RUNNER_VARIABLES"):
         "the overflow switch records each value to put back; gating would record empty",
+    # #63586 added the macOS half of the same record (cloud_overflow_switch.MACOS_CLOUD_LABELS --rescue-dead).
+    ("ci-cloud-overflow-probe.yml", "MACOS_RUNNER_VARIABLES"):
+        "the overflow switch records each macOS value to put back; gating would record empty",
 }
 
 
@@ -117,9 +120,15 @@ def workflow_files() -> list[Path]:
     return sorted(WORKFLOWS.glob("*.y*ml"))
 
 
+# A literal runner label, or a literal label list: fromJSON('["cmux-linux","cmux-has-netem"]') names a Docker job's
+# labels with no variable in it (billing.yml, ci-web.yml, cloud-vm-guest-install.yml, web-validation.yml), the same
+# fallback that test_ci_linux_runs_on_no_variable.py's OVERFLOW_SWITCH accepts.
+LITERAL = r"(?:'[^']+'|fromJSON\('\[[^\]']*\]'\))"
+
+
 def follows_with_literal_default(text: str, end: int) -> bool:
     """True when `... || 'literal'` immediately follows the variable read."""
-    return re.match(r"\s*\|\|\s*'[^']+'", text[end:]) is not None
+    return re.match(r"\s*\|\|\s*" + LITERAL, text[end:]) is not None
 
 
 def is_comparison(text: str, end: int) -> bool:
@@ -137,7 +146,7 @@ def default_chain_reaches_literal(text: str, end: int) -> bool:
     while True:
         chained = re.match(r"\s*\|\|\s*vars\.[A-Z0-9_]+", rest)
         if chained is None:
-            return re.match(r"\s*\|\|\s*'[^']+'", rest) is not None
+            return re.match(r"\s*\|\|\s*" + LITERAL, rest) is not None
         rest = rest[chained.end():]
 
 
@@ -159,12 +168,18 @@ def pool_read_after_fork_branch(expression: str, read: re.Match) -> bool:
     return FORK_PULL_REQUEST_BRANCH.search(expression[: read.start()]) is not None
 
 
+# The side lane's capability array read (tests/test_ci_side_lane_capability_labels.py). With its array unset it is
+# vars.CI_SIDE_LANE_RUNNER, so for an unset variable it falls back exactly as that one read does.
+SIDE_LANE_LABELS_READ = ("(vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || "
+                         "vars.CI_SIDE_LANE_RUNNER)")
+
+
 def check_runs_on(path: Path, errors: list[str]) -> None:
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         matched = RUNS_ON.match(line)
         if matched is None:
             continue
-        expression = matched.group(1)
+        expression = matched.group(1).replace(SIDE_LANE_LABELS_READ, "vars.CI_SIDE_LANE_RUNNER")
         reads = list(VARS_REFERENCE.finditer(expression))
         if not reads:
             continue
@@ -174,7 +189,7 @@ def check_runs_on(path: Path, errors: list[str]) -> None:
             continue
         # A last top-level `|| 'label'` is the fallback of the whole expression
         # (build-nightly-app: trusted tuple || 'blacksmith-12vcpu-macos-26').
-        if re.search(r"\|\|\s*'[^']+'\s*\}\}\s*(#.*)?$", line):
+        if re.search(r"\|\|\s*" + LITERAL + r"\s*\}\}\s*(#.*)?$", line):
             continue
         errors.append(
             f"{path.name}:{number}: runs-on reads "
@@ -292,7 +307,7 @@ def self_test_gate_matcher(errors: list[str]) -> None:
 
 def self_test_pool_reads(errors: list[str]) -> None:
     fork = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
-            "github.repository && 'blacksmith-32vcpu-ubuntu-2404' || ")
+            "github.repository && 'ubuntu-24.04' || ")
     good = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + fork + "fromJSON(vars.RUNNER_POOLS).linux }}"
     bad = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.RUNNER_POOLS).linux }}"
     for text, expected in ((good, True), (bad, False)):

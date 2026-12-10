@@ -105,15 +105,6 @@ body {
   }
 }
 
-@keyframes fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.animate-fade-in {
-  animation: fade-in 500ms ease-out;
-}
-
 /* Docs prose styles — in @layer base so Tailwind utilities can override */
 @layer base {
   /* Vertical rhythm, close to the Claude docs: block spacing lives in

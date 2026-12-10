@@ -244,8 +244,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("macos", str(sibling_job["runs-on"]))
         # The same Linux fallback as the runner job. The runner job holds an App key, so no variable
         # moves it; the sibling holds none and may still follow LINUX_RUNNER.
+        # Or the persistent Linux pool label, which same-repository Linux jobs name (PR #47956).
         fallback = self.jobs["runner"]["runs-on"].rsplit("||", 1)[1]
-        self.assertTrue(sibling_job["runs-on"].endswith("||" + fallback), sibling_job["runs-on"])
+        self.assertTrue(
+            sibling_job["runs-on"].endswith("||" + fallback)
+            or sibling_job["runs-on"].replace(" ", "").endswith("||'cmux-linux'}}"),
+            sibling_job["runs-on"],
+        )
         self.assertIn("sibling", self.jobs["build"]["needs"])
         wait = next(step for step in sibling_job["steps"] if "e2e_sibling_build.py wait" in str(step.get("run")))
         self.assertTrue(wait["run"].endswith("|| true"))
@@ -286,7 +291,7 @@ class WorkflowTests(unittest.TestCase):
     def test_only_an_owned_mac_moves_to_another_root_and_publishes_under_its_key(self) -> None:
         reuse = next(step for step in self.jobs["build"]["steps"] if step.get("id") == "reuse")
         self.assertEqual(reuse["env"]["CMUX_REUSE_SWITCH_ROOTS"],
-                         "${{ startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') && '1' || '' }}")
+                         "${{ (startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-')) && '1' || '' }}")
         # A product taken from another root is sealed and published at that root.
         text = (ROOT / ".github/workflows/test-e2e.yml").read_text()
         self.assertNotIn("${{ steps.product-key.outputs.key }}", text)

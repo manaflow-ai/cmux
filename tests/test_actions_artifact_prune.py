@@ -34,9 +34,10 @@ class FakeAPI:
         self.remaining = None
 
     def artifact_pages(self, name, size=2):
-        """Like the API: newest first in pages of `size`, yielded from the last page back."""
+        """Like the API: newest first in pages of `size`, yielded from the last page back (None: every name)."""
         self.listed.append(name)
-        newest = sorted(self.by_name.get(name, []), key=prune.created, reverse=True)
+        listed = [a for arts in self.by_name.values() for a in arts] if name is None else self.by_name.get(name, [])
+        newest = sorted(listed, key=prune.created, reverse=True)
         pages = [newest[i:i + size] for i in range(0, len(newest), size)] or [[]]
         for page in reversed(pages):
             self.pages_read[name] = self.pages_read.get(name, 0) + 1
@@ -47,6 +48,8 @@ class FakeAPI:
 
     def delete(self, artifact_id):
         self.deleted.append(artifact_id)
+        for arts in self.by_name.values():
+            arts[:] = [a for a in arts if a["id"] != artifact_id]
         if self.remaining is not None:
             self.remaining -= 1
 
@@ -74,11 +77,21 @@ class Prune(unittest.TestCase):
         self.assertEqual(sorted(api.deleted), [2, 3])
         self.assertEqual(summary["kept_release"], 1)
 
-    def test_unlisted_names_and_expired_artifacts_are_never_touched(self):
-        api = FakeAPI([art(1, "app-host-products-v1-abc", 50), art(2, "npm-packages", 50, expired=True)])
+    def test_expired_artifacts_are_never_touched(self):
+        api = FakeAPI([art(2, "npm-packages", 50, expired=True)])
         prune.prune(api, NOW, delete=True, max_deletes=10)
         self.assertEqual(api.deleted, [])
+
+    def test_any_other_artifact_lives_7_days(self):
+        # The org's artifact storage quota (2026-12-04): 234 GiB of artifacts older than 7 days.
+        api = FakeAPI([art(1, "app-host-products-v1-abc", 50), art(2, "nightly-next-dsyms-abc", 8),
+                       art(3, "gallery-health-1", 6), art(4, "cmux-classic-testflight-upload", 40),
+                       art(5, "cmux-nightly-notarization-recovery-arm64-abc", 9, run=77)], release_runs=[77])
+        summary = prune.prune(api, NOW, delete=True, max_deletes=10)
+        self.assertEqual(sorted(api.deleted), [1, 2])
+        self.assertEqual(summary["kept_release"], 1)
         self.assertNotIn("app-host-products-v1-abc", api.listed)
+        self.assertIn(None, api.listed)
 
     def test_the_cap_deletes_the_oldest_first_and_says_it_stopped(self):
         api = FakeAPI([art(i, "npm-packages", 4 + i) for i in range(1, 6)])
@@ -138,6 +151,47 @@ class Prune(unittest.TestCase):
             prune.prune(api, NOW, delete=True, max_deletes=10)
         self.assertEqual(api.deleted, [])
 
+    def test_a_github_server_error_on_one_name_skips_it_and_prunes_the_rest(self):
+        api = FakeAPI([art(1, "npm-packages", 10), art(2, "pypi-wheels", 10)])
+        real_pages = api.artifact_pages
+
+        def pages(name, size=2):
+            if name == "npm-packages":
+                raise prune.Unavailable("GET /actions/artifacts: HTTP 500")
+            return real_pages(name, size)
+
+        api.artifact_pages = pages
+        summary = prune.prune(api, NOW, delete=True, max_deletes=10)
+        self.assertEqual(api.deleted, [2])
+        self.assertEqual(summary["skipped"], ["npm-packages: GET /actions/artifacts: HTTP 500"])
+
+    def test_an_unreadable_release_list_from_github_degrades_to_no_deletes(self):
+        api = FakeAPI([art(1, "npm-packages", 10)])
+
+        def runs_since(workflow, since):
+            raise prune.SlowDown("GET /actions/workflows/cmux-tui-release.yml/runs: HTTP 403")
+
+        api.runs_since = runs_since
+        summary = prune.prune(api, NOW, delete=True, max_deletes=10)
+        self.assertEqual(api.deleted, [])
+        self.assertTrue(summary["skipped"])
+
+    def test_a_5xx_is_unavailable_and_a_degraded_run_exits_0_with_a_warning(self):
+        github = prune.GitHub("o/r", "t")
+        down = urllib.error.HTTPError("u", 502, "Bad Gateway", {}, None)
+        with mock.patch.object(prune.urllib.request, "urlopen", side_effect=down):
+            with self.assertRaises(prune.Unavailable):
+                github.request("GET", "/actions/artifacts")
+        summary = {"skipped": ["npm-packages: HTTP 500"], "capped": False}
+        with mock.patch.object(prune, "prune", return_value={**summary, **{k: 0 for k in (
+                "protected_runs", "candidates", "candidate_bytes", "deleted", "deleted_bytes", "kept_release")},
+                "by_name": {}}), mock.patch.dict(prune.os.environ, {"GITHUB_TOKEN": "t"}), \
+                mock.patch("builtins.print") as out:
+            self.assertEqual(prune.main(["--repo", "o/r", "--delete"]), 0)
+        printed = "\n".join(str(c.args[0]) for c in out.call_args_list)
+        self.assertIn("::warning", printed)
+        self.assertIn("npm-packages: HTTP 500", printed)
+
     def test_the_rules_cover_every_build_package_upload(self):
         names = prune.rules()
         self.assertEqual(len([n for n in names if n.startswith("cmux-tui-")]), 5)
@@ -150,12 +204,39 @@ class Prune(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
+    def test_storage_dispatch_routes_preserve_each_task_frequency(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/storage-maintenance.yml").read_text())
+        routes = {
+            "actions-artifacts": ("37 * * * *", "actions-artifacts"),
+            "actions-scratch-artifacts": ("17 */6 * * *", "actions-scratch-artifacts"),
+            "r2-cache": ("23 * * * *", "r2-cache"),
+            "r2-binaries": (("53 7 * * *", "53 1,4,10,13,16,19,22 * * *"), "r2-binaries"),
+            "r2-census-binaries": ("41 6 * * 1", "r2-census"),
+            "r2-census-cef": ("41 6 * * 1", "r2-census"),
+            "r2-census-ci-cache": ("41 6 * * 1", "r2-census"),
+            "pr-media": ("41 6 * * 1", "pr-media"),
+        }
+        self.assertEqual(set(workflow["jobs"]), set(routes))
+        for job_id, (cron, task) in routes.items():
+            guard = "github.ref == 'refs/heads/main'"
+            if job_id == "pr-media":
+                guard = "github.repository_owner == 'manaflow-ai' && " + guard
+            crons = (cron,) if isinstance(cron, str) else cron
+            schedule = " || ".join("github.event.schedule == '" + c + "'" for c in crons)
+            if len(crons) > 1:
+                schedule = "(" + schedule + ")"
+            expected = ("${{ (" + guard + ") && ((github.event_name == 'schedule' && "
+                        + schedule + ") || "
+                        "(github.event_name == 'workflow_dispatch' && inputs.task == '" + task + "')) }}")
+            with self.subTest(job=job_id):
+                self.assertEqual(workflow["jobs"][job_id]["if"], expected)
+
     def test_only_main_prunes_and_only_on_an_explicit_opt_in(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/actions-artifact-prune.yml").read_text())
+        workflow = yaml.safe_load((ROOT / ".github/workflows/storage-maintenance.yml").read_text())
         triggers = workflow.get("on", workflow.get(True))
         self.assertEqual(set(triggers), {"schedule", "workflow_dispatch"})
         self.assertEqual(workflow["permissions"], {})
-        job = workflow["jobs"]["prune"]
+        job = workflow["jobs"]["actions-artifacts"]
         self.assertIn("github.ref == 'refs/heads/main'", job["if"])
         self.assertEqual(job["permissions"], {"contents": "read", "actions": "write"})
         run = next(step for step in job["steps"] if "actions_artifact_prune.py" in str(step.get("run", "")))
@@ -166,6 +247,78 @@ class Workflow(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.delete", condition)
         self.assertIn("github.event_name == 'schedule' && vars.ACTIONS_ARTIFACT_PRUNE_DELETE == '1'", condition)
         self.assertIn("inputs.delete", condition)
+
+
+
+
+class ScratchPruneTests(unittest.TestCase):
+    def _make_art(self, aid, name, days, *, wf_id=227933670, branch="main", size=700 * 1024 * 1024, expired=False):
+        return {
+            "id": aid,
+            "name": name,
+            "created_at": (NOW - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "size_in_bytes": size,
+            "expired": expired,
+            "workflow_run": {"id": aid * 10, "workflow_id": wf_id, "head_branch": branch},
+        }
+
+    def _fake_api(self, artifacts, *, page_size=4):
+        import prune_ci_scratch_artifacts as scratch
+
+        class _API:
+            def __init__(self):
+                self.artifacts = sorted(artifacts, key=scratch.parse_ts, reverse=True)
+                self.deleted = []
+                self.pages_read = 0
+                self.remaining = None
+
+            def artifact_page(self, page):
+                start = (page - 1) * page_size
+                batch = self.artifacts[start : start + page_size]
+                if batch:
+                    self.pages_read += 1
+                return batch
+
+            def delete(self, aid):
+                self.deleted.append(aid)
+
+        return scratch, _API()
+
+    def test_deletes_older_than_1d_keeps_newest_per_workflow_and_skips_release_tags(self):
+        scratch, api = self._fake_api([
+            self._make_art(101, "app-host-products-v1-aaa-1", 0.2, wf_id=1),
+            self._make_art(102, "app-host-products-v1-bbb-1", 1.5, wf_id=1, size=700 * 1024 * 1024),
+            self._make_art(103, "app-host-products-v1-ccc-1", 2.5, wf_id=1, size=800 * 1024 * 1024),
+            self._make_art(104, "app-host-products-v1-tag-1", 2.0, wf_id=1, branch="v1.2.3"),
+            self._make_art(105, "app-host-products-v1-rel-1", 2.0, wf_id=1, branch="release/1.2"),
+            self._make_art(199, "unrelated-log", 2.0, wf_id=1),
+            self._make_art(201, "cmux-continuation-tools-aaa", 1.2, wf_id=2, size=150 * 1024 * 1024),
+            self._make_art(202, "cmux-continuation-tools-bbb", 2.2, wf_id=2, size=150 * 1024 * 1024),
+        ])
+        summary = scratch.prune_scratch(api, NOW, delete=True)
+        self.assertEqual(api.deleted, [103, 102, 202])
+        self.assertEqual(summary["kept_newest"], 1)
+        self.assertEqual(summary["skipped_release"], 2)
+
+    def test_stops_scanning_past_lookback_horizon(self):
+        scratch, api = self._fake_api([
+            self._make_art(1, "app-host-products-v1-a-1", 0.5),
+            self._make_art(2, "app-host-products-v1-b-1", 5.0),
+            self._make_art(3, "app-host-products-v1-c-1", 6.0),
+        ], page_size=2)
+        summary = scratch.prune_scratch(api, NOW, delete=False, lookback_days=4.0)
+        self.assertEqual(api.pages_read, 1)
+        self.assertEqual(summary["candidates"], 1)
+
+    def test_dry_run_deletes_nothing(self):
+        scratch, api = self._fake_api([
+            self._make_art(101, "app-host-products-v1-a-1", 0.1),
+            self._make_art(102, "app-host-products-v1-b-1", 2.0),
+        ])
+        summary = scratch.prune_scratch(api, NOW, delete=False)
+        self.assertEqual(summary["candidates"], 1)
+        self.assertEqual(summary["deleted"], 0)
+        self.assertEqual(api.deleted, [])
 
 
 if __name__ == "__main__":

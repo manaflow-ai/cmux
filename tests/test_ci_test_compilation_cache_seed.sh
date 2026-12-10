@@ -90,7 +90,7 @@ if grep -Fq 'xcode-compilation-test-' "$NIGHTLY_FILE" \
 fi
 echo "PASS: the seeder writes only the DerivedData seed, not the unread test compilation cache"
 
-if ! grep -Eq "if: github\.event_name == 'schedule'" <<<"$SEEDER"; then
+if ! grep -Eq "^    if: .*github\.event_name == 'schedule'" <<<"$SEEDER"; then
   echo "FAIL: refresh-test-compilation-cache must stay on the cache-warming schedule so it does not take a macOS slot per merge"
   exit 1
 fi
@@ -175,6 +175,9 @@ for expected in \
   -showBuildTimingSummary \
   'COMPILATION_CACHE_ENABLE_CACHING=$(CMUX_CI_COMPILATION_CACHE_$(TARGET_NAME):default=YES)' \
   CMUX_CI_COMPILATION_CACHE_cmuxTests=NO \
+  'SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))' \
+  CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO \
+  CMUX_CI_SWIFT_BATCH_WHEN_CACHE_NO=YES \
   'SWIFT_USE_INTEGRATED_DRIVER=$(CMUX_CI_INTEGRATED_DRIVER_$(TARGET_NAME):default=YES)' \
   CMUX_CI_INTEGRATED_DRIVER_cmuxTests=NO \
   "$prefix_map_flags" \
@@ -214,6 +217,14 @@ for version in 26.3 26.6 26.6.1 27.0; do
   fi
 done
 echo "PASS: the app target builds without the compilation cache on every Xcode"
+: > "$STUB_XCODEBUILD_ARGS"
+CMUX_CI_ENABLE_APP_COMPILATION_CACHE=1 run_script build "$TMP_DIR/derived" "$TMP_DIR/packages" "$TMP_DIR/cas" "$TMP_DIR/build.log" >/dev/null
+if grep -Fxq -- CMUX_CI_COMPILATION_CACHE_cmux=NO "$STUB_XCODEBUILD_ARGS" \
+  || ! grep -Fxq -- CMUX_CI_COMPILATION_CACHE_cmuxTests=NO "$STUB_XCODEBUILD_ARGS"; then
+  echo "FAIL: the app-cache canary must enable cmux while keeping cmuxTests disabled"
+  exit 1
+fi
+echo "PASS: the app-cache canary enables cmux while keeping cmuxTests disabled"
 if ! grep -Fxq 'build output for cmux' "$TMP_DIR/derived/cmux-build.log" \
   || grep -Fq 'build output for cmux-unit' "$TMP_DIR/derived/cmux-build.log"; then
   echo "FAIL: the warning-budget log must retain only app/UI build output"

@@ -86,6 +86,10 @@ const github = {
     checks: { listAnnotations: async ({ check_run_id }) => ({ data: (scenario.annotations || {})[check_run_id] || [] }) },
     git: {
       getRef: async ({ ref }) => {
+        if (ref === 'golden/compile' && scenario.goldenRef === 'throw') throw Object.assign(new Error('Bad Gateway'), { status: 502 });
+        // G7: by default refs/golden/compile is the requested commit; 'none' is a missing ref.
+        if (ref === 'golden/compile' && scenario.goldenRef === 'none') throw Object.assign(new Error('Not Found'), { status: 404 });
+        if (ref === 'golden/compile') return { data: { object: { sha: scenario.goldenRef || scenario.sha } } };
         if (ref === 'heads/feat-cmux-next') return { data: { object: { sha: scenario.sourceHead } } };
         if (ref === 'heads/nightly-next') return { data: { object: { sha: scenario.current } } };
         throw Object.assign(new Error('missing'), { status: 404 });
@@ -115,6 +119,12 @@ const github = {
       },
     },
     repos: {
+      // G7: scenario.goldenStatuses is each commit's nightly-golden/compile state.
+      listCommitStatusesForRef: async ({ ref }) => ({
+        // With no goldenStatuses every commit has a golden pass, so a fallback commit is not refused for want of one.
+        data: scenario.goldenStatuses === undefined ? [{ context: 'nightly-golden/compile', state: 'success' }]
+          : scenario.goldenStatuses[ref] ? [{ context: 'nightly-golden/compile', state: scenario.goldenStatuses[ref] }] : [],
+      }),
       // A small commit graph: compare(base...head) lists every commit reachable
       // from head and not from base (all parents), paginated, with the range's
       // files capped as GitHub caps them.
@@ -194,6 +204,11 @@ const github = {
       return { data: scenario.commitPulls[params.commit_sha] || [] };
     }
     if (route === 'GET /repos/{owner}/{repo}/actions/runs/{run_id}/approvals') return { data: scenario.approvals };
+    if (route === 'GET /repos/{owner}/{repo}/activity' && params.ref === 'refs/heads/nightly-next') {
+      calls.targetActivityReads = (calls.targetActivityReads || 0) + 1;
+      if (scenario.targetActivity === 'throw') throw Object.assign(new Error('Bad Gateway'), { status: 502 });
+      return { data: scenario.targetActivity || [] };
+    }
     throw new Error(`unexpected request ${route}`);
   },
 };
@@ -220,6 +235,8 @@ let newest = null;
 const decision = scenario.request !== undefined
   ? (newest = await guard.decideRequest({
       requested: scenario.request, actor: scenario.requestActor,
+      ...(scenario.minGapMinutes === undefined ? {} : { minGapMinutes: scenario.minGapMinutes }),
+      ...(scenario.nowIso === undefined ? {} : { now: () => Date.parse(scenario.nowIso) }),
       github, core, owner: 'manaflow-ai', repo: 'cmux', runId: 1,
       surfaceText: scenario.surface, sleep: async () => {}, readTreeMarker, readWorkflow,
     })).decision
@@ -422,6 +439,53 @@ def test_fallback_never_promotes_a_descendant_of_an_older_requested_sha() -> Non
     out = run(case)
     assert out["decision"]["action"] == "refuse", out
     assert "no earlier green source commit" in out["decision"]["reason"], out
+
+
+def test_a_missing_golden_ref_refuses() -> None:
+    out = run(scenario(goldenRef="none"))
+    assert out["decision"]["action"] == "refuse" and "does not exist" in out["decision"]["reason"], out
+
+
+def test_a_golden_commit_is_promoted_itself() -> None:
+    out = run(scenario(goldenRef=MID, goldenStatuses={SHA: "success"}))
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out
+
+
+def test_a_commit_without_a_golden_compile_promotes_the_golden_ref_instead() -> None:
+    # 2026-12-06: a manual promote of a commit with no golden status shipped a Release compile break.
+    out = run(scenario(goldenRef=MID, goldenStatuses={SHA: "failure"}))
+    assert out["decision"]["action"] == "promote", out
+    assert out["decision"]["sha"] == MID, out
+    assert any("newest commit known to compile" in note for note in out["notices"]), out["notices"]
+
+
+def test_a_commit_still_compiling_is_promoted_itself_without_waiting() -> None:
+    # RFD 0217: its nightly's own Release compile is the compile check; a red one publishes nothing.
+    for statuses in ({SHA: "pending"}, {}):
+        out = run(scenario(goldenRef=MID, goldenStatuses=statuses))
+        assert out["decision"]["action"] == "promote", out
+        assert out["decision"]["sha"] == SHA, out
+        assert any("without waiting" in note for note in out["notices"]), out["notices"]
+
+
+def test_an_errored_golden_compile_promotes_the_golden_ref_instead() -> None:
+    out = run(scenario(goldenRef=MID, goldenStatuses={SHA: "error"}))
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == MID, out
+
+
+def test_a_commit_the_golden_ref_is_not_under_is_refused() -> None:
+    other = "9" * 40
+    case = scenario(goldenRef=other, goldenStatuses={SHA: "failure"})
+    case["commits"].append({"sha": other, "parents": [{"sha": CURRENT}], "author": {"login": "x"},
+                            "committer": {"login": "x"}, "files": []})
+    out = run(case)
+    assert out["decision"]["action"] == "refuse", out
+    assert "no green nightly-golden/compile" in out["decision"]["reason"], out
+
+
+def test_an_unreadable_golden_ref_refuses() -> None:
+    out = run(scenario(goldenRef="throw"))
+    assert out["decision"]["action"] == "refuse" and "cannot be read" in out["decision"]["reason"], out
 
 
 def test_admission_retries_while_the_index_lags() -> None:
@@ -910,6 +974,47 @@ def test_a_tick_with_nothing_new_does_nothing() -> None:
     assert out["decision"]["action"] == "skip" and "already at" in out["decision"]["reason"], out["decision"]
 
 
+# The tick gap (tickGapWait): a one-commit tick dispatch skips the rolling rule and its
+# own concurrency group, so on 2026-11-30 it moved nightly-next 36 s after the regular
+# tick did (db279424 at 13:21:33, 6666eeb9 at 13:22:09). The one writer holds tick
+# requests to a gap since nightly-next last moved.
+MOVED = [{"timestamp": "2026-11-30T13:21:33Z", "activity_type": "push", "after": CURRENT}]
+
+
+def test_a_tick_right_behind_a_move_is_skipped() -> None:
+    out = run(scenario(request=f"tick:{SHA}", requestActor=LANDING, minGapMinutes=5,
+                       nowIso="2026-11-30T13:22:09Z", targetActivity=MOVED))
+    assert out["decision"]["action"] == "skip", out["decision"]
+    assert "tick gap of 5 min" in out["decision"]["reason"] and "0.6 min ago" in out["decision"]["reason"], out["decision"]
+    # Skipped before the eviction scan and the guard.
+    assert out["calls"]["dispatchStatuses"] == [] and out["calls"]["comparePages"] == 0, out["calls"]
+
+
+def test_a_tick_past_the_gap_promotes() -> None:
+    out = run(scenario(request=f"tick:{SHA}", requestActor=LANDING, minGapMinutes=5,
+                       nowIso="2026-11-30T13:26:34Z", targetActivity=MOVED))
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out["decision"]
+
+
+def test_a_persons_dispatch_is_not_held_by_the_tick_gap() -> None:
+    out = run(scenario(request=SHA, requestActor="teamleaderleo", minGapMinutes=5,
+                       nowIso="2026-11-30T13:22:09Z", targetActivity=MOVED))
+    assert out["decision"]["action"] == "promote", out["decision"]
+    assert out["calls"].get("targetActivityReads", 0) == 0, out["calls"]
+
+
+def test_an_unreadable_move_time_does_not_hold_the_tick() -> None:
+    out = run(scenario(request=f"tick:{SHA}", requestActor=LANDING, minGapMinutes=5,
+                       nowIso="2026-11-30T13:22:09Z", targetActivity="throw"))
+    assert out["decision"]["action"] == "promote", out["decision"]
+    assert any("without the tick gap" in notice for notice in out["notices"]), out["notices"]
+
+
+def test_the_promote_job_passes_the_tick_gap() -> None:
+    assert "TICK_GAP_MINUTES: ${{ vars.NIGHTLY_NEXT_TICK_GAP_MINUTES || '5' }}" in WORKFLOW
+    assert "minGapMinutes: Number(process.env.TICK_GAP_MINUTES)," in WORKFLOW
+
+
 def test_a_persons_dispatch_still_promotes() -> None:
     out = run(scenario(request=SHA, requestActor="teamleaderleo"))
     assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out["decision"]
@@ -996,21 +1101,26 @@ def test_non_macos_nightly_next_orchestration_uses_the_trusted_fast_check_fallba
         "promote-nightly-next-acked",
         "resolve-nightly-cmux-tui-client",
         "publish-nightly",
-        "republish-nightly-deltas",
         "report-nightly-failure",
-        "close-nightly-failure-issue",
     ):
         runner = str(jobs[name]["runs-on"])
-        assert "blacksmith-2vcpu-ubuntu-2404" in runner, name
+        # Owned labels since Blacksmith retired (Leo, 2026-11-29): a key-holding one-job JIT VM (the nightly's own
+        # label or the secret one) or the Linux fleet.
+        assert ("cmux-need-secret-nightly" in runner or "cmux-need-secret" in runner
+                or "cmux-linux" in runner), name
         assert runner != "ubuntu-24.04", name
     probe = yaml.safe_load((ROOT / ".github/workflows/nightly-tag-permission-probe.yml").read_text())
-    assert "blacksmith-2vcpu-ubuntu-2404" in str(probe["jobs"]["probe"]["runs-on"])
+    # The probe holds a write token, so it runs on the secret JIT label.
+    assert "cmux-need-secret" in str(probe["jobs"]["probe"]["runs-on"])
     for workflow in ("nightly-next-tick.yml", "nightly-next-feed-watch.yml"):
         document = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())
         for name, job in document["jobs"].items():
             runner = str(job.get("runs-on", ""))
             if runner:
-                assert "blacksmith-2vcpu-ubuntu-2404" in runner, f"{workflow}:{name}"
+                # The owned JIT VM stays the first choice; Blacksmith or Namespace only as overflow (Leo, 2026-12-08:
+                # "why cant we just use more blacksmith and namepsace to unstuck these NOW").
+                assert ("cmux-need-secret-nightly" in runner or "cmux-need-secret" in runner
+                        or "cmux-linux" in runner), f"{workflow}:{name}"
 
 
 def test_only_the_wait_for_the_approval_is_cancellable() -> None:
@@ -1319,15 +1429,60 @@ def test_g5_a_marker_read_failure_never_takes_the_tree_at_install_exception() ->
         out = run(case)
         assert out["decision"]["action"] == "refuse", (marker, out["decision"])
         assert out["decision"]["reason"].startswith("tree marker read failed"), (marker, out["decision"])
-        assert out["calls"]["workflowReads"] == [], (marker, out["calls"])
+        # G6 reads the file once for its size; G5 never consults it for the exception.
+        assert out["calls"]["workflowReads"] == [SHA], (marker, out["calls"])
 
 
-def test_g5_a_published_tree_reads_no_workflow() -> None:
+def test_g5_a_published_tree_reads_the_workflow_only_for_g6() -> None:
     case = scenario(workflows={SHA: TREE_AT_INSTALL})
     del case["requireApproval"]
     out = run(case)
     assert out["decision"]["action"] == "promote", out["decision"]
-    assert out["calls"]["workflowReads"] == [], out["calls"]
+    assert out["calls"]["workflowReads"] == [SHA], out["calls"]
+
+
+def test_g5_and_g6_share_one_workflow_read() -> None:
+    case = scenario(treeMarkers={SHA: {"status": 404}}, workflows={SHA: TREE_AT_INSTALL})
+    del case["requireApproval"]
+    out = run(case)
+    assert out["decision"]["action"] == "promote", out["decision"]
+    assert out["calls"]["workflowReads"] == [SHA], out["calls"]
+
+
+# G6: 2026-11-26, 711b39cb7 and a94af7249 had a 512,450-byte nightly.yml;
+# GitHub started no nightly for either and nightly-next published nothing for
+# five hours after this guard promoted them.
+def test_g6_a_nightly_yml_over_githubs_limit_refuses() -> None:
+    case = scenario(workflows={SHA: "#" * 512_449 + "\n"})
+    del case["requireApproval"]
+    out = run(case)
+    assert out["decision"]["action"] == "refuse", out["decision"]
+    reason = out["decision"]["reason"]
+    assert "512450 bytes" in reason and "512000-byte workflow limit" in reason, reason
+    assert out["calls"]["markerReads"] == [], out["calls"]
+
+
+def test_g6_counts_utf8_bytes_not_characters() -> None:
+    # 256,001 two-byte characters: 256,001 characters, 512,002 bytes.
+    case = scenario(workflows={SHA: "\u00e9" * 256_001})
+    del case["requireApproval"]
+    out = run(case)
+    assert out["decision"]["action"] == "refuse", out["decision"]
+    assert "512002 bytes" in out["decision"]["reason"], out["decision"]
+
+
+def test_g6_a_nightly_yml_at_the_limit_promotes() -> None:
+    case = scenario(workflows={SHA: "#" * 511_999 + "\n"})
+    del case["requireApproval"]
+    out = run(case)
+    assert out["decision"]["action"] == "promote", out["decision"]
+
+
+def test_g6_an_unreadable_nightly_yml_does_not_block_a_published_tree() -> None:
+    case = scenario(workflows={SHA: "throw"})
+    del case["requireApproval"]
+    out = run(case)
+    assert out["decision"]["action"] == "promote", out["decision"]
 
 
 def test_g5_workflow_reader_reads_the_raw_file_at_the_sha() -> None:
@@ -1426,9 +1581,13 @@ for (const options of [{status: 401}, {remaining: '1'}, {remaining: undefined, r
     assert out["capped"]["calls"] == 1 and out["capped"]["failed"] and not out["capped"]["waits"], out
 
 
-def test_promotion_decision_uses_the_quota_isolated_read_token_when_available() -> None:
+def test_promotion_decision_reads_with_its_own_pool_and_spares() -> None:
+    # The full chain is pinned in tests/test_nightly_promote_token_pools.py.
+    assert "Mint the release App read token for the decision" in WORKFLOW
+    assert "Mint the cmux-bot spare read token" in WORKFLOW
     assert "Mint the quota-isolated read token" in WORKFLOW
-    assert "github-token: ${{ steps.read-token.outputs.token || github.token }}" in WORKFLOW
+    assert ("github-token: ${{ steps.release-read-token.outputs.token || steps.cmux-bot-token.outputs.token"
+            " || steps.read-token.outputs.token || github.token }}") in WORKFLOW
     assert "permission-actions: read" in WORKFLOW
     assert "permission-contents: read" in WORKFLOW
 

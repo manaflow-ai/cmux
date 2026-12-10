@@ -60,6 +60,10 @@ concurrency:
 
 permissions: {}
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
   build:
     permissions:
@@ -100,33 +104,34 @@ jobs:
     # main-push or manual dispatch.
     if: github.event_name != 'pull_request'
     needs: build
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('["blacksmith-4vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","blacksmith-16vcpu-ubuntu-2404","blacksmith-32vcpu-ubuntu-2404"]'), vars.LINUX_RUNNER) && vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
-    timeout-minutes: 15
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    # 15 minutes of work plus at most 45 waiting for the API budget before an attestation retry.
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
       - name: Download cmux-tui binaries
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: cmux-tui-*
           path: assets/cmux-tui
           merge-multiple: true
 
       - name: Download cmux-relay binaries
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: cmux-relay-*
           path: assets/cmux-relay
           merge-multiple: true
 
       - name: Download chatmux-relay binaries
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: chatmux-relay-*
           path: assets/chatmux-relay
@@ -374,9 +379,18 @@ jobs:
             --machine-manifest \
             --artifact-directory assets/chatmux-relay
 
+      # The attestation write shares the installation's hourly API budget: a
+      # main run (2026-12-08) built every binary and then lost the publish to
+      # "API rate limit exceeded for installation" on its one try. A refused write
+      # did nothing on GitHub's side, so it is tried again once the budget is
+      # back (gh_budget_wait.sh --reserve), three tries in all, as the
+      # feat-cmux-next lane does. The last try is not continue-on-error, so no
+      # binary is published without provenance.
       - name: Attest raw binary subjects
+        id: attest_subjects
+        continue-on-error: true
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
-        with:
+        with: &attest-subjects
           subject-path: |
             assets/cmux-tui/cmux-tui-*
             assets/cmux-tui/manifest.json
@@ -388,6 +402,73 @@ jobs:
           # These are file subjects, not OCI images. No artifact-metadata
           # storage records are created for this R2 publication.
           push-to-registry: false
+
+      - name: Wait for the API budget before attestation try 2
+        if: steps.attest_subjects.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: "2700"
+        run: |
+          bash scripts/ci/gh_budget_wait.sh --reserve 200
+          sleep 60
+
+      - name: Attest raw binary subjects (try 2)
+        id: attest_subjects_2
+        if: steps.attest_subjects.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with: *attest-subjects
+
+      - name: Wait for the API budget before attestation try 3
+        if: steps.attest_subjects_2.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: "2700"
+        run: |
+          bash scripts/ci/gh_budget_wait.sh --reserve 200
+          sleep 120
+
+      - name: Attest raw binary subjects (last try)
+        id: attest_subjects_3
+        if: steps.attest_subjects_2.outcome == 'failure'
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with: *attest-subjects
+
+      # The installer (scripts/install-cmux-tui-client.sh) verifies the manifest offline from this bundle before it
+      # asks GitHub's attestations API, so a spent installation quota cannot hold a nightly leg (classic nightly
+      # runs 45539773839-45569593374, 2026-11-25: 15 minutes asleep on the quota per leg, then red). The bundle is
+      # checked against the Sigstore trust root, so publishing it admits nothing the API lookup would refuse.
+      - name: Publish the manifest's Sigstore bundle
+        if: hashFiles('assets/cmux-tui/manifest.json') != ''
+        continue-on-error: true
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          # A failed try still sets bundle-path, to a file it never wrote: take
+          # the first written one.
+          BUNDLE_1: ${{ steps.attest_subjects.outputs.bundle-path }}
+          BUNDLE_2: ${{ steps.attest_subjects_2.outputs.bundle-path }}
+          BUNDLE_3: ${{ steps.attest_subjects_3.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          BUNDLE=""
+          for b in "$BUNDLE_1" "$BUNDLE_2" "$BUNDLE_3"; do
+            if [[ -n "$b" && -s "$b" ]]; then BUNDLE="$b"; break; fi
+          done
+          [[ -s "$BUNDLE" ]] || { echo "::warning title=no attestation bundle::the attest step gave no bundle; installers use the attestations API"; exit 0; }
+          digest="$(sha256sum assets/cmux-tui/manifest.json | awk '{print $1}')"
+          # A rerun re-signs, so its bundle's bytes differ from the published one; any valid
+          # bundle for these manifest bytes verifies. --keep-existing leaves the published
+          # bytes at this immutable key and never writes over them (a rerun reuses them).
+          python3 scripts/ci/upload-r2-object.py --write-once --keep-existing \
+            --file "$BUNDLE" --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
+            --key "cmux-tui-attestations/sha256-$digest.sigstore.json" \
+            --content-type application/json \
+            --cache-control "public, max-age=31536000, immutable" \
+            || { echo "::warning title=bundle not published::upload failed; installers use the attestations API"; exit 0; }
+          echo "Published: https://files.cmux.com/cmux-tui-attestations/sha256-$digest.sigstore.json"
 
       - name: Upload to R2
         env:

@@ -261,57 +261,91 @@ class SeedDerivedData(unittest.TestCase):
         seed.start(self.derived, "p-j6-base", "p-j6-", "base", 0)
         self.assertFalse(self.derived.with_name(self.derived.name + ".seed.ticket").exists())
         self.assertFalse((self.root / "calls").exists())
+        # Packages resolve before adopt clones it, so start marks it used: a seed landing meanwhile spares it.
+        self.assertTrue(seed.used_recently(cache / "p-j6-base"))
         # Without the cache it downloads as before.
         del os.environ["CMUX_SEED_LOCAL_CACHE"]
         self.assertIsNone(seed.cached("p-j6-base"))
 
-    def test_the_local_cache_keeps_only_the_newest_seeds_on_a_short_disk(self):
+    def stash_old(self, cache, *keys):
+        """Stash KEYS in order, each landed long before the next and none used."""
+        for index, key in enumerate(keys):
+            seed.stash(self.derived, key)
+            os.utime(cache / key, (1000 + index, 1000 + index))
+
+    def test_the_local_cache_keeps_only_the_newest_seed_whatever_the_disk(self):
         cache = self.root / "seeds"
         os.environ["CMUX_SEED_LOCAL_CACHE"] = str(cache)
         (self.derived / seed.MANIFEST).parent.mkdir(parents=True, exist_ok=True)
         (self.derived / seed.MANIFEST).write_text("{}")
-        with mock.patch.object(seed, "free_bytes", return_value=0):
-            for index, key in enumerate(("k-1", "k-2", "k-3")):
-                seed.stash(self.derived, key)
-                os.utime(cache / key, (1000 + index, 1000 + index))
-            seed.stash(self.derived, "k-4")
-        self.assertEqual(sorted(p.name for p in cache.iterdir()), ["k-3", "k-4"])
+        self.assertEqual(seed.LOCAL_KEEP, 1)
+        roomy = mock.Mock(free=4 * 1024**4)
+        # A roomy disk keeps no more than a full one: free space plays no part.
+        for free in (roomy, mock.Mock(free=0)):
+            with mock.patch.object(seed.shutil, "disk_usage", return_value=free):
+                self.stash_old(cache, "k-1", "k-2", "k-3")
+                seed.stash(self.derived, "k-4")
+            self.assertEqual(sorted(p.name for p in cache.iterdir()), ["k-4"])
+            seed.clear_tree(cache)
         # Never a path outside the cache, whatever the key.
         seed.stash(self.derived, "../escape")
         self.assertFalse((self.root / "escape").exists())
         self.assertIsNone(seed.cached("../k-3"))
-
-    def test_the_local_cache_keeps_more_than_two_seeds_on_a_roomy_disk(self):
-        cache = self.root / "seeds"
-        os.environ["CMUX_SEED_LOCAL_CACHE"] = str(cache)
-        (self.derived / seed.MANIFEST).parent.mkdir(parents=True, exist_ok=True)
-        (self.derived / seed.MANIFEST).write_text("{}")
-        roomy_free_bytes = 400 * 1024**3
-        self.assertGreater(seed.LOCAL_KEEP_MIN_FREE_BYTES, 0)
-        self.assertGreater(roomy_free_bytes, seed.LOCAL_KEEP_MIN_FREE_BYTES)
-        # Keep this absolute so a zeroed production floor cannot make the test stay green.
-        with mock.patch.object(seed, "free_bytes", return_value=roomy_free_bytes):
-            for index, key in enumerate(("k-1", "k-2", "k-3", "k-4")):
-                seed.stash(self.derived, key)
-                os.utime(cache / key, (1000 + index, 1000 + index))
-        self.assertEqual(sorted(p.name for p in cache.iterdir()), ["k-1", "k-2", "k-3", "k-4"])
 
     def test_the_prune_spares_a_seed_a_job_may_be_cloning(self):
         cache = self.root / "seeds"
         os.environ["CMUX_SEED_LOCAL_CACHE"] = str(cache)
         (self.derived / seed.MANIFEST).parent.mkdir(parents=True, exist_ok=True)
         (self.derived / seed.MANIFEST).write_text("{}")
-        import time
-        with mock.patch.object(seed, "free_bytes", return_value=0):
-            seed.stash(self.derived, "k-old")
-            os.utime(cache / "k-old", (1000, 1000))
-            seed.stash(self.derived, "k-1")
-            # Touched a minute ago, as adopt does just before cloning it.
-            os.utime(cache / "k-1", (time.time() - 60, time.time() - 60))
-            seed.stash(self.derived, "k-2")
-            seed.stash(self.derived, "k-3")
-        # Past the newest two, but only the stale one goes.
+        self.stash_old(cache, "k-old", "k-1")
+        # Touched a minute ago, as a seed that just landed for a concurrent job.
+        os.utime(cache / "k-1", (time.time() - 60, time.time() - 60))
+        seed.stash(self.derived, "k-2")
+        seed.stash(self.derived, "k-3")
+        # Past the newest, but only the stale one goes.
         self.assertEqual(sorted(p.name for p in cache.iterdir()), ["k-1", "k-2", "k-3"])
+
+    def test_the_prune_spares_a_seed_a_job_used_in_the_last_twelve_hours(self):
+        """A job marks the seed it picks (start, adopt, prefer); landing newer seeds
+        does not prune it until LOCAL_USED_SECONDS pass, and its mark goes with it."""
+        cache = self.root / "seeds"
+        os.environ["CMUX_SEED_LOCAL_CACHE"] = str(cache)
+        (self.derived / seed.MANIFEST).parent.mkdir(parents=True, exist_ok=True)
+        (self.derived / seed.MANIFEST).write_text("{}")
+        for key in ("k-used", "k-stale"):
+            seed.stash(self.derived, key)
+            seed.mark_used(cache / key)  # a job picks it while it is the newest
+        self.stash_old(cache, "k-idle")
+        marks = cache / seed.USED_MARKS
+        stale = time.time() - seed.LOCAL_USED_SECONDS - 60
+        os.utime(marks / "k-stale", (stale, stale))
+        # mark_used also touches the seed (glaeda-disk reads that as last use); age it past the grace.
+        for key in ("k-used", "k-stale"):
+            os.utime(cache / key, (1000, 1000))
+        seed.stash(self.derived, "k-new")
+        self.assertEqual(sorted(p.name for p in cache.iterdir() if p.name != seed.USED_MARKS), ["k-new", "k-used"])
+        self.assertEqual(sorted(p.name for p in marks.iterdir()), ["k-used"])
+        # The marks directory is never a seed, and adopt marks the seed it clones.
+        self.assertIsNone(seed.cached(seed.USED_MARKS))
+        (marks / "k-used").unlink()
+        os.environ["FAKE_MODE"] = "fail"
+        (cache / "k-used" / seed.MANIFEST).write_text("{}")
+        with mock.patch.object(seed.sys, "platform", "linux"):
+            result = seed.adopt(self.source, self.derived, "k-used", "k-")
+        self.assertEqual((result["hit"], result["local"]), ("true", "local"))
+        self.assertTrue(seed.used_recently(cache / "k-used"))
+
+    def test_a_job_that_landed_after_a_used_seed_stays_the_newest(self):
+        """The newest is the seed that landed last, not the one a job touched last."""
+        cache = self.root / "seeds"
+        for name in ("k-old", "k-new"):
+            (cache / name).mkdir(parents=True)
+        os.utime(cache / "k-old", (3000, 3000))  # used after k-new landed, twelve hours ago
+        os.utime(cache / "k-new", (2000, 2000))
+        births = {"k-old": 1000.0, "k-new": 2000.0}
+        with mock.patch.object(seed, "landed", side_effect=lambda path: births[path.name]):
+            seed.prune_local(cache)
+        self.assertEqual(sorted(p.name for p in cache.iterdir()), ["k-new"])
 
     def prefetch_store(self, prefix="admission-derived-data-v1-macOS-ARM64-fp-"):
         store = self.root / "state"
@@ -703,7 +737,7 @@ def named(step_list, name):
     return matches[0], step_list[matches[0]]
 
 
-TOKEN = re.compile(r"\s*(\|\||&&|==|!=|>=|<=|>|<|!|\(|\)|\[|\]|,|'(?:[^']|'')*'|[0-9]+(?:\.[0-9]+)?|[A-Za-z_][A-Za-z0-9_.-]*)")
+TOKEN = re.compile(r"\s*(\|\||&&|==|!=|>=|<=|>|<|!|\(|\)|\[|\]|,|'(?:[^']|'')*'|[0-9]+(?:\.[0-9]+)?|\.?[A-Za-z_][A-Za-z0-9_.-]*)")
 
 
 def evaluate(expression, context):
@@ -741,7 +775,12 @@ def evaluate(expression, context):
 
     def primary():
         value = atom()
-        while peek() == "[":
+        while peek() == "[" or (peek() or "").startswith("."):
+            if peek().startswith("."):
+                # A property read after a call or parentheses: fromJSON(vars.RUNNER_POOLS || '{}').macos_15.
+                for name in take()[1:].split("."):
+                    value = value.get(name) if isinstance(value, dict) else None
+                continue
             take()
             index = either()
             if take() != "]":
@@ -880,6 +919,16 @@ def github_context(event_name, ref="refs/heads/main", **variables):
     }
 
 
+# Each pool's own runner, except the trusted pool under the flagged step route
+# (CI_SEED_DERIVED_DATA_STEP=1), whose job is a thin Linux waiter.
+SEED_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || needs.decide.outputs.step_pool != ''"
+                " && matrix.pool == needs.decide.outputs.step_pool && 'cmux-need-secret' || matrix.pool || 'cmux-need-secret' }}")
+SEED_STEP_POOL = "${{ vars.CI_SEED_DERIVED_DATA_STEP == '1' && vars.CI_SEED_TRUSTED_POOL || '' }}"
+
+SEED_SAVE_KEY = ("${{ steps.fleet.outputs.save == 'true' && steps.fleet.outputs.key"
+                 " || format('{0}{1}', steps.key.outputs.scoped, github.sha) }}")
+
+
 class Wiring(unittest.TestCase):
     def test_only_the_nightly_seeder_writes_the_seed_and_admission_reads_the_same_key(self):
         seeder = steps("nightly.yml", "refresh-test-compilation-cache")
@@ -938,7 +987,7 @@ class Wiring(unittest.TestCase):
         # arriving faster than a seed builds; see the comment beside it.
         self.assertIs(workflow["jobs"]["seed"]["concurrency"]["cancel-in-progress"], False)
         # One group per pool: a seed is only useful to admission on that pool.
-        self.assertIn(workflow["jobs"]["seed"]["runs-on"].strip("${} "), workflow["jobs"]["seed"]["concurrency"]["group"])
+        self.assertIn("${{ matrix.pool }}", workflow["jobs"]["seed"]["concurrency"]["group"])
 
         seeder = steps("seed-derived-data.yml", "seed")
         resolve_at, _ = named(seeder, "Resolve Swift packages")
@@ -952,7 +1001,8 @@ class Wiring(unittest.TestCase):
         self.assertLess(build_at, save_at)
         self.assertIs(adopt.get("continue-on-error"), True)
         self.assertEqual(save["with"]["backend"], "r2")
-        self.assertEqual(save["with"]["key"], "${{ steps.key.outputs.scoped }}${{ github.sha }}")
+        # The runner route's key; the step route saves the key the fleet step built under (StepRoute).
+        self.assertEqual(save["with"]["key"], SEED_SAVE_KEY)
 
         # Same key shape, runner and Xcode as the nightly seeder, or pull
         # requests would never match what this writes.
@@ -992,7 +1042,8 @@ class Wiring(unittest.TestCase):
         """Pull-request admission runs on the 6 or 12 vCPU macOS 26 pool, and a
         seed only serves the width it was built at, so both pools seed."""
         job = load("seed-derived-data.yml")["jobs"]["seed"]
-        self.assertEqual(job["runs-on"], "${{ matrix.pool }}")
+        self.assertEqual(job["runs-on"], SEED_RUNS_ON)
+        self.assertEqual(load("seed-derived-data.yml")["jobs"]["decide"]["outputs"]["step_pool"], SEED_STEP_POOL)
         self.assertIs(job["strategy"]["fail-fast"], False)
         context = github_context("push", MACOS_RUNNER_PR="blacksmith-6vcpu-macos-26")
         pools = {evaluate(pool, context) for pool in seed_pools()}
@@ -1012,7 +1063,8 @@ class Wiring(unittest.TestCase):
         _, key = named(seeder, "Compute seed key")
         self.assertIn("seed_derived_data.py scope", key["run"])
         _, save = named(seeder, "Save seed")
-        self.assertEqual(save["with"]["key"], "${{ steps.key.outputs.scoped }}${{ github.sha }}")
+        # The runner route's key; the step route saves the key the fleet step built under (StepRoute).
+        self.assertEqual(save["with"]["key"], SEED_SAVE_KEY)
         # A failed scope call must not save under the bare revision.
         self.assertIn('test -n "$scoped"', key["run"])
         nightly = steps("nightly.yml", "refresh-test-compilation-cache")
@@ -1709,7 +1761,7 @@ class Wiring(unittest.TestCase):
 
 
 class PruneLocal(unittest.TestCase):
-    """Kept seeds use the disk: only the count cap or a short disk prunes them."""
+    """Kept seeds: each root's newest, plus any a job used lately, whatever the disk holds."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1729,56 +1781,82 @@ class PruneLocal(unittest.TestCase):
             os.utime(path, (old, old))
 
     def left(self, cache=None):
-        return sorted(entry.name for entry in (cache or self.cache).iterdir())
+        return sorted(entry.name for entry in (cache or self.cache).iterdir() if not entry.name.startswith("."))
 
-    def disk(self, short_by_seeds):
-        """A disk SHORT_BY_SEEDS deletes under the floor, each delete freeing 8 GiB."""
-        start = seed.LOCAL_KEEP_MIN_FREE_BYTES - short_by_seeds * 8 * 1024**3
-        roots = [self.cache, *(p for p in self.state.glob("cmux-ci-*/seeds"))]
-        total = sum(len(list(root.iterdir())) for root in roots)
-
-        def free(_):
-            now = sum(len(list(root.iterdir())) for root in roots)
-            return start + (total - now) * 8 * 1024**3
-        return mock.patch.object(seed, "free_bytes", side_effect=free)
-
-    def test_a_roomy_disk_keeps_every_seed_under_the_cap(self):
-        with self.disk(0):
-            seed.prune_local(self.cache)
-        self.assertEqual(len(self.left()), 10)
-        with self.disk(0), mock.patch.object(seed, "LOCAL_KEEP", 4):
-            seed.prune_local(self.cache)
-        self.assertEqual(self.left(), ["s0", "s1", "s2", "s3"])
-
-    def test_a_short_disk_drops_the_oldest_until_there_is_room(self):
-        with self.disk(3):
-            seed.prune_local(self.cache)
-        self.assertEqual(self.left(), [f"s{index}" for index in range(7)])
-
-    def test_a_short_disk_drops_the_oldest_of_any_root(self):
-        """The root that triggers the prune is not the one holding the oldest seeds."""
+    def test_every_root_keeps_only_its_newest_seed_on_any_disk(self):
         other = self.state / "cmux-ci-2" / "seeds"
-        self.make(other, "t", 5, offset=20)  # all older than every s seed
-        with self.disk(2):
-            seed.prune_local(self.cache)
-        self.assertEqual(self.left(other), ["t0", "t1", "t2"])
-        self.assertEqual(len(self.left()), 10)
-        with self.disk(3):
-            seed.prune_local(other)
-        self.assertEqual(self.left(other), ["t0", "t1"])  # each root keeps its newest two
-        self.assertEqual(len(self.left()), 8)
+        self.make(other, "t", 5, offset=20)
+        for free in (4 * 1024**4, 0):
+            with mock.patch.object(seed.shutil, "disk_usage", return_value=mock.Mock(free=free)):
+                seed.prune_local(self.cache)
+        self.assertEqual(self.left(), ["s0"])
+        self.assertEqual(self.left(other), ["t0"])  # another root's prune keeps that root's newest too
 
-    def test_a_delete_that_frees_nothing_stops_the_prune(self):
-        with mock.patch.object(seed, "free_bytes", return_value=0):
-            seed.prune_local(self.cache)
-        self.assertEqual(len(self.left()), 9)
-
-    def test_the_newest_two_the_spared_and_the_recent_always_stay(self):
-        os.utime(self.cache / "s8")
-        with self.disk(20):
+    def test_the_newest_the_spared_the_recent_and_the_used_always_stay(self):
+        os.utime(self.cache / "s8")  # touched just now: within the grace
+        seed.mark_used(self.cache / "s6")
+        old = time.time() - seed.PRUNE_GRACE_SECONDS - 600
+        os.utime(self.cache / "s6", (old, old))  # its mark, not its mtime, keeps it
+        # Landing order stays s0 newest, as APFS birth times would keep it whatever was touched.
+        with mock.patch.object(seed, "landed", side_effect=lambda path: -int(path.name[1:])):
             seed.prune_local(self.cache, spare=self.cache / "s5")
-        self.assertEqual(self.left(), ["s0", "s5", "s8"])  # touching s8 made it one of the newest two
+        self.assertEqual(self.left(), ["s0", "s5", "s6", "s8"])
 
+    def test_a_mark_past_twelve_hours_lets_its_seed_go(self):
+        seed.mark_used(self.cache / "s3")
+        stale = time.time() - seed.LOCAL_USED_SECONDS - 1
+        os.utime(self.cache / seed.USED_MARKS / "s3", (stale, stale))
+        os.utime(self.cache / "s3", (stale, stale))
+        seed.prune_local(self.cache)
+        self.assertEqual(self.left(), ["s0"])
+        self.assertEqual(list((self.cache / seed.USED_MARKS).iterdir()), [])
+
+
+
+class StepRoute(unittest.TestCase):
+    """2026-11-29 (Leo: single-label runners must stop taking over entire Macs;
+    follow CI v2 / RFD 0030): with CI_SEED_DERIVED_DATA_STEP=1 the trusted pool's
+    seed builds as a fleet step and the job waits on Linux. Off by default."""
+
+    def test_the_step_route_runs_no_mac_step_on_the_waiter_and_saves_the_returned_archive(self):
+        job = load("seed-derived-data.yml")["jobs"]["seed"]
+        self.assertEqual(job["env"]["SEED_VIA_STEP"],
+                         "${{ vars.CI_SEED_DERIVED_DATA_STEP == '1' && matrix.pool == vars.CI_SEED_TRUSTED_POOL && '1' || '' }}")
+        waiter_steps = {"Build the seed on a fleet Mac", "Save seed", "Summarize"}
+        for step in job["steps"]:
+            name = step.get("name")
+            if name is None or name in waiter_steps:
+                continue
+            condition = str(step.get("if", ""))
+            # Gated through a gated step, or by the trusted-pool exclusion the
+            # step route implies; other guards pin these two conditions as is.
+            implied = {"Save Swift packages": "steps.swift-package-collect.outcome == 'success'",
+                       "Save git object seed": "github.ref == 'refs/heads/main' && matrix.pool != vars.CI_SEED_TRUSTED_POOL"}
+            if name in implied:
+                self.assertEqual(condition, implied[name], name)
+                continue
+            self.assertTrue(condition.startswith("env.SEED_VIA_STEP != '1'"), name)
+        self.assertTrue(named(job["steps"], "Collect resolved Swift packages")[1]["if"].startswith("env.SEED_VIA_STEP != '1'"))
+        self.assertTrue(job["if"].startswith("github.repository_owner == 'manaflow-ai' && "))
+        _, fleet = named(job["steps"], "Build the seed on a fleet Mac")
+        self.assertEqual(fleet["if"], "env.SEED_VIA_STEP == '1'")
+        self.assertIn("--script scripts/ci/seed-derived-data-step.sh", fleet["run"])
+        self.assertIn("--artifact .build/seed-derived-data-step/seed-bundle.tar", fleet["run"])
+        self.assertIn("--class light", fleet["run"])
+        self.assertNotIn("secrets.", json.dumps(fleet))
+        _, save = named(job["steps"], "Save seed")
+        self.assertIn("steps.fleet.outputs.save == 'true'", save["if"])
+        self.assertIn("steps.fleet.outputs.key", save["with"]["key"])
+        self.assertEqual(save["env"]["RUNNER_OS"], "${{ steps.fleet.outputs.save == 'true' && 'macOS' || runner.os }}")
+
+    def test_the_step_script_holds_no_secret_and_packs_the_r2_layout(self):
+        script = (ROOT / "scripts/ci/seed-derived-data-step.sh").read_text()
+        self.assertIn("unset GITHUB_ENV GITHUB_OUTPUT GH_TOKEN GITHUB_TOKEN", script)
+        self.assertNotIn("AWS_", script)
+        self.assertIn('tar -cf - -C "$dd" . | zstd -T0 -3 --long=27 -q -o', script)
+        r2 = (ROOT / "scripts/ci/r2-cache.sh").read_text()
+        self.assertIn('tar -cf - -C "$dir" . | zstd -T0 -3 --long=27 -q -o "$work/archive"', r2)
+        self.assertIn("CI_CACHE_R2_PREBUILT_ARCHIVE", r2)
 
 if __name__ == "__main__":
     unittest.main()

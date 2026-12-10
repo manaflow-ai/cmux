@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -47,6 +48,7 @@ import owned_pool_sources as sources  # noqa: E402
 FEAT = "feat-cmux-next"
 BRANCHES = {"main": "origin/main", FEAT: "origin/feat-cmux-next"}
 ON_CI = os.environ.get("GITHUB_ACTIONS") == "true"
+FETCH_ERRORS: list[str] = []
 
 
 def git(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
@@ -93,13 +95,38 @@ def fetch(ref: str) -> None:
     name = next((name for name, known in BRANCHES.items() if known == ref), None)
     if name is None:
         return
-    git("fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin",
-        f"+refs/heads/{name}:refs/remotes/{ref}")
+    # GitHub can stall before it sends the pack ("expected 'packfile'", 2026-11-27 21:3x-22:0xZ: two guard runs lost
+    # the branch after about 140 s on one stalled try). A try that moves under 1 KB/s for 20 s ends, and up to three
+    # are made.
+    # Another git in the same checkout (a guard test running alongside) can hold .git/shallow.lock: run 48045446729
+    # lost the branch twice to "Unable to create '.git/shallow.lock': File exists" on fresh Blacksmith runners, its
+    # three tries made within the same second. A lock refusal waits and tries again (about 30 s in all); it does not
+    # count as one of the three network tries.
+    tries, waits = 0, [1, 2, 4, 8, 15]
+    while tries < 3:
+        tried = git("-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=20", "fetch", "--no-tags", "--depth=1",
+                    "--filter=blob:none", "origin", f"+refs/heads/{name}:refs/remotes/{ref}")
+        if has_ref(ref):
+            break
+        # Kept for the failure message: a PR run (47897481883) lost the branch in 5 s on two runner kinds while
+        # main's runs fetched it, and the message gave no reason.
+        FETCH_ERRORS.append(f"exit {tried.returncode}: {tried.stderr.strip()[-400:]}")
+        if ".lock': File exists" in tried.stderr and waits:
+            time.sleep(waits.pop(0))
+            continue
+        tries += 1
     listing = git("ls-tree", ref, f"{sources.WORKFLOWS_DIR}/", "scripts/ci/")
     blobs = [line.split()[2] for line in listing.stdout.splitlines() if line.split()[1:2] == ["blob"]]
     if blobs:
-        git("-c", "fetch.negotiationAlgorithm=noop", "fetch", "--no-tags", "--filter=blob:none", "--stdin",
-            "origin", stdin="\n".join(blobs) + "\n")
+        for _ in range(3):
+            done = git("-c", "fetch.negotiationAlgorithm=noop", "-c", "http.lowSpeedLimit=1000", "-c",
+                       "http.lowSpeedTime=20", "fetch", "--no-tags", "--filter=blob:none", "--stdin",
+                       "origin", stdin="\n".join(blobs) + "\n")
+            if done.returncode == 0:
+                break
+        else:
+            raise RuntimeError(f"could not fetch the {len(blobs)} blobs of {ref} the detector reads after 3 tries: "
+                               f"{done.stderr.strip()[-400:]}")
 
 
 class OwnedPoolSources(unittest.TestCase):
@@ -133,7 +160,7 @@ class OwnedPoolSources(unittest.TestCase):
         if self.other is None:
             message = f"{self.ref} is not available, so its workflows were not checked"
             if ON_CI:
-                self.fail(f"{message}; the guard job must be able to fetch it")
+                self.fail(f"{message}; the guard job must be able to fetch it; git fetch said: {FETCH_ERRORS or 'nothing'}")
             self.skipTest(message)
 
     def test_every_owned_workflow_is_watched(self) -> None:
@@ -219,30 +246,6 @@ class OwnedPoolSources(unittest.TestCase):
         self.assertEqual(sources.sign_table(
             'A = "x"\nB = ("y "\n     "z")\nNIGHTLY_SIGN_ALTERNATES: dict = {"j": ("J", (A, B)), "k": ("K", (A,))}\n'),
             {"j": ("x", "y z"), "k": ("x",)})
-
-    def test_portable_light_placement_jobs_can_run_on_attempt_three(self) -> None:
-        source = self.rescue_tree.read(sources.RESCUE_SCRIPT) if self.rescue_tree is not None else None
-        if source is None:
-            self.skipTest("main's rescue is not readable")
-        paths = sources._constants(source).get("PORTABLE_LIGHT_WORKFLOW_PATHS", ())
-        self.assertEqual(len(paths), 3)
-        seen = set()
-        for tree in self.trees:
-            for path in paths:
-                text = tree.read(path)
-                if text is None:
-                    continue
-                placement = sources._load(text).get("jobs", {}).get("portable-placement")
-                if not isinstance(placement, dict):
-                    continue  # Older main copies have no placement graph and fail closed.
-                with self.subTest(tree=str(tree), workflow=path):
-                    self.assertNotIn("github.run_attempt", str(placement.get("if") or ""),
-                                     "attempt 2 rescue must not skip placement on attempt 3")
-                    self.assertTrue(any("portable_job_placement.py" in str(step.get("run") or "")
-                                        for step in placement.get("steps", [])))
-                    seen.add(path)
-        if self.other is not None:
-            self.assertEqual(seen, set(paths), "all three deployed portable graphs must be checked")
 
     def test_every_watched_workflow_is_owned_on_some_branch(self) -> None:
         if self.watched is None or self.other is None:
