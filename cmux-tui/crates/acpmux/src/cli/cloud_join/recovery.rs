@@ -305,7 +305,7 @@ fn sync_ancestors_with(dir: &Path, mut sync: impl FnMut(&Path) -> Result<()>) ->
 }
 
 fn error(exit: i32, message: &str) -> anyhow::Error {
-    crate::errors::AppError::new(crate::errors::Code::Runtime, "join.incomplete", message)
+    crate::cli::errors::AppError::new(crate::cli::errors::Code::Runtime, "join.incomplete", message)
         .with_exit(exit)
         .into()
 }
@@ -441,7 +441,7 @@ fn complete(p: &Pending, record: &MachineCredential, report: Report) -> Result<(
         Report::Quiet => {}
         Report::Json => {
             warn_existing_helpers();
-            crate::output::print_json(
+            crate::cli::output::print_json(
                 &json!({"joined":true,"alreadyJoined":false,"machineId":record.machine_id,"teamId":record.team_id,"name":record.name,"hubOrigin":record.hub_origin}),
             );
         }
@@ -536,7 +536,7 @@ pub(super) async fn join(
     began: Option<Began<'_>>,
 ) -> Result<()> {
     // Every join (a pasted line, a sign-in's) checks its home before it can redeem.
-    crate::join_input::refuse_symlinked_home()?;
+    crate::cli::join_input::refuse_symlinked_home()?;
     if set_aside_copied_pending(host_fingerprint::current().as_deref())? && report != Report::Quiet
     {
         eprintln!(

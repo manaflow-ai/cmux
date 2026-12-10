@@ -192,7 +192,6 @@ import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { KeyHint } from "../../../ui/KeyHint";
 import type { EvacuateState } from "../place/placeModel";
 import type { ComputerUsePlace } from "../computerUse/computerUseState";
-import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 /// A prompt stays in the page (the tab becomes the chat).
 /// Browser picks navigate the page's own tab by default; `beside` opens a new tab where links go
@@ -844,9 +843,7 @@ export function NewTabScreen(props: Props) {
     [snapshot.catalog],
   );
   // A saved environment picked names where the chat starts (askInEnvironment).
-  // Saved Environments are cmux Cloud's: none while it is off by release flag.
-  const cloudOn = useReleaseFlag("cloudRelease");
-  const saved = useSavedEnvironments(props.environments && cloudOn ? props.savedEnvironments : undefined);
+  const saved = useSavedEnvironments(props.environments ? props.savedEnvironments : undefined);
   const environment = saved.picked;
   // `/customize` changes this machine's cmux: refused when the chat starts elsewhere. Read when a
   // command runs, so the ref is written in an effect, never in render.

@@ -850,7 +850,7 @@ def assert_only_step_scripts_checked_out(case: unittest.TestCase, j: dict) -> No
 
 
 # Our own endpoints: a cmux.com host, named in the curl or through a variable this workflow sets to one.
-FIRST_PARTY_URL = re.compile(r"https?://[\w.-]*cmux\.com\b")
+OWN_HOST = re.compile(r"https?://[\w.-]*cmux\.com\b")
 OWN_BOUND = 300  # seconds: a read of our own service hands off after this, as compile-status does
 
 
@@ -1092,7 +1092,7 @@ def unbounded_retries(workflow: Path = WORKFLOW) -> list[str]:
             if not call_retries(args):
                 continue
             command = " ".join(args)
-            own = bool(FIRST_PARTY_URL.search(command)) or any(re.search(rf"\$\{{?{name}\b", command) for name in own_vars)
+            own = bool(OWN_HOST.search(command)) or any(re.search(rf"\$\{{?{name}\b", command) for name in own_vars)
             bound = call_bound(prefix, args)
             if bound is None or own and bound > OWN_BOUND:
                 where = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path

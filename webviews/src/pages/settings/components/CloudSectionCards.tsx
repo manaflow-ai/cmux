@@ -35,7 +35,6 @@ import { GitHubAccountsCard } from "./GitHubAccountsCard";
 import { CloudModelsCard } from "./ModelsCard";
 import { RowStatus } from "./SettingRow";
 import { useSettingsSignIn } from "./useSettingsSignIn";
-import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 const MACHINES_PER_PAGE = 5;
 const CLOUD_CACHE_KEY = "cmux.settings.cloud.snapshot.v1";
@@ -536,12 +535,10 @@ function CloudFleetAndBilling({ accountKey }: { accountKey: string }) {
   const billing = billingQuery.data ?? null;
   const plan = planQuery.data ?? null;
   const hasBillingOrPlan = billing !== null || plan !== null;
-  const pricingOn = useReleaseFlag("pricingRelease");
 
   return (
     <>
-      {/* Plans, usage and billing are pricing's: none while its release flag is off. */}
-      {hasBillingOrPlan && pricingOn && (
+      {hasBillingOrPlan && (
         <CloudBillingUsageCard
           summary={billing}
           plan={plan}

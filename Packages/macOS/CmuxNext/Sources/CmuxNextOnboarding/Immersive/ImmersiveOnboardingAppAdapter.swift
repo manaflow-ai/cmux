@@ -54,13 +54,7 @@ public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImport
     func beginInstantCloseWorkspaces(_ ids: [String])
     func reconcileWindowMembership()
 
-    func realAppWindow() -> NSWindow?; func ensureOnboardingWindow() async -> NSWindow?
-    var ownsDedicatedOnboardingWindow: Bool { get }
-    var onboardingWindowID: String? { get }
-    func dedicatedOnboardingWorkspaceIDs() -> [String]
-    func tearDownDedicatedOnboardingWindow() async
-    func ensureCleanBlankWorkspaceIfNeeded() async -> String?
-    func restoreUserWindowAfterDedicatedExit()
+    func realAppWindow() -> NSWindow?
     func focusRealWindow()
     func sidebarWidth() -> CGFloat
     func splashSidebarMetricsData() -> Data?
@@ -86,19 +80,11 @@ public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImport
         urlArgument: String?
     ) -> Bool
     func notifyOnboardingFinished(completed: Bool)
-    func notifyPostOnboardingAgentsReady()
 
     func activeWorkspaceID() -> String?
     func isShowingTopPage() -> Bool
     func workspaceExists(_ id: String) -> Bool
     func createDemoWorkspace(
-        name: String,
-        withAgentChat: Bool,
-        opensNewTabPage: Bool,
-        command: String?
-    ) async -> String?
-    func createDemoWorkspace(
-        key: WorkspaceKey,
         name: String,
         withAgentChat: Bool,
         opensNewTabPage: Bool,
@@ -184,10 +170,6 @@ public nonisolated struct SplashSidebarMetrics: Codable, Equatable, Sendable {
     public var workspaceTextX: Double
     public var titleFontSize: Double
     public var titleFontFamily: String?
-    public var trafficLightSize: Double?
-    public var trafficLightLeft: Double?
-    public var trafficLightTop: Double?
-    public var trafficLightGap: Double?
 
     public init(
         dividerX: Double,
@@ -224,11 +206,7 @@ public nonisolated struct SplashSidebarMetrics: Codable, Equatable, Sendable {
         rowCornerRadius: Double,
         workspaceTextX: Double,
         titleFontSize: Double,
-        titleFontFamily: String?,
-        trafficLightSize: Double? = nil,
-        trafficLightLeft: Double? = nil,
-        trafficLightTop: Double? = nil,
-        trafficLightGap: Double? = nil
+        titleFontFamily: String?
     ) {
         self.dividerX = dividerX
         self.sidebarWidth = sidebarWidth
@@ -265,40 +243,16 @@ public nonisolated struct SplashSidebarMetrics: Codable, Equatable, Sendable {
         self.workspaceTextX = workspaceTextX
         self.titleFontSize = titleFontSize
         self.titleFontFamily = titleFontFamily
-        self.trafficLightSize = trafficLightSize
-        self.trafficLightLeft = trafficLightLeft
-        self.trafficLightTop = trafficLightTop
-        self.trafficLightGap = trafficLightGap
-    }
-
-    public static func decode(_ data: Data) -> SplashSidebarMetrics? {
-        try? JSONDecoder().decode(Self.self, from: data)
     }
 }
 
 @MainActor
 public extension ImmersiveOnboardingAppAdapter {
-    func splashSidebarMetricsData() -> Data? { nil }; func ensureOnboardingWindow() async -> NSWindow? { realAppWindow() }
+    func splashSidebarMetricsData() -> Data? { nil }
     func allWorkspaceSummaries() -> [ImmersiveWorkspaceSummary] {
         daemon.store.workspaces.map { ImmersiveWorkspaceSummary(id: $0.id, displayName: $0.displayName) }
     }
 
-    var ownsDedicatedOnboardingWindow: Bool { false }
-    var onboardingWindowID: String? { nil }
-    func dedicatedOnboardingWorkspaceIDs() -> [String] { [] }
-    func tearDownDedicatedOnboardingWindow() async {}
-    func ensureCleanBlankWorkspaceIfNeeded() async -> String? { nil }
-    func createDemoWorkspace(
-        key: WorkspaceKey,
-        name: String,
-        withAgentChat: Bool,
-        opensNewTabPage: Bool,
-        command: String?
-    ) async -> String? {
-        await createDemoWorkspace(name: name, withAgentChat: withAgentChat, opensNewTabPage: opensNewTabPage, command: command)
-    }
-    func restoreUserWindowAfterDedicatedExit() {}
-    func notifyPostOnboardingAgentsReady() {}
     func isAppAndDaemonReady() -> Bool { realAppWindow() != nil && daemon.connection != nil }
     func mountedPaneCount() -> Int { mountedPaneIDs().count }
     func firstOtherPaneID(excluding paneID: String) -> String? { mountedPaneIDs().first { $0 != paneID } }
@@ -472,35 +426,18 @@ public extension ImmersiveOnboardingAppAdapter {
     }
 
     func closeWorkspaces(_ ids: [String]) async {
-        guard daemon.connection != nil else { return }
-        let unique = Array(Set(ids))
-        guard !unique.isEmpty else { return }
-        let work = WorkspaceLanes.shared.run(in: onboardingWindowID) {
-            guard let conn = self.daemon.connection else { return nil }
-            let targets: [(id: String, key: WorkspaceKey)] = unique.compactMap { id in
-                if let key = self.daemon.store.workspace(id: id)?.key {
-                    return (id, key)
-                }
-                if !id.hasPrefix("handle:"), UUID(uuidString: id) != nil {
-                    return (id, WorkspaceKey(rawValue: id))
-                }
-                return nil
-            }
-            guard !targets.isEmpty else { return nil }
-            self.beginInstantCloseWorkspaces(targets.map(\.id))
-            await withTaskGroup(of: Void.self) { group in
-                for target in targets {
-                    group.addTask { _ = try? await conn.closeWorkspace(target.key, endTerminals: true) }
-                }
-            }
-            for _ in 0..<25 {
-                if targets.allSatisfy({ !self.workspaceExists($0.id) }) { break }
-                await OnboardingClock.pause(milliseconds: 20, reason: "wait-close-ws")
-            }
-            self.reconcileWindowMembership()
-            return nil
+        guard let conn = daemon.connection else { return }
+        let targets: [(id: String, key: WorkspaceKey)] = ids.compactMap { id in
+            daemon.store.workspaces.first(where: { $0.id == id })?.key.map { (id, $0) }
         }
-        _ = await work.value
+        guard !targets.isEmpty else { return }
+        beginInstantCloseWorkspaces(targets.map(\.id))
+        await withTaskGroup(of: Void.self) { group in
+            for target in targets {
+                group.addTask { _ = try? await conn.closeWorkspace(target.key, endTerminals: true) }
+            }
+        }
+        reconcileWindowMembership()
     }
 
     func bottomRightTerminalTargetPaneID(inWorkspace workspaceID: String) -> String? {

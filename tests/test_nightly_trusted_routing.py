@@ -1046,36 +1046,31 @@ class SourceAdmission(unittest.TestCase):
             **skipped_admission, 'needs.resolve-nightly-cmux-tui-client.result': 'failure',
         }))
 
-    def test_force_reserves_and_a_published_source_skips_the_wait(self):
-        # RFD 0021: the reservation is per source, so a source already in the appcasts needs no wait; the proof
-        # runs before acquire (and again after it). A forced build never skips. The proof during the wait is
-        # tests/test_nightly_admission_stops_when_published.py's.
+    def test_force_reserves_and_proof_is_checked_only_after_acquisition(self):
         step = next(s for s in DOC['jobs'][self.job_name]['steps'] if s.get('id') == 'acquire')
         with tempfile.TemporaryDirectory() as temp:
             helper = Path(temp) / 'python3'
             helper.write_text(
                 '#!/bin/bash\nprintf "%s\\n" "$*" >> "$COMMANDS"\n'
-                'if [[ "$1" == *nightly_next_same_sha.py ]]; then [[ "$PUBLISHED" == true ]]; exit; fi\n'
                 '[[ "$2" != acquire || "$BLOCKED" != true ]]\n'
             )
             helper.chmod(0o755)
             scripts = Path(temp) / 'scripts' / 'ci'
             scripts.mkdir(parents=True)
             (scripts / 'timeout.sh').write_text('shift\nexec "$@"\n')
-            for force, blocked, published, expected, actions in (
-                ('false', 'false', 'true', 'published=true\n', ['proof', 'release']),
-                ('false', 'false', 'false', 'attempt=2\n', ['proof', 'acquire', 'proof']),
-                ('true', 'false', 'true', 'attempt=2\n', ['acquire']),
-                ('false', 'true', 'false', '', ['proof', 'acquire']),
+            for force, blocked, expected, actions in (
+                ('false', 'false', 'published=true\n', ['acquire', 'proof', 'release']),
+                ('true', 'false', 'attempt=2\n', ['acquire']),
+                ('false', 'true', '', ['acquire']),
             ):
-                with self.subTest(force=force, blocked=blocked, published=published):
+                with self.subTest(force=force, blocked=blocked):
                     output, commands = Path(temp) / 'output', Path(temp) / 'commands'
                     output.write_text('')
                     commands.write_text('')
                     result = subprocess.run(['bash', '-c', step['run']], cwd=temp, capture_output=True, env={
                         **os.environ, 'PATH': f"{temp}:{os.environ['PATH']}", 'GITHUB_OUTPUT': str(output),
                         'COMMANDS': str(commands), 'FORCE_BUILD': force, 'BLOCKED': blocked,
-                        'PUBLISHED': published, 'GITHUB_RUN_ATTEMPT': '2', 'BUILD_SHA': 'a' * 40,
+                        'GITHUB_RUN_ATTEMPT': '2', 'BUILD_SHA': 'a' * 40,
                     }, check=False)
                     self.assertEqual(result.returncode == 0, blocked == 'false')
                     self.assertEqual(output.read_text(), expected)
@@ -1285,7 +1280,7 @@ class DaemonBesideTheApp(unittest.TestCase):
 
 class PickerReRun(unittest.TestCase):
     """The owned-pool rescue and the nightly-next tick re-run pick-nightly-build-runner, and with it every job
-    that needs it, so a re-run picks its runner fresh (repick_job() in cmux main's owned-pool rescue).
+    that needs it, so a re-run picks its runner fresh (scripts/ci/owned_pool_rescue.py repick_job(), on main).
     That re-runs the Ghostty helper even after it succeeded, and an artifact name it already uploaded is
     refused unless the upload overwrites: without that, the rescue falls back to a re-run of failed jobs,
     which keeps attempt 1's stalled pick."""

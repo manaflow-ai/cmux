@@ -11,6 +11,7 @@ public struct ImmersiveOnboardingDebug {
         public let completed: Bool
         public let stageName: String?
         public let beatNumber: Int?
+        public let devBar: Bool?
         public let mute: Bool?
         public let simGrant: Bool
         public let replay: Bool
@@ -22,6 +23,7 @@ public struct ImmersiveOnboardingDebug {
             completed: Bool = false,
             stageName: String? = nil,
             beatNumber: Int? = nil,
+            devBar: Bool? = nil,
             mute: Bool? = nil,
             simGrant: Bool = false,
             replay: Bool = false,
@@ -32,6 +34,7 @@ public struct ImmersiveOnboardingDebug {
             self.completed = completed
             self.stageName = stageName
             self.beatNumber = beatNumber
+            self.devBar = devBar
             self.mute = mute
             self.simGrant = simGrant
             self.replay = replay
@@ -46,6 +49,7 @@ public struct ImmersiveOnboardingDebug {
         public let stageIndex: Int?
         public let beatIndex: Int?
         public let isMuted: Bool?
+        public let showDevBar: Bool?
         public let detectedAgentCount: Int?
         /// The Agents stage's rows as `id:installed`, `id:install` (an Install cmux offers) or `id:installing`, and
         /// whether its first read landed: a fresh copy's (`side-instance.sh make --fresh`) readback that Claude Code
@@ -57,21 +61,23 @@ public struct ImmersiveOnboardingDebug {
     public static func run(
         _ command: Command,
         current: () -> ImmersiveOnboardingController?,
-        show: (ImmersiveStage, TourBeat) -> Void,
+        show: (ImmersiveStage, TourBeat, Bool) -> Void,
         close: (Bool) -> Void
     ) -> Status {
         if command.close {
             close(command.completed)
-            return Status(isOpen: false, stageLabel: nil, stageIndex: nil, beatIndex: nil, isMuted: nil, detectedAgentCount: nil)
+            return Status(isOpen: false, stageLabel: nil, stageIndex: nil, beatIndex: nil, isMuted: nil, showDevBar: nil, detectedAgentCount: nil)
         }
         let stage = command.stageName.flatMap(ImmersiveStage.init(name:)) ?? .splash
         let beat = TourBeat(rawValue: max(1, min(4, command.beatNumber ?? 1))) ?? .chat
+        let devBar = command.devBar ?? false
         if current()?.isPresented != true || command.stageName != nil || command.beatNumber != nil {
-            show(stage, beat)
+            show(stage, beat, devBar)
         }
         guard let ctrl = current() else {
-            return Status(isOpen: false, stageLabel: nil, stageIndex: nil, beatIndex: nil, isMuted: nil, detectedAgentCount: nil)
+            return Status(isOpen: false, stageLabel: nil, stageIndex: nil, beatIndex: nil, isMuted: nil, showDevBar: nil, detectedAgentCount: nil)
         }
+        if let dev = command.devBar { ctrl.state.showDevBar = dev }
         if let mute = command.mute { ctrl.state.setMuted(mute) }
         if command.simGrant { ctrl.state.simulatePermissionGrant() }
         if command.replay { ctrl.state.replayCurrentBeat() }
@@ -85,6 +91,7 @@ public struct ImmersiveOnboardingDebug {
             stageIndex: ctrl.state.stage.rawValue,
             beatIndex: ctrl.state.tourBeat.rawValue,
             isMuted: ctrl.state.isMuted,
+            showDevBar: ctrl.state.showDevBar,
             detectedAgentCount: ctrl.state.detectedAgentCount,
             agentRows: agentRows(ctrl.state.model.agents),
             agentsLoaded: ctrl.state.model.agents.loaded
@@ -99,7 +106,7 @@ public struct ImmersiveOnboardingDebug {
     public static func runJSON(
         _ params: [String: CmuxNextSettings.JSONValue],
         current: () -> ImmersiveOnboardingController?,
-        show: (ImmersiveStage, TourBeat) -> Void,
+        show: (ImmersiveStage, TourBeat, Bool) -> Void,
         close: (Bool) -> Void
     ) -> CmuxNextSettings.JSONValue {
         let beatNumber: Int? = if case .number(let n) = params["beat"] { Int(n) } else { nil }
@@ -108,6 +115,7 @@ public struct ImmersiveOnboardingDebug {
             completed: params["completed"]?.boolValue ?? false,
             stageName: params["stage"]?.stringValue,
             beatNumber: beatNumber,
+            devBar: params["dev_bar"]?.boolValue,
             mute: params["mute"]?.boolValue,
             simGrant: params["sim_grant"]?.boolValue == true,
             replay: params["replay"]?.boolValue == true,
@@ -135,6 +143,7 @@ public struct ImmersiveOnboardingDebug {
             "stage_index": .number(Double(idx)),
             "beat": .number(Double(beat)),
             "muted": .bool(status.isMuted ?? false),
+            "dev_bar": .bool(status.showDevBar ?? false),
             "agents": .number(Double(status.detectedAgentCount ?? 0)),
             "agents_loaded": .bool(status.agentsLoaded),
             "agent_rows": .array(status.agentRows.map { .string($0) }),

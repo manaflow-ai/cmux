@@ -1,5 +1,4 @@
-public import AppKit
-import CmuxNextPages
+import AppKit
 import Foundation
 
 extension ImmersiveOnboardingHostImpl {
@@ -14,19 +13,12 @@ extension ImmersiveOnboardingHostImpl {
                 await ImmersiveDemoContent.writeTempText(line, toPath: "/tmp/cmux-onboarding-prep.log")
             }
         }
-        guard !Task.isCancelled, !isClosingForExit else { return }
         guard await waitForAppAndDaemon(maxAttempts: 500, intervalMs: 20) else { return }
-        guard !Task.isCancelled, !isClosingForExit else { return }
         logPrep("ctrlReady")
-        setPersonalizeBackgroundComposerHidden(false)
         if let win = adapter.realAppWindow() {
             opticalRegistry.setTreeAlpha(0, window: win)
         }
-        // Apply clean factory-default settings BEFORE creating or displaying the Splash workspace so
-        // every pane, tab strip, and chrome style starts on exact cmux defaults.
-        await applyTourDemoSettings()
-        guard !Task.isCancelled, !isClosingForExit else { return }
-        logPrep("settingsDone")
+        startTourDemoSettingsIfNeeded()
         captureOriginalWorkspaceIfNeeded()
 
         if workspaceIDByName.isEmpty {
@@ -43,78 +35,36 @@ extension ImmersiveOnboardingHostImpl {
             tourBrowserTabID = nil
             tourBrowserSurface = nil
             var staleIDs: [String] = []
-            for key in ["webapp", "dashboard", "webapp-showcase", "beat1-cached", "personalize-preview"] {
+            for key in ["webapp", "dashboard", "webapp-showcase", "beat1-cached"] {
                 if let oldID = workspaceIDByName.removeValue(forKey: key) {
                     staleIDs.append(oldID)
                 }
             }
             if !staleIDs.isEmpty {
                 await adapter.closeWorkspaces(staleIDs)
-                createdWorkspaceIDs.removeAll { staleIDs.contains($0) && !adapter.workspaceExists($0) }
                 await OnboardingClock.pause(milliseconds: 20)
             }
         }
-        guard !Task.isCancelled, !isClosingForExit else { return }
+        guard !Task.isCancelled else { return }
         logPrep("swept")
         ensureSidebarVisible()
-
-        let paintedScript = """
-        return document.querySelectorAll('[id^=acpmux-row-]').length >= 2
-          && document.documentElement.dataset.onboardingSplashScale === 'true';
-        """
 
         if let cachedShowcaseID = workspaceIDByName["webapp-bg"],
            adapter.workspaceExists(cachedShowcaseID) {
             applyTourSidebarFilter()
-            let mountedCached = await selectWorkspaceAndWait(cachedShowcaseID)
-            guard !Task.isCancelled, !isClosingForExit else { return }
-            setPersonalizeBackgroundComposerHidden(false)
-            if let content = adapter.realAppWindow()?.contentView {
-                PageWebView.syncChromiumVisibility(in: content)
-            }
+            await selectWorkspaceAndWait(cachedShowcaseID)
+            guard !Task.isCancelled else { return }
+            await applyTourDemoSettings()
+            guard !Task.isCancelled else { return }
             splashSetSidebarVisible(true, animated: false)
-            if mountedCached,
-               adapter.mountedPaneCount() >= 3,
-               let chatPaneID = adapter.agentChatPaneID() ?? adapter.focusedOrFirstPaneID() {
-                var painted = (await adapter.callAgentChatScript(paintedScript, arguments: [:], inPaneID: chatPaneID, timeoutMs: 250) as? Bool) == true
-                if !painted {
-                    logPrep("cacheRepaint")
-                    if await runChatReplayNow(scenario: "webapp-splash", targetPaneID: chatPaneID, maxAttempts: 40) {
-                        for iter in 0..<60 {
-                            guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == cachedShowcaseID else { return }
-                            if let ok = await adapter.callAgentChatScript(paintedScript, arguments: [:], inPaneID: chatPaneID, timeoutMs: 200) as? Bool, ok {
-                                painted = true
-                                break
-                            }
-                            if iter > 0 && iter % 20 == 0 {
-                                setPersonalizeBackgroundComposerHidden(false)
-                                _ = await runChatReplayNow(scenario: "webapp-splash", targetPaneID: chatPaneID, maxAttempts: 20)
-                            }
-                            await OnboardingClock.pause(milliseconds: 20)
-                        }
-                    }
-                }
-                if painted {
-                    await OnboardingClock.pause(milliseconds: 20)
-                    guard !Task.isCancelled, !isClosingForExit else { return }
-                    splashPreStaged = true
-                    logPrep("cacheHit")
-                    pendingWarmupWorkspaces = (
-                        apiID: workspaceIDByName["checkout-api"],
-                        docsID: workspaceIDByName["docs-site"]
-                    )
-                    return
-                }
-            }
-            // Stale or unpainted cache: close and rebuild fresh so Splash never shows a blank pane.
-            logPrep("cacheStale")
-            workspaceIDByName.removeValue(forKey: "webapp-bg")
-            await adapter.closeWorkspaces([cachedShowcaseID])
-            if !adapter.workspaceExists(cachedShowcaseID) {
-                createdWorkspaceIDs.removeAll { $0 == cachedShowcaseID }
-            }
             await OnboardingClock.pause(milliseconds: 20)
-            guard !Task.isCancelled, !isClosingForExit else { return }
+            splashPreStaged = true
+            logPrep("cacheHit")
+            schedulePostSplashBackgroundWarmup(
+                apiID: workspaceIDByName["checkout-api"],
+                docsID: workspaceIDByName["docs-site"]
+            )
+            return
         }
 
         guard let showcaseID = await ensureDemoWorkspace(
@@ -123,13 +73,7 @@ extension ImmersiveOnboardingHostImpl {
             withAgentChat: true,
             lockNameImmediately: false
         ) else { return }
-        guard !Task.isCancelled, !isClosingForExit else { return }
-        await waitForDedicatedWindowIfNeeded()
-        guard !Task.isCancelled, !isClosingForExit else { return }
-        if let win = adapter.realAppWindow() {
-            opticalRegistry.setTreeAlpha(0, window: win)
-        }
-        ensureSidebarVisible()
+        guard !Task.isCancelled else { return }
         logPrep("wsCreated")
 
         let apiStarted = startQuietOptimisticWorkspace(
@@ -152,42 +96,19 @@ extension ImmersiveOnboardingHostImpl {
         let docsID: String? = docsStarted.id
 
         Task { [weak self] in
-            guard let self, !self.isClosingForExit, self.workspaceIDByName["webapp-bg"] == showcaseID else { return }
+            guard let self else { return }
             await self.adapter.lockWorkspaceDisplayName(id: showcaseID, name: "webapp")
         }
 
         applyTourSidebarFilter()
-        let mountedShowcase = await selectWorkspaceAndWait(showcaseID)
-        guard mountedShowcase, !Task.isCancelled, !isClosingForExit else { return }
+        await selectWorkspaceAndWait(showcaseID)
+        guard !Task.isCancelled else { return }
         logPrep("wsSelected")
 
-        adapter.prewarmChatView(forWorkspaceID: showcaseID)
-        setPersonalizeBackgroundComposerHidden(false)
-        var resolvedChatPaneID = adapter.agentChatPaneID()
-        if resolvedChatPaneID == nil {
-            for _ in 0..<30 {
-                guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
-                if let id = adapter.agentChatPaneID() {
-                    resolvedChatPaneID = id
-                    break
-                }
-                await OnboardingClock.pause(milliseconds: 20)
-            }
-        }
-        if !Task.isCancelled, !isClosingForExit,
-           adapter.mountedWorkspaceID() == showcaseID,
-           let chatPaneID = resolvedChatPaneID ?? adapter.focusedOrFirstPaneID() {
-            splashReplayTask?.cancel()
+        if let chatPaneID = adapter.agentChatPaneID() ?? adapter.focusedOrFirstPaneID() {
             let chatReplayTask = Task { [weak self] in
-                guard let self, !self.isClosingForExit else { return }
+                guard let self else { return }
                 _ = await self.runChatReplayNow(scenario: "webapp-splash", targetPaneID: chatPaneID)
-            }
-            splashReplayTask = chatReplayTask
-            defer {
-                chatReplayTask.cancel()
-                if self.splashReplayTask == chatReplayTask {
-                    self.splashReplayTask = nil
-                }
             }
 
             let splashBrowserURL = ImmersiveDemoContent.splashWebappBrowserURL ?? ImmersiveDemoContent.computerUseSearchURL
@@ -205,7 +126,7 @@ extension ImmersiveOnboardingHostImpl {
 
             var rightPaneID: String?
             for _ in 0..<50 {
-                guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
+                guard !Task.isCancelled else { chatReplayTask.cancel(); return }
                 if rightPaneID == nil {
                     rightPaneID = adapter.firstOtherPaneID(excluding: chatPaneID)
                 }
@@ -220,14 +141,13 @@ extension ImmersiveOnboardingHostImpl {
             var spawnedDirectTermScript = false
             if let rightPaneID {
                 await OnboardingClock.pause(milliseconds: 16)
-                guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
+                guard !Task.isCancelled else { chatReplayTask.cancel(); return }
 
                 await ImmersiveDemoContent.removeTempFile(atPath: ImmersiveDemoContent.splashWebappTermDonePath)
                 await ImmersiveDemoContent.writeTempText(
                     ImmersiveDemoContent.splashWebappTermScriptBody,
                     toPath: ImmersiveDemoContent.splashWebappTermScriptPath
                 )
-                guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
 
                 if let surface = await adapter.createDirectTerminalAndSplitDown(
                     inWorkspace: showcaseID,
@@ -242,10 +162,10 @@ extension ImmersiveOnboardingHostImpl {
                     performInternalAction("splitDown", paneTargetID: rightPaneID, opensTerminal: true)
 
                     for _ in 0..<40 {
-                        guard !Task.isCancelled, !isClosingForExit, self.workspaceIDByName["webapp-bg"] == showcaseID else { return }
+                        guard !Task.isCancelled, self.workspaceIDByName["webapp-bg"] == showcaseID else { chatReplayTask.cancel(); return }
                         if let ptySurface = adapter.firstConfirmedNewPTY(inWorkspace: showcaseID, excluding: baselinePTYs) {
                             await OnboardingClock.pause(milliseconds: 120)
-                            guard !Task.isCancelled, !isClosingForExit, self.workspaceIDByName["webapp-bg"] == showcaseID else { return }
+                            guard !Task.isCancelled, self.workspaceIDByName["webapp-bg"] == showcaseID else { chatReplayTask.cancel(); return }
                             sentPtySurface = ptySurface
                             await adapter.sendTerminalText(
                                 " exec sh \(ImmersiveDemoContent.splashWebappTermScriptPath)\n",
@@ -256,7 +176,7 @@ extension ImmersiveOnboardingHostImpl {
                         await OnboardingClock.pause(milliseconds: 20)
                     }
                 }
-                guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
+                guard !Task.isCancelled else { chatReplayTask.cancel(); return }
                 adapter.focusPane(chatPaneID, refreshAttention: false)
 
                 if let browserURL = splashBrowserURL {
@@ -270,32 +190,25 @@ extension ImmersiveOnboardingHostImpl {
             }
 
             await chatReplayTask.value
-            guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
+            let paintedScript = "return document.querySelectorAll('[id^=acpmux-row-]').length >= 2;"
             var chatPainted = false
             var termDone = false
             var browserDone = false
             var retriedPtySend = spawnedDirectTermScript
             var retriedBrowserLoad = false
-            for iter in 0..<80 {
-                guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
-                if !chatPainted {
-                    if let painted = await adapter.callAgentChatScript(paintedScript, arguments: [:], inPaneID: chatPaneID, timeoutMs: 200) as? Bool,
-                       painted {
-                        chatPainted = true
-                        logPrep("chatPainted")
-                    } else if iter > 0 && iter % 10 == 0 {
-                        setPersonalizeBackgroundComposerHidden(false)
-                        if let content = adapter.realAppWindow()?.contentView {
-                            PageWebView.syncChromiumVisibility(in: content)
-                        }
-                        _ = await runChatReplayNow(scenario: "webapp-splash", targetPaneID: chatPaneID, maxAttempts: 20)
-                    }
+            for iter in 0..<150 {
+                guard !Task.isCancelled else { return }
+                if !chatPainted,
+                   let painted = await adapter.callAgentChatScript(paintedScript, arguments: [:], inPaneID: chatPaneID, timeoutMs: 200) as? Bool,
+                   painted {
+                    chatPainted = true
+                    logPrep("chatPainted")
                 }
                 if !termDone {
                     termDone = await ImmersiveDemoContent.tempFileExists(atPath: ImmersiveDemoContent.splashWebappTermDonePath)
                     if termDone {
                         logPrep("termDone")
-                    } else if !retriedPtySend && iter == 8, let surf = sentPtySurface {
+                    } else if !retriedPtySend && iter == 18, let surf = sentPtySurface {
                         retriedPtySend = true
                         await adapter.sendTerminalText(
                             " exec sh \(ImmersiveDemoContent.splashWebappTermScriptPath)\n",
@@ -310,7 +223,7 @@ extension ImmersiveOnboardingHostImpl {
                         if loadState.hasEndedLoad && !loadState.isLoading {
                             browserDone = true
                             logPrep("browserDone")
-                        } else if !retriedBrowserLoad && iter == 16, let browserURL = splashBrowserURL {
+                        } else if !retriedBrowserLoad && iter == 40, let browserURL = splashBrowserURL {
                             retriedBrowserLoad = true
                             adapter.loadBrowserURL(browserURL, inTabID: tabID, onlyIfNil: false)
                         }
@@ -319,31 +232,25 @@ extension ImmersiveOnboardingHostImpl {
                 if chatPainted && termDone && browserDone {
                     break
                 }
-                await OnboardingClock.pause(milliseconds: 50)
+                await OnboardingClock.pause(milliseconds: 20)
             }
             if !browserDone { logPrep("browserTimeout") }
             if !termDone { logPrep("termTimeout") }
             if !chatPainted { logPrep("chatTimeout") }
-            setPersonalizeBackgroundComposerHidden(false)
-            if let content = adapter.realAppWindow()?.contentView {
-                PageWebView.syncChromiumVisibility(in: content)
-            }
             await OnboardingClock.pause(milliseconds: 40)
-            guard !Task.isCancelled, !isClosingForExit else { return }
+            guard !Task.isCancelled else { return }
         }
+
+        await applyTourDemoSettings()
+        guard !Task.isCancelled else { return }
+        logPrep("settingsDone")
 
         splashSetSidebarVisible(true, animated: false)
         await OnboardingClock.pause(milliseconds: 20)
-        guard !Task.isCancelled, !isClosingForExit else { return }
+        guard !Task.isCancelled else { return }
         splashPreStaged = true
         logPrep("allReady")
-        pendingWarmupWorkspaces = (apiID: apiID, docsID: docsID)
-    }
-
-    public func startPostSplashBackgroundWarmup() {
-        guard !isClosingForExit, let pending = pendingWarmupWorkspaces else { return }
-        pendingWarmupWorkspaces = nil
-        schedulePostSplashBackgroundWarmup(apiID: pending.apiID, docsID: pending.docsID)
+        schedulePostSplashBackgroundWarmup(apiID: apiID, docsID: docsID)
     }
 
     func schedulePostSplashBackgroundWarmup(apiID: String?, docsID: String?) {
@@ -358,17 +265,15 @@ extension ImmersiveOnboardingHostImpl {
                 _ = await pendingDocs.value
                 self.docsConfirmTask = nil
             }
-            guard !Task.isCancelled, !self.isClosingForExit else { return }
+            guard !Task.isCancelled else { return }
             if let apiID {
                 await self.adapter.lockWorkspaceDisplayName(id: apiID, name: "checkout-api")
-                guard !Task.isCancelled, !self.isClosingForExit else { return }
                 await self.prewarmCheckoutApiInBackground(apiID: apiID)
             }
             if let docsID {
-                guard !Task.isCancelled, !self.isClosingForExit else { return }
                 await self.adapter.lockWorkspaceDisplayName(id: docsID, name: "docs-site")
             }
-            guard !Task.isCancelled, !self.isClosingForExit else { return }
+            guard !Task.isCancelled else { return }
             self.adapter.setNewTabPrewarm(count: 1)
             if self.workspaceIDByName["beat1-cached"] == nil {
                 let beat1Started = self.startQuietOptimisticWorkspace(
@@ -407,11 +312,9 @@ extension ImmersiveOnboardingHostImpl {
         shortcutTask = nil
         urlWatchTask?.cancel()
         urlWatchTask = nil
-        guard !Task.isCancelled, !isClosingForExit else { return }
         guard await waitForAppAndDaemon(maxAttempts: 250, intervalMs: 40) else { return }
-        setPersonalizeBackgroundComposerHidden(false)
         await applyTourDemoSettings()
-        guard !Task.isCancelled, !isClosingForExit else { return }
+        guard !Task.isCancelled else { return }
         ensureSidebarVisible()
 
         let beat1Start = CFAbsoluteTimeGetCurrent()
@@ -449,14 +352,13 @@ extension ImmersiveOnboardingHostImpl {
                 return
             }
             webappID = createdID
-            await waitForDedicatedWindowIfNeeded()
             logBeat1("wsCreated")
         }
-        guard !Task.isCancelled, !isClosingForExit else { return }
+        guard !Task.isCancelled else { return }
 
         applyTourSidebarFilter()
-        let mountedWebapp = await selectWorkspaceAndWait(webappID)
-        guard mountedWebapp, !Task.isCancelled, !isClosingForExit else { return }
+        await selectWorkspaceAndWait(webappID)
+        guard !Task.isCancelled else { return }
         logBeat1("selected")
 
         if let paneID = adapter.focusedOrFirstPaneID(), !adapter.isCurrentTabNewTabPage(inPaneID: paneID) {
@@ -464,16 +366,12 @@ extension ImmersiveOnboardingHostImpl {
         }
         if let oldWebapp {
             Task { [weak self] in
-                guard let self else { return }
-                await self.adapter.closeWorkspaces([oldWebapp])
-                if !self.adapter.workspaceExists(oldWebapp) {
-                    self.createdWorkspaceIDs.removeAll { $0 == oldWebapp }
-                }
+                await self?.adapter.closeWorkspaces([oldWebapp])
             }
         }
 
         await OnboardingClock.pause(milliseconds: 700)
-        guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else { return }
+        guard !Task.isCancelled else { return }
         logBeat1("composerPauseDone")
 
         let prompt = "Add dark mode support across the dashboard and verify contrast in the live browser."
@@ -604,7 +502,7 @@ extension ImmersiveOnboardingHostImpl {
         """
         var startedClass = ""
         for _ in 0..<200 {
-            guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else { return }
+            guard !Task.isCancelled else { return }
             if let res = await adapter.callAgentChatScript(startTypeScript, arguments: ["text": prompt], inPaneID: nil, timeoutMs: 350) as? String,
                !res.isEmpty {
                 startedClass = res
@@ -612,7 +510,7 @@ extension ImmersiveOnboardingHostImpl {
             }
             await OnboardingClock.pause(milliseconds: 16)
         }
-        guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else { return }
+        guard !Task.isCancelled else { return }
         logBeat1(startedClass.isEmpty ? "composerTimeout" : "start(\(startedClass))")
 
         if !startedClass.isEmpty {
@@ -623,11 +521,11 @@ extension ImmersiveOnboardingHostImpl {
                     await OnboardingClock.pause(milliseconds: 84)
                 }
             }
-            defer { sfxTask.cancel() }
             let pollScript = "return window.__cmuxOnbTypingDone === true ? (window.__cmuxOnbTypedLen || 0) : -1;"
             var typedLen = -1
             for _ in 0..<90 {
-                guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else {
+                guard !Task.isCancelled else {
+                    sfxTask.cancel()
                     return
                 }
                 if let n = await adapter.callAgentChatScript(pollScript, arguments: [:], inPaneID: nil, timeoutMs: 250) as? NSNumber,
@@ -638,11 +536,11 @@ extension ImmersiveOnboardingHostImpl {
                 await OnboardingClock.pause(milliseconds: 35)
             }
             sfxTask.cancel()
-            guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else { return }
+            guard !Task.isCancelled else { return }
             logBeat1("typedDone(len=\(typedLen))")
 
             await OnboardingClock.pause(milliseconds: 140)
-            guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else { return }
+            guard !Task.isCancelled else { return }
 
             onReturn()
             let clearScript = """
@@ -671,7 +569,6 @@ extension ImmersiveOnboardingHostImpl {
         }
 
         await adapter.lockWorkspaceDisplayName(id: webappID, name: "dark-mode")
-        guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else { return }
         logBeat1("renamedDarkMode")
         adapter.promoteCurrentNewTabToChat()
         if !adapter.hasActiveAgentChatView(),
@@ -683,20 +580,68 @@ extension ImmersiveOnboardingHostImpl {
         didSplitTerminalForTour = false
         beat1ReplayStartedDuringZoom = false
         let replayed = await runChatReplayNow(scenario: "webapp")
-        if replayed, let onCompleted, !Task.isCancelled, !isClosingForExit {
-            if await waitForBeat1ReplayDone(), !Task.isCancelled, !isClosingForExit {
+        if replayed, let onCompleted, !Task.isCancelled {
+            if await waitForBeat1ReplayDone(), !Task.isCancelled {
                 onCompleted()
             }
         }
     }
 
-    public func recoverFeaturedWindow() async -> NSWindow? {
-        if let existing = adapter.realAppWindow() { return existing }
-        if let recovered = await adapter.ensureOnboardingWindow() { return recovered }
-        for _ in 0..<40 {
-            if let win = adapter.realAppWindow() { return win }
-            await OnboardingClock.pause(milliseconds: 50, reason: "recover-window")
+    public func scrubSplashToBeat1(phase: Int) {
+        if phase <= 0 {
+            let wasInBeat1 = scrubDesiredPhase > 0 || scrubBeat1Prepared
+            scrubDesiredPhase = phase
+            scrubTask?.cancel()
+            scrubTask = nil
+            scrubBeat1Prepared = false
+            if wasInBeat1,
+               let showcaseID = workspaceIDByName["webapp-bg"],
+               adapter.workspaceExists(showcaseID),
+               adapter.activeWorkspaceID() != showcaseID {
+                Task { [weak self] in
+                    await self?.selectWorkspaceAndWait(showcaseID)
+                }
+            }
+            return
         }
-        return adapter.realAppWindow()
+
+        scrubDesiredPhase = phase
+        if scrubBeat1Prepared {
+            applyScrubBeat1PhaseNow(phase)
+            return
+        }
+
+        guard scrubTask == nil else { return }
+        scrubTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.scrubTask = nil }
+            guard self.adapter.isAppAndDaemonReady() else { return }
+            await self.applyTourDemoSettings()
+            guard !Task.isCancelled, self.scrubDesiredPhase > 0 else { return }
+            self.ensureSidebarVisible()
+            if let webappID = await self.ensureDemoWorkspace(name: "webapp", withAgentChat: true) {
+                self.applyTourSidebarFilter()
+                await self.selectWorkspaceAndWait(webappID)
+            }
+            guard !Task.isCancelled, self.scrubDesiredPhase > 0 else { return }
+            _ = await self.runChatReplayNow(scenario: "webapp-scrub")
+            guard !Task.isCancelled, self.scrubDesiredPhase > 0 else { return }
+            self.scrubBeat1Prepared = true
+            self.applyScrubBeat1PhaseNow(self.scrubDesiredPhase)
+        }
+    }
+
+    private func applyScrubBeat1PhaseNow(_ phase: Int) {
+        let ms: Int = switch phase {
+        case ...0: -1
+        case 1: 120
+        case 2: 680
+        case 3: 1180
+        default: 1700
+        }
+        let script = "return Boolean(window.__cmuxOnbScrubBeat1 && window.__cmuxOnbScrubBeat1(\(ms)));"
+        Task { [weak self] in
+            _ = await self?.adapter.callAgentChatScript(script, arguments: [:], inPaneID: nil, timeoutMs: 400)
+        }
     }
 }

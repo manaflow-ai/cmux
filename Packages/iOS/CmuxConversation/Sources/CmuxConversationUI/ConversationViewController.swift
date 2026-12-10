@@ -133,6 +133,7 @@ public final class ConversationViewController: UIViewController {
     /// The header's bottom: 92 pt below the safe top, or the compact bar's
     /// bottom in landscape.
     private lazy var headerBottom = header.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: ConversationHeaderView.contentHeight)
+    let topEdgeFade = ConversationTopEdgeFade()
     /// The conversation background, behind the transcript (see +Background).
     let backdropView = ConversationBackdropView()
     weak var detailsController: ConversationDetailsViewController?
@@ -378,6 +379,8 @@ public final class ConversationViewController: UIViewController {
         header.onBack = { [weak self] in self?.handleBack() }
         header.onInfo = { [weak self] in self?.openInfo() }
         header.onTrailing = { [weak self] in self?.handleHeaderTrailing() }
+        topEdgeFade.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(topEdgeFade)
         view.addSubview(header)
         applyHeaderVisibility()
 
@@ -403,6 +406,10 @@ public final class ConversationViewController: UIViewController {
             header.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             headerBottom,
+            topEdgeFade.topAnchor.constraint(equalTo: view.topAnchor),
+            topEdgeFade.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topEdgeFade.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            topEdgeFade.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: ConversationTopEdgeFade.extent),
             composerContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             composerContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             composerBottom,
@@ -421,10 +428,12 @@ public final class ConversationViewController: UIViewController {
         ])
 
         if #available(iOS 26.0, *) {
-            // Both edges are UIKit's: the header is the top edge's container and the composer the
-            // bottom's, and the transcript's safe area reaches the header's bottom (`edgeTopInset`),
-            // so the pocket covers the whole floating header with or without a background.
-            collectionView.topEdgeEffect.isHidden = false
+            // The top edge is ConversationTopEdgeFade (Messages washes, never blurs, there).
+            // Over a conversation background ChatKit clears the pocket color
+            // (`_updateStaticPocketColor`: nil when the transcript background
+            // is active), so the system pocket under the header takes over;
+            // the header is its container (see +Background).
+            collectionView.topEdgeEffect.isHidden = true
             collectionView.topEdgeEffect.style = .soft
             let top = UIScrollEdgeElementContainerInteraction()
             top.scrollView = collectionView
@@ -461,14 +470,6 @@ public final class ConversationViewController: UIViewController {
         rebuild(change: .reset)
     }
 
-    /// The header's trailing control (the page menu, or the X of reply, edit and select), for a
-    /// host whose navigation bar carries it (``ConversationHeaderPresentation/systemBar``): it keeps
-    /// its menu, its modes and its actions wherever it is placed.
-    public var headerTrailingControl: UIButton { header.trailingButton }
-
-    /// The avatar's and name's action (the details, or ``onHeaderInfo``), for a host's bar.
-    public func openHeaderInfo() { openInfo() }
-
     /// The conversation draws its own header, so it hides its navigation
     /// controller's bar. False when it is shown inside another screen that
     /// keeps its bar (New Message's existing conversation under To:).
@@ -487,12 +488,13 @@ public final class ConversationViewController: UIViewController {
     private func applyHeaderVisibility() {
         guard isViewLoaded else { return }
         header.isHidden = !showsHeader
-        if #available(iOS 26.0, *) {
-            // Under its own header: the soft edge the header contains. Shown under another screen's
-            // field (New Message's To:): the style New Message's list takes under the same field, as
-            // under a navigation bar (ConversationComposeViewController.edgeStyle).
+        topEdgeFade.isHidden = !showsHeader
+        if #available(iOS 26.0, *), !showsHeader {
+            // Shown under another screen's field (New Message's To:): the system's edge effect at
+            // the top, as under a navigation bar, instead of the header's own fade; the style New
+            // Message's list takes under the same field (ConversationComposeViewController.edgeStyle).
             collectionView.topEdgeEffect.isHidden = false
-            collectionView.topEdgeEffect.style = showsHeader ? .soft : ConversationComposeViewController.edgeStyle
+            collectionView.topEdgeEffect.style = ConversationComposeViewController.edgeStyle
         }
         updateInsets()
     }
@@ -590,6 +592,9 @@ public final class ConversationViewController: UIViewController {
         composer.maximumFieldHeight = max(ConversationTheme.composerMinHeight, fieldBottom - contentTop - 3.3)
         restoreSideInsetPin()
         layoutReplyOverlay()
+        if store.background != nil, !wantsSystemTopPocket {
+            collectionView.topFadeHeaderBottom = header.frame.maxY - collectionView.frame.minY
+        }
     }
 
     public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -656,7 +661,7 @@ public final class ConversationViewController: UIViewController {
         let spacing = options.header.transcriptTopSpacing ?? (header.isCompact ? 0 : 10.0 / 3.0)
         let top = !showsHeader ? embeddedTopInset + max(0, spacing)
             : headerAccessoryRoom > 0 ? headerMaxY + headerAccessoryRoom : header.frame.maxY + max(0, spacing)
-        collectionView.edgeTopInset = top
+        collectionView.edgeTopInset = options.header.scrollEdge == .system || !showsHeader ? top : 0
         // The last body rests 16.71 pt above the field (ChatKit's send
         // lands it there on iOS 26 and 27): the field sits 4 pt into the
         // container and the content ends 6 pt below the last row.
@@ -2468,6 +2473,25 @@ final class TranscriptCollectionView: UICollectionView {
         didSet { if edgeBottomInset != oldValue { safeAreaInsetsDidChange() } }
     }
 
+    /// Over a conversation background, the header's bottom edge (in this
+    /// view's frame coordinates): the transcript fades out above it with
+    /// `ConversationTopEdgeFade`'s ramp, so the background, not a color
+    /// wash, shows under the header. Nil removes the mask.
+    var topFadeHeaderBottom: CGFloat? {
+        didSet {
+            guard topFadeHeaderBottom != oldValue else { return }
+            if topFadeHeaderBottom == nil {
+                layer.mask = nil
+            } else if layer.mask !== topFadeMask {
+                layer.mask = topFadeMask
+            }
+            lastMaskGeometry = nil
+            setNeedsLayout()
+        }
+    }
+
+    let topFadeMask = CAGradientLayer()
+    private var lastMaskGeometry: (CGFloat, CGFloat)?
     /// How far ahead of the content offset the rows are drawn, along the
     /// motion (`ConversationDecelerationFill`); 0 draws them in place.
     var drawingLead: CGFloat = 0 {
@@ -2487,6 +2511,7 @@ final class TranscriptCollectionView: UICollectionView {
         // never gets a pocket; again after, once the content size is current.
         updateBottomEdgeEffect()
         super.layoutSubviews()
+        updateTopFadeMask()
         if updateBottomEdgeEffect() { setNeedsLayout() }
         // Cells placed in this pass (reused ones too) take the current lead.
         for cell in visibleCells { Self.place(cell, offset: rowOffset(for: cell)) }
@@ -2515,6 +2540,24 @@ final class TranscriptCollectionView: UICollectionView {
         guard bottomEdgeEffect.isHidden != hidden else { return false }
         bottomEdgeEffect.isHidden = hidden
         return true
+    }
+
+    /// The mask lives in the scroll view's bounds space, so it follows the
+    /// content offset to stay fixed on screen.
+    private func updateTopFadeMask() {
+        guard let headerBottom = topFadeHeaderBottom else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        topFadeMask.frame = bounds
+        let geometry = (bounds.height, headerBottom)
+        if lastMaskGeometry.map({ $0 != geometry }) ?? true {
+            lastMaskGeometry = geometry
+            // A mask fades the transcript out fully, so it keeps the light ramp's shape.
+            let ramp = ConversationTopEdgeGeometry.ramp(height: bounds.height, headerBottom: headerBottom, dark: false)
+            topFadeMask.colors = ramp.map { UIColor.black.withAlphaComponent(1 - $0.wash).cgColor }
+            topFadeMask.locations = ramp.map { NSNumber(value: Double($0.location)) }
+        }
+        CATransaction.commit()
     }
 
     /// How far below its layout place `cell`'s content is drawn.

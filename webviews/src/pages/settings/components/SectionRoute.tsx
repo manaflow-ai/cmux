@@ -4,7 +4,6 @@ import { useDevBuild, useSettingsRouter } from "../context";
 import type { SettingsSearch } from "../router";
 import { resolveSettingsLink } from "../settingsLinks";
 import { SectionView } from "./SectionView";
-import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 /**
  * A section route's component (and its pending component): where the link resolves
@@ -26,8 +25,6 @@ export function SectionRoute() {
     },
   });
   const devBuild = useDevBuild();
-  // cmux Cloud's categories hide and show with its release flag (categories.ts categoryHidden).
-  useReleaseFlag("cloudRelease");
   const link = resolveSettingsLink(section, search.focus);
   const shown = shownSection(link.section, devBuild);
   const same = shown === link.section;

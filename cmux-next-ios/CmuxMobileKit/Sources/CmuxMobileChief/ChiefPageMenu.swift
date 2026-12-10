@@ -45,8 +45,7 @@ extension ChiefConversationContainer {
     func installPageMenu() {
         let invite = UIAction(title: ChiefInvite.actionTitle, image: UIImage(systemName: ChiefInvite.symbol)) { [weak self] _ in
             guard let self else { return }
-            // The trailing control, in the header or in the navigation bar.
-            self.presentInvite(anchor: self.conversation.headerTrailingControl)
+            self.presentInvite(anchor: self.conversation.view.firstSubview { $0.accessibilityIdentifier == "conversation.header.trailing" })
         }
         // Built each time the menu opens, so the size, what can still zoom and
         // whether the chat is known yet (Chat Colors) are current.

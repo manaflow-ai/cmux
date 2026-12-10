@@ -5,16 +5,18 @@ import CmuxNextSettings
 import Testing
 
 /// Customize… (`customize.open`) opens customize-by-asking with no terminal (Leo: "how can i try
-/// out the customizations right now?"): a palette row running one registered action that opens a
-/// new chat with `/customize ` in its composer. The cmux menu leaves it out (Lucas 2026-12-09).
+/// out the customizations right now?"): a palette row and an app menu row beside Settings…, both
+/// running one registered action that opens a new chat with `/customize ` in its composer.
 @MainActor
 struct CustomizeEntryTests {
-    @Test func customizeIsAPaletteRowOffTheAppMenu() throws {
+    @Test func customizeIsAPaletteRowAndAnAppMenuRowBesideSettings() throws {
         let action = try #require(ActionCatalog.all.first { $0.id == .customizeOpen })
         #expect(action.surfaces.contains(.palette))
+        #expect(action.mainMenu == .app)
         let app = try #require(MainMenu.compactActionIDs[.app])
-        #expect(!app.contains(.customizeOpen))
-        #expect(!app.contains("home.showSetup"))
+        let settings = try #require(app.firstIndex(of: "openSettings"))
+        #expect(app.firstIndex(of: .customizeOpen) == settings + 1)
+        #expect(!MainMenu.removedMainMenuActionIDs.contains(.customizeOpen))
     }
 
     @Test func itRunsNewAgentChatsPathWithTheCustomizeDraft() {

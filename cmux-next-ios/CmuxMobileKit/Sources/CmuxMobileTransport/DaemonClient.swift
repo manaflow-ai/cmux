@@ -59,19 +59,9 @@ public actor DaemonClient {
     private var rpcLedger = RPCLedger<String>()
     private let latency: SurfaceLatencyReporter
 
-    /// Asked when a ``requestReceiving`` reply brought no bytes for its stall window: whether the
-    /// link itself still answers (``setLiveness(_:)``). Nil: a stall fails the request, as before.
-    private var stillAlive: (@Sendable () async -> Bool)?
-    /// How many times a stalled ``requestReceiving`` waited on because its link still answered.
-    public private(set) var stallsOutlived = 0
-
     /// The `LinkError` code of a request whose deadline passed.
     public static let replyTimeout = "reply_timeout"
     public static let defaultDeadline: Duration = .seconds(15)
-    /// How long a ``requestReceiving`` reply may bring nothing on a link that still answers
-    /// (``setLiveness(_:)``): four stall windows, a minute at the default. A path change, or a
-    /// relay's queue ahead of the reply, is over well within it.
-    public static func liveStallLimit(_ stall: Duration) -> Duration { stall * 4 }
     /// The longest a ``requestReceiving`` request may take while its reply keeps arriving.
     public static let receiveCeiling: Duration = .seconds(180)
 
@@ -166,39 +156,16 @@ public actor DaemonClient {
 
     private func expireWithoutReceiving(_ id: String, armedAt: ContinuousClock.Instant, stall: Duration,
                                         ceiling: Duration) async {
-        // When the link last answered for this request while its reply brought nothing.
-        var answeredAt = armedAt
         while true {
-            let progressAt = max(answeredAt, lastReceivedAt ?? armedAt)
+            let progressAt = max(armedAt, lastReceivedAt ?? armedAt)
             let due = min(progressAt + stall, armedAt + ceiling)
             do { try await Task.sleep(until: due, clock: .continuous) } catch { return }
             guard !Task.isCancelled else { return }
             let now = ContinuousClock.now
-            if now - armedAt >= ceiling { break }
-            let latest = max(answeredAt, lastReceivedAt ?? armedAt)
-            guard now - latest >= stall else { continue }
-            // No bytes of the reply for the window. On a link that still answers, the reply is
-            // waiting behind what the link carries first (a chat's stream on a narrow relay), or the
-            // link is changing paths: giving the request up closes its channel and asks again behind
-            // the same queue (the Workspaces list over cellular never arrived, 2026-12-09). Only a
-            // link that is silent too fails it here.
-            // That holds for `liveStallLimit` without a byte: past it the reply is not coming on
-            // this channel (a daemon that never answers), and the caller's next bind is the remedy.
-            guard now - max(armedAt, lastReceivedAt ?? armedAt) < Self.liveStallLimit(stall),
-                  let stillAlive, await stillAlive() else { break }
-            guard !Task.isCancelled else { return }
-            stallsOutlived += 1
-            answeredAt = .now
+            let latest = max(armedAt, lastReceivedAt ?? armedAt)
+            if now - latest >= stall || now - armedAt >= ceiling { break }
         }
         fail(id: id, error: LinkError(code: Self.replyTimeout, message: "reply timed out"))
-    }
-
-    /// `check` says whether this channel's link still answers (a probe of the link, not of this
-    /// channel). With it, a ``requestReceiving`` whose reply brings nothing for its stall window
-    /// is failed only when the link is silent too, or after ``liveStallLimit(_:)`` without a byte,
-    /// and at its ceiling whatever the link says.
-    public func setLiveness(_ check: (@Sendable () async -> Bool)?) {
-        stillAlive = check
     }
 
     /// Closes the channel (the Mac drops its daemon connection) and fails

@@ -13,14 +13,10 @@ import type { Translate } from "../i18n";
 import type { MachineChipActions, MachineChoices } from "./MachineChip";
 import { failedText, moveDestinationName, shownMachineName } from "./machineChipModel";
 import type { OffloadReasons } from "../environments";
-import { releaseFlagOn } from "../../../experiments/releaseFlags";
 
 /// The moves the chat's right-click menu offers now (`pane.tabState` `moves`): the composer's picker offers the same.
-/// With cmux Cloud off by release flag there is no Move to Cloud; Bring Back Local stays.
 export function offloadsOf(moves: readonly string[]): OffloadKind[] {
-  return (["move", "bringBack"] as const).filter(
-    (kind) => moves.includes(CONNECT_ACTIONS[kind]) && (kind !== "move" || releaseFlagOn("cloudRelease")),
-  );
+  return (["move", "bringBack"] as const).filter((kind) => moves.includes(CONNECT_ACTIONS[kind]));
 }
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;

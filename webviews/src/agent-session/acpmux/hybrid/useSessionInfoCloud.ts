@@ -1,10 +1,11 @@
 import { useMemo } from "react";
+import { useExperimentSwitch } from "../../../experiments/switches";
 import { gatedPlaceModes } from "../autoCloudLab";
 import { useAutoCloudLab } from "../chatDisplay";
 import { useHeaderState } from "../header/headerState";
 import { useCloudV2Place, type CloudV2Chat } from "../cloudV2Place";
 import { placeActions } from "../place/usePlace";
-import { useCloudToggleOn } from "./useCloudToggleOn";
+import { CLOUD_TOGGLE_SWITCH } from "./hybridModel";
 import type { SessionInfoCloudControl } from "./SessionInfoCloud";
 
 /// Session Info's cloud control for the tab's own chat: where it may run, and Keep Running with the plan's slots when the
@@ -19,7 +20,7 @@ export function useSessionInfoCloud(
   say?: (text: string) => void,
   own?: CloudV2Chat,
 ): SessionInfoCloudControl | undefined {
-  const toggle = useCloudToggleOn();
+  const toggle = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
   const header = useHeaderState();
   const lab = useAutoCloudLab();
   // Cloud v2 (cloudV2Place.ts): the bridge's word of where the chat runs and the move the page runs for it.

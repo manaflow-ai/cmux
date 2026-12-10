@@ -325,22 +325,6 @@
       "status": "build"
     },
     {
-      "id": "python-test-reads",
-      "generator": "scripts/ci/python_tests_reading_changes.py",
-      "outputs": [
-        "ci/test-reads.txt"
-      ],
-      "status": "build"
-    },
-    {
-      "id": "shell-guard-reads",
-      "generator": "scripts/ci/shell_guards_reading_changes.py",
-      "outputs": [
-        "ci/shell-guard-reads.txt"
-      ],
-      "status": "build"
-    },
-    {
       "id": "app-pack",
       "generator": "cmux app pack",
       "outputs": [

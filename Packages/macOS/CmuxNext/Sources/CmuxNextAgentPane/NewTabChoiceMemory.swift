@@ -16,7 +16,6 @@ public final class NewTabChoiceMemory {
     private static let agentKey = "newTab.lastAgent"
     private static let picksKey = "newTab.lastPicks"
     private static let harnessHintKey = "newTab.harnessHintDismissed"
-    public static let postOnboardingAgentsKey = "newTab.postOnboardingAgentsPending"
     private static let startedProjectKey = "newTab.startedProject"
     private static let cloudStartedProjectKey = "newTab.cloudStartedProject"
     @ObservationIgnored private let defaults: UserDefaults
@@ -40,9 +39,6 @@ public final class NewTabChoiceMemory {
 
     /// Integrate a harness was dismissed on a New Tab page (Leo 2026-10-12: the dismissal sticks).
     public var harnessHintDismissed: Bool { defaults.bool(forKey: Self.harnessHintKey) }
-
-    /// One-time inline agent setup below the New Tab composer right after immersive onboarding exits.
-    public var postOnboardingAgentsPending: Bool { defaults.bool(forKey: Self.postOnboardingAgentsKey) }
 
     /// The project of the chat the person last picked and started from a composer (Leo 2026-10-21:
     /// "your recently PICKED AND STARTED CHAT"). Only a page's `started` writes it; workspaces and
@@ -72,7 +68,6 @@ public final class NewTabChoiceMemory {
     /// own default, is the next New Tab's; one naming no model keeps the last pick's model on that agent.
     public func remember(_ pick: AgentPaneRememberedPick) {
         if pick.dismissesHarnessHint { defaults.set(true, forKey: Self.harnessHintKey) }
-        if pick.dismissesPostOnboardingAgents { defaults.set(false, forKey: Self.postOnboardingAgentsKey) }
         if let started = pick.started, started.hasPrefix("/"), started.count <= 4096 {
             defaults.set(started, forKey: Self.startedProjectKey)
             revision += 1
@@ -133,10 +128,6 @@ public extension AgentPaneNewTab {
     /// The page starting where the person last started a chat, per mode: This Mac's project and Cloud's own last
     /// pick (cmux#53226). nil (another machine's page) names neither.
     @MainActor func startingIn(_ choices: NewTabChoiceMemory?) -> AgentPaneNewTab {
-        var page = startingIn(choices?.startedProject, cloud: choices?.cloudStartedProject)
-        if choices?.postOnboardingAgentsPending == true {
-            page.postOnboardingAgents = true
-        }
-        return page
+        startingIn(choices?.startedProject, cloud: choices?.cloudStartedProject)
     }
 }

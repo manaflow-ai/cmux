@@ -68,9 +68,7 @@ DELTA_ENCLOSURE = re.compile(r"\s*<enclosure\b[^>]*?/>", re.S)
 URL_ATTR = re.compile(r'\burl="([^"]+)"')
 
 
-def prune(
-    feed: Path, base: str, *, keep: Callable[[str], bool] | None = None
-) -> tuple[list[str], list[str]]:
+def prune(feed: Path, base: str) -> tuple[list[str], list[str]]:
     """Text edit, so every other byte of the signed feed stays as generate_appcast wrote it."""
     text = feed.read_text(encoding="utf-8")
     kept: list[str] = []
@@ -80,7 +78,7 @@ def prune(
         def enclosure(m: re.Match) -> str:
             url = URL_ATTR.search(m.group(0))
             name = url.group(1) if url else ""
-            if name.startswith(base) and (keep is None or keep(name[len(base):])):
+            if name.startswith(base):
                 kept.append(name)
                 return m.group(0)
             dropped.append(name)

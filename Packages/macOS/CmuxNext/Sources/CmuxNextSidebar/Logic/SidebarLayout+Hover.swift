@@ -12,22 +12,19 @@ public import CoreGraphics
 /// never drops it between rows (#20315). The margin beside a row hovers nothing.
 /// Other rows (headers, empty sections, blocks) hover on their whole tile.
 extension SidebarLayout {
-    /// Main actor: `frame` is the list view's own `frame(for:)`; `horizontalInset`
-    /// trims the hit shape to the fill the row actually draws. The trailing margin
-    /// is intentionally outside the hit shape because it contains no row controls.
+    /// Main actor: `frame` is the list view's own `frame(for:)`.
     @MainActor func hoverRow(
         at point: CGPoint, current: SidebarRowKey?, frame: (SidebarRow) -> CGRect,
-        cornerRadius: CGFloat, inset: CGFloat, horizontalInset: CGFloat = 0
+        cornerRadius: CGFloat, inset: CGFloat
     ) -> SidebarRow? {
         if let row = row(at: point.y) {
             guard row.key.hasHoverPill else { return row }
-            let fill = frame(row).insetBy(dx: max(0, horizontalInset), dy: 0)
-            if Self.pill(fill, inset: inset, cornerRadius: cornerRadius, contains: point) { return row }
+            if Self.pill(frame(row), inset: inset, cornerRadius: cornerRadius, contains: point) { return row }
             // A pointer moving off the hovered row onto another row's fill: that row, at once.
-            if let current, current != row.key, fill.contains(point) { return row }
+            if let current, current != row.key, frame(row).contains(point) { return row }
         }
         guard let current, let held = row(for: current), held.key.hasHoverPill else { return nil }
-        let band = frame(held).insetBy(dx: max(0, horizontalInset), dy: 0)
+        let band = frame(held)
         let reach = rowSpacing + inset
         guard point.x >= band.minX, point.x < band.maxX,
               point.y >= band.minY - reach, point.y < band.maxY + reach else { return nil }

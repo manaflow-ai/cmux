@@ -35,9 +35,8 @@ const MAX_RECAP: usize = 600;
 const RECAP_CEILING: usize = 1200;
 const MAX_ASK: usize = 200;
 /// The most facts a turn offers (`memory_inbox.rs`), and the longest one.
-pub(crate) use crate::memory_inbox::{
-    WRAP_UP_MAX_FACT as MAX_FACT, WRAP_UP_MAX_LEARNED as MAX_LEARNED,
-};
+pub(crate) const MAX_LEARNED: usize = 3;
+pub(crate) const MAX_FACT: usize = 200;
 
 pub(super) fn tool() -> Value {
     json!({

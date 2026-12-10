@@ -250,16 +250,17 @@ extension AppOnboardingServices {
         return outcome
     }
 
-    /// One classic window's workspaces, plus its Dock (restored into the right dock, hidden by default); returns waiting SSH turns.
+    /// One classic window's workspaces, in order; returns the SSH ones whose
+    /// host was not up at their turn, for after the local ones.
     fileprivate func makeClassicWindow(_ index: Int, run: ClassicMigrationRunState) async throws -> [ClassicWorkspaceTurn] {
         var waiting: [ClassicWorkspaceTurn] = []
         for saved in run.plan.windows[index].workspaces {
             if let remote = saved.remote, let host = run.hosts[remote.sshDestination], host.connection == nil {
-                waiting.append(ClassicWorkspaceTurn(index: index, saved: saved)); continue
+                waiting.append(ClassicWorkspaceTurn(index: index, saved: saved))
+                continue
             }
             try await makeClassicWorkspace(saved, window: index, run: run)
         }
-        if let dock = run.plan.windows[index].dock { try await makeClassicDock(dock, window: index, run: run) }
         return waiting
     }
 
@@ -309,7 +310,7 @@ extension AppOnboardingServices {
     /// tabs stay, each starting when the workspace is first shown (`DaemonService.wakeParkedTabs`), so a session with more
     /// terminals than macOS has PTYs comes over whole. Classic scrollback keeps its shell running (it prints at the prompt).
     /// Every tab the daemon lists goes, with no wait for each to run: `park-tabs` leaves pages and ended terminals.
-    func parkClassicTerminals(of id: String, saved: ClassicSessionWorkspace) async {
+    private func parkClassicTerminals(of id: String, saved: ClassicSessionWorkspace) async {
         let local = services.machines.local
         guard local.supports(DaemonCapability.tabPark.rawValue), local.supports(DaemonCapability.tabRestartKeptLayout.rawValue),
               saved.remote == nil, !saved.layout.tabs.contains(where: { $0.scrollback != nil || $0.agent != nil }),

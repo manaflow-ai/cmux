@@ -1,7 +1,5 @@
 import Foundation
-#if canImport(os)
 import os
-#endif
 #if canImport(Network)
 import Network
 #endif
@@ -16,12 +14,7 @@ extension TelemetryConditions {
         #else
         let constrained = false
         #endif
-        #if canImport(Darwin)
-        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-        #else
-        let lowPower = false // swift-corelibs-foundation has no Low Power Mode.
-        #endif
-        return TelemetryConditions(isConstrained: constrained, isLowPower: lowPower)
+        return TelemetryConditions(isConstrained: constrained, isLowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
     }
 
     #if canImport(Network)

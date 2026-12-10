@@ -39,8 +39,7 @@ def auth_json(seed: str = "") -> str:
     now = datetime.now(timezone.utc)
     b64 = lambda o: base64.urlsafe_b64encode(json.dumps(o, separators=(",", ":")).encode()).decode().rstrip("=")
     # aud: the Codex CLI client id, which acpmux's chatgpt.import requires of an id_token (chatgpt/import.rs).
-    # sub: acpmux's id_token reader refuses a token with none (chatgpt/jwt.rs NoSubject; cloud-move-matrix run 48451245315).
-    claims = {"sub": f"journeystub|{seed[:8]}", "email": "journey-stub@cmux.invalid", "aud": ["app_EMoamEEZ73f0CkXaXp7hrann"], "exp": int((now + timedelta(days=30)).timestamp()),
+    claims = {"email": "journey-stub@cmux.invalid", "aud": ["app_EMoamEEZ73f0CkXaXp7hrann"], "exp": int((now + timedelta(days=30)).timestamp()),
               "https://api.openai.com/auth": {"chatgpt_plan_type": "pro", "chatgpt_account_id": "acct_journeystub",
                                               "chatgpt_user_id": f"user_{seed[:8]}"}}
     jwt = lambda extra: f"{b64({'alg': 'none', 'typ': 'JWT'})}.{b64({**claims, **extra})}.journeystub"

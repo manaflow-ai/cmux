@@ -77,7 +77,6 @@ import { offloadReasonsOf } from "../../environments";
 import { machineChipActions } from "../../machine/machineChipActions";
 import { machineWhere } from "../../machine/machineChipModel";
 import { machineMenuEntries, offloadsOf, sessionMachineMoves } from "../../machine/sessionMachineMoves";
-import { releaseFlagOn } from "../../../../experiments/releaseFlags";
 
 const NO_SCHEDULED: readonly SummaryWakeup[] = [];
 
@@ -447,12 +446,9 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           ...(machineCard.model
             ? { machineCard: { model: machineCard.model, ...(machineCard.wake ? { wake: machineCard.wake } : {}) } }
             : {}),
-          // The Cloud chat's environment and repositories are cmux Cloud's: none while it is off by release flag.
-          cloudRepositoryAvailable: props.cloudRepositoryAvailable && releaseFlagOn("cloudRelease"),
+          cloudRepositoryAvailable: props.cloudRepositoryAvailable,
           onAddCloudRepository: cloud.open,
-          ...(releaseFlagOn("cloudRelease")
-            ? { onOpenCloudEnvironment: () => openCloudEnvironment({ section: "overview" }) }
-            : {}),
+          onOpenCloudEnvironment: () => openCloudEnvironment({ section: "overview" }),
           attachedCloudRepos: cloud.attachedRepos,
           pendingCloudRepos: cloud.pendingRepos,
           onOpenFolder: props.onOpenFolder,

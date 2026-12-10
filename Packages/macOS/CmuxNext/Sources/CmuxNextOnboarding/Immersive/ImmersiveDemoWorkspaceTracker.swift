@@ -45,26 +45,15 @@ public final class ImmersiveDemoWorkspaceTracker {
         originalWorkspaceID = current
     }
 
-    var recordedIDs: [String] {
-        defaults.stringArray(forKey: Self.demoWorkspacesKey) ?? []
-    }
-
-    func sweepExistingDemoWorkspaces(
-        adapter: any ImmersiveOnboardingAppAdapter,
-        extraIDs: [String] = []
-    ) async {
-        let allIDs = Set(createdWorkspaceIDs + recordedIDs + extraIDs + adapter.dedicatedOnboardingWorkspaceIDs())
+    func sweepExistingDemoWorkspaces(adapter: any ImmersiveOnboardingAppAdapter) async {
+        let recorded = defaults.stringArray(forKey: Self.demoWorkspacesKey) ?? []
+        let allIDs = Set(createdWorkspaceIDs + recorded)
         guard !allIDs.isEmpty, adapter.isAppAndDaemonReady() else { return }
-        let firstPass = allIDs.filter { adapter.workspaceExists($0) || UUID(uuidString: $0) != nil }
-        if !firstPass.isEmpty {
-            await adapter.closeWorkspaces(Array(firstPass))
+        let live = allIDs.filter { adapter.workspaceExists($0) }
+        if !live.isEmpty {
+            await adapter.closeWorkspaces(Array(live))
         }
-        let stragglers = Set(adapter.dedicatedOnboardingWorkspaceIDs())
-            .union(allIDs.filter { adapter.workspaceExists($0) })
-        if !stragglers.isEmpty {
-            await adapter.closeWorkspaces(Array(stragglers))
-        }
-        let remaining = allIDs.union(stragglers).filter { adapter.workspaceExists($0) }
+        let remaining = allIDs.filter { adapter.workspaceExists($0) }
         createdWorkspaceIDs = Array(remaining)
     }
 

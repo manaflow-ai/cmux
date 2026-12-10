@@ -31,9 +31,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ ${#RUNS[@]} -gt 0 ]] || RUNS=(null null edit edit)
-. "$ROOT/scripts/measure/out-dir.sh"
-# OUT is the profile this run hands back (printed last), so it stays; with no --out, out-dir.sh makes one.
-OUT="$(measure_out_dir reload-swift-edit-profile.sh "$OUT")" || exit 2
+OUT="${OUT:-$(mktemp -d "${TMPDIR:-/tmp}/reload-swift-edit-profile.XXXXXX")}"
+mkdir -p "$OUT"
 cd "$ROOT"
 [[ -f "$FILE" ]] || { echo "error: no $FILE" >&2; exit 1; }
 git diff --quiet -- "$FILE" || { echo "error: $FILE has local changes; the edit run would revert them" >&2; exit 1; }

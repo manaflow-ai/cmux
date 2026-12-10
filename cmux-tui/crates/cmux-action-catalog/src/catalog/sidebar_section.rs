@@ -12,22 +12,20 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "sidebar.home.add",
         group: GROUP,
-        // Show Chief: the Chief item back in the sidebar, from the palette and the sidebar's empty space while it is
-        // hidden (Leo 2026-12-10: "should you be able to right click the sidebar to add chief back? yes, right?").
-        title: t("SidebarSectionActions", "action.sidebar.home.add", "Show Chief"),
-        keywords: &["chief", "home", "sidebar", "section", "add", "pin", "show"],
+        title: t("SidebarSectionActions", "action.sidebar.home.add", "Add Chief to Sidebar"),
+        keywords: &["home", "sidebar", "section", "pin", "show"],
         category: "sidebar",
         symbol: "house",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "view", 99)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "sidebar add-home",
         ..Action::DEFAULT
     },
     Action {
         id: "sidebar.home.remove",
         group: GROUP,
-        title: t("SidebarSectionActions", "action.sidebar.home.remove", "Hide Chief"),
-        keywords: &["chief", "home", "sidebar", "section", "remove", "unpin", "hide"],
+        title: t("SidebarSectionActions", "action.sidebar.home.remove", "Remove Chief from Sidebar"),
+        keywords: &["home", "sidebar", "section", "unpin", "hide"],
         category: "sidebar",
         symbol: "house.slash",
         surfaces: PALETTE | KEYBOARD,

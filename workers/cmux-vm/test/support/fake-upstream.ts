@@ -147,9 +147,7 @@ export function makeFakeUpstream(apiKey: string) {
     attachOnCreate: ((vmId: string, vpc: string) => NonNullable<FakeVm["vpcs"]> | null) | null;
     /** Runs before each create is handled (a provider that is slow, or hangs under load); an answer replaces the create's. */
     beforeCreate: (() => Promise<Response | null>) | null;
-    /** Runs before each start is handled (a start the provider holds open); an answer replaces the start's. */
-    beforeStart: ((vmId: string) => Promise<Response | null>) | null;
-  } = { attachOnCreate: null, beforeCreate: null, beforeStart: null };
+  } = { attachOnCreate: null, beforeCreate: null };
   const vms = new Map<string, FakeVm>();
   const snapshots = new Map<string, FakeSnapshot>();
   const tlsRules = new Map<string, Record<string, unknown>>();
@@ -340,15 +338,12 @@ export function makeFakeUpstream(apiKey: string) {
         vms.delete(vm.id);
         for (const [id, entry] of firewallRules) if (entry.vmId === vm.id) firewallRules.delete(id);
         return new Response(null, { status: 204 });
-      case "start": {
-        const gated = hooks.beforeStart === null || vm === undefined ? null : await hooks.beforeStart(vm.id);
-        if (gated !== null) return gated;
+      case "start":
         if (vm === undefined) return notFound();
         if (vm.maxRunTotalSeconds === 0) return conflict("lifetime budget exhausted");
         vm.state = "running";
         touch(vm);
         return Response.json(vmBody(vm));
-      }
       case "pause":
         if (vm === undefined) return notFound();
         if (vm.state !== "running") return conflict("the VM is not running");

@@ -161,9 +161,6 @@ public final class DaemonStore: StateResourceQueries {
 
     /// O(1) lookups kept in step with the records (StoreIndex.swift).
     @ObservationIgnored var index = StoreIndex()
-    /// Number of surface-index reads, retained for the lookup regression harness.
-    @ObservationIgnored public internal(set) var surfaceLookupReads = 0
-    public func resetSurfaceLookupReads() { surfaceLookupReads = 0 }
     var tabsBySurface: [SurfaceID: TabModel] { index.tabsBySurface }
     var panesByHandle: [PaneID: PaneModel] { index.panesByHandle }
     var screensByHandle: [ScreenID: ScreenModel] { index.screensByHandle }
@@ -280,9 +277,7 @@ public final class DaemonStore: StateResourceQueries {
         }
     }
 
-    public init() {
-        index.ownerStoreID = ObjectIdentifier(self)
-    }
+    public init() {}
 
     // MARK: Lookup (O(1))
 
@@ -290,10 +285,7 @@ public final class DaemonStore: StateResourceQueries {
     public func workspace(handle: WorkspaceHandle) -> WorkspaceModel? { index.workspacesByHandle[handle] }
     public func screen(_ handle: ScreenID) -> ScreenModel? { index.screensByHandle[handle] }
     public func pane(_ handle: PaneID) -> PaneModel? { index.panesByHandle[handle] }
-    public func tab(surface: SurfaceID) -> TabModel? {
-        surfaceLookupReads &+= 1
-        return index.tabsBySurface[surface]
-    }
+    public func tab(surface: SurfaceID) -> TabModel? { index.tabsBySurface[surface] }
     /// The tabs that show acpmux session `session` (agent chat tabs), from the index in O(those tabs):
     /// a turn end reads them, never every tab. Reads no observed state (a hot path, like `tab(surface:)`).
     public func tabs(agentSession session: String) -> [TabModel] { index.tabs(agentSession: session) }

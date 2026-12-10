@@ -24,7 +24,7 @@ warnings.filterwarnings("ignore", "Duplicate name")  # the "shadow" archive repe
 
 def run(*args, env=None):
     return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, text=True,
-                          env={**os.environ, **(env or {})}, stdin=subprocess.DEVNULL)
+                          env={**os.environ, **(env or {})})
 
 
 def tree(root: Path):

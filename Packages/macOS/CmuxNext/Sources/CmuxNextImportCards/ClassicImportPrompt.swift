@@ -13,16 +13,14 @@ extension ClassicImportPreview {
 
     /// The prompt; `atLaunch`, the launch's own ask: it says where the import waits and its Cancel reads Not Now.
     public func dialogSpec(atLaunch: Bool) -> CmuxDialogSpec {
-        CmuxDialogSpec(usesTransientMaterial: false,
+        CmuxDialogSpec(usesTransientMaterial: true,
             title: counts == nil ? ClassicImportPreviewStrings.consentTitle : ClassicImportPreviewStrings.title,
             lines: promptLines(atLaunch: atLaunch),
             buttons: [
                 atLaunch ? .cancel(ClassicImportPreviewStrings.notNow) : .cancel(),
                 CmuxDialogButton(id: Self.importButton, title: ClassicImportPreviewStrings.importButton, role: .default),
             ],
-            leadsWithIcon: false,
-            identifier: Self.dialogIdentifier,
-            usesNeutralSheetStyle: true
+            identifier: Self.dialogIdentifier
         )
     }
 

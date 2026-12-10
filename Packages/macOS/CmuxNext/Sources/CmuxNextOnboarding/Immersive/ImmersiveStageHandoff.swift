@@ -114,7 +114,6 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
                                           screenFrame: controller.lockedStageScreenFrame)
         }
         controller.syncPresentationOptions(for: controller.state.stage)
-        controller.syncOnboardingActionLock(active: false)
         for window in stageWindows where window.level != .normal { window.level = .normal }
         if appWindowToo, let app = controller.featuredAppWindow, controller.state.stage != .splash {
             let resting = controller.savedAppWindowLevel ?? .normal
@@ -158,13 +157,11 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
         }
         guard let saved = snapshot else {
             controller.syncPresentationOptions(for: controller.state.stage)
-            controller.syncOnboardingActionLock(active: true)
             return true
         }
         snapshot = nil
         guard saved.isCurrent(stage: controller.state.stage, screenFrame: controller.resolveLockedStageScreen()?.frame) else { return false }
         controller.syncPresentationOptions(for: controller.state.stage)
-        controller.syncOnboardingActionLock(active: true)
         saved.restore()
         return true
     }

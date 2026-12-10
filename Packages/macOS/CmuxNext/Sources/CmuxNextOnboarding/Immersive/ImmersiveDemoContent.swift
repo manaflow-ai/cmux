@@ -11,110 +11,39 @@ enum ImmersiveDemoContent {
         "New Workspace", "checkout-api", "docs-site", "playground",
     ]
 
-    /// User settings temporarily neutralized to clean factory defaults during Splash & the Live Tour
-    /// and atomically restored before `Make cmux yours` or on onboarding exit.
+    /// User settings temporarily neutralized to clean factory defaults during the Live Tour demo
+    /// and atomically restored when leaving the Tour.
     static let tourDemoResetPaths: [[String]] = [
-        ChromeStyleSetting.configPath,
         BackdropSelectionSetting.configPath,
         ["appearance", "backdropArt"],
         ["appearance", "displayBackgrounds"],
-        ["appearance", "backgroundDark"],
-        ["appearance", "backgroundLight"],
-        ["appearance", "backgroundDynamic"],
-        ["appearance", "backgroundPlacement"],
-        ["appearance", "paneBackgrounds"],
-        ["appearance", "paneArt", "dark"],
-        ["appearance", "paneArt", "light"],
-        ["appearance", "wallpaperTint"],
-        ["appearance", "wallpaperLighting"],
         WindowBackgroundSetting.opacityPath,
         WindowBackgroundSetting.materialPath,
-        ["appearance", "mode"],
-        ["appearance", "theme"],
-        ["appearance", "appTheme"],
-        ["appearance", "themeFile"],
-        ["appearance", "themeEdits"],
-        ["appearance", "accent"],
-        ["appearance", "hue"],
-        ["appearance", "saturation"],
-        ["appearance", "borders"],
-        ["appearance", "sidebarSurface"],
-        ["appearance", "cornerFlush"],
-        ["appearance", "glassControls"],
-        ["appearance", "glassTransparency"],
-        ["appearance", "liquidGlass"],
-        ["appearance", "tabShape"],
-        ["appearance", "tabBarBackground"],
-        ["appearance", "titleAreaTone"],
-        ["appearance", "titleAreaContrast"],
-        ["appearance", "toolbarButtonStyle"],
         ["appearance", "twoTone"],
-        ["appearance", "customDensity"],
         NewTabTemplate.configPath,
         DensitySetting.configPath,
         InterfaceSizeSetting.configPath,
         ["tabs", "barPosition"],
-        ["tabs", "verticalTabs"],
-        ["tabs", "terminalFirst"],
-        ["tabs", "newTabKind"],
         ["sidebar", "style"],
         ["sidebar", "density"],
-        ["sidebar", "side"],
-        ["sidebar", "workspacesAsTabs"],
         ["layout", "mainPane"],
         ["layout", "newPanePlacement"],
         ["layout", "splitSizing"],
-        ["layout", "paneSeparation"],
-        ["layout", "panePadding"],
-        ["layout", "paneBorder"],
-        ["layout", "paneCornerRadius"],
         ["agentPane", "display", "presentation"],
         ["agentPane", "display", "transcriptView"],
         ["agentPane", "composerLook"],
         ["ui", "calm"],
     ]
 
-    static let beat2TermScriptPath = "/tmp/cmux-onb-beat2-term.sh"
-    static let welcomeTerminalCommand = " sh /tmp/cmux-onb-beat2-term.sh\n"
-
-    static let beat2TermScriptBody = """
-    #!/bin/sh
-    stty -echo 2>/dev/null
-    trap 'stty echo 2>/dev/null; printf "\\033[?25h\\n"; exit 0' INT TERM
-    printf '\\033]0;~/webapp\\007\\033[?25l\\033[2J\\033[3J\\033[H'
-    printf '\\n \\033[38;2;114;198;255m~/webapp\\033[0m  \\033[38;2;168;146;255mfeat/dark-mode\\033[0m\\n'
-    printf ' \\033[38;2;102;222;148m❯\\033[0m \\033[1;38;2;240;244;252mgit diff --stat\\033[0m\\n'
-    sleep 0.08
-    printf '   \\033[38;2;212;218;230msrc/styles/theme.css\\033[0m      \\033[38;2;86;94;112m│\\033[0m \\033[38;2;168;176;192m24\\033[0m \\033[38;2;88;214;141m++++++++++++\\033[38;2;244;114;114m----\\033[0m\\n'
-    printf '   \\033[38;2;212;218;230msrc/components/Header.tsx\\033[0m \\033[38;2;86;94;112m│\\033[0m \\033[38;2;168;176;192m14\\033[0m \\033[38;2;88;214;141m+++++++++\\033[38;2;244;114;114m---\\033[0m\\n'
-    sleep 0.12
-    printf ' \\033[38;2;102;222;148m❯\\033[0m \\033[1;38;2;240;244;252mbun test\\033[0m\\n'
-    sleep 0.14
-    printf '   \\033[38;2;88;214;141m✓\\033[0m \\033[38;2;216;222;234mtheme.tokens.test.ts\\033[0m    \\033[38;2;118;126;144m(6)   28ms\\033[0m\\n'
-    sleep 0.13
-    printf '   \\033[38;2;88;214;141m✓\\033[0m \\033[38;2;216;222;234mHeader.test.tsx\\033[0m         \\033[38;2;118;126;144m(7)   64ms\\033[0m\\n'
-    sleep 0.13
-    printf '   \\033[38;2;88;214;141m✓\\033[0m \\033[38;2;216;222;234mcontrast.wcag.test.ts\\033[0m   \\033[38;2;118;126;144m(5)   50ms\\033[0m\\n'
-    sleep 0.09
-    printf '   \\033[1;38;2;88;214;141m18 pass\\033[0m \\033[38;2;118;126;144m· 0 fail · 142ms\\033[0m\\n'
-    sleep 0.15
-    printf ' \\033[38;2;102;222;148m❯\\033[0m \\033[1;38;2;240;244;252mbun dev\\033[0m\\n'
-    sleep 0.14
-    printf '   \\033[1;38;2;94;212;255mVITE v6.2.4\\033[0m  \\033[38;2;140;148;166mready in\\033[0m \\033[1;38;2;240;244;252m118 ms\\033[0m\\n'
-    printf '   \\033[38;2;88;214;141m➜\\033[0m  \\033[38;2;140;148;166mLocal:\\033[0m   \\033[4;38;2;122;196;255mhttp://localhost:5173/\\033[0m\\n'
-    sleep 0.16
-    printf '   \\033[38;2;88;214;141m200\\033[0m \\033[38;2;122;196;255mGET\\033[0m  \\033[38;2;206;212;224m/\\033[0m                       \\033[38;2;118;126;144m4ms\\033[0m\\n'
-    sleep 0.11
-    printf '   \\033[38;2;246;196;83mhmr\\033[0m \\033[38;2;206;212;224msrc/styles/theme.css\\033[0m        \\033[38;2;118;126;144m11ms\\033[0m\\n'
-    sleep 3600
-    """
+    static let welcomeTerminalCommand =
+        " printf '\\033[2J\\033[3J\\033[H\\n  \\033[1;36m✦ Welcome to cmux\\033[0m\\n  Agents, Browser & Terminal in one place.\\n\\n'\n"
 
     static let splashWebappTermScriptPath = "/tmp/cmux-onb-webapp-term.sh"
     static let splashWebappTermDonePath = "/tmp/cmux-onb-webapp-term.done"
     static let splashWebappTermScriptBody = """
     #!/bin/sh
     stty -echo 2>/dev/null
-    printf '\\033]0;~/webapp\\007\\033[?25l\\033[2J\\033[3J\\033[H\\n \\033[38;2;114;198;255m~/webapp\\033[0m  \\033[38;2;168;146;255mfeat/dark-mode\\033[0m\\n \\033[38;2;102;222;148m❯\\033[0m \\033[1;38;2;240;244;252mgit diff --stat\\033[0m\\n   \\033[38;2;212;218;230msrc/styles/theme.css\\033[0m      \\033[38;2;86;94;112m│\\033[0m \\033[38;2;168;176;192m24\\033[0m \\033[38;2;88;214;141m++++++++++++\\033[38;2;244;114;114m----\\033[0m\\n   \\033[38;2;212;218;230msrc/components/Header.tsx\\033[0m \\033[38;2;86;94;112m│\\033[0m \\033[38;2;168;176;192m14\\033[0m \\033[38;2;88;214;141m+++++++++\\033[38;2;244;114;114m---\\033[0m\\n \\033[38;2;102;222;148m❯\\033[0m \\033[1;38;2;240;244;252mbun test\\033[0m\\n   \\033[38;2;88;214;141m✓\\033[0m \\033[38;2;216;222;234mtheme.tokens.test.ts\\033[0m    \\033[38;2;118;126;144m(6)   28ms\\033[0m\\n   \\033[38;2;88;214;141m✓\\033[0m \\033[38;2;216;222;234mHeader.test.tsx\\033[0m         \\033[38;2;118;126;144m(7)   64ms\\033[0m\\n   \\033[38;2;88;214;141m✓\\033[0m \\033[38;2;216;222;234mcontrast.wcag.test.ts\\033[0m   \\033[38;2;118;126;144m(5)   50ms\\033[0m\\n   \\033[1;38;2;88;214;141m18 pass\\033[0m \\033[38;2;118;126;144m· 0 fail · 142ms\\033[0m\\n \\033[38;2;102;222;148m❯\\033[0m \\033[1;38;2;240;244;252mbun dev\\033[0m\\n   \\033[1;38;2;94;212;255mVITE v6.2.4\\033[0m  \\033[38;2;140;148;166mready in\\033[0m \\033[1;38;2;240;244;252m118 ms\\033[0m\\n   \\033[38;2;88;214;141m➜\\033[0m  \\033[38;2;140;148;166mLocal:\\033[0m   \\033[4;38;2;122;196;255mhttp://localhost:5173/\\033[0m\\n   \\033[38;2;246;196;83mhmr\\033[0m \\033[38;2;206;212;224msrc/styles/theme.css\\033[0m        \\033[38;2;118;126;144m11ms\\033[0m\\n'
+    printf '\\033]0;~/webapp\\007\\033[?25l\\033[2J\\033[3J\\033[H\\n \\033[38;5;245m$\\033[0m \\033[1;37mbun test\\033[0m\\n   \\033[32m✓\\033[0m \\033[38;5;250mtheme.tokens.test.ts\\033[0m \\033[38;5;242m(6)   28ms\\033[0m\\n   \\033[32m✓\\033[0m \\033[38;5;250mHeader.test.tsx\\033[0m      \\033[38;5;242m(7)   64ms\\033[0m\\n   \\033[32m✓\\033[0m \\033[38;5;250mcontrast.wcag.test.ts\\033[0m \\033[38;5;242m(5)   50ms\\033[0m\\n   \\033[1;32m18 pass\\033[0m \\033[38;5;242m· 0 fail · 142ms\\033[0m\\n\\n \\033[38;5;245m$\\033[0m \\033[1;37mbun dev\\033[0m\\n   \\033[1;36mVITE v6.2\\033[0m  \\033[38;5;245mready in\\033[0m \\033[1;37m118 ms\\033[0m\\n   \\033[32m➜\\033[0m  \\033[38;5;245mLocal:\\033[0m   \\033[36mhttp://localhost:5173/\\033[0m\\n'
     touch /tmp/cmux-onb-webapp-term.done
     sleep 3600
     """
@@ -123,11 +52,12 @@ enum ImmersiveDemoContent {
     static let checkoutApiTermScriptBody = """
     #!/bin/sh
     stty -echo 2>/dev/null
-    printf '\\033]0;~/checkout-api\\007\\033[?25l\\033[2J\\033[3J\\033[H\\n \\033[38;2;114;198;255m~/checkout-api\\033[0m  \\033[38;2;168;146;255mfix/tax-rounding\\033[0m\\n \\033[38;2;102;222;148m❯\\033[0m \\033[1;38;2;240;244;252mcargo test --workspace\\033[0m\\n   \\033[38;2;212;218;230mtest tax::rounding_half_up\\033[0m      \\033[38;2;102;110;128m...\\033[0m \\033[38;2;88;214;141mok\\033[0m  \\033[38;2;118;126;144m14ms\\033[0m\\n   \\033[38;2;212;218;230mtest billing::idempotency_key\\033[0m   \\033[38;2;102;110;128m...\\033[0m \\033[38;2;88;214;141mok\\033[0m  \\033[38;2;118;126;144m42ms\\033[0m\\n   \\033[38;2;212;218;230mtest webhooks::stripe_signature\\033[0m \\033[38;2;102;110;128m...\\033[0m \\033[38;2;88;214;141mok\\033[0m  \\033[38;2;118;126;144m31ms\\033[0m\\n   \\033[38;2;212;218;230mtest checkout::calculate_total\\033[0m  \\033[38;2;102;110;128m...\\033[0m \\033[38;2;88;214;141mok\\033[0m  \\033[38;2;118;126;144m19ms\\033[0m\\n   \\033[1;38;2;88;214;141m✓ 14 passed\\033[0m \\033[38;2;118;126;144m· 0 failed · 0.18s\\033[0m\\n \\033[38;2;102;222;148m❯\\033[0m \\033[1;38;2;240;244;252mcargo run --release\\033[0m\\n   \\033[38;2;88;214;141m●\\033[0m \\033[38;2;140;148;166mlistening\\033[0m \\033[4;38;2;122;196;255mhttp://127.0.0.1:8080\\033[0m \\033[38;2;118;126;144m(4 workers)\\033[0m\\n   \\033[38;2;88;214;141m200\\033[0m \\033[38;2;122;196;255mPOST\\033[0m \\033[38;2;212;218;230m/v1/checkout/calculate\\033[0m  \\033[38;2;118;126;144m12ms  tax=413¢\\033[0m\\n   \\033[38;2;88;214;141m200\\033[0m \\033[38;2;122;196;255mGET\\033[0m  \\033[38;2;212;218;230m/healthz\\033[0m                  \\033[38;2;118;126;144m1ms  ok\\033[0m\\n'
+    printf '\\033]0;~/checkout-api\\007\\033[?25l\\033[2J\\033[3J\\033[H\\n \\033[38;5;245m$\\033[0m \\033[1;37mcargo test --workspace\\033[0m\\n   tax_rounding_half_up  \\033[32mPASS\\033[0m\\n   idempotency_key       \\033[32mPASS\\033[0m\\n   stripe_webhook        \\033[32mPASS\\033[0m\\n\\n   \\033[1;32m✓ 14 passed\\033[0m \\033[38;5;242m(0.18s)\\033[0m\\n   \\033[36mcheckout-api\\033[0m \\033[4mhttp://127.0.0.1:8080\\033[0m\\n'
     sleep 3600
     """
 
-    static let checkoutApiTerminalCommand = " sh /tmp/cmux-onb-api-term.sh\n"
+    static let checkoutApiTerminalCommand =
+        " printf '\\033[2J\\033[3J\\033[H\\033[2m$ cargo test --workspace\\033[0m\\n  tax_rounding_half_up  \\033[32mPASS\\033[0m\\n  idempotency_key       \\033[32mPASS\\033[0m\\n  stripe_webhook        \\033[32mPASS\\033[0m\\n\\n\\033[1;32m✓ 14 passed\\033[0m \\033[2m(0.18s)\\033[0m\\n\\033[36mcheckout-api\\033[0m \\033[4mhttp://127.0.0.1:8080\\033[0m\\n\\n'\n"
 
     /// Off-main checked temp-file helpers (never block main thread; use `FileManager.checked`).
     nonisolated static func writeTempText(_ text: String, toPath path: String) async {
@@ -844,7 +774,6 @@ enum ImmersiveDemoContent {
             const itemHeader = document.getElementById('itemHeader');
             const rowHeader = document.getElementById('rowHeader');
             const rowFocus = document.getElementById('rowFocus');
-            const rowMotion = document.getElementById('rowMotion');
             const boxFocus = document.getElementById('boxFocus');
             const boxMotion = document.getElementById('boxMotion');
             const checkCount = document.getElementById('checkCount');
@@ -884,7 +813,6 @@ enum ImmersiveDemoContent {
               itemHeader.classList.remove('open');
               rowHeader.classList.remove('hit');
               rowFocus.classList.remove('hit');
-              rowMotion.classList.remove('hit');
               boxFocus.classList.remove('done');
               boxMotion.classList.remove('done');
               checkCount.textContent = '1 / 3 verified';
@@ -944,12 +872,6 @@ enum ImmersiveDemoContent {
               rowFocus.classList.add('hit');
               setTimeout(() => rowFocus.classList.remove('hit'), 140);
               boxFocus.classList.add('done');
-              checkCount.textContent = '2 / 3 verified';
-            };
-
-            window.__cuToggleMotion = () => {
-              rowMotion.classList.add('hit');
-              setTimeout(() => rowMotion.classList.remove('hit'), 140);
               boxMotion.classList.add('done');
               checkCount.textContent = '3 / 3 verified';
             };

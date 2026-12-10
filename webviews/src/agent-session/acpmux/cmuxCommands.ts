@@ -3,7 +3,6 @@ import { commandPlace } from "./commandPlace";
 import { cloudChatHome } from "./folderlessCloud";
 import type { StringKey } from "./i18n";
 import { goesAsText, type SlashCommand } from "./slashCommands";
-import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /** Commands owned by cmux and available in every harness chat. Their description is a pane string. */
 export type CmuxCommand = SlashCommand & {
@@ -235,12 +234,6 @@ const PASS_THROUGH_FALLBACKS: readonly CmuxCommand[] = [
   },
 ];
 
-/// A command's argument hint without `--on=cloud` while cmux Cloud is off by release flag (cmuxCommandRefusal refuses it).
-function withoutCloudHint(command: CmuxCommand): CmuxCommand {
-  if (releaseFlagOn("cloudRelease") || !command.hint?.includes("--on=cloud")) return command;
-  return { ...command, hint: command.hint.replace(/\[--on=cloud\]\s*/, "") };
-}
-
 /** cmux commands come first, while a harness keeps the order it advertised. A command of the
  *  harness's own with a cmux name gives way to cmux's; a skill or prompt with one stays: mid-prompt
  *  it is the only meaning (slashCommands.ts goesAsText), and at the start cmux's still runs. */
@@ -250,7 +243,7 @@ export function mergedCommands(
 ): SlashCommand[] {
   const seen = new Set<string>();
   const merged = [
-    ...CMUX_COMMANDS.filter((command) => enabledCmuxActions.has(command.action)).map(withoutCloudHint),
+    ...CMUX_COMMANDS.filter((command) => enabledCmuxActions.has(command.action)),
     ...(agent ?? []),
   ].filter((command) => {
     const name = command.name.trim().toLowerCase();
@@ -385,8 +378,6 @@ export function cmuxCommandRefusal(
 ): StringKey | undefined {
   const placed = PLACED_ACTIONS.has(command.action) ? commandPlace(typedArgs) : undefined;
   if (placed && "refused" in placed) return "composer.cmuxOnPlace";
-  // cmux Cloud off by release flag: `--on cloud` starts nothing; the place it names is unknown here.
-  if (placed?.place === "cloud" && !state.inCloud && !releaseFlagOn("cloudRelease")) return "composer.cmuxOnPlace";
   if (placed?.place === "cloud" && !state.inCloud) {
     // `/cd --on cloud`: a chat with no turn yet picks the folder and Cloud in this composer; a
     // started one opens New Cloud Chat in the folder. `/side --on cloud` opens New Cloud Chat with the

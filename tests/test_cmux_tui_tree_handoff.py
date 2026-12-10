@@ -258,7 +258,7 @@ class CommandTests(unittest.TestCase):
                 env.pop("GH_TOKEN")
             result = subprocess.run([sys.executable, str(SCRIPT), "--repo", "o/r", "--run-id", "99", "--key", KEY,
                                      "--fault-result", fault_result, *extra],
-                                    capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+                                    capture_output=True, text=True, env=env)
             log_path, tokens_path = Path(tmp, "log"), Path(tmp, "log.tokens")
             calls = [json.loads(line) for line in log_path.read_text().splitlines()] if log_path.exists() else []
             # The token of each answered call, in order (the refused calls are in neither list).

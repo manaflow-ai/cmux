@@ -30,10 +30,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import deadline_http  # noqa: E402
 
 AUDIENCE = "cmux-ios-sim"
 ROUTE = os.environ.get("CMUX_IOS_SIM_PUBLIC", "https://gh-events.cmux.com/github/ios-sim")
@@ -42,8 +38,6 @@ TERMINAL = {"done", "failed", "cancelled"}
 # 403 "error code: 1010" (a banned client signature). Every pool runner then read the route as down and fell back
 # to the owned Mac (run 46240672308, job 141285377954). Each request this client makes sends its own name.
 USER_AGENT = "cmux-ios-sim-public"
-# The longest one upload or download may take in all (deadline_http.stream); each wait has its own stall bound.
-TRANSFER_S = 3600
 
 
 class Refused(Exception):
@@ -58,7 +52,8 @@ def token() -> str:
         raise Refused(0, "no OIDC token: the job needs permissions: id-token: write")
     req = urllib.request.Request(url + ("&" if "?" in url else "?") + urllib.parse.urlencode({"audience": AUDIENCE}),
                                  headers={"Authorization": f"Bearer {bearer}", "User-Agent": USER_AGENT})
-    return json.loads(deadline_http.request(req, 20, raise_errors=True)[1])["value"]
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.load(r)["value"]
 
 
 def call(op: str, tries: int = 4, **body) -> dict:
@@ -69,7 +64,8 @@ def call(op: str, tries: int = 4, **body) -> dict:
             req = urllib.request.Request(ROUTE, data=json.dumps({"op": op, **body}).encode(), method="POST",
                                          headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json",
                                                   "User-Agent": USER_AGENT})
-            return json.loads(deadline_http.request(req, 30, raise_errors=True)[1])
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.load(r)
         except urllib.error.HTTPError as e:
             text = e.read().decode(errors="replace").strip()
             if e.code not in (429, 502, 503, 504):
@@ -103,10 +99,8 @@ def put(path: str, digest: str) -> int:
                 req = urllib.request.Request(signed["url"], data=f, method="PUT",
                                              headers={"User-Agent": USER_AGENT, **signed.get("headers", {}),
                                                       "Content-Length": str(size)})
-                # urlopen(timeout=900) was a 900 s bound on each wait: STALL keeps it, and the whole PUT ends by
-                # TRANSFER_S, so a server that trickles never holds the job past it.
-                with deadline_http.stream(req, TRANSFER_S, stall=900, raise_errors=True) as answer:
-                    answer.read()
+                with urllib.request.urlopen(req, timeout=900):
+                    pass
             print(key)
             return 0
         except (urllib.error.URLError, TimeoutError, OSError) as e:
@@ -119,7 +113,7 @@ def download(url: str, out: str) -> bool:
     for attempt in range(3):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with deadline_http.stream(req, TRANSFER_S, stall=300, raise_errors=True) as r, open(out, "wb") as f:
+            with urllib.request.urlopen(req, timeout=300) as r, open(out, "wb") as f:
                 while chunk := r.read(1 << 20):
                     f.write(chunk)
             return True

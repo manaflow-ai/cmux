@@ -40,7 +40,8 @@ pub struct AutoRegister {
 /// a session id to name it by. Anything else already has an address, or is the person's send.
 pub fn auto_register_in(env: impl Fn(&str) -> Option<String>, named: bool) -> Option<AutoRegister> {
     let set = |key: &str| env(key).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
-    if named || crate::sender::in_session(&env) || set(crate::sender::FROM_ENV).is_some() {
+    if named || crate::cli::sender::in_session(&env) || set(crate::cli::sender::FROM_ENV).is_some()
+    {
         return None;
     }
     set("CLAUDECODE")?;
@@ -154,7 +155,7 @@ async fn renew_at(path: &std::path::Path, want: AutoRegister, wait: Duration) ->
 pub async fn auto(name: String) -> Value {
     let env =
         |key: &str| std::env::var(key).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
-    let shell = cfg!(target_os = "macos") && !crate::sender::in_session(env);
+    let shell = cfg!(target_os = "macos") && !crate::cli::sender::in_session(env);
     let (Some(socket), Some(token)) = (
         env("CLAUDE_CODE_MESSAGING_SOCKET").filter(|_| shell),
         env("CLAUDE_CODE_MESSAGING_TOKEN").filter(|_| shell),
@@ -204,7 +205,7 @@ enum Outcome {
 /// The line a send prints for `outcome`: none once the chat has an address, or for a failure
 /// the daemon already reported to an earlier send (`repeat`).
 fn line(name: &str, host: &str, outcome: Outcome) -> Option<String> {
-    let program = crate::program_name::program();
+    let program = crate::cli::entry::program();
     let v = match outcome {
         Outcome::Answer(v) => v,
         Outcome::Refused(why) => {

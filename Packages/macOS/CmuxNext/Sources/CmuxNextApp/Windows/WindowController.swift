@@ -53,8 +53,9 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         }
     }, teardown: { $0.teardown() }, workspace: { $0.workspace }, isReserved: { [weak self] in self?.services.daemon.store.reserves($0) ?? false })
     private(set) lazy var prewarm = WorkspacePrewarmer<WorkspaceContentController>(owner: "WorkspacePrewarm", on: services.mainWork, hooks: prewarmHooks) // what this window likely shows next, warmed within a memory budget (workspace-prewarm-DESIGN.md)
-    /// In-memory dock coordination: pending docks, in-flight empty-edge creates, and last shown id (`WindowDockControllerState`).
-    var dockState = WindowDockControllerState()
+    /// Workspaces Toggle Left/Right/Top/Bottom Dock created for an empty edge, docked there once the daemon reports
+    /// them (`arrangeOnScreen`). In memory only.
+    var pendingDocks: [String: DockEdge] = [:]
     /// The Chief panel's view (`WindowController+ChiefPanel`), made the first time it shows.
     var chiefPanelView: ChiefPanelView?
     /// A link clicked in the Chief while Home fills the window: until this instant, the next workspace shown gets
@@ -95,7 +96,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     private(set) lazy var topPages = TopPageHost(services: services)
 
     /// A new shell window's size (no saved frame).
-    static let defaultSize = WindowPlacement.newWindowSize
+    static let defaultSize = NSSize(width: 1100, height: 720)
 
     init(state: WindowState, services: AppServices, frame: NSRect?) {
         self.state = state
@@ -422,7 +423,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     /// An incognito window closes its workspaces: it asks first while one
     /// of its terminals runs a program (`IncognitoCloseConfirmation`).
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard services.onboarding.immersiveController?.isLockingWindow(sender) != true else { return false }; guard !closeConfirmed, services.windows.isIncognito(window: state.id) else { return !fadeOutThenClose(sender) }
+        guard !closeConfirmed, services.windows.isIncognito(window: state.id) else { return !fadeOutThenClose(sender) }
         IncognitoCloseConfirmation.confirm(windows: [state.id], sheetOn: sender, services) { [weak self, weak sender] ok in
             guard ok, let self, let sender else { return }
             closeConfirmed = true
@@ -456,7 +457,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         pagePresentation = nil; chiefPanelView?.closeLauncher() // the floating Chief's own window goes with this one
         services.keyRouter.cancelChord()
         removeHistoryObserver()
-        if let window { services.onboarding.immersiveController?.handleWindowWillClose(window) }; services.windows.windowWillClose(self)
+        services.windows.windowWillClose(self)
     }
 }
 
@@ -500,7 +501,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
 
     /// Zoom without AppKit's blocking animation (``WindowZoom``): every entrypoint comes here.
     private let zoomState = WindowZoom()
-    override func zoom(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true), !zoomState.zoom(self) { super.zoom(sender) } }; override func performZoom(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true) { super.performZoom(sender) } }; override func performMiniaturize(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true) { super.performMiniaturize(sender) } }; override func miniaturize(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true) { super.miniaturize(sender) } }; override func performClose(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true) { super.performClose(sender) } }; override func toggleFullScreen(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true) { super.toggleFullScreen(sender) } }
+    override func zoom(_ sender: Any?) { if !zoomState.zoom(self) { super.zoom(sender) } }
     override var isZoomed: Bool { zoomState.isZoomingIn ?? super.isZoomed }
     func windowZoomFinished(_ generation: Int) { zoomState.end(generation) }
 

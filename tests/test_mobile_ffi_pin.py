@@ -155,8 +155,7 @@ class Workflow(unittest.TestCase):
                 "CMUX_PR_AUTOFIX_APP_ID", "CMUX_PR_AUTOFIX_APP_KEY",
                 "CMUX_FFI_RELEASE_APP_ID", "CMUX_FFI_RELEASE_APP_KEY")},
         )
-        # RFD 0284's ci-infra-overlay job alone passes the cmux-infra read token (tests/test_ci_infra_overlay_steps.py).
-        others = {name: job for name, job in build.items() if name not in ("release", "ci-infra-overlay")}
+        others = {name: job for name, job in build.items() if name != "release"}
         self.assertNotIn("secrets.", json.dumps(others), "no other build job reads a secret")
         self.assertNotIn("CMUX_FFI_RELEASE_APP", json.dumps(others))
         release = yaml.safe_load(RELEASE_WORKFLOW.read_text())

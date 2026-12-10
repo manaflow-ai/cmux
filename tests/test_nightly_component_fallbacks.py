@@ -218,7 +218,7 @@ class ScriptTests(unittest.TestCase):
         env.pop("NIGHTLY_COMPONENT_GATES", None)
         out = subprocess.run(
             ["bash", str(STEPS / "prepare-verify-binary-architectures.sh")],
-            cwd=fixture, env=env, capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL
+            cwd=fixture, env=env, capture_output=True, text=True, check=False,
         )
         self.assertEqual(out.returncode, 0, f"{out.stderr}\n{out.stdout}")
         self.assertIn("::warning title=Nightly stale part::cmux-screen-sharing: this nightly carries no Screen Sharing helper",
@@ -232,7 +232,7 @@ class ScriptTests(unittest.TestCase):
         env.pop("NIGHTLY_COMPONENT_GATES", None)
         out = subprocess.run(
             ["bash", str(STEPS / "prepare-verify-binary-architectures.sh")],
-            cwd=fixture, env=env, capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL
+            cwd=fixture, env=env, capture_output=True, text=True, check=False,
         )
         self.assertEqual(out.returncode, 0, f"{out.stderr}\n{out.stdout}")
         self.assertIn(str(helper_binary.relative_to(fixture)), out.stdout)

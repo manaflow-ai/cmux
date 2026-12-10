@@ -1,7 +1,5 @@
 import Foundation
-#if canImport(os)
 import os
-#endif
 
 /// Accumulates latency samples into mergeable histograms, one per key, and sends one
 /// `latency_window` record per key per window (docs/OBSERVABILITY.md, "LatencyRecorder").

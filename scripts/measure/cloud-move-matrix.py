@@ -39,11 +39,6 @@ from pathlib import Path
 # Variables that make the CLI act as an agent session (or another app's copy); the person's shell has none of them.
 FOREIGN_KEYS = ("CMUX_CI_SIGNIN_FILE", "CMUX_AGENT_SESSION", "CMUX_SESSION_ID", "CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID")
 FOREIGN_PREFIXES = ("ACPMUX_",)
-# Kept although it is ACPMUX_: `side-instance.sh cli-env` unsets the runner's own and exports the copy's acpmux home
-# (side-instance `step_acpmux_home`). Stripped, the CLI derived its acpmux from a fleet step's HOME, where no daemon
-# listens, so each `chat send` stayed queued and every "first reply here" timed out (runs 48478829252, 48478844216:
-# "no acpmux daemon at /tmp/acpmux-501/...sock", while the app's acpmux listened under the account's home).
-COPY_KEYS = ("ACPMUX_HOME",)
 
 # The move refusal that hides which daemon had no acpmux (agent_transfer.rs Refusal::Unavailable), and what the rig
 # then reads on the machine: each daemon's HOME and acpmux variables (no HOME: no transfer host and no acpmux socket;
@@ -60,7 +55,7 @@ cmux acp --json daemon status 2>&1 | head -c 1500"""
 
 
 def foreign(key: str) -> bool:
-    return key not in COPY_KEYS and (key in FOREIGN_KEYS or key.startswith(FOREIGN_PREFIXES))
+    return key in FOREIGN_KEYS or key.startswith(FOREIGN_PREFIXES)
 
 
 def persons_app(app: Path, info: dict) -> str:
@@ -373,11 +368,6 @@ class Scenario:
             # What the chat shows when its turn never ended (run 48251194150: no request reached the stub after a
             # Bring Back): its own transcript, kept beside the send's answer.
             self.cli(["chat", "read", self.session, "--json"], 60, "read-after-failed-send")
-            # Where the sent message waits (runs 48298783972, 48315826475: receipt sent:true, no session/prompt in
-            # the acpmux log, the chat log without it): the daemon's delivery state for this chat, and how acpmux
-            # answers for the session (the pump hands a message over only to a session `_acpmux/info` names).
-            self.cli(["agent", "inbox", f"acp:{self.session}", "--limit", "5", "--json"], 60, "inbox-after-failed-send")
-            self.cli(["acp", "--json", "session", "info", self.session], 60, "acp-info-after-failed-send")
             if on == "here":
                 self.hang_evidence(label or "send-here")
         return {"ok": ok, "reply": reply}
@@ -498,9 +488,7 @@ def laps(s, n: int) -> None:
     move (upload_folder, apply_folder). No turn runs in Cloud: the stub answers on this Mac only.
     A failed lap is counted and the next one runs (the table's n and failed, Leo's rows), while the chat is still
     here to move: a refused move leaves it here, and a reply that never ended is interrupted by the next move."""
-    # One reply before any move: tells a send that never works on this rig from one a Bring Back breaks (runs
-    # 48298783972, 48315826475: every reply after a Bring Back hung 90 s). Not a lap row: the tables count moves.
-    stuck = not s.send("here", label="first reply here before any move", wait_s=LAP_SEND_S)["ok"]
+    stuck = False
     for k in range(1, n + 1):
         went = s.move(s.machine, *(["--interrupt"] if stuck else []), label=f"move to cloud #{k}")
         if not went["ok"]:

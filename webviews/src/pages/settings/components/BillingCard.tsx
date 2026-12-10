@@ -24,7 +24,6 @@ import {
 import type { BillingMeter, BillingSummary } from "../ops";
 import { settingsKeys } from "../queries";
 import { locale, t } from "../strings";
-import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 const BILLING_KEY = [...settingsKeys.all, "billing"] as const;
 
@@ -184,8 +183,6 @@ export function BillingCardView({
   onManageBilling,
 }: BillingCardViewProps) {
   const p = useT();
-  // The included models' meter (Particle) is left out while its release flag is off.
-  const particleOn = useReleaseFlag("particleInferenceRelease");
   const title = (
     <h3 className="group-title" id="billing-card-title">
       {t("settingsPage.billing.title")}
@@ -238,9 +235,7 @@ export function BillingCardView({
   // The two rows: machine time is the summary's own meter; the rest of the meters are under Details.
   const usage = summary.account_usage ?? undefined;
   const machineTime = summary.meters.find((meter) => meter.id === "machine_hours");
-  const otherMeters = summary.meters.filter(
-    (meter) => meter.id !== "machine_hours" && (particleOn || meter.id !== "ai_models"),
-  );
+  const otherMeters = summary.meters.filter((meter) => meter.id !== "machine_hours");
   const details = otherMeters.length > 0 || (usage !== undefined && hasUsageDetails(usage));
   return (
     <section

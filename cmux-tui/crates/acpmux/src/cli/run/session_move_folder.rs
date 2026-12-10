@@ -316,8 +316,8 @@ async fn make(
                     ),
                     Some(ssh) => carry::snapshot_excluding(
                         &|script, input| {
-                            crate::hosts::Remote::exec(
-                                &crate::hosts::SshRemote(&ssh),
+                            crate::cli::hosts::Remote::exec(
+                                &crate::cli::hosts::SshRemote(&ssh),
                                 script,
                                 Some(input),
                             )

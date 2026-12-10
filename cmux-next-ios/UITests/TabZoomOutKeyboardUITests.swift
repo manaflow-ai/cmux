@@ -104,9 +104,7 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         XCTAssertTrue(kept, "back: an edge swipe let go early took the keyboard")
         if !kept { field.tap(); _ = waitForKeyboard(app, up: true, timeout: 10) }
 
-        // The navigation bar's Back on a pushed workspace; the kit's own where the page draws it.
-        let barBack = app.navigationBars.buttons["BackButton"]
-        let back = barBack.exists ? barBack : app.buttons["Back"].firstMatch
+        let back = app.buttons["Back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 5) && back.isHittable, "back: Back\n\(app.debugDescription)")
         back.tap()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10), "back: Workspaces\n\(app.debugDescription)")

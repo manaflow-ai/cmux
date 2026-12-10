@@ -360,22 +360,23 @@ import Testing
         #expect(HomeChiefOnboardingCard.shortModel(engine) == "Opus (1M context)")
     }
 
-    /// The harness step offers the lab's four cards, OpenCode in Particle-1's old place, with no Free tag or notice.
-    @Test func openCodeIsOfferedInParticlesPlace() {
-        #expect(HomeChiefOnboardingEngine.offered.map(\.id) == ["claude", "codex", "antigravity", "opencode"])
+    /// The harness step offers the lab's four cards; Particle-1 is free and shows its notice while picked.
+    @Test func particleIsOfferedFreeWithItsNotice() {
+        #expect(HomeChiefOnboardingEngine.offered.map(\.id) == ["claude", "codex", "antigravity", "cmux"])
         #expect(HomeChiefOnboardingEngine.card(for: "claude-cr") == "claude")
-        #expect(HomeChiefOnboardingEngine.card(for: "cmux") == nil)
         #expect(HomeChiefOnboardingEngine.card(for: "muse") == nil)
         var state = HomeChiefOnboardingState(step: .harness, index: 1, count: 3, mode: .bypass, canChooseMode: true, modeManaged: false,
                                              autoRoute: false, writeFailed: false)
-        state.engine = HomeChiefOnboardingEngine(harnesses: HomeChiefOnboardingEngine.offered, harness: "opencode", models: [],
-                                                 model: "opencode/kimi-k3", modelTitle: "Kimi K3", efforts: [], effort: nil)
+        state.engine = HomeChiefOnboardingEngine(harnesses: HomeChiefOnboardingEngine.offered, harness: "cmux", models: [],
+                                                 model: nil, modelTitle: "Particle-1", efforts: [], effort: nil)
         let card = HomeChiefOnboardingCard()
         card.apply(state)
-        #expect(card.tiles.map(\.id) == ["claude", "codex", "antigravity", "opencode"])
-        #expect(card.tiles.first { $0.id == "opencode" }?.isOn == true)
-        #expect(HomeChiefOnboardingCard.shortModel(state.engine) == "Kimi K3")
-        #expect(HomeChiefOnboardingStrings.harnessDetail("opencode") != nil)
+        #expect(card.tiles.map(\.id) == ["claude", "codex", "antigravity", "cmux"])
+        #expect(!card.notice.isHidden)
+        #expect(HomeChiefOnboardingCard.shortModel(state.engine) == HomeChiefOnboardingStrings.particleModel)
+        state.engine?.harness = "codex"
+        card.apply(state)
+        #expect(card.notice.isHidden)
     }
 
     /// The segmented track is round from the start (the lab's 8 point radius), not only after a scale change.
@@ -384,12 +385,10 @@ import Testing
         #expect(segments.layer?.cornerRadius == HomeChiefOnboardingSegments.radius)
     }
 
-    /// A typed answer names a harness by whole words: "open the code" or "octopus" never picks OpenCode or Claude.
+    /// A typed answer names a harness by whole words: "feel free" or "octopus" never picks Particle-1 or Claude.
     @Test func aTypedAnswerNamesAHarnessByWholeWords() {
         #expect(HomeChiefOnboardingCard.harness(named: "use codex please") == ChiefBackend.codex.id)
-        #expect(HomeChiefOnboardingCard.harness(named: "use OpenCode") == HomeChiefOnboardingEngine.opencode)
-        #expect(HomeChiefOnboardingCard.harness(named: "open the code") == nil)
-        #expect(HomeChiefOnboardingCard.harness(named: "particle") == nil)
+        #expect(HomeChiefOnboardingCard.harness(named: "Particle-1") == HomeChiefOnboardingEngine.particle)
         #expect(HomeChiefOnboardingCard.harness(named: "use claude, feel free to start") == ChiefBackend.claude.id)
         #expect(HomeChiefOnboardingCard.harness(named: "carefree octopus") == nil)
     }

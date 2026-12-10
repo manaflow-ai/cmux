@@ -37,10 +37,9 @@ sock=/run/kache/daemon.sock; [ "$(uname -s)" = Darwin ] && sock=/var/run/kache/d
 "$kache" --version
 
 out="$(mktemp -d "${TMPDIR:-/tmp}/kache-inc.XXXXXX")"
-restore() { git checkout -- "${file:-}" 2>/dev/null || true; }
-trap 'rm -rf -- "$out"; restore' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+restore() { git checkout -- "$file" 2>/dev/null || true; }
+trap 'restore; rm -rf -- "$out"' EXIT
+trap 'exit 130' INT TERM
 now() { python3 -c 'import time; print(time.time())'; }
 cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu)"
 echo "KACHE-INCREMENTAL-MACHINE $(uname -sm) cores=$cores host=$(hostname -s) commit=$(git rev-parse --short HEAD)"

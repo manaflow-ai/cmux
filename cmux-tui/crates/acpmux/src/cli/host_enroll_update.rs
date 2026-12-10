@@ -11,7 +11,7 @@
 
 use super::hosts;
 use crate::cli::host_steps::{Step, StepResult, StepState};
-use crate::hosts::Remote;
+use crate::cli::hosts::Remote;
 
 /// Starts each line of [`probe_script`], so a login banner is not read as one.
 const MARK: &str = "ACPMUX_AU=";

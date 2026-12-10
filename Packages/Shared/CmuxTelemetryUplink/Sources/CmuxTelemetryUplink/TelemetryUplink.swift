@@ -1,7 +1,5 @@
 import Foundation
-#if canImport(os)
 import os
-#endif
 
 /// Where every observability lane hands its records. ``submit(_:)`` is the one call each lane makes:
 /// from any thread, returns at once, never throws and never touches the disk or the network.

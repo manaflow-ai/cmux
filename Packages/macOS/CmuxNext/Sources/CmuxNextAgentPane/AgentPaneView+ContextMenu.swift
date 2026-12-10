@@ -352,8 +352,7 @@ extension AgentPaneView {
             },
             page: { [weak self] name, params in self?.runMessageAction(name, params) },
             pasteTarget: webKitViewIfLoaded,
-            // Settings > Developer's Point at Element in Menus, off by default (Leo 2026-12-10).
-            inspectElement: AgentPaneTunables.pointerInspector.value && DesignSettings.shared.pointAtElementInMenus ? {
+            inspectElement: AgentPaneTunables.pointerInspector.value ? {
                 NotificationCenter.default.post(name: .cmuxNextInspectUIElement, object: self)
             } : nil,
             inspectWithDevTools: { [weak self] in

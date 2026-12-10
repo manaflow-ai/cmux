@@ -288,9 +288,7 @@ class UnreachableHost(unittest.TestCase):
                 return loop.subprocess.CompletedProcess(argv, 255, b"", b"ssh: connect to host: Operation timed out")
             if kw.get("text"):
                 return loop.subprocess.CompletedProcess(argv, 0, json.dumps({"slots": [{"slot": "a", "ready": True}],
-                                                                             "load": [1.0],
-                                                                             "capacity": {"cpu": {"load_ratio": 0.125}},
-                                                                             "disk": {"free_gb": 80.0, "low": False}}), "")
+                                                                             "load": [1.0]}), "")
             return loop.subprocess.CompletedProcess(argv, 0, b"", b"")
         loop.subprocess.run = run
 
@@ -299,8 +297,6 @@ class UnreachableHost(unittest.TestCase):
         slots = loop.all_slots(["down", "up"])
         self.assertEqual([(s["host"], s.get("slot")) for s in slots], [("down", None), ("up", "a")])
         self.assertIn("timed out", slots[0]["error"])
-        self.assertEqual(slots[1]["capacity"]["cpu"]["load_ratio"], 0.125)
-        self.assertEqual(slots[1]["disk"]["free_gb"], 80.0)
 
     def test_check_still_raises(self):
         self.fake({"down"})

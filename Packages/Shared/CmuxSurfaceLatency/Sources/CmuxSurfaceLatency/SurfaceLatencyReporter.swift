@@ -1,8 +1,6 @@
 import CmuxTelemetryUplink
 import Foundation
-#if canImport(os)
 import os
-#endif
 
 /// Times a surface and hands the sample to the shared ``LatencyRecorder``.
 ///

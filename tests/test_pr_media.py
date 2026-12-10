@@ -724,17 +724,6 @@ class ReadTests(unittest.TestCase):
         MODULE._BRANCHES.clear()
         self.assertEqual(MODULE.existing_sha("o/r", "pr-media", "12/late.png"), origin.blob("12/late.png"))
 
-    def test_a_cache_clone_that_lost_its_head_is_cloned_again(self):
-        # Nightly reel reds 2026-12-08: a clone dir left without HEAD failed every later upload on the host
-        # with "Directory not empty" when the fresh clone was renamed onto it.
-        origin = Origin(self, existing=["12/shot.png"])
-        clone = origin.root / "cache" / "o_r.git"
-        (clone / "objects" / "pack").mkdir(parents=True)
-        (clone / "objects" / "pack" / "stale.pack").write_bytes(b"stale")
-        self.assertEqual(MODULE.existing_sha("o/r", "pr-media", "12/shot.png"), origin.blob("12/shot.png"))
-        self.assertTrue((clone / "HEAD").is_file())
-        self.assertFalse((clone / "objects" / "pack" / "stale.pack").exists())
-
     def test_a_path_that_climbs_out_is_refused(self):
         Origin(self)
         for path in ("../x.png", "a//b.png", "/abs.png", ""):
@@ -1446,7 +1435,7 @@ class PrivacyTests(unittest.TestCase):
             self.ocr_calls.append(local.name)
             data = local.read_bytes()
             # TERM: a frame showing the private-terms list's "glow-box".
-            return ["cmux@cmux82s Mac mini ~ %"] if b"LEAK" in data else ["ssh glow-box"] if b"TERM" in data else ["ok"]
+            return ["cmux@cmux7s-Mac-mini ~ %"] if b"LEAK" in data else ["ssh glow-box"] if b"TERM" in data else ["ok"]
 
         def lookup(numbers):
             self.lookups.append(numbers)
@@ -1480,7 +1469,7 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(self.landed(), [])
         self.assertIn("7/02-leak.png", err)
         self.assertIn("refused", err)
-        self.assertNotIn("cmux82s", out + err)
+        self.assertNotIn("cmux7s", out + err)
 
     def test_a_clean_capture_is_uploaded_and_checked_once(self):
         clean = written(self.scratch, "shot.png", PNG)
@@ -1511,7 +1500,7 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(self.landed(), [])
         self.assertIn("fleet Mac mini name", err)
         self.assertIn("fleet shell prompt", err)
-        self.assertNotIn("cmux82s", out + err)
+        self.assertNotIn("cmux7s", out + err)
 
     def test_the_gif_made_from_an_mp4_is_what_gets_checked(self):
         clip = written(self.scratch, "drag.mp4", MP4)
@@ -1592,7 +1581,7 @@ class PrivacyTests(unittest.TestCase):
 class HelpTests(unittest.TestCase):
     def test_the_script_runs_and_documents_itself(self):
         done = subprocess.run([sys.executable, str(ROOT / "scripts/pr-media.py"), "--help"],
-                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                              capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("--pr", done.stdout)
         self.assertIn("pr-media", done.stdout)

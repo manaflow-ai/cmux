@@ -1,6 +1,4 @@
 public import AppKit
-import CmuxNextDaemon
-import CmuxNextPages
 import CmuxNextSettings
 import Foundation
 
@@ -36,21 +34,19 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     var tourBrowserSurface: String?
 
     var cursorSession = "cmux"
-    var isClosingForExit = false
     var cursorTask: Task<Void, Never>?
     var computerUseTask: Task<Void, Never>?
     var replayTask: Task<Void, Never>?
-    var splashReplayTask: Task<Void, Never>?
-    var apiReplayTask: Task<Void, Never>?
     var jumpWatchTask: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign (two overlapping runs) ends the last one
-    var shortcutTask: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign (two overlapping runs) ends the last one
+    var shortcutTask: Task<Void, Never>?
     var urlWatchTask: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign (two overlapping runs) ends the last one
+    var scrubTask: Task<Void, Never>?
     var tourSettingsTask: Task<Void, Never>?
-    var restoreSettingsTask: Task<Void, Never>?
     var apiConfirmTask: Task<String?, Never>?
     var docsConfirmTask: Task<String?, Never>?
     var beat1PrewarmTask: Task<Void, Never>?
-    var pendingWarmupWorkspaces: (apiID: String?, docsID: String?)?
+    var scrubBeat1Prepared = false
+    var scrubDesiredPhase: Int = -1
     var personalizeComposerHidden = false
 
     public init(adapter: any ImmersiveOnboardingAppAdapter, opticalRegistry: OpticalScalerRegistry, defaults: UserDefaults = .standard) {
@@ -62,50 +58,13 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         adapter.realAppWindow()
     }
 
-    public var ownsDedicatedOnboardingWindow: Bool {
-        adapter.ownsDedicatedOnboardingWindow
-    }
-
-    public var onDedicatedWindowReady: (@MainActor () -> Void)?
-    private var didNotifyDedicatedWindowReady = false
-
-    public func restoreUserWindowAfterDedicatedExit() {
-        adapter.restoreUserWindowAfterDedicatedExit()
-    }
-
-    public func notifyPostOnboardingAgentsReady() {
-        adapter.notifyPostOnboardingAgentsReady()
-    }
-
     public func sidebarWidth() -> CGFloat {
         adapter.sidebarWidth()
     }
 
     public func splashSidebarMetrics() -> SplashSidebarMetrics? {
-        guard let data = adapter.splashSidebarMetricsData(),
-              var metrics = SplashSidebarMetrics.decode(data) else {
-            return nil
-        }
-        // Measure the real NSWindow's native macOS traffic-light coordinates directly so the
-        // Splash overlay interpolates to 0.0 px parity with zero shift across crossfade.
-        if let win = adapter.realAppWindow(),
-           let closeBtn = win.standardWindowButton(.closeButton),
-           let minBtn = win.standardWindowButton(.miniaturizeButton) {
-            let closeRect = closeBtn.convert(closeBtn.bounds, to: nil)
-            let minRect = minBtn.convert(minBtn.bounds, to: nil)
-            let winH = win.frame.height
-            let dotSize = Double(closeRect.width)
-            let dotLeft = Double(closeRect.minX)
-            let dotTop = Double(winH - closeRect.maxY)
-            let dotGap = Double(minRect.minX - closeRect.maxX)
-            if dotSize > 6 && dotSize < 24 && dotLeft >= 0 && dotTop >= 0 && dotGap > 2 && dotGap < 24 {
-                metrics.trafficLightSize = dotSize
-                metrics.trafficLightLeft = dotLeft
-                metrics.trafficLightTop = dotTop
-                metrics.trafficLightGap = dotGap
-            }
-        }
-        return metrics
+        guard let data = adapter.splashSidebarMetricsData() else { return nil }
+        return try? JSONDecoder().decode(SplashSidebarMetrics.self, from: data)
     }
 
     func ensureSidebarVisible() {
@@ -140,24 +99,16 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         computerUseTask = nil
         replayTask?.cancel()
         replayTask = nil
-        splashReplayTask?.cancel()
-        splashReplayTask = nil
-        apiReplayTask?.cancel()
-        apiReplayTask = nil
         jumpWatchTask?.cancel()
         jumpWatchTask = nil
         shortcutTask?.cancel()
         shortcutTask = nil
         urlWatchTask?.cancel()
         urlWatchTask = nil
-    }
-
-    func isTrackedDemoWorkspace(_ id: String?) -> Bool {
-        guard let id else { return false }
-        if createdWorkspaceIDs.contains(id) || workspaceIDByName.values.contains(id) {
-            return true
-        }
-        return adapter.ownsDedicatedOnboardingWindow && adapter.dedicatedOnboardingWorkspaceIDs().contains(id)
+        scrubTask?.cancel()
+        scrubTask = nil
+        scrubBeat1Prepared = false
+        scrubDesiredPhase = -1
     }
 
     public func setPersonalizeBackgroundComposerHidden(_ hidden: Bool) {
@@ -165,27 +116,14 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         hideComposerTask?.cancel()
         hideComposerTask = nil
         if !hidden {
-            var restored = Set<ObjectIdentifier>()
-            for view in hiddenNewTabViews.values {
-                view.alphaValue = 1
-                PageWebView.syncChromiumVisibility(in: view)
-                restored.insert(ObjectIdentifier(view))
-            }
+            for view in hiddenNewTabViews.values { view.alphaValue = 1 }
             hiddenNewTabViews.removeAll()
-            for view in adapter.allAgentPaneViews() where restored.insert(ObjectIdentifier(view)).inserted {
-                view.alphaValue = 1
-                PageWebView.syncChromiumVisibility(in: view)
-            }
-            if let content = adapter.realAppWindow()?.contentView {
-                PageWebView.syncChromiumVisibility(in: content)
-            }
             return
         }
         let hideNow: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
             for view in self.adapter.allAgentPaneViews() {
                 view.alphaValue = 0
-                PageWebView.syncChromiumVisibility(in: view)
                 self.hiddenNewTabViews[ObjectIdentifier(view)] = view
             }
         }
@@ -199,79 +137,30 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         }
     }
 
-    /// Prepares the real shared user settings + a clean preview workspace in the dedicated onboarding
-    /// window before showing `Make cmux yours` (so changes override the shared settings file while
-    /// keeping the user's own existing workspaces untouched).
-    public func preparePersonalizeStage() async {
-        guard !Task.isCancelled, !isClosingForExit else { return }
-        guard await waitForAppAndDaemon(maxAttempts: 200, intervalMs: 25) else { return }
-        guard !Task.isCancelled, !isClosingForExit else { return }
-        await restoreTourDemoSettings()
-        guard !Task.isCancelled, !isClosingForExit else { return }
-
-        if adapter.ownsDedicatedOnboardingWindow {
-            let previewID: String?
-            if let existing = workspaceIDByName["personalize-preview"], adapter.workspaceExists(existing) {
-                previewID = existing
-            } else {
-                previewID = await ensureDemoWorkspace(
-                    name: "workspace-1",
-                    storeKey: "personalize-preview",
-                    withAgentChat: false,
-                    opensNewTabPage: true,
-                    lockNameImmediately: false
-                )
-            }
-            if let previewID, !Task.isCancelled, !isClosingForExit {
-                await waitForDedicatedWindowIfNeeded()
-                guard !Task.isCancelled, !isClosingForExit else { return }
-                let staleDemoIDs = Set(createdWorkspaceIDs + Array(workspaceIDByName.values) + adapter.dedicatedOnboardingWorkspaceIDs())
-                    .filter { $0 != previewID }
-                if !staleDemoIDs.isEmpty {
-                    await adapter.closeWorkspaces(Array(staleDemoIDs))
-                    let surviving = staleDemoIDs.filter { adapter.workspaceExists($0) }
-                    createdWorkspaceIDs = Array(Set([previewID] + surviving))
-                    workspaceIDByName = ["personalize-preview": previewID]
-                }
-                guard !Task.isCancelled, !isClosingForExit else { return }
-                clearTourSidebarFilter()
-                _ = await selectWorkspaceAndWait(previewID)
-            }
-        } else if workspaceIDByName.values.contains(where: { adapter.workspaceExists($0) }) {
-            await cleanupTourWorkspaces(keepingDedicatedWindow: true)
-        }
-    }
-
-    func waitForDedicatedWindowIfNeeded() async {
-        guard adapter.ownsDedicatedOnboardingWindow else { return }
-        for _ in 0..<80 {
-            guard !Task.isCancelled, !isClosingForExit else { return }
-            if adapter.realAppWindow() != nil {
-                if !didNotifyDedicatedWindowReady {
-                    didNotifyDedicatedWindowReady = true
-                    onDedicatedWindowReady?()
-                }
-                return
-            }
-            await OnboardingClock.pause(milliseconds: 25)
-        }
-    }
-
     // MARK: - Atomic Cleanup (Zero Leftover Demo Workspaces)
 
     public func cleanupTourWorkspaces() async {
-        await cleanupTourWorkspaces(keepingDedicatedWindow: false)
-    }
-
-    public func cleanupTourWorkspaces(keepingDedicatedWindow: Bool) async {
-        stopTourDemos()
+        stopCursorDemo()
+        computerUseTask?.cancel()
+        computerUseTask = nil
+        replayTask?.cancel()
+        replayTask = nil
+        jumpWatchTask?.cancel()
+        jumpWatchTask = nil
+        shortcutTask?.cancel()
+        shortcutTask = nil
+        urlWatchTask?.cancel()
+        urlWatchTask = nil
+        scrubTask?.cancel()
+        scrubTask = nil
         apiConfirmTask?.cancel()
         apiConfirmTask = nil
         docsConfirmTask?.cancel()
         docsConfirmTask = nil
         beat1PrewarmTask?.cancel()
         beat1PrewarmTask = nil
-        pendingWarmupWorkspaces = nil
+        scrubBeat1Prepared = false
+        scrubDesiredPhase = -1
         didSplitBrowserForTour = false
         didSplitTerminalForTour = false
         didSendTerminalWelcome = false
@@ -283,100 +172,42 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         tourBrowserTabID = nil
         tourBrowserSurface = nil
 
-        if keepingDedicatedWindow, adapter.ownsDedicatedOnboardingWindow, !isClosingForExit {
-            var keepID = workspaceIDByName["personalize-preview"].flatMap { adapter.workspaceExists($0) ? $0 : nil }
-            if keepID == nil {
-                keepID = await ensureDemoWorkspace(
-                    name: "workspace-1",
-                    storeKey: "personalize-preview",
-                    withAgentChat: false,
-                    opensNewTabPage: true,
-                    lockNameImmediately: false
-                )
-            }
-            if let keepID, !isClosingForExit {
-                await waitForDedicatedWindowIfNeeded()
-                _ = await selectWorkspaceAndWait(keepID)
-                let toClose = Set(createdWorkspaceIDs + Array(workspaceIDByName.values) + adapter.dedicatedOnboardingWorkspaceIDs())
-                    .filter { $0 != keepID }
-                if !toClose.isEmpty {
-                    await adapter.closeWorkspaces(Array(toClose))
-                }
-                let surviving = toClose.filter { adapter.workspaceExists($0) }
-                createdWorkspaceIDs = Array(Set([keepID] + surviving))
-                workspaceIDByName = ["personalize-preview": keepID]
-            }
-            clearTourSidebarFilter()
-            adapter.setNewTabPrewarm(count: nil)
-            await restoreTourDemoSettings()
-            return
+        if let original = originalWorkspaceID,
+           adapter.workspaceExists(original) {
+            await selectWorkspaceAndWait(original)
         }
 
-        let allDemoIDs = Set(createdWorkspaceIDs + Array(workspaceIDByName.values) + demoTracker.recordedIDs + adapter.dedicatedOnboardingWorkspaceIDs())
-        if !adapter.ownsDedicatedOnboardingWindow {
-            let cleanTarget: String?
-            if let original = originalWorkspaceID,
-               !allDemoIDs.contains(original),
-               adapter.workspaceExists(original) {
-                cleanTarget = original
-            } else if let existingClean = adapter.allWorkspaceSummaries().first(where: { !allDemoIDs.contains($0.id) })?.id {
-                cleanTarget = existingClean
-            } else {
-                cleanTarget = await adapter.ensureCleanBlankWorkspaceIfNeeded()
-            }
-            if let cleanTarget {
-                _ = await selectWorkspaceAndWait(cleanTarget, allowDuringExit: true)
-            }
-        }
+        await sweepExistingDemoWorkspaces()
 
-        await sweepExistingDemoWorkspaces(extraIDs: Array(workspaceIDByName.values))
-
+        createdWorkspaceIDs.removeAll()
         workspaceIDByName.removeAll()
         originalWorkspaceID = nil
         clearTourSidebarFilter()
         adapter.setNewTabPrewarm(count: nil)
-        if !adapter.ownsDedicatedOnboardingWindow {
-            if didHideSidebarBeforeTour, !adapter.isSidebarHidden() {
-                didHideSidebarBeforeTour = false
-                adapter.setSidebarVisible(false, animated: false)
-            } else {
-                didHideSidebarBeforeTour = false
-            }
+        if didHideSidebarBeforeTour, !adapter.isSidebarHidden() {
+            didHideSidebarBeforeTour = false
+            adapter.setSidebarVisible(false, animated: false)
         } else {
             didHideSidebarBeforeTour = false
         }
         await restoreTourDemoSettings()
-        if !adapter.ownsDedicatedOnboardingWindow {
-            adapter.tidyOnboardingTabs()
-        }
+        adapter.tidyOnboardingTabs()
     }
 
     public func prepareWindowForOnboardingExit(completed: Bool) async {
-        isClosingForExit = true
         setPersonalizeBackgroundComposerHidden(false)
-        await cleanupTourWorkspaces(keepingDedicatedWindow: false)
-        if adapter.ownsDedicatedOnboardingWindow {
-            await adapter.tearDownDedicatedOnboardingWindow()
-        }
+        await cleanupTourWorkspaces()
         clearTourSidebarFilter()
         adapter.setNewTabPrewarm(count: nil)
         if hasAppliedTourDemoSettings {
             await restoreTourDemoSettings()
         }
-        if completed, !adapter.ownsDedicatedOnboardingWindow {
+        if completed {
             adapter.tidyOnboardingTabs()
         }
     }
 
     public func onboardingDidFinish(completed: Bool) {
-        isClosingForExit = true
-        stopTourDemos()
-        apiConfirmTask?.cancel()
-        apiConfirmTask = nil
-        docsConfirmTask?.cancel()
-        docsConfirmTask = nil
-        beat1PrewarmTask?.cancel()
-        beat1PrewarmTask = nil
         setPersonalizeBackgroundComposerHidden(false)
         clearTourSidebarFilter()
         adapter.setNewTabPrewarm(count: nil)
@@ -412,26 +243,16 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     /// Puts the person's settings back. A clear still in flight is waited for, not cancelled: its write
     /// lands anyway, and a restore that ran before it would leave the person's settings cleared.
     func restoreTourDemoSettings() async {
-        if let pendingRestore = restoreSettingsTask {
-            await pendingRestore.value
-            return
-        }
         guard hasAppliedTourDemoSettings else { return }
         hasAppliedTourDemoSettings = false
         let inFlight = tourSettingsTask
         tourSettingsTask = nil
-        let task = Task { [weak self] in
-            await inFlight?.value
-            guard let self else { return }
-            let snapshot = self.savedTourSettings ?? self.tourSettingsStore.pending()
-            self.savedTourSettings = nil
-            if let snapshot {
-                await self.adapter.restoreDemoSettings(snapshot, store: self.tourSettingsStore)
-            }
+        await inFlight?.value
+        let snapshot = savedTourSettings ?? tourSettingsStore.pending()
+        savedTourSettings = nil
+        if let snapshot {
+            await adapter.restoreDemoSettings(snapshot, store: tourSettingsStore)
         }
-        restoreSettingsTask = task
-        await task.value
-        restoreSettingsTask = nil
     }
 
     func applyTourSidebarFilter(showSplashShowcase: Bool = false) {
@@ -499,7 +320,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
 
     func waitForAppAndDaemon(maxAttempts: Int = 250, intervalMs: Int = 40) async -> Bool {
         for _ in 0..<maxAttempts {
-            guard !Task.isCancelled, !isClosingForExit else { return false }
+            guard !Task.isCancelled else { return false }
             if adapter.isAppAndDaemonReady() {
                 return true
             }
@@ -509,7 +330,6 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     }
 
     func captureOriginalWorkspaceIfNeeded() {
-        guard !adapter.ownsDedicatedOnboardingWindow else { return }
         demoTracker.captureOriginalWorkspaceIfNeeded(originalWorkspaceID: &originalWorkspaceID, adapter: adapter)
     }
 
@@ -521,7 +341,6 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         lockNameImmediately: Bool = true,
         command: String? = nil
     ) async -> String? {
-        guard !isClosingForExit, !Task.isCancelled else { return nil }
         let mapKey = storeKey ?? name
         if let existingID = workspaceIDByName[mapKey], adapter.workspaceExists(existingID) {
             if lockNameImmediately {
@@ -529,33 +348,16 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
             }
             return existingID
         }
-        let key = WorkspaceKey.generate()
-        if !createdWorkspaceIDs.contains(key.rawValue) {
-            createdWorkspaceIDs.append(key.rawValue)
-        }
         guard let id = await adapter.createDemoWorkspace(
-            key: key,
             name: name,
             withAgentChat: withAgentChat,
             opensNewTabPage: opensNewTabPage,
             command: command
         ) else {
-            if !adapter.workspaceExists(key.rawValue) {
-                createdWorkspaceIDs.removeAll { $0 == key.rawValue }
-            }
-            return nil
-        }
-        if id != key.rawValue, !createdWorkspaceIDs.contains(id) {
-            createdWorkspaceIDs.append(id)
-        }
-        if isClosingForExit || Task.isCancelled {
-            await adapter.closeWorkspaces([id])
-            if !adapter.workspaceExists(id) {
-                createdWorkspaceIDs.removeAll { $0 == id || $0 == key.rawValue }
-            }
             return nil
         }
         workspaceIDByName[mapKey] = id
+        createdWorkspaceIDs.append(id)
         if lockNameImmediately {
             await adapter.lockWorkspaceDisplayName(id: id, name: name)
         }
@@ -570,9 +372,6 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         belowWorkspaceID: String?,
         hidePendingRow: Bool = false
     ) -> (id: String, confirmTask: Task<String?, Never>) {
-        guard !isClosingForExit else {
-            return (WorkspaceKey.generate().rawValue, Task { nil })
-        }
         let mapKey = storeKey ?? name
         if let existingID = workspaceIDByName[mapKey], adapter.workspaceExists(existingID) {
             return (existingID, Task { existingID })
@@ -585,9 +384,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
             hidePendingRow: hidePendingRow
         )
         workspaceIDByName[mapKey] = started.id
-        if !createdWorkspaceIDs.contains(started.id) {
-            createdWorkspaceIDs.append(started.id)
-        }
+        createdWorkspaceIDs.append(started.id)
         let confirm = started.confirm
         let task = Task<String?, Never> {
             await confirm()
@@ -595,28 +392,21 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         return (started.id, task)
     }
 
-    func sweepExistingDemoWorkspaces(extraIDs: [String] = []) async {
-        await demoTracker.sweepExistingDemoWorkspaces(adapter: adapter, extraIDs: extraIDs)
-    }
+    func sweepExistingDemoWorkspaces() async { await demoTracker.sweepExistingDemoWorkspaces(adapter: adapter) }
 
-    @discardableResult
-    func selectWorkspaceAndWait(_ workspaceID: String, allowDuringExit: Bool = false) async -> Bool {
+    func selectWorkspaceAndWait(_ workspaceID: String) async {
         for _ in 0..<50 {
-            if !allowDuringExit && (Task.isCancelled || isClosingForExit) { return false }
             if adapter.workspaceExists(workspaceID) { break }
             await OnboardingClock.pause(milliseconds: 50)
         }
-        if !allowDuringExit && (Task.isCancelled || isClosingForExit) { return false }
         adapter.selectWorkspace(workspaceID)
         for _ in 0..<30 {
-            if !allowDuringExit && (Task.isCancelled || isClosingForExit) { return false }
             if adapter.mountedWorkspaceID() == workspaceID, adapter.focusedOrFirstPaneID() != nil {
-                return true
+                break
             }
             adapter.selectWorkspace(workspaceID)
             await OnboardingClock.pause(milliseconds: 40)
         }
-        return adapter.mountedWorkspaceID() == workspaceID && adapter.focusedOrFirstPaneID() != nil
     }
 
     func collapseExtraPanesLeavingAgentChat() async {
@@ -642,7 +432,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     }
 
     @discardableResult
-    func runChatReplayNow(scenario: String, targetPaneID: String? = nil, maxAttempts: Int = 240) async -> Bool {
+    func runChatReplayNow(scenario: String, targetPaneID: String? = nil) async -> Bool {
         let script = """
         if (window.cmuxAcpmuxDebug && typeof window.cmuxAcpmuxDebug.onboardingReplay === 'function') {
           window.cmuxAcpmuxDebug.onboardingReplay('\(scenario)');
@@ -650,10 +440,9 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         }
         return 'wait';
         """
-        for _ in 0..<maxAttempts {
-            guard !Task.isCancelled, !isClosingForExit else { return false }
-            if isTrackedDemoWorkspace(adapter.mountedWorkspaceID()),
-               let res = await adapter.callAgentChatScript(script, arguments: [:], inPaneID: targetPaneID, timeoutMs: 400) as? String,
+        for _ in 0..<240 {
+            guard !Task.isCancelled else { return false }
+            if let res = await adapter.callAgentChatScript(script, arguments: [:], inPaneID: targetPaneID, timeoutMs: 400) as? String,
                res == "ok" {
                 return true
             }
@@ -663,12 +452,10 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     }
 
     func runComposerScript(_ body: String, args: [String: Any]) async {
-        guard !Task.isCancelled, !isClosingForExit, isTrackedDemoWorkspace(adapter.mountedWorkspaceID()) else { return }
         _ = await adapter.callAgentChatScript(body, arguments: args, inPaneID: nil, timeoutMs: 400)
     }
 
     func clearComposerInActiveAgentPane() async {
-        guard !isClosingForExit, isTrackedDemoWorkspace(adapter.mountedWorkspaceID()) else { return }
         _ = await adapter.callAgentChatScript(
             "return Boolean(window.__cmuxOnbComposerClear && window.__cmuxOnbComposerClear());",
             arguments: [:],

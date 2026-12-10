@@ -1207,13 +1207,7 @@ channel its own SCTP stream:
 - **Use.** The app sends terminal keystrokes (`send`) on a `daemon` channel
   opened on the input lane. `resize-surface` stays on the attach channel,
   because the daemon gives geometry authority to the attaching client.
-  The Workspaces list's pages (`list-workspaces` with `after` or `snapshot`)
-  are read on a `daemon` channel of their own opened on the input lane
-  (`WorkspaceListLane`): on the main stream each page waited behind what the
-  chat, the browser and the terminals had queued, and over a relay the list
-  never arrived (2026-12-09). The channel that subscribes stays on the main
-  stream, with `auth` ahead of it. Output, attach streams, `acpmux` and `file`
-  stay bulk.
+  Output, attach streams, `acpmux` and `file` stay bulk.
 - **Probe.** A side that asks whether the link is alive (the app's
   heartbeat, `Link::probe`) pings on the main stream. When that pong is
   500 ms late (a quarter of a shorter timeout) and the link has the lane, it

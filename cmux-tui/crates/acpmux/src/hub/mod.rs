@@ -427,7 +427,6 @@ pub(crate) mod settled_view;
 mod shared;
 mod turns_file;
 pub use shared::Shared;
-mod cut_cause;
 #[cfg(test)]
 mod shared_row_tests;
 mod shutdown;
@@ -765,7 +764,13 @@ impl WaitReason {
     }
 }
 
-pub(crate) use questions::{is_question, question_prompt};
+/// True when a permission request is an agent's question (`questions.rs`): what tells the
+/// person about it says the agent asks, never that it needs a permission.
+pub(crate) fn is_question(request: &Value) -> bool {
+    questions::needs_person(request)
+}
+
+pub(crate) use questions::question_prompt;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

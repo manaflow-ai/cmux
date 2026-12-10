@@ -197,7 +197,6 @@ function diffSurface(host: DiffAnnotationHost): AnnotationSurface<DiffAnnotation
     },
     watched: () => ({ root: host.scroller() }),
     keeps: (target) => Boolean(host.scroller()?.contains(target)),
-    scroller: () => host.scroller(),
   };
 }
 

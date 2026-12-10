@@ -11,7 +11,6 @@ import UiShellShootKit
 //
 //   cmux-ui-gallery [--select SCENE[/VARIANT]] [--size WxH|natural] [--appearance system|light|dark]
 //   cmux-ui-gallery --list                                  # every state's ID as JSON
-//   cmux-ui-gallery --tour DIR [--seconds 1.5] [--appearance dark]     # walk every state, write tour.mp4 + frames
 //   cmux-ui-gallery --shoot DIR [--appearance light,dark] [--scene a,b]   # every state into PNGs + gallery.json
 
 @main
@@ -67,17 +66,6 @@ struct UiGalleryMain {
         app.activate()
         model.openSelection()
         window.makeKey()
-        if let dir = value("--tour") {
-            let seconds = value("--seconds").flatMap(Double.init) ?? 1.5
-            do {
-                let count = try UiGalleryTour.run(model: model, window: window, output: URL(fileURLWithPath: dir), seconds: seconds)
-                print("ui-gallery: tour of \(count) states in \(dir)/tour.mp4")
-                exit(count == 0 ? 2 : 0)
-            } catch {
-                FileHandle.standardError.write(Data("ui-gallery: tour failed: \(error)\n".utf8))
-                exit(1)
-            }
-        }
         print("ui-gallery: ready \(model.stateCount) states, showing \(model.selection ?? "nothing")")
         app.run()
     }

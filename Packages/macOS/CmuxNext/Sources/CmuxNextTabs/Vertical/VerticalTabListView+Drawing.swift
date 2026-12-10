@@ -250,8 +250,7 @@ extension VerticalTabListView {
     /// Paints a group header's pill (glass with its rim, or the solid fill) and returns the ink for its name and icon.
     /// The row's own hover fill sits behind the pill, so the glass takes no hover step of its own.
     private func drawGroupPill(_ group: TabGroupItem, in pill: CGRect) -> NSColor {
-        let isUnnamedSquare = group.name.isEmpty && group.icon == nil
-        let radius = isUnnamedSquare ? TabStripMetrics.groupSquareCornerRadius(side: pill.height) : pill.height / 2
+        let radius = pill.height / 2
         let tokens = themeTokens
         let opaque = ReduceTransparency.shared.isEnabled
         guard let paint = GroupChipGlass.current.paint(tint: group.tint, tokens: tokens, opaque: opaque) else {
