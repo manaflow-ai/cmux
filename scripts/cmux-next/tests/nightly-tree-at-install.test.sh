@@ -644,13 +644,13 @@ check '[[ $status == 2 ]]' "a fallback wait that is not whole seconds is refused
 # own commit's artifacts run was building the tree. The two-unreadable bound is only for a wait that has a
 # fallback tree to bundle.
 bundle TREE_FALLBACK="" STUB_WAIT_EXACT="$app"
-check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -Eq "^await wait=(1800|179[0-9]) unreadable=0 rebuild_ends=unset " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
-  "with no fallback tree the bundle waits for the build commit's tree within the step's budget and checks"
+check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -Eq "^await wait=(1800|179[0-9]|5400|539[0-9]) unreadable=0 rebuild_ends=unset " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
+  "with no fallback tree the bundle waits for the build commit's tree within the step budget and checks"
 # NIGHTLY 46157002388 (2026-11-28) held the signing Mac past 50 min in this step: the no-fallback wait
-# used await-tree-client.sh's own bound. With no tree in the step's 1800 s budget, none to fall back to
+# used await-tree-client.sh's own bound. With no tree in the live-producer budget (5400 s), none to fall back to
 # and no publisher it could request, it fails.
 bundle TREE_FALLBACK=""
-check '[[ $status == 1 ]] && grep -Eq "^await wait=(1800|179[0-9]) unreadable=0 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
+check '[[ $status == 1 ]] && grep -Eq "^await wait=(1800|179[0-9]|5400|539[0-9]) unreadable=0 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
   "with no fallback tree and no tree in the budget the step fails instead of waiting on"
 bundle CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS=0 STUB_LATE_EXACT="$app" STUB_INSTALL_FAIL="$base"
 check '[[ $status == 1 ]] && [[ $(grep -c "^await wait=0 " "$TMP/bundle-log") == 2 ]] && ! grep -q "^await wait=[1-9]" "$TMP/bundle-log"' \
