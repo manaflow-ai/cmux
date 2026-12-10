@@ -65,40 +65,6 @@ extension AgentPaneModel {
     /// hurdles to jump through as possible"): the app's `accounts.githubConnect`, with the failed
     /// call's repository and the chat's link. It opens GitHub's page, so it needs the person's gesture.
     static let githubActions: Set<String> = ["accounts.githubConnect"]
-    /// The model picker's "Set up more for Cloud…" row with Cloud picked (webviews cloudPickerEntries.ts, cmux#51731):
-    /// the app's Open Settings on Settings > Cloud (`#/settings/cloud`, DeepLink.cloudRoute), where more ways to reach models on Cloud are set up. The page names no
-    /// section; the app fixes it.
-    static let settingsActions: Set<String> = ["openSettings"]
-    /// The arguments a settings action runs with: Settings > Cloud unless the page names one of ``settingsSections``.
-    static let settingsArguments: [String: [String: String]] = ["openSettings": ["route": "#/settings/cloud"]]
-    /// The Settings pages a page may name for `openSettings` (`section`), each the route it opens; any other name opens
-    /// Settings > Cloud, so the route stays the app's. The composer's Cloud options open Projects & Setup (Environment
-    /// variables), Settings > Cloud (Snapshot > Open Settings), Connections (MCP servers > Manage) and Machines' default
-    /// Cloud size (Change default size…) through it.
-    static let settingsSections: [String: String] = [
-        "cloud": "#/settings/cloud",
-        "projects": "#/settings/projects",
-        "connections": "#/settings/integrations",
-        "machineSize": "#/settings/machines?focus=cloud.defaultMachineSize",
-    ]
-    /// The Settings pages that open on one Cloud environment the page names (`environment`, the page's own focus,
-    /// `?focus=<id>`): Projects & Setup, from the composer's Cloud options > Environment variables. Only an id that
-    /// is a plain token goes into the route; anything else opens the page on its Default.
-    static let settingsEnvironmentSections: Set<String> = ["projects"]
-
-    /// Projects can open on an environment in a particular Cloud team.
-    static func settingsRoute(_ route: String, section: String, environment: String?, team: String? = nil) -> String {
-        guard settingsEnvironmentSections.contains(section) else { return route }
-        func token(_ value: String?) -> String? {
-            guard let value, (1...128).contains(value.count),
-                  value.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") })
-            else { return nil }
-            return value
-        }
-        let query = [token(environment).map { "focus=\($0)" }, token(team).map { "team=\($0)" }]
-            .compactMap { $0 }.joined(separator: "&")
-        return query.isEmpty ? route : "\(route)?\(query)"
-    }
 
     /// `action.run` from the page. Any agent tab may open the New Tab
     /// page (a blank chat's New), the command palette's chats page ("Show all", decision K1), and the
@@ -113,12 +79,12 @@ extension AgentPaneModel {
     func runAction(_ id: String, session: String? = nil, environment: String? = nil, handoff: String? = nil, app: String? = nil,
                    repo: String? = nil, returnTo: String? = nil, org: String? = nil, mode: String? = nil,
                    queued: Int? = nil, hasDraft: Bool? = nil, sessions: [String]? = nil, priority: String? = nil,
-                   section: String? = nil, team: String? = nil) -> [String: Any] {
+                   settingsRoute: String? = nil) -> [String: Any] {
         let screenShare = id == "session.screenShare"
         let supported = id == "newTab.page" || Self.paletteActions.contains(id) || Self.connectActions.contains(id)
             || Self.accessActions.contains(id) || Self.cloudStartActions.contains(id)
             || Self.terminalSwitchActions.contains(id) || Self.folderActions.contains(id) || Self.placeActions.contains(id)
-            || Self.setupActions.contains(id) || screenShare || Self.githubActions.contains(id) || Self.settingsActions.contains(id)
+            || Self.setupActions.contains(id) || screenShare || Self.githubActions.contains(id) || id == "openSettings"
         guard supported, let onRunAction else {
             return Self.unsupported("action.run")
         }
@@ -138,10 +104,8 @@ extension AgentPaneModel {
             let granted = Self.setupActions.contains(id) ? transport.gestures.consumeFreshGesture() : transport.gestures.consume()
             if !granted { return Self.transportFailure(.gestureRequired) }
         }
-        var arguments = Self.connectArguments[id] ?? Self.accessArguments[id] ?? Self.settingsArguments[id] ?? [:]
-        if Self.settingsActions.contains(id), let section, let route = Self.settingsSections[section] {
-            arguments["route"] = Self.settingsRoute(route, section: section, environment: environment, team: team)
-        }
+        var arguments = Self.connectArguments[id] ?? Self.accessArguments[id] ?? [:]
+        if id == "openSettings" { arguments["route"] = settingsRoute ?? "#/settings/cloud" }
         if screenShare || Self.placeActions.contains(id), let session { arguments["session"] = session }
         if let mode { arguments["mode"] = mode }
         if let priority { arguments["priority"] = priority }

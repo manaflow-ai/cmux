@@ -482,23 +482,49 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
     Some(answer)
 }
 
-/// `action.run`: each optional key that is there must pass its rule, never be dropped (a dropped
+/// Settings links are app-owned. Projects may carry a focus and team that are safe in the route.
+fn open_settings_route(p: &Params) -> String {
+    let token = |key| {
+        p.text(key).filter(|value| {
+            (1..=128).contains(&value.len())
+                && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
+    };
+    let route = match p.text("section") {
+        Some("projects") => {
+            let mut route = String::from("#/settings/projects");
+            let mut separator = '?';
+            for (key, value) in [("focus", token("environment")), ("team", token("team"))] {
+                if let Some(value) = value {
+                    route.push(separator);
+                    route.push_str(key);
+                    route.push('=');
+                    route.push_str(value);
+                    separator = '&';
+                }
+            }
+            return route;
+        }
+        Some("connections") => "#/settings/integrations",
+        Some("machineSize") => "#/settings/machines?focus=cloud.defaultMachineSize",
+        _ => "#/settings/cloud",
+    };
+    route.into()
+}
+
+/// `action.run`: action inputs that affect a side effect must pass their rule (a dropped
 /// `session` would run the action on whatever the tab shows; a dropped `environment` would make a
-/// machine in another one).
+/// machine in another one). Optional Settings navigation falls back to the app's page.
 fn run_action(p: &Params) -> Option<Value> {
     let id = p.text("id").filter(|id| !id.is_empty() && graphemes(id) <= 128)?;
     let session = p.optional("session", |s| !s.is_empty() && graphemes(s) <= 256)?;
-    let settings_token = |token: &str| {
-        (1..=128).contains(&token.len())
-            && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    let (environment, settings_route) = if id == "openSettings" {
+        (None, Some(open_settings_route(p)))
+    } else {
+        p.optional("section", |_| false)?;
+        p.optional("team", |_| false)?;
+        (p.optional("environment", |e| id == "newCloudMachine" && is_cloud_environment_id(e))?, None)
     };
-    let section = p.optional("section", |s| id == "openSettings" && settings_token(s))?;
-    let project_settings = section == Some("projects");
-    let environment = p.optional("environment", |e| {
-        (id == "newCloudMachine" && is_cloud_environment_id(e))
-            || (project_settings && settings_token(e))
-    })?;
-    let team = p.optional("team", |t| project_settings && settings_token(t))?;
     let handoff = p.optional("handoff", |h| id == "palette.newCloudChat" && is_handoff_token(h))?;
     let app = p.optional("app", |a| EDITOR_ACTIONS.contains(&id) && is_editor_id(a))?;
     // Toggle Terminal and Chat's `chat`: the chat asks for its conversation back from the terminal
@@ -534,7 +560,7 @@ fn run_action(p: &Params) -> Option<Value> {
             "id": id, "session": session, "environment": environment, "handoff": handoff, "app": app,
             "repo": repo, "returnTo": return_to, "org": org, "mode": mode, "queued": queued,
             "hasDraft": has_draft, "sessions": sessions, "priority": priority,
-            "section": section, "team": team,
+            "settingsRoute": settings_route,
         }),
     ))
 }
