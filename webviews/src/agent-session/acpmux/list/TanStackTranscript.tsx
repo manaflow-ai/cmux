@@ -107,12 +107,6 @@ const REENGAGE_END_THRESHOLD = 20;
 const BEHIND_THRESHOLD = 80;
 /// Context slice of the previous turn kept visible above a newly anchored prompt on send (shadcn MessageScroller).
 const SCROLL_PREVIOUS_ITEM_PEEK = 56;
-
-/** The send-top room left once the dock's bottom padding is taken from the turn's floor. */
-function sendTopRoomFor(tail: number, bottomPadding: number): number {
-  const room = Math.max(0, Math.round(tail - Math.max(0, bottomPadding)));
-  return room <= 2 ? 0 : room;
-}
 /// Pre-fetch newer history when scrolling down within this many viewports of the bottom edge.
 const NEWER_PREFETCH_VIEWPORTS = 2.5;
 const NEWER_PREFETCH_MIN_PX = 1600;
@@ -470,16 +464,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     session: string | undefined;
     promptId: string | undefined;
     room: number;
-    // The turn's floor before the dock's bottom padding comes off. The room is taken from it in the
-    // same render as the padding, so a composer that grows or shrinks never lands as a padding change
-    // in one commit and a room change in the next (that pair moved the rows down, then back up).
-    tail?: number;
     released?: boolean;
   }>({
     session: sessionId,
     promptId: undefined,
     room: 0,
   });
+  const sendTopRoom = !canLoadNewer && sendTopState.session === sessionId ? sendTopState.room : 0;
   if (sendTopState.session !== sessionId) {
     setSendTopState({ session: sessionId, promptId: undefined, room: 0 });
   }
@@ -741,12 +732,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   });
   const olderRoomPx = reservePlan.older;
   const newerRoomPx = reservePlan.newer;
-  const sendTopRoom =
-    !canLoadNewer && sendTopState.session === sessionId
-      ? sendTopState.tail === undefined
-        ? sendTopState.room
-        : sendTopRoomFor(sendTopState.tail, baseBottomPadding)
-      : 0;
   const paddingEnd = baseBottomPadding + sendTopRoom + newerRoomPx;
   const origin = Math.max(olderRoomPx, footRoom);
   const paddingStart = contentStart + origin + firstGap;
@@ -2639,13 +2624,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       clearRoom();
       return;
     }
+    const visibleHeight = Math.max(0, box.height - topInset - baseBottomPadding);
     const turnHeight = Math.max(0, lastItem.end - promptItem.start);
-    const tail = Math.round(box.height - topInset - turnHeight - SCROLL_PREVIOUS_ITEM_PEEK);
-    const needed = sendTopRoomFor(tail, baseBottomPadding);
+    const rawTail = Math.max(0, Math.round(visibleHeight - turnHeight - SCROLL_PREVIOUS_ITEM_PEEK));
+    const needed = rawTail <= 2 ? 0 : rawTail;
     setSendTopState((prev) =>
-      prev.session === sessionId && prev.promptId === promptId && prev.room === needed && prev.tail === tail
+      prev.session === sessionId && prev.promptId === promptId && prev.room === needed
         ? prev
-        : { session: sessionId, promptId, room: needed, tail },
+        : { session: sessionId, promptId, room: needed },
     );
   }, [
     canLoadNewer,
