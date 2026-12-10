@@ -2015,16 +2015,16 @@ mod restart_params_tests {
 
     #[test]
     fn a_remote_chat_is_routed_by_session_id_and_keeps_its_cwd() {
-        let p = restart_params("cmux23/abc", Some("/w/x".into())).unwrap();
-        assert_eq!(p["sessionId"], "cmux23/abc");
+        let p = restart_params("peer-a/abc", Some("/w/x".into())).unwrap();
+        assert_eq!(p["sessionId"], "peer-a/abc");
         assert_eq!(p["cwd"], "/w/x");
         assert_eq!(p["sessions"], json!([]));
-        assert_eq!(crate::server::session_key(&p).unwrap(), "cmux23/abc");
+        assert_eq!(crate::server::session_key(&p).unwrap(), "peer-a/abc");
     }
 
     #[test]
     fn a_relative_cwd_for_a_remote_chat_is_refused() {
-        assert!(restart_params("cmux23/abc", Some("rel/x".into())).is_err());
-        assert!(restart_params("cmux23/abc", None).is_ok());
+        assert!(restart_params("peer-a/abc", Some("rel/x".into())).is_err());
+        assert!(restart_params("peer-a/abc", None).is_ok());
     }
 }
