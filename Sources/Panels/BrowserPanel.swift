@@ -3339,8 +3339,8 @@ final class BrowserPanel: Panel, ObservableObject {
         webView.onScreenshotCopied = { [weak self] in
             self?.screenshotCopiedToken &+= 1
         }
-        webView.onContextMenuOpenLinkInNewTab = { [weak self] url in
-            self?.openContextMenuLinkInNewTab(url: url)
+        webView.onContextMenuOpenLinkInNewTab = { [weak self] url, sourceIsLocalFile in
+            self?.openContextMenuLinkInNewTab(url: url, sourceIsLocalFile: sourceIsLocalFile)
         }
         configureMoveTabToNewWorkspaceContextMenu(for: webView)
         navigationDelegate?.resetTrustedInternalNavigationState()
@@ -6805,7 +6805,7 @@ extension BrowserPanel {
     }
 
     /// Routes the context-menu tab action through configured external rules.
-    func openContextMenuLinkInNewTab(url: URL) {
+    func openContextMenuLinkInNewTab(url: URL, sourceIsLocalFile: Bool? = nil) {
         switch externalNavigationHandler.openConfiguredExternallyResult(
             url,
             navigationType: .linkActivated,
@@ -6817,7 +6817,8 @@ extension BrowserPanel {
             browserPresentExternalNavigationFailure(for: url, in: webView)
             return
         case .notConfigured:
-            if webView.url?.isFileURL == true,
+            let fromLocalFile = sourceIsLocalFile ?? (webView.url?.isFileURL == true)
+            if fromLocalFile,
                openLinkInMarkdownViewer(url: url) {
                 return
             }

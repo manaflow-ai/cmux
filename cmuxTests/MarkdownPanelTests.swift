@@ -383,10 +383,13 @@ final class MarkdownPanelTests: XCTestCase {
 
         let noteURL = directoryURL.appendingPathComponent("note.md")
         try "# Note\n".write(to: noteURL, atomically: true, encoding: .utf8)
+        let hashNoteURL = directoryURL.appendingPathComponent("note#draft.md")
+        try "# Draft\n".write(to: hashNoteURL, atomically: true, encoding: .utf8)
         let pageURL = directoryURL.appendingPathComponent("index.html")
         try """
         <a id="same-tab" href="note.md">note</a>
         <a id="new-tab" href="note.md" target="_blank">note</a>
+        <a id="hash-note" href="note%23draft.md">hash note</a>
         <a id="subframe" href="note.md" target="preview">subframe</a>
         <iframe name="preview" onload="window.__subframeLoads = (window.__subframeLoads || 0) + 1"></iframe>
         """.write(to: pageURL, atomically: true, encoding: .utf8)
@@ -443,6 +446,23 @@ final class MarkdownPanelTests: XCTestCase {
         XCTAssertEqual(noteTabs().count, clicks.count + 1, "Open Link in New Tab should open note.md in a Markdown tab")
         XCTAssertEqual(browser.webView.url?.standardizedFileURL, pageURL.standardizedFileURL)
         XCTAssertEqual(workspace.panels.values.compactMap { $0 as? BrowserPanel }.count, 1)
+
+        // A Markdown filename containing '#' (linked percent-encoded as %23)
+        // must still open in MarkdownPanel rather than FilePreviewPanel.
+        let hashNoteTabs = { workspace.panels.values.compactMap { $0 as? MarkdownPanel }.filter { $0.filePath == hashNoteURL.path } }
+        _ = try await evaluateJavaScript(
+            "document.getElementById('hash-note').click()",
+            in: browser.webView,
+            describedAs: "click hash-note link"
+        )
+        let openedHashNote = try await waitUntil { hashNoteTabs().count == 1 }
+        XCTAssertTrue(openedHashNote, "note%23draft.md should open in a MarkdownPanel")
+        XCTAssertTrue(workspace.panels.values.compactMap { $0 as? FilePreviewPanel }.isEmpty)
+
+        // A context-menu action from a non-local iframe embedded in a file-backed
+        // page must not open a local Markdown tab.
+        browser.openContextMenuLinkInNewTab(url: noteURL, sourceIsLocalFile: false)
+        XCTAssertEqual(noteTabs().count, clicks.count + 1, "Non-local iframe context menu should not open a Markdown tab")
 
         // A link targeting a subframe stays in that subframe instead of opening
         // another Markdown tab.
