@@ -15,8 +15,8 @@
 //! - `--compact` prints the body as `gh api` does (one line of compact JSON);
 //! - `--log FILE --caller NAME` appends one JSON line per answered read, naming who asked.
 
-use crate::cli::output::print_json;
 use crate::daemon::connect;
+use crate::output::print_json;
 use crate::rpc::method;
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -83,13 +83,13 @@ pub async fn run(args: GhReadArgs, json_out: bool) -> Result<()> {
         Err(e) => return Err(e),
     };
     // The CLI's exit path for a status of its own: the reason on stderr, stdout empty.
-    let refusal = crate::cli::errors::AppError::new(
-        crate::cli::errors::Code::Timeout,
+    let refusal = crate::errors::AppError::new(
+        crate::errors::Code::Timeout,
         "gh_read_not_an_answer",
         format!("gh-read: {refused}"),
     )
     .with_exit(NOT_AN_ANSWER);
-    crate::cli::errors::exit_with(&refusal.into(), json_out)
+    crate::errors::exit_with(&refusal.into(), json_out)
 }
 
 /// FUT's result, or an error once DEADLINE passes; FUT is dropped there, so whatever it waits on

@@ -1,9 +1,10 @@
 name: Kache store bucket
 
-# The kache compile cache store uses the lifecycle policy in kache-store-bucket.py. A push that changes
-# this workflow or its scripts checks bucket privacy and reconciles the expiry rule. A dispatch with seal_pubkey
-# from feat-cmux-next creates the bucket if missing, keeps it private, sets the expiry rule, mints two
-# bucket-scoped tokens (writer write, reader read) and
+# The kache compile cache store uses the lifecycle policy in kache-store-bucket.py. The R2 bucket cmux-kache
+# is private, objects under kache/v1/ expire after one day, and one trusted writer host pushes compiled crates
+# while build Macs read with a read-only key. A push that changes this workflow or its scripts checks bucket
+# privacy and reconciles the expiry rule. A dispatch from feat-cmux-next with seal_pubkey creates the bucket if
+# missing, keeps it private, sets the expiry rule, mints two bucket-scoped tokens (writer write, reader read) and
 # uploads their S3 credentials sealed to that key (artifact kache-credentials.sealed); the dispatching host unseals
 # them. Credentials are never printed. Same pattern as repo-archive-store.yml, whose script this reuses.
 on:
