@@ -264,6 +264,8 @@ struct Args {
     refetch_percent: u64,
     /// `kept`: seconds the phone is away after it kept its list, before the clock starts.
     away_s: u64,
+    /// `kept`: how long a renamed workspace's new name is (a row as heavy as the daemon's others).
+    name_bytes: u64,
 }
 
 fn args() -> Args {
@@ -297,6 +299,7 @@ fn args() -> Args {
         stale: false,
         refetch_percent: 60,
         away_s: 0,
+        name_bytes: 0,
     };
     let mut iter = std::env::args().skip(1);
     while let Some(flag) = iter.next() {
@@ -333,6 +336,7 @@ fn args() -> Args {
             "--stale" => parsed.stale = number() > 0,
             "--refetch-percent" => parsed.refetch_percent = number(),
             "--away-s" => parsed.away_s = number(),
+            "--name-bytes" => parsed.name_bytes = number(),
             other => eprintln!("ignoring unknown flag {other}"),
         }
     }
@@ -465,7 +469,9 @@ async fn keep(path: &str, daemon: &Daemon, args: &Args) -> Option<()> {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.subsec_nanos());
-        let name = format!("renamed while away {round} {nonce:x}");
+        let mut name = format!("renamed while away {round} {nonce:x} ");
+        let filler = usize::try_from(args.name_bytes).unwrap_or(0).saturating_sub(name.len());
+        name.push_str(&"n".repeat(filler));
         line.call(serde_json::json!({"cmd": "rename-workspace", "workspace": id, "name": name})).await?;
     }
     for _ in 0..args.closes {

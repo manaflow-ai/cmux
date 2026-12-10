@@ -24,6 +24,8 @@ sizes="${SIZES:-300 1488 3550}"
 profiles="${PROFILES:-good relay bad bad-rtt}"
 limit="${LIMIT:-900}"
 away="${AWAY:-600}"
+# A row of a real Mac is about 960 bytes slim (68 to a 64 KiB page); the rig's workspaces have no tabs.
+row_bytes="${ROW_BYTES:-700}"
 work="$(mktemp -d)"
 trap 'for size in $sizes; do touch "$work/$size.sock.stop"; done; sleep 1; rm -rf "$work"' EXIT
 
@@ -36,7 +38,7 @@ bench="${CARGO_TARGET_DIR_IOS:-$root/cmux-next-ios/rust/target}/release/examples
 [ -x "$bench" ] || { echo "no bench binary"; exit 1; }
 
 serve() { # rows
-  (cd cmux-tui && CMUX_LIST_BENCH_SOCKET="$work/$1.sock" CMUX_LIST_MATRIX_WORKSPACES="$1" \
+  (cd cmux-tui && CMUX_LIST_BENCH_SOCKET="$work/$1.sock" CMUX_LIST_MATRIX_WORKSPACES="$1" CMUX_LIST_BENCH_ROW_BYTES="$row_bytes" \
     cargo test -p cmux-tui-core --lib list_bench_serves_a_mac_on_a_socket -- --ignored --nocapture >"$work/$1.log" 2>&1 &)
   for _ in $(seq 1 1800); do [ -S "$work/$1.sock" ] && grep -q LIST-BENCH "$work/$1.log" && return 0; sleep 1; done
   echo "daemon $1 did not start"; tail -20 "$work/$1.log"; return 1
@@ -54,7 +56,7 @@ link() { # profile -> flags
 run() { # size profile scenario policy flags...
   local size="$1" profile="$2" scenario="$3" policy="$4"; shift 4
   # shellcheck disable=SC2046
-  out="$("$bench" --daemon-sock "$work/$size.sock" --policy "$policy" --limit "$limit" $(link "$profile") "$@" \
+  out="$("$bench" --daemon-sock "$work/$size.sock" --policy "$policy" --limit "$limit" --name-bytes "$row_bytes" $(link "$profile") "$@" \
     2>"$work/$size-$profile-$scenario.err" | tail -1)"
   echo "KEPT $size $profile $scenario ${out:-FAILED $(tail -2 "$work/$size-$profile-$scenario.err" | tr '\n' ' ')}"
 }
