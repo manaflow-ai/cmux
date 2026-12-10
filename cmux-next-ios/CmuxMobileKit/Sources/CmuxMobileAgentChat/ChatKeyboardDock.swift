@@ -1574,7 +1574,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // The reader was already at the top, waiting: the page shows where it rests.
             endTopWait()
             cover?.removeFromSuperview()
-        } else {
+        } else if ChatJumpTop.swaps {
+            // `pages` (the default) puts the reader on the first page with no motion, as before.
             runTopSwap(cover: cover, listArrives: true)
         }
     }
