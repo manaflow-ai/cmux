@@ -104,7 +104,7 @@ test("StepDots dynamically toggles gated onboarding stages on and off via featur
   expect(root.querySelectorAll(".imm-dot-btn").length).toBe(7);
 });
 
-test("renders MobileQR with default TestFlight URL, custom cloud-flagged URL, and PricingWall actions", async () => {
+test("renders MobileQR with default TestFlight URL, custom URL, and PricingWall actions", async () => {
   const defaultQr = await mount(
     makePayload({
       stage: "iPhone",
@@ -122,7 +122,6 @@ test("renders MobileQR with default TestFlight URL, custom cloud-flagged URL, an
       featureFlags: {
         pricingWall: false,
         mobileQR: true,
-        cloud: false,
         mobileQRURL: "https://testflight.apple.com/join/Custom99",
       },
       mobileQRDataURI: "data:image/png;base64,iVBORw0KGgo=",
