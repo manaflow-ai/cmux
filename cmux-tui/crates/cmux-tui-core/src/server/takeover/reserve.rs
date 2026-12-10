@@ -21,7 +21,11 @@ use crate::mux::Mux;
 /// (a side socket next to this owners; anything else is no take-over).
 /// True when this call made the phase `Pending`: the caller then calls
 /// [`super::cancelled`] if the reservation fails.
-pub(in crate::server) fn reserve(mux: &Mux, requesting_client: u64, target: Option<PathBuf>) -> bool {
+pub(in crate::server) fn reserve(
+    mux: &Mux,
+    requesting_client: u64,
+    target: Option<PathBuf>,
+) -> bool {
     let Some(path) = mux.bound_socket_path.get() else { return false };
     let Some(handover) = entry(path) else { return false };
     let Some(target) = target.filter(|target| target.parent() == path.parent()) else {

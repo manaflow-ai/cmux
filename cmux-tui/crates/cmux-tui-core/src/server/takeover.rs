@@ -47,8 +47,8 @@ use crate::mux::Mux;
 
 mod reserve;
 pub(super) mod trace;
-pub(super) use reserve::reserve;
 use crate::platform::transport;
+pub(super) use reserve::reserve;
 
 const LISTENER_TAG: &[u8] = b"unix";
 const CONNECTION_TAG: &[u8] = b"conn";
