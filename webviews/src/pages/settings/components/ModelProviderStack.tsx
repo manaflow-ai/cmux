@@ -1092,11 +1092,9 @@ export function InlineAddAccountDrawer({
     useSettingsState().harnesses?.harnesses.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false;
   const localClaudeUnavailable =
     stack.id === "claude"
-      ? models.claudeLogin?.error === "update_claude"
-        ? t("settingsWindow.models.claude.update")
-        : models.claudeCodeAvailable === false || models.claudeLogin?.error === "cli_missing"
-          ? t("settingsWindow.models.catalog.needsClaudeCode")
-          : undefined
+      ? models.claudeCodeAvailable === false || models.claudeLogin?.error === "cli_missing"
+        ? t("settingsWindow.models.catalog.needsClaudeCode")
+        : undefined
       : undefined;
 
   const cancelAll = () => {
@@ -1147,7 +1145,13 @@ export function InlineAddAccountDrawer({
       if (accountSignIn.inPlace) {
         // Codex's browser method is its own Sign in with ChatGPT (`flow: browser`, #77481); the device
         // code is the Device code method.
-        accountSignIn.begin(family, null, fallback, trimmedLabel || undefined, family === "codex" ? "browser" : undefined);
+        accountSignIn.begin(
+          family,
+          null,
+          fallback,
+          trimmedLabel || undefined,
+          family === "codex" ? "browser" : undefined,
+        );
       } else if (family === "codex") {
         void panelRun({ action: "connectChatGPT" });
       } else {

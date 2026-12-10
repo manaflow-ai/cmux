@@ -723,30 +723,27 @@ test("Escape closes an in-flight device dialog and cancels the attempt", async (
   expect(document.activeElement).toBe(add());
 });
 
-test.each(["cloud"])(
-  "ChatGPT signs in with the browser first, a code as the fallback, in %s",
-  async (section) => {
-    // Leo, 2026-12-08: "where is sign in with chatgpt. we're an open source app; we should be able to do it."
-    const rendered = await render(mockModels.empty, `/settings/${section}`);
-    await pick("chatgpt");
-    const dialog = panel()!;
-    const primary = action(dialog, "connectChatGPT")!;
-    expect(primary.textContent).toContain("Sign in with ChatGPT");
-    expect(primary.getAttribute("type")).toBe("submit");
-    expect(action(dialog, "connectChatGPTDevice")).toBeNull();
-    // One primary: the code is a link, never a second button in the footer.
-    expect(dialog.querySelectorAll(".models-footer-buttons button")).toHaveLength(2);
-    await click(action(dialog, "chatgptDeviceCode")!);
-    await click(action(panel()!, "connectChatGPTDevice")!);
-    expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
-  },
-);
+test.each(["cloud"])("ChatGPT signs in with the browser first, a code as the fallback, in %s", async (section) => {
+  // Leo, 2026-12-08: "where is sign in with chatgpt. we're an open source app; we should be able to do it."
+  const rendered = await render(mockModels.empty, `/settings/${section}`);
+  await pick("chatgpt");
+  const dialog = panel()!;
+  const primary = action(dialog, "connectChatGPT")!;
+  expect(primary.textContent).toContain("Sign in with ChatGPT");
+  expect(primary.getAttribute("type")).toBe("submit");
+  expect(action(dialog, "connectChatGPTDevice")).toBeNull();
+  // One primary: the code is a link, never a second button in the footer.
+  expect(dialog.querySelectorAll(".models-footer-buttons button")).toHaveLength(2);
+  await click(action(dialog, "chatgptDeviceCode")!);
+  await click(action(panel()!, "connectChatGPTDevice")!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
+});
 
 test("Models: the Codex drawer signs in with ChatGPT in the browser first, a code as its own method", async () => {
   // Leo, 2026-12-08: "where is sign in with chatgpt. we're an open source app; we should be able to do it."
   const rendered = await render(mockModels.empty, "/settings/models");
   await pick("chatgpt");
-  const drawer = card(rendered).querySelector<HTMLElement>('[data-models-inline-add="codex"]')!;
+  const drawer = panel()!;
   const primary = drawer.querySelector<HTMLButtonElement>('[data-models-action="browserSignIn"]')!;
   expect(primary.textContent).toBe("Sign in with ChatGPT");
   const codeCard = [...drawer.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
@@ -757,26 +754,28 @@ test("Models: the Codex drawer signs in with ChatGPT in the browser first, a cod
   expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT" }]);
 });
 
-test.each(["models", "cloud"])("ChatGPT signs in with a device code without browser button, in %s", async (section) => {
-  // Even when an earlier browser sign-in left an error, Device code sends connectChatGPTDevice cleanly.
-  const rendered = await render(
-    { ...mockModels.empty, chatgpt: mockModels.chatgptError.chatgpt },
-    `/settings/${section}`,
-  );
-  await pick("chatgpt");
-  const dialog = panel()!;
-  expect(action(dialog, "connectChatGPT")).toBeNull();
-  expect(action(dialog, "retryChatGPT")).toBeNull();
-  expect(dialog.querySelector("[data-chatgpt]")).toBeNull();
-  const deviceTab = [...dialog.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
-    btn.textContent?.includes("Device code"),
-  );
-  if (deviceTab) await click(deviceTab);
-  await click(action(dialog, "connectChatGPTDevice")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
-  await act(async () => rendered.provider.setModels(mockModels.chatgptForCloud));
-  expect(connectionIds(rendered).filter((id) => id === "chatgpt")).toEqual(["chatgpt"]);
-});
+test.each(["models", "cloud"])(
+  "ChatGPT still signs in with a device code after a browser sign-in error, in %s",
+  async (section) => {
+    // Even when an earlier browser sign-in left an error, Device code sends connectChatGPTDevice cleanly.
+    // The browser button stays (#77481, Leo 2026-12-08); the code is its own method.
+    const rendered = await render(
+      { ...mockModels.empty, chatgpt: mockModels.chatgptError.chatgpt },
+      `/settings/${section}`,
+    );
+    await pick("chatgpt");
+    const dialog = panel()!;
+    const deviceTab = [...dialog.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
+      btn.textContent?.includes("Device code"),
+    );
+    // Models shows the code as a method card; Cloud keeps the browser primary with Use a code instead.
+    await click(deviceTab ?? action(dialog, "chatgptDeviceCode")!);
+    await click(action(dialog, "connectChatGPTDevice")!);
+    expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
+    await act(async () => rendered.provider.setModels(mockModels.chatgptForCloud));
+    expect(connectionIds(rendered).filter((id) => id === "chatgpt")).toEqual(["chatgpt"]);
+  },
+);
 
 test("a ChatGPT browser sign-in already running still shows its wait, and Cancel stops it", async () => {
   const rendered = await render(mockModels.chatgptPending);
@@ -1797,7 +1796,7 @@ test("Morph opens its Ultra endpoint with the two plan models", async () => {
 });
 
 const providerDialogCopy = [
-  ["chatgpt", "Connect with ChatGPT", "", "Sign in with ChatGPT"],
+  ["chatgpt", "Connect with ChatGPT", "", "Connect"],
   ["claude", "Connect with Claude", "", "Connect"],
   [
     "kimi-code",
@@ -1966,6 +1965,8 @@ test.each(providerDialogCopy)("%s shows its own connection dialog copy", async (
   expect(dialog.querySelector("h2")?.textContent).toBe(title);
   expect(dialog.querySelector(".models-dialog-heading p")?.textContent ?? "").toBe(description);
   if (id === "chatgpt") {
+    // Browser first (#77481): its own primary, then the code as its own method with the form's Connect.
+    expect(action(dialog, "browserSignIn")?.textContent).toBe("Sign in with ChatGPT");
     const deviceTab = [...dialog.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
       btn.textContent?.includes("Device code"),
     )!;
