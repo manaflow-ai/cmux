@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextFileGrid
 public import CmuxNextFiles
 import Observation
@@ -206,8 +207,11 @@ public final class ScreenshotsView: NSView {
 
     // MARK: State
 
+    /// The armed tracking of the model: one at a time, cancelled when the view is released.
+    private var modelTracking: CancellableTracking.Held?
+
     private func observe() {
-        withObservationTracking {
+        modelTracking = CancellableTracking.track {
             _ = model.visibleItems
             _ = model.sources
             _ = model.unreadableSourceIDs
@@ -218,7 +222,7 @@ public final class ScreenshotsView: NSView {
                 self?.refresh()
                 self?.observe()
             }
-        }
+        }.registration.held
     }
 
     private func refresh() {

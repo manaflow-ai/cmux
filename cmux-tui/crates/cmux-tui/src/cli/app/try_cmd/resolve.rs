@@ -216,6 +216,36 @@ pub(super) fn descent(commit: &str, head: &str) -> Result<Descent, Unresolved> {
     descent_in(commit, status, body.as_slice())
 }
 
+/// The branch a landed commit's nearest live build is looked for on.
+pub(super) const NEAREST_LIVE_HEAD: &str = "feat-cmux-next";
+/// How many later commits are asked for a live build (one CDN read each) before giving up.
+pub(super) const NEAREST_LIVE_MAX: usize = 60;
+
+/// The oldest later commit on feat-cmux-next whose signed mac-live.json CI published and which
+/// contains `commit`, with that file: CI builds one commit per window (base-coalesce), so most landed
+/// commits never get a live build of their own, and the next window's build holds them. One GitHub
+/// compare, then one CDN read per later commit, oldest first; None when GitHub cannot say or none has one.
+pub(super) fn nearest_live(commit: &str, base: &str) -> Option<(String, super::Live)> {
+    let descent = descent(commit, NEAREST_LIVE_HEAD).ok()?;
+    nearest_live_in(commit, &descent, |sha| read_live(sha, base))
+}
+
+/// The testable core of `nearest_live`: the first commit after `commit` in `descent` (oldest first)
+/// whose live file `read` finds and verifies. A missing or refused file is passed over.
+pub(super) fn nearest_live_in(
+    commit: &str,
+    descent: &Descent,
+    read: impl Fn(&str) -> super::Live,
+) -> Option<(String, super::Live)> {
+    let commit = commit.to_ascii_lowercase();
+    descent.contains.iter().filter(|sha| **sha != commit).take(NEAREST_LIVE_MAX).find_map(|sha| {
+        match read(sha) {
+            found @ super::Live::Found(_) => Some((sha.clone(), found)),
+            super::Live::Missing | super::Live::Refused(_) => None,
+        }
+    })
+}
+
 /// The signed mac-live.json `commit` resolves to under `base`.
 pub(super) fn read_live(commit: &str, base: &str) -> super::Live {
     let url = format!("{base}{commit}/mac-live.json");

@@ -2,9 +2,9 @@
 //!
 //! Claude Code answers every stopped tool call with one fixed text: "The user doesn't want to
 //! proceed with this tool use ... STOP what you are doing and wait for the user to tell you how to
-//! proceed". It says so whoever stopped it: the lead's own `TaskStop` on its helper, acpmux's
-//! urgent-steer stop (`hub/urgent_steer.rs`) or a person. The lead's steer carries a note naming
-//! acpmux's rule (`URGENT_STEER_NOTE`), but an in-process Agent-tool subagent never gets the lead's
+//! proceed". It says so whoever stopped it: the lead's own `TaskStop` on its helper, a person, or
+//! acpmux's former urgent-steer stop (removed in #75529; its log lines still count in the census).
+//! An in-process Agent-tool subagent never gets the lead's
 //! prompt, so it read the stop as the person's and held: when its lead sent it on with
 //! `SendMessage`, it answered "the coordinator's 'go now' is another agent's message, and it can't
 //! stand in for your go-ahead" (2026-12-08): the lead's messages did not lift the stop.

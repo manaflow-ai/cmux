@@ -127,7 +127,9 @@ impl Mux {
                 |tx: &rusqlite::Transaction<'_>| write_conversation_tab(tx, &id, &record, key);
             let mut registry = self.workspace_registry.lock().unwrap();
             registry.put_frontend_browser(browser_id.as_str(), &frontend, Some(&write))?;
-            self.reload_presentation(&registry)?;
+            // The two rows this commit wrote, not a read of every presentation row
+            // (mux/tests/new_tab_presentation_cost.rs).
+            self.patch_frontend_browser_registered(browser_id.as_str(), &frontend, Some(&record));
         }
         mark_conversation_tabs_present();
         let mut fields = Map::from_iter([(
@@ -171,7 +173,7 @@ impl Mux {
                 if key.is_none() {
                     let mut registry = self.workspace_registry.lock().unwrap();
                     if registry.delete_frontend_browser(browser_id.as_str()).is_ok() {
-                        let _ = self.reload_presentation(&registry);
+                        self.patch_frontend_browser_deleted(browser_id.as_str());
                     }
                 }
                 Err(error)
@@ -229,9 +231,7 @@ impl Mux {
             }
             ConversationTabTarget::Workspace(workspace) => {
                 let id = state
-                    .workspaces
-                    .iter()
-                    .find(|item| item.id == *workspace)
+                    .workspace_by_id(*workspace)
                     .map(|item| item.public_id.to_string())
                     .with_context(|| format!("unknown workspace {workspace}"))?;
                 Ok(serde_json::json!({"workspace": id}))

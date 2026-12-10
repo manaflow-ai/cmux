@@ -336,7 +336,11 @@ class Client : public CefClient,
     if (RestrictedArtifactFrame(frame) ||
         ArtifactNavigationRefused(frame->IsMain(), frame->GetURL().ToString(),
                                   parent ? parent->GetURL().ToString() : "", request->GetURL().ToString())) return true;
-    if (!frame->IsMain()) return false;
+    if (!frame->IsMain()) {
+      CefRefPtr<CefFrame> main = browser->GetMainFrame();
+      if (main && AgentSubframeNavigationRefused(main->GetURL().ToString(), request->GetURL().ToString())) return true;
+      return false;
+    }
     int id = browser->GetIdentifier();
     std::string url = request->GetURL().ToString();
     // A sign-in tab's callback never loads: the session ends with its URL.

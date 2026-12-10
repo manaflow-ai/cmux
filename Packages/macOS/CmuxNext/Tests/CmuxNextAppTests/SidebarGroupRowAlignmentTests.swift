@@ -34,12 +34,12 @@ import Testing
             let line = try #require(list.groupLineViews.shown[SidebarGroupLineLayoutTests.group]?.frame, "\(c): no rail")
             let members = try SidebarGroupLineLayoutTests.members.map { try #require(list.rowViews[.workspace($0)]) }
             let bar = list.convert(header.leadingMarkFrame, from: header)
-            // The rail centred in its lane, a slight padding from the bar's left edge (Lawrence 2026-11-17).
-            #expect(bar.minX + SidebarStyle.groupRailInset == line.minX, "\(c): bar at \(bar.minX), rail at \(line.minX)")
+            // The rail centred in its lane beside the bar's left edge, a slight padding on each side (Lawrence 2026-11-17).
+            #expect(line.maxX + SidebarStyle.groupRailInset == bar.minX, "\(c): bar at \(bar.minX), rail ends at \(line.maxX)")
             // One right edge: the bar's and every member's.
             for member in members {
                 #expect(member.frame.maxX == header.frame.maxX, "\(c): member ends at \(member.frame.maxX), header at \(header.frame.maxX)")
-                // One left edge too: the rail sits inside it and draws over the member's fill (Lawrence 2026-12-06).
+                // One left edge too (Lawrence 2026-12-06): the rail runs in its lane beside it, clear of the member's fill.
                 #expect(member.frame.minX == header.frame.minX, "\(c): member starts at \(member.frame.minX), header at \(header.frame.minX)")
                 #expect(line.minX == member.frame.minX + SidebarStyle.groupRailOffset(),
                         "\(c): rail starts at \(line.minX), member fill at \(member.frame.minX)")

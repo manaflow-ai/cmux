@@ -165,13 +165,13 @@ path = "tests/test_ios_only_files_stay_guarded.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_pair_mac_dd.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_perf_dashboard_collector.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_perf_dashboard_collector.py"
-
-[[test]]
-path = "tests/test_ios_pair_mac_dd.py"
-lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_placeholder_bounds.py"

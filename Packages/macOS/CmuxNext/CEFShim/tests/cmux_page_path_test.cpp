@@ -250,6 +250,28 @@ int main() {
                policy.find("frame-src 'none'") != std::string::npos &&
                policy.find("form-action 'none'") != std::string::npos,
            "artifact response refuses connections, children and forms");
+    const std::string perm = cmux_shim::kArtifactPermissionsPolicy;
+    Expect(perm.find("camera=()") != std::string::npos && perm.find("clipboard-read=()") != std::string::npos,
+           "artifact response disables device and clipboard permissions");
+    const std::string doc = cmux_shim::kArtifactDocument;
+    Expect(doc.find("cmux-render-action") != std::string::npos &&
+               doc.find("actionsEnabled === true && typeof data.actionToken === \"string\"") != std::string::npos,
+           "artifact bootstrap installs token-gated action helper only when actionsEnabled and actionToken are set");
+    // Subframe parity on cmux.agent: allow safe loopback previews, refuse control ports and non-loopback schemes.
+    Expect(!cmux_shim::AgentSubframeNavigationRefused(page, "http://127.0.0.1:5173/app"),
+           "agent subframe allows local dev server preview");
+    Expect(!cmux_shim::AgentSubframeNavigationRefused(page, "http://localhost:3000/"),
+           "agent subframe allows localhost preview");
+    Expect(!cmux_shim::AgentSubframeNavigationRefused("https://example.com/", "http://127.0.0.1:17320/tag"),
+           "ordinary browser tabs are unaffected by agent subframe guard");
+    for (const auto& blocked : {
+             "http://127.0.0.1:17320/pr-1", "http://localhost:17321/", "http://127.0.0.1:17322/",
+             "http://127.0.0.1:31415/", "http://user@127.0.0.1:5173/", "http://127.0.0.1.:5173/",
+             "http://[::1]:17320/", "cmux://settings/general", "file:///etc/passwd",
+             "https://evil.example/", "cmux-page://cmux.agent/index.html"}) {
+      Expect(cmux_shim::AgentSubframeNavigationRefused(page, blocked),
+             "agent subframe refuses " + std::string(blocked));
+    }
   }
   {
     auto headers = cmux_shim::PageResponseHeaders("default-src 'self'");

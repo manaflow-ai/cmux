@@ -895,7 +895,12 @@ exit 1
     Bun.spawnSync([fake, "--version"], { timeout: 60_000 });
     const env = { PATH: process.env.PATH, CMUX_CLOUD_V2_GH: fake, GH_TOKEN: "from-an-agent", CMUX_CLOUD_V2_GITHUB_LOGIN: "on" };
 
-    const open = await githubPicker(env);
+    const partials: number[] = [];
+    const open = await githubPicker(env, null, undefined, false, false, {
+      onPartial: (p) => partials.push(p.repos.length),
+    });
+    // First page is announced immediately while remaining pages load in parallel.
+    expect(partials).toEqual([100]);
     // ONLY the active github.com account, no GHE, no inactive accounts, and no token in the answer.
     expect(open.accounts).toEqual([{ host: "github.com", user: "octocat", active: true }]);
     expect(JSON.stringify(open)).not.toContain("ghp_");
