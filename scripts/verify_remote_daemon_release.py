@@ -65,15 +65,20 @@ def suffixed_channel(release_tag):
     return {"nightly": "nightly", "nightly-next": "nightly", "rc": "rc"}.get(release_tag)
 
 
+# The one-Mac NIGHTLY publisher's own download host (R2 behind files-next): one folder per build number.
+DOWNLOAD_HOST_RELEASE_URL = r"https://files-next\.cmux\.com/nightly-next/cmuxd-remote/[0-9]+"
+
+
 def verify_assets(manifest_path, directory):
     manifest = json.loads(manifest_path.read_text())
     require(manifest["schemaVersion"] == 1, "unsupported daemon manifest schema")
     require(isinstance(manifest["appVersion"], str) and manifest["appVersion"], "missing app version")
     require(isinstance(manifest["releaseTag"], str) and manifest["releaseTag"], "missing release tag")
     release_url = manifest["releaseURL"]
-    require(isinstance(release_url, str) and re.fullmatch(
+    require(isinstance(release_url, str) and (re.fullmatch(
         r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/download/"
-        + re.escape(quote(manifest["releaseTag"], safe="")), release_url),
+        + re.escape(quote(manifest["releaseTag"], safe="")), release_url)
+        or re.fullmatch(DOWNLOAD_HOST_RELEASE_URL, release_url)),
         "unexpected daemon release URL")
     entries = manifest["entries"]
     require(len(entries) == len(TARGETS)

@@ -2,6 +2,7 @@
 """Generate the release manifest after parallel remote-daemon builds finish."""
 
 import json
+import os
 import sys
 import urllib.parse
 from pathlib import Path
@@ -20,6 +21,11 @@ def main() -> None:
 
     quoted_tag = urllib.parse.quote(release_tag, safe="")
     release_url = f"https://github.com/{repo}/releases/download/{quoted_tag}"
+    # A publisher with no GitHub release upload (the one-Mac NIGHTLY) serves the assets from its own download host:
+    # CMUX_REMOTE_DAEMON_RELEASE_BASE names that folder. verify_remote_daemon_release.py admits only DOWNLOAD_HOSTS.
+    base = os.environ.get("CMUX_REMOTE_DAEMON_RELEASE_BASE", "").rstrip("/")
+    if base:
+        release_url = base
     checksums_url = (
         f"{release_url}/{urllib.parse.quote(checksums_asset_name, safe='')}"
     )
