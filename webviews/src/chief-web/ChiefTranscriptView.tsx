@@ -2,14 +2,7 @@
 // in, beside the ticket and the socket): the read-only virtual transcript and its row registry, the
 // heaviest part of the page. The header, the composer and the sign-in states draw without it, as
 // the guest page's do (agent-session/guest/GuestTranscript.tsx).
-import {
-  createContext,
-  useContext,
-  useSyncExternalStore,
-  useState,
-  useCallback,
-  type ComponentProps,
-} from "react";
+import { createContext, useContext, useSyncExternalStore, useState, useCallback, type ComponentProps } from "react";
 import { VirtualTranscript } from "../agent-session/acpmux/VirtualTranscript";
 import { readOnlyRegistry } from "../agent-session/acpmux/rows/registry";
 import { GuestActionsBoundary } from "../agent-session/acpmux/conversation/GuestActionsBoundary";
@@ -49,8 +42,7 @@ export function ChiefTranscriptView({
   const onAnchor = useCallback(
     (anchor: ScrollAnchor | null) => {
       try {
-        if (anchor)
-          globalThis.localStorage?.setItem(storageKey, JSON.stringify(anchor));
+        if (anchor) globalThis.localStorage?.setItem(storageKey, JSON.stringify(anchor));
         else globalThis.localStorage?.removeItem(storageKey);
       } catch {
         // Storage can be unavailable in private browsing. The transcript remains usable in memory.
@@ -67,9 +59,7 @@ export function ChiefTranscriptView({
           openAt={openAt}
           onAnchor={onAnchor}
           expanded={expanded}
-          onToggleActivity={(id, covers) =>
-            setExpanded((open) => toggleTurnFold([], open, id, covers))
-          }
+          onToggleActivity={(id, covers) => setExpanded((open) => toggleTurnFold([], open, id, covers))}
           working={working}
           registry={chiefRegistry}
           readOnly
@@ -80,9 +70,7 @@ export function ChiefTranscriptView({
 }
 
 // The virtualizer holds stable row shells while each mounted reply subscribes to its tokens.
-const LiveTranscriptContext = createContext<ChiefTranscript | undefined>(
-  undefined,
-);
+const LiveTranscriptContext = createContext<ChiefTranscript | undefined>(undefined);
 const Assistant = readOnlyRegistry.assistant!;
 function LiveAssistant(props: ComponentProps<typeof Assistant>) {
   const transcript = useContext(LiveTranscriptContext)!;
