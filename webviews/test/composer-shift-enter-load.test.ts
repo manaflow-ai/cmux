@@ -58,19 +58,19 @@ const RUNS = Math.max(1, Number(process.env.SHIFT_ENTER_RUNS ?? 3) || 3);
 const TURNS = Math.max(1, Number(process.env.SHIFT_ENTER_TURNS ?? 60) || 60);
 /// The growth's dropped frames over the six keys, median of RUNS, per engine: what the growth may add over
 /// the load's own floor (0 with no key on a quiet host). Set from the base's distribution, base and head
-/// interleaved in one job (scripts/measure/composer-shift-enter-frames.sh, rounds=5 runs=2, 96 cores, load
-/// 68-170 on the base's runs): base Chromium (4x throttle) median 21, p90 30, range 16-35; base WebKit median
-/// 13, p90 40, range 10-41. The head (the room taken after the growth's first frame, listDockMotion.ts `grew`)
-/// read Chromium median 15.5, p90 19 and WebKit median 9.5, p90 14, two of its rounds at load 230-380. Each
-/// budget sits under the base's median and over the head's, so the base fails it and a regression back to the
-/// key's own frame does too.
-const DROPPED_BUDGET: Record<string, number> = { chromium: 18, webkit: 12 };
-/// The host's load (1-minute average) per core above which the budget is read and logged, not held. Past one
-/// runnable task a core the fleet's own jobs take the frames: the head read Chromium 18.5 and WebKit 14.5 (medians)
-/// at 1.1-1.5 a core and one round at 7 a core printed nothing, while at 0.6-0.9 a core it read Chromium 12-19 and
-/// WebKit 7-11 and the base Chromium 19-30, WebKit 11-16 (one job, 96 cores, the final head against the base).
-/// A budget held there reds whatever runs beside a busy pool. The thumb and render checks hold at any load.
-const BUDGET_LOAD_PER_CORE = 1;
+/// interleaved in one job (scripts/measure/composer-shift-enter-frames.sh, rounds=5 runs=2, 30 cores, load
+/// 0.04-0.18 a core): base Chromium (4x throttle) median 16, p90 18, its rounds' medians 15.5-17.5; base WebKit
+/// median 9, p90 14, rounds 7.5-20.5. The head (the room taken after the growth's first frame, listDockMotion.ts
+/// `grew`) read Chromium median 14, p90 16, rounds 12-15, and WebKit median 3.5, p90 5, rounds 3-4.5. Each budget
+/// sits under every base round and at or over every head round, so the base fails it and a regression back to
+/// the key's own frame does too.
+const DROPPED_BUDGET: Record<string, number> = { chromium: 15, webkit: 6 };
+/// The host's load (1-minute average) per core above which the budget is read and logged, not held. A loaded
+/// pool's own jobs take frames the growth does not: at 0.6-0.9 a core the head read Chromium 12-19 (the base
+/// 19-30), at 1.1-1.5 a core 18.5 (median), and one round at 7 a core printed nothing (96 cores, the final head
+/// against the base). A budget held there reds whatever runs beside a busy pool. The thumb and render checks
+/// hold at any load.
+const BUDGET_LOAD_PER_CORE = 0.5;
 
 /// The `q` quantile (0..1) of `values`, nearest rank.
 const quantile = (values: number[], q: number) => {
