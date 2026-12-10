@@ -166,6 +166,16 @@ test("the adapter reads each way of finishing and checks the page", () => {
   expect(adapter.parseSignInStart({ ...base, url: auto, autoUrl: auto, callbackPort: 54545 })?.way).toEqual({
     kind: "approve",
   });
+  // Real Claude daemon replies set needsCode: true (for the manual fallback url) alongside autoUrl + callbackPort.
+  expect(
+    adapter.parseSignInStart({
+      ...base,
+      url: "https://claude.ai/oauth/authorize",
+      autoUrl: auto,
+      callbackPort: 54545,
+      needsCode: true,
+    })?.way,
+  ).toEqual({ kind: "approve" });
   // The port must match the daemon's, or the person pastes the code.
   expect(adapter.parseSignInStart({ ...base, url: auto, autoUrl: auto, callbackPort: 1 })?.way).toEqual({
     kind: "paste",
@@ -185,6 +195,8 @@ test("the adapter maps the daemon's reasons", () => {
   expect(adapter.signInFailure({ data: { reason: "expired" } })).toBe("expired");
   expect(adapter.signInFailure({ details: { reason: "cancelled" } })).toBe("cancelled");
   expect(adapter.signInFailure({ reason: "shared_machine" })).toBe("shared_machine");
+  // A sign-in page that signed in an account already listed (same email) says so, not "didn't finish".
+  expect(adapter.signInFailure({ data: { reason: "already_signed_in" } })).toBe("already_added");
   expect(adapter.signInFailure({ reason: "boom" })).toBe("other");
   expect(adapter.signInFailure(undefined)).toBe("other");
   expect(adapter.failedView("not_installed")).toEqual({ state: "notInstalled" });

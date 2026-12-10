@@ -154,6 +154,19 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_workflow_file_size.py
 
+      # cmux#78428 moved a .publish-tooling restore after nightly.yml's publish-ref checkout; this PR was green and
+      # cmux-infra main guards then went red on this same check for an hour (08:25-09:32Z 2026-12-10), holding ci-stable.
+      # The checker comes from the ci-stable overlay (cmux-infra cmux/scripts/ci/live_ref_steps.py, cmux-infra#4341),
+      # so a workflow change that drops the live-ref step goes red here, on the PR that makes it.
+      - name: Wired workflows carry the live-ref step after every checkout (ci-stable live_ref_steps.py --check)
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: |
+          if [ ! -f scripts/ci/live_ref_steps.py ]; then
+            echo "::warning::scripts/ci/live_ref_steps.py is not in the ci-stable overlay yet (cmux-infra#4341); check skipped"
+            exit 0
+          fi
+          python3 -IB scripts/ci/live_ref_steps.py --check .github/workflows/*.yml
+
       - name: Validate Swift incremental diagnostics tooling
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_swift_incremental_diagnostics.py
@@ -765,6 +778,7 @@ jobs:
           python3 tests/test_nightly_next_signer_pick.py
           python3 tests/test_macos_cross_builds_have_go.py
           python3 tests/test_nightly_job_sdkroot.py
+          python3 tests/test_nightly_job_budget_covers_overlay.py
 
       - name: Validate the CEF shim C++ tests run without a Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1319,6 +1333,10 @@ jobs:
       - name: Check that a direct feat-cmux-next push compiles inside a taken coalesce window
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_base_coalesce_direct_push.py
+
+      - name: Check that the NIGHTLY pointer shadow stops itself inside its step timeout
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_app_pointer_shadow_budget.py
 
       - name: Check that a cmux-rd-host change runs its macOS clippy and tests
         if: ${{ !cancelled() && matrix.group == 'ci' }}
