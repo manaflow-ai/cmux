@@ -18,15 +18,15 @@ import Testing
 /// turn after that, and the list draws a turn after the rows. A new workspace's placement already shows in its own
 /// turn (`SidebarBridge.place`: the document shown again and the rows pass, both in that turn); Pin and Unpin do not.
 ///
-/// The fix (`SidebarDocStore.setPinned`) shows the document again and runs the active window's rows pass for a
-/// person's Pin or Unpin as soon as the document's projection is made, without waiting for the follower. The
-/// projection is made off the main thread: on a long sidebar it is the slow call, and made in the press's turn it
-/// stopped every frame (the button's own press look too) until the change drew.
+/// The fix (`SidebarDocStore.setPinned`) lays a person's Pin or Unpin of a group member on the rows already shown, in
+/// the press's turn: the mark, and the member's slot by the reducer's rule. It makes no projection there (on a long
+/// sidebar the projection is the slow call; made in the press's turn it stopped every frame until the change drew).
+/// The mirror's projection, made off the main thread, confirms it later and moves nothing.
 ///
-/// The counts: the projections the press's turn made on the main thread (none is wanted); then, with no daemon answer
-/// and no follower, how many of the group's members draw the pin mark (one is wanted) and where the pinned member
-/// lists (where the document's own projection places it). The test shows the document again by hand between its two
-/// halves, so the second half starts from a list that draws the pin.
+/// The counts, for each press with no suspension after the command returns: the projections made (none is wanted),
+/// how many of the group's members draw the pin mark (one after Pin, none after Unpin) and where the member lists
+/// (where the document's own projection places it). Then, once the confirming projection is in, the same marks and
+/// order. The daemon never answers. The test shows the document again by hand between its two halves.
 @MainActor @Suite(.serialized) struct PinShowsInThePressTurnTests {
     static let session = "s-local"
     static let section = "sec_m_s-local"
@@ -56,6 +56,11 @@ import Testing
             return group.workspaces.filter(\.isPinnedInGroup).map(\.id.rawValue)
         }
         return []
+    }
+
+    /// The projections the sidebar mirror made so far, on the main thread or off it.
+    static func projections() -> Int {
+        SidebarMirror.calls["project", default: 0] + SidebarMirror.calls["project_main", default: 0]
     }
 
     /// The members of `projection`'s one group, in the order the document places them.
@@ -112,13 +117,11 @@ import Testing
         let item = try #require(services.sidebarDoc.item(workspace: Self.pinned), "fixture: the document places no item for the member")
         let commands = PinCommands(context: AppActionContext(services: services))
 
-        // The press: the mirror takes the pin at once, and the press's turn makes no projection on the main thread
-        // (a projection of a long sidebar is the slow call; on the main thread it stopped every frame until the
-        // change drew). The change then shows as soon as the projection made off the main thread is in: this
-        // fixture has no follower, so nothing else shows it.
-        let mainBefore = SidebarMirror.calls["project_main", default: 0]
+        // No await from each press to its in-turn reads: the press's turn must show the mark and the new order
+        // itself, with no projection made (on the main thread or off it).
+        var projections = Self.projections()
         try commands.setWorkspacePinned(Self.pinned, pinned: true, origin: .user)
-        let mainInPress = SidebarMirror.calls["project_main", default: 0] - mainBefore
+        let (pinMarks, pinRows, pinProjections) = (Self.marked(bridge), Self.shown(bridge), Self.projections() - projections)
         // The path under test ran, and without the daemon: the confirmed records hold no pin (a pin is no record
         // write: the store's mirror holds it until the daemon's batch), and the projection of that mirror marks the
         // member pinned in its group and places it somewhere else than it stood.
@@ -129,12 +132,16 @@ import Testing
                      "the path under test did not run: the store's mirror holds no pin for \(item), pinned in groups \(pinnedProjection.pinnedInGroup)")
         try #require(pinnedOrder != Self.stored && Set(pinnedOrder) == Set(Self.stored),
                      "fixture: the document's projection after the pin places \(pinnedOrder)")
-        #expect(mainInPress == 0, "the Pin's turn made \(mainInPress) projections on the main thread")
-        _ = await RapidWorkspaceCreateTests.wait(within: .seconds(5)) { Self.marked(bridge) == [Self.pinned] && Self.shown(bridge) == pinnedOrder }
-        #expect(Self.marked(bridge) == [Self.pinned],
-                "after the Pin \(Self.marked(bridge).count) of the group's members draw the pin mark: \(Self.marked(bridge)), wanted \([Self.pinned])")
-        #expect(Self.shown(bridge) == pinnedOrder,
-                "after the Pin the group lists \(Self.shown(bridge)); the document places \(pinnedOrder)")
+        #expect(pinProjections == 0, "the Pin's turn made \(pinProjections) projections")
+        #expect(pinMarks == [Self.pinned],
+                "in the turn of the Pin \(pinMarks.count) of the group's members draw the pin mark: \(pinMarks), wanted \([Self.pinned])")
+        #expect(pinRows == pinnedOrder, "in the turn of the Pin the group lists \(pinRows); the document places \(pinnedOrder)")
+        // The confirming projection lands and moves nothing.
+        _ = await RapidWorkspaceCreateTests.wait(within: .seconds(5)) { document.shownVersion == document.version }
+        await LargeSessionWindowFixture.drainMain()
+        #expect(document.shownVersion == document.version, "the confirming projection never landed")
+        #expect(Self.marked(bridge) == [Self.pinned] && Self.shown(bridge) == pinnedOrder,
+                "when the Pin's projection landed the group lists \(Self.shown(bridge)) and marks \(Self.marked(bridge))")
 
         // Between the halves the document is shown by hand, as the app's follower shows it: the second half starts
         // from a list that draws the pin, with or without the fix.
@@ -144,21 +151,22 @@ import Testing
         try #require(Self.marked(bridge) == [Self.pinned] && Self.shown(bridge) == pinnedOrder,
                      "fixture: shown by hand, the group lists \(Self.shown(bridge)) and marks \(Self.marked(bridge))")
 
-        // Unpin, the same counts: no projection on the main thread in its turn, then no member draws the mark, and the
-        // member lists where the document places it now.
-        let mainBeforeUnpin = SidebarMirror.calls["project_main", default: 0]
+        // Unpin, the same counts.
+        projections = Self.projections()
         try commands.setWorkspacePinned(Self.pinned, pinned: false, origin: .user)
-        let mainInUnpin = SidebarMirror.calls["project_main", default: 0] - mainBeforeUnpin
+        let (unpinMarks, unpinRows, unpinProjections) = (Self.marked(bridge), Self.shown(bridge), Self.projections() - projections)
         let unpinnedProjection = try #require(document.projection(live: live()), "fixture: the document gives no projection")
         let unpinnedOrder = Self.placed(unpinnedProjection)
         try #require(!unpinnedProjection.pinnedInGroup.contains(item),
                      "the path under test did not run: the store's mirror still holds the pin for \(item)")
         try #require(Set(unpinnedOrder) == Set(Self.stored), "fixture: the document's projection after the unpin places \(unpinnedOrder)")
-        #expect(mainInUnpin == 0, "the Unpin's turn made \(mainInUnpin) projections on the main thread")
-        _ = await RapidWorkspaceCreateTests.wait(within: .seconds(5)) { Self.marked(bridge).isEmpty && Self.shown(bridge) == unpinnedOrder }
-        #expect(Self.marked(bridge).isEmpty,
-                "after the Unpin \(Self.marked(bridge).count) of the group's members still draw the pin mark: \(Self.marked(bridge))")
-        #expect(Self.shown(bridge) == unpinnedOrder,
-                "after the Unpin the group lists \(Self.shown(bridge)); the document places \(unpinnedOrder)")
+        #expect(unpinProjections == 0, "the Unpin's turn made \(unpinProjections) projections")
+        #expect(unpinMarks.isEmpty, "in the turn of the Unpin \(unpinMarks.count) of the group's members still draw the pin mark: \(unpinMarks)")
+        #expect(unpinRows == unpinnedOrder, "in the turn of the Unpin the group lists \(unpinRows); the document places \(unpinnedOrder)")
+        _ = await RapidWorkspaceCreateTests.wait(within: .seconds(5)) { document.shownVersion == document.version }
+        await LargeSessionWindowFixture.drainMain()
+        #expect(document.shownVersion == document.version, "the confirming projection never landed")
+        #expect(Self.marked(bridge).isEmpty && Self.shown(bridge) == unpinnedOrder,
+                "when the Unpin's projection landed the group lists \(Self.shown(bridge)) and marks \(Self.marked(bridge))")
     }
 }
