@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import json
-import shlex
-import sys
 from pathlib import Path
 from typing import Any
 
-from benchlib.bench import REPO_ROOT, Bench, BenchError, Context
+from benchlib.bench import Bench, BenchError, Context
 
 HARNESS = "scripts/measure/warm-build-duress.py"
 OUT = ".build/warm-build-duress/report.json"
