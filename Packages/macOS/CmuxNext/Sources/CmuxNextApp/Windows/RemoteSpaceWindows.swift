@@ -13,7 +13,8 @@ struct RemoteSpaceWindows {
     /// `space` takes the space's workspaces no other window showing it holds (never another space's), selects
     /// one on that computer, or makes the first one on `daemon`. `makesWorkspace` false: a Cmd-N that waited for the
     /// host makes and selects the workspace itself, so this only takes the workspaces (one Cmd-N, one workspace).
-    func showReady(space: ProfileID, daemon: DaemonService, preferredWindowID: String?, makesWorkspace: Bool) {
+    /// `selects` false: a re-check once the window's first workspace on its way failed, which never moves the selection.
+    func showReady(space: ProfileID, daemon: DaemonService, preferredWindowID: String?, makesWorkspace: Bool, selects: Bool = true) {
         let windowState = preferredWindowID.flatMap { windows.states[$0] }.flatMap { $0.profileID == space ? $0 : nil } ?? windows.states.values.first { $0.profileID == space }
         guard let windowState else { return }
         let adoptable = windows.adoptableWorkspaces(in: space, for: windowState.id)
@@ -21,11 +22,12 @@ struct RemoteSpaceWindows {
         guard makesWorkspace else { return }
         let visible = WindowProfiles.visible(windows.registry.members(of: windowState.id), profile: space, machines: windows.services.machines)
         if let pick = visible.first(where: { daemon.store.workspace(id: $0) != nil }) {
-            windows.select(pick, in: windowState)
+            if selects { windows.select(pick, in: windowState) }
             return
         }
-        let create = windows.startWorkspace(WorkspaceSpawn(profile: space, newTabPage: false), on: daemon, into: windowState.id)
-        Task { _ = try? await create() } // a failure releases the claim (`createFailed`)
+        let first = windows.services.remoteSpaces.coordinator.firstWorkspaces, id = windowState.id // one on its way here: if it fails and the window still shows the Space, look again
+        if first.ifFailed(of: space, window: id, then: { if windows.states[id]?.profileID == space { showReady(space: space, daemon: daemon, preferredWindowID: id, makesWorkspace: true, selects: false) } }) { return }
+        first.start(space: space, windowID: windowState.id, on: daemon) { windows.startWorkspace(WorkspaceSpawn(profile: space, newTabPage: false), on: daemon, into: windowState.id) }
     }
 
     /// Closes an untouched provisional local workspace created while the Create a Space page was open,

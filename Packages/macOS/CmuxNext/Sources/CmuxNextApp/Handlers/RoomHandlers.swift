@@ -50,13 +50,10 @@ enum RoomHandlers {
             let room = try context.room(invocation)
             try context.services.windows.bringSpace(room.id, into: context.window(invocation).state)
         }
-        bind("space.newWorkspace") { invocation in
-            let room = try context.room(invocation)
-            let windows = context.services.windows, target = windows.targetWindow(preferring: windows.active?.state.id)
-            let spawn = WorkspaceSpawn(profile: room.id, newTabPage: invocation.origin == .user)
-            if context.services.remoteSpaces.startCloudWorkspace(spawn, space: room.id, window: target) { return } // a Cloud Space: its own machine
-            let daemon = try context.services.remoteSpaces.coordinator.spawnDaemon(for: room.id, windowID: target, refusal: ActionFailure(message: WorkspaceVerbStrings.machineNotConnected))
-            Task { _ = try? await windows.createWorkspace(spawn, on: daemon, into: target) }
+        bind("space.newWorkspace") { invocation in // New Workspace with the Space named: its one path (Cloud, a host on its way, a first one on its way)
+            var asNew = invocation; let room = try context.room(invocation)
+            (asNew.target, asNew.arguments) = (nil, (["profile": .string(room.id.rawValue), "focus": invocation["focus"], "activate": invocation["activate"]] as [String: ActionValue?]).compactMapValues { $0 })
+            AppActions.newWorkspace(context.services, asNew)
         }
         bind("space.rename") { invocation in
             let room = try context.room(invocation)

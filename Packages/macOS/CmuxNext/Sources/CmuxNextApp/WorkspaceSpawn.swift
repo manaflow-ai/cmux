@@ -77,7 +77,7 @@ struct WorkspaceSpawner {
         return {
             do {
                 return try await WorkspaceLanes.shared.create(key, window: windowID, close: { id in
-                    let terminals = services.workspace(id: id).map { WorkspaceClose.closing($0, on: daemon) } ?? []
+                    let terminals = services.workspace(id: id).map { WorkspaceClose.closing($0, on: daemon) } ?? []; _ = windows.createFailed(id, CancellationError()) // closed at its press: no window waits for it
                     _ = await daemon.failure("close-workspace") { connection in
                         try await WorkspaceClose.close(WorkspaceKey(rawValue: id), terminals: terminals, on: connection)
                     }

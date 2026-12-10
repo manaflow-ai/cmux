@@ -48,7 +48,7 @@ final class WindowManager {
     /// A refused record is logged and counted, not shown (the person cannot act on it).
     private(set) lazy var sessionRegistrar = SessionRegistrar(machines: services.machines)
     /// New workspaces windows asked for before the daemon reported them (`WorkspaceClaims`).
-    var claims = WorkspaceClaims()
+    var claims = WorkspaceClaims() { didSet { services.remoteSpaces.coordinator.firstWorkspaces.claimsChanged { [weak self] in self?.claims.awaits($0, in: $1) == true } } }
     /// Switcher hidden (#48355): a workspace moved into a window on another space, selected there once its pin shows it while the
     /// window still shows what it showed at the move (`since`) or that workspace: a pick made since wins.
     var pinSelections: [String: (window: String, since: String?)] = [:]

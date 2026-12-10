@@ -52,8 +52,7 @@ extension WindowManager {
             state.enterProfile(profile)
             recordSaver.stateDidChange(state)
             guard let daemon = services.remoteSpaces.coordinator.daemonOrWait(for: profile, windowID: state.id) else { return }
-            let create = startWorkspace(WorkspaceSpawn(newTabPage: opensNewTabPage), on: daemon, into: state.id)
-            Task { _ = try? await create() } // a failure releases the claim (`createFailed`)
+            services.remoteSpaces.coordinator.firstWorkspaces.start(space: profile, windowID: state.id, on: daemon) { startWorkspace(WorkspaceSpawn(newTabPage: opensNewTabPage), on: daemon, into: state.id) }
             return
         }
         let remembered = state.profileWorkspaces[profile].flatMap { visible.contains($0) ? $0 : nil }
