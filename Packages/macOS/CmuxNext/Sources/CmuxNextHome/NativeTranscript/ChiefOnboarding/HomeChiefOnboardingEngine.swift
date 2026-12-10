@@ -32,18 +32,18 @@ public struct HomeChiefOnboardingEngine: Sendable, Equatable {
 
     /// Antigravity's acpmux harness id (acpmux `discover`: `agy` on PATH).
     public static let antigravity = "antigravity"
-    /// Particle-1's: acpmux's built-in cmux models harness (`CMUX_MODELS_PROFILE`), which starts on Particle-1.
-    public static let particle = "cmux"
+    /// OpenCode's acpmux harness id (acpmux `discover`: `opencode acp`, signed in with an OpenCode key).
+    public static let opencode = "opencode"
 
-    /// The harness cards the step offers, in the lab's order (outputs/2026-12-07-chief-onboarding): Claude (the
-    /// default), Codex, Antigravity and Particle-1 (free). A harness this Mac lacks still shows; picking it reports
-    /// why it did not take.
+    /// The harness cards the step offers, in the lab's order (outputs/2026-12-09-chief-onboarding-harnesses): Claude
+    /// (the default), Codex, Antigravity and OpenCode. A harness this Mac lacks still shows; picking it reports why it
+    /// did not take.
     public static var offered: [Harness] {
         [
             Harness(id: ChiefBackend.claude.id, title: ChiefBackend.claude.title, isDefault: true),
             Harness(id: ChiefBackend.codex.id, title: ChiefBackend.codex.title, isDefault: false),
             Harness(id: antigravity, title: HomeChiefOnboardingStrings.antigravity, isDefault: false),
-            Harness(id: particle, title: HomeChiefOnboardingStrings.particle, isDefault: false),
+            Harness(id: opencode, title: HomeChiefOnboardingStrings.opencode, isDefault: false),
         ]
     }
 

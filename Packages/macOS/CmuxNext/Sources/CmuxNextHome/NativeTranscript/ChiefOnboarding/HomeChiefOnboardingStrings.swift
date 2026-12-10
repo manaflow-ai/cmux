@@ -69,7 +69,7 @@ enum HomeChiefOnboardingStrings {
     /// A typed answer on the harness step that names no harness.
     static var harnessUnknown: String {
         String(localized: "home.chiefOnboarding.harness.unknown",
-               defaultValue: "Reply with Claude, Codex, Antigravity or Particle-1, or tap a card below.", bundle: .localizedModule)
+               defaultValue: "Reply with Claude, Codex, Antigravity or OpenCode, or tap a card below.", bundle: .localizedModule)
     }
 
     // What Chief does (the first step).
@@ -98,8 +98,8 @@ enum HomeChiefOnboardingStrings {
         case HomeChiefOnboardingEngine.antigravity:
             String(localized: "home.chiefOnboarding.harness.antigravity", defaultValue: "Runs on this Mac with your Google account.",
                    bundle: .localizedModule)
-        case HomeChiefOnboardingEngine.particle:
-            String(localized: "home.chiefOnboarding.harness.particle", defaultValue: "Free hosted inference. Non-ZDR, shared for training.",
+        case HomeChiefOnboardingEngine.opencode:
+            String(localized: "home.chiefOnboarding.harness.opencode", defaultValue: "Runs on this Mac with your OpenCode key.",
                    bundle: .localizedModule)
         case ChiefBackend.muse.id:
             String(localized: "home.chiefOnboarding.harness.muse", defaultValue: "Runs on this Mac with your Muse sign-in.", bundle: .localizedModule)
@@ -109,18 +109,7 @@ enum HomeChiefOnboardingStrings {
         }
     }
     static var antigravity: String { String(localized: "home.chiefOnboarding.harness.antigravity.title", defaultValue: "Antigravity", bundle: .localizedModule) }
-    static var particle: String { String(localized: "home.chiefOnboarding.harness.particle.title", defaultValue: "Particle-1", bundle: .localizedModule) }
-    static var freeTag: String { String(localized: "home.chiefOnboarding.harness.free", defaultValue: "Free", bundle: .localizedModule) }
-    /// Particle-1's model, as the person's answer names it.
-    static var particleModel: String { String(localized: "home.chiefOnboarding.harness.particle.model", defaultValue: "Non-ZDR", bundle: .localizedModule) }
-    /// The notice under the harness cards while Particle-1 is picked: its title, in bold, then its line.
-    static var particleNoticeTitle: String {
-        String(localized: "home.chiefOnboarding.harness.particle.noticeTitle", defaultValue: "Free non-ZDR inference.", bundle: .localizedModule)
-    }
-    static var particleNotice: String {
-        String(localized: "home.chiefOnboarding.harness.particle.notice",
-               defaultValue: "Particle may retain prompts, files and outputs for training. Switch harnesses any time.", bundle: .localizedModule)
-    }
+    static var opencode: String { String(localized: "home.chiefOnboarding.harness.opencode.title", defaultValue: "OpenCode", bundle: .localizedModule) }
     static var defaultTag: String { String(localized: "home.chiefOnboarding.harness.default", defaultValue: "Default", bundle: .localizedModule) }
     static var model: String { String(localized: "home.chiefOnboarding.model", defaultValue: "Model", bundle: .localizedModule) }
     static var effort: String { String(localized: "home.chiefOnboarding.effort", defaultValue: "Effort", bundle: .localizedModule) }

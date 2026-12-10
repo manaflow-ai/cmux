@@ -32,8 +32,6 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
     let back = HomeChiefOnboardingButton(style: .secondary, title: HomeChiefOnboardingStrings.back)
     let skip = HomeChiefOnboardingButton(style: .quiet, title: HomeChiefOnboardingStrings.skip)
     // The harness step.
-    /// Particle-1's notice, while it is picked.
-    let notice = HomeChiefOnboardingNotice()
     let modelLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.model)
     let modelPopup = HomeChiefOnboardingPopup()
     let effortLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.effort)
@@ -63,7 +61,7 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
 
     /// The harness step's views other than its cards.
     var harnessViews: [NSView] {
-        [notice, modelLabel, modelPopup, effortLabel, effortSegments, autoRouteLabel, autoRouteDetail, autoRouteSwitch]
+        [modelLabel, modelPopup, effortLabel, effortSegments, autoRouteLabel, autoRouteDetail, autoRouteSwitch]
     }
     /// The customize step's views.
     var customizeViews: [NSView] { [avatar, nameFieldBox, nameField, permissionsLabel, modeSegments, modeHint] }
@@ -160,7 +158,6 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
         let engine = state.engine
         for view in harnessViews { view.isHidden = !shown }
         showNote(shown ? engine?.note : nil)
-        notice.isHidden = !shown || engine?.harness != HomeChiefOnboardingEngine.particle
         let busy = engine?.busy ?? true
         for tile in tiles {
             tile.isOn = tile.id == engine?.harness
@@ -215,10 +212,9 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
         case .harness:
             let harnesses = state.engine?.harnesses ?? HomeChiefOnboardingEngine.offered
             tiles = harnesses.map { harness in
-                let free = harness.id == HomeChiefOnboardingEngine.particle
-                let tag = harness.isDefault ? HomeChiefOnboardingStrings.defaultTag : free ? HomeChiefOnboardingStrings.freeTag : nil
+                let tag = harness.isDefault ? HomeChiefOnboardingStrings.defaultTag : nil
                 let tile = HomeChiefOnboardingHarnessTile(id: harness.id, title: harness.title,
-                                                          detail: HomeChiefOnboardingStrings.harnessDetail(harness.id), tag: tag, free: free)
+                                                          detail: HomeChiefOnboardingStrings.harnessDetail(harness.id), tag: tag)
                 tile.onClick = { [weak self] in self?.onAction(.harness(harness.id)) }
                 return tile
             }
@@ -282,7 +278,6 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
         guard self.scale != scale else { return }
         self.scale = scale
         for view in [bubble, askBubble, noteBubble] + history.flatMap(\.views) + retries.flatMap(\.views) { view.applyScale(scale) }
-        notice.applyScale(scale)
         for button in [skip, back, primary] { button.applyScale(scale) }
         for row in features { row.applyScale(scale) }
         for tile in tiles { tile.applyScale(scale) }

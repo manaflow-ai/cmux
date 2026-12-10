@@ -65,12 +65,11 @@ extension HomeChiefOnboardingCard {
         }
     }
 
-    /// The model as the answer names it: Particle-1's "Non-ZDR", else the popup's title ("Opus 5.5"). Only a
+    /// The model as the answer names it: the popup's title ("Opus 5.5"). Only a
     /// "Default (Opus 5.5)" item (a pinned FFI older than the standing rows) is cut to "Opus 5.5", so a model
     /// named "Opus (1M context)" keeps its name.
     static func shortModel(_ engine: HomeChiefOnboardingEngine?) -> String {
         guard let engine else { return "" }
-        if engine.harness == HomeChiefOnboardingEngine.particle { return HomeChiefOnboardingStrings.particleModel }
         let title = engine.modelTitle
         if engine.model == nil, let open = title.firstIndex(of: "("), title.hasSuffix(")") {
             let inner = title[title.index(after: open)..<title.index(before: title.endIndex)]
@@ -110,12 +109,12 @@ extension HomeChiefOnboardingCard {
         return true
     }
 
-    /// The offered harness a typed answer names ("codex", "use particle", "Gemini"), nil for none. Whole
-    /// words only: "feel free" or "octopus" names no harness, so no answer picks Particle-1 by chance.
+    /// The offered harness a typed answer names ("codex", "use opencode", "Gemini"), nil for none. Whole
+    /// words only: "octopus" or "open the code" names no harness, so no answer picks one by chance.
     static func harness(named text: String) -> String? {
         let words = Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
         let names: [(id: String, words: [String])] = [
-            (HomeChiefOnboardingEngine.particle, ["particle"]),
+            (HomeChiefOnboardingEngine.opencode, ["opencode"]),
             (HomeChiefOnboardingEngine.antigravity, ["antigravity", "agy", "gemini", "google"]),
             (ChiefBackend.codex.id, ["codex", "openai", "gpt"]),
             (ChiefBackend.claude.id, ["claude", "anthropic", "opus", "sonnet"]),

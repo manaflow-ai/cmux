@@ -110,12 +110,6 @@ extension HomeChiefOnboardingCard {
                 }
                 y += rowHeight
             }
-            if !notice.isHidden {
-                y += 8 * s
-                let height = notice.height(for: inner)
-                place.append((notice, CGRect(x: x, y: y, width: inner, height: height)))
-                y += height
-            }
             y += Self.sectionPad * s
             if !modelPopup.isHidden {
                 line(y)

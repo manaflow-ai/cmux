@@ -4,7 +4,7 @@ import CmuxNextDesign
 
 /// One harness on Meet Chief's harness step, as the lab's `.harness-card`: 8 by 10 points of padding, a 10 point
 /// radius on the inset fill with a hairline; the harness's mark in a 20 point tile, its name (13, semibold: the type scale's step for the lab's 12.5), a tag
-/// (Default, or Free in green), a radio mark at the end, and one line under them (11). The picked one sits on
+/// (Default), a radio mark at the end, and one line under them (11). The picked one sits on
 /// the selection fill with a lit ring. A click picks it.
 final class HomeChiefOnboardingHarnessTile: NSView {
     let id: String
@@ -33,8 +33,6 @@ final class HomeChiefOnboardingHarnessTile: NSView {
         }
     }
     var isEnabled = true { didSet { alphaValue = isEnabled ? 1 : 0.5; setAccessibilityEnabled(isEnabled) } }
-    /// Free: the tag reads in the lab's green.
-    private let freeTag: Bool
 
     static let padX: CGFloat = 10
     static let padY: CGFloat = 8
@@ -45,9 +43,8 @@ final class HomeChiefOnboardingHarnessTile: NSView {
     static let rowGap: CGFloat = 3
     static let labelInset: CGFloat = 2
 
-    init(id: String, title text: String, detail line: String?, tag tagText: String?, free: Bool = false) {
+    init(id: String, title text: String, detail line: String?, tag tagText: String?) {
         self.id = id
-        freeTag = free
         super.init(frame: .zero)
         wantsLayer = true
         markTile.wantsLayer = true
@@ -80,7 +77,7 @@ final class HomeChiefOnboardingHarnessTile: NSView {
     /// The harness's mark, filling its 13 point box as the lab's SVG does: in the brand's colours for `dark` or
     /// light surfaces, or a template the tile tints.
     static func markImage(for id: String, dark: Bool) -> NSImage? {
-        let brandID: AgentBrandID? = id == HomeChiefOnboardingEngine.particle ? .particle : AgentBrandCatalog.brand(for: id)
+        let brandID = AgentBrandCatalog.brand(for: id)
         guard let brandID, let spec = AgentBrandCatalog.spec(for: brandID)?.variant(forPointSize: Double(markGlyph)) else {
             return NSImage(systemSymbolName: "sparkle", accessibilityDescription: nil)
         }
@@ -103,7 +100,7 @@ final class HomeChiefOnboardingHarnessTile: NSView {
         layer?.cornerRadius = Self.radius * scale
         markTile.layer?.cornerRadius = 5 * scale
         title.font = .systemFont(ofSize: TypeScale.Base.body * scale, weight: TypeScale.emphasis)
-        tagLabel.font = .systemFont(ofSize: TypeScale.Base.caption * scale, weight: freeTag ? TypeScale.emphasis : TypeScale.regular)
+        tagLabel.font = .systemFont(ofSize: TypeScale.Base.caption * scale, weight: TypeScale.regular)
         tagFill.layer?.cornerRadius = 4 * scale
         detail.font = .systemFont(ofSize: TypeScale.Base.caption * scale)
         needsLayout = true
@@ -117,8 +114,8 @@ final class HomeChiefOnboardingHarnessTile: NSView {
         mark.contentTintColor = ink.text
         title.textColor = ink.text
         detail.textColor = ink.secondary
-        tagLabel.textColor = freeTag ? ink.freeText : ink.secondary
-        tagFill.layer?.backgroundColor = (freeTag ? ink.freeFill : ink.insetStrong).cgColor
+        tagLabel.textColor = ink.secondary
+        tagFill.layer?.backgroundColor = ink.insetStrong.cgColor
         paint()
     }
 
