@@ -3928,6 +3928,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/server/connection_frame/*",
   "cmux-tui/crates/cmux-tui-core/src/server/message_writer/*",
   "cmux-tui/crates/cmux-tui-core/src/server/remote_relay/*",
+  "cmux-tui/crates/cmux-tui-core/src/server/takeover/*",
   "cmux-tui/crates/cmux-tui-core/src/server/tests/*",
   "cmux-tui/crates/cmux-tui-core/src/server/tests/list_request_counts/*",
   "cmux-tui/crates/cmux-tui-core/src/shell_integration/*",
