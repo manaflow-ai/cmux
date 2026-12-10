@@ -7072,6 +7072,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-handoff-reads-go-out-on-the-ci-pool-l7039.md
           GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          PREBUILT_APP_SHA256: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
+          PREBUILT_APP_SOURCE_SHA: ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
+          PREBUILT_APP_MANIFEST: ${{ needs.nightly-next-build.outputs.manifest || needs.nightly-next-prebuild.outputs.manifest }}
+          PREBUILT_APP_ARTIFACT_ID: ${{ needs.nightly-next-build.outputs.artifact_id || needs.nightly-next-prebuild.outputs.artifact_id || '1' }}
+          PREBUILT_APP_PROVIDER_DIGEST: ${{ needs.nightly-next-build.outputs.artifact_digest || needs.nightly-next-prebuild.outputs.artifact_digest || needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
+          CMUX_PRODUCT_CONTRACT: ${{ needs.nightly-next-build.outputs.contract || needs.nightly-next-prebuild.outputs.contract }}
+          CMUX_PRODUCT_SOURCE_REVISION: ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
+          CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
+          CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT: ${{ github.run_attempt }}
           # Why: docs/ci/nightly-workflow-notes/nightly-next-prebuild-vars-nightly-next-build-of.md
           NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
@@ -7611,6 +7620,13 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      app_sha256: ${{ steps.prebuild-pack.outputs.sha256 }}
+      source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
+      contract: ${{ steps.prebuild-pack.outputs.contract }}
+      manifest: ${{ steps.prebuild-pack.outputs.manifest }}
+      artifact_id: ${{ steps.up_app.outputs.artifact-id }}
+      artifact_digest: ${{ steps.up_app.outputs.artifact-digest }}
     env: *one-env
     steps: &prebuild-steps
       # The overlay runs once, after the warm checkout (tests/test_nightly_overlay_after_warm_checkout.py); it reads no secret.
@@ -7705,6 +7721,7 @@ jobs:
         run: bash scripts/ci/nightly-steps/prebuild-pack.sh
       - name: Upload the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
+        id: up_app
         uses: *a-upload
         with:
           name: cmux-nightly-prebuilt-app-${{ github.run_id }}
@@ -7712,6 +7729,18 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
+      - name: Seed the direct LAN handoff
+        if: ${{ !env.LEFT_SLOT && steps.up_app.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          ARTIFACT_ID: ${{ steps.up_app.outputs.artifact-id || '1' }}
+          ARTIFACT_PROVIDER_DIGEST: ${{ steps.up_app.outputs.artifact-digest || steps.prebuild-pack.outputs.sha256 }}
+          EXPECTED_SHA256: ${{ steps.prebuild-pack.outputs.sha256 }}
+          CMUX_PRODUCT_CONTRACT: ${{ steps.prebuild-pack.outputs.contract }}
+          CMUX_PRODUCT_SOURCE_REVISION: ${{ steps.prebuild-pack.outputs.source_sha }}
+          CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
+          CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: python3 scripts/ci/node_product_cache.py seed-nightly prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-build-off-signer.md
   # The build half of the signer split: docs/ci/nightly-workflow-notes/2026-12-09-nightly-next-signer-split.md
@@ -7729,6 +7758,13 @@ jobs:
     outputs:
       app_sha256: ${{ steps.prebuild-pack.outputs.sha256 }}
       source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
+    outputs:
+      app_sha256: ${{ steps.prebuild-pack.outputs.sha256 }}
+      source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
+      contract: ${{ steps.prebuild-pack.outputs.contract }}
+      manifest: ${{ steps.prebuild-pack.outputs.manifest }}
+      artifact_id: ${{ steps.up_app.outputs.artifact-id }}
+      artifact_digest: ${{ steps.up_app.outputs.artifact-digest }}
     env: *one-env
     steps: *prebuild-steps
 
