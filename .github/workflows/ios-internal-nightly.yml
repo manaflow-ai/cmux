@@ -206,7 +206,7 @@ jobs:
           set -euo pipefail
           # macOS has no coreutils timeout (run 46372386099 on glaeda-5: "timeout:
           # command not found", so every fetch failed at once); perl's alarm bounds it.
-          command -v timeout >/dev/null || timeout() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
+          command -v timeout >/dev/null || timeout() { perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$@"; }
           mirror="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           if [[ -L "$mirror" || -L "$mirror/objects" || ! -d "$mirror/objects" ||
                 ! -f "$mirror/HEAD" || ! -f "$mirror/glaeda-verified" ||
@@ -238,7 +238,7 @@ jobs:
             fetched=""
             for wait in 0 5; do
               sleep "$wait"
-              if perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 45 "${gh[@]}" fetch --no-tags --no-recurse-submodules \
+              if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 45 "${gh[@]}" fetch --no-tags --no-recurse-submodules \
                    --depth=1 --filter=blob:none origin "$SHA"; then
                 fetched=1
                 break
@@ -249,7 +249,7 @@ jobs:
             trap 'rm -f "$alternates"' EXIT
             printf '%s\n' "$(cd "$mirror/objects" && pwd -P)" > "$alternates"
             # Blobs in the mirror resolve locally; GitHub sends only the rest.
-            perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 100 "${gh[@]}" checkout -q --detach "$SHA"
+            perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 100 "${gh[@]}" checkout -q --detach "$SHA"
             needed=$(git ls-files -s -t | awk '$1 == "H" && $2 != "160000" { print $3 }' | sort -u)
             rm -f "$alternates"
             # Copy the checked-out blobs the mirror holds into this job's pack.
@@ -286,7 +286,7 @@ jobs:
           set -euo pipefail
           # macOS has no coreutils timeout (run 46372386099 on glaeda-5: "timeout:
           # command not found", so every fetch failed at once); perl's alarm bounds it.
-          command -v timeout >/dev/null || timeout() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
+          command -v timeout >/dev/null || timeout() { perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$@"; }
           src="$GITHUB_WORKSPACE/${{ steps.source.outputs.remote }}"
           cd "$src"
           git init -q .
@@ -299,7 +299,7 @@ jobs:
               echo "::warning::fetch of $SHA stalled or failed; asking again in $wait s"
               sleep "$wait"
             fi
-            if perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 600 git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
+            if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
                  -c "http.https://github.com/.extraheader=$auth" \
                  fetch --no-tags --prune --no-recurse-submodules --depth=1 --filter=blob:none origin "$SHA"; then
               fetched=1

@@ -68,6 +68,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       - name: Validate submodule gitlinks move forward only
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -127,6 +133,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       # A persistent cmux-linux host reuses its workspace: drop the submodule checkouts a
       # previous job left there. Only on a self-hosted runner: never in a checkout run_ci_guards.py runs locally.
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -153,6 +165,19 @@ jobs:
       - name: Validate workflow files stay under GitHub's size limit
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_workflow_file_size.py
+
+      # cmux#78428 moved a .publish-tooling restore after nightly.yml's publish-ref checkout; this PR was green and
+      # cmux-infra main guards then went red on this same check for an hour (08:25-09:32Z 2026-12-10), holding ci-stable.
+      # The checker comes from the ci-stable overlay (cmux-infra cmux/scripts/ci/live_ref_steps.py, cmux-infra#4341),
+      # so a workflow change that drops the live-ref step goes red here, on the PR that makes it.
+      - name: Wired workflows carry the live-ref step after every checkout (ci-stable live_ref_steps.py --check)
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: |
+          if [ ! -f scripts/ci/live_ref_steps.py ]; then
+            echo "::warning::scripts/ci/live_ref_steps.py is not in the ci-stable overlay yet (cmux-infra#4341); check skipped"
+            exit 0
+          fi
+          python3 -IB scripts/ci/live_ref_steps.py --check .github/workflows/*.yml
 
       - name: Validate Swift incremental diagnostics tooling
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -765,6 +790,7 @@ jobs:
           python3 tests/test_nightly_next_signer_pick.py
           python3 tests/test_macos_cross_builds_have_go.py
           python3 tests/test_nightly_job_sdkroot.py
+          python3 tests/test_nightly_job_budget_covers_overlay.py
 
       - name: Validate the CEF shim C++ tests run without a Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}

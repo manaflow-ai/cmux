@@ -800,8 +800,8 @@ jobs:
           key="$({ clang-19 --version | head -1; ld.lld-19 --version; zig version; echo "sdk $XC_SDK_VERSION"; } | sha256sum | cut -c1-16)"
           { echo "sdk=$XC_SDK_VERSION"; echo "key=$key"; } >> "$GITHUB_OUTPUT"
 
-      # Warm start for the shipped fat-LTO legs on feat-cmux-next pushes (both musl targets and
-      # the macOS targets built on Linux): the previous build's whole target dir and cargo
+      # Warm start for the shipped fat-LTO legs on feat-cmux-next pushes and queued dispatches
+      # (both musl targets and the macOS targets built on Linux): the previous build's whole target dir and cargo
       # registry on a Blacksmith sticky disk, one per target, as the machine channel's thin legs
       # below, under keys of their own so fat and thin objects never mix. The rust-cache entry
       # these legs restored held dependency builds only: every build recompiled 98-138 workspace
@@ -815,7 +815,7 @@ jobs:
       # Keys are literal (tests/test_ci_testbox_broker_guard.py): one step per target.
       - name: Mount the warm shipped target (feat-cmux-next, fat, x86_64 musl)
         id: fat-warm-x86_64
-        if: ${{ (inputs.lto != 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'x86_64-unknown-linux-musl' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
+        if: ${{ (inputs.lto != 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'x86_64-unknown-linux-musl' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
@@ -825,7 +825,7 @@ jobs:
 
       - name: Mount the warm shipped target (feat-cmux-next, fat, aarch64 musl)
         id: fat-warm-aarch64
-        if: ${{ (inputs.lto != 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-unknown-linux-musl' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
+        if: ${{ (inputs.lto != 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-unknown-linux-musl' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
@@ -1182,7 +1182,7 @@ jobs:
           # then write) when they are missing: each group gets its own copy.
           zb() { echo "CARGO_ZIGBUILD_CACHE_DIR=$RUNNER_TEMP/cargo-zigbuild-$1 cargo zigbuild$profile --release --locked --target $t"; }
           # Start from the mounted warm target (thin: the machine channel's disk; fat: the shipped
-          # legs' disk, mounted on feat-cmux-next pushes only). "Record the warm target", after
+          # legs' disk, mounted on feat-cmux-next pushes and queued dispatches). "Record the warm target", after
           # "Stage binary", prunes and records it, never this step: run on exit here, the prune
           # removed target/<triple> before staging read it. Without a mounted disk restore does
           # nothing.

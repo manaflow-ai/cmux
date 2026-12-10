@@ -436,14 +436,22 @@ jobs:
           # Build at light class first, so the M4 Pro's exclusive hold covers only the measuring
           # (split-spring.sh CMUX_MEASURE_PHASE). Only a client that knows the flag sends it.
           build_first=()
-          [[ "$("$client" run --help 2>/dev/null || true)" == *--build-first* ]] && build_first=(--build-first)
+          usage="$("$client" run --help 2>/dev/null || true)"
+          [[ "$usage" == *--build-first* ]] && build_first=(--build-first)
+          # The Stable candidate's own gate asks the build fleet's base-verdict class (cmuxterm-hq
+          # build-fleet/cmd/controller/base_verdict.go), as fleet-compile-check.yml does. At the default
+          # agent rank, its build-first light phase sat queued for the whole 3 h with no worker taking it
+          # (run 48504241149, step cf45ea6c1f4d8be299d42a3c, 2026-12-10), so perf-budgets went red.
+          priority=()
+          [[ "$usage" == *base-verdict* && "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && priority=(--priority base-verdict)
+          echo "request class: ${priority[1]:-agent}"
           # Attempt 1 may wait 3 h for an idle M4 Pro; a retry after a fault gets 1 h (fits the job's 600 min).
           for n in 1 2 3; do
             status=0
             queue=$([ "$n" = 1 ] && echo 10800 || echo 3600)
             "$client" run --class exclusive --measurement --script scripts/measure/split-spring.sh --ref "$COMMIT" \
               --label measure --label macos-27 --label ram48 --label cmux --key "$KEY-$n" \
-              ${build_first[@]+"${build_first[@]}"} --artifact artifacts/split-spring/report.json \
+              ${build_first[@]+"${build_first[@]}"} ${priority[@]+"${priority[@]}"} --artifact artifacts/split-spring/report.json \
               --arg=--suite=budgets --arg=--gate --arg=--profile --arg=--vdisplay=120 \
               --timeout 7200 --queue-timeout "$queue" 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
             case "$status" in
