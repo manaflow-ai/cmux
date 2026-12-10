@@ -1,10 +1,13 @@
+import AppKit
+@testable import CmuxNextApp
 import CmuxNextLayout
+import CmuxNextTabs
 import Testing
 
-/// Cmd-W on a dock's last tab (Austin 2026-12-10): the dock stays with its empty screen, Cmd-W on that empty screen
-/// hides the dock, and a docked workspace that closes hands the window back to its stage, never the sidebar's first
-/// unpinned row (`WindowDocks+Close`, applied by `DockLastTabClose` and `InstantClose`).
-@Suite
+/// The dock never closes by itself (Austin 2026-12-10): its last tab closing leaves it on the empty Dock page, a dock
+/// that does close hands the window back to its stage (never the sidebar's first unpinned row), and the empty Dock
+/// page offers New Chat and New Terminal and says which keys hide the dock.
+@MainActor @Suite
 struct DockLastTabCloseTests {
     private func docks(right: String = "ws-dock", hidden: Bool = false) -> WindowDocks {
         var docks = WindowDocks()
@@ -12,32 +15,22 @@ struct DockLastTabCloseTests {
         return docks
     }
 
-    @Test func aSidebarWorkspaceStillClosesWithItsLastTab() {
-        #expect(docks().lastTabClose(of: "ws-app", onlyComposers: false) == .closeWorkspace)
-        #expect(docks().lastTabClose(of: "ws-app", onlyComposers: true) == .closeWorkspace)
-        #expect(WindowDocks().lastTabClose(of: "ws-app", onlyComposers: false) == .closeWorkspace)
+    // MARK: Cmd-W on the last tab
+
+    @Test func theDocksLastTabClosesOnlyThatTabLikeHomes() {
+        // `CloseUndoToasts` passes `home: true` for a docked workspace: closing its last tab is a pane close, not
+        // Close Workspace; the workspace stays (empty) and shows the empty Dock page.
+        let docked = docks().isDocked("ws-dock")
+        #expect(TabCloseKind(panes: [(closing: true, empties: true)], home: docked) == .panes)
+        #expect(TabCloseKind(panes: [(closing: true, empties: true)], home: docks().isDocked("ws-app")) == .workspace,
+                "a sidebar workspace still closes with its last tab")
+        #expect(TabCloseKind(panes: [(closing: true, empties: true)], home: docks(hidden: true).isDocked("ws-dock")) == .panes,
+                "a hidden dock's last tab (closed from the CLI) keeps the dock too")
     }
 
-    @Test func theDocksLastTabKeepsTheDockWithItsComposer() {
-        #expect(docks().lastTabClose(of: "ws-dock", onlyComposers: false) == .keepWithComposer)
-        // Hidden or not, a docked workspace is never closed by its last tab (the CLI can close a hidden dock's tab).
-        #expect(docks(hidden: true).lastTabClose(of: "ws-dock", onlyComposers: false) == .keepWithComposer)
-    }
-
-    @Test func closingTheDocksEmptyScreenHidesTheDock() {
-        #expect(docks().lastTabClose(of: "ws-dock", onlyComposers: true) == .hideDock(.right))
-        var left = WindowDocks()
-        _ = left.dock("ws-left", at: .left)
-        #expect(left.lastTabClose(of: "ws-left", onlyComposers: true) == .hideDock(.left))
-    }
-
-    @Test func aHiddenDocksEmptyScreenClosedFromTheCLIChangesNothing() {
-        // Hiding again would be a toggle, which shows it: a hidden dock's empty screen stays as it is.
-        #expect(docks(hidden: true).lastTabClose(of: "ws-dock", onlyComposers: true) == .keepAsIs)
-    }
+    // MARK: A dock that closes returns to the stage
 
     @Test func closingTheShownDockReturnsToTheStageNotTheFirstUnpinnedRow() {
-        // The sidebar lists ws-pinned, ws-first-unpinned, ws-app (the stage), ws-dock; the dock has the focus.
         let listed = ["ws-pinned", "ws-first-unpinned", "ws-app", "ws-dock"]
         let pick = docks().successor(closing: ["ws-dock"], shown: "ws-dock", previous: "ws-app",
                                      recency: ["ws-dock", "ws-first-unpinned", "ws-app"], listed: listed)
@@ -58,15 +51,44 @@ struct DockLastTabCloseTests {
 
     @Test func anUndockedOrUnshownCloseLeavesTheSidebarRuleInCharge() {
         let listed = ["ws-app", "ws-other", "ws-dock"]
-        // The stage closes: the sidebar's neighbor rule decides (nil).
         #expect(docks().successor(closing: ["ws-app"], shown: "ws-app", previous: "ws-app", recency: [], listed: listed) == nil)
-        // The dock closes while the stage shows: nothing to repair.
         #expect(docks().successor(closing: ["ws-dock"], shown: "ws-app", previous: "ws-app", recency: [], listed: listed) == nil)
-        // No dock at all.
         #expect(WindowDocks().successor(closing: ["ws-app"], shown: "ws-app", previous: nil, recency: [], listed: listed) == nil)
     }
 
     @Test func theDockAloneLeavesNoStage() {
         #expect(docks().successor(closing: ["ws-dock"], shown: "ws-dock", previous: nil, recency: [], listed: ["ws-dock"]) == nil)
+    }
+
+    // MARK: The empty Dock page
+
+    @Test func theEmptyDockPageOffersAChatATerminalAndTheDocsAndShowsTheHideShortcut() throws {
+        var chats = 0, terminals = 0, docs = 0
+        let page = DockEmptyView { terminal in if terminal { terminals += 1 } else { chats += 1 } }
+        page.frame = NSRect(x: 0, y: 0, width: 320, height: 600)
+        page.onDocs = { docs += 1 }
+        #expect(DockEmptyView.docsURL?.absoluteString == "https://cmux.com/docs/dock")
+        page.hideShortcut = "⌥⌘B"
+        page.layoutSubtreeIfNeeded()
+
+        let buttons = Self.all(NSButton.self, in: page)
+        let chat = try #require(buttons.first { $0.title == "New Chat" })
+        let terminal = try #require(buttons.first { $0.title == "New Terminal" })
+        let docsButton = try #require(buttons.first { $0.title == "Dock Docs" })
+        #expect(chat.keyEquivalent == "\r", "New Chat is the default: Return opens the composer")
+        chat.performClick(nil)
+        terminal.performClick(nil)
+        docsButton.performClick(nil)
+        #expect((chats, terminals, docs) == (1, 1, 1))
+
+        let labels = Self.all(NSTextField.self, in: page).filter { !$0.isHidden }.map(\.stringValue)
+        #expect(labels.contains("Nothing in the Dock"))
+        #expect(labels.contains("⌥⌘B hides the Dock"), "the page says how to hide the dock: Cmd-W never does")
+        page.hideShortcut = nil
+        #expect(!Self.all(NSTextField.self, in: page).filter { !$0.isHidden }.map(\.stringValue).contains { $0.contains("hides") })
+    }
+
+    private static func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        view.subviews.flatMap { child in ((child as? T).map { [$0] } ?? []) + all(type, in: child) }
     }
 }

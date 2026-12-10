@@ -59,6 +59,15 @@ public final class EmptyWorkspaceRepair {
     @ObservationIgnored public var cause: @MainActor (WorkspaceKey) async -> EmptiedWorkspaceCause
     /// Whether commands can run now. Tests replace it.
     @ObservationIgnored public var canCreate: @MainActor () -> Bool
+    /// Whether `key` stays empty on purpose: a window's dock, which shows its empty Dock page instead of closing
+    /// or getting a tab by itself (Austin 2026-12-10). The App sets it; nothing stays empty by default.
+    @ObservationIgnored public var keepsEmpty: @MainActor (WorkspaceKey) -> Bool = { _ in false }
+
+    /// This repair with ``keepsEmpty`` set (for a stored property's initializer).
+    public func keepingEmpty(_ rule: @escaping @MainActor (WorkspaceKey) -> Bool) -> EmptyWorkspaceRepair {
+        keepsEmpty = rule
+        return self
+    }
     public private(set) var states: [WorkspaceKey: FirstTerminal] = [:]
     /// Why a workspace's first terminal failed, until a pane shows or New.
     private(set) var failures: [WorkspaceKey: String] = [:]
@@ -256,6 +265,8 @@ public final class EmptyWorkspaceRepair {
     /// else owns it. Returns whether `key` is (being) closed.
     @discardableResult
     private func closeIfEmptied(_ key: WorkspaceKey) -> Bool {
+        // A dock kept empty: neither closed nor filled (`check` reads true as "owned", so it opens no tab either).
+        if keepsEmpty(key) { populated[key] = nil; return true }
         guard populated[key] == epoch(), states[key] == nil else { return states[key] == .closing }
         // Disconnected: the next change this repair sees tries again.
         guard canCreate() else { retries.insert(key); return false }
@@ -333,10 +344,11 @@ public final class EmptyWorkspaceRepair {
     /// Creates the first tab after an explicit New action.
     /// The state claim makes repeated key presses idempotent while the daemon
     /// delta is still in flight.
-    public func createFirstTab(_ key: WorkspaceKey, created: @escaping @MainActor (SurfaceID) -> Void = { _ in }) {
+    /// `terminal`: a terminal (the empty Dock page's New Terminal), not the chat page.
+    public func createFirstTab(_ key: WorkspaceKey, terminal: Bool = false, created: @escaping @MainActor (SurfaceID) -> Void = { _ in }) {
         guard states[key] == nil, canCreate() else { return }
         clearFailure(key)
-        createTab(key, create: createFirst ?? create, created: created)
+        createTab(key, create: terminal ? create : createFirst ?? create, created: created)
     }
 
     private func createTab(_ key: WorkspaceKey, create: @escaping @MainActor (WorkspaceKey) async throws -> SurfaceID?,

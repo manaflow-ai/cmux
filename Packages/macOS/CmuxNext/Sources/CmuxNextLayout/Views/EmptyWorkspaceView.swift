@@ -1,5 +1,5 @@
-import AppKit
-import CmuxNextDesign
+public import AppKit
+public import CmuxNextDesign
 
 /// The empty state of a workspace with no pane: a blank page, no wordmark or title. On this Mac a new
 /// one opens its composer instead (`EmptyWorkspaceRepair.check`, `opensFirstTab`). A failed first
@@ -7,27 +7,27 @@ import CmuxNextDesign
 /// With no pane there is no tab strip, so its top row is titlebar space: a
 /// press there moves the window (Leo, 2026-11-03: "i also can't drag from
 /// this top area at all").
-final class EmptyWorkspaceView: NSView, TitlebarPressDeciding {
-    var onNew: (() -> Void)?
+public final class EmptyWorkspaceView: NSView, TitlebarPressDeciding {
+    public var onNew: (() -> Void)?
     /// Why the workspace's first terminal did not start; nil hides the line.
-    var failure: String? {
+    public var failure: String? {
         didSet {
             guard failure != oldValue else { return }
-            detailLabel.stringValue = failure.map(EmptyWorkspaceStrings.failed) ?? ""
+            detailLabel.stringValue = failure.map(LayoutStrings.emptyWorkspaceFailed) ?? ""
             detailLabel.isHidden = failure == nil
         }
     }
 
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
 
-    override init(frame frameRect: NSRect) {
+    override public init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
         build()
     }
 
-    convenience init(onNew: (() -> Void)? = nil) {
+    public convenience init(onNew: (() -> Void)? = nil) {
         self.init(frame: .zero)
         self.onNew = onNew
     }
@@ -35,7 +35,7 @@ final class EmptyWorkspaceView: NSView, TitlebarPressDeciding {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override var acceptsFirstResponder: Bool { true }
+    override public var acceptsFirstResponder: Bool { true }
 
     private func build() {
         let detail = detailLabel
@@ -63,18 +63,18 @@ final class EmptyWorkspaceView: NSView, TitlebarPressDeciding {
 
     /// The failure line wraps to the view's width (at most 520 pt), so its
     /// height fits a narrow pane.
-    override func layout() {
+    override public func layout() {
         let width = min(520, max(0, bounds.width - 2 * Metrics.space6))
         if detailLabel.preferredMaxLayoutWidth != width { detailLabel.preferredMaxLayoutWidth = width }
         super.layout()
     }
 
-    override func viewDidChangeEffectiveAppearance() {
+    override public func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
     }
 
-    override func viewDidMoveToWindow() {
+    override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyColors()
     }
@@ -85,7 +85,7 @@ final class EmptyWorkspaceView: NSView, TitlebarPressDeciding {
         performWithTheme { detailLabel.textColor = Palette.textSecondary }
     }
 
-    override func keyDown(with event: NSEvent) {
+    override public func keyDown(with event: NSEvent) {
         if Self.isPlainReturn(event) {
             onNew?()
             return
@@ -93,7 +93,7 @@ final class EmptyWorkspaceView: NSView, TitlebarPressDeciding {
         super.keyDown(with: event)
     }
 
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    override public func performKeyEquivalent(with event: NSEvent) -> Bool {
         if Self.isPlainReturn(event) {
             onNew?()
             return true
@@ -102,7 +102,7 @@ final class EmptyWorkspaceView: NSView, TitlebarPressDeciding {
     }
 
     /// `TitlebarDragPolicy` asks only for points in the top row.
-    func titlebarPress(atWindowPoint windowPoint: CGPoint) -> TitlebarPress { .movesWindow }
+    public func titlebarPress(atWindowPoint windowPoint: CGPoint) -> TitlebarPress { .movesWindow }
 
     private static func isPlainReturn(_ event: NSEvent) -> Bool {
         (event.keyCode == 36 || event.keyCode == 76)
