@@ -1436,9 +1436,10 @@ jobs:
           if [ "${RUNNER_OS:-}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ]; then owned=1; fi
           if [ -n "$owned" ]; then
             if [ "${GLAEDA_JOB_CLAIM:-}" != exclusive ] && [ "${GLAEDA_JOB_CLAIM:-}" != reserved ]; then
-              echo "::error title=Signing runner::This owned Mac did not give the job the whole mini, so this job fails; Sparkle signing runs only on a trusted signing runner."
+              echo "::error title=Signing runner::This owned Mac did not give the job the whole mini, so this job fails; nightly signing runs only on a trusted signing runner, never on Blacksmith."
               exit 1
             fi
+            echo "claim=owned" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Checkout trusted delta tools
