@@ -330,31 +330,38 @@ func TestWebSocketRPCSessionScopedLeaseBlocksCrossSessionPTYOperations(t *testin
 		}
 	}
 
-	for _, req := range []rpcRequest{
-		{Method: "pty.write", Params: map[string]any{
+	notifications := []struct {
+		method string
+		params map[string]any
+	}{
+		{method: "pty.write", params: map[string]any{
 			"session_id": betaAttachment.sessionKey.sessionID, "attachment_id": betaAttachment.id,
 			"client_attachment_token": betaAttachment.clientToken,
 			"data_base64":             base64.StdEncoding.EncodeToString([]byte("blocked-notification")),
 		}},
-		{Method: "pty.resize", Params: map[string]any{
+		{method: "pty.resize", params: map[string]any{
 			"session_id": betaAttachment.sessionKey.sessionID, "attachment_id": betaAttachment.id,
 			"client_attachment_token": betaAttachment.clientToken,
 			"cols":                    100, "rows": 30,
 		}},
-	} {
-		payload, err := json.Marshal(req)
+	}
+	for _, notification := range notifications {
+		payload, err := json.Marshal(map[string]any{
+			"method": notification.method,
+			"params": notification.params,
+		})
 		if err != nil {
-			t.Fatalf("marshal %s notification: %v", req.Method, err)
+			t.Fatalf("marshal %s notification: %v", notification.method, err)
 		}
 		if err := conn.Write(ctx, websocket.MessageText, payload); err != nil {
-			t.Fatalf("write %s notification: %v", req.Method, err)
+			t.Fatalf("write %s notification: %v", notification.method, err)
 		}
 		event := readWSRPCFrame(t, ctx, conn)
 		if _, hasID := event["id"]; hasID {
-			t.Fatalf("%s notification returned a response: %v", req.Method, event)
+			t.Fatalf("%s notification returned a response: %v", notification.method, event)
 		}
 		if event["event"] != "pty.error" || event["error"] != "PTY session is outside the RPC lease scope" {
-			t.Fatalf("%s notification event = %v, want scoped pty.error", req.Method, event)
+			t.Fatalf("%s notification event = %v, want scoped pty.error", notification.method, event)
 		}
 	}
 	if hub.attachmentByID("beta", betaAttachment.id, betaAttachment.clientToken) == nil {
