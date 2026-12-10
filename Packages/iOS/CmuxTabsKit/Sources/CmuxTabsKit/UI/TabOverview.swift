@@ -333,7 +333,8 @@ struct TabOverview<Source: TabsDataSource>: View {
             if !parked || controlsInteractive || swipeInteractive || gridInteractive {
             Group {
                 Group {
-                    if selecting { selectControls } else { topControls }
+                    // A host bar draws the grid's More as its own item (`TabsView`'s isRequestingCloseAll).
+                    if selecting { selectControls } else if !(theme.metrics.hostBar && theme.metrics.barEdge == .top) { topControls }
                 }
                     .opacity(shown)
                     .allowsHitTesting(gridInteractive)
