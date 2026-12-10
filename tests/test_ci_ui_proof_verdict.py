@@ -714,6 +714,82 @@ class RouterTest(unittest.TestCase):
         self.assertIn("ui_proof_verdict.py gate", job["steps"][-1]["run"])
 
 
+class InfraLookTest(unittest.TestCase):
+    """A look that could not run for the fleet's own reasons (the display Mac's Screen Recording refused, the
+    controller's 503 or timeout) is no verdict on the change: its record says the look did not run and cmux/ui-proof
+    stays pending, never failure. cmux#78138 (2026-12-10): "LookError: screencapture -l5703: could not create image
+    from window" on a display Mac without Screen Recording posted a fail record and turned the gate red."""
+
+    SHOT = "LookError: screencapture -l5703: could not create image from window"
+    DOWN = "cmux-ci: controller unavailable, no verdict (infra): 15 tries over 577 s, last: TimeoutError: timed out"
+
+    def look(self, errors: list[str]) -> dict:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            (out / "after").mkdir()
+            (out / "receipt.json").write_text(json.dumps({"plan": {"layers": ["web"]}, "errors": errors}))
+            return u.build_record(out, repo="o/r", pr=7, head=HEAD)
+
+    def gate(self, rec: dict, pr: int = 78138) -> tuple[str, str]:
+        comment = {"author_association": "MEMBER", "body": proof_record.render(rec, u.summary(rec)),
+                   "created_at": "2026-12-10T03:00:00Z"}
+        found = proof_record.find([comment], rec["suite"], HEAD)
+        return u.verdict("web", "", {rec["suite"]: found}, [], pr)
+
+    def test_infra_reasons_are_the_fleets_not_the_changes(self) -> None:
+        for why in (self.SHOT, "could not create image from display",
+                    "window screenshot exit 1: The window server gave no image of the window",
+                    "Screen Recording is not granted for cmux NIGHTLY", "computer-use: screen_capture denied",
+                    self.DOWN, "hot-verify: controller answered HTTP 503", "the controller is restarting"):
+            with self.subTest(why=why):
+                self.assertTrue(u.infra_reason(why))
+        for why in ("boom", "step settings: text 'Agents' not found", "TypeError: x is undefined",
+                    "missing after/light.png (after/ has: none)", LookFailedTest.CANCELLED, ""):
+            with self.subTest(why=why):
+                self.assertEqual(u.infra_reason(why), "")
+
+    def test_an_infra_look_records_a_run_that_did_not_run(self) -> None:
+        for why in (self.SHOT, self.DOWN):
+            with self.subTest(why=why):
+                rec = self.look([why])
+                self.assertEqual(proof_record.problems(rec), [])
+                look = rec["runs"][0]
+                self.assertEqual(look["result"], "error")
+                self.assertTrue(look["reason"].startswith("infra: "))
+                self.assertIn(why[:40], look["note"])
+                text = u.summary(rec)
+                self.assertNotIn(": fail", text)
+                self.assertIn("did not run", text)
+
+    def test_an_infra_look_never_turns_the_gate_red(self) -> None:
+        for why in (self.SHOT, self.DOWN):
+            with self.subTest(why=why):
+                state, desc = self.gate(self.look([why]))
+                self.assertEqual(state, "pending")
+                # A LOOK_WAIT pending: the stale sweep still bounds it when no look comes.
+                self.assertTrue(desc.startswith(u.LOOK_WAIT))
+                self.assertIn("infra", desc)
+                self.assertIn(u.LOOK_CMD.format(pr=78138), desc)
+                self.assertLessEqual(len(desc), 140)
+
+    def test_a_product_error_beside_an_infra_one_still_fails(self) -> None:
+        rec = self.look([self.SHOT, "boom"])
+        self.assertEqual(rec["runs"][0]["result"], "fail")
+        self.assertEqual(self.gate(rec)[0], "failure")
+        self.assertEqual(self.gate(self.look(["boom"]))[0], "failure")
+
+    def test_a_look_that_could_not_run_for_infra_stays_pending(self) -> None:
+        for why in (self.DOWN, "controller answered HTTP 503", self.SHOT):
+            with self.subTest(why=why):
+                state, desc = u.look_failed(why, 7)
+                self.assertEqual(state, "pending")
+                self.assertTrue(desc.startswith(u.LOOK_WAIT))
+                self.assertIn(u.LOOK_CMD.format(pr=7), desc)
+                self.assertLessEqual(len(desc), 140)
+        # capacity is not an infra fault of one run: the bound's failure stands
+        self.assertEqual(u.look_failed(LookFailedTest.CANCELLED, 7)[0], "failure")
+
+
 class LookFailedTest(unittest.TestCase):
     """A look that could not run posts failure with its reason within a bound, never an endless pending
     (cmux#61289, #61543, #61546 sat pending 4 h+ on 2026-11-27 while each look was cancelled)."""
