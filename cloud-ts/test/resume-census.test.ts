@@ -33,7 +33,7 @@ async function until<T>(f: () => T | undefined | false | null, ms = 10_000): Pro
 /** A machine's agent the test plays: it answers pings, and a prompt with its turn_start after `turnMs`. */
 function fakeLink(c: Control, machineId: string, turnMs = 0) {
   const got: ToMachine[] = [];
-  const self = { got, alive: true, say: (_m: FromMachine) => {}, prompts: () => got.filter((m) => m.op === "session.prompt") };
+  const self = { got, alive: true, link: undefined as unknown as ReturnType<Control["onMachineOpen"]>, say: (_m: FromMachine) => {}, prompts: () => got.filter((m) => m.op === "session.prompt") };
   const link = c.onMachineOpen(machineId, (m) => {
     got.push(m);
     if (m.op === "ping" && self.alive) queueMicrotask(() => self.say({ op: "pong", at: m.at }));
@@ -42,21 +42,31 @@ function fakeLink(c: Control, machineId: string, turnMs = 0) {
       later(() => self.say({ op: "session.event", sessionId: p.sessionId, ev: { t: "turn_start", id: p.promptId } }), turnMs);
     }
   });
+  self.link = link;
   self.say = (m) => c.onMachineMessage(machineId, link, m);
   self.say({ op: "hello", machineId, version: 1, warm: {} });
   return self;
 }
 
-async function plane(onResume: () => void) {
+/**
+ * A plane on a fake provider whose resume answers 20 ms after the ask. `pausesIdle`: a provider that pauses idle
+ * machines by itself and says when the VM runs again (the `started` hook), as the production one does.
+ */
+async function plane(onResume: () => void, o: { pausesIdle?: boolean; onStarted?: () => void } = {}) {
   const dataDir = tempDir("resume-census");
   const driver = (): MachineDriver => ({
     name: "resumes",
-    capabilities: { pause: true, snapshot: false, resize: false, exec: false },
+    capabilities: { pause: true, snapshot: false, resize: false, exec: false, ...(o.pausesIdle ? { pausesIdle: true } : {}) },
     async create() {
       return { providerId: "p-1" };
     },
     async pause() {},
-    async resume() {
+    async resume(_providerId, _boot, _owner, hooks) {
+      if (o.pausesIdle) {
+        await Bun.sleep(2);
+        hooks?.started?.(2);
+        o.onStarted?.();
+      }
       await Bun.sleep(20);
       onResume();
     },
@@ -169,6 +179,79 @@ test("a machine woken through the API yields one sample, ready at its link", asy
     expect(s).toMatchObject({ machineId, threadId: null, via: "machine" });
     expect(s.marks.linked).toBe(s.marks.ready!);
     expect(s.marks.provider_resumed).toBeLessThanOrEqual(s.marks.linked!);
+  } finally {
+    stop();
+  }
+}, 30_000);
+
+test("an agent that dials in before the provider answers still leaves the provider's mark on the sample", async () => {
+  const { app, stop } = await plane(() => {});
+  try {
+    const c = app.control;
+    const { machineId, first } = await chatOn(c);
+    await c.pauseMachine(machineId);
+    // The agent dials in while the provider's resume call is still out (the fake answers 20 ms after the ask).
+    first.alive = false;
+    later(() => fakeLink(c, machineId), 5);
+    await c.resumeMachine(machineId);
+    const s = await until(() => c.resumeSamples().find((r) => r.marks.provider_resumed !== undefined));
+    expect(c.resumeSamples().length).toBe(1);
+    expect(s).toMatchObject({ machineId, threadId: null, via: "machine" });
+    expect(s.marks.linked).toBe(s.marks.ready!);
+    expect(s.marks.provider_resumed).toBeGreaterThanOrEqual(s.marks.linked!);
+    expect(s.ready_ms).toBe(s.marks.ready!);
+  } finally {
+    stop();
+  }
+}, 30_000);
+
+// A provider that pauses idle machines by itself leaves the plane a running machine with no link, and the plane wakes
+// it itself (`wakeUnlinked`, and `wokenLink` for a machine asked for). Those wakes passed no `started` hook, so their
+// samples had no `vm_started`; the agent dials in during the provider's call, so the sample was written before
+// `provider_resumed` too, and the census could not split resume from link.
+
+test("a machine its provider paused, woken because something waits on its link, marks vm_started before linked", async () => {
+  let started = () => {};
+  const { app, seen, stop } = await plane(() => {}, { pausesIdle: true, onStarted: () => started() });
+  try {
+    const c = app.control;
+    const { machineId, first } = await chatOn(c);
+    // The provider paused it: the agent closed its link, and the plane still holds the machine as running.
+    first.alive = false;
+    c.onMachineClose(machineId, first.link);
+    expect(c.getMachine(machineId)!.state).toBe("ready");
+    // The agent dials in as soon as its VM runs, before the provider's call answers (as with the production provider).
+    started = () => void fakeLink(c, machineId);
+    await c.waitLink(machineId);
+    const s = await until(() => c.resumeSamples()[0]);
+    expect(c.resumeSamples().length).toBe(1);
+    expect(s).toMatchObject({ machineId, threadId: null, via: "machine" });
+    expect(s.marks.vm_started).toBeDefined();
+    expect(s.marks.vm_started).toBeLessThanOrEqual(s.marks.linked!);
+    expect(s.marks.linked).toBe(s.marks.ready!);
+    expect(seen[0]!.marks.vm_started).toBe(s.marks.vm_started!);
+  } finally {
+    stop();
+  }
+}, 30_000);
+
+test("a prompt to a machine its provider paused, with no link, marks vm_started before linked", async () => {
+  let wake = () => {};
+  const { app, stop } = await plane(() => wake(), { pausesIdle: true });
+  try {
+    const c = app.control;
+    const { t, machineId, first } = await chatOn(c);
+    first.alive = false;
+    c.onMachineClose(machineId, first.link);
+    let second: ReturnType<typeof fakeLink> | undefined;
+    wake = () => void (second ??= fakeLink(c, machineId, 10));
+    await c.prompt(t.id, "again");
+    const s = await until(() => c.resumeSamples()[0]);
+    expect(second!.prompts().length).toBe(1);
+    expect(s).toMatchObject({ machineId, threadId: t.id, via: "prompt" });
+    expect(s.marks.vm_started).toBeDefined();
+    expect(s.marks.vm_started).toBeLessThanOrEqual(s.marks.linked!);
+    expect(s.marks.linked).toBeLessThanOrEqual(s.marks.ready!);
   } finally {
     stop();
   }
