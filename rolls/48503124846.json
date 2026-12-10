@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48503124846",
+  "recorded_at": "2026-12-10T08:30:55Z",
+  "reason": "cmux-tui d9b993214cd6 changes the image's cmux-tui (pinned 5998f7ad4b86)",
+  "dry_run": false,
+  "cmux_tui": "d9b993214cd694cdd5959c888d0e0c52382ac866",
+  "fixes": [
+    {
+      "sha": "d9b993214cd694cdd5959c888d0e0c52382ac866",
+      "mergedAt": "2026-12-09T23:56:16-08:00",
+      "subject": "Dock sidebar: ⌥⌘B right dock toggle, reliable state transitions, and Classic Dock restoration (#74670)"
+    },
+    {
+      "sha": "046a53079eefeeda7ed6923e217b3cfba31c3258",
+      "mergedAt": "2026-12-09T23:54:14-08:00",
+      "subject": "fix(acpmux): an orphaned Gemini host ends: its relaunch is the harness (#79220)"
+    },
+    {
+      "sha": "95614d9aabea9727d0191a06930c38a0a44deed8",
+      "mergedAt": "2026-12-09T23:52:46-08:00",
+      "subject": "ios list: the Workspaces list reads on its own channel, resumes from its last page, several pages at once (#79012)"
+    },
+    {
+      "sha": "4dfa3e77532e6f4f3f1be92e0c6230019005b60e",
+      "mergedAt": "2026-12-09T23:33:10-08:00",
+      "subject": "acpmux-build-id: read ACPMUX_SOURCE_DATE_EPOCH so a dev build's new commit stops recompiling acpmux (#79180)"
+    },
+    {
+      "sha": "25b035c00cca23e3d207f19e106a799fe5581f3a",
+      "mergedAt": "2026-12-09T23:31:56-08:00",
+      "subject": "cloud move: one holder per chat by epoch, and every move as a durable intent (RFD cloud-moves-as-transactions) (#74225)"
+    },
+    {
+      "sha": "230892466cbf38fe4224982efd0f80efe25cd5a0",
+      "mergedAt": "2026-12-09T23:20:35-08:00",
+      "subject": "feat(acpmux): readiness covers antigravity and opencode (#79228)"
+    },
+    {
+      "sha": "cb790124e038e86140d8e3b40aa0801c3ba4ced7",
+      "mergedAt": "2026-12-09T23:04:56-08:00",
+      "subject": "ios list: snapshot-consistent paging for the Workspaces list (no gaps or repeats while the Mac changes) (#78951)"
+    },
+    {
+      "sha": "4180405c4d2072d902f32056cc144bbd83590e59",
+      "mergedAt": "2026-12-10T07:01:35Z",
+      "subject": "acpmux: a lead's message to a stopped subagent lifts the stop (#77563)"
+    },
+    {
+      "sha": "b3ffaaa0a4d0ebacefd6812699bf2535d6b9872c",
+      "mergedAt": "2026-12-09T22:47:43-08:00",
+      "subject": "cmux next: a shorter browser page menu (#77840)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T08:30:55Z",
+    "snapshot_id": "sh-deffe25695a8474fa813c9c08c706006",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48503124846): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "65b89e234dae45e592ddb6100896fbc795cb96da",
+    "image": "cloud-native-auto-d9b99321-48503124846-1",
+    "revision": "ci-48503124846-1",
+    "at": "2026-12-10T08:30:55Z"
+  },
+  "rolled_back": false
+}
