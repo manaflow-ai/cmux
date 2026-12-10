@@ -32,9 +32,7 @@ public struct CloudPlatformAccess {
     /// One Cloud environment editor request (`cloud.environment.list/get/update/create/derive`), for the composer's
     /// Environment chip and Settings alike, so both edit the same environments.
     public func run(_ request: AgentPaneCloudEnvironmentRequest) async -> [String: Any] {
-        await request.run(allowed: allowed(), connection: connection(), platform: platform()) {
-            try await accessToken(request.team)
-        }
+        await request.run(allowed: allowed(), connection: connection(), platform: platform()) { try await accessToken(request.team) }
     }
 
     /// Settings > Environment's vault (``SettingsVault``) over the same calls: the daemon's `vault-env` op with the

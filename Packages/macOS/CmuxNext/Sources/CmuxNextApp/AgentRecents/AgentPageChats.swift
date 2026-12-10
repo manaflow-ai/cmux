@@ -133,19 +133,5 @@ final class AgentPageChats {
 extension AppServices {
     /// The signed-in team's platform calls (``CloudPlatformAccess``) for the composer's and Settings' Cloud environments
     /// and vault: refused, with nothing sent, while Cloud is off or not signed in.
-    @MainActor var cloudPlatformAccess: CloudPlatformAccess {
-        CloudPlatformAccess(
-            allowed: { [weak self] in
-                guard let self else { return false }
-                return !registry.disabledFeatures.contains(.cloud) && cloud.mayCallCloud && cloud.isSignedIn
-            },
-            connection: { [weak self] in self?.machines.local.connection },
-            platform: { [weak self] in self?.cloud.configuration.artifactsAPIBaseURL() },
-            accessToken: { [weak self] requested in
-                guard let cloud = self?.cloud else { throw DaemonError.notConnected }
-                let team = try cloud.auth.accessTokenTeam(pickerTeam: requested)
-                return try await cloud.installIdentity.accessToken(team: team).accessToken
-            }
-        )
-    }
+    @MainActor var cloudPlatformAccess: CloudPlatformAccess { CloudPlatformAccess(allowed: { [weak self] in self.map { !$0.registry.disabledFeatures.contains(.cloud) && $0.cloud.mayCallCloud && $0.cloud.isSignedIn } ?? false }, connection: { [weak self] in self?.machines.local.connection }, platform: { [weak self] in self?.cloud.configuration.artifactsAPIBaseURL() }, accessToken: { [weak self] requested in guard let cloud = self?.cloud else { throw DaemonError.notConnected }; return try await cloud.installIdentity.accessToken(team: try cloud.auth.accessTokenTeam(pickerTeam: requested)).accessToken }) }
 }

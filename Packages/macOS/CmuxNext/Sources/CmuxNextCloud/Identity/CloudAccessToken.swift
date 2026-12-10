@@ -186,9 +186,7 @@ extension CloudAuth {
 
     /// Resolves a composer or Settings team row, which can name a Stack membership or the install's backend team.
     public func accessTokenTeam(pickerTeam: String?) throws -> String? {
-        let backendTeam = try CloudAccessToken.team(requested: nil, activeStackTeam: pickerTeam,
-                                                    managedStackTeam: nil, stackProjectID: configuration.stackProjectID)
-        return try accessTokenTeam(requested: backendTeam)
+        try accessTokenTeam(requested: CloudAccessToken.team(requested: nil, activeStackTeam: pickerTeam, managedStackTeam: nil, stackProjectID: configuration.stackProjectID))
     }
 
     /// The bearer the platform's machine routes take (join-token mint, credentials list, revoke, rotate,
