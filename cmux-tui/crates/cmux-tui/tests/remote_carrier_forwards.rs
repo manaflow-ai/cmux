@@ -4,8 +4,9 @@
 //! - The session daemon decides each host as `loopback-open` decides it: a host that is not
 //!   loopback rides a tunnel stream for a connection that declared `remote-egress-v1`, and is
 //!   refused for one that did not; a name longer than a host name is refused whole.
-//! - A forward nobody reads stalls alone: one of many tiny messages never resets another
-//!   forward or the terminal, and every byte arrives once its reader reads again.
+//! - A forward nobody reads stalls alone: one of many tiny messages, or many of large ones,
+//!   never resets another forward or the terminal, and every byte arrives once its reader
+//!   reads again.
 
 #![cfg(unix)]
 
@@ -19,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::remote_carrier_resume::{
     Conn, Ends, Forward, LOOPBACK_CAPABILITY, MAC_WINDOW, Mode, Remote, WAIT, expected_digest,
-    find, http_server_on, link, read_head, send_keys, terminal,
+    find, http_server, http_server_on, link, read_head, send_keys, terminal,
 };
 
 const EGRESS_CAPABILITY: &str = "remote-egress-v1";
@@ -186,4 +187,35 @@ fn a_stalled_forward_of_tiny_messages_stalls_alone() {
         (0..COUNT).flat_map(|index| format!("{index:015}\n").into_bytes()).collect();
     assert_eq!(received.len(), expected.len(), "message bytes received");
     assert!(received == expected, "the messages arrived out of order or changed");
+}
+
+#[test]
+fn many_stalled_forwards_never_reset_each_other_or_the_terminal() {
+    // More forwards than the lanes' shared receive budget holds at one full window each.
+    const FORWARDS: u64 = 14;
+    const TOTAL: usize = 3_000_000;
+    let http = http_server();
+    let remote = Remote::start("stalled", "single", link(10), Ends::both(Mode::New));
+    let term = Conn::connect(&remote.socket);
+    let surface = terminal(&term);
+    let conn = forwards(&remote, &[LOOPBACK_CAPABILITY]);
+    let mut opened: Vec<Forward> = (1..=FORWARDS)
+        .map(|id| {
+            let mut forward = open(&conn, id, "127.0.0.1", http)
+                .unwrap_or_else(|reply| panic!("forward {id} was refused: {reply}"));
+            assert!(forward.tunnel, "forward {id} did not take a tunnel stream");
+            forward.write(format!("GET /bytes/{TOTAL} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes());
+            forward
+        })
+        .collect();
+
+    // Every forward stalls with its window full.
+    let reset = reset_within(&conn, STALL);
+    assert_eq!(reset, None, "a stalled forward was reset");
+    assert!(terminal_echoes(&term, surface, b'w'), "the terminal stopped with forwards stalled");
+
+    for forward in &mut opened {
+        let received = read_to_end(forward).unwrap_or_else(|error| panic!("{error}"));
+        assert!(body_ok(&received, TOTAL), "forward {}: {} bytes", forward.id, received.len());
+    }
 }

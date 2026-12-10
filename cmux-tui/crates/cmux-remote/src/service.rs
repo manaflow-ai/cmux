@@ -343,7 +343,15 @@ struct IncomingBudget {
     non_interactive: Arc<Semaphore>,
     bulk_tunnel: Arc<Semaphore>,
     bulk: Arc<Semaphore>,
+    /// Resumable tunnel streams' frames (`tunnel-resume-v1`), apart from every lane's budget:
+    /// each such stream holds at most its window, so forwards a reader stopped taking (a paused
+    /// video, a background tab) fill this and never the budget terminal output needs.
+    /// [`WINDOWED_STREAMS`] full windows fit; a frame past it resets only its own stream.
+    windowed: Arc<Semaphore>,
 }
+
+/// Resumable tunnel streams whose full windows the windowed budget holds at once.
+const WINDOWED_STREAMS: usize = 32;
 
 impl IncomingBudget {
     fn new(total_bytes: usize) -> Self {
@@ -352,7 +360,25 @@ impl IncomingBudget {
             non_interactive: Arc::new(Semaphore::new(Self::scaled_eighths(total_bytes, 7))),
             bulk_tunnel: Arc::new(Semaphore::new(Self::scaled_eighths(total_bytes, 6))),
             bulk: Arc::new(Semaphore::new(Self::scaled_eighths(total_bytes, 5))),
+            windowed: Arc::new(Semaphore::new(Self::windowed_bytes())),
         }
+    }
+
+    fn windowed_bytes() -> usize {
+        let window = usize::try_from(crate::tunnel_resume::STREAM_WINDOW).unwrap_or(usize::MAX);
+        window.saturating_mul(WINDOWED_STREAMS).min(Semaphore::MAX_PERMITS)
+    }
+
+    /// A resumable tunnel stream's frame: the windowed budget only.
+    fn try_acquire_windowed(&self, bytes: u32) -> Option<StreamBudget> {
+        let windowed = self.windowed.clone().try_acquire_many_owned(bytes).ok()?;
+        Some(StreamBudget {
+            _total: None,
+            _non_interactive: None,
+            _bulk_tunnel: None,
+            _bulk: None,
+            _windowed: Some(windowed),
+        })
     }
 
     fn scaled_eighths(total_bytes: usize, eighths: usize) -> usize {
@@ -378,7 +404,8 @@ impl IncomingBudget {
             None
         };
         Some(StreamBudget {
-            _total: total,
+            _total: Some(total),
+            _windowed: None,
             _non_interactive: non_interactive,
             _bulk_tunnel: bulk_tunnel,
             _bulk: bulk,
@@ -1031,7 +1058,8 @@ impl Drop for ServiceStream {
 
 #[derive(Debug)]
 pub(crate) struct StreamBudget {
-    _total: OwnedSemaphorePermit,
+    _total: Option<OwnedSemaphorePermit>,
+    _windowed: Option<OwnedSemaphorePermit>,
     _non_interactive: Option<OwnedSemaphorePermit>,
     _bulk_tunnel: Option<OwnedSemaphorePermit>,
     _bulk: Option<OwnedSemaphorePermit>,
@@ -1345,7 +1373,12 @@ async fn reader_loop(reader: ReaderLoop) {
             .await;
             continue;
         };
-        let budget = match incoming_budget.try_acquire(frame.lane, accounted_bytes) {
+        let budget = if window.is_some() {
+            incoming_budget.try_acquire_windowed(accounted_bytes)
+        } else {
+            incoming_budget.try_acquire(frame.lane, accounted_bytes)
+        };
+        let budget = match budget {
             Some(budget) => budget,
             None => {
                 reset_registered_stream(
