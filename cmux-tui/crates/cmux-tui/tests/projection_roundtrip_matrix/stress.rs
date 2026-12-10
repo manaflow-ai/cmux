@@ -235,6 +235,44 @@ fn attachments_pasted_on_the_mac_read_there_and_ones_made_there_come_back() {
     assert!(fs::read(t.mac(SCREENSHOT)).unwrap() == pasted, "the Mac's attachment changed");
 }
 
+/// Attachments at the wire's 64 MiB answer boundary stay whole in both directions. The exact
+/// boundary is read as a pasted file, and one byte over it is made on the machine and brought
+/// back; both paths must use the projection's range chunks rather than truncating the file.
+#[test]
+fn attachments_cross_the_64_mib_wire_boundary() {
+    const BOUNDARY: usize = 64 * 1024 * 1024;
+    const EXACT: &str = "attachments/exact-64MiB.bin";
+    const OVER: &str = "attachments/over-64MiB.bin";
+
+    let t = trip_or_skip!("attachments-boundary", repo);
+    let exact = attachment_bytes(BOUNDARY, 17);
+    fs::create_dir_all(t.mac("attachments")).unwrap();
+    fs::write(t.mac(EXACT), &exact).unwrap();
+    let machine_exact = fs::read(t.at(EXACT)).unwrap();
+    assert_eq!(machine_exact, exact, "the exact-boundary paste was truncated");
+    drop(machine_exact);
+    drop(exact);
+
+    let over = attachment_bytes(BOUNDARY + 1, 19);
+    fs::write(t.at(OVER), &over).unwrap();
+    let started = Instant::now();
+    let answer = t.brought_back();
+    let elapsed = started.elapsed();
+    assert_eq!(
+        fs::read(t.mac(OVER)).unwrap(),
+        over,
+        "the over-boundary attachment was truncated: {answer}"
+    );
+    assert_eq!(fs::metadata(t.mac(EXACT)).unwrap().len(), BOUNDARY as u64);
+    assert_eq!(answer["written"], 1, "{answer}");
+    eprintln!(
+        "stress-numbers: {{\"case\":\"attachments-boundary\",\"exact_bytes\":{},\"over_bytes\":{},\"bring_back_ms\":{}}}",
+        BOUNDARY,
+        BOUNDARY + 1,
+        elapsed.as_millis()
+    );
+}
+
 /// Shapes a folder may hold by accident or on purpose: a FIFO, a socket, a 255-byte name, a path
 /// 64 folders deep and a folder of 20,000 files. The start must not hang on them, nothing may
 /// read through the FIFO, and the machine sees the rest.
