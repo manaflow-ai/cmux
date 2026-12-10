@@ -40,6 +40,18 @@
 //! `--pages`, `--page-kb` and the serve times are the daemon's, not flags. Windowed pages ask the
 //! snapshot by rows, three quarters of the first page's each, as the phone does.
 //!
+//! `--policy kept` (with `--daemon-sock`) is a phone that kept its list from an earlier run: its
+//! rows, each row's digest and the cursor (read from the daemon before the clock starts, off the
+//! link). `--changes N` renames N workspaces on the daemon after that, and `--closes N` closes N
+//! (the time away). The bind then asks only for what changed since (`since` with `limit` and
+//! `after` in the setup's one write), page by page when the changed rows are more than a page.
+//! `--stale 1` makes the cursor one the daemon cannot answer (another daemon run): it says
+//! which workspaces there are with each row's digest (`list-workspaces-digest-v1`), and the
+//! phone reads only the rows whose digest it does not hold (`rows`), or, when those are more
+//! than `--refetch-percent` of the list (default 60), reads the list as pages as `after` does.
+//! The JSON line adds `kept_requests`, `kept_rows` (rows read), `kept_path` and `list_bytes`
+//! (the bytes of the daemon's replies sent over the link, for every policy).
+//!
 //! ```text
 //! cargo run --release -p cmux-mobile-link --features testing --example link_list_bench -- \
 //!     --row turn-tls --relay-rtt 300 --mbit 1.5 --chat-kbs 1000 --policy before
@@ -242,6 +254,13 @@ struct Args {
     window: u64,
     /// A real daemon's socket: the list's pages are its replies.
     daemon_sock: String,
+    /// `kept`: workspaces renamed and closed on the daemon after the phone kept its list.
+    changes: u64,
+    closes: u64,
+    /// `kept`: the cursor is one the daemon cannot answer.
+    stale: bool,
+    /// `kept`: past this share of the list to read by id, the list is read as pages instead.
+    refetch_percent: u64,
 }
 
 fn args() -> Args {
@@ -270,6 +289,10 @@ fn args() -> Args {
         limit_s: 300,
         window: 6,
         daemon_sock: String::new(),
+        changes: 0,
+        closes: 0,
+        stale: false,
+        refetch_percent: 60,
     };
     let mut iter = std::env::args().skip(1);
     while let Some(flag) = iter.next() {
@@ -301,6 +324,10 @@ fn args() -> Args {
             "--redial-s" => parsed.redial_s = number(),
             "--limit" => parsed.limit_s = number(),
             "--window" => parsed.window = number().max(1),
+            "--changes" => parsed.changes = number(),
+            "--closes" => parsed.closes = number(),
+            "--stale" => parsed.stale = number() > 0,
+            "--refetch-percent" => parsed.refetch_percent = number(),
             other => eprintln!("ignoring unknown flag {other}"),
         }
     }
@@ -343,6 +370,182 @@ struct Real {
     serial: Vec<u64>,
     /// Bytes of the list's replies the daemon wrote.
     bytes: u64,
+    /// What a phone that kept its list holds, and where its catch-up is (`--policy kept`).
+    kept: Kept,
+}
+
+/// The list a phone kept, as the catch-up needs it: each row's digest by id, the cursor, and
+/// the step the catch-up is at.
+#[derive(Default)]
+struct Kept {
+    digests: std::collections::HashMap<u64, Vec<u8>>,
+    epoch: String,
+    seq: u64,
+    step: KeptStep,
+    /// The cursor the round's first page gave, and how many pages the round has read.
+    round: Option<(String, u64)>,
+    round_pages: u64,
+    requests: u64,
+    rows: u64,
+    path: &'static str,
+    /// The rows to read are most of the list: the phone reads the list as pages instead.
+    refetch: bool,
+}
+
+#[derive(Default, Clone)]
+enum KeptStep {
+    /// `since` from the cursor, the changed rows past this id.
+    #[default]
+    Start,
+    Since(u64),
+    /// The rows that differ, by id, from this place.
+    Rows(Vec<u64>, usize),
+}
+
+const DIGEST_BYTES: usize = 6;
+
+fn digests_of(data: &serde_json::Value) -> Vec<Vec<u8>> {
+    use base64::Engine as _;
+    let text = data.get("digests").and_then(serde_json::Value::as_str).unwrap_or_default();
+    let bytes = base64::engine::general_purpose::STANDARD_NO_PAD.decode(text).unwrap_or_default();
+    bytes.chunks(DIGEST_BYTES).map(<[u8]>::to_vec).collect()
+}
+
+fn ids_of(data: &serde_json::Value, key: &str) -> Vec<u64> {
+    let rows = data.get(key).and_then(serde_json::Value::as_array);
+    rows.into_iter()
+        .flatten()
+        .filter_map(|row| row.get("id").and_then(serde_json::Value::as_u64).or_else(|| row.as_u64()))
+        .collect()
+}
+
+/// The phone's earlier run, off the link: the whole list with each row's digest and a cursor,
+/// then the changes made while it was away.
+async fn keep(path: &str, daemon: &Daemon, args: &Args) -> Option<()> {
+    let mut line = DaemonLine::open(path, true).await?;
+    let (_, first) = line.list(serde_json::json!({"limit": PAGE_LIMIT, "snapshot": true})).await?;
+    let id = first.get("snapshot").and_then(serde_json::Value::as_str)?.to_owned();
+    let mut kept = Kept {
+        epoch: first.get("epoch").and_then(serde_json::Value::as_str)?.to_owned(),
+        seq: first.get("seq").and_then(serde_json::Value::as_u64)?,
+        path: "since",
+        ..Kept::default()
+    };
+    let mut ids = Vec::new();
+    let mut data = first;
+    loop {
+        let page = ids_of(&data, "workspaces");
+        kept.digests.extend(page.iter().copied().zip(digests_of(&data)));
+        ids.extend(page);
+        let Some(after) = next_of(&data) else { break };
+        data = line.list(serde_json::json!({"limit": PAGE_LIMIT, "after": after, "snapshot": id})).await?.1;
+    }
+    // The catch-up after the pages: the cursor the kept list is at.
+    let since = serde_json::json!({"epoch": kept.epoch, "seq": kept.seq});
+    let (_, caught) = line.list(serde_json::json!({"limit": PAGE_LIMIT, "since": since})).await?;
+    if let Some(seq) = caught.get("seq").and_then(serde_json::Value::as_u64) {
+        kept.seq = seq;
+    }
+    let changed = ids_of(&caught, "changed");
+    kept.digests.extend(changed.into_iter().zip(digests_of(&caught)));
+    if args.stale {
+        kept.epoch = "0000000000000000".into();
+    }
+    // While the phone was away. Spread over the list; the closes are other rows than the renames.
+    let step = (ids.len() as u64 / (args.changes + args.closes).max(1)).max(1) as usize;
+    let mut touched = ids.iter().step_by(step);
+    for round in 0..args.changes {
+        let Some(id) = touched.next() else { break };
+        let name = format!("renamed while away {round}");
+        line.call(serde_json::json!({"cmd": "rename-workspace", "workspace": id, "name": name})).await?;
+    }
+    for _ in 0..args.closes {
+        let Some(id) = touched.next() else { break };
+        line.call(serde_json::json!({"cmd": "close-workspace", "workspace": id})).await?;
+    }
+    lock(&daemon.real).kept = kept;
+    Some(())
+}
+
+/// One request of a kept list's catch-up, answered by the real daemon: the reply's bytes, and
+/// whether the list is whole with it.
+async fn kept_step(line: &mut DaemonLine, daemon: &Daemon, args: &Args) -> Option<(Vec<u8>, bool)> {
+    let (step, epoch, seq) = {
+        let real = lock(&daemon.real);
+        (real.kept.step.clone(), real.kept.epoch.clone(), real.kept.seq)
+    };
+    let since = serde_json::json!({"epoch": epoch, "seq": seq});
+    match step {
+        KeptStep::Start | KeptStep::Since(_) => {
+            let after = if let KeptStep::Since(after) = step { after } else { 0 };
+            let (reply, data) =
+                line.list(serde_json::json!({"limit": PAGE_LIMIT, "after": after, "since": since})).await?;
+            let mut real = lock(&daemon.real);
+            let kept = &mut real.kept;
+            kept.requests += 1;
+            if data.get("since_stale").is_some() {
+                kept.path = "digests";
+                let order = ids_of(&data, "order");
+                let digests = digests_of(&data);
+                if order.is_empty() || digests.len() != order.len() {
+                    // A daemon without digests: the list is read as pages.
+                    kept.refetch = true;
+                    return Some((reply, true));
+                }
+                let differ = order
+                    .iter()
+                    .zip(&digests)
+                    .filter(|(id, digest)| kept.digests.get(id) != Some(digest))
+                    .map(|(id, _)| *id)
+                    .collect::<Vec<_>>();
+                kept.digests = order.iter().copied().zip(digests).collect();
+                kept.epoch = data.get("epoch").and_then(serde_json::Value::as_str)?.to_owned();
+                kept.seq = data.get("seq").and_then(serde_json::Value::as_u64)?;
+                if differ.len() as u64 * 100 > order.len() as u64 * args.refetch_percent {
+                    kept.refetch = true;
+                    return Some((reply, true));
+                }
+                kept.step = if differ.is_empty() { KeptStep::Since(0) } else { KeptStep::Rows(differ, 0) };
+                return Some((reply, false));
+            }
+            let changed = ids_of(&data, "changed");
+            kept.rows += changed.len() as u64;
+            kept.digests.extend(changed.into_iter().zip(digests_of(&data)));
+            if after == 0 {
+                let epoch = data.get("epoch").and_then(serde_json::Value::as_str)?.to_owned();
+                kept.round = Some((epoch, data.get("seq").and_then(serde_json::Value::as_u64)?));
+                kept.round_pages = 0;
+            }
+            kept.round_pages += 1;
+            if let Some(next) = next_of(&data) {
+                kept.step = KeptStep::Since(next);
+                return Some((reply, false));
+            }
+            // The round's pages are in: from its first page's cursor next.
+            if let Some((epoch, seq)) = kept.round.take() {
+                kept.epoch = epoch;
+                kept.seq = seq;
+            }
+            kept.step = KeptStep::Since(0);
+            // One page held the whole answer: the list is the Mac's. More than one: ask again.
+            Some((reply, kept.round_pages == 1))
+        }
+        KeptStep::Rows(ids, from) => {
+            let (reply, data) =
+                line.list(serde_json::json!({"limit": PAGE_LIMIT, "rows": ids.get(from..)?})).await?;
+            let mut real = lock(&daemon.real);
+            let kept = &mut real.kept;
+            kept.requests += 1;
+            let read = ids_of(&data, "workspaces");
+            kept.rows += read.len() as u64;
+            kept.digests.extend(read.into_iter().zip(digests_of(&data)));
+            kept.step = match next_of(&data) {
+                Some(next) => KeptStep::Rows(ids, from + usize::try_from(next).unwrap_or(usize::MAX)),
+                None => KeptStep::Since(0),
+            };
+            Some((reply, false))
+        }
+    }
 }
 
 /// One connection to the real daemon.
@@ -353,15 +556,26 @@ struct DaemonLine {
 }
 
 impl DaemonLine {
-    async fn open(path: &str) -> Option<Self> {
+    /// `digests`: the connection declares `list-workspaces-digest-v1` (a phone that keeps its list).
+    async fn open(path: &str, digests: bool) -> Option<Self> {
         let stream = tokio::net::UnixStream::connect(path).await.ok()?;
         let (read, write) = stream.into_split();
         let mut line = Self { read: tokio::io::BufReader::new(read), write, id: 0 };
         // As the phone declares itself: the rows come in the shape it reads.
+        let mut capabilities = vec![
+            "conversation-tabs-v1",
+            "agent-session-tabs-v1",
+            "page-tabs-v1",
+            "list-workspaces-omit-empty-v1",
+            "list-workspaces-slim-v1",
+            "list-workspaces-snapshot-v1",
+        ];
+        if digests {
+            capabilities.push("list-workspaces-digest-v1");
+        }
         line.call(serde_json::json!({"cmd": "set-client-info", "name": "bench", "kind": "ios",
             "device_kind": "iphone", "device_name": "bench", "device_id": "bench",
-            "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1",
-                "list-workspaces-omit-empty-v1", "list-workspaces-slim-v1", "list-workspaces-snapshot-v1"]}))
+            "capabilities": capabilities}))
             .await?;
         Some(line)
     }
@@ -407,7 +621,7 @@ fn next_of(data: &serde_json::Value) -> Option<u64> {
 /// Reads the real daemon's list once, to learn how many pages each way of reading it takes.
 /// Returns (serial pages, windowed pages, bytes of a serial read).
 async fn measure(path: &str, daemon: &Daemon) -> Option<(u64, u64, u64)> {
-    let mut line = DaemonLine::open(path).await?;
+    let mut line = DaemonLine::open(path, false).await?;
     let (first, data) = line.list(serde_json::json!({"limit": PAGE_LIMIT, "snapshot": true})).await?;
     let id = data.get("snapshot").and_then(serde_json::Value::as_str)?.to_owned();
     let total = data.get("total").and_then(serde_json::Value::as_u64)?;
@@ -522,20 +736,41 @@ async fn serve(link: cmux_mobile_link::Link, daemon: Arc<Daemon>, args: Arc<Args
                     let mut line = if args.daemon_sock.is_empty() {
                         None
                     } else {
-                        let Some(line) = DaemonLine::open(&args.daemon_sock).await else { return };
+                        let kept = args.policy == "kept";
+                        let Some(line) = DaemonLine::open(&args.daemon_sock, kept).await else { return };
                         Some(line)
                     };
                     while let Some(ChannelEvent::Data(request)) = receiver.recv().await {
                         let kind = request.first().copied().unwrap_or(b'P');
                         if let Some(line) = line.as_mut() {
                             let page = number_at(&request, 1).unwrap_or(0);
-                            let windowed = args.policy == "after" && args.window > 1;
-                            let Some(answer) = real_page(line, &daemon, kind, page, windowed).await else {
-                                return;
-                            };
-                            let (tag, body) = match answer {
-                                Some(body) => (b'D', body),
-                                None => (b'X', Vec::new()),
+                            // A kept list reads pages only when its rows differ too much: as `after`.
+                            let windowed =
+                                matches!(args.policy.as_str(), "after" | "kept") && args.window > 1;
+                            let (tag, body) = if kind == b'K' {
+                                let Some((body, whole)) = kept_step(line, &daemon, &args).await else {
+                                    return;
+                                };
+                                let pages = lock(&daemon.real).kept.refetch;
+                                (
+                                    if pages {
+                                        b'M'
+                                    } else if whole {
+                                        b'L'
+                                    } else {
+                                        b'D'
+                                    },
+                                    body,
+                                )
+                            } else {
+                                let Some(answer) = real_page(line, &daemon, kind, page, windowed).await
+                                else {
+                                    return;
+                                };
+                                match answer {
+                                    Some(body) => (b'D', body),
+                                    None => (b'X', Vec::new()),
+                                }
                             };
                             lock(&daemon.real).bytes += body.len() as u64;
                             let mut head = vec![tag];
@@ -637,6 +872,11 @@ struct Progress {
     restarts: u64,
     pages_read: u64,
     kept_alive: u64,
+    last_tag: u8,
+    /// `kept`: the catch-up is past its first request (the rest go on the list's own channel),
+    /// and whether it ended with the list to read as pages.
+    kept_started: bool,
+    kept_done: bool,
 }
 
 enum Bind {
@@ -649,7 +889,9 @@ enum Bind {
     Restart,
 }
 
-/// One reply: `Some(true)` a page, `Some(false)` "the snapshot is gone".
+/// One reply: `Ok(true)` a page (`progress.last_tag` says which: `L` is a kept list's last, `M`
+/// one that says to read the list as pages),
+/// `Ok(false)` "the snapshot is gone".
 async fn reply(
     link: &cmux_mobile_link::Link,
     receiver: &mut cmux_mobile_link::link::ChannelReceiver,
@@ -663,7 +905,8 @@ async fn reply(
     let mut last = armed;
     loop {
         if want.is_some_and(|want| got >= want) {
-            return Ok(tag == b'D');
+            progress.last_tag = tag;
+            return Ok(tag != b'X');
         }
         let due = (last + stall).min(armed + ceiling);
         match tokio::time::timeout_at(due, receiver.recv()).await {
@@ -681,7 +924,7 @@ async fn reply(
             Err(_) => {
                 // The fix: no bytes for the window is a failure only when the link itself
                 // is silent; a link that answers is delivering something else first.
-                let alive = args.policy == "after"
+                let alive = matches!(args.policy.as_str(), "after" | "kept")
                     && armed.elapsed() < ceiling
                     && link.probe(Duration::from_secs(5)).await.is_ok();
                 if !alive {
@@ -697,7 +940,15 @@ async fn reply(
 /// One bind: a channel, then pages until the list is whole or the bind fails.
 async fn bind(link: &cmux_mobile_link::Link, args: &Args, progress: &mut Progress, began: Instant) -> Bind {
     progress.binds += 1;
-    let after = args.policy == "after";
+    if args.policy == "kept" && !progress.kept_done {
+        match kept_bind(link, args, progress, began).await {
+            Ok(true) => return Bind::Whole,
+            // The rows differ too much: the list is read as pages, below.
+            Ok(false) => {}
+            Err(why) => return why,
+        }
+    }
+    let after = matches!(args.policy.as_str(), "after" | "kept");
     if after {
         // The setup, as before: its channel on the main stream, with the list's first page
         // (read from the live list), which draws the first rows.
@@ -801,6 +1052,69 @@ async fn bind(link: &cmux_mobile_link::Link, args: &Args, progress: &mut Progres
     Bind::Whole
 }
 
+/// A kept list's catch-up: the first request in the setup's write on the main stream, the rest
+/// on the list's own channel. `Ok(true)`: the list is whole. `Ok(false)`: read it as pages.
+async fn kept_bind(
+    link: &cmux_mobile_link::Link,
+    args: &Args,
+    progress: &mut Progress,
+    began: Instant,
+) -> Result<bool, Bind> {
+    let lane = if progress.kept_started { Lane::Input } else { Lane::Bulk };
+    let mut channel = match tokio::time::timeout(
+        Duration::from_secs(args.stall_s),
+        link.open_on("list", serde_json::json!({}), lane),
+    )
+    .await
+    {
+        Ok(Ok(channel)) => channel.split(),
+        Ok(Err(_)) => return Err(Bind::Closed),
+        Err(_) => return Err(Bind::TimedOut),
+    };
+    loop {
+        if channel.0.send(ask(b'K', 0)).await.is_err() {
+            return Err(Bind::Closed);
+        }
+        match reply(link, &mut channel.1, args, progress).await {
+            Ok(_) => {
+                let now = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+                // The kept rows are on screen from the launch; this is when the Mac first answered.
+                progress.first_rows_ms.get_or_insert(now);
+                if progress.last_tag == b'L' {
+                    progress.kept_done = true;
+                    progress.whole_ms = Some(now);
+                    return Ok(true);
+                }
+                if progress.last_tag == b'M' {
+                    // The rows differ too much (or the Mac says no digests): pages.
+                    progress.kept_done = true;
+                    return Ok(false);
+                }
+                if !progress.kept_started {
+                    // The rest on a channel of its own, off the stream the chat shares.
+                    progress.kept_started = true;
+                    channel = match tokio::time::timeout(
+                        Duration::from_secs(args.stall_s),
+                        link.open_on("list", serde_json::json!({}), Lane::Input),
+                    )
+                    .await
+                    {
+                        Ok(Ok(channel)) => channel.split(),
+                        Ok(Err(_)) => return Err(Bind::Closed),
+                        Err(_) => return Err(Bind::TimedOut),
+                    };
+                }
+            }
+            Err(why) => {
+                if matches!(why, Bind::TimedOut) {
+                    progress.timeouts += 1;
+                }
+                return Err(why);
+            }
+        }
+    }
+}
+
 fn optional(value: Option<u64>) -> String {
     value.map_or_else(|| "null".to_owned(), |value| value.to_string())
 }
@@ -818,7 +1132,12 @@ async fn main() {
             eprintln!("link_list_bench: the daemon at {} did not answer a snapshot read", args.daemon_sock);
             std::process::exit(2);
         };
-        args.pages = if args.policy == "after" && args.window > 1 { windowed } else { serial };
+        let windows = matches!(args.policy.as_str(), "after" | "kept") && args.window > 1;
+        args.pages = if windows { windowed } else { serial };
+        if args.policy == "kept" && keep(&args.daemon_sock, &daemon, &args).await.is_none() {
+            eprintln!("link_list_bench: could not read the list to keep from {}", args.daemon_sock);
+            std::process::exit(2);
+        }
         args.page_kb = bytes / serial.max(1) / 1024;
         eprintln!(
             "link_list_bench: real daemon: {} rows, {serial} pages serial, {windowed} windowed, {bytes} bytes",
@@ -1003,13 +1322,20 @@ async fn main() {
         tokio::time::sleep(Duration::from_secs(args.redial_s)).await;
     }
     let seconds = began.elapsed().as_secs_f64();
+    let (list_bytes, kept_requests, kept_rows, kept_path) = {
+        let real = lock(&daemon.real);
+        let path = if real.kept.refetch { "pages" } else { real.kept.path };
+        (real.bytes, real.kept.requests, real.kept.rows, path)
+    };
     println!(
         "{{\"policy\":\"{}\",\"row\":\"{}\",\"path\":\"{}\",\"relay_rtt_ms\":{},\"mbit\":{},\"loss\":{},\
          \"chat_kbs\":{},\"browser_kbs\":{},\"drop_s\":{},\"pages\":{},\"page_kb\":{},\"serve_ms\":{},\
          \"first_serve_ms\":{},\"window\":{},\"complete\":{},\"first_rows_ms\":{},\"whole_ms\":{},\"binds\":{},\
          \"timeouts\":{},\"kept_alive\":{},\"restarts\":{},\"expired\":{},\"pages_read\":{},\
          \"pages_have\":{},\"dials\":{},\"drops\":{},\"dial_ms\":{},\"input_lane\":\"{}\",\
-         \"chat_kb_s\":{:.0},\"browser_kb_s\":{:.0},\"seconds\":{:.1}}}",
+         \"chat_kb_s\":{:.0},\"browser_kb_s\":{:.0},\"seconds\":{:.1},\"list_bytes\":{list_bytes},\
+         \"changes\":{},\"closes\":{},\"stale\":{},\"kept_requests\":{kept_requests},\
+         \"kept_rows\":{kept_rows},\"kept_path\":\"{kept_path}\"}}",
         args.policy,
         args.row,
         path,
@@ -1041,5 +1367,8 @@ async fn main() {
         counters.chat.load(Ordering::Relaxed) as f64 / 1000.0 / seconds,
         counters.browser.load(Ordering::Relaxed) as f64 / 1000.0 / seconds,
         seconds,
+        args.changes,
+        args.closes,
+        args.stale,
     );
 }
