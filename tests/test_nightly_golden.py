@@ -487,7 +487,7 @@ class WorkflowWiringTest(unittest.TestCase):
                     (Path(tmp) / "gh").chmod(0o755)
                     env = {"PATH": f"{tmp}:{os.environ['PATH']}", "BUILD_SHA": "a" * 40, "COMPILED_SHA": sha,
                            "GITHUB_REPOSITORY": "manaflow-ai/cmux", "RUN_URL": "https://example.invalid/run"}
-                    run = subprocess.run(["bash", "-ec", step["run"]], check=False, capture_output=True, env=env)
+                    run = subprocess.run(["bash", "-ec", step["run"]], check=False, capture_output=True, env=env, stdin=subprocess.DEVNULL, timeout=300)
                     self.assertEqual(run.returncode, 0, run.stderr)
                     self.assertEqual(log.exists(), writes)
                     if writes:
@@ -499,7 +499,7 @@ class WorkflowWiringTest(unittest.TestCase):
         for sha, status in [("a" * 40, 0), ("b" * 40, 1), ("", 1), ("a" * 12, 1)]:
             with self.subTest(sha=sha):
                 run = subprocess.run(["bash", "-ec", verify["run"]], check=False, capture_output=True,
-                                     env={"BUILD_SHA": sha, "EXPECTED_SHA": expected})
+                                     env={"BUILD_SHA": sha, "EXPECTED_SHA": expected}, stdin=subprocess.DEVNULL, timeout=300)
                 self.assertEqual(run.returncode, status)
 
 if __name__ == "__main__":

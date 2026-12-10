@@ -32,7 +32,7 @@ class FreshFetchOutput(unittest.TestCase):
                    "CHANNEL_FEED_BASE": "https://example.invalid"}
 
             result = subprocess.run(["bash", str(SCRIPT), "fetch", str(out)], env=env,
-                                    capture_output=True, text=True, check=False)
+                                    capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300)
 
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(stale.exists(), "a skipped fetch must not leave a trusted pin")
@@ -53,7 +53,7 @@ class FreshFetchOutput(unittest.TestCase):
                    "RUNNER_TEMP": tmp}
 
             result = subprocess.run(["bash", str(SCRIPT), "start", str(out)], env=env,
-                                    capture_output=True, text=True, check=False)
+                                    capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300)
 
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(stale.exists(), "start must clear the output before launching a fetch")
@@ -76,7 +76,7 @@ class FreshFetchOutput(unittest.TestCase):
                    "RUNNER_TEMP": tmp}
 
             result = subprocess.run(["bash", str(SCRIPT), "start", str(out)], env=env,
-                                    capture_output=True, text=True, check=False)
+                                    capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300)
 
             self.assertNotEqual(result.returncode, 0,
                                 "signing must stop rather than trust an uncleared output")
@@ -97,7 +97,7 @@ class FreshFetchOutput(unittest.TestCase):
                    "RUNNER_TEMP": tmp}
 
             result = subprocess.run(["bash", str(SCRIPT), "start", str(out)], env=env,
-                                    capture_output=True, text=True, check=False)
+                                    capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300)
 
             self.assertNotEqual(result.returncode, 0)
             self.assertTrue(sentinel.exists(), "a caller path outside cef-reuse must not be deleted")
@@ -116,7 +116,7 @@ class FreshFetchOutput(unittest.TestCase):
                    "RUNNER_TEMP": tmp}
 
             result = subprocess.run(["bash", str(SCRIPT), "join", str(out)], env=env,
-                                    capture_output=True, text=True, check=False)
+                                    capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300)
 
             self.assertNotEqual(result.returncode, 0,
                                 "an abnormal fetch must stop signing instead of trusting its output")

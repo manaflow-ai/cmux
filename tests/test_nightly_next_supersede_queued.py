@@ -121,3 +121,38 @@ class SupersedeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GhRetry(unittest.TestCase):
+    """A budget refusal or 5xx on the first read keeps gh's words and is tried again; it no longer ends the pass."""
+
+    def load(self):
+        import importlib.util, pathlib
+        path = pathlib.Path(__file__).resolve().parents[1] / "scripts/ci/nightly_next_supersede_queued.py"
+        spec = importlib.util.spec_from_file_location("nnsq_retry", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_a_failed_read_is_tried_again_and_the_error_names_gh_stderr(self):
+        import subprocess, types
+        mod = self.load()
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            if len(calls) < 3:
+                raise subprocess.CalledProcessError(1, cmd, output="", stderr="gh: API budget spent (HTTP 403)")
+            return types.SimpleNamespace(stdout='{"id": 1}')
+
+        sleeps = []
+        self.assertEqual(mod.gh(["x"], run=run, sleep=sleeps.append), {"id": 1})
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(sleeps, [3, 10])
+
+        def always(cmd, **kw):
+            raise subprocess.CalledProcessError(4, cmd, output="", stderr="HTTP 502 bad gateway")
+
+        with self.assertRaises(mod.GhError) as caught:
+            mod.gh(["x"], run=always, sleep=lambda s: None)
+        self.assertIn("HTTP 502 bad gateway", str(caught.exception))

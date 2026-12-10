@@ -149,6 +149,26 @@ COMPILE_LOG = ("2026-11-23T20:45:31.0255786Z error[E0599]: no method named `lock
 LEG = {"id": 5, "name": "build / build aarch64-unknown-linux-musl", "conclusion": "failure"}
 
 
+class QueuedLegStallTests(unittest.TestCase):
+    WATCH = {"id": 7, "name": retry.STALL_WATCH_JOB, "conclusion": "failure",
+             "steps": [{"name": retry.STALL_WATCH_STEP, "conclusion": "failure"}]}
+
+    def test_a_run_the_queued_leg_watch_cancelled_is_retried(self):
+        for branch in ("nightly-next", "feat-cmux-next"):
+            with self.subTest(branch=branch):
+                decision = retry.decide(run(conclusion="cancelled", head_branch=branch),
+                                        tree_jobs(self.WATCH, job(2, "cancelled")), {})
+                self.assertEqual(decision.action, "rerun-failed-jobs")
+
+    def test_a_cancel_without_the_marker_or_past_the_cap_stays(self):
+        self.assertEqual(retry.decide(run(conclusion="cancelled", head_branch="nightly-next"),
+                                      tree_jobs(job(2, "cancelled")), {}).action, "skip")
+        self.assertEqual(retry.decide(run(conclusion="cancelled", head_branch="nightly-next", run_attempt=3),
+                                      tree_jobs(self.WATCH, job(2, "cancelled")), {}).action, "skip")
+        self.assertEqual(retry.decide(run(conclusion="cancelled", head_branch="lane/x"),
+                                      tree_jobs(self.WATCH, job(2, "cancelled")), {}).action, "skip")
+
+
 class CompileErrorTests(unittest.TestCase):
     def test_compile_red_skips_the_rerun(self):
         decision = retry.decide(run(), tree_jobs(LEG), {5: []}, compile_red=True)

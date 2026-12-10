@@ -205,5 +205,28 @@ class Wiring(unittest.TestCase):
                 self.assertIn("gh_budget_wait.sh --install", runs)
 
 
+class Spread(unittest.TestCase):
+    """Leo, 2026-12-09: "we need to route our tokens better. we have like 30k+ so like we need that to be useing all
+    our apps". Runs land on each pool App in proportion to its headroom (calls left per second to its reset)."""
+
+    def setUp(self) -> None:
+        sys.path.insert(0, str(SCRIPT.parent))
+        import ci_pool_tokens  # noqa: PLC0415
+        self.mod = ci_pool_tokens
+        self.mod.RATE.clear()
+
+    def test_without_readings_it_rotates_by_run_id(self) -> None:
+        toks = [("a", "ta"), ("b", "tb"), ("c", "tc")]
+        self.assertEqual(self.mod.spread(toks, 1)[0], ("b", "tb"))
+
+    def test_first_pick_follows_headroom_over_many_runs(self) -> None:
+        toks = [("a", "ta"), ("b", "tb"), ("c", "tc")]
+        self.mod.RATE.update({"ta": 1.0, "tb": 3.0, "tc": 0.0})
+        firsts = [self.mod.spread(toks, seed)[0][0] for seed in range(4000)]
+        self.assertNotIn("c", firsts)
+        self.assertAlmostEqual(firsts.count("b") / len(firsts), 0.75, delta=0.04)
+        self.assertEqual(sorted(self.mod.spread(toks, 7)), sorted(toks))
+
+
 if __name__ == "__main__":
     unittest.main()

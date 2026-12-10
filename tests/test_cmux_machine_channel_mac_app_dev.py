@@ -20,7 +20,7 @@ def payload(tmp: Path, purpose: str, name: str) -> subprocess.CompletedProcess:
     zip_path.write_bytes(b"zip")
     return subprocess.run([sys.executable, str(SCRIPT), "payload", "--purpose", purpose, "--commit", COMMIT,
                            "--zip", str(zip_path), "--url", f"{FILES}/{COMMIT}/{name}", "--run-id", "7",
-                           "--out", str(tmp / "payload.json")], capture_output=True, text=True, encoding="utf-8")
+                           "--out", str(tmp / "payload.json")], capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=300)
 
 
 class MacAppDev(unittest.TestCase):

@@ -532,10 +532,8 @@ class WorkflowTwins(unittest.TestCase):
     def test_the_known_drift_file_reads_back(self) -> None:
         rows = workflow_twins.known_drift()
         self.assertTrue(all(path.startswith(f"{sources.WORKFLOWS_DIR}/") for path, _ in rows), rows)
-        # A row may come back for a new reason: #77322 recorded ui-proof-stale-sweep/sweep again for #76467's
-        # cmux-need-* labels, after cmux#63743's JIT/floor drift had left. Each row names a workflow this tree has.
-        for path, _ in rows:
-            self.assertTrue((ROOT / path).is_file(), path)
+        self.assertNotIn((f"{sources.WORKFLOWS_DIR}/ui-proof-stale-sweep.yml", "sweep"), rows,
+                         "cmux#63743's twin is fixed here; it is no known drift")
 
 
 # A main twin is a workflow both branches carry because main's copy is the one that runs (a schedule fires the

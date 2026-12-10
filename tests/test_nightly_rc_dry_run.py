@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""rc/dry/<name> is the RC build that publishes nothing (Leo, 2026-12-10: "making it good without actually releasing").
+
+decide.cjs runs in node with a GitHub stub (every API read fails, as on a first run): an rc/dry/ ref keeps the RC
+track and its three variants (universal + thin arm64 + thin x86_64, both compile slices), so the Intel build is
+compiled, signed and notarized, while should_publish is false (the branch-dogfood publish path: workflow artifacts
+only, no tag, release, feed or appcast). An rc/<version> ref still publishes, and any other branch stays arm64.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DECIDE = ROOT / "scripts/ci/nightly-steps/decide.cjs"
+HARNESS = r"""
+// Runs decide.cjs as actions/github-script would, with a GitHub stub, and prints its outputs as JSON.
+const fs = require('fs');
+const [,, file, ref, eventName] = process.argv;
+const outputs = {};
+const core = {
+  setOutput: (k, v) => { outputs[k] = String(v); }, notice: () => {}, warning: () => {}, info: () => {},
+  setFailed: (m) => { outputs.__failed = m; }, debug: () => {}, error: () => {},
+  summary: new Proxy({}, { get: (t, p) => (p === 'write' ? async () => {} : p === 'then' ? undefined : function () { return core.summary; }) }),
+};
+const fail = async () => { const e = new Error('stub: no GitHub'); e.status = 404; throw e; };
+const any = new Proxy(function () {}, { get: (t, p) => (p === 'then' ? undefined : any), apply: () => fail() });
+const github = { rest: any, request: fail, paginate: async () => [], graphql: fail };
+const context = { ref, eventName, sha: 'a'.repeat(40), repo: { owner: 'o', repo: 'r' }, payload: {}, runId: 1, runAttempt: 1 };
+const exec = { getExecOutput: async () => ({ exitCode: 1, stdout: '', stderr: '' }), exec: async () => 1 };
+const path = require('path');
+require(path.resolve(file))({ require, __original_require__: require, github, octokit: github, getOctokit: () => github, context, core, exec, glob: {}, io: {} })
+  .then(() => console.log(JSON.stringify(outputs)), (e) => { console.log(JSON.stringify({ ...outputs, __threw: String(e) })); });
+"""
+
+
+def decide(ref: str, event: str = "push") -> dict:
+    with tempfile.TemporaryDirectory() as tmp:
+        harness = Path(tmp) / "harness.js"
+        harness.write_text(HARNESS, encoding="utf-8")
+        out = subprocess.run(["node", str(harness), str(DECIDE), ref, event], capture_output=True, text=True,
+                             check=True, timeout=120, stdin=subprocess.DEVNULL)
+    result = json.loads(out.stdout.strip().splitlines()[-1])
+    assert "__threw" not in result and "__failed" not in result, result
+    return result
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcDryRunTests(unittest.TestCase):
+    def test_rc_dry_ref_builds_every_rc_variant_and_publishes_nothing(self) -> None:
+        for ref in ("refs/heads/rc-dry/intel-check", "refs/heads/rc/dry/intel-1"):
+          for event in ("push", "workflow_dispatch"):
+            d = decide(ref, event)
+            self.assertEqual(d["track"], "rc")
+            self.assertEqual(json.loads(d["variants"]), ["universal", "arm64", "x86_64"])
+            self.assertEqual(d["compile_archs"], "arm64 x86_64")
+            self.assertEqual(d["should_build"], "true")
+            self.assertEqual(d["should_publish"], "false", event)
+            self.assertEqual(d["rc_dry_run"], "true")
+            # No secrets: the signing and publishing jobs' environment is empty.
+            self.assertEqual(d["environment"], "", ref)
+
+    def test_a_versioned_rc_still_publishes(self) -> None:
+        d = decide("refs/heads/rc/v2.0.0")
+        self.assertEqual(d["track"], "rc")
+        self.assertEqual(d["should_publish"], "true")
+        self.assertEqual(d["rc_dry_run"], "false")
+        self.assertEqual(d["environment"], "release")
+
+    def test_other_branches_stay_arm64_and_unpublished(self) -> None:
+        d = decide("refs/heads/lane/x")
+        self.assertEqual(d["track"], "nightly")
+        self.assertEqual(json.loads(d["variants"]), ["arm64"])
+        self.assertEqual(d["should_publish"], "false")
+
+
+if __name__ == "__main__":
+    unittest.main()

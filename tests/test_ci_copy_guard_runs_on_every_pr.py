@@ -55,7 +55,7 @@ class CopyGuardRoutes(unittest.TestCase):
             changed.write_text("\n".join(PR_77612) + "\n")
             out = subprocess.check_output(
                 ["python3", "-I", str(ROOT / "scripts/ci/fast_gate_static_checks.py"), "--route", "--changed",
-                 str(changed)], text=True)
+                 str(changed)], text=True, stdin=subprocess.DEVNULL, timeout=300)
         self.assertEqual(out.strip(), "true")
 
     def test_every_copy_path_routes_it(self):

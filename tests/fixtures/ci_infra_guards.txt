@@ -10,6 +10,7 @@ scripts/ci/test_launch_tti_binders.py
 scripts/ci/test_launch_tti_check.py
 scripts/ci/test_reds.py
 scripts/ci/test_step_owners_ordered_steps.py
+scripts/ci/test_step_owners_container_steps.py
 scripts/ci/test_step_owners_runner_hooks.py
 scripts/ci/test_touches_diff.py
 scripts/ci/tests/feat-parity-check.test.sh
@@ -28,6 +29,7 @@ scripts/ci/tests/test_relaunch_daemon_diag.py
 scripts/ci/tests/test_relaunch_launch_stalls.py
 scripts/ci/tests/test_stall_step_bounds.py
 scripts/ci/tests/test_swiftpm_dependency_timing.py
+scripts/ci/tests/test_ui_proof_look_reason.py
 tests/test_acpmux_soak.py
 tests/test_acpmux_tree_cache.py
 tests/test_actions_artifact_prune.py
@@ -100,6 +102,7 @@ tests/test_ci_fleet_rust_target_slots.py
 tests/test_ci_fleet_vs_base.py
 tests/test_ci_fleet_waits_fit_the_job.py
 tests/test_ci_fork_reachable_owned_labels.py
+tests/test_ci_fork_runner_routing.py
 tests/test_ci_frame_pacing_app_rpc.py
 tests/test_ci_frame_pacing_bench_files.py
 tests/test_ci_frame_pacing_golden.py
@@ -180,6 +183,7 @@ tests/test_ci_merge_live_base_jobs.py
 tests/test_ci_merged_past_red.py
 tests/test_ci_mobile_old_phones.py
 tests/test_ci_motion_frames_dispatch.py
+tests/test_ci_needs_skip_propagation.py
 tests/test_ci_next_macos_cascade.py
 tests/test_ci_nightly_bundle_time_fallback.py
 tests/test_ci_nightly_jobs_own_label.py
@@ -218,6 +222,7 @@ tests/test_ci_pool_checkout_reuse_sparse.py
 tests/test_ci_pool_make_room.py
 tests/test_ci_pool_token_pick.py
 tests/test_ci_pool_tokens.py
+tests/test_ci_post_commit_status.py
 tests/test_ci_post_merge_batch_gallery_states.py
 tests/test_ci_post_merge_call_concurrency.py
 tests/test_ci_post_merge_checks.py
@@ -320,6 +325,7 @@ tests/test_ci_universal_release_settings.sh
 tests/test_ci_upload_artifact_retention.py
 tests/test_ci_visual_baseline.py
 tests/test_ci_vm_image_qcow2.py
+tests/test_ci_warm_target_reseed.py
 tests/test_ci_web_bundle_matrix_prepared.py
 tests/test_ci_web_bundles_compiler_cache.py
 tests/test_ci_web_test_verdict.py
@@ -392,6 +398,7 @@ tests/test_cmux_tui_channel_keeper.py
 tests/test_cmux_tui_dispatch_points_channel.py
 tests/test_cmux_tui_fallback_lost_leg.py
 tests/test_cmux_tui_linux_retry_plan.py
+tests/test_cmux_tui_queued_leg_watch.py
 tests/test_cmux_tui_owned_mini_caches.py
 tests/test_cmux_tui_publish_retries.py
 tests/test_cmux_tui_publisher_testing.py
@@ -672,6 +679,10 @@ tests/test_zig_free_step_lockfiles.py
 tests/test_zig_package_mirror.py
 tests/test_nightly_golden.py
 tests/test_ci_routers_ratchet.py
+tests/test_ci_scripts_no_here_strings.py
 tests/test_ci_step_key_ignore.py
 tests/test_test_reds_go_timeout.py
 tests/test_test_reds_go_build_failed.py
+tests/test_ci_ui_shot_check.py
+tests/test_nightly_sign_shadow_step.py
+tests/test_secret_scripts_never_trace.py

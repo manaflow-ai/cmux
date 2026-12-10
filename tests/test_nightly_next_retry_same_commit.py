@@ -45,7 +45,7 @@ sys.exit(1)
 
 
 COPIED = ("scripts/ci/nightly-steps/retry-ask-push-group.sh", "scripts/ci/nightly-steps/slot-left-retry.sh",
-          "scripts/ci/nightly_next_same_sha_run.py", "scripts/ci/nightly_next_retry_guard.py",
+          "scripts/ci/nightly_next_same_sha_run.py", "scripts/ci/nightly_next_head_handoff.py", "scripts/ci/nightly_next_retry_guard.py",
           "scripts/ci/nightly_next_retry_exhausted.py", "scripts/ci/timeout.sh")
 
 
