@@ -284,7 +284,17 @@ impl LocalStore {
         };
         let mut line = Vec::new();
         let mut timing = Timing::default();
-        for (_, path) in segments {
+        let mut last_index = None;
+        for (index, path) in segments {
+            // A segment this pass does not read lies before this one (a cold segment, which a
+            // segment whose archive failed can leave between two hot ones): its inits are not
+            // the ones the pass last kept, so the next init here is kept whole. A reader finds a
+            // left-out section in the nearest earlier init that has it; comparing across the gap
+            // would point it at the cold segment's, which may differ.
+            if last_index.is_some_and(|last: u32| index != last + 1) {
+                timing.init = Default::default();
+            }
+            last_index = Some(index);
             let file = crate::config::private_state_file(&path)?;
             let len = file.metadata()?.len();
             let tmp = write.then(|| path.with_extension("ndjson.compact"));
