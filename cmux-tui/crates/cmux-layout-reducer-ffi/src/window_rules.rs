@@ -286,7 +286,13 @@ fn respond_chat(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
         // A drop on a pane's edge, and the pane (index) a drop on a workspace lands in.
         b"window_chat_drop" => {
             let r: ChatDrop = read(request)?;
-            json!({ "split": chat::drop_split(r.room_decided, r.into_chat_dock),
+            let dock = chat::DropIntoDock {
+                into_chat_dock: r.into_chat_dock,
+                dock_open: r.dock_open,
+                below_chat_edge: r.below_chat_edge,
+                drop_grows_dock: r.drop_grows_dock,
+            };
+            json!({ "split": chat::drop_split(r.room_decided, dock),
                     "pane": chat::drop_pane(&r.chat_docks) })
         }
         // A scripted chat's pane by the windows' focus; null: ask `window_chat_latest`.
@@ -357,6 +363,10 @@ struct ChatColumn {
 struct ChatDrop {
     room_decided: bool,
     into_chat_dock: bool,
+    /// `chat::DropIntoDock`'s facts.
+    dock_open: bool,
+    below_chat_edge: bool,
+    drop_grows_dock: bool,
     chat_docks: Vec<bool>,
 }
 

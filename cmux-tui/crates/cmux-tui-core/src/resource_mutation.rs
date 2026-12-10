@@ -189,10 +189,12 @@ impl ResourceMutationPlan {
         let permanent = crate::mux::permanent_columns(state);
         let chat = crate::mux::agent_chat_columns(state);
         let pinned = crate::mux::pinned_columns(state);
+        // A tab dropped under the chat grows its dock by one pane (#78918).
+        let grows = crate::mux::agent_chat_column_drop_growth(state, self.layout_op.as_ref());
         let docks_kept = |operation: &str, state: &State| -> anyhow::Result<()> {
             crate::mux::ensure_permanent_columns_kept(operation, &permanent, state)?;
             crate::mux::ensure_pinned_columns_kept(operation, &pinned, state)?;
-            crate::mux::ensure_agent_chat_columns_unsplit(operation, &chat, state)
+            crate::mux::ensure_agent_chat_columns_unsplit(operation, &chat, state, grows)
         };
         if !layout::conserves_tabs(operation) {
             if permanent.is_empty() && chat.is_empty() && pinned.is_empty() {

@@ -90,8 +90,14 @@ enum TabMoves {
 
     /// Every tab of `pane` dropped on its own `edge` (#22287): they stay, and the New Tab page (a new
     /// pane's default, as a person's split opens it) opens on the far side, so they end at `edge`.
+    /// In the chat dock, which keeps its chat on top, only a drop on the bottom edge splits: the page opens below, as Split Down's.
     static func splitBehind(_ pane: PaneModel, edge: PaneEdge, services: AppServices, completion: @escaping Completion) {
-        if ChatDockRules.isChatDock(pane, services: services) { services.registry.refuse(RefusalStrings.chatDockCannotSplit); return completion(false) }
+        if ChatDockRules.isChatDock(pane, services: services) {
+            guard edge == .bottom, ChatDockRules.splitsDownInDock(pane, services: services), let controller = services.paneController(for: pane) else {
+                services.registry.refuse(RefusalStrings.chatDockCannotSplit); return completion(false)
+            }
+            return completion(NewTabPage.split(controller, edge: .bottom, focusesPage: false))
+        }
         guard let controller = services.paneController(for: pane) else { return completion(false) }
         // One commit puts a page right or below; for a drop there the page opens on that side and the panes swap.
         let near = edge == .right || edge == .bottom
@@ -112,8 +118,8 @@ enum TabMoves {
         // Its own pane's only tab on that pane's edge (every entry point): the New Tab page opens behind it.
         if respawn == nil, let source = services.locateTab(model: tab)?.1, source.handle == pane.handle, source.tabs.count == 1 { return splitBehind(pane, edge: edge, services: services, completion: completion) }
         // With a respawn the source pane stays (it gets the new tab).
-        let decision = ChatDockRules.dropSplit(roomDecided: roomDecided, intoChatDock: ChatDockRules.isChatDock(pane, services: services)) {
-            services.splitRoom(for: pane, edge: edge, movingFrom: respawn == nil ? services.locateTab(model: tab)?.1 : nil)
+        let decision = ChatDockRules.dropSplit(into: pane, edge: edge, roomDecided: roomDecided, services: services) { growsChatDock in
+            services.splitRoom(for: pane, edge: edge, movingFrom: respawn == nil ? services.locateTab(model: tab)?.1 : nil, growsChatDock: growsChatDock)
         }
         switch decision {
         case .split:

@@ -723,6 +723,9 @@ pub struct MoveToSplitFacts {
     pub chat: bool,
     /// The dock's column handle is known.
     pub dock_column: bool,
+    /// The source pane's dock takes a pane moved below it (an unpinned chat dock on a daemon with
+    /// `dock-column-drop-split-v1`, #78918).
+    pub grows_dock: bool,
 }
 
 /// Where a Move to New Split goes.
@@ -751,6 +754,10 @@ pub fn move_to_split(facts: &MoveToSplitFacts) -> MoveToSplit {
         && facts.dock_column
     {
         return MoveToSplit::ColumnAfterDock;
+    }
+    // Down, while the pane keeps another tab: a new pane below in the dock, as Split Down's (#78918).
+    if edge == Edge::Bottom && facts.tabs_in_pane > 1 && facts.chat_dock && facts.grows_dock {
+        return MoveToSplit::Split { edge };
     }
     // Every other split of the dock, a lone docked chat's too (the dock would close).
     if facts.chat_dock {

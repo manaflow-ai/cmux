@@ -4,9 +4,11 @@ import CmuxNextLayout
 import CmuxNextWindowRules
 
 /// What the chat dock refuses (lawrence-call-1006 D): it is a docked
-/// region, not a split that happens to sit on the left. It never splits
-/// (every split, auto layout and split drop goes through `splitRoom`); the
-/// tabs moved into it that it refuses are `chat::Dock::takes_only_chats`'s.
+/// region, not a split that happens to sit on the left. It keeps its chat on
+/// top: it grows only below the chat (Split Down, #29848, and a tab dropped
+/// there, #78918), and a drop beside it opens a column after it (every split,
+/// auto layout and split drop goes through `splitRoom`); the tabs moved into
+/// it that it refuses are `chat::Dock::takes_only_chats`'s.
 enum ChatDockRules {
 
     /// The chat rules' read of `pane`'s column on its screen (zoomed as the screen shows it); nil for a pane no window shows.
@@ -26,6 +28,12 @@ enum ChatDockRules {
     @MainActor static func splitsDownInDock(_ pane: PaneModel, services: AppServices) -> Bool {
         guard services.daemon(for: pane).supports(DaemonCapability.dockColumnSplitDown.rawValue) else { return false }
         return read(pane, services: services)?.splitsDown == true
+    }
+
+    /// Whether a tab moved below `pane` grows its chat dock: an unpinned dock on a screen that is not zoomed,
+    /// on a daemon with `dock-column-drop-split-v1` (#78918).
+    @MainActor static func dropGrowsDock(_ pane: PaneModel, services: AppServices) -> Bool {
+        services.daemon(for: pane).supports(DaemonCapability.dockColumnDropSplit.rawValue) && read(pane, services: services)?.splitsDown == true
     }
 
     /// Refuses (and reports) a non-chat tab moving into a chat dock that takes only chats. A
@@ -48,15 +56,27 @@ enum ChatDockRules {
 }
 
 extension ChatDockRules {
-    /// The split decision of a drop on `pane`'s edge. A drag's preview has
-    /// already measured the room (`roomDecided`); otherwise `measure` does.
-    /// The rule is Rust's (`chat::drop_split`); with no answer the room is measured.
-    static func dropSplit(roomDecided: Bool, intoChatDock: Bool,
-                          measure: () -> SplitRoomDecision) -> SplitRoomDecision {
-        switch WindowRules().dropSplit(roomDecided: roomDecided, intoChatDock: intoChatDock) {
-        case .refusedChatDock?: .refused(RefusalStrings.chatDockCannotSplit)
-        case .split?: .split
-        case .measure?, nil: measure()
+    /// The split decision of a tab (or a tab `group`) dropped on `pane`'s `edge`. A drag's preview
+    /// has already measured the room (`roomDecided`); otherwise `measure` does, told whether the
+    /// split grows the chat dock. The rule is Rust's (`chat::drop_split`, #78918): a drop under the
+    /// docked chat grows the dock as Split Down does (on a daemon with `dock-column-drop-split-v1`),
+    /// any other edge of the dock opens a new column right after it, and only Home's pinned dock
+    /// (or a zoomed one) refuses. With no answer the room is measured.
+    @MainActor static func dropSplit(into pane: PaneModel, edge: PaneEdge, roomDecided: Bool, group: Bool = false, services: AppServices,
+                                     measure: (_ growsChatDock: Bool) -> SplitRoomDecision) -> SplitRoomDecision {
+        let dock = read(pane, services: services)
+        let decision = WindowRules().dropSplit(
+            roomDecided: roomDecided, intoChatDock: dock?.chatDock ?? false, dockOpen: dock?.splitsDown ?? false,
+            belowChatEdge: edge == .bottom || (edge == .top && dock?.belowChat == true),
+            dropGrowsDock: !group && services.daemon(for: pane).supports(DaemonCapability.dockColumnDropSplit.rawValue))
+        switch decision {
+        case .refusedChatDock?: return .refused(RefusalStrings.chatDockCannotSplit)
+        case .split?: return .split
+        case .measure?, nil: return measure(false)
+        case .measureInDock?: return measure(true)
+        case .columnAfterDock?:
+            guard let column = services.columnHandle(containing: pane) else { return .refused(RefusalStrings.chatDockCannotSplit) }
+            return .newColumn(afterColumn: column, spawnAnchor: pane.handle)
         }
     }
 

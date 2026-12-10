@@ -39,6 +39,12 @@ pub const PINNED_DOCK_ALONE_CAPABILITY: &str = "pinned-dock-alone-v1";
 /// `dock-column-agent-chat`.
 pub const DOCK_COLUMN_SPLIT_DOWN_CAPABILITY: &str = "dock-column-split-down-v1";
 
+/// A tab dropped under the chat of the agent chat dock (`move-tab-to-split`
+/// toward the bottom of a pane there, or the top of a pane below the chat)
+/// adds its pane to the dock, as Split Down does (#78918); the chat stays the
+/// dock's top pane, and Home's pinned dock still takes no pane.
+pub const DOCK_COLUMN_DROP_SPLIT_CAPABILITY: &str = "dock-column-drop-split-v1";
+
 /// `identify`'s capabilities: [`always_identified`] plus `cloud-conversations-v1`
 /// and `cloud-lease-app-only-v1` when the binary installed a cloud transport, `history-search-v1` when it
 /// installed the search index,
@@ -359,6 +365,7 @@ pub(super) fn advertised_capabilities(
         PINNED_DOCK_CAPABILITY,
         PINNED_DOCK_ALONE_CAPABILITY,
         DOCK_COLUMN_SPLIT_DOWN_CAPABILITY,
+        DOCK_COLUMN_DROP_SPLIT_CAPABILITY,
         ROWS_CAPABILITY,
         rows::ROW_CLIENT_KEYS_CAPABILITY,
         floating_panes::FLOATING_PANES_CAPABILITY,
