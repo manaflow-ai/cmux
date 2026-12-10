@@ -2170,6 +2170,63 @@ jobs:
       linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-secret-nightly' || '' }}
       linux_retry_now: true
 
+  queued-leg-watch:
+    name: watch the build legs for a stalled queue
+    # QUEUED_LEG_STALL: GitHub never re-routes a queued job, and a leg queued on a label no runner takes holds
+    # `build`, darwin-fallback-plan (it needs build to fail) and publish. On 2026-12-10 the NIGHTLY's
+    # aarch64-apple-darwin leg sat queued 65 min on its fat label. A leg queued 15 min with no runner and no leg
+    # still running fails this watch (the marker) and cancels the run; cmux-tui-artifacts-retry.yml reruns its
+    # failed and cancelled jobs as attempt 2, where the legs take linux_retry_runner and finished jobs keep their
+    # results (scripts/ci/cmux_tui_queued_leg_watch.py, from cmux-infra).
+    if: >-
+      ${{ !cancelled() && github.repository_owner == 'manaflow-ai' && github.run_attempt == 1 && github.event_name == 'push' &&
+          (github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') &&
+          needs.tree-preflight.result == 'success' && needs.tree-preflight.outputs.reuse_hit != 'true' &&
+          needs.tree-preflight.outputs.red_known != 'true' }}
+    needs: [tree-preflight, tree-owner-wait]
+    runs-on: cmux-linux
+    timeout-minutes: 45
+    permissions:
+      actions: write # this attempt's jobs; cancel the run on a stalled leg
+      contents: read
+    outputs:
+      stalled: ${{ steps.watch.outputs.stalled }}
+    steps:
+      - name: Checkout the watch script
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+          sparse-checkout-cone-mode: true
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Watch for a build leg queued past its bound
+        id: watch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          WATCH_DEADLINE_SECONDS: "2580"
+        run: |
+          # The script comes from cmux-infra (its ci-stable overlay); until it reaches this run there is no watch.
+          if [[ ! -f scripts/ci/cmux_tui_queued_leg_watch.py ]]; then
+            echo "::notice title=queued-leg watch::scripts/ci/cmux_tui_queued_leg_watch.py is not in this run's scripts/ci yet; no watch"
+            exit 0
+          fi
+          python3 -I scripts/ci/cmux_tui_queued_leg_watch.py
+      - name: Cancel the run so the retry reruns the stalled leg
+        if: ${{ failure() && steps.watch.outputs.stalled == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh api -X POST "repos/$REPOSITORY/actions/runs/$RUN_ID/cancel"
+
   build:
     if: >-
       ${{ !cancelled() && needs.tree-preflight.result == 'success' && needs.tree-owner-wait.result != 'failure' &&
@@ -7635,7 +7692,7 @@ jobs:
   # 300 an hour, must not spend the 1,000-an-hour budget every workflow shares.
   drop-build-artifacts:
     name: drop this run's build artifacts
-    needs: [reject-untrusted-pin-ref, push-gate, coalesce, coalesce-failed, coalesce-ended, next-feat-build, tree-preflight, tree-owner-wait, compile-check-fleet, stop-linux-legs-on-compile-red, build-linux, linux-retry-plan, build-linux-retry, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-image-roll, request-nightly-next, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree, fixit-handoff, clear-linux-cross]
+    needs: [reject-untrusted-pin-ref, queued-leg-watch, push-gate, coalesce, coalesce-failed, coalesce-ended, next-feat-build, tree-preflight, tree-owner-wait, compile-check-fleet, stop-linux-legs-on-compile-red, build-linux, linux-retry-plan, build-linux-retry, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-image-roll, request-nightly-next, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree, fixit-handoff, clear-linux-cross, ci-infra-overlay]
     # Not after notify-unpublished-tree ran: it must stay the run's last job so the
     # deferred run it re-runs finds this owner ended (cx-urd.26). Those runs keep
     # their artifacts to the 1-day retention.
