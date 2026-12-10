@@ -405,9 +405,9 @@ class Wiring(unittest.TestCase):
         self.assertLessEqual(set(job["permissions"].items()), {("issues", "write"), ("contents", "read")})
         # 3 minutes: #75070 folded the one-mini mode (vars.CI_NIGHTLY_MINI, set nowhere) out of the expression.
         self.assertEqual(job["timeout-minutes"], "${{ 3 }}")
-        # No secret at all: the cmux-infra overlay after the preflight checkout reads public ci-infra/stable, so this
+        # No secret at all: the cmux-infra overlay after the preflight checkout reads the checked-in scripts, so this
         # dispatchable job needs no environment (test_supplychain_security).
-        overlay = [s for s in job["steps"] if s.get("name", "").startswith("Run cmux-infra's CI scripts at ci-stable")]
+        overlay = [s for s in job["steps"] if s.get("name", "").startswith("Run cmux-infra's CI scripts")]
         self.assertEqual(len(overlay), 1)
         text = json.dumps(job)
         self.assertNotIn("secrets.", text)

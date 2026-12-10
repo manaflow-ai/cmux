@@ -22,10 +22,9 @@ from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved
 import workflow_jobs  # noqa: E402
 from workflow_jobs import environment_spec  # noqa: E402
 
-# #78289: most nightly.yml jobs read CI_INFRA_READ_TOKEN to fetch cmux-infra's scripts/ci at its ci-stable ref. It is a
-# read-only token for that one private repo, not a routing credential: the secret test below does not count it, so
-# the jobs that hold nothing else stay light jobs and controls.
-READ_ONLY_SECRETS = frozenset({'CI_INFRA_READ_TOKEN', 'CI_INFRA_DEPLOY_KEY'})
+# The checked-in cmux-infra scripts overlay reads no secret. Keep this set for the
+# older deploy-key exception used by workflow fixtures that still model it.
+READ_ONLY_SECRETS = frozenset({'CI_INFRA_DEPLOY_KEY'})
 
 
 def secret_names(job):

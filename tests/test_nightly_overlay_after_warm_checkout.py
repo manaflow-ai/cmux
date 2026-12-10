@@ -1,7 +1,7 @@
-"""Detector: every nightly.yml step that runs warm-checkout.sh is followed by the ci-stable overlay step.
+"""Detector: every nightly.yml step that runs warm-checkout.sh is followed by the local CI overlay step.
 
 The warm checkout puts the build commit's tree in the workspace after the job's earlier overlay steps ran, so
-without another `*ci-infra-scripts` the job runs cmux's in-tree copy of scripts/ci, not cmux-infra ci-stable's.
+without another `*ci-infra-scripts` the job can run the warmed tree's stale scripts/ci copy.
 NIGHTLY run 48409134344 (2026-12-09) bundled the cmux-tui client with cmux's copy of
 app-bundle-cmux-tui-client.sh, which lacks ci-stable's tree-miss fallback (RFD 0021 option 4), waited 1798 s
 for a tree an owned build slot was still compiling, and failed instead of shipping the newest published tree.

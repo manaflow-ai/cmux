@@ -39,7 +39,7 @@ SCRIPT = ROOT / "scripts/ci/nightly-source.sh"
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 BUILD_SHA = "needs.resolve-nightly-cmux-tui-client.outputs.build_sha"
 SOURCE_ARTIFACT = "needs.resolve-nightly-cmux-tui-client.outputs.source_artifact"
-INFRA_STEP = "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)"
+INFRA_STEP = "Run cmux-infra's CI scripts from the checked-in pin"
 
 
 def git(cwd: Path, *args: str) -> str:
