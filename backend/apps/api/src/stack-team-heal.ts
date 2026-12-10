@@ -1,6 +1,7 @@
 import { waitUntil } from "cloudflare:workers"
 import { stackTeamIdFor } from "./domains/user.ts"
 import type { Env } from "./env.ts"
+import { linkedStack } from "./front-link.ts"
 import { stackReadPace, stackServer, type StackServer } from "./stack-server.ts"
 
 /** What a heal reads Stack with: the Worker's server client and the shared pace of Stack reads (tests pass fakes). */
@@ -10,7 +11,8 @@ export interface StackHealDeps {
   readonly pace: () => Promise<boolean>
   readonly now: () => number
 }
-export const stackHealDeps = (env: Env): StackHealDeps => ({ stack: stackServer(env), pace: () => stackReadPace(env), now: () => Date.now() })
+/** A Worker without the Stack server key (the front, front.ts) reads through the API Worker's FrontLink, under the same pace. */
+export const stackHealDeps = (env: Env): StackHealDeps => ({ stack: stackServer(env) ?? (env.FRONT_LINK ? linkedStack(env.FRONT_LINK) : undefined), pace: () => stackReadPace(env), now: () => Date.now() })
 
 /** How often one person's Stack teams are compared with TeamDO. */
 export const HEAL_WINDOW_MS = 10 * 60_000

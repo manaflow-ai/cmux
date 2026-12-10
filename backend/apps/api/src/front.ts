@@ -11,17 +11,19 @@ import { entry, rootResponse, servedAtFront } from "./wire-entry.ts"
  * migration runs. Crons, workflows and named entrypoints stay there too.
  *
  * It owns the API's public hostname (scripts/front-config.ts FRONT_ROUTES), so it must never answer differently
- * from the API Worker: until both secrets the ticket and socket paths read are set on it (deploy-worker.sh puts
- * them where the deploy holds them), it serves only the root and passes everything else on (frontServes).
+ * from the API Worker, and it holds no private secret: it verifies install tokens with the API's public keys and
+ * reads a person's Stack teams through the API, both over the FRONT_LINK binding to the API's FrontLink entrypoint
+ * (front-link.ts), under the same rate limits (it binds the API's namespaces). Without that binding, and without
+ * the two secrets that would stand in for it, it serves only the root and passes everything else on (frontServes).
  */
 export type FrontEnv = RawEnv & { readonly API: Fetcher }
 
-/** The secrets authenticate (auth.ts) and the Stack team heal (stack-server.ts) read on the ticket and socket paths. */
+/** What the ticket and socket paths read in place of FRONT_LINK: authenticate (auth.ts) and the Stack team heal (stack-server.ts). */
 export const FRONT_SECRETS = ["JWT_PRIVATE_JWK", "STACK_SECRET_SERVER_KEY"] as const
 
-/** Whether the front answers this path itself: the root always; the ticket and sockets only with every FRONT_SECRETS set. */
+/** Whether the front answers this path itself: the root always; the ticket and sockets with FRONT_LINK, or else with every FRONT_SECRETS set. */
 export const frontServes = (request: Request, path: string, raw: FrontEnv): boolean =>
-  path === "/" || (FRONT_SECRETS.every((k) => typeof raw[k] === "string" && raw[k] !== "") && servedAtFront(request, path))
+  path === "/" || ((raw.FRONT_LINK !== undefined || FRONT_SECRETS.every((k) => typeof raw[k] === "string" && raw[k] !== "")) && servedAtFront(request, path))
 
 export default {
   async fetch(request: Request, raw: FrontEnv): Promise<Response> {

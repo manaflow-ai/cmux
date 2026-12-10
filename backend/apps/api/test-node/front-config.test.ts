@@ -4,10 +4,10 @@ import { describe, expect, it } from "vitest"
 import { FRONT_ROUTES, frontConfig, stripComments } from "../scripts/front-config.ts"
 
 const dir = join(__dirname, "..")
-const api = JSON.parse(stripComments(readFileSync(join(dir, "wrangler.jsonc"), "utf8"))) as { routes?: unknown; env: Record<string, { name: string; routes?: unknown; durable_objects: { bindings: Array<{ name: string; script_name?: string }> } }> }
+const api = JSON.parse(stripComments(readFileSync(join(dir, "wrangler.jsonc"), "utf8"))) as { routes?: unknown; env: Record<string, { name: string; routes?: unknown; ratelimits?: unknown; durable_objects: { bindings: Array<{ name: string; script_name?: string }> } }> }
 const front = JSON.parse(stripComments(readFileSync(join(dir, "wrangler.front.jsonc"), "utf8"))) as {
   main: string
-  env: Record<string, { name: string; routes?: unknown; observability?: unknown; services: Array<{ binding: string; service: string }>; durable_objects: { bindings: Array<{ name: string; class_name: string; script_name: string }> }; migrations?: unknown }>
+  env: Record<string, { name: string; routes?: unknown; observability?: unknown; ratelimits?: unknown; services: Array<{ binding: string; service: string; entrypoint?: string }>; durable_objects: { bindings: Array<{ name: string; class_name: string; script_name: string }> }; migrations?: unknown }>
 }
 
 describe("wrangler.front.jsonc", () => {
@@ -22,6 +22,18 @@ describe("wrangler.front.jsonc", () => {
       expect(f.migrations).toBeUndefined()
       expect(f.services).toContainEqual({ binding: "API", service: block.name })
       expect(f.durable_objects.bindings.map((b) => [b.name, b.script_name])).toEqual(block.durable_objects.bindings.map((b) => [b.name, b.script_name ?? block.name]))
+    }
+  })
+
+  it("reaches the API's FrontLink entrypoint, so it needs no private secret (src/front-link.ts)", () => {
+    for (const [env, block] of Object.entries(api.env)) expect(front.env[env]!.services).toContainEqual({ binding: "FRONT_LINK", service: block.name, entrypoint: "FrontLink" })
+  })
+
+  it("counts in the API Worker's rate limit namespaces (the wire ticket's and the Stack read pace's among them)", () => {
+    for (const [env, block] of Object.entries(api.env)) expect(front.env[env]!.ratelimits).toEqual(block.ratelimits)
+    for (const env of ["staging", "production"]) {
+      const names = (front.env[env]!.ratelimits as Array<{ name: string }>).map((r) => r.name)
+      expect(names).toEqual(expect.arrayContaining(["WIRE_TICKET_LIMIT", "STACK_READ_LIMIT"]))
     }
   })
 

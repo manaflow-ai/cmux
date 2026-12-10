@@ -2,6 +2,8 @@
 // environment, named `<api worker>-front`. It binds every Durable Object namespace of that environment's API
 // Worker by `script_name` (a binding that already names another script keeps it), so the classes, their
 // migrations and their data stay where they are, and it reaches the API Worker over the `API` service binding.
+// It also gets the API Worker's rate limits (the same namespaces, so one count) and FRONT_LINK, the API's FrontLink
+// entrypoint (src/front-link.ts), through which it verifies install tokens and reads Stack teams with no secret.
 // The API's public hostnames are the front's (FRONT_ROUTES): wrangler.jsonc names none, so the API Worker keeps only
 // its workers.dev address and the service binding. `bun scripts/front-config.ts` writes; `--check` exits 1 when the
 // committed file differs (test-node/front-config.test.ts).
@@ -23,6 +25,7 @@ type Block = {
   durable_objects?: { bindings?: DoBinding[] }
   services?: Array<{ binding: string; service: string; entrypoint?: string }>
   routes?: unknown
+  ratelimits?: unknown[]
 }
 
 /** JSONC to JSON: drops comments outside strings (wrangler.jsonc has no trailing commas). */
@@ -51,7 +54,9 @@ const front = (block: Block, base: Block, api: string, env?: string) => ({
   durable_objects: {
     bindings: (block.durable_objects?.bindings ?? base.durable_objects?.bindings ?? []).map((b) => ({ name: b.name, class_name: b.class_name, script_name: b.script_name ?? api }))
   },
-  services: [...(block.services ?? []).filter((s) => s.binding !== "API"), { binding: "API", service: api }]
+  // An env's ratelimits are its own, as wrangler reads them (not inherited from the top level).
+  ...(block.ratelimits ? { ratelimits: block.ratelimits } : {}),
+  services: [...(block.services ?? []).filter((s) => s.binding !== "API" && s.binding !== "FRONT_LINK"), { binding: "API", service: api }, { binding: "FRONT_LINK", service: api, entrypoint: "FrontLink" }]
 })
 
 export const frontConfig = (apiConfig: string): string => {

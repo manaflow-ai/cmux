@@ -43,6 +43,13 @@ describe("the front without its secrets", () => {
     }
   })
 
+  it("serves the ticket and the sockets with neither secret once FRONT_LINK is bound (front-link.ts)", () => {
+    const linked = { FRONT_LINK: {} } as unknown as FrontEnv
+    expect(frontServes(req(), "/v1/wire/ticket", linked)).toBe(true)
+    expect(frontServes(req("websocket"), "/v1/wire/user", linked)).toBe(true)
+    expect(frontServes(req(), "/v1/ops", linked)).toBe(false)
+  })
+
   it("still answers the root, which reads no secret", () => {
     expect(frontServes(req(), "/", env({}))).toBe(true)
   })
