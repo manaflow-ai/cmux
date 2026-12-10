@@ -247,6 +247,8 @@ struct Link {
     /// The adaptive arm (`list-workspaces-page-bytes-v1`): each page after the first names its
     /// `page_bytes`, sized from the last reply's throughput for this many seconds of transfer.
     adaptive: Option<f64>,
+    /// Other traffic on the list's stream, bits a second (`CMUX_LIST_SYNC_BENCH_BUSY_KBPS`).
+    busy_bps: f64,
     /// The last reply's wire and text bytes and its time from ask to phone.
     last: (usize, usize, f64),
 }
@@ -275,6 +277,9 @@ impl Link {
             longest: 0.0,
             largest: 0,
             adaptive: None,
+            busy_bps: knob("CMUX_LIST_SYNC_BENCH_BUSY_KBPS")
+                .and_then(|v| v.parse::<f64>().ok())
+                .map_or(0.0, |kbps| kbps * 1000.0),
             last: (0, 0, 0.0),
         }
     }
@@ -294,6 +299,14 @@ impl Link {
 
     fn transmit(&self, bytes: usize) -> f64 {
         bytes as f64 * 8.0 / self.profile.bits_per_second
+    }
+
+    /// Down the link, which the list shares with `busy_bps` of other traffic on the same stream
+    /// (chat, browser video, files: 0.5 to 1 MB/s on a working Mac). The other traffic takes its
+    /// rate, and never more than half the link (two backlogged senders on one stream share it).
+    fn transmit_down(&self, bytes: usize) -> f64 {
+        let link = self.profile.bits_per_second;
+        bytes as f64 * 8.0 / (link - self.busy_bps.min(link / 2.0))
     }
 
     fn send(&mut self, churn: &mut Churn, now: f64, request: Value) -> (f64, Value) {
@@ -316,13 +329,44 @@ impl Link {
         let reply = handle_command(&self.mux, self.client, command, &self.writer).unwrap();
         let text = json!({"id": "m7", "ok": true, "data": &reply}).to_string();
         let served = began.elapsed().as_secs_f64();
+        (self.carry(start, served, &text), reply)
+    }
+
+    /// A `cmux.protocol/2` read (`sidebar.get`, `sidebar_layout.get`) asked at `now`.
+    fn resource(&mut self, churn: &mut Churn, now: f64, operation: &str) -> f64 {
+        let envelope = json!({"protocol": "cmux.protocol/2", "type": "request", "id": operation,
+                              "operation": operation,
+                              "params": {"machine": "current", "session": "current"}})
+        .to_string();
+        let up_start = now.max(self.up_free);
+        self.up_free = up_start + self.transmit(envelope.len() + 1);
+        let start = (self.up_free + self.profile.rtt / 2.0).max(self.server_free);
+        churn.until(&self.mux, start);
+        let began = Instant::now();
+        let text = crate::resource_router::handle_resource_message(&self.mux, &envelope)
+            .unwrap()
+            .to_string();
+        let served = began.elapsed().as_secs_f64();
+        self.carry(start, served, &text)
+    }
+
+    /// The reply `text`, written `served` seconds after `start`, goes down the link: when the
+    /// phone has it.
+    fn carry(&mut self, start: f64, served: f64, text: &str) -> f64 {
         self.server += served;
         // The mobile host deflates the line after the daemon wrote it, before it goes down.
-        let (wire, deflate_s, body) = frame(self.deflate, &text);
+        let (wire, deflate_s, body) = frame(self.deflate, text);
         self.deflating += deflate_s;
         self.server_free = start + served + deflate_s;
-        let down_start = self.server_free.max(self.down_free);
-        self.down_free = down_start + self.transmit(wire);
+        // On a busy stream the reply waits for the chunk of other traffic being written (half of
+        // one 64 KiB chunk on average, at the link's whole rate), then goes at the list's share.
+        let ahead = if self.busy_bps > 0.0 {
+            32.0 * 1024.0 * 8.0 / self.profile.bits_per_second
+        } else {
+            0.0
+        };
+        let down_start = self.server_free.max(self.down_free) + ahead;
+        self.down_free = down_start + self.transmit_down(wire);
         self.bytes_down += wire;
         self.largest = self.largest.max(wire);
         self.last = (wire, text.len() + 1, 0.0);
@@ -332,7 +376,7 @@ impl Link {
         let inflate_s = body.map_or(0.0, |body| inflate(&body, text.len()));
         self.inflating += inflate_s;
         self.phone_free = landed.max(self.phone_free) + inflate_s;
-        (self.phone_free, reply)
+        self.phone_free
     }
 }
 
@@ -347,10 +391,34 @@ struct Run {
     inflating: f64,
     longest: f64,
     largest: usize,
+    /// The order and pin reads after the list (`list-personal`, `sidebar_layout.get`,
+    /// `sidebar.get`): one after another as the phone sent them, and all three sent together.
+    others_series: f64,
+    others_together: f64,
+}
+
+/// The whole-list read (`list_pages`), then the phone's three order and pin reads timed both ways
+/// on the idle link (their bytes and daemon time are not in the list's numbers).
+fn pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
+    let mut run = list_pages(link, churn, start);
+    let personal = || json!({"cmd": "list-personal"});
+    let begin = start + run.whole + 1.0;
+    let mut now = link.send(churn, begin, personal()).0;
+    now = link.resource(churn, now, "sidebar_layout.get");
+    now = link.resource(churn, now, "sidebar.get");
+    run.others_series = now - begin;
+    let begin = now + 1.0;
+    let done = [
+        link.send(churn, begin, personal()).0,
+        link.resource(churn, begin, "sidebar_layout.get"),
+        link.resource(churn, begin, "sidebar.get"),
+    ];
+    run.others_together = done.into_iter().fold(begin, f64::max) - begin;
+    run
 }
 
 /// The phone's paged read: the first page, then each page from its `next`, one at a time.
-fn pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
+fn list_pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
     if link.snapshot {
         return snapshot_pages(link, churn, start);
     }
@@ -385,6 +453,8 @@ fn pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
         inflating: link.inflating,
         longest: link.longest,
         largest: link.largest,
+        others_series: 0.0,
+        others_together: 0.0,
     }
 }
 
@@ -464,6 +534,8 @@ fn snapshot_pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
         inflating: link.inflating,
         longest: link.longest,
         largest: link.largest,
+        others_series: 0.0,
+        others_together: 0.0,
     }
 }
 
@@ -482,7 +554,7 @@ fn open(root: &Path) -> Arc<Mux> {
 
 fn line(name: &str, case: &str, arm: &str, run: &Run) -> String {
     format!(
-        "LIST-SYNC-BENCH {name} {case} {arm}: first rows {:.3} s, whole list {:.3} s, {} bytes down ({} text), {} replies, daemon {:.3} s, deflate {:.3} s, inflate {:.3} s, longest reply {:.3} s{}, largest reply {} bytes",
+        "LIST-SYNC-BENCH {name} {case} {arm}: first rows {:.3} s, whole list {:.3} s, {} bytes down ({} text), {} replies, daemon {:.3} s, deflate {:.3} s, inflate {:.3} s, longest reply {:.3} s{}, largest reply {} bytes, other reads in series {:.3} s, together {:.3} s",
         run.first_rows,
         run.whole,
         run.bytes_down,
@@ -493,7 +565,9 @@ fn line(name: &str, case: &str, arm: &str, run: &Run) -> String {
         run.inflating,
         run.longest,
         if run.longest > REPLY_DEADLINE { " (past the phone's deadline)" } else { "" },
-        run.largest
+        run.largest,
+        run.others_series,
+        run.others_together
     )
 }
 
@@ -702,7 +776,7 @@ fn list_deflate_bench() {
                             link.window = window;
                             link.adaptive = target;
                             let run = pages(&mut link, &mut churn, clock);
-                            clock += run.whole + 1.0;
+                            clock += run.whole + run.others_series + run.others_together + 4.0;
                             let mode = if let Some(target) = target {
                                 format!("adaptive{target}s")
                             } else if streamed {
@@ -717,7 +791,8 @@ fn list_deflate_bench() {
                             } else {
                                 format!("{first_kib}-{kib}KiB")
                             };
-                            let arm = format!("{}+{mode}@{size}#{run_index}", variant.name);
+                            let busy = if link.busy_bps > 0.0 { "+busy" } else { "" };
+                            let arm = format!("{}+{mode}{busy}@{size}#{run_index}", variant.name);
                             lines.push(line(&name, case, &arm, &run));
                         }
                     }
