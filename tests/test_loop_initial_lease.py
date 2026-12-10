@@ -99,6 +99,29 @@ class InitialLease(unittest.TestCase):
         self.mocks["health"].assert_not_called()
         self.assertIsNone(loop.live_lease(self.p))
 
+    def test_client_lease_reports_remote_expiry_as_failure(self):
+        def build(args):
+            self.clock += 1301
+            return self.applied(args)
+        def transport(host, op, **kwargs):
+            output = io.StringIO()
+            with mock.patch.object(loop.sys, "argv", [str(SCRIPT), "remote", *op]), redirect_stdout(output):
+                code = loop.main()
+            return loop.subprocess.CompletedProcess(op, code, output.getvalue(), "")
+        self.apply.side_effect = build
+        slots = [{"host": "fixture", "slot": "a", "ready": True, "lease": None}]
+        self.stack.enter_context(mock.patch.object(loop, "all_slots", return_value=slots))
+        self.stack.enter_context(mock.patch.object(loop, "remote", side_effect=transport))
+        argv = [str(SCRIPT), "lease", "--host", "fixture", "--sha", self.sha, "--holder", "first",
+                "--ttl", "1200", "--json"]
+        output = io.StringIO()
+        with mock.patch.object(loop.sys, "argv", argv), redirect_stdout(output):
+            code = loop.main()
+        out = json.loads(output.getvalue())
+        self.assertEqual(code, 1)
+        self.assertFalse(out["ok"])
+        self.assertIn("lost", out["error"])
+
     def test_fetch_cannot_resurrect_expired_lease(self):
         def fetch(*args):
             self.clock += 1200
