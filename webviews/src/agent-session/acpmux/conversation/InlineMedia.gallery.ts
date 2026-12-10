@@ -305,7 +305,7 @@ export default agentPaneEntry({
       },
     },
     "video-viewer-controls": {
-      note: "Expand: the large player with its speed (0.5x/1x/2x), frame step and loop row under the native bar.",
+      note: "Expand: the large player with its row under the video: play, a scrub bar with the clock, mute, 0.5x/1x/2x, frame step and loop.",
       chipHost: HOST,
       snapshot: recording,
       play: async (ctx) => {
