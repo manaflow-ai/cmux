@@ -393,7 +393,7 @@ Beside it, the connection steps the list waits on, all `latency_window`:
 **p50/p95 of the whole list by network, path and shape** (from the `ttu` windows; every phone):
 
 ```bash
-axiom query "['cmux-ios-telemetry-preview'] | where kind == 'latency_window' and surface == 'ttu' and op startswith 'ws_list_whole_' | extend shape = replace_string(op, 'ws_list_whole_', '') | summarize windows = count(), reads = sum(ok_count), failed = sum(fail_count), p50_ms = percentile(latency_ms_p50, 50), p95_ms = percentile(latency_ms_p95, 95), wire_kb = round(sum(bytes) / 1024.0 / sum(ok_count), 0) by network, path, shape, population | order by network asc, path asc, shape asc" -f table --start-time <UTC_START> --end-time <UTC_END>
+axiom query "['cmux-ios-telemetry-preview'] | where kind == 'latency_window' and surface == 'ttu' and op startswith 'ws_list_whole_' | extend shape = substring(op, 14) | summarize windows = count(), reads = sum(ok_count), failed = sum(fail_count), p50_ms = percentile(latency_ms_p50, 50), p95_ms = percentile(latency_ms_p95, 95), wire_kb = round(sum(bytes) / 1024.0 / sum(ok_count), 0) by network, path, shape, population | order by network asc, path asc, shape asc" -f table --start-time <UTC_START> --end-time <UTC_END>
 ```
 
 **The same per read**, exact percentiles, once the Worker takes `workspace_list_fetch`:
