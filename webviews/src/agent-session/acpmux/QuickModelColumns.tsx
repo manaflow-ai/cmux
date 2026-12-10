@@ -2127,7 +2127,8 @@ function Columns({
                   </span>
                   <span className="acpmux-cols-acct-trail">
                     {activeApiKey && <span className="acpmux-cols-acct-tag">API</span>}
-                    {activeGroup && signOutButton(activeGroup.primary.routeId ?? undefined, signOutOf(activeGroup.primary))}
+                    {activeGroup &&
+                      signOutButton(activeGroup.primary.routeId ?? undefined, signOutOf(activeGroup.primary))}
                     <span className="acpmux-cols-check">
                       <CheckIcon />
                     </span>

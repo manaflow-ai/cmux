@@ -2612,8 +2612,9 @@ const twoCodexAccounts = (family: string): ChatAccountList => ({
     { id: "personal-codex", name: "Personal Codex", kind: "chatgpt-plan", signedIn: true },
   ],
 });
-const signOutButtons = () =>
-  [...accountsPanel()!.querySelectorAll<HTMLButtonElement>("[data-testid=picker-account-sign-out]")];
+const signOutButtons = () => [
+  ...accountsPanel()!.querySelectorAll<HTMLButtonElement>("[data-testid=picker-account-sign-out]"),
+];
 
 test("an account signs out in place from the picker's accounts panel on New Tab, without picking the row", async () => {
   const calls = await openMenu([claude, codex], "medium", undefined, {
