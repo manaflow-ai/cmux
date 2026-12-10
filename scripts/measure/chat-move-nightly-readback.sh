@@ -212,6 +212,37 @@ if [[ -x "$codex_bin" ]]; then
     echo "CMV codex profile refused: $(tail -n 1 "$out/codex-profile.log")"
   fi
 fi
+
+archive_report() {
+  tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz --exclude token-store-path . 2>/dev/null || true
+}
+
+# The local Codex login only serves this Mac. Import the synthetic Cloud connection into the side copy before
+# its daemon starts, as the move matrix does. Run 48554944849 signed in to cmux but failed its first move without it.
+prepare_cloud_codex() {
+  if [[ "$harness" != codex || -z "${codex_stub_pid:-}" ]]; then
+    echo "CMV FAIL rig: the local Codex stub is unavailable" | tee "$out/run.log"
+    return 1
+  fi
+  local login_home="${ACPMUX_HOME:-}" account_home
+  # cli-env supplies ACPMUX_HOME when the fleet step's HOME differs from the app's account home.
+  if [[ -z "$login_home" && -n "${CMUX_BUNDLE_ID:-}" ]]; then
+    if account_home="$(python3 -I -c 'import os,pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')" && [[ -d "$account_home" ]]; then
+      login_home="$account_home/.acpmux/builds/$CMUX_BUNDLE_ID"
+    fi
+  fi
+  if ACPMUX_HOME="$login_home" python3 -I scripts/measure/codex-stub-home.py cloud-login "$app" 2>&1 \
+    | redact >"$out/codex-cloud-login.log"; then
+    echo "CMV codex Cloud fixture imported"
+  else
+    echo "CMV FAIL rig: $(tail -n 1 "$out/codex-cloud-login.log")" | tee "$out/run.log"
+    return 1
+  fi
+}
+if [[ -z "$local_only" ]] && ! prepare_cloud_codex; then
+  archive_report
+  exit 3
+fi
 "$side" launch "$name" -- --skip-onboarding >&2 || exit 3
 # Fail fast when the bundled CLI can't reach the copy's daemon. Exit 2 is the step's environment (rig); exit 1, the
 # copy's own app or acpmux, goes on so the readback names it as the product's.
@@ -263,6 +294,6 @@ for cls, e in sorted((store.get("classes") or {}).items()):
 PY
 done
 [[ $learned == 1 ]] || echo "CMV learned none: no move-levels.json in the copy's acpmux home" | tee -a "$out/run.log"
-tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz --exclude token-store-path . 2>/dev/null || true
+archive_report
 echo "CMV exit=$status"
 exit "$status"

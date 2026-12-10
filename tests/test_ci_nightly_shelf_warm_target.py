@@ -10,8 +10,9 @@ from pathlib import Path
 import re
 import unittest
 
+from nightly_workflow_text import nightly_text
+
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 
 
 def job(text: str, name: str) -> str:
@@ -21,18 +22,17 @@ def job(text: str, name: str) -> str:
 
 
 def step(text: str, name: str) -> str:
+    """The step's YAML, and the script its run: calls when nightly.yml moved the body into scripts/ci/nightly-steps
+    (#79079 moved 37 inline bodies there verbatim)."""
     start = text.index(f"- name: {name}\n")
     end = re.search(r"\n      (- name: |# )", text[start + 1:])
     body = text[start: start + 1 + end.start()] if end else text[start:]
-    # #79079 moved inline run bodies verbatim into scripts/ci/nightly-steps/: read the script too.
-    called = re.search(r"run: bash (scripts/ci/nightly-steps/[A-Za-z0-9._-]+\.sh)\s*$", body, re.M)
-    if called:
-        body += "\n" + (ROOT / called.group(1)).read_text(encoding="utf-8")
-    return body
+    moved = re.search(r"run: bash (scripts/ci/nightly-steps/[\w.-]+\.sh)\s*$", body, re.M)
+    return body + "\n" + (ROOT / moved.group(1)).read_text() if moved else body
 
 
 class NightlyShelfWarmTarget(unittest.TestCase):
-    shelf = job(WORKFLOW.read_text(), "check-nightly-app-store-shelf")
+    shelf = job(nightly_text(), "check-nightly-app-store-shelf")
 
     def test_stable_target_dir_comes_before_the_seed_restore(self) -> None:
         warm = "- name: Keep the shelf build in the runner's stable target dir"
