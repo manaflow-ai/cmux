@@ -669,7 +669,14 @@ jobs:
 
       - &claim-root-checkout-mac
         name: Claim the whole Mac for the release App key
-        run: bash scripts/ci/signing-runner-claim.sh
+        run: &claim-from-workspace-or-commit |
+          s=scripts/ci/signing-runner-claim.sh
+          if [ ! -f "$s" ]; then
+            curl -fsSL --retry 3 --max-time 30 -o "$RUNNER_TEMP/signing-runner-claim.sh" \
+              "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/$s"
+            s="$RUNNER_TEMP/signing-runner-claim.sh"
+          fi
+          bash "$s"
 
       - name: Mint release App token
         id: app-token
@@ -6857,8 +6864,10 @@ jobs:
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: recursive
       # Claim before the CI-infra bootstrap steps can reach any secret-backed action.
+      # A warm workspace a wipe emptied has no scripts/ yet (run 48451980253: exit 127 on every step): the claim then
+      # reads this workflow commit's own copy, fetched with no credential, before any secret is reachable.
       - name: Claim the whole Mac for signing
-        run: bash scripts/ci/signing-runner-claim.sh
+        run: *claim-from-workspace-or-commit
       - *ci-infra-scripts
       - *bring-mirror-checkout-action
       # Sparse with no .git: this Mac's warm workspace keeps its own .git, which the warm checkout below serves.
