@@ -32,7 +32,12 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             R6 the same with no pause between entering the Space and Cmd-N: with no workspace listed at the press,
             one workspace in all (Cmd-N takes the Space's first one, still on its way); with one listed, one more
             R7 R6 with one `space.newWorkspace` from the bundled CLI in place of Cmd-N: the same count, one path
-            `--lanes reconnect` runs only the setup (T1-T4) and R1-R7, for repeat runs of the reconnect checks.
+            R8 R6 with Cmd-W at once before the Cmd-N: the close takes the Space's first workspace on its way, and the
+            Cmd-N makes exactly one: one workspace in all at the end
+            R9 a window waits in an empty Space while the host connects, and the CLI's `space.newWorkspace` for that
+            Space runs while a second window is the active one: the waiting window still gets its first workspace and
+            the CLI its own, two in all
+            `--lanes reconnect` runs only the setup (T1-T4) and R1-R9, for repeat runs of the reconnect checks.
 
 T5's time (link drop to link back, and to the link leaving connected) is kept for every carrier loss of the run
 (T5, R4, three more, R3) and summed up as min/median/max.
@@ -58,7 +63,7 @@ parser.add_argument("--app", required=True, help="the tagged DEBUG .app")
 parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.mkdtemp(prefix="remote-space-"))
 parser.add_argument("--keep-host-files", action="store_true", help="leave the host's test folder (for a look after)")
 parser.add_argument("--port", type=int, default=0, help="dev server port (default: random 41000-48999)")
-parser.add_argument("--lanes", choices=("all", "reconnect"), default="all", help="reconnect: only the setup (T1-T4) and R1-R7")
+parser.add_argument("--lanes", choices=("all", "reconnect"), default="all", help="reconnect: only the setup (T1-T4) and R1-R9")
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
 SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
@@ -98,7 +103,9 @@ LANES = {
                   "R4": "Cmd-N right after a carrier loss makes exactly one workspace, on the host",
                   "R5": "Cmd-N in a Space that shows no workspace yet, while the host connects: one new workspace",
                   "R6": "entering an empty Space and Cmd-N at once, while the host connects: one new workspace in all",
-                  "R7": "entering an empty Space and the CLI's space.newWorkspace at once, while the host connects: one in all"},
+                  "R7": "entering an empty Space and the CLI's space.newWorkspace at once, while the host connects: one in all",
+                  "R8": "entering an empty Space, Cmd-W and Cmd-N at once, while the host connects: one workspace at the end",
+                  "R9": "a window waits in an empty Space; the CLI's space.newWorkspace from another window: two in all"},
 }
 NOT_CONNECTED = "the machine is not connected"
 results, steps = {}, open(os.path.join(opts.out, "steps.jsonl"), "a")
@@ -1003,8 +1010,71 @@ def empty_space_cli_at_once():
     enter_empty_space_then("R7", "rs-proof-empty3", lambda space: {"cli": cli(["action", "run", "space.newWorkspace", "--space", space, "--wait"])})
 
 
-def enter_empty_space_then(check_id, prefix, press):
-    """A new empty Space bound to the host, entered with its link's ssh ended by pid, and `press(space)` at once."""
+@owns("R8")
+def empty_space_close_then_new():
+    """R6 with Cmd-W at once between entering and Cmd-N: the close is the person's act on the Space's first workspace
+    (on its way, or listed), so at the end exactly one workspace stays: the Cmd-N's own (none: it took the closed one)."""
+    enter_empty_space_then("R8", "rs-proof-empty4", lambda space: {
+        "close": act("closeWorkspace", {"confirm": True}), "newTab": act("newTab", {"focus": True})}, exactly=1)
+
+
+def window_ids():
+    return [w.get("id") for w in rpc("debug.focus").get("windows") or []]
+
+
+@owns("R9")
+def two_windows_one_waits():
+    """Window W enters an empty Space while the host's link is down (its wait for the host), and the bundled CLI's
+    `space.newWorkspace` for that Space runs while a second window, in the Default Space, is the active one. Once the
+    host is back W gets its first workspace and the CLI gets its own: two in all, none on this Mac."""
+    session = (machine() or {}).get("session_id")
+    name = f"rs-proof-empty5 {opts.tag} {RUN}"
+    made = cli(["room", "create", "--name", name])
+    space = wait(lambda: find_space(name), "the R9 empty space", 20)
+    bound = cli(["room", space, "update", "--default-session", session]) if space else (None, "", "")
+    first = window_ids()
+    if not space or not first:
+        record("reconnect", "R9", "UNVERIFIED", why="no Space or no window", create=made, windows=first)
+        return
+    focus = rpc("debug.focus").get("windows") or []
+    waiting = next((w.get("id") for w in focus if w.get("is_key")), first[0])  # the run's own window
+    act("newWindow")
+    second = wait(lambda: next(iter(set(window_ids()) - set(first)), None), "the second window", 20)
+    if not second:
+        record("reconnect", "R9", "UNVERIFIED", why="newWindow opened no window", windows=window_ids())
+        return
+    act("space.switch", {"space": "default"}, target={"kind": "window", "id": second})
+    probe_back(time.time(), 60)
+    before, remote_before = set(workspaces()), remote_workspace_ids()
+    box = {}
+
+    def wait_then_enter_then_cli():
+        down = wait(lambda: not linked(), "the link reads down", 5)
+        switched = act("space.switch", {"space": space}, target={"kind": "window", "id": waiting})
+        keys = {w.get("id"): w.get("is_key") for w in rpc("debug.focus").get("windows") or []}
+        return {"down": bool(down), "switch": switched, "is_key": keys, "listed_at_switch": sorted(set(workspaces()) - before),
+                "cli": cli(["action", "run", "space.newWorkspace", "--space", space, "--wait"])}
+    sample, _ = drop_carrier("R9", after=lambda: box.update(job=in_background(wait_then_enter_then_cli)))
+    thread, reply = box["job"]
+    thread.join(90)
+    time.sleep(5)  # sleep-ok: an observation window after the link is back; the check counts what it made
+    on_host, here = new_workspaces(before, remote_before)
+    got = reply.get("reply") or {}
+    shows = {w.get("id"): w.get("workspace") for w in rpc("debug.focus").get("windows") or []}
+    evidence = dict(count=len(on_host) + len(here), new_on_host=on_host, new_on_this_mac=here, windows={"waiting": waiting, "second": second},
+                    shown=shows, replies=got, bound=bound[:1], carrier=sample)
+    if not got.get("down") or got.get("listed_at_switch"):
+        record("reconnect", "R9", "UNVERIFIED", why="the window entered the Space while the link read live, or its first workspace listed at once", **evidence)
+    else:
+        shown_here = shows.get(waiting) in set(on_host) | {w.get("key") for w in on_host.values()}  # the waiting window shows one of them
+        check("reconnect", "R9", len(on_host) == 2 and not here and shown_here, **evidence)
+    act("closeWindow", target={"kind": "window", "id": second}, focus=False)
+    act("space.switch", {"space": S["space"]}, target={"kind": "window", "id": waiting})
+
+
+def enter_empty_space_then(check_id, prefix, press, exactly=None):
+    """A new empty Space bound to the host, entered with its link's ssh ended by pid, and `press(space)` at once.
+    `exactly`: the count at the end, whatever was listed at the press."""
     session = (machine() or {}).get("session_id")
     name = f"{prefix} {opts.tag} {RUN}"
     made = cli(["room", "create", "--name", name])
@@ -1029,7 +1099,8 @@ def enter_empty_space_then(check_id, prefix, press):
     got = reply.get("reply") or {}
     listed = set(got.get("listed_at_press") or [])
     # None listed at the press: the person saw no workspace, so one in all. One listed: the press makes exactly one more.
-    check("reconnect", check_id, len(listed) <= 1 and len(set(on_host) - listed) == 1 and not here, count=len(on_host) + len(here),
+    counted = len(on_host) == exactly if exactly is not None else len(listed) <= 1 and len(set(on_host) - listed) == 1
+    check("reconnect", check_id, counted and not here, count=len(on_host) + len(here),
           made_after_press=sorted(set(on_host) - listed), new_on_host=on_host,
           new_on_this_mac=here, listed_at_press=got.get("listed_at_press"), bound=bound[:1],
           replies={k: v for k, v in got.items() if k != "listed_at_press"}, carrier=sample)
@@ -1108,9 +1179,11 @@ try:
     only_reconnect = opts.lanes == "reconnect"
     if only_reconnect:
         ssh(f"mkdir -p {REMOTE_DIR}")  # the probe file's folder (the browser lane makes it otherwise)
-    for step in ((setup_and_terminal, carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, offline) if only_reconnect else
+    for step in ((setup_and_terminal, carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, empty_space_close_then_new,
+                  two_windows_one_waits, offline) if only_reconnect else
                  (setup_and_terminal, browser_lane, chat_lane, outage, browser_after, chat_after, mixed_chat,
-                  chat_in_mac_workspace, carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, offline)):
+                  chat_in_mac_workspace, carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once,
+                  empty_space_close_then_new, two_windows_one_waits, offline)):
         step()
     t5_summary()
 finally:
