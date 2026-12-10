@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48640765190",
+  "recorded_at": "2026-12-10T20:44:07Z",
+  "reason": "cmux-tui 6493046483b0 changes the image's cmux-tui (pinned 0874a5e4ab46)",
+  "dry_run": false,
+  "cmux_tui": "6493046483b01dde3035c9536ba8dd7190067b61",
+  "fixes": [
+    {
+      "sha": "39aad64ae8c3b91ae1b79b5e2802cafe3a42d9af",
+      "mergedAt": "2026-12-10T19:32:13Z",
+      "subject": "cmux-tui: warm take-over hands fresh connections to the new owner (0 failed requests) (#78729)"
+    },
+    {
+      "sha": "0805de6cdedbdb92eb9c895016db755a9828150b",
+      "mergedAt": "2026-12-10T19:28:05Z",
+      "subject": "Preserve routing for agent-pane Settings actions (#79426)"
+    },
+    {
+      "sha": "203d4dd1b784508ab87bd466d24cf8f7e003cfab",
+      "mergedAt": "2026-12-10T18:59:20Z",
+      "subject": "Group workspace sidebar controls in one menu (#79446)"
+    },
+    {
+      "sha": "d9c79bffc48263074cc8600045309731932ea8df",
+      "mergedAt": "2026-12-10T18:59:15Z",
+      "subject": "acpmux: MCP replies move their result in, not copy it through json! (tools/list) (#79530)"
+    },
+    {
+      "sha": "ed5395ac38d8a6b42cf4952e4b604554fdf0d737",
+      "mergedAt": "2026-12-10T18:46:59Z",
+      "subject": "acpmux: move kept circuits off a fallback relay back onto the first (#79204)"
+    },
+    {
+      "sha": "68576de3a5ab734fca3c469b0fc57ed5e7a46c46",
+      "mergedAt": "2026-12-10T18:12:53Z",
+      "subject": "Regenerate the app catalog index before pushing action exports (#79601)"
+    },
+    {
+      "sha": "1d96dee44628e85490bd720c85605c4e2173eebc",
+      "mergedAt": "2026-12-10T18:07:01Z",
+      "subject": "computer-use upgrade --from nightly: never put an older helper over a newer one (#79339)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T20:44:07Z",
+    "snapshot_id": "sh-7a809da3cd56405ea51d148aea75eafa",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48640765190): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "93c85f667ea20942d7472e50f84e6b62d2d23b1f",
+    "image": "cloud-native-auto-64930464-48640765190-1",
+    "revision": "ci-48640765190-1",
+    "at": "2026-12-10T20:44:07Z"
+  },
+  "rolled_back": false
+}
