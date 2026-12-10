@@ -12,36 +12,49 @@ import Foundation
 /// app's one is `AgentPriorityChats.openedSessions`.
 @MainActor
 public final class AgentOpenedSessions {
-    /// One live tab's session (nil: no agent chat, or none bound yet).
-    nonisolated struct Opened: Equatable, Sendable {
-        var session: String?
+    /// One live tab's machine-qualified session (nil: no agent chat, or none bound yet).
+    public nonisolated struct Opened: Hashable, Equatable, Sendable {
+        public var machine: String?
+        public var session: String?
+
+        public init(machine: String? = nil, session: String? = nil) {
+            self.machine = machine
+            self.session = session
+        }
     }
 
     /// Every live tab of every machine (reads only the tab lists), and the session one tab shows.
     private var tabs: (@MainActor @Sendable () -> [TabModel])?
-    private var session: (@MainActor @Sendable (TabModel) -> String?)?
-    private let opened = ObservedMap<String, Bool>()
-    /// By session: how many live tabs show it.
-    private var holders: [String: Int] = [:]
+    private var openedSession: (@MainActor @Sendable (TabModel) -> Opened)?
+    private let opened = ObservedMap<Opened, Bool>()
+    /// By machine-qualified session: how many live tabs show it.
+    private var holders: [Opened: Int] = [:]
     private var observed: ObservedItems<TabModel, Opened>?
     private var listTask: Task<Void, Never>?
 
     public init() {}
 
     /// Where the tabs come from: `tabs` lists every live tab (it must read only the stores' tab lists) and `session`
-    /// names the session one tab shows. Set again, it starts over at the next ask.
+    /// names the session one tab shows. This compatibility form leaves the machine unqualified.
     public func follow(tabs: @escaping @MainActor @Sendable () -> [TabModel], session: @escaping @MainActor @Sendable (TabModel) -> String?) {
+        follow(tabs: tabs, opened: { Opened(session: session($0)) })
+    }
+
+    /// Where the tabs come from: `tabs` lists every live tab (it must read only the stores' tab lists) and `opened`
+    /// returns the machine-qualified session one tab shows. Set again, it starts over at the next ask.
+    public func follow(tabs: @escaping @MainActor @Sendable () -> [TabModel],
+                       opened openedSession: @escaping @MainActor @Sendable (TabModel) -> Opened) {
         stop()
         holders = [:]
         opened.compact { _ in false }
         self.tabs = tabs
-        self.session = session
+        self.openedSession = openedSession
     }
 
-    /// Whether a live tab shows `session`; observes that session's cell only.
-    public func contains(_ session: String) -> Bool {
+    /// Whether a live tab shows `session` on `machine`; observes that machine-qualified cell only.
+    public func contains(_ session: String, machine: String? = nil) -> Bool {
         start()
-        return opened[session] ?? false
+        return opened[Opened(machine: machine, session: session)] ?? false
     }
 
     /// Stops following the tabs until the next ask.
@@ -53,8 +66,8 @@ public final class AgentOpenedSessions {
     }
 
     private func start() {
-        guard listTask == nil, let session, let tabs else { return }
-        observed = ObservedItems(item: { tab in Opened(session: session(tab)) },
+        guard listTask == nil, let openedSession, let tabs else { return }
+        observed = ObservedItems(item: { tab in openedSession(tab) },
                                  same: { $0 == $1 }, changedItem: { [weak self] change in self?.itemChanged(change) })
         // The tab list only (each store's `liveTabs` reads its tab-list revision), never a tab's fields: those are
         // each tab's own observation. The first list comes a hop after the first ask (never read inside the asking
@@ -72,8 +85,8 @@ public final class AgentOpenedSessions {
     /// sessions that opened or closed.
     private func listChanged(_ tabs: [TabModel]) {
         guard let observed else { return }
-        var next: [String: Int] = [:]
-        for session in observed.items(for: tabs, id: { "\(ObjectIdentifier($0))" }).compactMap(\.session) {
+        var next: [Opened: Int] = [:]
+        for session in observed.items(for: tabs, id: { "\(ObjectIdentifier($0))" }).filter({ $0.session != nil }) {
             next[session, default: 0] += 1
         }
         for session in holders.keys where next[session] == nil { opened.removeValue(forKey: session) }
@@ -84,14 +97,15 @@ public final class AgentOpenedSessions {
     /// One live tab's session changed: only the sessions it showed before and now are touched.
     private func itemChanged(_ change: ObservedItems<TabModel, Opened>.Change) {
         ObservationWork.visited([change.old.session, change.new.session].compactMap(\.self).count, "AgentOpenedSessions.join")
-        if let session = change.old.session, let count = holders[session] {
-            holders[session] = count > 1 ? count - 1 : nil
-            if count == 1 { opened.removeValue(forKey: session) }
+        guard change.old.session != nil || change.new.session != nil else { return }
+        if let session = change.old.session, let count = holders[change.old] {
+            holders[change.old] = count > 1 ? count - 1 : nil
+            if count == 1 { opened.removeValue(forKey: change.old) }
         }
-        if let session = change.new.session {
-            let count = holders[session] ?? 0
-            holders[session] = count + 1
-            if count == 0 { opened[session] = true }
+        if change.new.session != nil {
+            let count = holders[change.new] ?? 0
+            holders[change.new] = count + 1
+            if count == 0 { opened[change.new] = true }
         }
     }
 }

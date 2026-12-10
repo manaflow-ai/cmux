@@ -27,16 +27,23 @@ public final class AgentPriorityChats {
         public var peer: @MainActor (String) -> String?
         /// This Mac's tag: its name while `sidebar.showLocalMachine` is on, else nil.
         public var local: @MainActor () -> String?
+        /// This Mac's stable machine identity, used to keep duplicate session ids separate.
+        public var localID: @MainActor () -> String?
+        /// A tab this Mac's app already shows for a session, optionally on the named machine.
+        public var localTab: @MainActor (String, String?) -> String?
 
         public init(remote: @escaping @MainActor () -> [SidebarPriorityMachine], peer: @escaping @MainActor (String) -> String?,
-                    local: @escaping @MainActor () -> String?) {
+                    local: @escaping @MainActor () -> String?, localID: @escaping @MainActor () -> String? = { nil },
+                    localTab: @escaping @MainActor (String, String?) -> String? = { _, _ in nil }) {
             self.remote = remote
             self.peer = peer
             self.local = local
+            self.localID = localID
+            self.localTab = localTab
         }
 
         /// No other machine, every peer by its own name, this Mac untagged.
-        public static var none: Self { Self(remote: { [] }, peer: { _ in nil }, local: { nil }) }
+        public static var none: Self { Self(remote: { [] }, peer: { _ in nil }, local: { nil }, localID: { nil }, localTab: { _, _ in nil }) }
     }
 
     public let marks: AgentPriorityMarks
@@ -76,6 +83,8 @@ public final class AgentPriorityChats {
     public struct Snapshot {
         public let lanes: [AgentActivityLane]
         let tags: [String: String]
+        /// The stable machine that supplied each retained lane; absent for compatibility fixtures without ids.
+        let origins: [String: String]
         public let failingChecks: Set<String>
         let machines: [SidebarPriorityMachine]
     }
@@ -85,19 +94,23 @@ public final class AgentPriorityChats {
     public func snapshot() -> Snapshot {
         var seen = Set<String>()
         var tags: [String: String] = [:]
+        var origins: [String: String] = [:]
         let localTag = machines.local()
+        let localID = machines.localID()
         var lanes = stores.flatMap { $0.lanes.values.sorted { $0.id < $1.id } }.filter { seen.insert($0.id).inserted }
         for lane in lanes {
             tags[lane.id] = lane.peer.map { machines.peer($0) ?? $0 } ?? localTag
+            if let localID { origins[lane.id] = localID }
         }
         let remote = machines.remote()
         for machine in remote {
             for lane in machine.lanes() where seen.insert(lane.id).inserted {
                 lanes.append(lane)
                 tags[lane.id] = machine.name ?? localTag
+                if let machineID = machine.machineID { origins[lane.id] = machineID }
             }
         }
-        return Snapshot(lanes: lanes, tags: tags, failingChecks: failingChecks, machines: remote)
+        return Snapshot(lanes: lanes, tags: tags, origins: origins, failingChecks: failingChecks, machines: remote)
     }
 
     /// Every chat the view ranks.
@@ -122,6 +135,23 @@ public final class AgentPriorityChats {
     /// machine whose tree shows it, as `snapshot` takes it); nil when no machine's tree does.
     public func remoteTab(showing id: String) -> String? {
         machines.remote().lazy.compactMap { $0.tab(showing: id) }.first
+    }
+
+    /// The id of a tab on the named remote machine that shows `id`.
+    public func remoteTab(showing id: String, onMachine machineID: String) -> String? {
+        machines.remote().first { $0.machineID == machineID }?.tab(showing: id)
+    }
+
+    /// The stable machine that supplied the retained row for `id`.
+    public func sourceMachine(for id: String) -> String? { snapshot().origins[id] }
+
+    /// The tab to reveal for a retained row, restricted to that row's machine when known.
+    public func openTarget(for id: String) -> (tab: String, machine: String?)? {
+        let machine = sourceMachine(for: id)
+        if let tab = machines.localTab(id, machine) { return (tab, machine) }
+        if let machine, let tab = remoteTab(showing: id, onMachine: machine) { return (tab, machine) }
+        guard machine == nil, let tab = remoteTab(showing: id) else { return nil }
+        return (tab, nil)
     }
 
     /// The chats with a pull request whose checks fail (Red CI). Only this Mac's and the Chief
@@ -224,46 +254,6 @@ public final class AgentPriorityChats {
             }
         }
         return out
-    }
-
-    /// The chat's row, nil when the view does not list it (archived, snoozed, idle too long).
-    public func entry(_ id: String, now: Date = Date()) -> SidebarPriorityEntry? {
-        entries(now: now).first { $0.id == id }
-    }
-
-    @discardableResult
-    public func markRead(_ id: String) -> Bool {
-        guard let lane = lane(id) else { return false }
-        marks.markRead(lane)
-        return true
-    }
-
-    @discardableResult
-    public func togglePin(_ id: String) -> Bool {
-        guard lane(id) != nil else { return false }
-        marks.togglePin(id)
-        return true
-    }
-
-    /// Moves the chat one place earlier (`by: -1`) or later (`by: 1`) among the rows the view shows, and keeps it
-    /// there, as a drag to that place does (`AgentPriorityMarks.place`). At the first or last place it stays put.
-    /// False when the view does not list the chat.
-    @discardableResult
-    public func move(_ id: String, by step: Int, now: Date = Date()) -> Bool {
-        var order = entries(now: now).map(\.id)
-        guard let from = order.firstIndex(of: id) else { return false }
-        let to = from + step
-        guard order.indices.contains(to) else { return true }
-        order.swapAt(from, to)
-        marks.place(id, in: order)
-        return true
-    }
-
-    @discardableResult
-    public func snooze(_ id: String, now: Date = Date()) -> Bool {
-        guard let lane = lane(id) else { return false }
-        marks.snooze(lane, now: now)
-        return true
     }
 
     /// Hides the chat here at once, then archives it in the acpmux that reports it (this Mac's or
