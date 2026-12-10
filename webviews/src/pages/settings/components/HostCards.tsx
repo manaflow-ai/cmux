@@ -175,6 +175,48 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
   const background = rows.get(BACKGROUND_KEY);
   const appCurrent = ((background?.value ?? background?.default) as string | undefined) ?? "none";
   const memory = readMemory(rows.get(MEMORY_KEY)?.value);
+  // Background mode changes and their memory bookkeeping share one lane. Without this, two quick
+  // mode clicks can overlap separate trackAppearance transactions and a later mode can seed from
+  // the pre-click memory before the first transition has persisted it.
+  const backgroundWriteQueue = useRef<Promise<void>>(Promise.resolve());
+  const backgroundWriteCount = useRef(0);
+  const pendingMemoryWrites = useRef(0);
+  const memoryRef = useRef(memory);
+  const persistedMemoryRef = useRef(memory);
+  const enqueueBackgroundWrite = (work: () => Promise<unknown>) => {
+    backgroundWriteCount.current += 1;
+    const run = backgroundWriteQueue.current.catch(() => undefined).then(() => work());
+    backgroundWriteQueue.current = run.then(
+      () => {
+        backgroundWriteCount.current -= 1;
+      },
+      () => {
+        backgroundWriteCount.current -= 1;
+      },
+    );
+    return run;
+  };
+  const persistMemory = (next: ReturnType<typeof readMemory>) => {
+    memoryRef.current = next;
+    if (JSON.stringify(next) === JSON.stringify(persistedMemoryRef.current)) return;
+    pendingMemoryWrites.current += 1;
+    void enqueueBackgroundWrite(async () => {
+      try {
+        const result = await store.set(MEMORY_KEY, memoryValue(next));
+        if (result.ok) persistedMemoryRef.current = next;
+      } finally {
+        pendingMemoryWrites.current -= 1;
+      }
+    });
+  };
+  useEffect(() => {
+    // Keep external/native memory changes, while retaining the optimistic value during a queued
+    // transition or its follow-up write.
+    if (backgroundWriteCount.current === 0 && pendingMemoryWrites.current === 0) {
+      memoryRef.current = memory;
+      persistedMemoryRef.current = memory;
+    }
+  }, [memory]);
   const seen = useRef<string | null>(null);
   useEffect(() => {
     if (!state.readable) return;
@@ -183,9 +225,9 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
     if (left === null || left === appCurrent) return;
     const kind = (id: string) => (isShuffle(id) ? "shuffle" : isFixed(id) ? "picture" : "mode");
     if (kind(left) === kind(appCurrent) && !left.startsWith(FOLDER_PREFIX)) return;
-    const next = rememberBackground(memory, left);
-    if (next) void store.set(MEMORY_KEY, memoryValue(next));
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs on a background change; memory is read as it is then
+    const next = rememberBackground(memoryRef.current, left) ?? memoryRef.current;
+    if (JSON.stringify(next) !== JSON.stringify(persistedMemoryRef.current)) persistMemory(next);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs on a background change; memory and queue are read as they are then
   }, [appCurrent, state.readable]);
   if (backdrops.length === 0) return null;
   const current = own ? (own.value ?? FOLLOW_ID) : appCurrent;
@@ -473,19 +515,25 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
           location={(read(LOCATION_KEY) as string | null) ?? null}
           yoursFolder={usage?.folder ?? null}
           disabled={!state.readable}
-          onWrite={(writes, label) =>
-            store.trackAppearance(
-              WALLPAPER_KEYS,
-              async () => {
-                // In order, stopping at a refusal: Background is written after the pictures it names.
-                for (const [key, value] of writes) {
-                  const result = await (value === null ? store.reset(key) : store.set(key, value));
-                  if (!result.ok) break;
-                }
-              },
-              { label },
-            )
-          }
+          onWrite={(writes, label) => {
+            // Record the picture currently shown before the optimistic background write rerenders;
+            // the effect below persists it once that transition is confirmed by the owner.
+            const noted = rememberBackground(memoryRef.current, appCurrent);
+            if (noted) memoryRef.current = noted;
+            return enqueueBackgroundWrite(() =>
+              store.trackAppearance(
+                WALLPAPER_KEYS,
+                async () => {
+                  // In order, stopping at a refusal: Background is written after the pictures it names.
+                  for (const [key, value] of writes) {
+                    const result = await (value === null ? store.reset(key) : store.set(key, value));
+                    if (!result.ok) break;
+                  }
+                },
+                { label },
+              ),
+            );
+          }}
           onLocation={(value) => (value === null ? store.reset(LOCATION_KEY) : store.set(LOCATION_KEY, value))}
           onChooseFolder={() => store.chooseBackdropFolder()}
           rotation={rotating ? rotationRow : undefined}
