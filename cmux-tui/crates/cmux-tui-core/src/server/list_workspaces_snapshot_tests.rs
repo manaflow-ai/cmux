@@ -167,8 +167,8 @@ fn changes_between_pages_neither_skip_nor_repeat_a_row_and_the_catch_up_ends_cur
 }
 
 /// A catch-up after pages whose order did not change says no `order`, whatever else changed
-/// (the ring would say one for a session-order change the sidebar does not show); one from a
-/// cursor no snapshot of the connection gave says the sidebar order.
+/// (the ring would say one for a session-order change the sidebar does not show), on whichever
+/// connection it is asked; one from a cursor no snapshot gave says the sidebar order.
 #[test]
 fn the_catch_up_says_an_order_only_when_it_is_not_the_pages_order() {
     let (mux, ids) = session("snapshot-catch-up-order", 12);
@@ -185,9 +185,16 @@ fn the_catch_up_says_an_order_only_when_it_is_not_the_pages_order() {
     merge(&mut held, &catch_up);
     assert_eq!(held, mac_in_sidebar_order(&mux));
 
-    // Another connection made no snapshot: the order comes with its catch-up.
+    // Another connection asks the catch-up of the same snapshot (the pages were read on a
+    // channel of their own): no order either.
     let (other, _) = captured_writer();
-    let unknown = run_on(&mux, &other, ask);
+    let elsewhere = run_on(&mux, &other, ask);
+    assert!(elsewhere.get("order").is_none(), "the same snapshot's cursor: {elsewhere}");
+
+    // A cursor no snapshot gave: the order comes with its catch-up.
+    let later = json!({"epoch": first["epoch"], "seq": first["seq"].as_u64().unwrap() + 1});
+    let unknown =
+        run_on(&mux, &other, json!({"cmd": "list-workspaces", "limit": 100_000, "since": later}));
     assert_eq!(
         unknown["order"],
         json!(mac_in_sidebar_order(&mux).iter().map(row_id).collect::<Vec<_>>()),
