@@ -4,6 +4,7 @@
 //! length-prefixed (AVCC) form to Annex-B with SPS/PPS before every IDR.
 
 use crate::frame_guard::{FrameGuard, keyframe_max_bytes, next_keyframe_floor};
+use crate::spend_ceiling::SpendCeiling;
 use crate::{H264Encoder, I420, Res};
 
 mod surface;
@@ -374,6 +375,13 @@ fn lower_ceiling(a: Option<u8>, b: Option<u8>) -> Option<u8> {
     }
 }
 
+/// Ultra's spend ceiling for a frame whose QP floor is `floor`: never under the floor, so the
+/// guard still fits a large change and a keyframe keeps its QP 30.
+fn spend_ceiling_for(spend: Option<u8>, floor: i32) -> Option<u8> {
+    let floor = u8::try_from(floor.clamp(0, i32::from(H264_MAX_QP))).unwrap_or(H264_MAX_QP);
+    spend.map(|c| c.max(floor))
+}
+
 /// Loads the frameworks the encoder binds at run time (crate::dynlib); an error says which
 /// framework or symbol is missing.
 // Each module's `available` also arrives through its glob import; the path names which one.
@@ -443,6 +451,14 @@ pub struct VideoToolbox {
     changed_next: Option<u64>,
     /// Ultra runs the frame-size guard (`CMUX_RD_VT_ULTRA_GUARD=off` turns it off for a sweep).
     ultra_guard_on: bool,
+    /// Ultra's spend ceiling: a QP ceiling that follows the rate so the encoder spends toward
+    /// its frame budget ([`SpendCeiling`]). On unless `CMUX_RD_VT_ULTRA_SPEND=off` (a sweep) or a
+    /// fixed `CMUX_RD_VT_ULTRA_MAX_QP` pins the ceiling.
+    spend: SpendCeiling,
+    ultra_spend_on: bool,
+    /// This frame's QP floor (the guard's, a keyframe's): the spend ceiling is lifted to it, so
+    /// it never makes a large change bigger than the floor allows.
+    frame_floor: i32,
     /// Standard runs the frame-size guard (`CMUX_RD_VT_STANDARD_GUARD=off` turns it off for a
     /// sweep).
     standard_guard_on: bool,
@@ -837,6 +853,9 @@ impl VideoToolbox {
             changed_next: None,
             idr_floor: ULTRA_IDR_MIN_QP,
             ultra_guard_on: guard_enabled(std::env::var("CMUX_RD_VT_ULTRA_GUARD").ok().as_deref()),
+            spend: SpendCeiling::default(),
+            ultra_spend_on: guard_enabled(std::env::var("CMUX_RD_VT_ULTRA_SPEND").ok().as_deref()),
+            frame_floor: NO_MIN_QP,
             standard_guard_on: guard_enabled(
                 std::env::var("CMUX_RD_VT_STANDARD_GUARD").ok().as_deref(),
             ),
@@ -964,9 +983,22 @@ impl VideoToolbox {
 
     /// The ceiling the session should have: the one asked for, under ultra's measurement
     /// ceiling (`CMUX_RD_VT_ULTRA_MAX_QP`) on an ultra session. Every floor is held under it
-    /// ([`floor_under_ceiling`]), the keyframe's QP 30 included.
+    /// ([`floor_under_ceiling`]), the keyframe's QP 30 included. Under both, ultra's spend
+    /// ceiling, never under this frame's own floor ([`spend_ceiling_for`]).
     fn wanted_max_qp(&self) -> Option<u8> {
-        lower_ceiling(self.max_qp, self.ultra_knobs.max_qp.filter(|_| self.ultra))
+        let fixed = lower_ceiling(self.max_qp, self.ultra_knobs.max_qp.filter(|_| self.ultra));
+        let spend = self.spend.ceiling().filter(|_| self.spend_active());
+        lower_ceiling(fixed, spend_ceiling_for(spend, self.frame_floor))
+    }
+
+    /// Ultra's spend ceiling runs: an ultra session, not turned off, no fixed ceiling pinned.
+    fn spend_active(&self) -> bool {
+        self.ultra && self.ultra_spend_on && self.ultra_knobs.max_qp.is_none()
+    }
+
+    /// Ultra's spend ceiling now ([`SpendCeiling`]), `None` when there is none or it is off.
+    pub fn spend_ceiling(&self) -> Option<u8> {
+        self.spend.ceiling().filter(|_| self.spend_active())
     }
 
     fn apply_max_qp(&mut self) {
@@ -1016,6 +1048,7 @@ impl VideoToolbox {
         self.ultra = on;
         self.refine_next = false;
         self.guard = FrameGuard::default();
+        self.spend.reset();
         self.last_guarded_pts = None;
         self.idr_floor = ULTRA_IDR_MIN_QP;
         self.name = session_name(self.baseline, on);
@@ -1336,15 +1369,26 @@ impl VideoToolbox {
             // on standard, as before the guard).
             self.configured_min_qp()
         };
+        // Ultra's spend ceiling for this frame, lifted to its floor.
+        self.frame_floor = floor;
+        self.apply_max_qp();
         // Never above the session's QP ceiling (the resolution ladder's): VideoToolbox fails a
         // frame whose MinAllowedFrameQP passes its MaxAllowedFrameQP (-12902, kVTParameterErr).
         let floor = floor_under_ceiling(floor, self.max_qp_on_session);
         if floor != self.applied_min_qp {
             self.apply_min_qp(floor);
         }
+        let started = std::time::Instant::now();
         let result = self.encode_buffer_at(pixel_buffer, force_idr, pts, out);
         if result.is_ok() {
             self.last_encode = Some((std::time::Instant::now(), pts));
+        }
+        // The spend ceiling learns from motion frames only: a keyframe and a refinement have
+        // their own budgets and floors.
+        if self.spend_active() && !idr && !refine && result.is_ok() && !out.is_empty() {
+            let interval = std::time::Duration::from_micros(1_000_000 / u64::from(self.fps.max(1)));
+            let budget = ultra_frame_budget(self.kbps, self.fps, pixels, 1).0 as usize;
+            self.spend.observe(out.len(), budget, started.elapsed() > interval);
         }
         if refine {
             self.apply_bitrate(self.kbps);
