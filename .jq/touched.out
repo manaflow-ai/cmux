@@ -1,0 +1,75 @@
+cmux-ci: COMMAND was one shell string, so it runs as `bash -c 'cd webviews && printf "webviews/test/chat-flow-shift-budget-browser.test.ts\n" > /tmp/changed.txt && bun scripts/gallery/touched.ts --changed /tmp/changed.txt --out /tmp/touched.json && cat /tmp/touched.json'`
+cmux-ci test (fleet): the controller did not say whether this ran before
+cmux-ci test (fleet): request key lane-test-manaflow-ai-cmux-3033680a933a-bda59964 (saved in /Users/cmux/.cache/cmux-ci-fleet/request-keys/lane-test-manaflow-ai-cmux-tff0dddf0a57-5840d0792fccd209.key before the submit); if this run loses the controller's answer, cmux-ci status --request-key lane-test-manaflow-ai-cmux-3033680a933a-bda59964 reads the job and a rerun reuses the key
+cmux-ci test (fleet): base 5d8f80ceffd8 as 730 tree part(s) (731 MiB; 0 put --public, 730 already put)
+cmux-ci test (fleet): source 3033680a933a4b6b125a0634f2367a916aad95e2 (9 MiB in 1 part(s) past 730 shared base part(s)) uploaded; submitting to the Linux pool
+cmux-ci test (fleet): client source prep 3.1 s (the commit's objects past base 730 part(s)), upload 5.8 s; the worker's phases (input_restore): cmux-ci status JOB
+cmux-ci test: NO VERDICT route=fleet-linux-pool source=3033680a933a4b6b125a0634f2367a916aad95e2 job=none exit=75: the controller took no job: cmux-ci: controller HTTP 500: write /Library/Application Support/cmux-build-controller/state/jobs.json.next: no space left on device
+Repair: https://github.com/manaflow-ai/cmuxterm-hq/blob/main/REPAIR.md#builds-from-a-host-outside-the-company-tailnet; the request key is kept: cmux-ci status --request-key lane-test-manaflow-ai-cmux-3033680a933a-bda59964 reads its job, and a rerun reuses it
+cmux-ci test: the fleet gave no verdict (its job ended with no receipt); trying Actions
+lane-gh ci: https://github.com/manaflow-ai/cmux/actions/workflows/fast-checks.yml (job b86fa5e2b7b24887a8efc9624c853b98, head 3033680a933a4b6b125a0634f2367a916aad95e2)
+lane-gh ci: following https://github.com/manaflow-ai/cmux/actions/runs/48490045667 (job b86fa5e2b7b24887a8efc9624c853b98)
+[36;1m              '`|| true` or `| tail` after it): this run fails. End the command on the test, or put '[0m
+[36;1m              'FAST_CHECKS_EXPECT_FAIL=1 on a run whose failure is the point', file=sys.stderr, flush=True)[0m
+lane-gh ci: whole log: gh api repos/manaflow-ai/cmux/actions/runs/48490045667/logs > run-48490045667-logs.zip; artifacts: gh api repos/manaflow-ai/cmux/actions/runs/48490045667/artifacts --jq '.artifacts[]|[.id,.name,.size_in_bytes]', then gh api repos/manaflow-ai/cmux/actions/artifacts/ID/zip > ID.zip
+[36;1m    return 1, failed[0m
+[36;1m# <<< test-exit witness[0m
+[36;1menv, witness = witness_env(child_env())[0m
+[36;1mcommand = subprocess.Popen([0m
+[36;1m    ['timeout', '--signal=TERM', '--kill-after=30s',[0m
+[36;1m     os.environ['FAST_CHECKS_TIMEOUT'] + 's', 'bash', '-c',[0m
+[36;1m     command_text],[0m
+[36;1m    cwd=directory, env=env, start_new_session=True)[0m
+[36;1mcommand_pgid = command.pid[0m
+[36;1mtry:[0m
+[36;1m    code = command.wait()[0m
+[36;1mfinally:[0m
+[36;1m    # The command owns this process group. Reap any child that kept[0m
+[36;1m    # the checkout open without name-based kills or touching the[0m
+[36;1m    # runner/action processes.[0m
+[36;1m    try:[0m
+[36;1m        os.killpg(command_pgid, signal.SIGTERM)[0m
+[36;1m    except ProcessLookupError:[0m
+[36;1m        pass[0m
+[36;1mcode, hidden_test_exits = witness_verdict(code, witness)[0m
+[36;1mafter = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()[0m
+[36;1mresult = dict(source_sha=actual, source_tree=tree, head_after=after,[0m
+[36;1m    command_started_at=started_at, command_seconds=round(time.monotonic() - start, 3), exit_code=code,[0m
+[36;1m    hidden_test_exits=hidden_test_exits, command_pgid=command_pgid, run_id=os.environ['GITHUB_RUN_ID'], cpu_count=os.cpu_count())[0m
+[36;1mwrite_receipt(result)[0m
+[36;1mraise SystemExit(code if actual == after else 2)[0m
+[36;1mPY[0m
+shell: /usr/bin/bash -e {0}
+env:
+  BASH_ENV: $({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o=""; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then 
+  CMUX_GHOSTTY_VT_ZIG_CPU: baseline
+  CARGO_TARGET_DIR: /data/work/elastic/w11/work/_temp/fast-checks-cache/target
+  CARGO_HOME: /data/work/elastic/w11/work/_temp/fast-checks-cache/cargo
+  BUN_INSTALL_CACHE_DIR: /data/work/elastic/w11/work/_temp/fast-checks-cache/bun
+  PLAYWRIGHT_BROWSERS_PATH: /data/work/elastic/w11/work/_temp/fast-checks-cache/browsers
+  ZIG_GLOBAL_CACHE_DIR: /data/work/elastic/w11/work/_temp/fast-checks-cache/zig
+  CMUX_GALLERY_IN_VM: 1
+  NODE_PATH: /data/work/elastic/w11/work/cmux/cmux/.fast-checks-checkout/scripts/gallery-matrix/node_modules:/data/work/elastic/w11/work/cmux/cmux/.fast-checks-checkout/webviews/node_modules
+  FAST_CHECKS_COMMAND: bash -c 'cd webviews && printf "webviews/test/chat-flow-shift-budget-browser.test.ts\n" > /tmp/changed.txt && bun scripts/gallery/touched.ts --changed /tmp/changed.txt --out /tmp/touched.json && cat /tmp/touched.json'
+  FAST_CHECKS_DIRECTORY: .
+  FAST_CHECKS_TIMEOUT: 3600
+  FAST_CHECKS_SOURCE: 6f4d0ae4410485f0acdb048a758527b4dd1e3bba
+  FAST_CHECKS_OUT: /data/work/elastic/w11/work/_temp/fast-checks-out
+##[endgroup]
+▲ [WARNING] Import "expect" will always be undefined because there is no matching export in "src/agent-session/acpmux/layoutWatch.ts" [import-is-undefined]
+2026-12-10T06:47:39.6971522Z
+    src/agent-session/acpmux/conversation/PendingAsks.tsx:14:89:
+      14 │ ...ove: { rows: string[]; ms: number }) => void }).expect?.(reason, {
+         ╵                                                    ~~~~~~
+2026-12-10T06:47:39.6980165Z
+gallery: 0 entries touched
+{
+  "all": false,
+  "entries": [],
+  "reasons": {},
+  "ranked": []
+}
+FAST_CHECKS_RECEIPT={"source_sha": "6f4d0ae4410485f0acdb048a758527b4dd1e3bba", "source_tree": "ff0dddf0a57559d6a83da65b94832631fe9b9b2c", "head_after": "6f4d0ae4410485f0acdb048a758527b4dd1e3bba", "command_started_at": 1796885257.3359604, "command_seconds": 3.719, "exit_code": 0, "hidden_test_exits": [], "command_pgid": 3365803, "run_id": "48490045667", "cpu_count": 96, "command_sha256": "df9b612a7
+lane-gh ci: SUCCESS https://github.com/manaflow-ai/cmux/actions/runs/48490045667 receipt={"source_sha": "6f4d0ae4410485f0acdb048a758527b4dd1e3bba", "source_tree": "ff0dddf0a57559d6a83da65b94832631fe9b9b2c", "head_after": "6f4d0ae4410485f0acdb048a758527b4dd1e3bba", "command_started_at": 1796885257.3359604, "command_seconds": 3.719, "exit_code": 0, "hidden_test_exits": [], "command_pgid": 3365803, "run_id": "48490045667", "cpu_count": 96, "command_sha256": "df9b612a7b45eca581d5693b86999a86b0bc4aae19254fdcdfa85be81e2007a7", "tested_sha": "3033680a933a4b6b125a0634f2367a916aad95e2", "snapshot_sha": "6f4d0ae4410485f0acdb048a758527b4dd1e3bba", "exit_from_runner": true} job=b86fa5e2b7b24887a8efc9624c853b98
+lane-gh ci: tested 3033680a933a4b6b125a0634f2367a916aad95e2; the run checked out 6f4d0ae4410485f0acdb048a758527b4dd1e3bba, its snapshot (only parent 3033680a933a, tree ff0dddf0a575)
+cmux-ci test: route=actions exit=0
