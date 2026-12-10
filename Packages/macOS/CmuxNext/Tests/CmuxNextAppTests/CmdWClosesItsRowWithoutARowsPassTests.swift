@@ -29,6 +29,18 @@ import Testing
     /// The runs of a rows pass since the counters were last reset.
     static var rowsPasses: Int { SidebarView.perfCounters(reset: false)["rebuilds"] ?? 0 }
 
+    /// Ends the close of `id` and waits for the rows pass that wakes (it settles the press's edit). That pass is paced
+    /// (`SidebarSameTurn.Pacing`): the pass on the press's hop ran just before, so this one runs a frame later on a
+    /// timer, which yields alone do not reach.
+    static func endAndAwaitRowsPass(_ id: String, refused: Bool) async {
+        let before = rowsPasses
+        ClosingWorkspaces.shared.end(id, refused: refused, in: nil)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while rowsPasses == before, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+        await Fixture.drainMain()
+        #expect(rowsPasses > before, "no rows pass ran after the close ended")
+    }
+
     /// Closes the shown workspace of a one-window session at the press; returns the closed id after checking the turn.
     static func pressClose(_ controller: WindowController) async throws -> String {
         controller.showWorkspace(requested: Fixture.key(2))
@@ -52,8 +64,7 @@ import Testing
             let closed = try await Self.pressClose(controller)
             await Fixture.drainMain()
             #expect(!Self.listed(controller).contains(closed), "the rows pass after the press listed the closed row again")
-            ClosingWorkspaces.shared.end(closed, refused: false, in: nil)
-            await Fixture.drainMain()
+            await Self.endAndAwaitRowsPass(closed, refused: false)
             #expect(controller.sidebar.rows.edits.pressedCloses.isEmpty, "the press's edit outlived the close")
         }
     }
@@ -64,8 +75,7 @@ import Testing
         try await Fixture.withController(.large) { _, controller in
             let closed = try await Self.pressClose(controller)
             await Fixture.drainMain()
-            ClosingWorkspaces.shared.end(closed, refused: true, in: nil)
-            await Fixture.drainMain()
+            await Self.endAndAwaitRowsPass(closed, refused: true)
             #expect(Self.listed(controller).contains(closed), "a refused close left its row out")
             #expect(controller.sidebar.rows.edits.pressedCloses.isEmpty, "the press's edit outlived the refusal")
         }
