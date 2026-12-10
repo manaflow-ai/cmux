@@ -15,8 +15,15 @@ This guard refuses:
 - a lay step in a job that does not need ci-infra-overlay, directly or through its needs (outside a workflow only
   ever called): it could run before the upload;
 - an overlay job that is not a bare call of ci-infra-overlay.yml, or a fetch there whose ref a pull request could
-  pick: only ci-stable or vars.CI_INFRA_PIN;
-- CI_INFRA_DEPLOY_KEY (or the retired CI_INFRA_READ_TOKEN) in any job but ci-infra-overlay.
+  pick: only ci-stable or vars.CI_INFRA_PIN. The one condition it may carry is the same-repository gate
+  (SAME_REPOSITORY_GATE, tests/test_ci_fork_runner_routing.py): it can only keep a fork's pull_request_target run from
+  starting the overlay, never pick a ref or a runner;
+- CI_INFRA_DEPLOY_KEY (or the retired CI_INFRA_READ_TOKEN) in any job but ci-infra-overlay, or in a workflow but
+  ci-infra-overlay.yml and the owned overlay it alone calls (OWNED, workflow_call only, every job same-repo-gated).
+
+The coordinators' call (2026-12-10) on outsider-triggered workflows: "A workflow that has to reach our pools gets
+split: an untrusted hosted job does the outsider-facing part, and a trusted job gated on an insider or approval label
+does the rest. No allowlist entries or exemptions in the guard." The gate and OWNED are that split's two halves.
 """
 from __future__ import annotations
 
@@ -34,6 +41,10 @@ GUARD = "[deterministic guard]"
 JOB = "ci-infra-overlay"
 LAY = "Lay ci-stable scripts/ci (RFD 0284)"
 REUSABLE = "ci-infra-overlay.yml"
+# The owned half of the overlay: the fetches on our pools, which ci-infra-overlay.yml alone calls, behind the gate.
+OWNED = "ci-infra-overlay-owned.yml"
+SAME_REPOSITORY_GATE = ("github.event_name != 'pull_request_target' || "
+                        "github.event.pull_request.head.repo.full_name == github.repository")
 TREE_RE = re.compile(r"actions/checkout@|\*a-checkout|mirror-checkout|unpack\.sh unpack|git checkout FETCH_HEAD --|/var/lib/cmux-git/cmux\.git|steps\.checkout\.outcome == 'failure'")
 # The language-boundaries check runs the base's own copy by design, and a change to its workflow is Leo's call
 # (.github/language-boundaries.toml). update-homebrew checks out only manaflow-ai/homebrew-cmux. nightly.yml runs
@@ -95,9 +106,13 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
         if (name, job_name) in EXEMPT_JOBS:
             continue
         if job_name == JOB:
-            if job.get("uses") != f"./.github/workflows/{REUSABLE}" or set(job) - {"uses", "with", "secrets"}:
+            if job.get("uses") != f"./.github/workflows/{REUSABLE}" or set(job) - {"uses", "with", "secrets", "if"}:
                 out.append(f"{name}:{JOB} is not a bare call of {REUSABLE}")
+            elif "if" in job and SAME_REPOSITORY_GATE not in str(job["if"]):
+                out.append(f"{name}:{JOB} carries a condition other than the same-repository gate")
             continue
+        if f"./.github/workflows/{OWNED}" in dumped:
+            out.append(f"{name}:{job_name} calls {OWNED} (only {REUSABLE} may)")
         tree, laid = False, False
         for step in job.get("steps") or []:
             if not isinstance(step, dict):
@@ -117,9 +132,22 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
     return out
 
 
-def fetch_findings(text: str) -> list[str]:
+def owned_findings(text: str) -> list[str]:
+    """The owned overlay: called only (workflow_call), every job behind the same-repository gate."""
     doc = yaml.safe_load(text)
-    steps = str([step for job in (doc.get("jobs") or {}).values() for step in job.get("steps") or []
+    on = doc.get("on", doc.get(True)) or {}
+    out = [] if isinstance(on, dict) and set(on) == {"workflow_call"} else [f"{OWNED} has a trigger but workflow_call"]
+    for job_name, job in (doc.get("jobs") or {}).items():
+        if not isinstance(job, dict) or SAME_REPOSITORY_GATE not in str(job.get("if", "")):
+            out.append(f"{OWNED}:{job_name} does not hold the same-repository gate")
+        if "uses" in (job or {}):
+            out.append(f"{OWNED}:{job_name} calls another workflow")
+    return out
+
+
+def fetch_findings(text: str, *more: str) -> list[str]:
+    docs = [yaml.safe_load(t) for t in (text, *more)]
+    steps = str([step for doc in docs for job in (doc.get("jobs") or {}).values() for step in job.get("steps") or []
                  if isinstance(step, dict) and step.get("id") == "fetch"])
     if "ref=ci-stable" in steps and "${{ vars.CI_INFRA_PIN }}" in steps and not re.search(
             r"github\.(head_ref|event\.pull_request)|inputs\.", steps):
@@ -129,9 +157,11 @@ def fetch_findings(text: str) -> list[str]:
 
 class OverlaySteps(unittest.TestCase):
     def test_every_job_reading_scripts_ci_lays_ci_stable_first(self) -> None:
-        reads, bad = readers(), fetch_findings((WORKFLOWS / REUSABLE).read_text())
+        owned = [(WORKFLOWS / OWNED).read_text()] if (WORKFLOWS / OWNED).is_file() else []
+        reads, bad = readers(), fetch_findings((WORKFLOWS / REUSABLE).read_text(), *owned)
+        bad += [f for text in owned for f in owned_findings(text)]
         for p in sorted(WORKFLOWS.glob("*.y*ml")):
-            if p.name not in EXEMPT | {REUSABLE}:
+            if p.name not in EXEMPT | {REUSABLE, OWNED}:
                 bad += findings(p.name, p.read_text(), reads)
         self.assertEqual(bad, [], f"{GUARD} RFD 0284 overlay: run cmux-infra cmux/artifact_overlay_steps.py on this "
                          "checkout:\n  " + "\n  ".join(bad))
@@ -154,6 +184,38 @@ jobs:
             .replace("      - run: scripts", f"      - name: \"{LAY}\"\n        uses: actions/download-artifact@x\n"
                      "      - run: scripts")
         self.assertEqual(findings("w.yml", laid, {"scripts/ci"}), [])
+
+    def test_the_overlay_job_takes_only_the_same_repository_gate(self) -> None:
+        wf = ("on: pull_request_target\njobs:\n  ci-infra-overlay:\n    uses: ./.github/workflows/ci-infra-overlay.yml\n"
+              "    with:\n      name: x\n")
+        self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
+        gated = wf.replace("    with:", f"    if: ${{{{ {SAME_REPOSITORY_GATE} }}}}\n    with:")
+        self.assertEqual(findings("w.yml", gated, {"scripts/ci"}), [])
+        other = wf.replace("    with:", "    if: ${{ github.actor == 'x' }}\n    with:")
+        self.assertEqual(findings("w.yml", other, {"scripts/ci"}),
+                         ["w.yml:ci-infra-overlay carries a condition other than the same-repository gate"])
+        runs = wf.replace("    with:", "    runs-on: x\n    with:")
+        self.assertEqual(findings("w.yml", runs, {"scripts/ci"}), ["w.yml:ci-infra-overlay is not a bare call of "
+                                                                   "ci-infra-overlay.yml"])
+
+    def test_only_the_overlay_calls_the_owned_overlay_and_every_owned_job_is_gated(self) -> None:
+        caller = f"on: push\njobs:\n  fetch:\n    uses: ./.github/workflows/{OWNED}\n"
+        self.assertEqual(findings("w.yml", caller, {"scripts/ci"}), [f"w.yml:fetch calls {OWNED} (only {REUSABLE} may)"])
+        owned = (f"on:\n  workflow_call:\njobs:\n  fetch:\n    if: ${{{{ ({SAME_REPOSITORY_GATE}) && !inputs.public }}}}\n"
+                 "    runs-on: x\n    steps: []\n")
+        self.assertEqual(owned_findings(owned), [])
+        self.assertEqual(owned_findings(owned.replace(SAME_REPOSITORY_GATE, "true")),
+                         [f"{OWNED}:fetch does not hold the same-repository gate"])
+        self.assertEqual(owned_findings(owned.replace("  workflow_call:\n", "  workflow_call:\n  push:\n")),
+                         [f"{OWNED} has a trigger but workflow_call"])
+
+    def test_the_ref_check_reads_the_owned_overlay_too(self) -> None:
+        fetch = ("jobs:\n  fetch:\n    steps:\n      - id: fetch\n        env:\n          P: ${{ vars.CI_INFRA_PIN }}\n"
+                 "        run: ref=ci-stable\n")
+        empty = "jobs:\n  hosted:\n    steps: []\n"
+        self.assertEqual(fetch_findings(empty, fetch), [])
+        self.assertTrue(fetch_findings(empty))
+        self.assertTrue(fetch_findings(empty, fetch.replace("ref=ci-stable", "ref=${{ github.head_ref }}")))
 
 
 if __name__ == "__main__":
