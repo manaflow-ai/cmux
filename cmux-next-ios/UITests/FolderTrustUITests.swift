@@ -33,13 +33,33 @@ final class FolderTrustUITests: UIStateCaptureCase {
         return app
     }
 
-    /// The compose button's panel, then its New Workspace: the Mac's agent in a chat.
+    /// The compose button's panel, then its New Workspace: the Mac's agent in a chat. The pill is
+    /// tapped once the panel has settled: tapped while the panel still grows, the tap lands where
+    /// the pill was a moment before, and a row of the panel (Browse Folders) moves in under it.
     @MainActor
     private static func startAgentWorkspace(_ app: XCUIApplication) -> String? {
-        steps([
+        let primary = any(app, "workspaces.new.primary")
+        return steps([
             { tap(any(app, "workspaces.new"), "New Workspace compose button") },
-            { tap(any(app, "workspaces.new.primary"), "the compose panel's New Workspace") },
+            { primary.waitForExistence(timeout: 5) ? nil : "the compose panel did not open" },
+            { settled(primary) ? nil : "the compose panel did not settle" },
+            { tap(primary, "the compose panel's New Workspace") },
         ])
+    }
+
+    /// `element` keeps one frame for 0.3 s (its open animation has ended), within 5 s.
+    @MainActor
+    private static func settled(_ element: XCUIElement) -> Bool {
+        var last = element.frame
+        var still = 0
+        for _ in 0..<50 {
+            pause(0.1)
+            let now = element.frame
+            still = now == last && now.height > 0 ? still + 1 : 0
+            if still >= 3 { return true }
+            last = now
+        }
+        return false
     }
 
     /// The question's alert and one of its buttons (by identifier, else by its words).
