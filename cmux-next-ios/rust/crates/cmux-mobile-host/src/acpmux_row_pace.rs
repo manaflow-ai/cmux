@@ -24,6 +24,8 @@
 //! - a row whose kind says something happened that a screen or a notification waits on (a turn's
 //!   result or error, an ask, a purge, a new chat, the queue): [`held_kind`] lists the kinds that
 //!   only refresh the row. Such a row goes at once and takes the place of the one held;
+//! - a row that carries `rowSeq` (to a phone that asked acpmux for row patches,
+//!   `sessionChangedDelta`): the next patch builds on exactly that row;
 //! - anything that is not a row.
 //!
 //! It needs nothing from the phone or from acpmux, so every phone in the field gets it from a Mac
@@ -250,6 +252,11 @@ impl RowPace {
 fn row_of(text: &str) -> Option<(String, String)> {
     let value = serde_json::from_str::<Value>(text).ok()?;
     let params = value.get("params")?;
+    // A row a patch will build on (`rowSeq`, to a phone that asked for `sessionChangedDelta`):
+    // the phone must hold exactly this one, so it is never replaced.
+    if params.get("rowSeq").is_some() {
+        return None;
+    }
     let chat = params
         .get("qualifiedSessionId")
         .or_else(|| params.get("sessionId"))
@@ -366,6 +373,20 @@ mod tests {
         assert_eq!(pace.take(reply.to_owned(), start).as_deref(), Some(reply));
         let peer = r#"{"jsonrpc":"2.0","method":"_acpmux/session_changed","params":{"sessionId":"a","qualifiedSessionId":"mac2:a","kind":"row","seq":9}}"#;
         assert!(pace.take(peer.to_owned(), start).is_some(), "another machine's chat of the same id is its own");
+    }
+
+    #[test]
+    fn a_row_a_patch_builds_on_is_never_held() {
+        let mut pace = RowPace::new(EVERY);
+        let start = Instant::now();
+        let based = |seq: u64| {
+            format!(r#"{{"jsonrpc":"2.0","method":"_acpmux/session_changed","params":{{"sessionId":"a","kind":"row","seq":{seq},"rowSeq":{seq}}}}}"#)
+        };
+        for i in 0..5 {
+            assert!(pace.take(based(i), start).is_some());
+        }
+        let patch = r#"{"jsonrpc":"2.0","method":"_acpmux/session_patch","params":{"sessionId":"a","rowSeq":6,"baseRowSeq":5,"patch":{}}}"#;
+        assert!(pace.take(patch.to_owned(), start).is_some());
     }
 
     #[test]
