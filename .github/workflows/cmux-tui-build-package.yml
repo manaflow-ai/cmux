@@ -1364,13 +1364,28 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' }}
 
       # COLD_DARWIN_REROUTE (the cold_darwin_reroute input): darwin-fallback-plan matches this step's name, so a
-      # rename changes both.
+      # rename changes both. CROWDED_DARWIN_SPILL: the same hand-off when the owned host is crowded. The same crates took
+      # 42-54 min of cargo on packed owned slots (load 0.6-3.1 per core) against 6-7 min on the warm route (2026-12-09).
       - name: Hand a cold owned macOS leg to the warm route
-        if: ${{ inputs.cold_darwin_reroute && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && github.run_attempt == 1 && steps.stored.outputs.hit != 'true' && steps.pool-warm-darwin.outputs.hit != 'true' && steps.r2-cargo-target.outputs.cache-matched-key == '' }}
+        if: ${{ inputs.cold_darwin_reroute && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && github.run_attempt == 1 && steps.stored.outputs.hit != 'true' }}
         shell: bash
+        env:
+          COLD: ${{ steps.pool-warm-darwin.outputs.hit != 'true' && steps.r2-cargo-target.outputs.cache-matched-key == '' }}
+          # 1-minute load per core at or above which the owned host counts as crowded; 0 turns the spill off.
+          CROWDED_LOAD: ${{ vars.CMUX_TUI_DARWIN_CROWDED_LOAD || '0.5' }}
         run: |
-          echo "::error title=cold macOS leg sent to the warm route::no kept warm tree and no R2 cargo entry on this owned runner; a cold build here ran 57 min (run 48157395094). darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (RFD 0021)."
-          exit 1
+          if [[ "$COLD" == true ]]; then
+            echo "::error title=cold macOS leg sent to the warm route::no kept warm tree and no R2 cargo entry on this owned runner; a cold build here ran 57 min (run 48157395094). darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (RFD 0021)."
+            exit 1
+          fi
+          # LOADAVG and CORES only for tests/test_ci_tui_cold_darwin_reroute.py; an unreadable load answers room.
+          read -r load1 _ < "${LOADAVG:-/proc/loadavg}" 2>/dev/null || load1=0
+          verdict="$(awk -v l="$load1" -v c="${CORES:-$(nproc)}" -v t="$CROWDED_LOAD" 'BEGIN { p = l / (c > 0 ? c : 1); w = sprintf("load %.1f on %d cores (%.2f per core, threshold %s)", l, c, p, t); print ((t + 0 > 0 && p >= t + 0) ? "crowded: " : "room: ") w }')"
+          echo "$verdict"
+          if [[ "$verdict" == crowded* ]]; then
+            echo "::error title=crowded owned host, macOS leg sent to the warm route::$verdict; darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (vars.CMUX_TUI_DARWIN_CROWDED_LOAD, 0 turns this off)."
+            exit 1
+          fi
 
       - name: Build the macOS binaries on Linux (no Apple SDK)
         # Every binary the macOS legs below build (cmux-tui, cmux-tui-hook, cmux-tui-host,
