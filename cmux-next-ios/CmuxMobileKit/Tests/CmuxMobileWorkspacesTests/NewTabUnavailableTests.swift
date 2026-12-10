@@ -17,7 +17,7 @@ import Testing
         return (source, backend)
     }
 
-    static let blocks: [NewTabBlock] = [.notConnected, .reconnecting, .offline, .loading, .signedOut]
+    nonisolated static let blocks: [NewTabBlock] = [.notConnected, .reconnecting, .offline, .loading, .signedOut]
 
     @Test(arguments: blocks)
     func eachBlockSaysItsReason(_ block: NewTabBlock) {

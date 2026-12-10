@@ -329,7 +329,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                         onSwipeCancelled: swipeCancelled,
                         strip: showsStrip ? ToolbarStrip(entries: stripEntries, activeID: stripShownID, liveID: activeID,
                                                          newTabIsPage: newTabIsPage,
-                                                         newTabMenu: newTabMenuOpen ? source.newTabOptions : nil,
+                                                         newTabMenu: newTabMenuOpen && !source.newTabOptions.isEmpty ? source.newTabOptions : nil,
                                                          onNewTabPick: pickFromNewTabMenu, onNewTabMenuDismiss: dismissNewTabMenu,
                                                          onNewTabUnavailable: refuseNewTabIfUnavailable,
                                                          restToken: stripRestToken, drawerToken: stripDrawerToken,
@@ -590,6 +590,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // tab is being made from the grid: the new page puts its keyboard up as it opens.
         .onChange(of: keyboard) { _, height in
             if height > 0, zoomState.headingToOverview, pendingNewTab == nil { PageKeyboard.end() }
+        }
+        .onChange(of: source.newTabOptions.isEmpty) { _, empty in
+            // The link went while the New Tab menu was open: the menu goes and the row rests on
+            // the tab again; the chip stays, and its tap says why.
+            guard empty, parkedOnNewTab else { return }
+            leaveNewTabPage()
+            stripRestToken += 1
         }
         .onChange(of: tabs.isEmpty, initial: true) { _, empty in
             // Closing the last tab opens a fresh one, as Safari does.
@@ -1550,7 +1557,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if parkedOnNewTab, !newTabMenuOpen { leaveNewTabPage() }
         // The page never follows the strip past the last tab: rolling onto the New Tab chip
         // leaves the tab on screen where it is.
-        let page = newTabIsPage ? min(position, CGFloat(stripLastTabIndex)) : position
+        // Nor with nothing to make: the chip's tap says why, and no blank page slides in for it.
+        let page = newTabIsPage || source.newTabOptions.isEmpty ? min(position, CGFloat(stripLastTabIndex)) : position
         chrome.swipeOffset = (CGFloat(stripActiveIndex) - page) * size.width
         if !chrome.swiping { chrome.swiping = true }
         if !stripDragging { stripDragging = true }
@@ -1647,7 +1655,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let pages = Set([Int(position.rounded(.down)), Int(position.rounded(.up))] + (stripTapTarget.map { [$0] } ?? []))
             // Live pages (`livePageTabs`) draw themselves; with the menu the page never heads to New Tab.
             .filter { entries.indices.contains($0) && $0 != stripActiveIndex
-                && !(livePagesOn && !entries[$0].isNewTab) && !(newTabIsPage && entries[$0].isNewTab) }
+                && !(livePagesOn && !entries[$0].isNewTab)
+                && !((newTabIsPage || source.newTabOptions.isEmpty) && entries[$0].isNewTab) }
             .sorted()
         ZStack(alignment: .topLeading) {
             theme.colors.pageBackground
