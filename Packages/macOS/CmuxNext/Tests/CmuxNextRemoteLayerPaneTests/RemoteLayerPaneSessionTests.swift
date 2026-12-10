@@ -1,9 +1,9 @@
 import AppKit
+import CmuxNextCompat
 @testable import CmuxNextRemoteLayerPane
 import CmuxNextWakeupsTestSupport
 import CmuxRemoteLayerWire
 import Darwin
-import Synchronization
 import Testing
 
 /// An any-content pane's session against a stand-in helper: a socket pair the test speaks the protocol on, and exits

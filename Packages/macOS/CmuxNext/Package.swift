@@ -2168,6 +2168,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .testTarget(
             name: "CmuxNextRemoteLayerPaneTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextCompat",
                 "CmuxNextRemoteLayerPane",
                 "CmuxNextWakeupsTestSupport",
                 .product(name: "CmuxRemoteLayerWire", package: "CmuxRemoteLayerKit"),

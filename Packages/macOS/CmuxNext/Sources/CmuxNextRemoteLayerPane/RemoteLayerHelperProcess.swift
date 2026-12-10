@@ -145,8 +145,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             argv.forEach { free($0) }
         }
         var pid: pid_t = 0
-        // blocking-allow: runs in `start`, which is @concurrent (never the main thread); no seam spawns with a socket on fd 3
-        let result = posix_spawn(&pid, executable, &actions, &attributes, argv, envp)
+        let result = blockingPosixSpawn(&pid, executable, &actions, &attributes, argv, envp)
         Darwin.close(pair[1])
         guard result == 0 else {
             Darwin.close(pair[0])

@@ -1,9 +1,9 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextWakeups
 import CmuxRemoteLayerWire
 import Darwin
 import Observation
-import Synchronization
 
 /// One any-content pane's helper: it starts (or reaches) the helper, keeps the socket to it, and turns what happens to
 /// the helper into the pane's states. A helper is another process, so nothing it does reaches cmux's own: a crash is an

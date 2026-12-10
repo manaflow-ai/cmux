@@ -1,24 +1,24 @@
 import AppKit
-import os
-
-/// Whether cmux's window holding the pane is key in the active cmux (``RemoteLayerApplication/isActive``), and whether
-/// the pane has cmux's keyboard (``RemoteLayerWindow/isKeyWindow``). Set from the main thread only; read by AppKit there.
-let remoteLayerHostState = OSAllocatedUnfairLock(initialState: (active: false, focused: false))
 
 /// The helper's application. It is never the active app (it runs as an accessory and never takes focus from the
 /// person), but cmux is, so it reports cmux's activation: AppKit then gives a view a click without
 /// `acceptsFirstMouse`, draws selections and controls active, and blinks the caret, as in a window of cmux.
 /// ``RemoteLayerHelper/run()`` makes it the shared application when the helper has none yet.
 public final class RemoteLayerApplication: NSApplication {
-    public override var isActive: Bool { remoteLayerHostState.withLock { $0.active } }
+    public override var isActive: Bool { windows.contains { ($0 as? RemoteLayerWindow)?.hostActive == true } }
 }
 
 /// The window a helper's view lives in. It is never seen: its alpha is 0 and it takes no clicks, and it sits over the
 /// pane on cmux's screen only so it draws at that screen's scale. cmux shows its Core Animation context instead.
 /// It reports itself key while the pane has cmux's keyboard, so focus rings and carets draw.
 final class RemoteLayerWindow: NSWindow {
-    override var isKeyWindow: Bool { remoteLayerHostState.withLock { $0.focused && $0.active } }
-    override var isMainWindow: Bool { remoteLayerHostState.withLock { $0.active } }
+    /// cmux's window holding the pane is key in the active cmux (``RemoteLayerApplication/isActive`` reads it).
+    var hostActive = false
+    /// The pane has cmux's keyboard.
+    var hostFocused = false
+
+    override var isKeyWindow: Bool { hostFocused && hostActive }
+    override var isMainWindow: Bool { hostActive }
     /// Never key for real: the window server would then send it the person's keys.
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }

@@ -115,7 +115,8 @@ public final class RemoteLayerHelper {
 
     private func disconnected() {
         channel = nil
-        remoteLayerHostState.withLock { $0 = (false, false) }
+        window.hostActive = false
+        window.hostFocused = false
         window.orderOut(nil)
         onConnection?(false)
         acceptNext()
@@ -172,7 +173,8 @@ public final class RemoteLayerHelper {
     private func handle(_ message: RemoteLayerMessage) {
         switch message {
         case .hello(let hello):
-            remoteLayerHostState.withLock { $0 = (hello.active, hello.focused) }
+            window.hostActive = hello.active
+            window.hostFocused = hello.focused
             apply(hello.geometry)
             apply(hello.appearance)
             window.orderFront(nil)
@@ -183,11 +185,11 @@ public final class RemoteLayerHelper {
         case .appearance(let appearance):
             apply(appearance)
         case .focus(let focus):
-            remoteLayerHostState.withLock { $0.focused = focus.focused }
+            window.hostFocused = focus.focused
             refreshKeyState()
             onFocus?(focus.focused)
         case .activation(let activation):
-            remoteLayerHostState.withLock { $0.active = activation.active }
+            window.hostActive = activation.active
             refreshKeyState()
         case .mouse(let mouse):
             input.mouse(mouse)
