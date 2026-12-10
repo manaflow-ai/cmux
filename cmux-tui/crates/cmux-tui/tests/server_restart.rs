@@ -432,7 +432,8 @@ impl PhoneLine {
 
     /// The whole list as one page: its rows by id, each row's digest, the cursor, the bytes.
     fn list(&mut self) -> (Vec<Value>, Vec<String>, Value, usize) {
-        let (page, bytes) = self.call(json!({"cmd": "list-workspaces", "limit": 100_000}));
+        let (page, bytes) =
+            self.call(json!({"cmd": "list-workspaces", "limit": 100_000, "snapshot": true}));
         assert!(page.get("next").is_none(), "one page holds the test's list");
         let rows = page["workspaces"].as_array().unwrap().clone();
         let digests = digests_of(&page);

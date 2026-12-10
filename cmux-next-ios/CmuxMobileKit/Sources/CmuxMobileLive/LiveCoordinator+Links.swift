@@ -503,21 +503,21 @@ extension LiveCoordinator {
         if session.currentLink === link { noteListReading(session, true) }
         do {
             let cached = store.workspaces.filter { $0.macID == macID }
+            // The phone kept this Mac's list and its link is up: the bind asks what changed since
+            // (`KeptList`), one round trip when nothing did. The kept rows are not dimmed while that
+            // answer is on its way (`holdRows`, at most `rowsHoldGrace`); a Mac that does not answer
+            // within it, or a bind that fails, dims them. A hold spent by an earlier outage does not
+            // count against a bind of its own (a link served, Retry); a rebind's tries get no new one.
+            if session.workspacesRebind == nil, !cached.isEmpty, store.macData[macID]?.source != .live,
+               WorkspaceSync.listsFirstPage(macID), KeptList.cursor(macID) != nil {
+                rowsHoldSpent.remove(macID)
+                holdRows(macID)
+            }
             if let prepared {
                 let ready = try prepared.get()
                 guard session.currentLink === link, !Task.isCancelled else {
                     await ready.client.close()
                     return
-                }
-                // The phone kept this Mac's list and its link is up: the setup already asked what
-                // changed since (`KeptList`), one round trip when nothing did. The kept rows are not
-                // dimmed while that answer is on its way (`holdRows`, at most `rowsHoldGrace`); a
-                // Mac that does not answer within it, or a bind that fails, dims them.
-                // A hold spent by an earlier outage does not count against it: this link is new and
-                // the Mac on it was asked.
-                if ready.since, !cached.isEmpty {
-                    rowsHoldSpent.remove(macID)
-                    holdRows(macID)
                 }
                 await session.workspaces.bind(ready, macID: macID, cached: cached, owner: link)
             } else {
