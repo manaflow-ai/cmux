@@ -18,7 +18,7 @@
 
 use super::*;
 use crate::cli::session_move_carry::Carry;
-use crate::cli::session_move_plan::Folder;
+use crate::session_move_plan::Folder;
 
 /// The control body version of a `move` whose folder contents the target pulls.
 pub const FOLDER_PULL_WIRE_VERSION: u64 = 3;
@@ -151,19 +151,28 @@ pub(super) async fn pull(pages: &mut dyn PageSource, pull: &Value) -> Result<Pay
         return Err(RpcError::invalid_params("move: `folderPull` names no folder contents"));
     }
     if bytes > MAX_FOLDER_PULL {
-        return Err(pull_error("size", format!("folder contents of {bytes} bytes are over their bound")));
+        return Err(pull_error(
+            "size",
+            format!("folder contents of {bytes} bytes are over their bound"),
+        ));
     }
     let mut data = Vec::with_capacity(bytes as usize);
     while (data.len() as u64) < bytes {
         let offset = data.len() as u64;
         let page = pages
-            .call("folder", json!({"transferId": transfer_id, "offset": offset, "limit": FOLDER_PAGE}))
+            .call(
+                "folder",
+                json!({"transferId": transfer_id, "offset": offset, "limit": FOLDER_PAGE}),
+            )
             .await?;
         let chunk = base64::engine::general_purpose::STANDARD
             .decode(field(&page, "data").as_str().unwrap_or(""))
             .map_err(|e| pull_error("folder", format!("a page is not base64: {e}")))?;
         if chunk.is_empty() || offset + chunk.len() as u64 > bytes {
-            return Err(pull_error("folder", "the source's folder contents are not the size it named"));
+            return Err(pull_error(
+                "folder",
+                "the source's folder contents are not the size it named",
+            ));
         }
         data.extend_from_slice(&chunk);
     }
