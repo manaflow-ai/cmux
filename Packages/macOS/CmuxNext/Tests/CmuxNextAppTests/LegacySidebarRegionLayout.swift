@@ -10,8 +10,8 @@ import Foundation
 nonisolated enum LegacySidebarRegion {
     static func make(sections: [LayoutSection], width: CGFloat, look: SectionsLookVariant,
                      collapsed: Set<LayoutSectionID>, metrics m: SidebarRegionMetrics,
-                     labelWidths: [LayoutItemID: CGFloat] = [:], appHeights: [LayoutSectionID: CGFloat] = [:],
-                     iconWidths: [LayoutItemID: CGFloat] = [:]) -> SidebarRegionLayout {
+                     labelWidths: [LayoutItemID: CGFloat], appHeights: [LayoutSectionID: CGFloat],
+                     iconWidths: [LayoutItemID: CGFloat], iconOnlyListRows: Bool) -> SidebarRegionLayout {
         // An app section shows only with content (a height from its provider).
         let shown = sections.filter { section in
             switch section.content {
@@ -72,7 +72,7 @@ nonisolated enum LegacySidebarRegion {
                         if index > 0 { y += m.rowGap }
                         let kind: SidebarRegionRow.Kind
                         let frame: CGRect
-                        if item.showsLabel {
+                        if item.showsLabel || !iconOnlyListRows {
                             kind = .item(item.id, section: section.id)
                             frame = CGRect(x: x, y: y, width: rowWidth, height: m.rowHeight)
                         } else {
