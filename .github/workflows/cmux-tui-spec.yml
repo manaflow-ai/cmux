@@ -370,6 +370,16 @@ jobs:
           path: scripts/ci
       # head_tier.py, the router's own tier decision (pr-router.yml, ci.yml's changes job), with the same switches.
       # Its failure (continue-on-error) leaves skip empty: every job routes as before.
+      # head_tier.py reads on a CI pool App's own hour first, off the repository's shared GITHUB_TOKEN
+      # hour (ci.yml's tier step has the why; tests/test_ci_head_tier_reads_off_job_token.py).
+      - name: Take a CI pool token for the tier reads (tier-read-token)
+        id: tier-read-token
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: if [ -f scripts/ci/pool-token-pick.sh ]; then bash scripts/ci/pool-token-pick.sh; fi
       - name: CI tier of this head
         id: tier
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && inputs.sha == '' }}
@@ -391,6 +401,8 @@ jobs:
           # head (head_tier.py's post-merge tier rule); off unless the repository variable is 1.
           CI_POST_MERGE_TIER_PR: ${{ vars.CI_POST_MERGE_TIER_PR || '0' }}
           GH_TOKEN: ${{ github.token }}
+          CI_ROUTER_READ_FIRST: ${{ steps.tier-read-token.outputs.token }}
+          CI_ROUTER_READ_TOKENS: ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
         run: |
           if [ ! -f scripts/ci/head_tier.py ]; then exit 0; fi
           tier=$(python3 -I scripts/ci/head_tier.py tier)

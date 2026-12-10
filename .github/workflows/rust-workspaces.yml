@@ -435,6 +435,16 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      # head_tier.py reads on a CI pool App's own hour first, off the repository's shared GITHUB_TOKEN
+      # hour (ci.yml's tier step has the why; tests/test_ci_head_tier_reads_off_job_token.py).
+      - name: Take a CI pool token for the tier reads (carry-read-token)
+        id: carry-read-token
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: if [ -f scripts/ci/pool-token-pick.sh ]; then bash scripts/ci/pool-token-pick.sh; fi
       - name: Full-ci base merge carry
         id: carry
         continue-on-error: true
@@ -442,6 +452,8 @@ jobs:
         env:
           CI_FULL_CI_BASE_MERGE_CARRY: ${{ vars.CI_FULL_CI_BASE_MERGE_CARRY || '1' }}
           GH_TOKEN: ${{ github.token }}
+          CI_ROUTER_READ_FIRST: ${{ steps.carry-read-token.outputs.token }}
+          CI_ROUTER_READ_TOKENS: ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
         run: if [ -f scripts/ci/head_tier.py ]; then python3 -I scripts/ci/head_tier.py; fi
 
   # A local test receipt (scripts/ci/ci_receipt.py): a change tested locally counts as a CI pass, and the job is
@@ -719,6 +731,16 @@ jobs:
       # `rust workspaces / <root>` compile still runs on that head. `cheap` keeps planning: the land carry rule's
       # head carries cmux/land-tier success and gets no pulse. Only this workflow's own run reads it
       # (github.workflow_ref: a caller's run would judge the caller's workflow). A failure leaves tier empty.
+      # head_tier.py reads on a CI pool App's own hour first, off the repository's shared GITHUB_TOKEN
+      # hour (ci.yml's tier step has the why; tests/test_ci_head_tier_reads_off_job_token.py).
+      - name: Take a CI pool token for the tier reads (tier-read-token)
+        id: tier-read-token
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: if [ -f scripts/ci/pool-token-pick.sh ]; then bash scripts/ci/pool-token-pick.sh; fi
       - name: CI tier of this head
         id: tier
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && inputs.sha == '' && contains(github.workflow_ref, '/.github/workflows/rust-workspaces.yml@') }}
@@ -737,6 +759,8 @@ jobs:
           # head (head_tier.py's post-merge tier rule); off unless the repository variable is 1.
           CI_POST_MERGE_TIER_PR: ${{ vars.CI_POST_MERGE_TIER_PR || '1' }}
           GH_TOKEN: ${{ github.token }}
+          CI_ROUTER_READ_FIRST: ${{ steps.tier-read-token.outputs.token }}
+          CI_ROUTER_READ_TOKENS: ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
         run: |
           if [ ! -f scripts/ci/head_tier.py ]; then exit 0; fi
           # tier= and reason= to $GITHUB_OUTPUT: plan reads the reason (the post-merge tier still plans --reads-only).
