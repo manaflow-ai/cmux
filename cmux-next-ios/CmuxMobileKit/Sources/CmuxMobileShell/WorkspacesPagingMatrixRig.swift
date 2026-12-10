@@ -48,6 +48,8 @@ final class WorkspacesPagingMatrixRig {
         var mismatch = 0
         var viewportJumps = 0
         var maxShift = 0.0
+        /// Display frames the jump probe counted with the reader parked (0: the probe saw nothing).
+        var jumpSamples = 0
         var flashes = 0
         var rows = 0
         var drawn = 0
@@ -197,6 +199,8 @@ final class WorkspacesPagingMatrixRig {
         try? await Task.sleep(for: .milliseconds(400))
         result.viewportJumps = watch.watch.shiftedFrames
         result.maxShift = Double(watch.watch.maxShift)
+        result.jumpSamples = watch.watch.samples
+        if !parked { result.detail += " never-parked" }
         watch.stop()
         ListApplyProbe.shared.onApply = nil
 
