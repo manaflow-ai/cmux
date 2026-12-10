@@ -149,6 +149,9 @@ const OWN_WRITE_MS = MOTION_MS.large;
 /// Brief settle window after landing an `openAt` anchor with `offset > 0` so first measurement of
 /// a tall row keeps the row's top at `openAt.offset` instead of anchoring its bottom (cancelled on input).
 const OPEN_AT_SETTLE_MS = MOTION_MS.large;
+/// How long a reopened chat waits, drawn out of sight, for the page holding its kept place (`openAt`
+/// with a `seq` whose row is not among the rows yet) before it opens at its newest message instead.
+const OPEN_AT_WAIT_MS = 1_500;
 /// Window during a pane/window resize while re-measure passes settle around the saved reading anchor.
 const RESIZE_SETTLE_MS = MOTION_MS.large;
 const sendClockMs = (node: HTMLElement) => cssTimeMs(motionToken(node, "--agent-motion-send")) ?? MOTION_SEND_MS;
@@ -421,6 +424,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     loadThrough,
     loadPromptIndex,
     loadTurnPreview,
+    openAround,
     openAt,
     onAnchor,
     onFollowingAnchor,
@@ -521,6 +525,16 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const openAtSettleUntilRef = useRef(0);
   const readerActedRef = useRef(false);
   const appliedOpenAtRef = useRef<{ sessionId: string | undefined; rowId: string; offset: number } | null>(null);
+  // The kept place a reopen waits for (`awaitsOpenAt`); `done` once its read failed or ran out.
+  const openAtWaitRef = useRef<{ sessionId: string | undefined; rowId: string; until: number; done: boolean } | null>(
+    null,
+  );
+  const [openAtWaitTick, setOpenAtWaitTick] = useState(0);
+  // The read a kept place waits on, without placing again on each render's new callback.
+  const openAroundRef = useRef(openAround);
+  useLayoutEffect(() => {
+    openAroundRef.current = openAround;
+  });
   const glideTokenRef = useRef(0);
   const cancelResizeRestore = useCallback(() => {
     resizingUntilRef.current = 0;
@@ -1369,6 +1383,41 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       return true;
     };
 
+    // A kept place whose row is not among the rows yet (a reopen far above the newest page): the page
+    // around its record is read first (`openAround`) and the rows stay out of sight (`pendingScroll`)
+    // until it lands, so the chat opens at the place in one frame, never at its end and then scrolled
+    // up to it (Leo, 2026-12-10: "going back to a chat it loads and scrolls up rapidly to get back to
+    // where it was"). Bounded by OPEN_AT_WAIT_MS, then it opens at its end as before.
+    const awaitsOpenAt = (anchor: ScrollAnchor): boolean => {
+      const read = openAroundRef.current;
+      if (anchor.seq === undefined || !read) return false;
+      const wait = openAtWaitRef.current;
+      if (wait && wait.sessionId === sessionId && wait.rowId === anchor.rowId)
+        return !wait.done && performance.now() < wait.until;
+      const next = { sessionId, rowId: anchor.rowId, until: performance.now() + OPEN_AT_WAIT_MS, done: false };
+      openAtWaitRef.current = next;
+      const end = () => {
+        if (openAtWaitRef.current !== next || next.done) return;
+        next.done = true;
+        setOpenAtWaitTick((tick) => tick + 1);
+      };
+      // timeout: a read slower than the bound opens the chat at its end; a landed one never waits for it.
+      setTimeout(end, OPEN_AT_WAIT_MS);
+      // A read that holds the record brings the rows, which place the chat; one that cannot ends the wait.
+      void read(anchor.seq).then((held) => {
+        if (!held) end();
+      }, end);
+      return true;
+    };
+    if (
+      positionedSessionRef.current !== sessionId &&
+      openAt &&
+      !readerActedRef.current &&
+      rowIndexOf(rows, openAt.rowId) === undefined &&
+      awaitsOpenAt(openAt)
+    )
+      return;
+
     if (positionedSessionRef.current === sessionId) {
       const applied = appliedOpenAtRef.current;
       if (
@@ -1430,6 +1479,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     topInset,
     layoutReadyTick,
     openAt,
+    openAtWaitTick,
     reservePlanner,
     virtualApi,
     writeProgrammaticScrollTop,

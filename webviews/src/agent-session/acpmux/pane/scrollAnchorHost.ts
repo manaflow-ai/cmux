@@ -1,11 +1,18 @@
 import { holdWebSwap } from "../../../pages/shared/webSwap";
 import { callNative } from "../callNative";
+import { hasNativeHost } from "../native";
 import { type ScrollAnchor } from "../VirtualTranscript";
+import { anchorSeq } from "../transcript/scrollAnchors";
 
 /// Where chat `sessionId` rests, kept by its tab so a relaunch reopens it there (cx-6bgzj): the host
 /// knows the pane's tab and keeps the place under it (AgentPaneScrollAnchors.swift).
 export const postScrollAnchor = (sessionId: string, anchor: ScrollAnchor | null) => {
-  const place = { sessionId, rowId: anchor?.rowId ?? null, offset: anchor?.offset ?? 0 };
+  const place = {
+    sessionId,
+    rowId: anchor?.rowId ?? null,
+    offset: anchor?.offset ?? 0,
+    ...(anchor ? anchorSeq(anchor.seq) : {}),
+  };
   const write = anchorWrites.get(sessionId) ?? {
     sent: 0,
     kept: 0,
@@ -24,7 +31,7 @@ type AnchorWrite = {
   inFlight: number;
   /// The newest write was refused: the next ask sends it again.
   failed: boolean;
-  place: { sessionId: string; rowId: string | null; offset: number };
+  place: { sessionId: string; rowId: string | null; offset: number; seq?: number };
 };
 /// Per chat, so one chat's write never stands in for another's.
 const anchorWrites = new Map<string, AnchorWrite>();
@@ -56,19 +63,26 @@ holdWebSwap(() => {
   }
   return reason;
 });
+/// `anchor` with the record its row was made by (`seq`), as the shown chat's client knows it: a reopen
+/// reads the page around that record before it draws (direct.ts `openAround`).
+export const withRecord = (
+  anchor: ScrollAnchor | null,
+  client: { rowSeq(id: string): number | undefined } | undefined,
+): ScrollAnchor | null => (anchor ? { ...anchor, ...anchorSeq(client?.rowSeq(anchor.rowId)) } : anchor);
+
 /// A host that does not answer `chat.scrollAnchor.get` (the gallery, an older app) never holds up the chat.
 const SCROLL_ANCHOR_READ_MS = 250;
 
 /// Where chat `sessionId` rested when it was last shown; undefined when nothing is kept.
 const fetchScrollAnchor = async (sessionId: string): Promise<(ScrollAnchor & { sessionId: string }) | undefined> => {
   const anchor = await Promise.race([
-    callNative<{ rowId?: unknown; offset?: unknown } | null>("chat.scrollAnchor.get", {
+    callNative<{ rowId?: unknown; offset?: unknown; seq?: unknown } | null>("chat.scrollAnchor.get", {
       sessionId,
     }).catch(() => null),
     new Promise<null>((resolve) => setTimeout(() => resolve(null), SCROLL_ANCHOR_READ_MS)),
   ]);
   return typeof anchor?.rowId === "string" && typeof anchor.offset === "number"
-    ? { sessionId, rowId: anchor.rowId, offset: anchor.offset }
+    ? { sessionId, rowId: anchor.rowId, offset: anchor.offset, ...anchorSeq(anchor.seq) }
     : undefined;
 };
 
@@ -80,9 +94,9 @@ export function carriedPlace(place: unknown): ScrollAnchor | null | undefined {
   if (typeof place !== "object" || place === null) return undefined;
   const anchor = (place as { scrollAnchor?: unknown }).scrollAnchor;
   if (anchor === undefined || anchor === null) return null;
-  const { rowId, offset } = anchor as { rowId?: unknown; offset?: unknown };
+  const { rowId, offset, seq } = anchor as { rowId?: unknown; offset?: unknown; seq?: unknown };
   return typeof rowId === "string" && rowId && typeof offset === "number" && Number.isFinite(offset)
-    ? { rowId, offset }
+    ? { rowId, offset, ...anchorSeq(seq) }
     : undefined;
 }
 
@@ -98,4 +112,10 @@ const openingAnchor = async (
   return carried ? { sessionId, ...carried } : undefined;
 };
 
-export { fetchScrollAnchor, openingAnchor };
+/// Where the reader left chat `sessionId`, read before an in-page switch draws it (`chat.select`), so the
+/// transcript opens there from its first frame; undefined, synchronously, when nothing can answer (no
+/// app: the gallery, a test page), so such a switch draws in its own turn as before.
+const placeBeforeSwitch = (sessionId: string) =>
+  window.cmuxAcpmuxActions?.["chat.scrollAnchor.get"] || hasNativeHost() ? fetchScrollAnchor(sessionId) : undefined;
+
+export { fetchScrollAnchor, openingAnchor, placeBeforeSwitch };
