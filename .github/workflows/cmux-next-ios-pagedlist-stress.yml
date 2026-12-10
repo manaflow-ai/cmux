@@ -94,7 +94,7 @@ jobs:
     with:
       name: cmux-next-ios-pagedlist-stress
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   stress:
     # A fork's pull request gets no owned Mac; it runs on a dispatch from a maintainer.
