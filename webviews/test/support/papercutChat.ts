@@ -3,7 +3,7 @@
 // 2026-10-19): one chat of `turns` finished turns, and optionally a last turn still running two
 // commands. Real Chromium from Playwright.
 import path from "node:path";
-import type { Browser, Page } from "playwright";
+import type { Browser, Page, Request } from "playwright";
 import type { PluginOption } from "vite";
 import { installPaintedFrames } from "./paintedFrames";
 
@@ -13,6 +13,47 @@ const FIRST_ROW_MS = 120_000;
 const NETWORK_POLL_MS = 5_000;
 const NETWORK_RELOADS = 3;
 import { warmViteServer } from "./warmDevServer";
+
+/// Waits for `ready` (given the ms it may take) on a page that is loading, and loads the page again when
+/// Chromium failed its loads with net::ERR_NETWORK_CHANGED. A runner whose network interfaces change
+/// while a page loads (a container or tunnel coming up) fails the page's module loads that way and the
+/// page never boots (rows 0, no scroller, no text): chat-flow-shift-budget's chromium compaction-steer,
+/// typing and reload each sat out a whole 120 s on it. At most NETWORK_RELOADS loads again, as
+/// bench/chat-100k-flat.bench.ts does; any other stall still waits `timeoutMs` and throws `ready`'s error.
+/// `load` starts the load (`goto`, `reload`) once the watch is on, so no failure goes unseen.
+export async function loadThroughNetworkChange(
+  page: Page,
+  load: () => Promise<unknown>,
+  ready: (timeout: number) => Promise<unknown>,
+  timeoutMs: number,
+  note: (line: string) => void = () => {},
+): Promise<void> {
+  let changes = 0;
+  const failed = (request: Request) => {
+    if (request.failure()?.errorText.includes("ERR_NETWORK_CHANGED")) changes += 1;
+  };
+  page.on("requestfailed", failed);
+  try {
+    await load();
+    const deadline = Date.now() + timeoutMs;
+    for (let reloads = 0; ;) {
+      try {
+        await ready(Math.max(1, Math.min(NETWORK_POLL_MS, deadline - Date.now())));
+        return;
+      } catch (error) {
+        if (Date.now() >= deadline) throw error;
+        if (changes > 0 && reloads < NETWORK_RELOADS) {
+          reloads += 1;
+          changes = 0;
+          note(`reload ${reloads}: the page load failed with net::ERR_NETWORK_CHANGED`);
+          await page.reload();
+        }
+      }
+    }
+  } finally {
+    page.off("requestfailed", failed);
+  }
+}
 
 export const PAPERCUT_CHAT = "0190a000-0000-7000-8000-00000000fc01";
 const START = Date.UTC(2026, 9, 19, 9, 0, 0);
@@ -396,19 +437,11 @@ export async function papercutPane(
       if (message.type() === "error" || message.type() === "warning") hear(`${message.type()} ${message.text()}`);
     });
     page.on("crash", () => hear("crash"));
-    let networkChanges = 0;
-    page.on("requestfailed", (request) => {
-      const reason = request.failure()?.errorText ?? "";
-      if (reason.includes("ERR_NETWORK_CHANGED")) networkChanges += 1;
-      hear(`requestfailed ${request.url()} ${reason}`);
-    });
+    page.on("requestfailed", (request) => hear(`requestfailed ${request.url()} ${request.failure()?.errorText ?? ""}`));
     await installPaintedFrames(page);
     await prepare?.(page);
     const port = pagePort;
     const endpoint = `ws://127.0.0.1:${daemon.port}/`;
-    await page.goto(
-      `http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${PAPERCUT_CHAT}`,
-    );
     // The chat is up once its last seeded answer is in the DOM. Attached, not visible: a chat that
     // grew past one window below it shelves that row (content-visibility: hidden, #58987
     // conversation/shelvedRows.ts), which Playwright reads as hidden though the chat drew.
@@ -420,28 +453,16 @@ export async function papercutPane(
           : page.locator(options.ready).first().waitFor({ timeout })
         : page.getByText(`Answer ${options.turns}:`, { exact: false }).first().waitFor({ state: "attached", timeout });
     try {
-      // A runner whose network interfaces change while the page loads makes Chromium fail its module
-      // loads with net::ERR_NETWORK_CHANGED, and the page never boots (rows 0, no scroller, no text):
-      // chat-flow-shift-budget's chromium compaction-steer, typing and reload each sat out the whole
-      // 120 s on it. Such a load is loaded again, at most NETWORK_RELOADS times, as
-      // bench/chat-100k-flat.bench.ts does; any other stall still waits FIRST_ROW_MS and fails naming
-      // what the page said.
-      const deadline = Date.now() + FIRST_ROW_MS;
-      let reloads = 0;
-      for (;;) {
-        try {
-          await arrived(Math.max(1, Math.min(NETWORK_POLL_MS, deadline - Date.now())));
-          break;
-        } catch (error) {
-          if (Date.now() >= deadline) throw error;
-          if (networkChanges > 0 && reloads < NETWORK_RELOADS) {
-            reloads += 1;
-            networkChanges = 0;
-            hear(`reload ${reloads}: the page load failed with net::ERR_NETWORK_CHANGED`);
-            await page.reload();
-          }
-        }
-      }
+      await loadThroughNetworkChange(
+        page,
+        () =>
+          page.goto(
+            `http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${PAPERCUT_CHAT}`,
+          ),
+        arrived,
+        FIRST_ROW_MS,
+        hear,
+      );
     } catch (error) {
       const shown = await page
         .evaluate(() => ({

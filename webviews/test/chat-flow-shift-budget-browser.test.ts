@@ -38,7 +38,7 @@ import type { BoxShift } from "../src/gallery/shift";
 import { COMPOSER_EDITOR } from "../src/agent-session/acpmux/composerSelectors";
 import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 import { installBoxTracker, installBoxTrackerOnLoad } from "./support/boxTrackerPage";
-import { papercutPane } from "./support/papercutChat";
+import { loadThroughNetworkChange, papercutPane } from "./support/papercutChat";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import {
   BUDGET,
@@ -659,10 +659,16 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         if (seeded) await page.evaluate(() => sessionStorage.setItem("cmuxSeedShift", "1"));
         // The tracker starts on the new document's DOMContentLoaded; the clock stops once the chat is
         // back and has held still.
-        await page.reload();
         // The newest row, not Answer 10: by the reload flow the earlier flows' turns push Answer 10 past the
-        // transcript's mounted history, and a shelved row (#58987) reads as not visible.
-        await page.locator(TRANSCRIPT_ROW).last().waitFor({ state: "attached", timeout: 120_000 });
+        // transcript's mounted history, and a shelved row (#58987) reads as not visible. A load the runner's
+        // network change broke is loaded again (papercutChat.ts loadThroughNetworkChange).
+        await loadThroughNetworkChange(
+          page,
+          () => page.reload(),
+          (timeout) => page.locator(TRANSCRIPT_ROW).last().waitFor({ state: "attached", timeout }),
+          120_000,
+          (line) => console.log(`flow-shift ${engine} ${flow}: ${line}`),
+        );
         await settle(page);
         const shift: BoxShift = await page.evaluate(() => window.cmuxBoxTracker!.stop());
         const follow = shift.follow!;
