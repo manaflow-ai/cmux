@@ -9,8 +9,7 @@ type Entry = { command: string; output: Line[] };
 
 const PROMPT = "dev@MacBook cmux % ";
 
-// `cmux welcome` (CLI/cmux.swift printWelcome): the gradient logo, then
-// shortcuts and links, in the dark-mode palette.
+// The website demo's shorter `cmux welcome`: the gradient logo and links.
 const C = [
   "#00d4ff",
   "#18b5fa",
@@ -22,11 +21,6 @@ const C = [
 ];
 const TAGLINE = "#82828c";
 const plain = (text: string): Line => [{ text }];
-const shortcut = (keys: string, label: string): Line => [
-  { text: "  " },
-  { text: keys, bold: true },
-  { text: `${" ".repeat(Math.max(1, 20 - keys.length))}${label}`, dim: true },
-];
 const link = (label: string, value: string): Line => [
   { text: "  " },
   { text: label, bold: true },
@@ -62,15 +56,6 @@ const WELCOME: Line[] = [
   ],
   [{ text: "    ::::", color: C[5] }],
   [{ text: "  ::", color: C[6] }],
-  plain(""),
-  [{ text: "  " }, { text: "Shortcuts", bold: true }],
-  shortcut("⌘N", "New workspace"),
-  shortcut("⌘T", "New tab"),
-  shortcut("⌘P", "Go to Workspace…"),
-  shortcut("⌘D", "Split Right"),
-  shortcut("⌘⇧D", "Split Down"),
-  shortcut("⌘⇧P", "Command Palette…"),
-  shortcut("⌘⇧L", "New browser"),
   plain(""),
   link("Docs", "https://cmux.com/docs"),
   link(
