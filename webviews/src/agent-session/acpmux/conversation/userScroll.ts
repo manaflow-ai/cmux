@@ -193,10 +193,13 @@ export function attachUserScrollIntent(node: HTMLElement): () => void {
     intent.release();
   };
   const key = (event: KeyboardEvent) => {
-    const target = event.target as HTMLElement | null;
-    if (!SCROLL_KEYS.has(event.key) || target?.closest?.("input, textarea, select, [contenteditable=true]")) return;
+    if (!SCROLL_KEYS.has(event.key)) return;
+    // A key from the pane's shadow root reaches the document with its target retargeted to the host.
+    const path = event.composedPath();
+    const target = path[0] as Element | undefined;
+    if (target?.closest?.("input, textarea, select, [contenteditable=true]")) return;
     // Scroll keys in another pane/composer do not take this transcript away from its reader.
-    if (!node.contains(target) && target !== page.body) return;
+    if (!path.includes(node) && target !== page.body) return;
     mark(event);
   };
   node.addEventListener("wheel", mark, { capture: true, passive: true });
