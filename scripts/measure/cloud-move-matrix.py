@@ -39,6 +39,11 @@ from pathlib import Path
 # Variables that make the CLI act as an agent session (or another app's copy); the person's shell has none of them.
 FOREIGN_KEYS = ("CMUX_CI_SIGNIN_FILE", "CMUX_AGENT_SESSION", "CMUX_SESSION_ID", "CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID")
 FOREIGN_PREFIXES = ("ACPMUX_",)
+# Kept although it is ACPMUX_: `side-instance.sh cli-env` unsets the runner's own and exports the copy's acpmux home
+# (side-instance `step_acpmux_home`). Stripped, the CLI derived its acpmux from a fleet step's HOME, where no daemon
+# listens, so each `chat send` stayed queued and every "first reply here" timed out (runs 48478829252, 48478844216:
+# "no acpmux daemon at /tmp/acpmux-501/...sock", while the app's acpmux listened under the account's home).
+COPY_KEYS = ("ACPMUX_HOME",)
 
 # The move refusal that hides which daemon had no acpmux (agent_transfer.rs Refusal::Unavailable), and what the rig
 # then reads on the machine: each daemon's HOME and acpmux variables (no HOME: no transfer host and no acpmux socket;
@@ -55,7 +60,7 @@ cmux acp --json daemon status 2>&1 | head -c 1500"""
 
 
 def foreign(key: str) -> bool:
-    return key in FOREIGN_KEYS or key.startswith(FOREIGN_PREFIXES)
+    return key not in COPY_KEYS and (key in FOREIGN_KEYS or key.startswith(FOREIGN_PREFIXES))
 
 
 def persons_app(app: Path, info: dict) -> str:
