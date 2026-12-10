@@ -224,6 +224,12 @@ jobs:
           git --git-dir="$m" archive "$SHA" scripts/ci/gh_budget_wait.sh scripts/ci/gh_budget_wait.cjs | tar -x -C "$ws/.gh-budget-tooling"
           echo "served=true" >> "$GITHUB_OUTPUT"
           echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      # A fallback may inherit another job's full or sparse checkout on a reused
+      # self-hosted runner. Remove it before actions/checkout tries to change
+      # sparse modes; git will refuse to remove stale modified tracked paths.
+      - name: Clean the workspace before fallback checkout
+        if: steps.mirror.outputs.served != 'true'
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
       - name: Checkout the GitHub API wait
         if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -232,8 +238,8 @@ jobs:
           ref: ${{ github.sha }}
           path: .gh-budget-tooling
           sparse-checkout: |
-            scripts/ci/gh_budget_wait.sh
-            scripts/ci/gh_budget_wait.cjs
+            /scripts/ci/gh_budget_wait.sh
+            /scripts/ci/gh_budget_wait.cjs
           sparse-checkout-cone-mode: false
       - name: Wait through GitHub API rate limits and 5xx in this job
         working-directory: ${{ github.workspace }}
@@ -389,6 +395,12 @@ jobs:
           git --git-dir="$m" archive "$SHA" scripts/ci/gh_budget_wait.sh scripts/ci/gh_budget_wait.cjs | tar -x -C "$ws/.gh-budget-tooling"
           echo "served=true" >> "$GITHUB_OUTPUT"
           echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      # The fallback must not reuse a previous job's index or sparse-checkout
+      # metadata. In particular, changing sparse modes can leave decide with a
+      # partial tree or fail on stale modified tracked paths.
+      - name: Clean the workspace before fallback checkout
+        if: needs.decide-main.outputs.should_build == '' && steps.mirror.outputs.served != 'true'
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
       - name: Checkout the GitHub API wait
         if: needs.decide-main.outputs.should_build == '' && steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -397,8 +409,8 @@ jobs:
           ref: ${{ github.sha }}
           path: .gh-budget-tooling
           sparse-checkout: |
-            scripts/ci/gh_budget_wait.sh
-            scripts/ci/gh_budget_wait.cjs
+            /scripts/ci/gh_budget_wait.sh
+            /scripts/ci/gh_budget_wait.cjs
           sparse-checkout-cone-mode: false
       - name: Wait through GitHub API rate limits and 5xx in this job
         if: needs.decide-main.outputs.should_build == ''
