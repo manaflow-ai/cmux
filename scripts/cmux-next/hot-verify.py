@@ -3048,20 +3048,32 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 built_app = build_swift_app(repo, planned, args.source, scratch)
         with phases("side"):
             pid, sock, repaint = copy_of(the_app)
+        before_ok = True
         with phases("before"):
-            if route_steps:
-                arrive("before", route_steps, sock, side, receipt["route"])
-            for index, mode in enumerate(("light", "dark")):
-                set_theme(sock, mode, side, pid)
-                # The first theme may be the one the copy has: only a later switch must show a change.
-                repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0)
-                shoot(pid, out / "before" / f"{mode}.png")
-                repaint.saw(out / "before" / f"{mode}.png")
+            try:
+                if route_steps:
+                    arrive("before", route_steps, sock, side, receipt["route"])
+                for index, mode in enumerate(("light", "dark")):
+                    set_theme(sock, mode, side, pid)
+                    # The first theme may be the one the copy has: only a later switch must show a change.
+                    repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0)
+                    shoot(pid, out / "before" / f"{mode}.png")
+                    repaint.saw(out / "before" / f"{mode}.png")
+            except LookError as error:
+                if built_app is None:
+                    raise
+                # The before shots are NIGHTLY's own copy, not the change: when it cannot be driven (cmux#78225's
+                # look, 2026-12-10: its settings writer never connected), the head's own app, with its own
+                # bundled CLI and daemon, is still the look. Its after shots go on; the record says before is missing.
+                before_ok = False
+                receipt["before_skipped"] = str(error)[:600]
+                receipt["errors"].append(f"before (NIGHTLY's copy, not the change): {str(error)[:400]}")
+                log(f"before: NIGHTLY's copy could not be driven; the look goes on with the head's app: {error}")
         def flow_ctx() -> dict:
             return {"out": out, "kit": kit, "pid": pid, "sock": sock, "app": side.app(), "env": step_env,
                     "prepared": prepared, "scratch": scratch, "no_video": args.no_video}
 
-        if flow is not None:
+        if flow is not None and before_ok:
             # The flow's steps on the NIGHTLY copy, before the change goes in: the motion the change moves from.
             with phases("flow-before"):
                 flow_pass("before", flow, steps, flow_info, flow_ctx())
