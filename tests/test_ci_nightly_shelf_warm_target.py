@@ -11,9 +11,7 @@ import re
 import unittest
 
 from nightly_workflow_text import nightly_text
-
 ROOT = Path(__file__).resolve().parents[1]
-
 
 def job(text: str, name: str) -> str:
     start = text.index(f"\n  {name}:\n")
