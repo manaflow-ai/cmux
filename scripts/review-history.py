@@ -124,12 +124,12 @@ def collect(args: argparse.Namespace) -> int:
     quota = {**quota, "cost": args.page + 1}
     with cache.open("a") as out:
         while pages < args.max_pages:
-            if quota["remaining"] - quota["cost"] < args.floor:
-                print(f"stopping: GraphQL quota near the floor ({quota['remaining']} left, resets {quota['resetAt']}); rerun to resume", file=sys.stderr)
-                return 0
             if start > until:
                 print("done: every window read", file=sys.stderr)
                 cursor_file.unlink(missing_ok=True)
+                return 0
+            if quota["remaining"] - quota["cost"] < args.floor:
+                print(f"stopping: GraphQL quota near the floor ({quota['remaining']} left, resets {quota['resetAt']}); rerun to resume", file=sys.stderr)
                 return 0
             end = min(start + timedelta(days=args.window_days - 1), until)
             q = f"repo:{args.repo} is:pr is:merged merged:{start}..{end}"
