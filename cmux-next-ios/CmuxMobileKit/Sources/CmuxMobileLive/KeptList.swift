@@ -34,7 +34,7 @@ import OSLog
 /// The kept list is only what the next catch-up starts from. What the screen shows until the Mac
 /// answers is the phone's cache, marked as last-known, exactly as before: nothing here shows a
 /// row as current before the Mac said so.
-struct KeptList: @unchecked Sendable {
+public struct KeptList: @unchecked Sendable {
     var macID: String
     var epoch: String
     var seq: Int
@@ -56,7 +56,7 @@ struct KeptList: @unchecked Sendable {
     static let log = Logger(subsystem: "dev.cmux.mobile", category: "workspaces-list")
 
     /// Where a kept list is: the `since` of a `list-workspaces`.
-    struct Cursor: Sendable, Equatable {
+    public struct Cursor: Sendable, Equatable {
         var epoch: String
         var seq: Int
         var params: [String: Any] { ["epoch": epoch, "seq": seq] }

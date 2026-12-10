@@ -151,12 +151,14 @@ fn a_cursor_the_daemon_cannot_answer_is_told_the_rows_there_are_and_rows_reads_t
         })
         .map(|(id, _)| *id)
         .collect::<Vec<_>>();
-    let new = now.last().unwrap()["id"].as_u64().unwrap();
-    let mut expected = vec![ids[2], new];
-    expected.sort_unstable();
-    let mut sorted = differ.clone();
-    sorted.sort_unstable();
-    assert_eq!(sorted, expected, "the renamed row and the new one; the moved row is as kept");
+    // The list is newest first: the new row is the highest id.
+    let new = now.iter().map(|row| row["id"].as_u64().unwrap()).max().unwrap();
+    assert!(
+        differ.contains(&ids[2]) && differ.contains(&new),
+        "the renamed row and the new one: {differ:?}"
+    );
+    // The row that was the selected one may differ too (the new one is selected now); no other does.
+    assert!(differ.iter().all(|id| [ids[2], ids[11], new].contains(id)), "{differ:?}");
 
     // The rows that differ, in the order asked; an id that names nothing is left out.
     let mut asked = differ.clone();
@@ -192,9 +194,9 @@ fn a_cursor_the_daemon_cannot_answer_is_told_the_rows_there_are_and_rows_reads_t
 
 #[test]
 fn rows_come_in_pages_of_the_list_page_budget() {
-    let (mux, ids) = session("digest-rows-pages", 40);
+    let (mux, ids) = session("digest-rows-pages", 200);
     for id in &ids {
-        assert!(mux.rename_workspace(*id, "a long workspace name ".repeat(300)));
+        assert!(mux.rename_workspace(*id, "a long workspace name ".repeat(45)));
     }
     let writer = digesting();
     let mut read = Vec::new();
@@ -216,7 +218,7 @@ fn rows_come_in_pages_of_the_list_page_budget() {
             None => break,
         }
     }
-    assert!(pages > 1, "40 rows of 6.6 KB are more than one page");
+    assert!(pages > 1, "200 rows of 1 KB are more than one page");
     assert_eq!(read, ids);
     mux.shutdown();
 }

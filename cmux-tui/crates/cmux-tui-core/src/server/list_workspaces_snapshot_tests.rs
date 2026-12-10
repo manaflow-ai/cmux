@@ -202,7 +202,7 @@ fn the_catch_up_says_an_order_only_when_it_is_not_the_pages_order() {
 
     // A row moves: both cursors from before it are told the sidebar order, and the cursor of
     // that answer is not told it again.
-    assert!(mux.move_workspace(ids[11], 0));
+    assert!(mux.move_workspace(ids[5], 0));
     let now = json!(mac_in_sidebar_order(&mux).iter().map(row_id).collect::<Vec<_>>());
     let moved = run_on(&mux, &third, ask_later);
     assert_eq!(moved["order"], now, "{moved}");

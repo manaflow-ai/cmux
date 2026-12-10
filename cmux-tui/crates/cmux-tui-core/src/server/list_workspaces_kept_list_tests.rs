@@ -222,6 +222,17 @@ fn count() -> usize {
         .unwrap_or(600)
 }
 
+/// A change of the matrix made while a kept list is away. The kept list holds every row, so
+/// "close 500 undelivered" has none to pick from: it closes 500 of any then.
+fn apply_while_away(mac: &Mac, change: Change, delivered: &HashSet<u64>, round: usize) {
+    let all = ids_now(&mac.mux).iter().all(|id| delivered.contains(id));
+    if matches!(change, Change::CloseUndelivered) && all {
+        apply(mac, change, &HashSet::new(), round);
+    } else {
+        apply(mac, change, delivered, round);
+    }
+}
+
 #[test]
 fn a_kept_list_comes_back_current_in_every_cell_without_reading_the_pages_again() {
     let count = count();
@@ -238,7 +249,7 @@ fn a_kept_list_comes_back_current_in_every_cell_without_reading_the_pages_again(
             assert_eq!(kept.digests.len(), kept.rows.len(), "a digest for each row kept");
             let before = ids_now(&mac.mux).into_iter().collect::<HashSet<_>>();
             if let Some(change) = change {
-                apply(&mac, change, &before, round);
+                apply_while_away(&mac, change, &before, round);
             }
             if back == Back::Digests {
                 kept.cursor = json!({"epoch": "0000000000000000", "seq": 1});
@@ -293,7 +304,7 @@ fn a_batch_between_two_pages_of_the_changed_rows_is_caught() {
         catch_up(&mac, &digesting(), &mut kept, &mut cost, |held| {
             fired = true;
             let delivered = held.iter().map(row_id).collect();
-            apply(&mac, change, &delivered, round);
+            apply_while_away(&mac, change, &delivered, round);
         });
         assert!(fired, "500 long names are more than one page of changed rows");
         let now = sidebar_now(&mac.mux);

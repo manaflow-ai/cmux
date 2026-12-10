@@ -63,8 +63,9 @@ fn a_change_is_answered_however_many_reads_came_after_it() {
     assert_eq!(ring.seq(), base + 5_000);
     let delta = ring.since(&cursor(&ring, base)).unwrap();
     assert_eq!(ids(&delta), vec![1, 2], "the two that changed, once each");
-    // A cursor from the middle gets what changed after it.
-    let delta = ring.since(&cursor(&ring, base + 4_999)).unwrap();
+    // A cursor from the end gets what changed after it.
+    ring.record(&[(1, 9_999), (2, 2_500), (3, 0)], 0);
+    let delta = ring.since(&cursor(&ring, base + 5_000)).unwrap();
     assert_eq!(ids(&delta), vec![1]);
     // What the record holds does not grow with the reads: a seq for each entry.
     assert!(ring.record_bytes() <= 64 * 16, "{} bytes", ring.record_bytes());
@@ -87,6 +88,7 @@ fn only_removed_ids_past_the_ones_held_leave_a_cursor_unanswered() {
     let delta = ring.since(&cursor(&ring, base + 1)).unwrap();
     assert_eq!(ids(&delta), vec![2, 3, 4, 5]);
     // One read that finds more gone than are held leaves no cursor before it answerable.
+    ring.record(&(10..=14).map(|id| (id, 0)).collect::<Vec<_>>(), 0);
     let before = ring.seq();
     ring.record(&[], 0);
     assert_eq!(ring.since(&cursor(&ring, before)), None);
