@@ -269,7 +269,7 @@ export default function NextLandingPage() {
           hero instead. */}
       <SiteHeader edition="next" hideLogo />
 
-      <main className="mx-auto w-full max-w-4xl px-6 py-16 sm:py-24">
+      <main className="mx-auto w-full max-w-2xl px-6 py-16 sm:py-24">
         <div className="mb-10 flex items-center gap-4" data-dev="header">
           <BrandLogoLink href={nextEditionHref("/")} className="shrink-0">
             <img src="/logo.png" alt="cmux icon" width={48} height={48} className="rounded-xl" />
@@ -280,7 +280,7 @@ export default function NextLandingPage() {
         {/* English cycles the blank in "The open-source ___ multiplexer for
             agentic work." through the c-words; other locales keep the static
             tagline until they have their own word list. */}
-        <h1 className="mb-4 text-[22px] font-medium leading-snug tracking-[-0.02em] text-foreground sm:text-[26px]">
+        <h1 className="mb-3 text-lg leading-relaxed text-foreground">
           {locale === "en" ? (
             <CyclingTagline
               as="span"
@@ -295,7 +295,7 @@ export default function NextLandingPage() {
         </h1>
         <HeroSubtitle
           subtitle={t("landing.subtitle")}
-          className="text-[15px] leading-[1.7] text-muted text-pretty sm:text-[17px]"
+          className="text-base leading-normal text-muted text-balance lg:-mr-32 xl:-mr-48"
         />
 
         <div style={{ marginTop: 21, marginBottom: 10 }}>{downloads("next-hero")}</div>
