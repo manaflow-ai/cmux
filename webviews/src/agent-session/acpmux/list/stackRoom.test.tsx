@@ -371,7 +371,7 @@ const fieldRests = (field: HTMLElement) =>
 for (const list of ["shipped", "anchored"] as const) {
   async function mount(name: string, parts: Parts, first: Props) {
     // Named both ways, so the case draws the list it says whichever one is the default.
-    dom.window.location.hash = list === "anchored" ? "#anchoredList=1" : "#anchoredList=0";
+    dom.window.location.hash = list === "anchored" ? "#tanstackVirtual=0&anchoredList=1" : "#anchoredList=0";
     const stack = makeStack(parts);
     const host = doc.createElement("div");
     doc.body.append(host);
@@ -995,6 +995,34 @@ for (const list of ["shipped", "anchored"] as const) {
       }
     });
 
+    test("growth and observer catch-up do no transcript work until the next frame, using the latest target", async () => {
+      const chat = await mount("field-frame", { card: 88 }, { rows: history });
+      const plays = playsOnThread();
+      const field = chat.stack.field;
+      const bounds = field.getBoundingClientRect;
+      let reads = 0;
+      field.getBoundingClientRect = function () {
+        reads++;
+        return bounds.call(this);
+      };
+      try {
+        await act(async () => {
+          fieldGrows(field, 62);
+          fieldGrows(field, 84);
+          chat.stack.hear();
+          await Promise.resolve();
+          expect(reads).toBe(0);
+          expect(plays.list).toEqual([]);
+          await nextFrame();
+        });
+        expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 0px", "0 -44px"]]);
+      } finally {
+        field.getBoundingClientRect = bounds;
+        plays.stop();
+        await chat.unmount();
+      }
+    });
+
     test("the prompt field grows a line: the room takes its end height once, and the rows go home on the field's curve", async () => {
       const chat = await mount("field-grows", { card: 88 }, { rows: history });
       const plays = playsOnThread();
@@ -1131,9 +1159,9 @@ for (const list of ["shipped", "anchored"] as const) {
         const plays = playsOnThread();
         try {
           await act(async () => {
-          fieldGrows(chat.stack.field, 62);
-          await nextFrame();
-        });
+            fieldGrows(chat.stack.field, 62);
+            await nextFrame();
+          });
           expect(plays.list.length).toBe(1);
           await chat.wheelBy(-600);
           expect(plays.calls).toEqual(HELD);
@@ -1154,9 +1182,9 @@ for (const list of ["shipped", "anchored"] as const) {
         const plays = playsOnThread();
         try {
           await act(async () => {
-          fieldGrows(chat.stack.field, 62);
-          await nextFrame();
-        });
+            fieldGrows(chat.stack.field, 62);
+            await nextFrame();
+          });
           await chat.wheelBy(-600);
           const before = chat.tops();
           // The field lands, and the stack reports its height once more.
@@ -1175,9 +1203,9 @@ for (const list of ["shipped", "anchored"] as const) {
         const plays = playsOnThread();
         try {
           await act(async () => {
-          fieldGrows(chat.stack.field, 62);
-          await nextFrame();
-        });
+            fieldGrows(chat.stack.field, 62);
+            await nextFrame();
+          });
           await chat.wheelBy(-600);
           const before = chat.tops();
           // fixed-wait: the quiet window itself (HELD_RISE_QUIET_MS) is the input under test.
