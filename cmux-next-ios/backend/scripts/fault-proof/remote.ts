@@ -6,14 +6,12 @@
  *
  *   bun scripts/fault-proof/remote.ts --base https://<preview>.workers.dev --key /path/private.jwk [--label NAME] [--out FILE]
  *
- * cancelled  a phone cancels its /v1/me/macs look while Stack is slow; the looks that follow.
  * outage     Stack goes down for a user it answered for; a look 65 s after its last answer.
  * unknown    Stack is down for a user it never answered for.
  * blip/gone  a Mac's signaling socket is killed and is back 1.0 s, 2.6 s, 5 s later, or never.
  * Never prints a token or the key.
  */
 import { readFileSync, writeFileSync } from "node:fs"
-import { connect as connectTls } from "node:tls"
 import { importJWK, SignJWT, type JWK } from "jose"
 
 const arg = (name: string, fallback: string) => {
@@ -57,35 +55,7 @@ const save = () => void (arg("out", "") && writeFileSync(arg("out", ""), JSON.st
 
 const only = arg("only", "")
 if (!only || only === "http") {
-// ---- cancelled -----------------------------------------------------------------------------------------------------
-{
-  const rounds = []
-  for (let round = 0; round < 3; round++) {
-    const sub = `slow1500-${id()}`
-    const tok = await token(sub)
-    await devices(sub, tok)
-    // Let the registrations' own membership answers (cached 60 s in the hub, not in the isolate) settle; the isolate
-    // has no answer for this user yet, so the look below asks Stack and waits 1.5 s.
-    const raw = connectTls({ host, port: 443, servername: host, ALPNProtocols: ["http/1.1"] })
-    await new Promise<void>((res, rej) => {
-      raw.once("secureConnect", () => res())
-      raw.once("error", rej)
-    })
-    raw.write(`GET /v1/me/macs HTTP/1.1\r\nHost: ${host}\r\nAuthorization: Bearer ${tok}\r\n\r\n`)
-    await sleep(400)
-    raw.destroy()
-    const looks = []
-    for (const wait of [100, 300, 1000, 2000, 5000]) {
-      await sleep(wait)
-      const r = await call("GET", "/v1/me/macs", tok)
-      looks.push({ afterMs: wait, status: r.status, code: r.code, ms: r.ms, macs: r.json?.macs?.length ?? null, ray: r.ray })
-    }
-    rounds.push({ first: "cancelled by the client 400 ms in (Stack answers after 1500 ms)", looks })
-  }
-  results.cancelled = rounds
-  save()
-  console.error("cancelled done")
-}
+// (The cancelled look is cancelled.mjs: it needs one HTTP/2 connection and a stream reset, and Node's client.)
 
 // ---- outage and unknown --------------------------------------------------------------------------------------------
 {
