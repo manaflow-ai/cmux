@@ -3,3 +3,4 @@ node_modules/
 .dev.vars*
 .env*
 .fault-proof-entry.ts
+wrangler.faultproof.json

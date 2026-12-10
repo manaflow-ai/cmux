@@ -19,6 +19,7 @@
  */
 import { spawn } from "node:child_process"
 import { createServer } from "node:http"
+import { connect as connectTcp } from "node:net"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -147,16 +148,20 @@ const logSince = (from: number) => workerLog.slice(from).split("\n").filter((l) 
 
 const results: Record<string, unknown> = { label, workerDir, staleOkMs: staleOk || "unset", graceMs: grace || "default" }
 
+console.error('step cancelled')
 // ---- cancelled: the production failure of 2026-12-10 -------------------------------------------------------------
 {
   const u = await user("cancelled")
   const at = workerLog.length
   mode = { kind: "slow", ms: 1500 }
-  const abort = new AbortController()
-  const a = call("GET", "/v1/me/macs", u.tok, undefined, abort.signal).then((r) => `answered ${r.status}`, () => "cancelled by the client")
+  // A raw connection that the client tears down mid-request (a phone cancelling its discovery look), so the
+  // Worker's request really ends while its Stack lookup is still out.
+  const raw = connectTcp(port, "127.0.0.1")
+  await new Promise<void>((r) => raw.once("connect", () => r()))
+  raw.write(`GET /v1/me/macs HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nAuthorization: Bearer ${u.tok}\r\nConnection: close\r\n\r\n`)
   await sleep(300)
-  abort.abort()
-  const first = await a
+  raw.destroy()
+  const first = "cancelled by the client 300 ms in (Stack answers after 1500 ms)"
   mode = { kind: "ok" }
   const looks = []
   for (const wait of [200, 500, 1500, 3000]) {
@@ -167,6 +172,7 @@ const results: Record<string, unknown> = { label, workerDir, staleOkMs: staleOk 
   results.cancelled = { first, looks, log: logSince(at) }
 }
 
+console.error('step flaky')
 // ---- flaky: one 503, then fine -----------------------------------------------------------------------------------
 {
   const u = await user("flaky")
@@ -178,6 +184,7 @@ const results: Record<string, unknown> = { label, workerDir, staleOkMs: staleOk 
   mode = { kind: "ok" }
 }
 
+console.error('step outage')
 // ---- outage: Stack down for a user it answered for 61 s ago ------------------------------------------------------
 {
   const u = await user("outage")
@@ -202,6 +209,7 @@ const results: Record<string, unknown> = { label, workerDir, staleOkMs: staleOk 
   mode = { kind: "ok" }
 }
 
+console.error('step unknown')
 // ---- unknown: Stack down for a user it never answered for --------------------------------------------------------
 {
   const sub = crypto.randomUUID()
@@ -214,6 +222,7 @@ const results: Record<string, unknown> = { label, workerDir, staleOkMs: staleOk 
   mode = { kind: "ok" }
 }
 
+console.error('step blip')
 // ---- blip and gone: the Mac's signaling socket is killed ---------------------------------------------------------
 type Sock = { ws: WebSocket; frames: Array<{ at: number; f: any }>; open: Promise<void> }
 const connect = (tok: string, team: string, deviceId: string): Sock => {
