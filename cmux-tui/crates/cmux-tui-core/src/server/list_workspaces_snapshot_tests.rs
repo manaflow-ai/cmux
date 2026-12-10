@@ -200,9 +200,11 @@ fn the_catch_up_says_an_order_only_when_it_is_not_the_pages_order() {
     assert_eq!(quiet["delta"], json!(true), "{quiet}");
     assert!(quiet.get("order").is_none(), "nothing moved since: {quiet}");
 
-    // A row moves: both cursors from before it are told the sidebar order, and the cursor of
-    // that answer is not told it again.
-    assert!(mux.move_workspace(ids[5], 0));
+    // The sidebar gets another row (a session-order move alone does not move this sidebar): both
+    // cursors from before it are told the sidebar order, and the cursor of that answer is not
+    // told it again.
+    let _ = &ids;
+    mux.create_empty_workspace(Some("another".into()), None, None).unwrap();
     let now = json!(mac_in_sidebar_order(&mux).iter().map(row_id).collect::<Vec<_>>());
     let moved = run_on(&mux, &third, ask_later);
     assert_eq!(moved["order"], now, "{moved}");

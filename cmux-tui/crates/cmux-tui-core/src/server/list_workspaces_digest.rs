@@ -153,9 +153,12 @@ pub(in crate::server) fn stale_with_digests(
     shape: tree_json::RowShape,
 ) -> anyhow::Result<Value> {
     mux.revalidate_git_heads();
-    let read = || mux.workspace_delta.cursor(|| mux.tree_revision(), || list_workspaces_reply(mux));
-    // The first makes the ring's baseline when it has none; the order is then noted with it, so
-    // the cursor given holds this order.
+    // The ring reads the tree as it is now: the cursor given is past every change the digests
+    // already show, so the `since` after the rows does not send them again. The first read
+    // makes the ring's baseline when it has none; the order is then noted with it, so the cursor
+    // given holds this order.
+    let read =
+        || mux.workspace_delta.cursor_now(|| mux.tree_revision(), || list_workspaces_reply(mux));
     read()?;
     let order = list_workspaces_snapshot::sidebar_ids(mux)?;
     mux.workspace_delta.note_sidebar(list_workspaces_snapshot::order_digest(&order));

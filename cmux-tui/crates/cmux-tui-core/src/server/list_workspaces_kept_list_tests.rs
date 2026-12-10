@@ -228,6 +228,11 @@ fn apply_while_away(mac: &Mac, change: Change, delivered: &HashSet<u64>, round: 
     let all = ids_now(&mac.mux).iter().all(|id| delivered.contains(id));
     if matches!(change, Change::CloseUndelivered) && all {
         apply(mac, change, &HashSet::new(), round);
+    } else if matches!(change, Change::Mixed) && all {
+        // A quarter as delivered: "mixed" closes delivered rows, reorders what is left (more
+        // than the 100 it moves), then closes undelivered ones.
+        let some = ids_now(&mac.mux).into_iter().step_by(4).collect();
+        apply(mac, change, &some, round);
     } else {
         apply(mac, change, delivered, round);
     }

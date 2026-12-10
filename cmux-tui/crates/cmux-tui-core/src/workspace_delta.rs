@@ -367,6 +367,28 @@ impl WorkspaceDelta {
     }
 }
 
+impl WorkspaceDelta {
+    /// The ring's cursor after a read of the tree as it is now (read only when its revision is
+    /// not the last read's): a `since` with it gets only what changes after this call. For a
+    /// reply whose rows are the tree's as it is now (`list-workspaces-digest-v1`), where an older
+    /// cursor would send every row that changed since its read a second time.
+    pub(crate) fn cursor_now(
+        &self,
+        revision: impl FnOnce() -> String,
+        read_tree: impl FnOnce() -> anyhow::Result<Value>,
+    ) -> anyhow::Result<DeltaCursor> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let revision = revision();
+        if !matches!(&state.read, Some((read_at, _)) if *read_at == revision) {
+            let tree = Arc::new(read_tree()?);
+            let (entries, groups) = digests_of(&tree);
+            state.ring.record(&entries, groups);
+            state.read = Some((revision, tree));
+        }
+        Ok(DeltaCursor { epoch: state.ring.epoch().to_string(), seq: state.ring.seq() })
+    }
+}
+
 /// `{"since_stale": true}`: the ring cannot answer the cursor; the client keeps what it holds
 /// and reads the list again later (`known`).
 fn stale_reply(epoch: &str, seq: u64) -> Value {
