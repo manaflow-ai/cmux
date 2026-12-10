@@ -550,11 +550,17 @@ public final class PagingMatrixRun {
             guard let self else { return }
             self.note(tree.workspaces)
             self.store.replaceWorkspaces(macID: self.macID, with: tree.workspaces)
+            // The whole list: no longer a part of it, as `LiveCoordinator` says.
+            self.store.setMacListPartial(false, macID: self.macID)
+            self.store.setMacListReading(false, macID: self.macID)
         }
         sync.onFirstRows = { [weak self] part in
             guard let self, !part.workspaces.isEmpty || self.sync.progressiveLive else { return }
             self.note(part.workspaces)
             self.store.replaceWorkspaces(macID: self.macID, with: part.workspaces)
+            // Part of the list, still being read: the list shows its "Loading workspaces…" row.
+            self.store.setMacListReading(true, macID: self.macID)
+            self.store.setMacListPartial(true, macID: self.macID)
         }
         sync.onRows = { [weak self] tree, ids, _ in
             guard let self else { return }

@@ -190,8 +190,10 @@ final class WorkspacesPagingMatrixRig {
                                   holdAfterBatch: environment["CMUX_MOBILE_PAGING_HOLD"].flatMap(Double.init) ?? 0)
         await run.start()
         // Park the reader mid-list once the first pages show: rows change above it while the rest come.
+        // (A tour is driven by the test's own scrolling: nothing parks the reader.)
+        let tour = environment["CMUX_MOBILE_PAGING_TOUR"] == "1"
         let parking = Task { @MainActor [weak self] in
-            while !Task.isCancelled, self?.parked == false {
+            while !tour, !Task.isCancelled, self?.parked == false {
                 try? await Task.sleep(for: .milliseconds(30))
                 guard let self, let list = self.list, let source = list.dataSource as? UICollectionViewDiffableDataSource<String, String>
                 else { continue }
@@ -212,7 +214,7 @@ final class WorkspacesPagingMatrixRig {
         result.viewportJumps = watch.watch.shiftedFrames
         result.maxShift = Double(watch.watch.maxShift)
         result.jumpSamples = watch.watch.samples
-        if !parked { result.detail += " never-parked" }
+        if !parked, !tour { result.detail += " never-parked" }
         watch.stop()
         ListApplyProbe.shared.onApply = nil
 
