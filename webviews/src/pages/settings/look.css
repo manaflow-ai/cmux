@@ -4391,6 +4391,14 @@
   border-block-start: 1px solid var(--look-line);
 }
 
+/* A sign-in dialog (title, then one action): the heading's rule already parts them, so the footer
+   draws no second one over an empty band (Leo 2026-12-08: the dialogs' styling is broken, paraphrased). */
+:root[data-settings-look="refined"] .models-dialog .models-form > .models-footer-buttons:first-child {
+  margin-block-start: 0;
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+
 :root[data-settings-look="refined"] .models-dialog .models-footer-buttons .ui-dialog-button.ui-btn {
   height: 32px;
   min-height: 32px;

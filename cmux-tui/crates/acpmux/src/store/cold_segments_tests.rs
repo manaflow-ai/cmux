@@ -117,6 +117,31 @@ fn cold_segments_page_back_as_before() {
     assert_eq!(all(&reopened), expected(1501));
 }
 
+/// A record longer than a chunk may hold goes cold in pieces, reads back whole and pages back as
+/// before. 2026-12-09: a 1.6 MB line made segment 30 of a coordinator chat fail its
+/// read-back at every pass, and no later segment went cold (28 of 1,151).
+#[test]
+fn a_record_longer_than_a_chunk_goes_cold_in_pieces() {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    let store = store(&sessions);
+    let mut want = Vec::new();
+    for seq in 1..=600 {
+        let mut rec = record(seq);
+        if seq == 200 || seq == 201 {
+            rec.msg = serde_json::json!({"text": "y".repeat(2 << 20)});
+        }
+        store.append(ID, &rec).unwrap();
+        want.push(rec);
+    }
+    store.close_log(ID);
+    let local = pages(&store);
+    let segs = store.segment_files(ID).unwrap().len() as u64;
+    assert_eq!(move_all(&store), segs - 1);
+    assert_eq!(all(&store), want);
+    assert_eq!(pages(&store), local);
+}
+
 /// Segment `000000`, a fork's or moved chat's history, goes cold with the other sealed ones
 /// and reads back as it was; written again afterwards, the new one is the log and the next
 /// settle sets the old archive aside.
