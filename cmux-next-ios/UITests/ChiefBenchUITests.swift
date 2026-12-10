@@ -436,10 +436,10 @@ final class ChiefBenchTopTapUITests: ChiefBenchCase {
             let phase = try XCTUnwrap(phases.first { $0["name"] as? String == name }, "the phase \(name)")
             func number(_ key: String) -> Double { (phase[key] as? NSNumber)?.doubleValue ?? 0 }
             XCTAssertGreaterThan(number("topRestFrames"), 0, "\(name): the tap brought the transcript to the top of what was loaded")
+            XCTAssertEqual(number("topRestLostFrames"), 0,
+                           "\(name): the transcript jumped away from the rows it showed at the top of what was loaded, in \(Int(number("topRestLostFrames"))) frames")
             XCTAssertLessThanOrEqual(number("topRestShiftMax"), shiftBar,
-                                     "\(name): a row moved \(number("topRestShiftMax")) pt in one frame after the scroll had come to the top (\(number("topRestShiftSum")) pt in all)")
-            XCTAssertLessThanOrEqual(number("topRestShiftSum"), 2 * shiftBar,
-                                     "\(name): rows moved \(number("topRestShiftSum")) pt in all after the scroll had come to the top")
+                                     "\(name): a row moved \(number("topRestShiftMax")) pt from its place after the scroll had come to the top")
             if let seen = oldest[name] {
                 XCTAssertLessThan(seen.after, seen.before, "\(name): the page above landed once the scroll was at the top (oldest \(seen.before) → \(seen.after))")
             }

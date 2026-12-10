@@ -69,12 +69,19 @@ class TopTap(unittest.TestCase):
         self.assertIn("top/top-tap", misses[0])
         self.assertIn("61.33", misses[0])
 
+    def test_a_transcript_that_jumped_away_misses(self):
+        # The page landed, the scroll animation wrote its own offset, the next page was asked for:
+        # frames that share no row with the rows at the top (2026-12-10, before the fix).
+        misses = bench.check(pooled("top", "top-tap", {"topRestShiftMax": 0.33, "topRestLostFrames": 14, "cpuLateHeld": 0.0}))
+        self.assertEqual(len(misses), 1, misses)
+        self.assertIn("14 frames", misses[0])
+
     def test_rows_that_stayed_put_pass(self):
-        self.assertEqual(bench.check(pooled("top", "top-tap", {"topRestShiftMax": 0.33, "cpuLateHeld": 0.0})), [])
+        self.assertEqual(bench.check(pooled("top", "top-tap", {"topRestShiftMax": 0.33, "topRestLostFrames": 0, "cpuLateHeld": 0.0})), [])
 
     def test_only_the_tap_phases_are_held_to_it(self):
         # A fling that reaches the top and bounces is the reader's own motion.
-        self.assertEqual(bench.check(pooled("history", "fling-older", {"topRestShiftMax": 80.0, "cpuLateHeld": 0.0})), [])
+        self.assertEqual(bench.check(pooled("history", "fling-older", {"topRestShiftMax": 80.0, "topRestLostFrames": 9, "cpuLateHeld": 0.0})), [])
 
 
 if __name__ == "__main__":

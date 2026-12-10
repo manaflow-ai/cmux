@@ -81,11 +81,14 @@ public struct ChiefBenchPhase: Codable, Sendable {
     /// Frames that showed the loading row: the reader reached the end of what is loaded.
     public var edgeFrames = 0
     /// After the transcript first came to the top of what is loaded with no finger down (a
-    /// status-bar tap's scroll ending there): frames since, the largest movement of a row in
-    /// one of them, and the sum. The page above lands in those frames and may move nothing.
+    /// status-bar tap's scroll ending there), held against the rows on screen in that frame:
+    /// frames since, the furthest one of those rows was from its place in any of them, and
+    /// the frames in which none of them was on screen at all (the transcript jumped away: a
+    /// frame that shares no row with the one before shows no movement between the two). The
+    /// page above lands in those frames and may move nothing.
     public var topRestFrames = 0
     public var topRestShiftMax = 0.0
-    public var topRestShiftSum = 0.0
+    public var topRestLostFrames = 0
     /// How long each older or newer page took to land (ms).
     public var pageLandMs: [Double] = []
     /// The distance from the bottom rest when the phase ended.
@@ -157,8 +160,9 @@ final class ChiefBenchRecorder {
         var loadingSince: CFTimeInterval?
         var frameIndex = 0
         var openSeen = false
-        /// A frame showed the transcript at the top of what is loaded, no finger down.
-        var reachedTop = false
+        /// The rows on screen (and their tops) in the first frame that showed the transcript
+        /// at the top of what is loaded, no finger down.
+        var topRest: [String: CGFloat]?
     }
 
     var isRecording: Bool { open != nil }
@@ -242,7 +246,6 @@ final class ChiefBenchRecorder {
         phase.stillShiftSum = Self.round(phase.stillShiftSum)
         phase.rigidShiftMax = Self.round(phase.rigidShiftMax)
         phase.topRestShiftMax = Self.round(phase.topRestShiftMax)
-        phase.topRestShiftSum = Self.round(phase.topRestShiftSum)
         phase.flightJumpMax = Self.round(phase.flightJumpMax)
         phase.readerShiftMax = Self.round(phase.readerShiftMax)
         phase.followJumpMax = Self.round(phase.followJumpMax)
@@ -368,11 +371,6 @@ final class ChiefBenchRecorder {
                 open.phase.stillShiftSum += largest
                 if largest > 0.5 { open.phase.stillShiftFrames += 1 }
             }
-            if open.reachedTop, !touched, !scripted, !frame.isPinnedToBottom {
-                open.phase.topRestFrames += 1
-                open.phase.topRestShiftMax = max(open.phase.topRestShiftMax, largest)
-                open.phase.topRestShiftSum += largest
-            }
             if !frame.isPinnedToBottom || open.phase.still {
                 let rigid = Double(high - low)
                 open.phase.rigidShiftMax = max(open.phase.rigidShiftMax, rigid)
@@ -392,10 +390,23 @@ final class ChiefBenchRecorder {
             if jump > 0.5 { open.phase.flightJumpFrames += 1 }
         }
         open.coast = [open.coast[1], step]
-        // From the next frame on: the frame that arrives at the top still moved to get there.
-        if !open.reachedTop, !touched, !scripted, !frame.isPinnedToBottom, frame.hasPositioned, !frame.rows.isEmpty,
-           frame.topGap <= 0.5, frame.gapToBottom > 4 {
-            open.reachedTop = true
+        if let rest = open.topRest {
+            if !touched, !scripted {
+                open.phase.topRestFrames += 1
+                var furthest: CGFloat?
+                for (id, top) in rest {
+                    guard let now = tops[id] else { continue }
+                    furthest = max(furthest ?? 0, abs(now - top))
+                }
+                if let furthest {
+                    open.phase.topRestShiftMax = max(open.phase.topRestShiftMax, Double(furthest))
+                } else {
+                    open.phase.topRestLostFrames += 1
+                }
+            }
+        } else if !touched, !scripted, !frame.isPinnedToBottom, frame.hasPositioned, !tops.isEmpty,
+                  frame.topGap <= 0.5, frame.gapToBottom > 4 {
+            open.topRest = tops
         }
         open.previous = tops
         open.previousOffset = frame.offsetY

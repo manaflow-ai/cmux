@@ -119,7 +119,7 @@ the first tap's pages left the reader. The tap goes to the top of what is loaded
 above is asked for once the scroll is there and lands with every row where it was. Phases `top-tap`,
 `top-tap-again` (pages land at once, inside the last frames of the system's scroll animation) and
 `top-tap-waiting`, `top-tap-waiting-again` (pages 700 ms away: the spinner waits on screen). Judged by
-`topRestShiftMax`.
+`topRestShiftMax` and `topRestLostFrames`.
 
 ## What is measured
 
@@ -145,10 +145,14 @@ Per phase:
   - `rigidShiftMax`: rows moving against each other in one frame.
   - `flightJumpMax`: a step in a coasting scroll that neither neighbouring frame explains (a page landing
     off its place).
-  - `topRestShiftMax`, `topRestShiftSum`, `topRestFrames`: movement between two frames after the
-    transcript first came to the top of what is loaded with no finger down (a status-bar tap's scroll
-    ending there). The page above lands in those frames and may move nothing; a scroll animation with
-    frames left to run after the page landed showed here.
+  - `topRestShiftMax`, `topRestLostFrames`, `topRestFrames`: after the transcript first came to the top
+    of what is loaded with no finger down (a status-bar tap's scroll ending there), every later frame is
+    held against the rows that were on screen in that one: the furthest any of them was from its place,
+    and the frames in which none of them was on screen. The page above lands in those frames and may
+    move nothing. Before the fix (2026-12-10) the system's scroll animation still had frames to run: it
+    wrote its own offset after each landing, the screen showed the top of the new page, and that asked
+    for the next one, a page every other frame. Such a frame shares no row with the one before it, so
+    frame-to-frame movement (`stillShiftMax`) reads 0 there; the lost frames are what catch it.
   - `followJumps`: updates that moved a following reader's rows without an animation.
     `screenLandings` are counted apart: arrivals taller than the screen, which land with the newest
     message at rest and no motion by design (`ConversationArrivalMotion`).
@@ -187,7 +191,7 @@ exported (2026-12-06), so the bench carries its own sampler.
 | What | Target | Held by |
 |---|---|---|
 | A row under a reader who is not scrolling | moves at most 0.5 pt | the test fails |
-| A row after a status-bar tap's scroll came to the top of what is loaded | moves at most 0.5 pt, the page above landing included | the test fails |
+| The rows on screen when a status-bar tap's scroll came to the top of what is loaded | stay on screen, at most 0.5 pt from their place, the page above landing included | the test fails |
 | Messages in the window, and in the kept-history cache's memory | at most the cap, in every phase (`windowCap` + `windowSlack`, `keptCap` in the result's `limits`) | the test fails |
 | Main thread past the frame budget at 60 Hz | at most 5 ms/s (`held to 5` in the table) | `chief-bench.py --check` |
 | Open | at most 400 ms to rows in place | `chief-bench.py --check` |

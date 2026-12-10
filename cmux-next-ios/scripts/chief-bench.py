@@ -52,7 +52,7 @@ WORST = {
     "stillShiftMax", "stillShiftSum", "stillShiftFrames", "rigidShiftMax", "rigidShiftFrames", "readerShiftMax",
     "readerShifts", "followJumps", "screenLandings", "followJumpMax", "flightJumpMax", "flightJumpFrames", "messagesMax", "rowsMax",
     "layoutsMax", "keptMax", "memoryPeakMB", "edgeFrames", "updateMaxMs", "cpuMaxMs", "maxMs",
-    "behindAtEnd", "offscreenShiftMax", "topRestShiftMax", "topRestShiftSum",
+    "behindAtEnd", "offscreenShiftMax", "topRestShiftMax", "topRestLostFrames",
 }
 
 
@@ -188,6 +188,8 @@ def check(pooled: dict) -> list[str]:
                     misses.append(f"{where}: {metric} {m[metric]:.2f} pt (target {SHIFT_BAR})")
         if phase in TOP and m.get("topRestShiftMax", 0) > SHIFT_BAR:
             misses.append(f"{where}: a row moved {m['topRestShiftMax']:.2f} pt after a scroll came to the top of what was loaded (target {SHIFT_BAR})")
+        if phase in TOP and m.get("topRestLostFrames", 0) > 0:
+            misses.append(f"{where}: the transcript jumped away from the top of what was loaded in {int(m['topRestLostFrames'])} frames after a scroll came there")
         if m.get("followJumps", 0) > 0:
             misses.append(f"{where}: {int(m['followJumps'])} updates moved a following reader without animation (worst {m.get('followJumpMax', 0):.1f} pt)")
         if m.get("messagesMax", 0) > cap:
@@ -223,6 +225,7 @@ COLUMNS = [
     ("rigidShiftMax", "rigid pt", 2),
     ("flightJumpMax", "flight jump pt", 2),
     ("topRestShiftMax", "after top pt", 2),
+    ("topRestLostFrames", "after top lost frames", 0),
     ("followJumps", "follow jumps", 0),
     ("screenLandings", "screen landings", 0),
     ("behindAtEnd", "behind at end", 0),
