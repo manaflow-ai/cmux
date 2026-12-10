@@ -138,8 +138,8 @@ fi
 # A nightly signing job has no Blacksmith twin (NIGHTLY_WORKFLOW, test_ci_nightly_off_blacksmith): its gate says a
 # refusal fails the job instead. Only the refusal message differs from CLAIM_GATE.
 NIGHTLY_CLAIM_GATE = (CLAIM_GATE
-                      .replace("whole mini; this run's Blacksmith job signs instead.",
-                               "whole mini, so this job fails; nightly signing runs only on a trusted signing runner, never on Blacksmith.")
+                      .replace("its signing slot; this run's Blacksmith job signs instead.",
+                               "its signing slot, so this job fails; nightly signing runs only on a trusted signing runner, never on Blacksmith.")
                       # nightly-next-one holds the reserved class (its units, no compile guest's): glaeda#3258.
                       .replace('!= exclusive ]; then', '!= exclusive ] && [ "${GLAEDA_JOB_CLAIM:-}" != reserved ]; then'))
 TWIN_SUFFIX = "-blacksmith"
