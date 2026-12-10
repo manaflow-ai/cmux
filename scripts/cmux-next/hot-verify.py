@@ -2675,6 +2675,11 @@ def set_theme(sock: str, mode: str, side=None, pid: int | None = None,
     """The copy in light or dark: its own appearance where the build serves debug.appearance, and its terminal
     theme (cmux's chrome follows it while App Theme is Match Terminal Theme). Never the Mac's appearance."""
     appearance = rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
+    if allow_unavailable and isinstance(appearance, dict) and "error" in appearance:
+        # Published release builds omit both debug.appearance and the settings writer. The flow steps still
+        # exercise the shipped actions, so do not spend a retry window on an unsupported appearance control.
+        log(f"theme {mode}: release readback has no appearance controls")
+        return
     # A new copy answers before its settings writer (its daemon) connects: retried while "unavailable" (#64610).
     answer = control_settings.settings_set(lambda method, params: rpc(sock, method, params, timeout=30),
                                            "appearance.theme", THEMES[mode])
