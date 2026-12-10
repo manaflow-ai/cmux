@@ -17,7 +17,7 @@ mod table;
 
 #[cfg(target_os = "macos")]
 pub use own::{OwnListener, own_listeners, process_name};
-pub use table::{Holder, endpoint_port, listening_ports, ss_rows};
+pub use table::{Holder, bsd_netstat_listeners, endpoint_port, listening_ports, ss_rows};
 
 pub const XINPGEN_SIZE: usize = 24;
 pub const XTCPCB64_SIZE: usize = 472;

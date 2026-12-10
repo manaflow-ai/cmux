@@ -40,25 +40,58 @@ fn says_listen(line: &str) -> bool {
 /// The port of an endpoint field (`host:port` or `host.port`), or `None`
 /// when the field is not one (a count, a process name, `0.0.0.0:*`).
 pub fn endpoint_port(field: &str) -> Option<u16> {
+    endpoint(field).map(|(_, port)| port)
+}
+
+/// An endpoint field's host (`None`: the `*` wildcard) and port.
+fn endpoint(field: &str) -> Option<(Option<IpAddr>, u16)> {
     [':', '.'].into_iter().find_map(|separator| {
         let (host, port) = field.rsplit_once(separator)?;
         if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
         let port: u16 = port.parse().ok().filter(|port| *port > 0)?;
-        is_address(host).then_some(port)
+        address(host).map(|address| (address, port))
     })
 }
 
-fn is_address(host: &str) -> bool {
+/// `Some(None)` for `*`, `Some(Some(ip))` for an address, `None` otherwise.
+fn address(host: &str) -> Option<Option<IpAddr>> {
     if host == "*" {
-        return true;
+        return Some(None);
     }
     // `[fd7a::1]%wg0`, `127.0.0.53%lo`, `fe80::1%lo0`: the scope is not
     // part of the address.
     let host = host.split_once('%').map_or(host, |(address, _)| address);
     let host = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
-    host.parse::<Ipv4Addr>().is_ok() || host.parse::<Ipv6Addr>().is_ok()
+    if let Ok(v4) = host.parse::<Ipv4Addr>() {
+        return Some(Some(IpAddr::V4(v4)));
+    }
+    host.parse::<Ipv6Addr>().ok().map(|v6| Some(IpAddr::V6(v6)))
+}
+
+/// The listeners in BSD/macOS `netstat -an -p tcp` output (its LISTEN
+/// rows; `*` is the wildcard of the row's family: `tcp4` IPv4, `tcp6` and
+/// `tcp46` IPv6, `tcp46` dual stack). No uid: netstat does not print it.
+/// macOS netstat shortens long IPv6 addresses, so an address may be a
+/// prefix of the real one; the port is exact.
+pub fn bsd_netstat_listeners(table: &str) -> Vec<Listener> {
+    table
+        .lines()
+        .filter(|line| says_listen(line))
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let proto = fields.next()?;
+            let (host, port) = fields.find_map(endpoint)?;
+            let v6 = proto.contains('6');
+            let addr = host.unwrap_or(if v6 {
+                IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+            } else {
+                IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+            });
+            Some(Listener { addr, port, uid: 0, v4_too: proto == "tcp46" })
+        })
+        .collect()
 }
 
 /// A process that holds a listening socket.

@@ -1,6 +1,6 @@
 use super::*;
 
-// Real output, captured 2026-12-10 on a fleet Mac (macOS 27.2.1) and a
+// Real output, captured 2026-12-10 on a Mac (macOS 27.2.1) and a
 // Linux server (Ubuntu, iproute2 `ss`, busybox `netstat`); public
 // addresses are replaced with documentation ranges.
 const MACOS_NETSTAT_ANV: &str = include_str!("../tests/fixtures/macos-netstat-anv.txt");
@@ -105,4 +105,16 @@ fn ss_rows_list_a_listener_libproc_alone_found() {
         rows,
         "LISTEN 0 0 127.0.0.1:5173 0.0.0.0:* users:((\"node\",pid=9,fd=21),(\"node\",pid=10,fd=21))\n"
     );
+}
+
+#[test]
+fn bsd_netstat_listeners_keep_family_and_wildcards() {
+    let found = bsd_netstat_listeners(MACOS_NETSTAT_ANV);
+    assert_eq!(found.len(), 18, "the LISTEN rows only");
+    let ard = found.iter().find(|l| l.port == 3283).unwrap();
+    assert_eq!(ard.addr, "::".parse::<IpAddr>().unwrap());
+    assert!(ard.v4_too, "tcp46 is dual stack");
+    let local = found.iter().find(|l| l.port == 18766).unwrap();
+    assert_eq!(local.addr, "127.0.0.1".parse::<IpAddr>().unwrap());
+    assert!(bsd_netstat_listeners(MACOS_NETSTAT_LTN).is_empty());
 }
