@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), ".."))
@@ -327,6 +328,33 @@ class ProfileBudget(unittest.TestCase):
         finally:
             loop.budget_profile, loop.run, loop.git, loop.build_env, loop.jobs = orig
         self.assertEqual(calls, ["budget", "cargo"])
+
+
+class WindowServerProbe(unittest.TestCase):
+    def test_hang_is_unhealthy_and_alarms(self):
+        with tempfile.TemporaryDirectory() as d:
+            state, alarm = Path(d) / "ws.json", Path(d) / "alarm.jsonl"
+            hung = lambda: loop.windowserver_probe(timeout=0.5, argv=["/bin/sleep", "30"])
+            with mock.patch.object(loop, "log"):
+                res = loop.windowserver_check(state_path=state, alarm_log=alarm, probe=hung)
+            self.assertFalse(res["ok"])
+            self.assertLess(res["seconds"], 10)
+            self.assertEqual(len(alarm.read_text().splitlines()), 1)
+            with mock.patch.object(loop, "log"), mock.patch.object(loop, "WS_ALARM_LOG", alarm):
+                self.assertIn("WindowServer", loop.windowserver_unmet(state_path=state, probe=hung))
+
+    def test_any_exit_is_an_answer(self):
+        res = loop.windowserver_probe(timeout=5, argv=["/bin/sh", "-c", "echo no display; exit 1"])
+        self.assertTrue(res["ok"])
+
+    def test_gate_clears_once_it_answers(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / "ws.json"
+            self.assertIsNone(loop.windowserver_unmet(state_path=state))  # never probed: no gate
+            state.write_text('{"ok": false, "detail": "hung"}')
+            answers = lambda: loop.windowserver_probe(timeout=5, argv=["/usr/bin/true"])
+            self.assertIsNone(loop.windowserver_unmet(state_path=state, probe=answers))
+            self.assertIn('"ok": true', state.read_text())
 
 
 if __name__ == "__main__":

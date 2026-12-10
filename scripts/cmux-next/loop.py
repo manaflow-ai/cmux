@@ -2157,6 +2157,69 @@ def trim_disk(slots: list) -> dict:
     return {"free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB, "low": free < DISK_FLOOR_GB, "trimmed": report}
 
 
+WS_STATE = Path.home() / "Library/Caches/cmux-warm/windowserver.json"
+WS_ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/windowserver-alarm.jsonl"
+WS_PROBE_S = float(os.environ.get("LOOP_WS_PROBE_S", "10"))
+# The cheapest WindowServer round trip a new GUI client makes: CGMainDisplayID opens the CoreGraphics connection
+# (SLSMainConnection, CGSDisplayInitialize), where a wedged WindowServer leaves every new client in mach_msg forever.
+_WS_PROBE = ("import ctypes;cg=ctypes.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics');"
+             "cg.CGMainDisplayID.restype=ctypes.c_uint32;print(cg.CGMainDisplayID())")
+
+
+def windowserver_probe(timeout: float = WS_PROBE_S, argv: list | None = None) -> dict:
+    """Whether a new GUI client gets an answer from WindowServer within `timeout` seconds. A hung WindowServer
+    took every relaunch on a warm Mac down after the whole build (2026-12-10: three pushes of 303-821 s, each
+    ok:false at relaunch, the side app's park-display helper stuck in NSApplication init); the probe finds it in
+    seconds. Any exit is an answer (no display, no permission); only a hang past the bound is unhealthy."""
+    if sys.platform != "darwin" and argv is None:
+        return {"ok": True, "ts": time.time(), "seconds": 0.0, "detail": "not macOS"}
+    argv = argv or ["/usr/bin/python3", "-I", "-c", _WS_PROBE]
+    t = time.monotonic()
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+        ok, detail = True, f"answered, exit {proc.returncode}: {(out or '').strip()[-120:]}"
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass  # a client stuck in the kernel; its pid stays killed and the probe still answers
+        ok, detail = False, f"no answer in {timeout:g} s: WindowServer hangs new GUI clients"
+    return {"ok": ok, "ts": time.time(), "seconds": round(time.monotonic() - t, 2), "detail": detail}
+
+
+def windowserver_check(state_path: Path | None = None, alarm_log: Path | None = None, probe=None) -> dict:
+    """Probe, keep the verdict in windowserver.json (slot_unmet reads it), and on a hang append one row to
+    windowserver-alarm.jsonl and log WINDOWSERVER ALARM in the keep-warm log."""
+    state_path = state_path or WS_STATE
+    alarm_log = alarm_log or WS_ALARM_LOG
+    res = (probe or windowserver_probe)()
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps(res) + "\n")
+    if not res["ok"]:
+        with alarm_log.open("a") as fh:
+            fh.write(json.dumps({**res, "host": os.uname().nodename}) + "\n")
+        log(f"WINDOWSERVER ALARM: {res['detail']}; no slot leases or builds here until it answers "
+            f"(restart WindowServer or reboot the Mac)")
+    return res
+
+
+def windowserver_unmet(state_path: Path | None = None, probe=None) -> str | None:
+    """The lease gate's reason while the last probe hung. It probes again before refusing, so the Mac comes back
+    the moment WindowServer answers (after a reboot), not at the next keep-warm run; a healthy or absent verdict
+    costs only the read."""
+    state_path = state_path or WS_STATE
+    try:
+        last = json.loads(state_path.read_text())
+    except (OSError, ValueError):
+        return None
+    if last.get("ok", True):
+        return None
+    res = windowserver_check(state_path=state_path, probe=probe)
+    return None if res["ok"] else f"WindowServer: {res['detail']}"
+
+
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
@@ -2168,6 +2231,7 @@ def remote_keep_warm(args) -> int:
     root = Path.home() / "Library/Caches/cmux-warm"
     report = []
     disk = trim_disk([slot_paths(d.name[len("slot-"):]) for d in sorted(root.glob("slot-*"))])
+    ws = windowserver_check()
     for d in sorted(root.glob("slot-*")):
         slot = d.name[len("slot-"):]
         p = slot_paths(slot)
@@ -2189,6 +2253,9 @@ def remote_keep_warm(args) -> int:
         if forced:
             web_off(p, state)
             save_state(p, state)
+        if not ws["ok"]:
+            report.append({"slot": slot, "skipped": f"WindowServer: {ws['detail']}"})
+            continue
         if disk["low"]:
             report.append({"slot": slot, "skipped": f"disk under the {DISK_FLOOR_GB:g} GiB floor"})
             continue
@@ -2202,7 +2269,7 @@ def remote_keep_warm(args) -> int:
         # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
         # build; latest-ish (the default) stays on the newest commit with published daemons and never runs cargo.
         report.append(refresh_slot(p, state, exact_tip=state.get("track") == "tip", owner=KEEP_WARM_OWNER))
-    print(json.dumps({"ts": time.time(), "disk": disk, "slots": report}))
+    print(json.dumps({"ts": time.time(), "disk": disk, "windowserver": ws, "slots": report}))
     return 0
 
 
@@ -2338,6 +2405,9 @@ def slot_unmet(p, state: dict) -> list[str]:
         capture_refusal()
     except Exception as e:  # noqa: BLE001 - any failure of the gate is the reason the lease would die later
         unmet.append(f"the capture gate does not load ({type(e).__name__}: {e})"[:300])
+    hung = windowserver_unmet()
+    if hung:
+        unmet.append(hung)
     return unmet
 
 
