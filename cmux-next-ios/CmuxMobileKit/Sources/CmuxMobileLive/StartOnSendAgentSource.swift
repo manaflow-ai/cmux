@@ -273,7 +273,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
                 result = try await hooks.startWith(homeConfirmed, picker?.chatStart ?? AgentChatStart())
             } catch {
                 startLog.error("start refused: \(UserFacingError.message(error), privacy: .public)")
-                giveBack(AgentStartCopy.failed(UserFacingError.message(error)))
+                giveBack(AgentStartCopy.failed(refusal(error)))
                 return
             }
             if Task.isCancelled { return }
@@ -374,8 +374,9 @@ public final class StartOnSendAgentSource: AgentSessionSource {
                 // Not recorded (refused, or the line was coming back): the next message asks again.
                 self.trustAnswered.remove(cwd)
                 startLog.error("trust refused: \(UserFacingError.message(error), privacy: .public)")
-                // The Mac's own refusal, as it comes.
-                self.giveBack(AgentStartCopy.failed(UserFacingError.message(error)))
+                // The Mac's own refusal, as it comes; one of this iPhone's agent chats (removed
+                // from the Mac, its cmux older) in the phone's words, naming the chat's Mac.
+                self.giveBack(AgentStartCopy.failed(self.refusal(error)))
                 return
             }
             self.running = nil
@@ -383,6 +384,13 @@ public final class StartOnSendAgentSource: AgentSessionSource {
             if Task.isCancelled { return }
             self.kick()
         }
+    }
+
+    /// Why the Mac refused, said with the message that comes back: the phone's own sentence when
+    /// the Mac refuses this iPhone's agent chats (``AgentStartCopy/refusal(_:mac:)``, naming this
+    /// chat's Mac), else the error's own.
+    private func refusal(_ error: any Error) -> String {
+        AgentStartCopy.refusal((error as? AcpmuxConnection.RPCError)?.reason, mac: macName) ?? UserFacingError.message(error)
     }
 
     /// The question open in the chat now, if any.
