@@ -3,6 +3,7 @@ import AppKit
 import CmuxNextBrowserCore
 @testable import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextIcons
 import CmuxNextRemote
 @testable import CmuxNextRemoteLocalhost
 @testable import CmuxNextRemoteLocalhostService
@@ -187,29 +188,39 @@ struct CloudBrowserEgressServiceTests {
         let localhost = try #require(URL(string: "http://localhost:3000/"))
         let internalDev = try #require(URL(string: "http://internal-dev.corp:8080/"))
 
-        // Starts in automatic mode: egress switch is available for the SSH workspace tab.
+        // An SSH host browses every site through the host by default, as cmux Classic's `cmux ssh` (cmux#76980), and its
+        // switch draws a computer, not the cloud.
         #expect(service.cloudBrowser(ofTab: tab.id)?.machine == ssh.machineID)
-        #expect(service.cloudBrowser(ofTab: tab.id)?.egress == .automatic)
-        #expect(service.egressSwitch(ofTab: tab.id, url: localhost)?.leavesFromCloud == true)
-        #expect(service.egressSwitch(ofTab: tab.id, url: internalDev)?.leavesFromCloud == false)
-
-        // In automatic mode, localhost uses the SSH host's derived proxy store.
-        let autoLocal = try #require(await service.configuration(for: tab, url: localhost, base: BrowserTabConfiguration()))
-        #expect(autoLocal.machineStore?.machineName == "devbox")
-        #expect(autoLocal.navigationGuard == .loopbackOnly)
-
-        // Switching egress to `.cloud` routes remote-only URLs through the SSH host's proxy with tunnelsEveryHost.
-        #expect(await service.setCloudBrowserEgress(.cloud, machine: ssh.machineID) == .recreate)
-        #expect(service.egressSwitch(ofTab: tab.id, url: internalDev)?.leavesFromCloud == true)
+        #expect(service.cloudBrowser(ofTab: tab.id)?.egress == .cloud)
+        let sshSwitch = try #require(service.egressSwitch(ofTab: tab.id, url: internalDev))
+        #expect(sshSwitch.leavesFromCloud == true)
+        #expect(sshSwitch.machineIsCloud == false)
+        #expect(sshSwitch.machineIcon == .machineRemote)
         let proxiedInternal = try #require(await service.configuration(for: tab, url: internalDev, base: BrowserTabConfiguration()))
         let proxyPort = try #require(proxiedInternal.machineStore?.proxyPort)
         #expect(proxiedInternal.navigationGuard == .none)
         #expect(service.proxy.route(forListenerPort: proxyPort)?.tunnelsEveryHost == true)
         #expect(service.proxy.route(forListenerPort: proxyPort)?.destination(host: "internal-dev.corp") == .machine)
 
+        // Automatic: localhost from the SSH host's derived proxy store, every other site from this Mac. The choice
+        // is kept though it is a Cloud machine's default.
+        #expect(await service.setCloudBrowserEgress(.automatic, machine: ssh.machineID) == .recreate)
+        #expect(service.cloudBrowser(ofTab: tab.id)?.egress == .automatic)
+        #expect(service.egressSwitch(ofTab: tab.id, url: localhost)?.leavesFromCloud == true)
+        #expect(service.egressSwitch(ofTab: tab.id, url: internalDev)?.leavesFromCloud == false)
+        let autoLocal = try #require(await service.configuration(for: tab, url: localhost, base: BrowserTabConfiguration()))
+        #expect(autoLocal.machineStore?.machineName == "devbox")
+        #expect(autoLocal.navigationGuard == .loopbackOnly)
+        #expect(RemoteLocalhostService(machines: machines, environment: [:], defaults: defaults).cloudBrowserEgress(machine: ssh.machineID) == .automatic)
+
+        // Back to every site from the host, then to this Mac.
+        #expect(await service.setCloudBrowserEgress(.cloud, machine: ssh.machineID) == .recreate)
+        let reproxied = try #require(await service.configuration(for: tab, url: internalDev, base: BrowserTabConfiguration()))
+        let reproxiedPort = try #require(reproxied.machineStore?.proxyPort)
+
         // Switching to `.local` uses a separate store and closes the old listener.
         #expect(await service.setCloudBrowserEgress(.local, machine: ssh.machineID) == .recreate)
-        #expect(service.proxy.route(forListenerPort: proxyPort) == nil)
+        #expect(service.proxy.route(forListenerPort: reproxiedPort) == nil)
     }
 
     @Test func remoteDaemonWithoutRemoteEgressCapabilityHidesEgressSwitch() throws {
