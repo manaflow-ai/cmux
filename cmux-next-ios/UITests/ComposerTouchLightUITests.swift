@@ -165,6 +165,12 @@ final class ComposerTouchLightUITests: XCTestCase {
         /// How far the placeholder's text has moved from where it was before the touch (pt; negative:
         /// toward the leading edge), or nil where the field shows no placeholder.
         var placeholderShift: Double?
+        /// Where the field's right edge is on its middle row, in pt from where the field should be
+        /// (positive: out).
+        var trailingEdge: Double = 0
+        /// How far the microphone glyph (the field's last 40 pt) has moved from where it was before the
+        /// touch (pt; positive: toward the trailing edge).
+        var micShift: Double = 0
     }
 
     /// `darkBacking`: the field sits on a dark backing (a dark Mac theme, or the conversation in dark
@@ -220,13 +226,19 @@ final class ComposerTouchLightUITests: XCTestCase {
         // The placeholder where the field stood out most: the held frame whose edge moved out furthest.
         let widest = held.max { (rest.frame.edge - $0.edge) < (rest.frame.edge - $1.edge) }
         let placeholderShift = widest?.placeholderShift
+        // The microphone where the field's right edge stood out most.
+        let trailingGrow = held.map { $0.trailingEdge - rest.frame.trailingEdge }.max() ?? 0
+        let widestTrailing = held.max { ($0.trailingEdge - rest.frame.trailingEdge) < ($1.trailingEdge - rest.frame.trailingEdge) }
+        let micShift = widestTrailing?.micShift ?? 0
         let summary = String(format: "%@ rest=%.1f lift=%.1f grow=%.2f change=%.1f held-frames=%d after=%.1f lifted=%.2f drawn=%d reduce-motion=%d",
                              name, rest.frame.nearFinger, lift, grow, change, held.count, after?.frame.nearFinger ?? -1, lifted,
                              drawn ? 1 : 0, reduceMotion ? 1 : 0)
-        let placeholderNote = placeholderShift.map { String(format: " placeholder-shift=%.2f after=%.2f", $0, after?.frame.placeholderShift ?? .nan) } ?? ""
+        let placeholderNote = (placeholderShift.map { String(format: " placeholder-shift=%.2f after=%.2f", $0, after?.frame.placeholderShift ?? .nan) } ?? "")
+            + String(format: " trailing-grow=%.2f mic-shift=%.2f after=%.2f", trailingGrow, micShift, after?.frame.micShift ?? .nan)
         print("CMUX_TOUCH_LIGHT \(summary)\(placeholderNote)")
         let note = XCTAttachment(string: summary + "\n" + frames.map {
-            String(format: "%@ t=%.3f nearFinger=%.1f edge=%.2f fieldDiff=%.2f", $0.phase, $0.t, $0.nearFinger, $0.edge, $0.fieldDiff)
+            String(format: "%@ t=%.3f nearFinger=%.1f edge=%.2f trailingEdge=%.2f fieldDiff=%.2f micShift=%.2f",
+                   $0.phase, $0.t, $0.nearFinger, $0.edge, $0.trailingEdge, $0.fieldDiff, $0.micShift)
         }.joined(separator: "\n"))
         note.name = "\(name)-numbers"
         note.lifetime = .keepAlways
@@ -257,6 +269,11 @@ final class ComposerTouchLightUITests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(grow, Self.minGrow,
                                             "\(name): the field's glass does not grow under the finger: edge out \(String(format: "%.2f", grow)) pt (\(summary))")
             }
+            // The microphone, laid over the glass as the placeholder is, goes out with its trailing edge.
+            if !reduceMotion, ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27, trailingGrow >= Self.minGrow {
+                XCTAssertGreaterThanOrEqual(micShift, Self.minPlaceholderShift,
+                                            "\(name): the field's right edge went out \(String(format: "%.2f", trailingGrow)) pt under the finger but its microphone moved \(String(format: "%.2f", micShift)) pt (\(summary))")
+            }
             if let placeholderShift, grow >= Self.minGrow {
                 XCTAssertLessThanOrEqual(placeholderShift, -Self.minPlaceholderShift,
                                          "\(name): the field grew \(String(format: "%.2f", grow)) pt under the finger but its placeholder moved \(String(format: "%.2f", placeholderShift)) pt: it stays behind the text it stands for (\(summary))")
@@ -269,6 +286,8 @@ final class ComposerTouchLightUITests: XCTestCase {
         }
         XCTAssertLessThanOrEqual(after.frame.nearFinger - rest.frame.nearFinger, Self.restDrift,
                                  "\(name): the light stays after the lift (\(summary))")
+        XCTAssertLessThanOrEqual(abs(after.frame.micShift), Self.placeholderRestDrift,
+                                 "\(name): the microphone is \(String(format: "%.2f", after.frame.micShift)) pt from its place after the lift (\(summary))")
         if let shift = after.frame.placeholderShift {
             XCTAssertLessThanOrEqual(abs(shift), Self.placeholderRestDrift,
                                      "\(name): the placeholder is \(String(format: "%.2f", shift)) pt from its place after the lift (\(summary))")
@@ -305,6 +324,12 @@ final class ComposerTouchLightUITests: XCTestCase {
             let value = abs(luma(glass.minX + offset + step, glass.midY) - luma(glass.minX + offset - step, glass.midY))
             if value > steepest { steepest = value; edge = offset }
         }
+        var trailing: CGFloat = 0
+        steepest = -1
+        for offset in stride(from: CGFloat(-4), through: 6, by: step) {
+            let value = abs(luma(glass.maxX + offset + step, glass.midY) - luma(glass.maxX + offset - step, glass.midY))
+            if value > steepest { steepest = value; trailing = offset }
+        }
         var diff = 0.0, samples = 0.0
         if let reference {
             for x in stride(from: glass.minX + 2, through: glass.maxX - 2, by: 2) {
@@ -321,8 +346,13 @@ final class ComposerTouchLightUITests: XCTestCase {
                 TouchPixels.textShift(from: $0, to: pixels, x: placeholderStart, y: glass.midY, scale: CGFloat(scale))
             } ?? 0
         }
+        // The microphone glyph sits 21 pt in from the field's end: its last 40 pt, clear of the rim, out to 12 pt.
+        let micShift = reference.map {
+            TouchPixels.textShift(from: $0, to: pixels, x: glass.maxX - 40, y: glass.midY, scale: CGFloat(scale),
+                                  span: 34, search: -4 ... 12)
+        } ?? 0
         return (Frame(phase: phase, t: t, nearFinger: sum / count, edge: Double(edge), fieldDiff: samples > 0 ? diff / samples : 0,
-                      placeholderShift: placeholderShift), pixels)
+                      placeholderShift: placeholderShift, trailingEdge: Double(trailing), micShift: micShift), pixels)
     }
 }
 
@@ -400,17 +430,18 @@ struct TouchPixels {
         data = bytes
     }
 
-    /// How far the text on the row at `y` has moved from `reference` to `now`, in points (negative: left):
-    /// the shift that best lines up the two rows' luma-gradient profiles from 8 to 80 pt right of `x`
-    /// (clear of a caret at `x`, which blinks), over -12...+4 pt. A gradient profile, so a soft light
-    /// over the field does not move it.
-    static func textShift(from reference: TouchPixels, to now: TouchPixels, x: CGFloat, y: CGFloat, scale: CGFloat) -> Double {
-        let x0 = Int((x + 8) * scale), x1 = Int((x + 80) * scale)
+    /// How far the text or glyph on the row at `y` has moved from `reference` to `now`, in points
+    /// (negative: left): the shift within `search` that best lines up the two rows' luma-gradient profiles
+    /// from 8 to 80 pt right of `x` (clear of a caret at `x`, which blinks), or `span` pt from `x` when
+    /// given. A gradient profile, so a soft light over the field does not move it.
+    static func textShift(from reference: TouchPixels, to now: TouchPixels, x: CGFloat, y: CGFloat, scale: CGFloat,
+                          span: CGFloat? = nil, search: ClosedRange<CGFloat> = -12 ... 4) -> Double {
+        let x0 = Int((x + (span == nil ? 8 : 0)) * scale), x1 = Int((x + (span ?? 80)) * scale)
         let rows = Array(Int((y - 5) * scale)...Int((y + 5) * scale))
         func profile(_ p: TouchPixels, _ from: Int, _ to: Int) -> [Double] {
             (from...to).map { px in rows.reduce(0) { $0 + abs(p.luma(px + 1, $1) - p.luma(px - 1, $1)) } }
         }
-        let low = Int(-12 * scale), high = Int(4 * scale)
+        let low = Int(search.lowerBound * scale), high = Int(search.upperBound * scale)
         let base = profile(reference, x0, x1)
         var best = 0, bestCost = Double.infinity
         for k in low...high {

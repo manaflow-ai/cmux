@@ -180,6 +180,7 @@ struct ChiefComposerFieldSurfaceTests {
         composer.layoutIfNeeded()
         #expect(composer.placeholder.frame == placeholder)
         composer.glassFollow.start()
+        defer { composer.glassFollow.stop() }
         #expect(composer.glassFollow.isRunning)
         composer.glassFollow.stop()
         #expect(!composer.glassFollow.isRunning)
