@@ -35,21 +35,30 @@ import Testing
     @Test func aScrollThatStoppedMovingIsOver() {
         var scroll = ConversationScrollToTop()
         scroll.begin(at: 10, offsetY: 4000)
-        #expect(!scroll.hasRested(at: 10.008, offsetY: 3990))
-        #expect(!scroll.hasRested(at: 10.016, offsetY: 3990))
-        #expect(!scroll.hasRested(at: 10.2, offsetY: 3990))
-        #expect(scroll.hasRested(at: 10.018 + ConversationScrollToTop.restSeconds, offsetY: 3990))
+        let rested1 = scroll.hasRested(at: 10.008, offsetY: 3990)
+        #expect(!rested1)
+        let rested2 = scroll.hasRested(at: 10.016, offsetY: 3990)
+        #expect(!rested2)
+        let rested3 = scroll.hasRested(at: 10.2, offsetY: 3990)
+        #expect(!rested3)
+        let rested4 = scroll.hasRested(at: 10.018 + ConversationScrollToTop.restSeconds, offsetY: 3990)
+        #expect(rested4)
     }
 
     /// The animation's first pixels take longer than a frame each: it has not rested yet.
     @Test func aSlowStartIsNotARest() {
         var scroll = ConversationScrollToTop()
         scroll.begin(at: 10, offsetY: 4000)
-        #expect(!scroll.hasRested(at: 10.1, offsetY: 4000))
-        #expect(!scroll.hasRested(at: 10.11, offsetY: 3999.67))
-        #expect(!scroll.hasRested(at: 10.2, offsetY: 3999.67))
-        #expect(!scroll.hasRested(at: 10.3, offsetY: 3999.67))
-        #expect(scroll.hasRested(at: 10.12 + ConversationScrollToTop.restSeconds, offsetY: 3999.67))
+        let rested5 = scroll.hasRested(at: 10.1, offsetY: 4000)
+        #expect(!rested5)
+        let rested6 = scroll.hasRested(at: 10.11, offsetY: 3999.67)
+        #expect(!rested6)
+        let rested7 = scroll.hasRested(at: 10.2, offsetY: 3999.67)
+        #expect(!rested7)
+        let rested8 = scroll.hasRested(at: 10.3, offsetY: 3999.67)
+        #expect(!rested8)
+        let rested9 = scroll.hasRested(at: 10.12 + ConversationScrollToTop.restSeconds, offsetY: 3999.67)
+        #expect(rested9)
     }
 
     /// The main thread stalled mid-scroll: the first frame after it shows no movement yet,
@@ -57,14 +66,18 @@ import Testing
     @Test func aStalledFrameIsNotARest() {
         var scroll = ConversationScrollToTop()
         scroll.begin(at: 10, offsetY: 4000)
-        #expect(!scroll.hasRested(at: 10.008, offsetY: 3990))
-        #expect(!scroll.hasRested(at: 10.6, offsetY: 3990))
-        #expect(!scroll.hasRested(at: 10.608, offsetY: 3700))
+        let rested10 = scroll.hasRested(at: 10.008, offsetY: 3990)
+        #expect(!rested10)
+        let rested11 = scroll.hasRested(at: 10.6, offsetY: 3990)
+        #expect(!rested11)
+        let rested12 = scroll.hasRested(at: 10.608, offsetY: 3700)
+        #expect(!rested12)
         #expect(scroll.isRunning)
     }
 
     @Test func aScrollThatIsNotRunningHasNotRested() {
         var scroll = ConversationScrollToTop()
-        #expect(!scroll.hasRested(at: 100, offsetY: 0))
+        let rested13 = scroll.hasRested(at: 100, offsetY: 0)
+        #expect(!rested13)
     }
 }
