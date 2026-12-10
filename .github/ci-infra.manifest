@@ -746,7 +746,7 @@ cab9cee95f2fa93af890acf13fbf2b48710bf4b7bc453bfba7a0374e18bf0172  scripts/ci/nig
 9c499353670dbc7f85b294a74f1df97e1451ab4983a653816fe5c3784a9b37e8  scripts/ci/nightly-steps/github-publish-require-tested-digest.sh
 2bb949ed8943d121c5a0751657fc4aac2eaa70ad39fe86bcbc7e6dacd8faab75  scripts/ci/nightly-steps/github-publish-still-newest.sh
 ef2ba4f9f3d28bc868f2bfcd8d234cb70128f40b9a07a99a9387bf3860c6174e  scripts/ci/nightly-steps/github-source-archive.sh
-32b19252923e21b09fb6699711c3eb58ddadd5bd51e36547888e743122a28257  scripts/ci/nightly-steps/helper-build.sh
+e09f9f8effd351a0e42581abc33d5e6d303f9d56bf483b79b1db545b289d7841  scripts/ci/nightly-steps/helper-build.sh
 76b636b0457eea0348fc4ad9be03c016a12d748fdc049788ff049b3bef5b0e1d  scripts/ci/nightly-steps/helper-cache-key.sh
 c749e31638bbf3cfea7a29b33b48f8cdf2f88a3a1882d00e4293b19bbc9886b3  scripts/ci/nightly-steps/helper-source-archive.sh
 fd77619059c54d3aaaba621f7cb6b14e3e384703d668ee3ed2bf2688fb972d2f  scripts/ci/nightly-steps/helper-zig-packages-notices.sh
