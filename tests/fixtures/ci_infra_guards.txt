@@ -102,6 +102,7 @@ tests/test_ci_fleet_rust_target_slots.py
 tests/test_ci_fleet_vs_base.py
 tests/test_ci_fleet_waits_fit_the_job.py
 tests/test_ci_fork_reachable_owned_labels.py
+tests/test_ci_fork_runner_routing.py
 tests/test_ci_frame_pacing_app_rpc.py
 tests/test_ci_frame_pacing_bench_files.py
 tests/test_ci_frame_pacing_golden.py

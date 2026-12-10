@@ -52,20 +52,24 @@ def decide(ref: str, event: str = "push") -> dict:
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class RcDryRunTests(unittest.TestCase):
     def test_rc_dry_ref_builds_every_rc_variant_and_publishes_nothing(self) -> None:
-        for event in ("push", "workflow_dispatch"):
-            d = decide("refs/heads/rc/dry/intel-1", event)
+        for ref in ("refs/heads/rc-dry/intel-check", "refs/heads/rc/dry/intel-1"):
+          for event in ("push", "workflow_dispatch"):
+            d = decide(ref, event)
             self.assertEqual(d["track"], "rc")
             self.assertEqual(json.loads(d["variants"]), ["universal", "arm64", "x86_64"])
             self.assertEqual(d["compile_archs"], "arm64 x86_64")
             self.assertEqual(d["should_build"], "true")
             self.assertEqual(d["should_publish"], "false", event)
             self.assertEqual(d["rc_dry_run"], "true")
+            # No secrets: the signing and publishing jobs' environment is empty.
+            self.assertEqual(d["environment"], "", ref)
 
     def test_a_versioned_rc_still_publishes(self) -> None:
         d = decide("refs/heads/rc/v2.0.0")
         self.assertEqual(d["track"], "rc")
         self.assertEqual(d["should_publish"], "true")
         self.assertEqual(d["rc_dry_run"], "false")
+        self.assertEqual(d["environment"], "release")
 
     def test_other_branches_stay_arm64_and_unpublished(self) -> None:
         d = decide("refs/heads/lane/x")
