@@ -32,14 +32,15 @@ import Testing
         }
     }
 
-    /// A full list (the cap's 1,000 plus a 500-path batch), checked as 20 batches check it: the
-    /// pairwise check compared each of 1,500 references with each of 1,500 wholes every time.
+    /// A long list checked as 20 batches check it. The pairwise check compared each reference with
+    /// each whole every time: 1,500 paths took 11 s on a fleet Mac, and 6,000 take 16 times that,
+    /// past the one-minute floor of a time limit; the index takes about a second.
     @Test(.timeLimit(.minutes(1))) func aFullListIsCheckedInOnePass() {
-        let list = (0..<1_500).map { TerminalArtifact(reference: "src/module\($0 / 500)/file\($0).swift", kind: .code, order: $0) }
+        let list = (0..<6_000).map { TerminalArtifact(reference: "src/module\($0 / 500)/file\($0).swift", kind: .code, order: $0) }
         let clock = ContinuousClock()
         let started = clock.now
         for _ in 0..<20 { #expect(ArtifactExtractor.droppingFragments(list).count == list.count) }
-        print("ARTIFACT-FRAGMENTS 20 passes over 1500 paths: \(clock.now - started)")
+        print("ARTIFACT-FRAGMENTS 20 passes over 6000 paths: \(clock.now - started)")
     }
 
     /// The check before the index, pair by pair.
