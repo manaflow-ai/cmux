@@ -174,6 +174,10 @@ struct WorkspaceComposeButton: View, Equatable {
                 .accessibilityHidden(!open)
             pill(panelWidth: panelWidth)
                 .padding(open ? Self.pillInset : 0)
+                // Its own accessibility container, so the pill keeps its own frame: without it, the
+                // glass the panel is drawn in gives the pill the whole panel's frame on iOS 27, and
+                // VoiceOver's focus and activation land mid-panel, on another option.
+                .accessibilityElement(children: .contain)
         }
         .frame(width: open ? panelWidth : Self.size, height: open ? panelHeight : Self.size, alignment: .bottomTrailing)
         .clipShape(shape)
