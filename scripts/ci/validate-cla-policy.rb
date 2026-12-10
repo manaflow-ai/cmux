@@ -105,6 +105,16 @@ CLA_ACTION_RUNNER_SUCCESSOR_PINS = [
     187d3203758bb8d2ee1e7c80fc1181eba29d405220b9c2c016278e3b3dfa4296
     ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
   ].freeze,
+  # The lanes-bot allowlist successor of the lander-bot allowlist cla.yml
+  # (2026-12-10): the same action, steps, comments, runner guard and runs-on;
+  # only allowlist-ids gains 358218799, cmux-agents-lanes[bot], which opens
+  # lane pull requests for the maintainers. Moving main to these bytes still
+  # needs a trusted exact-head review.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
+    06d79e3aaa7c3eef2b76af46b02a9c6709fa4a60f662c1433f01a2bfcb2b94cb
+  ].freeze,
   # The cmux-need-gate successor of the lander-bot allowlist cla.yml
   # (2026-12-09; Leo: "i thought we were getting rid of the gcp labels. we
   # have proper ones now that are provider agnostic and can simply add them to
@@ -1657,6 +1667,7 @@ def run_action_transition_regression_matrix!
   current = CLA_ACTION_CURRENT_BASE_REF
   previous, previous_digest = CLA_ACTION_REVIEWED_MAIN_PINS.fetch(-2)
   successor_ref, successor_from, successor_to = CLA_ACTION_RUNNER_SUCCESSOR_PINS.fetch(0)
+  lane_allowlist_ref, lane_allowlist_from, lane_allowlist_to = CLA_ACTION_RUNNER_SUCCESSOR_PINS.fetch(2)
   read_from_ref, read_from, read_to_ref, read_to = CLA_ACTION_PINNED_SUCCESSORS.fetch(0)
   wait_from_ref, wait_from, wait_to_ref, wait_to = CLA_ACTION_PINNED_SUCCESSORS.fetch(-1)
   quota_from_ref, quota_from, quota_to_ref, quota_to = CLA_ACTION_PINNED_SUCCESSORS.fetch(1)
@@ -1690,6 +1701,9 @@ def run_action_transition_regression_matrix!
     ["runner successor no-op", successor_ref, successor_ref, false, successor_to, nil, nil, true],
     ["runner successor to final", successor_ref, final, true, successor_to, nil, nil, true],
     ["runner successor reverted", successor_ref, successor_ref, true, successor_to, nil, nil, false, successor_from],
+    ["lanes allowlist successor", lane_allowlist_ref, lane_allowlist_ref, true, lane_allowlist_from, nil, nil, true, lane_allowlist_to],
+    ["lanes allowlist no-op", lane_allowlist_ref, lane_allowlist_ref, false, lane_allowlist_to, nil, nil, true],
+    ["lanes allowlist reverted", lane_allowlist_ref, lane_allowlist_ref, true, lane_allowlist_to, nil, nil, false, lane_allowlist_from],
     ["unpinned runner-only edit", successor_ref, successor_ref, true, successor_from, nil, nil, false, "0" * 64],
     ["runner successor without candidate bytes", successor_ref, successor_ref, true, successor_from, nil, nil, false],
     ["runner successor from unreviewed bytes", successor_ref, successor_ref, true, "0" * 64, nil, nil, false, successor_to],
