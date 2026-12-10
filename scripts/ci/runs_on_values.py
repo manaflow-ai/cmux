@@ -63,8 +63,8 @@ VARIABLE = re.compile(r"(\.\s*)?\bvars\s*(?:\.\s*|\[\s*['\"](?=[A-Za-z0-9_]+['\"
 
 
 def variable_reads(text: str) -> list[str]:
-    """The repository variables `text` reads, in order."""
-    return [name for through, name in VARIABLE.findall(text) if not through]
+    """The repository variables `text` reads, in order, upper-cased so any spelling of a name is one variable."""
+    return [name.upper() for through, name in VARIABLE.findall(text) if not through]
 # A positive test of a picker's output, as one whole `&&` term: the output itself, or the output compared with
 # `==` / `!=` to a literal or to format(...) (`needs.p.outputs.trusted != 'false'`,
 # `needs.p.outputs.attempt == format('{0}', github.run_attempt)`). A negation (`!needs...`), an `||` group or an
@@ -154,6 +154,7 @@ def unguarded(expression: str, values: Mapping[str, str], falls_through: bool = 
     `||` group is read the same way, falling through to what follows the enclosing alternative.
     """
     found = []
+    values = {name.upper(): value for name, value in values.items()}
     alternatives = split_top(unwrap(expression), "||")
     for index, alternative in enumerate(alternatives):
         tail = falls_through or any(unconditional(later) for later in alternatives[index + 1:])
@@ -205,6 +206,7 @@ def read_variables(trees: Iterable[tuple[str, Path]]) -> set[str]:
 def problems(trees: Iterable[tuple[str, Path]], values: Mapping[str, str]) -> list[str]:
     """A line per runs-on that waits on one machine, and per variable a runs-on reads that `values` lacks."""
     trees = list(trees)
+    values = {name.upper(): value for name, value in values.items()}
     found = []
     for where, job_id, text in jobs(trees):
         for expression in runs_on_expressions(text):
