@@ -38,6 +38,7 @@ final class AppsService {
     /// The route of the show running now, for the page it makes (``makeView(for:in:)``).
     private var pendingRoute: String?
     private var machineCatalog: MachineCatalogPublisher?
+    private var commandShortcutsObservation: Task<Void, Never>?
     init(services: AppServices) {
         self.services = services
         transport = DaemonAppsTransport(daemon: services.daemon, feeds: [.agentChats(), .systemCalendar(SystemCalendarChanges()), .media { [weak services] in services?.cache.pageRequests.sidebarSources.nowPlaying }], inventoryRoutes: { [weak machines = services.machines] in
@@ -45,6 +46,10 @@ final class AppsService {
         })
         client = AppsClient(transport: transport)
         overlays = AppOverlayPresenter(client: client)
+    }
+
+    nonisolated deinit {
+        commandShortcutsObservation?.cancel()
     }
 
     /// Turning apps off (DisabledFeatures) makes the supervisor unreachable from this Mac: every mount ends on the
@@ -64,7 +69,9 @@ final class AppsService {
             guard let services, let entry = AppCommandPalette.entries(services.apps).first(where: { $0.app.id == app && $0.command.op == op }) else { return }
             services.registry.track(AppCommandPalette.run(entry, services: services, origin: .user))
         }
-        Task { [weak self] in
+        commandShortcutsObservation?.cancel()
+        // task-owner: the service's app-command observation; cancelled on restart or teardown.
+        commandShortcutsObservation = Task { @MainActor [weak self, shortcuts] in
             for await entries in ObservationStream({ [weak self] () -> [AppCommandShortcuts.Entry] in
                 self.map { apps in
                     AppCommandPalette.entries(apps).map {
