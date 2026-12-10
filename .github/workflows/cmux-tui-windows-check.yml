@@ -218,6 +218,13 @@ env:
   GHOSTTY_ZIG_SOURCE: ghostty-next
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-tui-windows-check
+    secrets:
+      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+
   route:
     name: route (crate graph)
     # Off pull requests (CI 10x, 2026-11-21: 1.33% of PR runner-minutes, 1.36% of heads it alone caught): it runs
@@ -228,6 +235,7 @@ jobs:
     outputs:
       windows_gnu_check: ${{ steps.graph.outputs.windows_gnu_check }}
       windows_gnu_check_tree: ${{ steps.graph.outputs.windows_gnu_check_tree }}
+    needs: ci-infra-overlay
     steps:
       # The merge commit and its parents: HEAD^1 is the base the pull request merges into.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -236,6 +244,12 @@ jobs:
           ref: ${{ inputs.sha || '' }}
           fetch-depth: 2
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Jobs routed by the crate graph (scripts/ci/affected_jobs.py, scripts/ci/affected-jobs.json): each runs
       # when the change touches an input of a crate it builds (the crate, its path dependencies with their
       # features, the files their sources name) or of its own steps. A push, a dispatch, the full-ci label, a
@@ -344,6 +358,13 @@ jobs:
           workspaces: cmux-tui -> target
           shared-key: cmux-tui-windows-gnu-check-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: cargo check cmux-tui-core, cmux-tui and acpmux for Windows
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui

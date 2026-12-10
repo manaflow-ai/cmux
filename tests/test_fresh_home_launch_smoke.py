@@ -363,8 +363,8 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
             "CMUX_FRESH_SMOKE_LOCK_DIR": str(self.dir),
             "CMUX_FRESH_SMOKE_DIAGNOSTIC_DIR": str(self.dir / "diagnostics"),
             "CMUX_FRESH_SMOKE_SKIP_SESSION_CHECK": "1",
-            "CMUX_FRESH_SMOKE_CRASH_REPORT_WAIT_SECONDS": "0",
-            "CMUX_FRESH_SMOKE_CRASH_EVIDENCE_WAIT_SECONDS": "0",
+            "CMUX_FRESH_SMOKE_CRASH_REPORT_WAIT_SECONDS": "0",  # short knob: 0: one look for a crash report, no wait; the fixture app never crashes
+            "CMUX_FRESH_SMOKE_CRASH_EVIDENCE_WAIT_SECONDS": "0",  # short knob: 0: one look for crash evidence, no wait; the fixture app never crashes
             "CMUX_FRESH_SMOKE_SEEDED_SCAN_WAIT_SECONDS": "4",
             "CMUX_FRESH_SMOKE_DAEMON_REREAD_SECONDS": "0.2",
             "CMUX_FRESH_SMOKE_LAUNCH_TIMES_WAIT": "0",
@@ -1069,7 +1069,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
                 app, out = make_app(self.dir / f"cut-{mode}", mode), self.dir / f"out-cut-{mode}"
                 harness = subprocess.Popen([sys.executable, "-c", caller, "--app", str(app), "--out", str(out),
                                             "--seconds", "0", "--startup-timeout", "10", *arms],
-                                           env=late, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                           env=late, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, stdin=subprocess.DEVNULL)
                 lines, before_the_look = [], None
                 try:
                     for line in harness.stdout:
@@ -1473,7 +1473,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         app, out = make_app(self.dir / "run-1", "healthy"), self.dir / "out-stopped"
         harness = subprocess.Popen([sys.executable, str(SCRIPT), "--app", str(app), "--out", str(out), "--seconds", "0",
                                     "--startup-timeout", "10", "--arms", "empty,seeded", "--seeded-seconds", "60"],
-                                   env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                   env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, stdin=subprocess.DEVNULL)
         lines = []
         try:
             for line in harness.stdout:
@@ -1512,7 +1512,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
                 app, out = make_app(self.dir / f"cut-healthy-{name}", "healthy"), self.dir / f"out-cut-healthy-{name}"
                 harness = subprocess.Popen([sys.executable, str(SCRIPT), "--app", str(app), "--out", str(out),
                                             "--startup-timeout", "10", "--arms", "empty,seeded", *extra],
-                                           env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                           env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, stdin=subprocess.DEVNULL)
                 lines = []
                 try:
                     for line in harness.stdout:
@@ -1750,7 +1750,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
                 harness = subprocess.Popen([sys.executable, str(SCRIPT), "--app", str(app), "--out", str(out),
                                             "--startup-timeout", "10", "--arms", "empty,seeded", "--seconds", "0",
                                             "--seeded-seconds", "0", "--daemon"],
-                                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, stdin=subprocess.DEVNULL)
                 lines = []
                 try:
                     for line in harness.stdout:
@@ -1872,8 +1872,8 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
                                                               "CFBundleExecutable": "stub"}))
         if lock_path is not None:
             (root / smoke.LOCK_NOTE).write_text(lock_path)
-        daemon = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", f"{root}/h/.cmux/bin/cmux-tui"])
-        host = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "__terminal-host"])
+        daemon = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", f"{root}/h/.cmux/bin/cmux-tui"], stdin=subprocess.DEVNULL)
+        host = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "__terminal-host"], stdin=subprocess.DEVNULL)
         for process in (daemon, host):
             self.addCleanup(process.wait)
             self.addCleanup(lambda p=process: p.poll() is None and p.kill())
@@ -1903,14 +1903,14 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             records = Path(d) / "h/Library/Application Support/cmux-next/tags/x/tui/terminal-hosts-0"
             records.mkdir(parents=True)
-            other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+            other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.DEVNULL)
             self.addCleanup(other.wait)
             self.addCleanup(other.kill)
             (records / "a.json").write_text(json.dumps({"host_pid": other.pid}))
             (records / "b.json").write_text("not json")
             self.assertEqual(smoke.terminal_host_pids(Path(d)), [])
             # A live host elsewhere doesn't make the recorded non-host pid count.
-            host = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "__terminal-host"])
+            host = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "__terminal-host"], stdin=subprocess.DEVNULL)
             self.addCleanup(host.wait)
             self.addCleanup(host.kill)
             (records / "c.json").write_text(json.dumps({"host_pid": host.pid}))
@@ -1920,7 +1920,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             records = Path(d) / "h/Library/Application Support/cmux/tags/x/tui/terminal-hosts-0"
             records.mkdir(parents=True)
-            host = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "__terminal-host"])
+            host = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "__terminal-host"], stdin=subprocess.DEVNULL)
             self.addCleanup(host.wait)
             self.addCleanup(host.kill)
             (records / "a.json").write_text(json.dumps({"host_pid": host.pid}))
@@ -2081,10 +2081,11 @@ class ScreenshotTest(unittest.TestCase):
         stub.write_text(f"#!/bin/sh\necho \"$@\" >>{self.ran}\nprintf png >\"$2\"\n")
         stub.chmod(0o755)
         self.managed = self.dir / "applicationaccess.plist"
-        gate_spec = importlib.util.spec_from_file_location(
-            "unattended_capture", ROOT / "scripts" / "measure" / "unattended_capture.py")
-        self.gate = importlib.util.module_from_spec(gate_spec)
-        gate_spec.loader.exec_module(self.gate)
+        # By name (fresh state each test through reload): a path load made a second module object for the file.
+        measure = str(ROOT / "scripts" / "measure")
+        if measure not in sys.path:
+            sys.path.insert(0, measure)
+        self.gate = importlib.reload(importlib.import_module("unattended_capture"))
 
     def shoot(self, environ, refusal=None):
         env = {"PATH": f"{self.bin}:/usr/bin:/bin", **environ}
