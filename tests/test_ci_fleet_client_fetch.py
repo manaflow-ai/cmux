@@ -240,5 +240,25 @@ class SparseCheckoutsCarryTheFetch(unittest.TestCase):
         self.assertTrue(_checkout_has("scripts/ci", True, "scripts/ci/fleet_client_fetch.py"))
 
 
+class ControllerClientWrappersCarrySiblingImports(unittest.TestCase):
+    """A fetched ci-client.py imports fleet_client.py beside it, including in Python isolated mode.
+
+    The packed controller-slot jobs use ``python3 -I`` so the runner's environment cannot leak into the client. A
+    wrapper that invokes the fetched script by path without restoring its directory then fails before submitting any
+    fleet work (``ModuleNotFoundError: No module named 'fleet_client'``).
+    """
+
+    def test_generated_wrappers_restore_the_client_directory(self):
+        wrapper = re.compile(r"printf '#!/bin/sh\\n(?:CMUX_CI_CONTROLLER=%q )?exec python3 -I %q")
+        bad = []
+        for wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+            text = wf.read_text(encoding="utf-8")
+            for match in wrapper.finditer(text):
+                window = text[max(0, match.start() - 600):match.end() + 300]
+                if "sys.path.insert(0, d)" not in window or "runpy.run_path" not in window:
+                    bad.append(f"{wf.relative_to(ROOT)}:{text.count(chr(10), 0, match.start()) + 1}")
+        self.assertEqual(bad, [], "fetched ci-client.py wrappers must restore the sibling import path")
+
+
 if __name__ == "__main__":
     unittest.main()

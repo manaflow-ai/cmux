@@ -116,6 +116,19 @@ class CloudMoveMatrixTests(unittest.TestCase):
                     for key in foreign:
                         self.assertNotIn(key, cli.env)
 
+    def test_sign_in_receipt_keeps_only_known_cli_refusal_codes(self):
+        cloud_sign_in = run_path(str(SCRIPT))["cloud_sign_in"]
+        with tempfile.TemporaryDirectory() as directory:
+            for code, expected in (("app.transport", "app.transport"), ("socket.unreachable", "socket.unreachable"),
+                                   ("unknown", None)):
+                with self.subTest(code=code):
+                    stderr = json.dumps({"code": code, "message": "private diagnostic"})
+                    cli = Mock(socket="", return_value=(3, {}, stderr))
+                    receipt = cloud_sign_in(cli, Path(directory), None)
+                    self.assertEqual(receipt["refusal"], expected)
+                    self.assertFalse(receipt["minted"])
+                    self.assertNotIn("private diagnostic", json.dumps(receipt))
+
 
 if __name__ == "__main__":
     unittest.main()
