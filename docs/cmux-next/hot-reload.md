@@ -816,14 +816,17 @@ Built bundles carry none of this. The code is `webviews/src/devkit/perfBudgets.t
 
 The design and its edge cases are in [web-live-reload.md](../../plans/cmux-next/web-live-reload.md).
 
-## Planned
+## Remaining follow-ups
 
-None of this has shipped yet. Each step will be its own small PR:
+The core live loop above has shipped: web HMR, web overlays, daemon swaps, and the live-code path
+are executable today. The measurements above describe those paths. These follow-ups remain open;
+each can be its own small PR:
 
-1. **Under a second, every time.** Each edit would be measured end to end, from saving the file to
-   the new frame in the app, and a check would fail when it goes over one second. A
+1. **Under a second, every time.** Measure each edit end to end, from saving the file to the new
+   frame in the app, and fail a check when it goes over one second. A
    [recording](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/22664/live-reload-settings.mp4)
-   on a cmux NEXT nightly measured 0.7–0.85 s for a Settings edit.
+   on a cmux NEXT nightly measured 0.7–0.85 s for one Settings edit; the daemon live-swap table
+   above shows that this is not yet true for every path.
 2. **Show what's live.** A small chip in Debug and NIGHTLY builds would name what each page is
    loaded from: the dev server, an overlay at a commit, a web update, or the bundle.
 3. **Reload what Swift can.** A change that only touches what a page reads from its host (strings,
