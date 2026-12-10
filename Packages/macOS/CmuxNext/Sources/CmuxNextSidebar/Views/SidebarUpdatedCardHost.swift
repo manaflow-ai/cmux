@@ -3,48 +3,12 @@ import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextWakeups
 
-/// The "cmux Updated!" card's slot view: the updated surface, sized to the page's
-/// height, and the card's x. Hidden without a card or a surface.
+/// The "cmux Updated!" card's slot view: the native updated surface, sized to its content
+/// height, and the hover-revealed dismiss x. Hidden without a card or surface.
 ///
-/// The page paints the card's glass: the agent composer's material and one-line
-/// height (webviews `ui/glass/composerMaterial.css`), so the card beside the
-/// composer has its edge, fill and height (Leo 2026-11-07: "the border styles, the
-/// glass intensity is different. For two, it's like the heights never match up
-/// with anything"). The fill is translucent, as the sidebar cards' native veil
-/// was (Leo 2026-10-30: "I don't like the non-glassness"), and opaque only under
-/// Reduce Transparency.
-///
-/// Under the page this view draws the frost (``glass``): the page's own blur
-/// cannot reach the native rows the open preview and a dragged card stand over,
-/// so the card stays glass over them, with their motion showing through, instead
-/// of turning solid (Leo 2026-11-08: "it turns from glass when it's unhovered into
-/// opaque when it does get hovered. I feel like we should be able to keep it as
-/// glass though, right?"). It is the card's size and its open preview's, and runs
-/// the page's preview motion with it (``MotionGate/cardCurve``). It shows only while
-/// the card stands over rows (an open or closing preview, a held or settling card): at
-/// rest the page's material is the card's one glass (Leo 2026-11-27: "there's a glass
-/// back that shouldnt be there").
-///
-/// Resting on the card opens its changes beside the sidebar, in the app's one hover card window
-/// (``SidebarUpdatedNotesPopover``; Lawrence 2026-11-07, on the list that grew up over the
-/// sidebar: "i dont like how it expands upwards"). The look before, kept as a Debug choice
-/// (``UpdatedCardPreviewMode/above``), opens a hover preview in the card itself, a scrollable list
-/// of the update's changes in the same glass (Leo 2026-11-07: "a quick access scroll through of
-/// what's new. Right in that bottom left of the sidebar area"). The page decides
-/// when (it hears the pointer from this view's tracking area,
-/// ``SidebarSurfaceIsland/setPointerInside(_:)``) and asks for the room above the
-/// card (``overlayHeight``); the view then grows upward over the sidebar's list,
-/// without moving the list, and the page's card stands on its bottom edge.
-///
-/// The x is native, over the page's top right, shown while the pointer is on
-/// the card (Lawrence 2026-10-23: "i cant X this out anymore even when hovering
-/// on it"). It was the page's own button: WebKit tracks the pointer and takes a
-/// first click only in the key window, and since the agent chat, New Tab and
-/// Home run in Chromium (69a51bf63be, 95b8716297c) a Chromium page's own child
-/// window holds the key while the person works there, so the page never showed
-/// its x and ate the click. A native tracking area and a button that takes the
-/// first click work whichever of the app's windows has the key, as the media
-/// card's x does.
+/// Resting on the card opens its changes beside the sidebar in the app's hover card window
+/// (``SidebarUpdatedNotesPopover``). The native tracking area and `takesFirstClick` dismiss
+/// button work whichever window currently holds key focus.
 final class SidebarUpdatedCardHost: NSView {
     private(set) var card: SidebarUpdatedCard?
     /// The page's height changed: the sidebar lays the slot out again.
@@ -61,9 +25,8 @@ final class SidebarUpdatedCardHost: NSView {
     /// included, sent no exit when the view shrank under a still pointer, so the page kept hearing
     /// "inside" over the rows and reopened the list (Leo 2026-11-08: "flicker upon hovering over what's new").
     private var pointerHover: PointerHover?
-    /// The frost behind the page: the card and its open preview, at the composer's corner. Only the
-    /// material: the page paints the composer's tint over it.
-    let glass = GlassPanelView(cornerRadius: LayoutGrid.composerRadius) // glass-level-allow: the material only; the page paints the composer's popover-level tint over it
+    /// The frost behind the card: tinted at popover level for native cards so dark/light themes stay crisp.
+    let glass = GlassPanelView(cornerRadius: LayoutGrid.composerRadius) // glass-level-allow: tinted with GlassLevel.popover below for native cards; web cards paint their own veil
     /// The glass's frame for the preview height it was last laid out at.
     private(set) var glassFrame = NSRect.zero
     /// The glass's frame before a close that is still running: the preview still shows there, so the
@@ -112,6 +75,7 @@ final class SidebarUpdatedCardHost: NSView {
             island.onHeightChange = { [weak self] in self?.pageDidReportHeight() }
             island.onDismiss = { [weak self] in self?.onDismiss?() }
             island.onDrag = { [weak self] in self?.pageDragged($0) }
+            if !island.paintsOwnGlass, island.contentSettled, island.contentHeight(width: max(slotWidth, bounds.width, 200)) > 0 { pageReported = true }
         }
     }
 
@@ -297,7 +261,7 @@ final class SidebarUpdatedCardHost: NSView {
 
     private func pageDidReportHeight() {
         if !pageReported { (pageReported, landsAtOnce) = (true, true) }
-        if let height = island?.contentHeight, height > 0 {
+        if let height = island?.contentHeight(width: slotWidth), height > 0 {
             // Before the first layout the width is unknown, and writing now would replace the height the
             // hold is about to read: the slot remembers it once it has armed the hold.
             if slotWidth > 0, holdArmed { Self.remember(height: height, width: slotWidth) } else { pendingRememberedHeight = height }
@@ -400,7 +364,7 @@ final class SidebarUpdatedCardHost: NSView {
         guard pageReported else {
             return heldHeight > 0 ? held : Self.rememberedHeight(width: slotWidth > 0 ? slotWidth : bounds.width)
         }
-        let content = island.contentHeight
+        let content = island.contentHeight(width: slotWidth > 0 ? slotWidth : bounds.width) // the width this pass gives
         // The hold lasts while the words load; once they are final the card is as tall as they are (u51892
         // review F1: the card's height varies with its change line, so a taller card remembered from the last
         // showing stood with a blank band above shorter words, its x above their title).
@@ -413,7 +377,7 @@ final class SidebarUpdatedCardHost: NSView {
     /// page's reported height up from the bottom even while the slot holds more room than that.
     private var wordsTop: CGFloat {
         let card = cardRect
-        guard anchor != .top, !previewIsOpen, let content = island?.contentHeight, content > 0 else { return card.minY }
+        guard anchor != .top, !previewIsOpen, let content = island?.contentHeight(width: bounds.width), content > 0 else { return card.minY }
         return max(card.minY, bounds.maxY - content)
     }
 
@@ -481,6 +445,11 @@ final class SidebarUpdatedCardHost: NSView {
         needsLayout = true
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        glass.tintColor = island?.paintsOwnGlass == false ? performWithTheme { GlassLevel.popover.tint(Palette.glassTint) } : nil
+    }
+
     override func layout() {
         super.layout()
         showPictureIfKept()
@@ -523,6 +492,7 @@ final class SidebarUpdatedCardHost: NSView {
         defer { glass.isHidden = card == nil || tall <= 0 || !drawn || !frosts(preview: preview) }
         // The composer's corner at the page's zoom: the page's corner grows with the interface scale.
         glass.cornerRadius = LayoutGrid.composerRadius * (island?.zoom ?? 1) // concentric-allow: the composer's own corner under the page's card, which wears it too
+        glass.tintColor = island?.paintsOwnGlass == false ? performWithTheme { GlassLevel.popover.tint(Palette.glassTint) } : nil
         guard next != glassFrame else { return }
         defer { pointerHover?.refresh() }
         let moves = preview != glassPreview && window != nil && !glassFrame.isEmpty
@@ -551,9 +521,8 @@ final class SidebarUpdatedCardHost: NSView {
         didSet { if standsOffRest != oldValue { needsLayout = true } }
     }
 
-    /// Whether the native frost shows under the page: only while the card or its open preview stands over the
-    /// rows, which the page's own blur cannot reach (Leo 2026-11-08: "we should be able to keep it as glass").
-    func frosts(preview: CGFloat) -> Bool { preview > 0 || closingHeight != nil || heldOffset != nil || standsOffRest }
+    /// Whether the native frost shows: always under a native card, else when over rows.
+    func frosts(preview: CGFloat) -> Bool { island?.paintsOwnGlass == false || preview > 0 || closingHeight != nil || heldOffset != nil || standsOffRest }
 
     /// Whether the card's glass covers `windowPoint`: the rows under it light nothing and open no card
     /// (``SidebarListView/hoverOccluded``).

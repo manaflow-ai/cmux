@@ -9,11 +9,10 @@ import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextSettings
 import CmuxNextSidebarActions
+import CmuxNextUpdatedCard
 import CmuxNextWorkspaceNaming
 
-/// Binds catalog actions to handlers. Menus, shortcuts, the palette, and
-/// context menus all resolve through the registry (REWRITE.md "Action
-/// contract"), so each behavior is written once here.
+/// Binds catalog actions to handlers. Menus, shortcuts, the palette, and context menus all resolve through the registry (REWRITE.md "Action contract").
 enum AppActions {
     static func bind(_ services: AppServices, laps: LaunchBinderLaps = LaunchBinderLaps(), deferring: Bool = false) { // laps: each binder's time, for the launch-times row; deferring (the launch): bindDeferred waits for the first frame
         bindApp(services); laps.lap("bindApp")
@@ -44,7 +43,7 @@ enum AppActions {
         WorkspaceNotesHandlers.bind(into: registry, context: context); laps.lap("WorkspaceNotesHandlers.bind")
         WorkspaceChecklistHandlers.bind(into: registry, context: context); laps.lap("WorkspaceChecklistHandlers.bind")
         WorkspaceGroupHandlers.bind(into: registry, context: context); laps.lap("WorkspaceGroupHandlers.bind")
-        SidebarActionSet(host: services, autoArchive: services.autoArchive, settings: { [weak services] in services?.settings }, sidebar: { [weak services] in services?.windows.active?.sidebar.container.sidebarView }, themeColors: { [weak services] in services?.themes.catalog.colors ?? [:] }, playgroundSections: { [HomeFilterPlaygroundSection().section()] }).bind(into: registry); laps.lap("SidebarActionSet")
+        SidebarActionSet(host: services, autoArchive: services.autoArchive, settings: { [weak services] in services?.settings }, sidebar: { [weak services] in services?.windows.active?.sidebar.container.sidebarView }, themeColors: { [weak services] in services?.themes.catalog.colors ?? [:] }, playgroundSections: { [HomeFilterPlaygroundSection().section()] }, playgroundCardsView: { [weak services] themes in SidebarCardsPlaygroundView(themes: themes, updater: services?.updater) }).bind(into: registry); laps.lap("SidebarActionSet")
         NotificationSoundActions(host: services, gate: services.notifications.soundGate).bind(into: registry); laps.lap("NotificationSoundActions")
         RoomHandlers.bind(into: registry, context: context); laps.lap("RoomHandlers.bind")
         PaletteVerbActions(host: services).bind(into: registry); laps.lap("PaletteVerbActions")

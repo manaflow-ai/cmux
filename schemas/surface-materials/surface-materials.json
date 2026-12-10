@@ -160,6 +160,7 @@
     "CmuxNextSidebar/Views/SidebarStuckVeilView.swift": "window-chrome",
     "CmuxNextSidebar/Views/SidebarUpdateCardView.swift": "sidebar-card",
     "CmuxNextSidebar/Views/SidebarUpdatedCardHost.swift": "web-host",
+    "CmuxNextSidebar/Views/StatesPlayground/SidebarCardPreviewFactory.swift": "debug",
     "CmuxNextSidebar/Views/StatesPlayground/SidebarStatesPlaygroundRenderer.swift": "debug",
     "CmuxNextTabs/DebugNativeRowToolsFixtureView.swift": "debug",
     "CmuxNextTabs/Drag/LinkDragGhost.swift": "native-overlay",
@@ -171,6 +172,7 @@
     "CmuxNextTerminal/TerminalFindBarView.swift": "native-overlay",
     "CmuxNextTerminal/TerminalSizedForChip.swift": "native-overlay",
     "CmuxNextTerminalComments/TerminalCommentsPopup.swift": "native-overlay",
+    "CmuxNextUpdatedCard/UpdatedCardIsland.swift": "sidebar-card",
     "CmuxNextUpdater/Share/ShareCmuxView.swift": "native-overlay",
     "CmuxNextUpdater/UpdateSheetController.swift": "native-overlay"
   },
