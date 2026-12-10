@@ -128,8 +128,8 @@ public final class HomeChiefSettingsView: NSView {
     var setUp: Set<String>?
     /// This Mac's model catalog (`_acpmux/models`): the Model and Effort rows until the brain lists its own.
     package var listModels: @MainActor () async -> CmuxNextSettings.JSONValue? = { nil }
-    /// What ``listModels`` last returned.
-    var catalog: CmuxNextSettings.JSONValue?
+    /// What ``listModels`` last returned, as the daemon's JSON type the catalog readers take.
+    var catalog: CmuxNextDaemon.JSONValue?
     /// Connect other models…, the Harness picker's last item: the app opens Settings > Models.
     public var onConnectModels: () -> Void = {}
     /// Renames the Chief: the daemon's set-title op for a Chief of this Mac, the account's

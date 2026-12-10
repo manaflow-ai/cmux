@@ -76,6 +76,18 @@ pub mod claude_peers;
 pub mod claude_stdio;
 pub mod claude_token;
 pub mod cli;
+#[path = "cli/list_read.rs"]
+pub(crate) mod list_read;
+#[path = "cli/machine_auth.rs"]
+pub mod machine_auth;
+#[path = "cli/owned_child.rs"]
+pub(crate) mod owned_child;
+#[path = "cli/place.rs"]
+pub mod place;
+/// Whether `argv` runs `daemon run` (the acpmux daemon).
+pub(crate) fn is_daemon_run(argv: &[String]) -> bool {
+    argv.windows(2).any(|w| matches!(w, [a, b] if a == "daemon" && b == "run"))
+}
 pub mod cli_caller;
 pub mod client;
 pub(crate) mod client_deadline;
@@ -173,6 +185,8 @@ pub mod memory_follow;
 pub mod model_router;
 pub mod parked_wait;
 pub(crate) mod pause_quiet;
+#[path = "cli/process_owner.rs"]
+pub mod process_owner;
 pub mod spec_exec;
 mod subscription_store;
 mod subscriptions;
@@ -208,6 +222,8 @@ pub mod harness_health;
 pub mod harness_icon_set;
 pub mod harness_install;
 pub mod harness_limits;
+#[path = "cli/harness_secret.rs"]
+pub mod harness_secret;
 pub(crate) mod harness_secret_ref;
 pub(crate) mod heap_future;
 pub mod heap_profile;
@@ -218,12 +234,21 @@ pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
 #[cfg(all(test, acpmux_tests_rest))]
 mod home_writers_by_path_tests;
+/// The lane-gh broker carried from another machine (`cli/host_broker_forward.rs`). Base layer (RFD 0280):
+/// the hub's machine join and an agent's command env use it, and it uses only base modules.
+#[cfg(unix)]
+#[path = "cli/host_broker_forward.rs"]
+pub mod host_broker_forward;
 pub(crate) mod host_fingerprint;
 pub mod host_load;
 pub mod host_load_watch;
 pub mod host_pressure;
+#[path = "cli/host_vault.rs"]
+pub mod host_vault;
 pub mod hosted_mcp;
 pub mod hosted_mcp_select;
+#[path = "cli/hosts.rs"]
+pub mod hosts;
 pub mod hub;
 /// The live stream to one's own machines through the platform's relay (`hub_carrier.rs`).
 #[cfg(feature = "hub-carrier")]
@@ -233,11 +258,15 @@ pub mod hub_carrier;
 pub mod hub_carrier_pipe_host;
 #[cfg(all(windows, feature = "hub-carrier"))]
 mod hub_carrier_session_windows;
+pub(crate) mod hub_origin;
 pub mod hunk_summary;
 pub mod idempotency;
 #[cfg(windows)]
 mod job;
 mod joined_model_plane;
+#[path = "server/peer_auth.rs"]
+pub mod peer_auth;
+mod starter_session_marks;
 pub mod terminal_autocompact;
 pub mod turns_file;
 #[cfg(all(test, acpmux_tests_rest))]
@@ -353,6 +382,8 @@ pub(crate) mod peer_row_patch;
 pub mod peer_states;
 pub mod person_proof;
 pub mod person_tokens;
+// The model picker's one rule, served as `_acpmux/pick/next` (`hub/pick_view.rs`).
+pub mod pick_rule;
 pub mod place_move;
 // A new chat's place mode (Auto, Cloud, one machine) and where it starts with it.
 pub mod fleet_elastic;

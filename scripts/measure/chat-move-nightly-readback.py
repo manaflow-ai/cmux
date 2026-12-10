@@ -195,13 +195,17 @@ PERSON_ONLY = "so only the person starts a session in it"
 CLOUD_HARNESSES = frozenset({"cloud-v2"})
 
 
-def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> str:
+def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict, harness: str = "") -> str:
     """Start the journey's chat here. Every attempt is saved (start-N.json) and timed (receipt start_attempts)."""
     # No --mode: a CLI start that names a mode which does not ask is the person's alone (acpmux hub/start_gate.rs),
     # so NIGHTLY 4702213182301 refused `--mode bypassPermissions` on all 97 tries (run 47037385976). With no mode
     # asked the chat starts in the person's default, full access (hub/start_mode.rs), the level the shell step needs.
     words = ["chat", "--on", "here", "--cwd", folder, "--name", CHAT_NAME, "--json",
              "--prompt", "Reply with only the word ready."]
+    if harness:
+        # The agent the .sh installed for the copy (codex on the model stub): Cloud v2 moves only a chat of an agent
+        # family it runs, never Chief (run 48209129703 and later: "CMV FAIL L->C: Cloud v2 does not run chief").
+        words += ["--harness", harness]
     deadline = time.monotonic() + START_DEADLINE_S
     attempts = receipt.setdefault("start_attempts", [])
     last = first_text = ""
@@ -238,9 +242,10 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
                 return sid
         if "no harnesses configured" in text and "--harness" not in words:
             # A runner Mac with no Claude Code or Codex has no default harness (default_harness.rs: Chief is never
-            # one), so a plain `chat` refuses (run 46490762267, 96 tries). Chief is built into the copy: name it.
-            words += ["--harness", "chief"]
-            print("CMV start: the copy has no default harness (no Claude/Codex on this Mac); starting with --harness chief")
+            # one), and the .sh could not install codex for the copy. A Chief chat cannot move to Cloud v2
+            # (cmux-bridge acpmux.ts: "Cloud v2 does not run chief"), so this is the rig's, named so.
+            raise Rig("the copy has no agent harness (codex install or profile refused, see harness-install-codex.log"
+                      " and codex-profile.log); a Chief chat cannot move to Cloud v2")
         if "or start without --mode" in text and "--mode" in words:
             # The app lets only the person start a session in a mode that acts without asking (run 47229558704,
             # 96 tries refused): start in the person's own start mode instead.
@@ -545,6 +550,7 @@ def main() -> int:
     parser.add_argument("--control-socket", default="", help="side-instance.sh socket NAME")
     parser.add_argument("--local-only", action="store_true",
                         help="stop once the chat started and reads local (the rig's own check, signed out)")
+    parser.add_argument("--harness", default="", help="the agent to start the chat on (the .sh installs codex)")
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -569,7 +575,7 @@ def main() -> int:
         print(f"CMV sign-in: {note} after {receipt['signed_in']['ms']} ms")
         t0 = time.monotonic()
         try:
-            sid = start_chat(cli, env, args.folder, out, receipt)
+            sid = start_chat(cli, env, args.folder, out, receipt, args.harness)
         except NoChat as none:
             answered, health = app_health(cli, env, out)
             receipt["app_health"] = health

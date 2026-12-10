@@ -90,6 +90,17 @@ export async function v2CreateThread(call: V2Call, req: Record<string, unknown>)
   return t as V2Thread;
 }
 
+/**
+ * The claimed thread with its machine ready: the POST's own answer when it already says so (a ready standby is placed
+ * before POST /v1/threads answers: run 48254714492's server marks read machine_ready 101 ms into a 579 ms POST), else
+ * read until it does. `readback` says which: the GET it skips was 350 ms of that run's first-text clock.
+ */
+export async function v2ClaimReady(call: V2Call, claim: V2Thread, o: { budgetMs: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void> }): Promise<{ thread: V2Thread; readback: boolean }> {
+  const ready = (t: V2Thread) => Boolean(t.machineId) && t.marks?.machine_ready !== undefined;
+  if (ready(claim)) return { thread: claim, readback: false };
+  return { thread: await v2WaitThread(call, claim.id, ready, o), readback: true };
+}
+
 /** Reads the thread until `done` holds; an errored thread, or the bound, ends it. */
 export async function v2WaitThread(call: V2Call, id: string, done: (t: V2Thread) => boolean, o: { budgetMs: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void> }): Promise<V2Thread> {
   const now = o.now ?? Date.now;
