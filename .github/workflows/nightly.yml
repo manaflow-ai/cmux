@@ -212,7 +212,7 @@ jobs:
       vm_host_5: ${{ steps.census.outputs.vm_host_5 }}
     if: &nightly-decision inputs.verify_xcode_27_2 || github.event_name != 'workflow_dispatch' || ((inputs.probe_mode || 'off') == 'off' && inputs.promote_nightly_next_sha == '' && inputs.nightly_next_post_publish == '' && inputs.nightly_next_restore_notes == '')
     runs-on: &nightly-control-runner ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
-    timeout-minutes: ${{ 3 }}
+    timeout-minutes: ${{ 6 }}
     steps:
       - name: Validate Xcode 27.2 verification inputs
         if: inputs.verify_xcode_27_2
@@ -2765,6 +2765,7 @@ jobs:
       CMUX_GHOSTTY_SRC: ""
     outputs:
       sha: ${{ steps.shelf.outcome == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha || '' }}
+      red: ${{ steps.shelf.outcome == 'failure' || steps.shelf.outcome == 'cancelled' }}
     steps:
       - *github-token-for-git
       - *nightly-source-download-first
@@ -2808,7 +2809,23 @@ jobs:
         if: ${{ runner.environment == 'self-hosted' }}
         continue-on-error: true
         shell: bash
-        run: bash scripts/ci/nightly-steps/inline-15-keep-the-shelf-build-in-the-ru.sh
+        run: |
+          set -euo pipefail
+          if [[ -d cmux-tui/target/debug/deps && ! -L cmux-tui/target ]]; then
+            echo "shelf: this workspace already holds a build; kept"
+            exit 0
+          fi
+          # shellcheck disable=SC1091
+          source scripts/ci/fleet-rust-cache.sh
+          dir="$(fleet_rust_target_dir app-store-shelf "" "$PWD/cmux-tui")"
+          mkdir -p "$dir/target" "$dir/cargo-home"
+          # An empty target dir left in the workspace would take the link inside it.
+          if [[ -e cmux-tui/target && ! -L cmux-tui/target ]]; then
+            mv cmux-tui/target "$RUNNER_TEMP/shelf-target-empty-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          fi
+          ln -sfn "$dir/target" cmux-tui/target
+          echo "CARGO_HOME=$dir/cargo-home" >> "$GITHUB_ENV"
+          echo "shelf: warm target dir $dir ($(find "$dir/target" -maxdepth 3 -name deps -type d | wc -l) profile dirs)"
       # The seeded shelf build: 22.4 -> 15.8 min median (2026-12-01).
       - name: Restore the seeded shelf cargo build from R2
         timeout-minutes: 8
@@ -2818,6 +2835,7 @@ jobs:
       - name: Every Discover listing installs and shows something, on the build commit
         id: shelf
         timeout-minutes: 30
+        continue-on-error: true
         run: bash scripts/ci/app-store-shelf-check.sh
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-27-check-nightly-app-store-shelf-1.md
@@ -2825,7 +2843,7 @@ jobs:
     name: report the nightly App Store shelf
     needs: [decide, resolve-nightly-cmux-tui-client, check-nightly-app-store-shelf]
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-report-nightly-shelf-red-comments.md
-    if: "!cancelled() && (needs.check-nightly-app-store-shelf.result == 'failure' || needs.check-nightly-app-store-shelf.result == 'cancelled')"
+    if: "!cancelled() && needs.check-nightly-app-store-shelf.outputs.red == 'true'"
     runs-on: &shared-runs-on-1 ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 10
     permissions:
@@ -4524,7 +4542,7 @@ jobs:
     if: github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.no_publish != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && vars.NIGHTLY_NEXT_VISUAL_GATE != '' && vars.NIGHTLY_NEXT_VISUAL_GATE != 'off' && true && needs.decide.outputs.one_job != 'true'
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-route-visual-gate-nightly-comments.md
     runs-on: *shared-runs-on-9
-    timeout-minutes: ${{ 5 }}
+    timeout-minutes: ${{ 6 }}
     environment:
       name: ci-routing-agent
       deployment: false
@@ -4799,7 +4817,7 @@ jobs:
     needs: [decide, resolve-nightly-cmux-tui-client, check-nightly-webviews, nightly-next-one]
     if: "!cancelled() && (needs.check-nightly-webviews.outputs.lint_report != '' || needs.nightly-next-one.outputs.lint_report != '')"
     runs-on: *shared-runs-on-1
-    timeout-minutes: ${{ 5 }}
+    timeout-minutes: ${{ 6 }}
     permissions:
       contents: read
       issues: write # the fix-forward issue
@@ -4850,7 +4868,7 @@ jobs:
     needs: [runner-preflight, decide, resolve-nightly-cmux-tui-client]
     if: "!cancelled() && github.repository == 'manaflow-ai/cmux' && needs.decide.result == 'success' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.runner-preflight.outputs.vm_host != 'offline' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'"
     runs-on: *shared-runs-on-3
-    timeout-minutes: 5
+    timeout-minutes: 6
     permissions:
       contents: read
       actions: read # today's nightly.yml runs and their jobs
@@ -4924,7 +4942,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DMG_ARTIFACT: own=macos-matrix-dmg-${{ github.run_attempt }},recovered=macos-matrix-dmg-recovered-${{ github.run_attempt }}
           PRODUCERS: ${{ needs.decide.outputs.one_job == 'true' && 'nightly-next-one' || 'Verify final nightly DMG,verify-recovered-nightly-next' }}
-          NIGHTLY_MATRIX_WAITER_JOB: ${{ needs.decide.outputs.one_job == 'true' && 'nightly-next-one' || '' }}
+          # Advisory legs still need to report a verdict after the producer exits.
+          NIGHTLY_MATRIX_WAITER_JOB: ${{ vars.MACOS_MATRIX_BLOCKS && needs.decide.outputs.one_job == 'true' && 'nightly-next-one' || '' }}
           # The DMG is waited for by macos-matrix-dmg on a shared runner; here it is already handed over.
           NIGHTLY_MATRIX_DMG_WAIT_MINUTES: 10
           NIGHTLY_MATRIX_SECONDS: 1200
@@ -6567,7 +6586,7 @@ jobs:
       name: ci-routing-agent
       deployment: false
     runs-on: *nightly-control-runner
-    timeout-minutes: 3
+    timeout-minutes: 8
     permissions:
       actions: read
       contents: read
@@ -7400,7 +7419,7 @@ jobs:
       needs.resolve-nightly-cmux-tui-client.outputs.build_sha != '' && needs.nightly-next-one.result != 'success'
     runs-on: *nightly-jit-runs-on
     environment: *nightly-source-admission-environment
-    timeout-minutes: 3
+    timeout-minutes: 6
     continue-on-error: true
     permissions:
       contents: read
@@ -7424,7 +7443,7 @@ jobs:
       name: ${{ needs.decide.outputs.environment }}
       deployment: false
     runs-on: ${{ 'cmux-need-secret-nightly' }}
-    timeout-minutes: 5
+    timeout-minutes: 15
     continue-on-error: true
     permissions:
       contents: read
@@ -7730,7 +7749,7 @@ jobs:
     if: "!cancelled() && needs.nightly-next-hedge.result != 'skipped' && needs.place-nightly-next-hedge.outputs.pin != ''"
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
-    timeout-minutes: 5
+    timeout-minutes: 6
     permissions:
       actions: read
       contents: read
