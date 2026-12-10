@@ -9,6 +9,9 @@ import { installPaintedFrames } from "./paintedFrames";
 
 /** How long a pane waits for its chat's first row before it fails, naming what the page showed. */
 const FIRST_ROW_MS = 120_000;
+/** How often `open` looks for a load that ERR_NETWORK_CHANGED broke, and how many times it loads one again. */
+const NETWORK_POLL_MS = 5_000;
+const NETWORK_RELOADS = 3;
 import { warmViteServer } from "./warmDevServer";
 
 export const PAPERCUT_CHAT = "0190a000-0000-7000-8000-00000000fc01";
@@ -393,7 +396,12 @@ export async function papercutPane(
       if (message.type() === "error" || message.type() === "warning") hear(`${message.type()} ${message.text()}`);
     });
     page.on("crash", () => hear("crash"));
-    page.on("requestfailed", (request) => hear(`requestfailed ${request.url()} ${request.failure()?.errorText ?? ""}`));
+    let networkChanges = 0;
+    page.on("requestfailed", (request) => {
+      const reason = request.failure()?.errorText ?? "";
+      if (reason.includes("ERR_NETWORK_CHANGED")) networkChanges += 1;
+      hear(`requestfailed ${request.url()} ${reason}`);
+    });
     await installPaintedFrames(page);
     await prepare?.(page);
     const port = pagePort;
@@ -405,16 +413,35 @@ export async function papercutPane(
     // grew past one window below it shelves that row (content-visibility: hidden, #58987
     // conversation/shelvedRows.ts), which Playwright reads as hidden though the chat drew.
     const firstRow = options.ready ?? `text "Answer ${options.turns}:"`;
+    const arrived = (timeout: number) =>
+      options.ready
+        ? options.readyNewest
+          ? page.locator(options.ready).last().waitFor({ state: "attached", timeout })
+          : page.locator(options.ready).first().waitFor({ timeout })
+        : page.getByText(`Answer ${options.turns}:`, { exact: false }).first().waitFor({ state: "attached", timeout });
     try {
-      if (options.ready)
-        await (options.readyNewest
-          ? page.locator(options.ready).last().waitFor({ state: "attached", timeout: FIRST_ROW_MS })
-          : page.locator(options.ready).first().waitFor({ timeout: FIRST_ROW_MS }));
-      else
-        await page
-          .getByText(`Answer ${options.turns}:`, { exact: false })
-          .first()
-          .waitFor({ state: "attached", timeout: FIRST_ROW_MS });
+      // A runner whose network interfaces change while the page loads makes Chromium fail its module
+      // loads with net::ERR_NETWORK_CHANGED, and the page never boots (rows 0, no scroller, no text):
+      // chat-flow-shift-budget's chromium compaction-steer, typing and reload each sat out the whole
+      // 120 s on it. Such a load is loaded again, at most NETWORK_RELOADS times, as
+      // bench/chat-100k-flat.bench.ts does; any other stall still waits FIRST_ROW_MS and fails naming
+      // what the page said.
+      const deadline = Date.now() + FIRST_ROW_MS;
+      let reloads = 0;
+      for (;;) {
+        try {
+          await arrived(Math.max(1, Math.min(NETWORK_POLL_MS, deadline - Date.now())));
+          break;
+        } catch (error) {
+          if (Date.now() >= deadline) throw error;
+          if (networkChanges > 0 && reloads < NETWORK_RELOADS) {
+            reloads += 1;
+            networkChanges = 0;
+            hear(`reload ${reloads}: the page load failed with net::ERR_NETWORK_CHANGED`);
+            await page.reload();
+          }
+        }
+      }
     } catch (error) {
       const shown = await page
         .evaluate(() => ({
