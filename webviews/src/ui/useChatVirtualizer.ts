@@ -191,6 +191,18 @@ export function resizeMovesScroll(
   return adjusted;
 }
 
+/// Hands the scroll element's offset to the virtualizer (`report`, its offset observer's callback) when it moved since
+/// the last scroll event, so a size correction in this frame starts from where the reader is now: a wheel step moves
+/// `scrollTop` at once, and its scroll event comes only in the next frame, after this frame's ResizeObserver batch.
+export function readOffsetIn(
+  instance: Virtualizer<HTMLDivElement, Element>,
+  report: ((offset: number) => void) | null,
+): void {
+  const el = instance.scrollElement;
+  const last = (instance as unknown as { _lastElementOffset?: number })._lastElementOffset;
+  if (report && el && last !== undefined && Math.abs(el.scrollTop - last) > 0.5) report(el.scrollTop);
+}
+
 /**
  * Thin wrapper around `@tanstack/react-virtual` chat end-anchored mode (`anchorTo: "end"`).
  * Lives under `src/ui/` alongside `VirtualList.tsx` so React Compiler can optimize transcript
@@ -201,6 +213,9 @@ export function resizeMovesScroll(
  */
 export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtualizerHandle {
   const syncOffsetRef = useRef<((offset: number) => void) | null>(null);
+  const readOffsetRef = useRef<((offset: number) => void) | null>(null);
+  // One offset read per ResizeObserver batch (`measureElement` below), cleared after the batch's task.
+  const offsetReadRef = useRef(false);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
   useLayoutEffect(() => {
@@ -214,7 +229,20 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     getScrollElement: options.getScrollElement,
     estimateSize: options.estimateSize,
     getItemKey,
-    measureElement: options.measureElement,
+    // A size change above the offset is corrected by writing `scrollOffset + delta`, and `scrollOffset` is what the last
+    // scroll event said. A wheel step moves `scrollTop` at once but its scroll event comes in the next frame, after
+    // this frame's ResizeObserver batch, so a row first measured in the frame the wheel moved was corrected from the
+    // offset before the step: the write undid the step and the rows in view held still for that frame (the scroll-up
+    // bench's probe, 2026-12-10: `writes anchor: 300` for a 228 px row and a 72 px wheel; one wheel frame in five at
+    // 520 px). Before the batch's first measurement the element's offset is read in, as its scroll event would.
+    measureElement: (element, _entry, instance) => {
+      if (!offsetReadRef.current) {
+        offsetReadRef.current = true;
+        queueMicrotask(() => (offsetReadRef.current = false));
+        readOffsetIn(instance, readOffsetRef.current);
+      }
+      return options.measureElement(element);
+    },
     anchorTo: "end",
     followOnAppend: options.followOnAppend,
     scrollEndThreshold: options.scrollEndThreshold,
@@ -235,9 +263,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       }),
     observeElementOffset: (instance, cb) => {
       syncOffsetRef.current = (offset: number) => cb(offset, false);
+      readOffsetRef.current = (offset: number) => cb(offset, true);
       const cleanup = observeElementOffset(instance, cb);
       return () => {
         syncOffsetRef.current = null;
+        readOffsetRef.current = null;
         cleanup?.();
       };
     },
