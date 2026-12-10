@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Live end-to-end gate: a Space on an SSH host, in three lanes (terminal, browser, chat), against a real host.
 
-  scripts/cmux-next/remote-space-ssh-live.py --tag <tag> --host <ssh destination> --app PATH [--out DIR] [--port N] [--lane chat]
+  scripts/cmux-next/remote-space-ssh-live.py --tag <tag> --host <ssh destination> --app PATH [--out DIR] [--port N]
+                                             [--lanes all|reconnect|chat]
 
 GUI host only (a tagged DEBUG build; never the person's own Mac). `--host` is an ssh destination this account
 reaches with key-only ssh (BatchMode); the script never edits keys or ssh config. The app connects the host
@@ -21,14 +22,20 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             call edits a file on the host, not here  C3 the streaming answer shows (chat state, window snapshot)
             C4 the turn runs on through the link drop and the transcript is complete after it  C5 a link in the
             chat opens with the chat's computer  C6 New Chat beside the host's terminal tab (`remote.openTerminalHere`)
-            in a workspace of this Mac runs its agent on the host  C7 the Space's chat moved into a workspace of this
-            Mac (`tab.moveToWorkspace`; when the move is refused, C6's chat there): a click on its localhost link
-            opens the host's page, not this Mac's
+            in a workspace of this Mac runs its agent on the host  C7 the host's chat in a workspace of this Mac (the
+            Space's chat moved there by `tab.moveToWorkspace`, else C6's chat): a click on its localhost link opens
+            the host's page, not this Mac's
   reconnect R1 after `remote.disconnect`, `cmux action run space.newWorkspace` (the bundled CLI) is refused with
             "the machine is not connected" and the host stays offline  R2 the same for `newTab` over the socket
             R3 after a person's connect, a carrier loss (its ssh ended by pid) reconnects by itself at once
             R4 Cmd-N right after a carrier loss makes exactly one workspace, on the host
             R5 Cmd-N in a Space that shows no workspace yet, while its host connects: one new workspace (the count)
+            R6 the same with no pause between entering the Space and Cmd-N: with no workspace listed at the press,
+            one workspace in all (Cmd-N takes the Space's first one, still on its way); with one listed, one more
+            R7 R6 with one `space.newWorkspace` from the bundled CLI in place of Cmd-N: the same count, one path
+            `--lanes reconnect` runs only the setup (T1-T4) and R1-R7, for repeat runs of the reconnect checks.
+            `--lanes chat` runs the setup, the browser lane (the host's server), the link drop and C1-C7, and judges
+            C1-C7 only.
 
 T5's time (link drop to link back, and to the link leaving connected) is kept for every carrier loss of the run
 (T5, R4, three more, R3) and summed up as min/median/max.
@@ -54,9 +61,8 @@ parser.add_argument("--app", required=True, help="the tagged DEBUG .app")
 parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.mkdtemp(prefix="remote-space-"))
 parser.add_argument("--keep-host-files", action="store_true", help="leave the host's test folder (for a look after)")
 parser.add_argument("--port", type=int, default=0, help="dev server port (default: random 41000-48999)")
-parser.add_argument("--lane", choices=["all", "chat"], default="all",
-                    help="chat: run C1 to C7 and the steps they stand on (setup, browser lane, link drop), skip the "
-                         "carrier repeats, the empty Space and offline, and judge the chat lane alone")
+parser.add_argument("--lanes", choices=("all", "reconnect", "chat"), default="all",
+                    help="reconnect: only the setup (T1-T4) and R1-R7; chat: the steps C1-C7 stand on, judging C1-C7")
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
 SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
@@ -94,7 +100,9 @@ LANES = {
                   "R2": "after remote.disconnect, newTab over the socket is refused and the host stays offline",
                   "R3": "after a person's connect, a carrier loss reconnects by itself at once",
                   "R4": "Cmd-N right after a carrier loss makes exactly one workspace, on the host",
-                  "R5": "Cmd-N in a Space that shows no workspace yet, while the host connects: one new workspace"},
+                  "R5": "Cmd-N in a Space that shows no workspace yet, while the host connects: one new workspace",
+                  "R6": "entering an empty Space and Cmd-N at once, while the host connects: one new workspace in all",
+                  "R7": "entering an empty Space and the CLI's space.newWorkspace at once, while the host connects: one in all"},
 }
 NOT_CONNECTED = "the machine is not connected"
 results, steps = {}, open(os.path.join(opts.out, "steps.jsonl"), "a")
@@ -825,6 +833,11 @@ def mixed_chat():
                target={"kind": "pane", "id": pane}, focus=False)
     remote_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
                                     and str(t["id"]).startswith("tab_")), None), "the host's terminal tab here", 30) or {}
+    if not remote_tab.get("pane"):
+        raise RuntimeError("the host's terminal tab did not show in This Mac's workspace: New Chat would open on this Mac")
+    # New Chat takes its computer from the pane's selected tab (RemoteTerminalService.chatPlace): with the host's
+    # terminal added as a tab and not selected (rs-int-6), it opened a chat on this Mac.
+    act("tab.focus", target={"kind": "tab", "id": remote_tab["id"]})
     before = {t["id"] for t in tabs(workspaces().get(ws))}
     opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "pane", "id": remote_tab.get("pane")})
     reason = str(((opened.get("error") or {}).get("data") or {}).get("reason") or "")
@@ -861,41 +874,43 @@ def mixed_chat():
 
 @owns("C7")
 def chat_in_mac_workspace():
-    """The Space's chat (its agent on the host) moved into This Mac's workspace: its localhost link must open the
-    host's page, never this Mac's (the decoy on this Mac's PORT)."""
+    """The host's chat in This Mac's workspace: its localhost link must open the host's page, never this Mac's (the
+    decoy on this Mac's PORT). The Space's chat moved there (`tab.moveToWorkspace`), else C6's chat there. A refused move
+    is kept as evidence (`moved`): design rules 1 and 2 and D8 want the chat to stay on the host behind a reference tab,
+    and the move path does not make one yet; the check judges the link, not the move."""
     ws = S["local_ws"]
     chat_tab = next((t for w in workspaces().values() for t in tabs(w) if t.get("pane") == S.get("chat_pane")
                      and t.get("kind") not in ("terminal", "pty", "browser")), None)
     if not chat_tab:
         record("chat", "C7", "UNVERIFIED", why="the Space's chat tab is not in the topology", pane=S.get("chat_pane"))
         return
+    before_move = {t["id"] for t in tabs(workspaces().get(ws))}
     moved = act("tab.moveToWorkspace", {"workspace": ws}, target={"kind": "tab", "id": chat_tab["id"]}, focus=False)
-    here = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t.get("kind") == chat_tab.get("kind")
-                              and t["id"] not in (S.get("local_term"),)), None), "the chat tab in This Mac's workspace", 30)
-    mixed, session, path = S.get("mixed_chat"), S.get("chat_session"), "moved"
-    if not here and mixed:
-        # The move is refused (the host's chat is not re-bound into This Mac's tree, a session never leaves its
-        # machine), but C6 made the host's chat in This Mac's workspace through New Chat: the same question, asked of it.
-        path, session = "new chat beside the host's terminal (C6)", mixed.get("session")
-        here = next((t for t in tabs(workspaces().get(ws)) if t.get("pane") == mixed["pane"]
-                     and t.get("kind") not in ("terminal", "pty", "browser")), None) or {"pane": mixed["pane"], "id": None}
+    # Only the moved tab counts: another chat tab in This Mac's workspace (C6's) is not the Space's chat (rs-int-6
+    # judged C6's chat as the moved one after the move was refused).
+    here = None if moved.get("error") else wait(
+        lambda: next((t for t in tabs(workspaces().get(ws)) if t.get("kind") == chat_tab.get("kind")
+                      and t["id"] not in before_move), None), "the moved chat tab in This Mac's workspace", 30)
+    path, session = "moved", S.get("chat_session")
+    if not here and S.get("mixed_chat", {}).get("session"):
+        path, session = "C6's chat (New Chat beside the host's terminal)", S["mixed_chat"]["session"]
+        here = next((t for t in tabs(workspaces().get(ws)) if t.get("pane") == S["mixed_chat"]["pane"]
+                     and t.get("kind") not in ("terminal", "pty", "browser")), None)
     if not here:
-        record("chat", "C7", "UNVERIFIED", why="no way to put the host's chat in This Mac's workspace on this build: "
-               "tab.moveToWorkspace refuses (a session of another machine never binds to it), and New Chat there is C6, "
-               "refused by the host's pinned daemon", reply=moved, chat_tab=chat_tab, c6_refusal=S.get("c6_refusal"))
+        record("chat", "C7", "UNVERIFIED", why="no host chat in This Mac's workspace on this build: tab.moveToWorkspace "
+               "is refused and C6 made no host chat there", reply=moved, chat_tab=chat_tab, c6_refusal=S.get("c6_refusal"))
         return
     act("space.switch", {"space": "default"})
-    if here.get("id"):
-        act("tab.focus", target={"kind": "tab", "id": here["id"]})
+    act("tab.focus", target={"kind": "tab", "id": here["id"]})
 
     def pane_of():
         for key in (here.get("pane"), None):
             reply = chat("chat_state", pane=key)
             state = reply.get("result") if isinstance(reply.get("result"), dict) else reply
-            if "error" not in reply and isinstance(state, dict) and (session is None or state.get("sessionId") == session):
+            if "error" not in reply and isinstance(state, dict) and state.get("sessionId") == session:
                 return key or reply.get("pane") or state.get("pane")
         return None
-    pane = wait(pane_of, "the chat's agent view in This Mac's workspace", 60)
+    pane = wait(pane_of, "the host chat's agent view in This Mac's workspace", 60)
     if not pane:
         record("chat", "C7", "UNVERIFIED", why="no agent view shows the host's chat in This Mac's workspace", path=path,
                reply=moved, tab=here, state=chat("chat_state", pane=here.get("pane")))
@@ -993,6 +1008,54 @@ def empty_space():
     act("space.switch", {"space": S["space"]})
 
 
+@owns("R6")
+def empty_space_at_once():
+    """R5 with no pause: Cmd-N right after the switch returns, while the Space's own first workspace may still be on
+    its way (its create held by the link drop). With none listed at the press the person saw no workspace, so one
+    workspace in all is right; with one listed, Cmd-N makes exactly one more."""
+    enter_empty_space_then("R6", "rs-proof-empty2", lambda space: {"newTab": act("newTab", {"focus": True})})
+
+
+@owns("R7")
+def empty_space_cli_at_once():
+    """R6 with one `space.newWorkspace` from the bundled CLI in place of Cmd-N: New Workspace in Space takes the same
+    path, so the same count holds against what was listed at the call."""
+    enter_empty_space_then("R7", "rs-proof-empty3", lambda space: {"cli": cli(["action", "run", "space.newWorkspace", "--space", space, "--wait"])})
+
+
+def enter_empty_space_then(check_id, prefix, press):
+    """A new empty Space bound to the host, entered with its link's ssh ended by pid, and `press(space)` at once."""
+    session = (machine() or {}).get("session_id")
+    name = f"{prefix} {opts.tag} {RUN}"
+    made = cli(["room", "create", "--name", name])
+    space = wait(lambda: find_space(name), "the second empty space", 20)
+    bound = cli(["room", space, "update", "--default-session", session]) if space else (None, "", "")
+    if not space:
+        record("reconnect", check_id, "UNVERIFIED", why="the bundled CLI made no Space", create=made)
+        return
+    probe_back(time.time(), 60)
+    before, remote_before = set(workspaces()), remote_workspace_ids()
+    box = {}
+
+    def enter_then_cmd_n():
+        switched = act("space.switch", {"space": space})
+        listed = sorted(set(workspaces()) - before)
+        return {"switch": switched, "listed_at_press": listed, **press(space)}
+    sample, _ = drop_carrier(check_id, after=lambda: box.update(job=in_background(enter_then_cmd_n)))
+    thread, reply = box["job"]
+    thread.join(60)
+    time.sleep(5)  # sleep-ok: an observation window after the link is back; the check counts what it made
+    on_host, here = new_workspaces(before, remote_before)
+    got = reply.get("reply") or {}
+    listed = set(got.get("listed_at_press") or [])
+    # None listed at the press: the person saw no workspace, so one in all. One listed: the press makes exactly one more.
+    check("reconnect", check_id, len(listed) <= 1 and len(set(on_host) - listed) == 1 and not here, count=len(on_host) + len(here),
+          made_after_press=sorted(set(on_host) - listed), new_on_host=on_host,
+          new_on_this_mac=here, listed_at_press=got.get("listed_at_press"), bound=bound[:1],
+          replies={k: v for k, v in got.items() if k != "listed_at_press"}, carrier=sample)
+    act("space.switch", {"space": S["space"]})
+
+
 def t5_summary():
     backs = [x["back"] for x in S.get("t5") or [] if x.get("back") is not None]
     leaves = [x["connected"] for x in S.get("t5") or [] if x.get("connected") is not None]
@@ -1008,11 +1071,12 @@ def offline():
     act("remote.disconnect", target={"kind": "machine", "id": row.get("id")})
     gone = wait(lambda: not linked(), "offline", 30)
     note("remote.disconnect takes the host offline", ok=bool(gone), machine=machine())
-    rpc("browser.page.reload", {"tab": S["browser"]})
-    page = wait(lambda: (lambda s: s if s and "cmux proxy demo" not in s else None)(page_text(S["browser"])), "offline page", 20) \
-        or page_text(S["browser"])
-    check("browser", "B10", "DECOY-ON-THE-GUI-MAC" not in page and not gets(S["decoy_log"])
-          and any(n and n in page for n in (host_name, opts.host, row.get("name"))), page=page[:400], link=(machine() or {}).get("link"))
+    if S.get("browser"):  # the browser lane ran (not with --lanes reconnect)
+        rpc("browser.page.reload", {"tab": S["browser"]})
+        page = wait(lambda: (lambda s: s if s and "cmux proxy demo" not in s else None)(page_text(S["browser"])), "offline page", 20) \
+            or page_text(S["browser"])
+        check("browser", "B10", "DECOY-ON-THE-GUI-MAC" not in page and not gets(S["decoy_log"])
+              and any(n and n in page for n in (host_name, opts.host, row.get("name"))), page=page[:400], link=(machine() or {}).get("link"))
     local_before, all_before = local_terminals(), set(workspaces())
     refused = act("newTab", {"focus": True})
     time.sleep(3)  # sleep-ok: an observation window; the check after it asserts that nothing started
@@ -1046,7 +1110,7 @@ def offline():
     check("terminal", "T7", "not connected" in json.dumps(in_space).lower() and not started and local_terminals() == local_before,
           reply=in_space, new_local_workspaces=described(started), link=(machine() or {}).get("link"))
     stop(procs.get("decoy"))
-    hits = gets(S["decoy_log"])
+    hits = gets(S["decoy_log"]) if S.get("decoy_log") else []
     if hits:
         record("browser", "B10", "FAIL", decoy_gets=hits[:5])
     # R3: a person connects again (Connect, as remote.connect), then a carrier loss reconnects by itself.
@@ -1061,9 +1125,13 @@ def offline():
 
 
 try:
-    steps = [setup_and_terminal, browser_lane, chat_lane, outage, browser_after, chat_after, mixed_chat,
-             chat_in_mac_workspace, carrier_repeats, empty_space, offline]
-    for step in steps[:steps.index(chat_in_mac_workspace) + 1] if opts.lane == "chat" else steps:
+    only_reconnect = opts.lanes == "reconnect"
+    if only_reconnect:
+        ssh(f"mkdir -p {REMOTE_DIR}")  # the probe file's folder (the browser lane makes it otherwise)
+    chat_steps = (setup_and_terminal, browser_lane, chat_lane, outage, browser_after, chat_after, mixed_chat, chat_in_mac_workspace)
+    for step in ((setup_and_terminal, carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, offline) if only_reconnect else
+                 chat_steps if opts.lanes == "chat" else
+                 chat_steps + (carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, offline)):
         step()
     t5_summary()
 finally:
@@ -1084,13 +1152,13 @@ finally:
         app.wait()
     teardown.end()
 
-JUDGED = {"chat": LANES["chat"]} if opts.lane == "chat" else LANES
-for name, checks in LANES.items():
+RAN = LANES if opts.lanes == "all" else {"chat": LANES["chat"]} if opts.lanes == "chat" else {  # the checks this run judges
+    "terminal": {cid: what for cid, what in LANES["terminal"].items() if cid in ("T1", "T2", "T3", "T4")},
+    "reconnect": LANES["reconnect"]}
+for name, checks in RAN.items():
     for cid in checks:
-        if name not in JUDGED:
-            continue
         verdict = results.get((name, cid), ("UNVERIFIED",))[0]
         safe_print(f"LANE {name:<8} {cid:<3} {verdict:<10} {checks[cid]}", flush=True)
-bad = [(n, c) for n in JUDGED for c in JUDGED[n] if results.get((n, c), ("UNVERIFIED",))[0] != "PASS"]
+bad = [(n, c) for n in RAN for c in RAN[n] if results.get((n, c), ("UNVERIFIED",))[0] != "PASS"]
 safe_print(f"RESULT {'FAIL' if bad else 'PASS'} ({len(bad)} not passed)", flush=True)
 sys.exit(1 if bad else 0)
