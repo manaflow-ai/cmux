@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAppCore
 import CmuxNextBrowser
+import CmuxNextBrowserAutomation
 import CmuxNextBrowserTabs
 import CmuxNextDaemon
 import CmuxNextLayout
