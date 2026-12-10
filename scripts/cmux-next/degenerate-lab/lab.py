@@ -361,7 +361,12 @@ def part_daemon(args, scale: float, load: str, out: Path) -> dict:
     if args.heap:
         env["ACPMUX_GOD_DHAT"] = "1"
     perf = start_perf_watch(args, out) if args.profile else None
-    code, text = run_logged(daemon_command(args), env, TUI, out / "daemon.log", args.timeout)
+    # The phase the run is under (idle, cpu, mem, recovered), for the test's prints.
+    env["ACPMUX_GOD_LOAD"] = load
+    # The whole ignored suite under a held stressor ran past 3600 s (exit 124, run
+    # 46249700897): a loaded phase gets 90 minutes, which the 150-minute job still holds.
+    timeout = args.timeout if load in ("idle", "recovered") else max(args.timeout, 5400)
+    code, text = run_logged(daemon_command(args), env, TUI, out / "daemon.log", timeout)
     if perf:
         perf.stop()
     runs = [json.loads(m) for m in re.findall(r"^GOD-BASELINE (\{.*\})$", text, re.M)]
