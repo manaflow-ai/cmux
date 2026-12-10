@@ -63,7 +63,7 @@ pub fn is_uuid(text: &str) -> bool {
 }
 
 /// A Cloud environment id as the platform makes them (`env_` and up to 64 letters, digits, `_`
-/// or `-`), used by `action.run` for `newCloudMachine`.
+/// or `-`): the only `environment` `action.run` passes on.
 pub fn is_cloud_environment_id(id: &str) -> bool {
     id.starts_with("env_")
         && (5..=68).contains(&graphemes(id))
@@ -488,17 +488,8 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
 fn run_action(p: &Params) -> Option<Value> {
     let id = p.text("id").filter(|id| !id.is_empty() && graphemes(id) <= 128)?;
     let session = p.optional("session", |s| !s.is_empty() && graphemes(s) <= 256)?;
-    let settings_token = |token: &str| {
-        (1..=128).contains(&token.len())
-            && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    };
-    let section = p.optional("section", |s| id == "openSettings" && settings_token(s))?;
-    let project_settings = section == Some("projects");
-    let environment = p.optional("environment", |e| {
-        (id == "newCloudMachine" && is_cloud_environment_id(e))
-            || (project_settings && settings_token(e))
-    })?;
-    let team = p.optional("team", |t| project_settings && settings_token(t))?;
+    let environment =
+        p.optional("environment", |e| id == "newCloudMachine" && is_cloud_environment_id(e))?;
     let handoff = p.optional("handoff", |h| id == "palette.newCloudChat" && is_handoff_token(h))?;
     let app = p.optional("app", |a| EDITOR_ACTIONS.contains(&id) && is_editor_id(a))?;
     // Toggle Terminal and Chat's `chat`: the chat asks for its conversation back from the terminal
@@ -534,7 +525,6 @@ fn run_action(p: &Params) -> Option<Value> {
             "id": id, "session": session, "environment": environment, "handoff": handoff, "app": app,
             "repo": repo, "returnTo": return_to, "org": org, "mode": mode, "queued": queued,
             "hasDraft": has_draft, "sessions": sessions, "priority": priority,
-            "section": section, "team": team,
         }),
     ))
 }
