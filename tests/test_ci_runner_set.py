@@ -73,7 +73,11 @@ class RunnerSetTests(unittest.TestCase):
         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
         # cmux#78407 moves it to the owned pool's light slice, a literal label (no variable: it holds a secret).
         self.assertTrue(runs_on.rstrip().endswith(OWNED_LIGHT_TAILS), runs_on)
-        self.assertNotIn("needs", job)
+        # Its one allowed need is the ci-infra-overlay job (RFD 0284, cmux#78543): that fetch runs beside it on its
+        # own one-job secret label and places nothing, so no placement job comes before the router.
+        needs = job.get("needs") or []
+        needs = [needs] if isinstance(needs, str) else list(needs)
+        self.assertEqual([n for n in needs if n != "ci-infra-overlay"], [], needs)
         self.assertNotIn("portable-placement", jobs)
 
     def test_light_report_jobs_run_on_blacksmith_every_attempt(self) -> None:
