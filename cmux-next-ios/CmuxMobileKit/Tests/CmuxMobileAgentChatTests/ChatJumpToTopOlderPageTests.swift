@@ -25,7 +25,7 @@ import UIKit
         let source: Paging
         let store: AgentChatStore
         let controller: ChatTranscriptController
-        let scroll: UIScrollView
+        let scroll: ChatTranscriptCollectionView
         let window: UIWindow
 
         func frames(_ count: Int = 1) async {
