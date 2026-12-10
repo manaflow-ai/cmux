@@ -76,9 +76,10 @@ jobs:
           persist-credentials: false
           ref: feat-cmux-next
           path: detector
+          # The whole folder: the detector imports its neighbours (pr_author, job_deadline, ...). A per-file list
+          # missed job_deadline.py when #78511 added it, and run 48489353836 died on ModuleNotFoundError.
           sparse-checkout: |
-            scripts/ci/human_gate_detector.py
-            scripts/ci/pr_author.py
+            scripts/ci/
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

@@ -1,4 +1,5 @@
 import {
+  DEFAULT_DEMO_MODEL,
   GLASS_DIFF_LINES,
   MODEL_CATALOG,
   PRIME_DIFF_LINES,
@@ -80,7 +81,7 @@ export function createBrowserTabItem(browserTab: BrowserTabKind, id?: string): P
 }
 
 export function createTerminalTabItem(
-  title = "git diff",
+  title = "zsh",
   diffLines: DiffLine[] = PRIME_DIFF_LINES,
   id?: string,
   opts?: { promptMode?: boolean; typedCommand?: string },
@@ -122,12 +123,12 @@ export function createWorkspaceLayout(ws: DemoWorkspace): LayoutNode {
   }
 
   const wsProvider =
-    MODEL_CATALOG.find((m) => m.id === ws.modelId)?.provider ?? "claude";
+    MODEL_CATALOG.find((m) => m.id === ws.modelId)?.provider ?? DEFAULT_DEMO_MODEL.provider;
   const chatTab = createChatTabItem(ws.chatTabTitle, ws.messages, `chat-${ws.id}`, wsProvider);
   const ghTab = createBrowserTabItem("github-pr", `br-gh-${ws.id}`);
   const xTab = createBrowserTabItem("x-home", `br-x-${ws.id}`);
   const activeBrId = ws.browserTab === "x-home" ? xTab.id : ghTab.id;
-  const termTab = createTerminalTabItem(ws.diffTitle, ws.diffLines, `term-${ws.id}`);
+  const termTab = createTerminalTabItem("zsh", ws.diffLines, `term-${ws.id}`);
 
   const rightSplit: SplitBranch = {
     type: "split",

@@ -534,7 +534,7 @@ export function ChatPane({
                 aria-expanded={modelPickerOpen}
               >
                 <ProviderInlineMark provider={selectedModel.provider} />
-                <span className="cm-foot-model-name">{selectedModel.name}</span>
+                <span className="cm-foot-model-name">{fastMode ? `${selectedModel.name} Fast` : selectedModel.name}</span>
                 <span className="cm-foot-model-detail">{reasoning}</span>
               </button>
               <ModelPickerPopover

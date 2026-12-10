@@ -8162,6 +8162,10 @@
   cursor: text;
 }
 
+.cmux-demo .mp-right[aria-disabled="true"] {
+  opacity: 0.45;
+}
+
 /* ---------- Inline @Mention Pills in the live demo chat (moved from the removed scenes) ---------- */
 
 .scn-mention {
