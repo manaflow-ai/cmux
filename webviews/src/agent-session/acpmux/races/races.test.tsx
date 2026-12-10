@@ -8,7 +8,7 @@ import { fixtureRaceClient, raceFixture } from "./fixtures";
 import { newerRace, raceChoices, type RaceRecord } from "./model";
 
 const scope = globalThis as Record<string, unknown>;
-const saved = new Map<string, unknown>();
+const saved = new Map<string, PropertyDescriptor | undefined>();
 let dom: JSDOM | undefined;
 let root: Root | undefined;
 function mount() {
@@ -19,7 +19,7 @@ function mount() {
     HTMLElement: dom.window.HTMLElement,
     IS_REACT_ACT_ENVIRONMENT: true,
   })) {
-    saved.set(key, scope[key]);
+    saved.set(key, Object.getOwnPropertyDescriptor(scope, key));
     scope[key] = value;
   }
   const container = dom.window.document.getElementById("root")!;
@@ -31,7 +31,10 @@ afterEach(async () => {
   root = undefined;
   dom?.window.close();
   dom = undefined;
-  for (const [key, value] of saved) scope[key] = value;
+  for (const [key, descriptor] of saved) {
+    if (descriptor) Object.defineProperty(scope, key, descriptor);
+    else delete scope[key];
+  }
   saved.clear();
 });
 
