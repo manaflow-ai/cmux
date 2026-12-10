@@ -18407,7 +18407,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-size-budget.yml",
             # The workflow start lint outside pr-router (scripts/ci/workflow_start_lint.py): red only on a finding the
             # change adds over its base.
-            "workflow-file-lint.yml"),
+            "workflow-file-lint.yml",
+            # nightly-sim (#79156): simulates and lints nightly.yml on this pull request's own tree, no overlay.
+            "nightly-sim.yml"),
     }
 
     @classmethod
