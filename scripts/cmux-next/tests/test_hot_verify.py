@@ -2844,6 +2844,29 @@ class LookBeforeCopyTest(unittest.TestCase):
         self.assertTrue(any(e.startswith("before (NIGHTLY's copy, not the change)") for e in written["errors"]))
 
 
+class SetThemeTest(unittest.TestCase):
+    UNAVAILABLE = {"error": {"code": "unavailable", "message": "settings are not available"}}
+
+    def test_a_build_that_takes_debug_appearance_keeps_its_shots_when_settings_never_connect(self):
+        """cmux#78469's gesture look (2026-12-10): bench builds of the base and the head answered every settings.set
+        with "unavailable"; debug.appearance had already put the copy in the mode, so the look goes on."""
+        def rpc(sock, method, params=None, timeout=0):
+            return {"ok": True} if method == "debug.appearance" else self.UNAVAILABLE
+        with unittest.mock.patch.object(hv, "rpc", side_effect=rpc), \
+                unittest.mock.patch.object(hv.control_settings, "settings_set",
+                                           return_value={**self.UNAVAILABLE, "attempts": 3, "waited_s": 60.0}):
+            hv.set_theme("/tmp/s.sock", "dark")
+
+    def test_a_release_build_still_fails_when_settings_never_connect(self):
+        def rpc(sock, method, params=None, timeout=0):
+            return {"error": {"code": "method_not_found"}} if method == "debug.appearance" else self.UNAVAILABLE
+        with unittest.mock.patch.object(hv, "rpc", side_effect=rpc), \
+                unittest.mock.patch.object(hv.control_settings, "settings_set",
+                                           return_value={**self.UNAVAILABLE, "attempts": 3, "waited_s": 60.0}):
+            with self.assertRaises(hv.LookError):
+                hv.set_theme("/tmp/s.sock", "dark")
+
+
 class IsolatedHarnessTest(unittest.TestCase):
     def test_watched_copy_restores_preparation_from_its_saved_kit(self):
         from types import SimpleNamespace
