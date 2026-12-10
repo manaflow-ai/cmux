@@ -1858,7 +1858,8 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
 
     /// Every route this client can authenticate on is SSH, and its runs dial on their own
     /// connection (`SshConnectionShare::fresh_dials`): each new group is a new `ssh` and TCP
-    /// connection, so a redial races fresh dials of its route.
+    /// connection, so a redial races fresh dials of its route. A link with one route too: the
+    /// route race between routes (`self.race`, two routes or more) is not needed for that.
     fn redials_afresh(&self) -> bool {
         let auth = followup_auth_kind(&self.options.auth);
         let mut routes = self
@@ -1867,8 +1868,7 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
             .iter()
             .filter(|candidate| candidate.supports_client_auth(auth))
             .peekable();
-        self.race.is_some()
-            && routes.peek().is_some()
+        routes.peek().is_some()
             && routes.all(|candidate| {
                 candidate.endpoint.scheme() == "ssh"
                     && ssh_fresh_dials(&candidate.endpoint, &self.options.ssh)
