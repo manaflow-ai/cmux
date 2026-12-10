@@ -87,15 +87,16 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
         pause(0.8)
         attach(app, "compose-dimmed-3-linked-\(look)")
         // Linked, over a row too: on iOS 26.5 the list under the + took this tap and opened the row.
-        let linkedRow = rowUnder(plus, in: app)
+        // Its name before the tap: the element is a query of the list, gone if a page opens over it.
+        let linkedRowID = rowUnder(plus, in: app)?.identifier
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: plus.frame.midX, dy: plus.frame.midY)).tap()
         let primary = app.descendants(matching: .any)["workspaces.new.primary"].firstMatch
         let panel = primary.waitForExistence(timeout: 5)
         pause(0.6)
         attach(app, "compose-dimmed-4-linked-panel-\(look)")
-        if let linkedRow {
-            let linkedPage = app.descendants(matching: .any)["workspace.\(linkedRow.identifier.replacingOccurrences(of: "workspace.row.", with: ""))"].firstMatch
-            XCTAssertFalse(linkedPage.exists, "\(look): linked, the tap on + opened the row under it (\(linkedRow.identifier))")
+        if let linkedRowID {
+            let linkedPage = app.descendants(matching: .any)["workspace.\(linkedRowID.replacingOccurrences(of: "workspace.row.", with: ""))"].firstMatch
+            XCTAssertFalse(linkedPage.exists, "\(look): linked, the tap on + opened the row under it (\(linkedRowID))")
         }
         XCTAssertTrue(panel, "\(look): linked, the + opens its panel\n\(app.debugDescription)")
     }
