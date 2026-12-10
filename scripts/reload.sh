@@ -2539,6 +2539,8 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
         echo "==> live code: the link alone failed; building again"
         # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
         # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
+        # Restore the caller's streams before the new run saves them, or its summary stays in this run's log.
+        exec 1>&3 2>&4 3>&- 4>&-
         # The new run gets the caller's stdout and stderr back (fds 3 and 4, saved before the body went to the log) and
         # this run's log watcher stops: the new run saves its own fd 1 as the summary's stdout, so an exec with fd 1 still
         # on the log printed `App path:` into the log and callers said "printed no app path" after a good build (#79777).
