@@ -51,9 +51,12 @@ Verbs (stable; the dev-build router calls them):
 A push to a leased slot needs that lease (--lease ID) or its holder (--holder NAME); exit 5 otherwise.
 
 Hosts come from --host, else LOOP_HOSTS (comma separated), else ~/.config/cmux-loop/hosts (one per
-line), else cmux35. A slot never holds a whole Mac (RFD 0106): builds run under `nice` and
-`taskpolicy -b` when LOOP_BACKGROUND=1, with xcodebuild and cargo capped at the slot's --cores
-(default 6), so the Mac keeps serving fleet work.
+line), else cmux35. A slot never holds a whole Mac (RFD 0106): xcodebuild and cargo are capped at the slot's
+--cores (default 6), so the Mac keeps serving fleet work. A person's push or lease runs at normal priority inside
+that cap; keep-warm (LOOP_BACKGROUND=1) runs under `nice` only, never `taskpolicy -b` (the efficiency cores).
+A PR (lease --pr N, or a push of pull/N/head) builds merged onto the slot's feat-cmux-next base when it merges
+cleanly, so the slot compiles the PR's own change, not every commit between the PR's base and the tip
+(LOOP_PR_ONTO_BASE=0: the bare head).
 
 `--json` prints one object; push's is
   {"slot", "host", "sha", "rung", "ok", "phases": {name: seconds}, "total_s", "health", "error"}
@@ -66,6 +69,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -591,6 +595,8 @@ def cmd_lease(args) -> int:
         out["edit"] = f"{here} push --host {host} --slot {slot} --lease {lease_id}"
         side = out.get("side") or f"warm-{slot}"
         seat = f"~/Projects/cmux-warm/slot-{slot}/scripts/cmux-next/side-instance.sh"
+        if out.get("side_root"):  # the slot's side root on its app's volume (side_root)
+            seat = f"CMUX_SIDE_ROOT={shlex.quote(str(out['side_root']))} {seat}"
         window = out.get("window") or f"cmux warm {slot}"
         scratch = 'dir=$(mktemp -d "${TMPDIR:-/tmp}/cmux-loop.XXXXXX")'
         shot_cmd = shlex.join([here, "shot", "--host", host, "--slot", slot])
@@ -761,10 +767,61 @@ def jobs(state) -> int:
     return (os.cpu_count() or 8) if state.get("_idle") else int(state.get("cores") or 6)
 
 
+WASM_TARGET = "wasm32-unknown-unknown"
+FAILED_LEASE_S = 300  # how long a lease whose build failed holds its slot unless renewed
+
+
+def slot_rustup_home(p) -> str | None:
+    """A writable RUSTUP_HOME for the slot when the host's toolchain cannot take the wasm target, else None.
+
+    The webview bundle builds cmux-github-refs for wasm32 (webviews/scripts/gen-github-refs-wasm.mjs runs `rustup
+    target add` when the target is missing). On a Mac whose rustup toolchains link into the fleet's read-only
+    toolchain volume (/Users/Shared/cmux-toolchain/current), that add fails with "Read-only file system", and every
+    slot build at the tip failed: one slot Mac's keep-warm and leases, 2026-12-10, so its slots stayed off the tip and
+    a lease at a fresh PR was a failed full rebuild. Such a host gets a slot-owned rustup home beside the slot caches,
+    the cmux-tui channel and the target installed there once; a host whose toolchain has the target, or can add it,
+    is left as it is."""
+    try:
+        text = (p["checkout"] / "cmux-tui/rust-toolchain.toml").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    import re
+    m = re.search(r'(?m)^channel\s*=\s*"([^"]+)"', text)
+    if not m:
+        return None
+    channel = m.group(1)
+    name = f"{channel}-aarch64-apple-darwin"
+    have = Path(os.environ.get("RUSTUP_HOME") or Path.home() / ".rustup") / "toolchains" / name
+    rustlib = have.resolve() / "lib" / "rustlib"
+    if (rustlib / WASM_TARGET / "lib").is_dir() or (rustlib.is_dir() and os.access(rustlib, os.W_OK)):
+        return None
+    home = p["cache"].parent / "rustup"
+    if (home / "toolchains" / name / "lib" / "rustlib" / WASM_TARGET / "lib").is_dir():
+        return str(home)
+    rustup = shutil.which("rustup") or str(Path.home() / ".cargo/bin/rustup")
+    env = dict(os.environ, RUSTUP_HOME=str(home))
+    log(f"{name} is read-only here and lacks {WASM_TARGET}: installing it into {home} once")
+    try:
+        done = subprocess.run([rustup, "toolchain", "install", channel, "--profile", "minimal", "--component",
+                               "clippy", "--component", "rustfmt", "--target", WASM_TARGET, "--no-self-update"],
+                              env=env, capture_output=True, text=True, timeout=1800)
+        if done.returncode == 0:
+            subprocess.run([rustup, "default", channel], env=env, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as failure:
+        log(f"slot rustup home: {failure}")
+        return None
+    if done.returncode:
+        log(f"slot rustup home: install failed: {(done.stderr or done.stdout)[-300:]}")
+        return None
+    return str(home)
+
+
 def build_env(p, state) -> dict:
     """The environment every build step runs in: the xcodebuild shim first on PATH, its -jobs from LOOP_JOBS."""
     ensure_shim(p, state)
     env = dict(os.environ)
+    if rustup_home := slot_rustup_home(p):
+        env["RUSTUP_HOME"] = rustup_home
     env["PATH"] = f"{p['bin']}:{Path.home()}/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:{env.get('PATH', '')}"
     env["LOOP_JOBS"] = str(jobs(state))
     env["CARGO_BUILD_JOBS"] = str(jobs(state))
@@ -778,16 +835,32 @@ def build_env(p, state) -> dict:
         env["CMUX_NEXT_TUI_BIN"] = str(cargo_out(p) / "cmux-tui")
         env["CMUX_NEXT_ACPMUX_BIN"] = str(cargo_out(p) / "acpmux")
     env.setdefault("CMUX_RELOAD_NO_GLOBAL_CLI_LINKS", "1")
+    # The slot's seat is already budgeted (RFD 0106: the -jobs cap above), so its build never queues behind the
+    # host's CI builds on reload.sh's per-user xcodebuild lock. CI callers count RELOAD_CI_LOCK_SLOTS lock slots
+    # (machine_build_slots), a slot build counted machine_build_slots' 2 of that same pool: two fleet-worker
+    # build-ahead jobs holding slots 1 and 2 held the PR 79237 lease's compile for about 15 min on aws-m4pro-8
+    # (2026-12-10, "==> queued: this machine runs 2 tagged build(s) at once"). Past CI's slots, one per warm slot.
+    env.setdefault("CMUX_XCODEBUILD_LOCK_CONCURRENCY", str(RELOAD_CI_LOCK_SLOTS + slot_count()))
     return env
 
 
+RELOAD_CI_LOCK_SLOTS = 5  # scripts/reload.sh machine_build_slots: what a CI caller (CI or GITHUB_ACTIONS set) takes
+
+
+def slot_count() -> int:
+    """The warm slots set up on this host (each its own seat)."""
+    return max(1, len(list((Path.home() / "Library/Caches/cmux-warm").glob("slot-*"))))
+
+
 def low_priority(argv: list[str], state: dict | None = None) -> list[str]:
-    if state is not None and state.get("_idle"):
+    """A person's push or lease runs at normal priority, inside the slot's -jobs cap (its RFD 0106 share): niced
+    under a CI load of 2x the cores it got only leftovers, and the PR 79237 lease took 35 min (2026-12-10). Only
+    keep-warm (LOOP_BACKGROUND=1) yields, by `nice` alone: `taskpolicy -b` also pinned it to the efficiency cores
+    and throttled its IO, and its cargo build ran out the 3600 s bound (2026-12-08), leaving the slot off the tip
+    so the next lease rebuilt everything."""
+    if os.environ.get("LOOP_BACKGROUND") != "1" or (state is not None and state.get("_idle")):
         return argv
-    prefix = ["nice", "-n", "10"]
-    if os.environ.get("LOOP_BACKGROUND") == "1":
-        prefix = ["taskpolicy", "-b"] + prefix
-    return prefix + argv
+    return ["nice", "-n", "10"] + argv
 
 
 CAS_ROOT = Path(os.environ.get("LOOP_CAS_ROOT", "/Users/Shared/cmux-warm/cas"))
@@ -866,8 +939,41 @@ def ensure_shim(p, state) -> None:
 
 
 def side(p, *args, check=True, timeout=600) -> subprocess.CompletedProcess:
+    env = None
+    root = side_root(p)
+    if root:
+        env = dict(os.environ, CMUX_SIDE_ROOT=str(root))
     return run([str(p["checkout"] / "scripts/cmux-next/side-instance.sh"), *args], check=check, timeout=timeout,
-               cwd=p["checkout"])
+               cwd=p["checkout"], env=env)
+
+
+def volume_of(path: Path) -> int | None:
+    """st_dev of PATH, or of its nearest existing parent."""
+    for q in (path, *path.parents):
+        try:
+            return q.stat().st_dev
+        except OSError:
+            continue
+    return None
+
+
+def side_root(p) -> Path | None:
+    """The side instance's root on the built app's own volume, when the default root is on another one: `make`
+    copies the app with an APFS clone (cp -c), which fails across volumes, so it fell back to a full copy of the
+    1.9 GB, 10k-file Debug app onto the Mac's system volume on every relaunch (an AWS slot's app lives on
+    /Volumes/ephemeral0, its default root on a 99% full system volume): the relaunch phase took 100-213 s a push,
+    7+ min under CI IO (2026-12-10). On one volume the clone is near instant and takes no space. None (the default
+    root, so the copy's bundle id and grants stay) when both are on one volume, or LOOP_SIDE_ROOT=default."""
+    if os.environ.get("LOOP_SIDE_ROOT") == "default" or os.environ.get("CMUX_SIDE_ROOT"):
+        return None
+    default = Path.home() / "Library/Application Support/cmux-side"
+    app_dir = p["cache"] / "app"
+    a, d = volume_of(app_dir), volume_of(default)
+    if a is None or d is None or a == d:
+        return None
+    root = p["cache"].resolve() / "side-root"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
 
 
 def health(p, slot: str) -> dict:
@@ -1005,11 +1111,54 @@ def cargo_build(p, state, force: bool = False) -> float | None:
     budget_profile(p, [])
     t = time.monotonic()
     env = build_env(p, state)
-    run(low_priority(["cargo", "build", "-j", str(jobs(state)), "--message-format=short", "--profile",
-                      cargo_profile(), "-p", "cmux-tui", "-p", "acpmux", "--bins"], state),
-        cwd=p["checkout"] / "cmux-tui", env=env, timeout=3600)
+    # JSON on stdout (every unit of the graph, fresh ones too), diagnostics rendered on stderr as before.
+    argv = low_priority(["cargo", "build", "-j", str(jobs(state)), "--message-format=json-render-diagnostics",
+                         "--profile", cargo_profile(), "-p", "cmux-tui", "-p", "acpmux", "--bins"], state)
+    res = run(argv, check=False, cwd=p["checkout"] / "cmux-tui", env=env, timeout=3600)
+    if res.returncode != 0:
+        raise RuntimeError(f"cargo build exited {res.returncode}: {(res.stderr or '')[-3000:]}")
+    touch_live_units(cargo_out(p), res.stdout or "")
     state.setdefault("cargo", {})[cargo_profile()] = sha
     return round(time.monotonic() - t, 2)
+
+
+UNIT_HASH = re.compile(r"-([0-9a-f]{16})(?=[./]|$)")
+
+
+def touch_live_units(prof: Path, stdout: str) -> int:
+    """Mark every unit the last cargo build used as just written, fresh ones included, so budget_profile's
+    least-recently-written order drops stale units (an old PR's crates), never the dependency crates every build
+    reuses: cargo writes a unit only when it compiles it, so a third-party crate built once read as the oldest
+    entry and went first, and the next build recompiled the whole dependency tree (aws-m4pro-8 2026-12-10:
+    'cargo try over 12 GiB: 28917 least recently written entries', 13.8 GiB dropped; daemons phases of
+    239-1085 s a push). Returns the entries touched."""
+    hashes: set[str] = set()
+    for line in stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        for path in [*(msg.get("filenames") or []), msg.get("out_dir") or "", msg.get("executable") or ""]:
+            hashes.update(UNIT_HASH.findall(str(path)))
+    if not hashes:
+        return 0
+    now = time.time()
+    touched = 0
+    for sub in PROFILE_CACHES:
+        d = prof / sub
+        if not d.is_dir():
+            continue
+        for e in os.scandir(d):
+            m = UNIT_HASH.search(e.name)
+            if m and m.group(1) in hashes:
+                try:
+                    os.utime(e.path, (now, now), follow_symlinks=False)
+                    touched += 1
+                except OSError:
+                    pass
+    return touched
 
 
 def cas_counts(log: Path) -> dict:
@@ -1571,6 +1720,12 @@ def remote_apply(args) -> int:
         os.environ["LOOP_BACKGROUND"] = "1"
     state["_idle"] = host_idle(state)
     out["priority"] = "full" if state["_idle"] else "low"
+    if not state["_idle"] and lease and not args.background:
+        # Someone waits on a lease's build and on its holder's pushes: it runs at normal priority on the slot's own
+        # cores (the -j cap stays the slot's, RFD 0106), never niced under the host's CI. Niced at load 25-40 on a
+        # 14-core CI Mac, a lease took 24 min at p50 and 52 at p95 (two slot Macs, 2026-12-09..10).
+        state["_interactive"] = True
+        out["priority"] = "slot-cores"
     # The lease's own holder waits for its lease's setup (or its own earlier push) to let go of the slot, never a
     # refusal (2026-12-09: a holder's push right after its lease built read "slot busy (lease NAME)"). The lease's
     # setup itself (owner "lease NAME") and everyone else keep the immediate refusal.
@@ -1587,6 +1742,8 @@ def remote_apply(args) -> int:
                     raise RuntimeError(f"origin/{args.fetch} is at {sha[:12]}, not {args.want_sha[:12]}")
             else:
                 sha = args.sha
+            if PULL_REF.match(str(args.branch or "")):
+                sha = onto_base(p, state, sha, out)
             out["sha"] = sha
             # A change to build config (Package.swift, the project, ...) takes the slot's full rebuild, never a refusal:
             # no subcommand set allow_clean, so `push --rebuild` of a lane that moved Package.swift read "needs a clean
@@ -2217,14 +2374,49 @@ def remote_shot(args) -> int:
             shutil.rmtree(scratch, ignore_errors=True)
 
 
+PULL_REF = re.compile(r"^(?:refs/(?:remotes/origin/)?)?(?:pull/\d+/head|pr/\d+)$")
+
+
+def onto_base(p, state, sha: str, out: dict) -> str:
+    """A PR head merged onto the slot's built feat-cmux-next commit, as a commit object (git merge-tree, no
+    checkout), when it merges cleanly: the slot then compiles the PR's own files. Built at the bare head, a PR whose
+    base is hours behind the slot's tip recompiled every Swift module and Rust crate those hours touched, and
+    keep-warm compiled them all again to go back (aws-m4pro-8 2026-12-10: PR 79237, 1319 s of build, 679 s of
+    cargo). The head itself when the slot is not on feat-cmux-next, the PR already contains its base, the merge
+    conflicts, or LOOP_PR_ONTO_BASE=0."""
+    base = str(state.get("built_sha") or "")
+    if os.environ.get("LOOP_PR_ONTO_BASE", "1") == "0" or not base or base == sha:
+        return sha
+    co = str(p["checkout"])
+
+    def ok(*argv: str) -> bool:
+        return run(["git", "-C", co, *argv], check=False, timeout=120).returncode == 0
+
+    if ok("merge-base", "--is-ancestor", base, sha):
+        return sha
+    if not ok("merge-base", "--is-ancestor", base, f"refs/remotes/origin/{BASE_BRANCH}"):
+        return sha
+    tree = run(["git", "-C", co, "merge-tree", "--write-tree", base, sha], check=False, timeout=300)
+    if tree.returncode != 0 or not tree.stdout.split():
+        out["onto_base"] = f"conflicts with {BASE_BRANCH} {base[:12]}: built at the bare head"
+        return sha
+    merged = run(["git", "-C", co, "-c", "user.name=cmux loop", "-c", "user.email=loop@cmux.invalid", "commit-tree",
+                  tree.stdout.split()[0], "-p", base, "-p", sha, "-m",
+                  f"DEV: {sha[:12]} onto {BASE_BRANCH} {base[:12]} (loop onto_base)"], timeout=60).stdout.strip()
+    out.update(pr_head=sha, onto_base=base)
+    log(f"slot-{state.get('slot', '?')}: {sha[:12]} merged onto {BASE_BRANCH} {base[:12]} as {merged[:12]}")
+    return merged
+
+
 def fetch_target(p, args) -> tuple[str, str]:
-    """The lease's commit and its label: a PR's head (pull/N/head), a branch's tip, or a sha (fetched if absent)."""
+    """The lease's commit and its label: a PR's head (pull/N/head) merged onto the slot's base (onto_base), a
+    branch's tip, or a sha (fetched if absent)."""
     co = str(p["checkout"])
     if args.pr:
         ref = f"refs/remotes/origin/pr/{args.pr}"
         run(["git", "-C", co, "fetch", "--quiet", "--no-recurse-submodules", "origin", f"+pull/{args.pr}/head:{ref}"],
             timeout=600)
-        return git(p, "rev-parse", ref), f"pr/{args.pr}"
+        return onto_base(p, load_state(p), git(p, "rev-parse", ref), {}), f"pr/{args.pr}"
     if args.branch:
         run(["git", "-C", co, "fetch", "--quiet", "--no-recurse-submodules", "origin",
              f"+{args.branch}:refs/remotes/origin/{args.branch}"], timeout=600)
@@ -2255,6 +2447,8 @@ def _remote_lease(args) -> int:
     p = slot_paths(args.slot)
     state = load_state(p)
     out: dict = {"ok": False, "slot": args.slot, "side": side_name(args.slot), "window": window_title(args.slot)}
+    if root := side_root(p):
+        out["side_root"] = str(root)
     if not state.get("ready"):
         phase, detail = slot_phase({**state, "slot": args.slot})
         out["error"] = f"slot {args.slot} is setting up ({detail})" if phase == "setup" else f"slot-{args.slot} is not set up"
@@ -2323,6 +2517,10 @@ def _remote_lease(args) -> int:
     out["health"] = h
     png = str(p["cache"] / "lease-first-pixel.png")
     s = shot(p, args.slot, png)
+    if not s.get("ok") and "not granted" in str(s.get("detail") or ""):
+        # A Mac with no Screen Recording grant yet (one slot Mac, 2026-12-10) built and answers: the missing picture is
+        # not a failed lease. Failing it handed the caller exit 1 after a good 452 s build and gave the slot back.
+        s["skipped"] = "no screen-capture grant on this Mac"
     out["shot"] = s
     out["first_pixel_remote_s"] = round(time.monotonic() - T, 2) if s["ok"] else None
     out["app_commit"] = app_commit(p, args.slot)
@@ -2349,6 +2547,16 @@ def _remote_lease(args) -> int:
                          start_new_session=True)
         out["web"] = "starting"
     out["remote_total_s"] = round(time.monotonic() - T, 2)
+    if not out["ok"]:
+        # A failed lease keeps the slot only FAILED_LEASE_S unless renewed: `warm-slot lease` is told it failed (exit
+        # 1) and remembers no lease, so the slot read leased to nobody for its whole TTL (one slot, 2026-12-10, a PR
+        # whose build failed). A holder who pushes a fix (`loop push --lease`, `warm-slot edit`) renews it.
+        with LeaseLock(p):
+            held = read_lease(p)
+            if held and held.get("id") == args.id:
+                held["expires_at"] = min(held.get("expires_at") or 0, time.time() + FAILED_LEASE_S)
+                write_lease(p, held)
+                out["expires_at"] = held["expires_at"]
     print(json.dumps(out))
     return 0 if out["ok"] else 1
 
