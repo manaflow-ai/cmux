@@ -456,6 +456,9 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
         .package(path: "../../Packages/Shared/CMUXAuthCore"),
         .package(path: "../../Packages/Shared/CmuxConnectivityTelemetry"),
         .package(path: "../../Packages/Shared/CmuxTelemetryUplink"),
+        // CmuxMobileTransport and its tests record surface latency through it (run 48191264852:
+        // "unknown package 'CmuxSurfaceLatency' in dependencies of target 'CmuxMobileTransport'").
+        .package(path: "../../Packages/Shared/CmuxSurfaceLatency"),
         .package(path: "../../Packages/Shared/CmuxEgress"),
         .package(path: "../../vendor/stack-auth-swift-sdk-prerelease"),
         // CryptoKit's API for CmuxMobileNotifications (`import Crypto` where CryptoKit is absent).

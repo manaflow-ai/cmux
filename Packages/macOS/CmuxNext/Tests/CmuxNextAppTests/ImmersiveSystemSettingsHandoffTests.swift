@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextBrowserImport
+import CmuxNextPages
 import CoreGraphics
 @testable import CmuxNextOnboarding
 import Foundation
@@ -200,6 +201,31 @@ struct ImmersiveSystemSettingsHandoffTests {
         #expect(presenter.events == ["begin fullDiskAccess", "begin folderAccess", "done folderAccess",
                                      "begin passwordAuthorization", "done passwordAuthorization",
                                      "begin importFiles", "begin passwordCSV", "begin externalLink"])
+    }
+
+    /// Lucas's Cloud and Pricing Wall screens (flags `cloud`, `pricingWall`): signing in to cmux, a plan's checkout and
+    /// the billing page open cmux.com in the browser, so the stage steps aside first, as for System Settings (Leo: "lucas
+    /// also has some screens of cloud and billing so i assume there are similar things that apply there").
+    @Test func cloudAndBillingTakeTheRoute() {
+        let services = MockOnboardingServices()
+        let model = OnboardingModel(services: services, step: .agents)
+        let presenter = Presenter()
+        var tripsAtBegin: [[String]] = []
+        presenter.onBegin = { tripsAtBegin.append(services.accountTrips) }
+        model.handoff.presenter = presenter
+        model.account.signInToCmux()
+        model.account.openBilling(plan: "next_pro")
+        model.account.openBilling(plan: nil)
+        #expect(presenter.events == ["begin cmuxSignIn", "begin checkout", "begin checkout"])
+        #expect(tripsAtBegin == [[], ["signIn"], ["signIn", "checkout:next_pro"]], "the stack steps aside before the browser opens")
+        #expect(services.accountTrips == ["signIn", "checkout:next_pro", "billing"])
+    }
+
+    /// The onboarding page runs no app action itself (no `cmux.app.action.run`): a screen reaches cmux.com, System
+    /// Settings or a sign-in only through its provider's ops, which take the hand-off route.
+    @Test func theOnboardingPageRunsNoActionOutsideTheRoute() {
+        #expect(PageDescriptor.onboarding.actions.isEmpty)
+        #expect(!PageDescriptor.onboarding.nativeOps.contains(PageNativeOp.actionRun))
     }
 
     @Test func agentSignInTakesTheRouteAndEndsWhenNoTabOpened() async {

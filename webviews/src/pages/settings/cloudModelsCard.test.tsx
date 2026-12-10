@@ -23,7 +23,6 @@ afterEach(() => {
 const render = async (models: ModelsState, path = "/settings/cloud", modelsRetry?: ModelsRetry) => {
   page = await renderPage({
     path,
-    closedMore: true,
     modelsRetry,
     setup: (provider) => {
       provider.models = structuredClone({
@@ -103,7 +102,6 @@ test.each([
   const fixture = modelsGallery.variants[name]!;
   const rendered = (page = await renderPage({
     path: "/settings/cloud",
-    closedMore: true,
     mock: fixture.options,
     setup: (provider) => {
       provider.models = structuredClone(fixture.models ?? null);
@@ -705,7 +703,7 @@ test.each(["openai", "google", "vertex-express", "xai"])(
     await act(async () => rendered.history.push("/settings/models"));
     const local = rendered.container.querySelector(`[data-card="models"] [data-connection="${id}"]`)!;
     await click(local.querySelector("[data-menu]")!);
-    expect(local.textContent).toContain("API key");
+    expect(local.querySelector(".models-row-detail")).toBeNull();
     expect(document.querySelector('[data-value="setCloud"]')).toBeNull();
   },
 );

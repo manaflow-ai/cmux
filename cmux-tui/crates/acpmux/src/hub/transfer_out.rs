@@ -129,10 +129,7 @@ pub(in crate::hub) fn dead_scratch(name: &str, changed: Option<std::time::System
 
 #[cfg(unix)]
 fn process_runs(pid: u32) -> bool {
-    let Ok(pid) = i32::try_from(pid) else { return false };
-    // SAFETY: signal 0 only checks that the pid exists.
-    let signalled = unsafe { libc::kill(pid, 0) == 0 };
-    signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    cmux_process::pid::alive(pid)
 }
 
 #[cfg(not(unix))]
@@ -802,6 +799,7 @@ impl Hub {
             } else {
                 super::auto_resume::Cut::Move
             };
+            self.note_stop_cause(session, super::stop_cause::StopCause::Moved);
             carried = self.cut_turn_to_move(session, &running, how).await;
         }
         let carried = carried.as_deref();

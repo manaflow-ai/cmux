@@ -67,6 +67,17 @@ WORKERS = 32
 CONNECTIONS = threading.local()  # one kept-alive connection to the source cache per worker
 
 
+def registry_dir() -> str:
+    """The registry source directory, overridable for Cargo's own CARGO_HOME layout."""
+    return os.environ.get("CMUX_CARGO_REGISTRY_DIR", REGISTRY_DIR)
+
+
+def source_cache_read_log(key: str, hit: bool, detail: str = "") -> None:
+    """Emit one stable, countable line for each source-cache read attempt."""
+    suffix = f" detail={detail}" if detail else ""
+    print(f"source cache read: key={key} hit={'true' if hit else 'false'}{suffix}", flush=True)
+
+
 def transient(error: BaseException) -> bool:
     if isinstance(error, urllib.error.HTTPError):
         return error.code == 429 or error.code >= 500
@@ -88,7 +99,7 @@ def retry(what: str, call):
 
 
 def crate_dir(cache: Path, package: dict) -> Path:
-    return cache / "registry" / "src" / REGISTRY_DIR / f"{package['name']}-{package['version']}"
+    return cache / "registry" / "src" / registry_dir() / f"{package['name']}-{package['version']}"
 
 
 def git_dir(cache: Path, source: str) -> tuple[Path, str, str]:
@@ -105,7 +116,7 @@ def count(source: str) -> None:
 
 
 def kept_crate(cache: Path, package: dict) -> Path:
-    return cache / "registry" / "cache" / REGISTRY_DIR / f"{package['name']}-{package['version']}.crate"
+    return cache / "registry" / "cache" / registry_dir() / f"{package['name']}-{package['version']}.crate"
 
 
 def source_cache_get(base: str, path: str) -> bytes | None:
@@ -149,12 +160,16 @@ def read_source_cache(package: dict) -> bytes | None:
     checksum = package.get("checksum") or ""
     if not base or len(checksum) != 64 or any(c not in "0123456789abcdef" for c in checksum):
         return None
+    key = f"sha256:{checksum}"
     data = source_cache_get(base, f"sha256/{checksum}")
     if data is None:
+        source_cache_read_log(key, False)
         return None
     if hashlib.sha256(data).hexdigest() != checksum:
+        source_cache_read_log(key, False, "digest-mismatch")
         print(f"fetch_crates: {package['name']} {package['version']}: the source cache's bytes do not hash to {checksum}; ignored", file=sys.stderr)
         return None
+    source_cache_read_log(key, True)
     return data
 
 
@@ -231,11 +246,14 @@ def read_git_source_cache(partial: Path, url: str, rev: str) -> bool:
     base = os.environ.get("CMUX_SOURCE_CACHE_URL", "").rstrip("/")
     if not base or not re.fullmatch(r"[0-9a-f]{40}", rev):
         return False
+    key = f"git:{rev}:{WHOLE_TREE_DIGEST}"
     data = source_cache_get(base, f"git/{rev}/{WHOLE_TREE_DIGEST}.pack")
     if data is None:
+        source_cache_read_log(key, False)
         return False
     git = ["git", "-C", str(partial)]
     if subprocess.run([*git, "index-pack", "--stdin"], input=data, capture_output=True).returncode != 0:
+        source_cache_read_log(key, False, "invalid-pack")
         print(f"fetch_crates: {url} {rev}: the source cache's pack does not read as git objects; ignored", file=sys.stderr)
         return False
     # The pack holds this commit and not its parents, as a --depth 1 fetch does.
@@ -243,8 +261,10 @@ def read_git_source_cache(partial: Path, url: str, rev: str) -> bool:
     # git 2.56 exits 0 from a checkout that could not read a blob (it prints an error and leaves the file out), so
     # the checkout counts only when every file re-hashes to the revision's tree.
     if subprocess.run([*git, "checkout", "-q", rev], capture_output=True).returncode != 0 or not kept_checkout_verified(partial, rev):
+        source_cache_read_log(key, False, "missing-revision-objects")
         print(f"fetch_crates: {url} {rev}: the source cache's pack lacks objects of the revision; ignored", file=sys.stderr)
         return False
+    source_cache_read_log(key, True)
     return True
 
 

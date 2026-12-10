@@ -44,8 +44,10 @@ ACPMUX_CODEX_CLIENT_RS = ROOT / "cmux-tui/crates/acpmux/src/chatgpt/mod.rs"
 CLAUDE_LOGIN_PREFIX = "sk-ant-oat01-proofstub"
 ACPMUX_KEY_CHECK_RS = ROOT / "cmux-tui/crates/acpmux/src/key_check.rs"
 # Where a Cloud machine records each agent's own-or-team choice (acpmux codex_cloud_auth.rs CHOICE_DIR under the
-# guest's home; cloud-journey.ts GUEST_AGENT_AUTH_DIR; a test pins the three).
-CLAUDE_CHOICE_DIR = "/home/cmux/.config/cmux/agent-auth"
+# guest's home; cloud-journey.ts GUEST_AGENT_AUTH_DIR; a test pins the three). Named once, so set_guest_home
+# moves it without a second literal (check-state-roots.sh counts each).
+CHOICE_UNDER_HOME = ".config/cmux/agent-auth"
+CLAUDE_CHOICE_DIR = f"/home/cmux/{CHOICE_UNDER_HOME}"
 
 
 def claude_login() -> str:
@@ -83,6 +85,22 @@ def bearer(claude: bool, login: str) -> str:
     return login if claude else json.loads(login)["tokens"]["access_token"]
 
 
+def browser_shell(browser_url: str) -> str:
+    """The shell that opens the page in the machine's browser and prints the title the browser rendered.
+
+    agent-browser when the machine has it; else the Chromium every Cloud machine ships (/usr/local/bin/chromium-browser,
+    headless). Run 48136781935 prod: the machine profile has no agent-browser (`agent-browser: not found`), so the
+    stub's turn read no page and the proof failed on "no browser navigation and page readback" with every step ok.
+    The page's title only: example.com has no h1 any more (2026-12-08). A browser that never ran prints no title and
+    exits non-zero, so the proof still fails on it."""
+    url = shlex.quote(browser_url)
+    return (f"u={url}; if command -v agent-browser >/dev/null 2>&1; then "
+            "agent-browser open \"$u\" >/dev/null && agent-browser get title; "
+            "else d=$(mktemp -d) && dom=$(chromium-browser --headless=new --disable-gpu --user-data-dir=\"$d\" "
+            "--dump-dom \"$u\" 2>/dev/null | tr '\\n' ' '); rm -rf \"$d\"; "
+            "printf '%s\\n' \"$dom\" | grep -o '<title>[^<]*' | sed 's/^<title>//' | head -n 1 | grep .; fi")
+
+
 def script(browser_url: str, marker: str, folder_file: str | None,
            empty_file: str | None = None, empty_word: str | None = None) -> dict:
     """The turn a real agent makes for the proof's prompt, as stub steps: the folder's file read by shell (Claude's
@@ -100,11 +118,9 @@ def script(browser_url: str, marker: str, folder_file: str | None,
         steps.append({"shell": f"printf '%s\\n' {shlex.quote(empty_word or '')} > {shlex.quote(empty_file)} && "
                                "grep -q 'is a live projection' <<'CMUX_THIS_FOLDER'\n{{result.1}}\nCMUX_THIS_FOLDER\n"
                                "[ $? -eq 0 ] && echo projected=true || echo projected=false"})
-    url = shlex.quote(browser_url)
-    steps.append({"shell": f"agent-browser open {url} >/dev/null && agent-browser get title && agent-browser get text h1"})
+    steps.append({"shell": browser_shell(browser_url)})
     b = len(steps) - 1
-    reply = (f"{marker} title={{{{result.{b}~^\\s*([^\\n]*?)\\s*\\n}}}}"
-             f" h1={{{{result.{b}~\\n\\s*([^\\n]*?)\\s*$}}}}")
+    reply = f"{marker} title={{{{result.{b}~^\\s*([^\\n]*?)\\s*\\n}}}}"
     if folder_file:
         reply += " folder={{result.0~(folder[0-9a-f]+)}}"
     if empty_file:
@@ -163,7 +179,7 @@ def set_guest_home(home: str) -> None:
     SCRIPT_FILE = f"{GUEST_DIR}/proof-model-stub.json"
     LOG_FILE = f"{GUEST_DIR}/proof-model-stub.log"
     READY_FILE = f"{GUEST_DIR}/proof-model-stub.ready"
-    CLAUDE_CHOICE_DIR = f"{home}/.config/cmux/agent-auth"
+    CLAUDE_CHOICE_DIR = f"{home}/{CHOICE_UNDER_HOME}"
     LOG_COMMAND = f"cat {shlex.quote(LOG_FILE)} 2>/dev/null; true"
 
 

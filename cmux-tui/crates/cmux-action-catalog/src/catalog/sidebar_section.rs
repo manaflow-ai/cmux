@@ -595,7 +595,6 @@ pub static ACTIONS: &[Action] = &[
         group: GROUP,
         title: t("SidebarSectionActions", "action.sidebar.custom.toggle", "Toggle Custom Sidebar"),
         keywords: &["sidebar", "custom", "customize", "custom views", "my views", "section", "show", "hide", "switch", "starter"],
-        default_shortcut: Some(Shortcut { key: "b", modifiers: CTRL | OPT | CMD }),
         category: "sidebar",
         symbol: "rectangle.3.group",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,

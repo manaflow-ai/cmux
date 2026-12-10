@@ -122,6 +122,7 @@ public struct SidebarMapping {
                                 hidesHomeWorkspace: Bool = true,
                                 showsUnread: Bool = true,
                                 muted: Set<String> = [],
+                                isMuted: ((String) -> Bool)? = nil,
                                 statusLine: @escaping (String) -> String? = { _ in nil },
                                 selectedTab: @escaping (PaneModel) -> String? = { _ in nil },
                                 focusedPane: @escaping (WorkspaceModel) -> String? = { _ in nil },
@@ -154,7 +155,7 @@ public struct SidebarMapping {
         let workspaces = Array(listed.joined())
         let makes = workspaces.map { workspace in
             batch.make {
-                FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: muted.contains(workspace.id),
+                FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: isMuted?(workspace.id) ?? muted.contains(workspace.id),
                                newTabPages: isNewTabPage.map { Self.newTabPages(of: workspace, $0) } ?? newTabPages)
             }
         }

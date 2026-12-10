@@ -46,7 +46,6 @@ import Testing
     /// goes here and into ``callers``, so the names its callers pass are checked. HostedChiefRules
     /// forwards `ChiefRules.Op.path`, a typed op that HostedChiefRulesOpsTests checks.
     static let wrappers: Set<String> = [
-        "CmuxNextChiefPetWiring/WelcomeRule.swift",
         "CmuxNextChiefViews/WelcomeRule.swift",
         "CmuxNextAgentLanes/ChiefSidebar.swift",
         "CmuxNextHomeEngine/ChiefHome.swift",

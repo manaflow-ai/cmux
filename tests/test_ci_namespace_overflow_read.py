@@ -61,6 +61,16 @@ NS_JOBS: dict[str, tuple[str, ...]] = {
     "rust-workspaces.yml": ("plan",),
 }
 
+# Gate and status jobs that hold a CI secret (the App key, pool tokens, a statuses write) read the same switch, with the
+# gate label as the fleet's last resort on attempt 1 and Namespace on a re-run. Leo, 2026-12-08: "I think it's fine to
+# go to blacksmith or namespace at the least" (tests/test_ci_overflow_holds_no_secret.py keeps other vendors out).
+NS_GATE_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*github\.run_attempt == 1 "
+                            r"&& 'cmux-need-gate' \|\| 'nscloud-ubuntu-24\.04-amd64-\d+x\d+'\s*}}\s*$")
+NS_GATE_JOBS: dict[str, tuple[str, ...]] = {
+    "cmux-next-fast-gates.yml": ("resolve", "post"),
+    "pr-router.yml": ("route", "land-tier-status", "ios-fast-status", "ui-proof-status"),
+}
+
 
 def job_runs_on(text: str, job: str) -> str | None:
     body = re.search(rf"^  {re.escape(job)}:\n(.*?)(?=^  [\w-]+:\n|\Z)", text, re.S | re.M)
@@ -81,8 +91,18 @@ class LinuxOverflowNamespaceRead(unittest.TestCase):
                     self.assertRegex(runs_on, NS_SWITCH, f"{name}: job {job} must end its runs-on on "
                                      "`|| vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}`")
 
+    def test_listed_gate_jobs_read_the_gate_switch(self) -> None:
+        for name, jobs in NS_GATE_JOBS.items():
+            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            for job in jobs:
+                with self.subTest(workflow=name, job=job):
+                    runs_on = job_runs_on(text, job)
+                    self.assertIsNotNone(runs_on, f"{name}: job {job} or its runs-on is gone; update NS_GATE_JOBS")
+                    self.assertRegex(runs_on, NS_GATE_SWITCH, f"{name}: job {job} must end its runs-on on the "
+                                     "gate switch tail")
+
     def test_namespace_switch_is_read_only_where_listed(self) -> None:
-        listed = {(name, job) for name, jobs in NS_JOBS.items() for job in jobs}
+        listed = {(name, job) for table in (NS_JOBS, NS_GATE_JOBS) for name, jobs in table.items() for job in jobs}
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             text = path.read_text(encoding="utf-8")
             if "CI_GATE_LINUX" not in text:

@@ -55,6 +55,16 @@ import Testing
         #expect(NavigationPath(chiefConversation: "conv-infra", feed: feed).count == 1)
     }
 
+    @Test func theDemosMacChiefRowIsTheConversationItsMockChiefOpens() {
+        // New Message's demo seeds the Mac's rows before or after its mock Chief opens. Either way the
+        // Chief row is the mock's own conversation, so it stays the main Chief once the session has its id.
+        let feed = MacHomeFeed()
+        feed.seedNewMessageRows(macID: "mac-1")
+        #expect(feed.macChiefID == ChiefMockBackend.conversationID)
+        #expect(feed.rows?.contains { $0.id == ChiefMockBackend.conversationID && $0.kind == .chief } == true)
+        #expect(NavigationPath(chiefConversation: ChiefMockBackend.conversationID, feed: feed).isEmpty)
+    }
+
     // MARK: The top toast
 
     @Test func theToastSaysOneThingMostPressingFirst() {
