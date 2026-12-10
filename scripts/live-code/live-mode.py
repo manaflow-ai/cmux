@@ -618,9 +618,8 @@ def file_events(folder):
 
 
 def changed_sources(built, now_sources):
-    """Files that differ from what the live build compiled: (patchable, waiting). Only an existing
-    CmuxNextApp file patches in; a file of another module, a new file or a deleted one waits for
-    the optimized build that stop restarts into."""
+    """Classify edits to existing CmuxNext module files as patchable. Other modules, additions,
+    and deletions wait for the optimized build that stop restarts into."""
     patchable, waiting = [], []
     for rel in sorted(set(built) | set(now_sources)):
         was, is_ = built.get(rel), now_sources.get(rel)
