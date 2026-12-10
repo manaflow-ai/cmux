@@ -84,21 +84,29 @@ nonisolated enum AcpmuxPathPolicy {
         public var home: String? = nil
         /// Folders the user added or picked by a gesture: roots as given.
         public var granted: [String] = []
-        /// Broad folders above `~` (e.g. `/`) explicitly confirmed via "Trust folder": exact match only.
-        public var confirmedExactFolders: [String] = []
-        /// The pane's cmux workspace key (`_meta.acpmux.workspaceId`).
+        /// The pane's cmux workspace key, from the host (never the page): a local `session/new`
+        /// carries it as `_meta.acpmux.workspaceId` (``stampWorkspace(_:id:)``).
         public var workspaceID: String?
-        /// Inherited host folders; if missing after reboot, re-resolves instead of refusing.
+        /// The folders the host itself handed the page as a new chat's folder (the handshake's,
+        /// the tab's, the workspace's), as given: a `session/new` cwd equal to one that no longer
+        /// exists was never the person's pick, so it re-resolves like a missing cwd (to
+        /// ``fillCwd``, else ``agentHome``) instead of refusing the start (a reboot wipes them).
         public var inheritedCwds: [String] = []
-        /// Adopted terminal agent metadata (`_meta.acpmux.endsTerminal`).
+        /// The adopt the app seeded this pane with, when it names the terminal agent to end, from the host
+        /// (never the page): the `session/new` that adopts that conversation carries the agent as
+        /// `_meta.acpmux.endsTerminal` (``stampEndsTerminal(_:of:)``).
         public var endsTerminal: AgentPaneAdopt?
 
         public init(roots: [String], gestureRoots: [String] = [], fillCwd: String? = nil, agentHome: AgentHomeFill? = nil,
-                    home: String? = nil, granted: [String] = [], confirmedExactFolders: [String] = [],
-                    workspaceID: String? = nil, inheritedCwds: [String] = []) {
-            self.inheritedCwds = inheritedCwds; self.roots = roots; self.gestureRoots = gestureRoots
-            self.fillCwd = fillCwd; self.agentHome = agentHome; self.home = home; self.granted = granted
-            self.confirmedExactFolders = confirmedExactFolders; self.workspaceID = workspaceID
+                    home: String? = nil, granted: [String] = [], workspaceID: String? = nil, inheritedCwds: [String] = []) {
+            self.inheritedCwds = inheritedCwds
+            self.roots = roots
+            self.gestureRoots = gestureRoots
+            self.fillCwd = fillCwd
+            self.agentHome = agentHome
+            self.home = home
+            self.granted = granted
+            self.workspaceID = workspaceID
         }
     }
 
@@ -133,7 +141,6 @@ nonisolated enum AcpmuxPathPolicy {
         var context = Context(roots: scope.roots.compactMap(canonical).filter { !homeOrAbove($0) }
                                   + scope.granted.compactMap(canonical).filter { $0 == userHome || !homeOrAbove($0) },
                               gestureRoots: scope.gestureRoots.compactMap(canonical).filter { !homeOrAbove($0) },
-                              exactFolders: Set(scope.confirmedExactFolders.compactMap(canonical)),
                               home: userHome)
         // The agent-home folder is a root once it exists (a running chat may still name it).
         if let fill = scope.agentHome, let path = fill.home.path(for: fill.workspace), canonical(path) == path, !homeOrAbove(path) {
@@ -300,8 +307,6 @@ nonisolated enum AcpmuxPathPolicy {
     struct Context {
         var roots: [String]
         var gestureRoots: [String]
-        /// Explicitly confirmed broad folders matched by exact canonical equality only (never subtree).
-        var exactFolders: Set<String> = []
         /// The user's canonical home folder, if any.
         var home: String? = nil
         var changed = false
@@ -336,7 +341,6 @@ nonisolated enum AcpmuxPathPolicy {
             throw Refusal(error: .pathInvalid, requestID: nil, method: nil)
         }
         if context.roots.contains(where: { contains(root: $0, path: resolved) }) { return resolved }
-        if context.exactFolders.contains(resolved) { return resolved }
         if let root = context.gestureRoots.first(where: { contains(root: $0, path: resolved) }) {
             context.used.insert(root)
             return resolved
