@@ -4,7 +4,7 @@ import XCTest
 /// pages (so that the indicator reflects the new pages because we need to sometimes newly fetch
 /// the pages from the Mac as we move up)."
 ///
-/// Chief's conversation holds a window of at most 1,600 messages: the side far from the reader
+/// Chief's conversation holds a window of about 1,500 messages at most: the side far from the reader
 /// leaves memory and comes back as pages. The system's scroll indicator shows the place in the
 /// rows held, so it moved and changed length each time the window did. The app draws its own
 /// (`ConversationScrollKnob`), at the reader's place in the whole conversation the phone knows
@@ -84,8 +84,8 @@ class ChiefScrollKnobCase: ChiefBenchCase {
 
     /// 44 pages up (the phone knows 2,200 messages), the jump back to the newest message (the
     /// window holds the newest page again), then real flings up through the pages known, down
-    /// again, a rest and a flash; then the same flings from the top of a full window, where a
-    /// page and the trim that follows it change little of what is held. Returns each look's result.
+    /// again, a rest and a flash; then the same flings from the top of a window near its bound,
+    /// which trims its newest side as the pages land. Returns each look's result.
     @MainActor
     func tour(mode: String) throws -> [[String: Any]] {
         defer { app?.terminate() }
@@ -114,11 +114,11 @@ class ChiefScrollKnobCase: ChiefBenchCase {
             pause(2.5)
             send("end")
             shot("tour-\(mode)-\(look)")
-            // A full window: up through pages known until it holds 1,550 messages (the bench's
-            // own scroll), then real flings from its top. Two more pages take it past its 1,600,
-            // and the far side is trimmed when the scroll rests.
+            // A window near its bound: up through pages known until it holds 1,450 messages (the
+            // bench's own scroll), then real flings from its top. The second page they bring takes
+            // it past 1,500, and its newest side leaves memory under the fling.
             let held = try XCTUnwrap(try XCTUnwrap(state(), "the runner's state")["messages"] as? Int, "the messages held")
-            send("deep", ["pages": max(0, (1_550 - held) / 50)], timeout: 120)
+            send("deep", ["pages": max(0, (1_450 - held) / 50)], timeout: 120)
             pause(2)
             send("begin", ["name": "tour-far-\(mode)-\(look)", "trace": true])
             for (towardOlder, flings) in [(true, 12), (false, 6)] {

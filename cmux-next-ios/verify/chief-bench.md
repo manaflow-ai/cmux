@@ -237,7 +237,7 @@ and after.
 
 ## The scroll indicator
 
-The transcript holds a window of the conversation (at most 1,600 messages), so the system's scroll
+The transcript holds a window of the conversation (about 1,500 messages at most), so the system's scroll
 indicator shows the reader's place in the window: it jumps when a page lands and when the far side is
 trimmed, and its length is the window's, not the conversation's. The app draws its own bar
 (`ConversationScrollKnob`, on by default; the system's stays behind the developer switch
