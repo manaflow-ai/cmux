@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""NIGHTLY_TREE_MATCH says why it found no published own tree.
+"""A NEXT nightly builds the tip, never an older commit (the in-run tree, RFD 0021).
 
-Runs 48370324090 and 48382413235 (2026-12-09) logged only "no commit within the resolver's bounds has its
-own tree published" and then waited 30 min on a tree an hour from publishing: resolve-tree-pending.sh threw
-away the search's stderr (pin-cmux-tui.sh resolve-newest-published), which says what it checked and why
-nothing matched (cmux#78750). The step now warns with the search's first "error:" line and logs its tail.
+Leo, 2026-12-10: "ok in these cases i hope you're just building off the latest". NIGHTLY 48498047494 built
+928c09221117, the newest commit whose cmux-tui tree was published (NIGHTLY_TREE_MATCH), not the tip ba2183c843d9.
+resolve-tree-pending.sh now leaves the tip pending whenever its tree is not published or cannot be read: the
+bundle step installs the tip's tree if it publishes in time, else the client set the run built from the tip.
 
-This runs the real resolve-tree-pending.sh in a scratch git repo with a stub pin-cmux-tui.sh and tree-key
-script: a search that fails must surface its error line and tail; one that matches must not warn.
+This runs the real resolve-tree-pending.sh in a scratch git repo with a stub pin-cmux-tui.sh and tree-key script.
+An older published tree, a publisher that ended or is stuck, and a read failure all keep the tip pending with
+source_commit= the tip and no fallback; the older-commit search (resolve-newest-published) is never called.
+A published tip's tree is not pending (the resolver step takes the tip).
 
 Run: python3 tests/test_ci_nightly_tree_match_says_why.py (about a second; needs bash and git).
 """
@@ -23,26 +25,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/nightly-steps/resolve-tree-pending.sh"
 KEY = "a" * 40
-SOURCE = "b" * 40
+OLDER = "b" * 40
 
 PIN_STUB = """#!/usr/bin/env bash
 case "$1" in
-  verify-key) exit 1 ;;
-  tree-publisher) echo building ;;
-  resolve-newest-published)
-    if [[ "${STUB_MATCH:-}" == 1 ]]; then echo "source_commit=%s"; exit 0; fi
-    echo "searched 50 commits, 7 distinct trees" >&2
-    echo "skip c0ffee: tree not published" >&2
-    echo "error: no commit within 50 commits and 24 h has its own tree published (7 trees checked)" >&2
-    exit 1 ;;
+  verify-key) exit "${STUB_VERIFY:-1}" ;;
+  tree-publisher) echo "${STUB_PUBLISHER:-building}" ;;
+  resolve-newest-published) echo "CALLED resolve-newest-published" >&2; echo "source_commit=%s"; exit 0 ;;
   *) echo "stub: unexpected $*" >&2; exit 9 ;;
 esac
-""" % SOURCE
+""" % OLDER
 
 KEY_STUB = "print('%s')\n" % KEY
 
 
-def run_step(match: bool) -> tuple[int, str, str]:
+def run_step(**stub: str) -> tuple[int, str, str, str]:
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp) / "repo"
         (repo / "scripts/ci/nightly-steps").mkdir(parents=True)
@@ -53,34 +50,47 @@ def run_step(match: bool) -> tuple[int, str, str]:
         git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
         subprocess.run(git[:3] + ["init", "-q"], check=True)
         subprocess.run(git + ["add", "-A"], check=True)
-        subprocess.run(git + ["commit", "-qm", "tip"], check=True)
+        subprocess.run(git + ["commit", "-qm", "base"], check=True)
+        subprocess.run(git + ["commit", "-qm", "tip", "--allow-empty"], check=True)
         tip = subprocess.run(git[:3] + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
         out = Path(tmp) / "output"
         summary = Path(tmp) / "summary"
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("NIGHTLY_", "CMUX_TUI_TREE"))}
-        env.update(TIP_SHA=tip, GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(summary), GH_TOKEN="",
-                   STUB_MATCH="1" if match else "")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("NIGHTLY_", "CMUX_TUI_TREE", "STUB_"))}
+        env.update(TIP_SHA=tip, GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(summary), GH_TOKEN="", **stub)
         result = subprocess.run(["bash", "scripts/ci/nightly-steps/resolve-tree-pending.sh"], cwd=repo, env=env,
                                 capture_output=True, text=True, timeout=120)
-        return result.returncode, result.stdout + result.stderr, out.read_text() if out.exists() else ""
+        return result.returncode, result.stdout + result.stderr, out.read_text() if out.exists() else "", tip
 
 
-def test_a_failed_match_search_says_why() -> None:
-    rc, log, output = run_step(match=False)
+def assert_tip_pending(**stub: str) -> None:
+    rc, log, output, tip = run_step(**stub)
     assert rc == 0, log
-    assert ("::warning title=cmux-tui tree (NIGHTLY_TREE_MATCH)::no published own tree for any commit the resolver "
-            "searched: error: no commit within 50 commits and 24 h has its own tree published (7 trees checked)") in log, log
-    for line in ("searched 50 commits, 7 distinct trees", "skip c0ffee: tree not published"):
-        assert f"  match search: {line}" in log, (line, log)
-    assert "tree_pending=true" in output, output
+    lines = output.splitlines()
+    assert "tree_pending=true" in lines, (stub, output)
+    assert f"source_commit={tip}" in lines, (stub, output)
+    assert f"key={KEY}" in lines, (stub, output)
+    assert "fallback=" in lines, (stub, output)
+    assert OLDER not in output and "CALLED resolve-newest-published" not in log, (stub, log, output)
 
 
-def test_a_matched_search_does_not_warn() -> None:
-    rc, log, output = run_step(match=True)
+def test_an_unpublished_tip_builds_even_when_an_older_tree_is_published() -> None:
+    assert_tip_pending()
+    assert_tip_pending(NIGHTLY_TREE_MATCH="on")
+
+
+def test_a_tip_whose_publisher_ended_or_is_stuck_still_builds() -> None:
+    assert_tip_pending(STUB_PUBLISHER="ended")
+    assert_tip_pending(STUB_PUBLISHER="stuck build failed")
+
+
+def test_an_unreadable_tree_still_builds_the_tip() -> None:
+    assert_tip_pending(STUB_VERIFY="3")
+
+
+def test_a_published_tip_goes_to_the_resolver() -> None:
+    rc, log, output, _ = run_step(STUB_VERIFY="0")
     assert rc == 0, log
-    assert "NIGHTLY_TREE_MATCH)::" not in log and "match search:" not in log, log
-    assert "tree_pending=false" in output, output
-    assert SOURCE[:12] in log, log
+    assert output.splitlines() == ["tree_pending=false"], output
 
 
 def load_tests(loader, tests, pattern):

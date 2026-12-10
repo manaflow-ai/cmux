@@ -684,5 +684,6 @@ tests/test_ci_step_key_ignore.py
 tests/test_test_reds_go_timeout.py
 tests/test_test_reds_go_build_failed.py
 tests/test_ci_ui_shot_check.py
+tests/test_nightly_in_run_version_passes_require.py
 tests/test_nightly_sign_shadow_step.py
 tests/test_secret_scripts_never_trace.py

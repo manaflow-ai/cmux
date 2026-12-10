@@ -139,7 +139,8 @@ GH_HTTP_READERS = (
 # redirect's read (a signed blob URL, not the API).
 DIRECT_GITHUB = {
     "app_ffi_rescue.py": 1,
-    "base_red_excuse.py": 2,
+    # 3: the third is the controller rollup read (controller_status, cmux-infra#4369), not the GitHub API.
+    "base_red_excuse.py": 3,
     "base_red_skip.py": 1,
     "cancel_superseded_pr_runs.py": 1,
     "ci_receipt.py": 1,

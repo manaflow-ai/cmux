@@ -55,7 +55,12 @@ class AskPushGroupQuota(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn(f"nightly-next moved to {HEAD}", done.stdout)
         self.assertIn("ls-remote", calls)
-        self.assertNotIn("gh ", calls)
+        # The head is never read through the API; the only gh calls are the hand-off check's no-wait reads
+        # (nightly_next_head_handoff.py), which never wait for a reset.
+        self.assertNotIn("git/ref/heads", calls)
+        for line in calls.splitlines():
+            if line.startswith("gh "):
+                self.assertTrue(line.startswith("gh budget=0 api "), line)
         self.assertLess(took, 20)
 
     def test_the_api_fallback_never_waits_for_a_reset(self):

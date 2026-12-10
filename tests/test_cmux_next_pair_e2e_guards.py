@@ -63,8 +63,20 @@ class PairE2EGuardTests(unittest.TestCase):
         old_tab = "tab_" + "b" * 32
         public_pane = "pane_" + "c" * 32
         layout_key = "local-layout-key"
-        for selected, shown in ((new_tab, new_tab), (new_tab, old_tab), (old_tab, old_tab)):
-            with self.subTest(selected=selected, shown=shown):
+        connected = {"pane": layout_key, "connection": "connected"}
+        wrapped = {"pane": layout_key, "result": json.dumps({"connection": "connected"})}
+        cases = (
+            ("flat reply", new_tab, new_tab, connected, True),
+            ("wrapped reply", new_tab, new_tab, wrapped, True),
+            ("selected but not shown", new_tab, old_tab, connected, False),
+            ("wrong tab", old_tab, old_tab, connected, False),
+            ("wrong pane", new_tab, new_tab, dict(connected, pane="other-layout-key"), False),
+            ("RPC error", new_tab, new_tab, dict(wrapped, error="view unavailable"), False),
+            ("page error", new_tab, new_tab, dict(connected, error="page unavailable"), False),
+            ("no connection", new_tab, new_tab, {"pane": layout_key}, False),
+        )
+        for case, selected, shown, chat_reply, should_send in cases:
+            with self.subTest(case=case):
                 calls = []
                 workspaces = [{"id": "ws_existing", "panes": [{"tabs": []}]}]
 
@@ -96,7 +108,7 @@ class PairE2EGuardTests(unittest.TestCase):
                     self.assertEqual(method, "debug.agent_pane")
                     self.assertEqual(params["pane"], layout_key)
                     if params["action"] == "chat_state":
-                        return {"pane": layout_key, "result": json.dumps({"connection": "connected"})}
+                        return chat_reply
                     self.assertEqual(params["action"], "send_prompt")
                     return {"pane": layout_key, "result": {}}
 
@@ -109,7 +121,7 @@ class PairE2EGuardTests(unittest.TestCase):
                                               "palette.newAgentChat", "tab.focus"])
                 sends = [params["text"] for method, params in calls
                          if method == "debug.agent_pane" and params["action"] == "send_prompt"]
-                if selected == shown == new_tab:
+                if should_send:
                     self.assertEqual(sends, ["Reply with the single word ready."])
                     self.assertIn("NOT at rest", notes[-1])
                 else:
