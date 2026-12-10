@@ -13,17 +13,13 @@
 //! The reaper is deadline-driven: it sleeps until the earliest unattached
 //! terminal's policy is due, and is woken early when a policy changes or a
 //! view detaches. With no policy-bearing terminal it blocks indefinitely
-<<<<<<< ours
 //! (it used to tick every 15 s whether or not any policy existed). The idle
 //! freeing timer (`idle_freeing.rs`) runs on the same thread and deadline.
-=======
-//! (it used to tick every 15 s whether or not any policy existed).
 //!
 //! Unattached time counts the time the Mac slept (see [`IdleMoment`]), and
 //! the reaper's wait to a deadline is at most [`IDLE_CLOSE_SLEEP_RECHECK`]:
 //! it waits on the awake clock, which stops while the Mac sleeps, so a sleep
 //! past a policy is seen within that long of waking.
->>>>>>> theirs
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::JoinHandle;
@@ -350,17 +346,13 @@ pub fn start_idle_terminal_reaper(
         loop {
             let Some(owner) = mux.upgrade() else { break };
             let now = Instant::now();
-<<<<<<< ours
-            let (_, next) = owner.reap_idle_terminals_until_next(now);
+            let (_, next) = owner.reap_idle_terminals_until_next(now, SystemTime::now());
             // The freeing timer shares this thread and its one deadline (`idle_freeing.rs`).
             let freeing = owner.free_idle_terminals_until_next(now);
             let next = match (next, freeing) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
-=======
-            let (_, next) = owner.reap_idle_terminals_until_next(now, SystemTime::now());
->>>>>>> theirs
             drop(owner);
             let message = match next {
                 None => messages.recv().map_err(|_| RecvTimeoutError::Disconnected),

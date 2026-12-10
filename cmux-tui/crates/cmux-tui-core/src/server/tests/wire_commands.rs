@@ -704,15 +704,9 @@ fn idle_close_policy_reaps_only_unattached_terminals_past_their_deadline() {
     let writer = test_writer();
     let viewer = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let stream = writer.start_stream(&attach_overflow_json(idle)).unwrap();
-<<<<<<< ours
     mux.control_clients().attach_surface(viewer, idle, stream).unwrap();
-    assert!(mux.reap_idle_terminals(start).is_empty());
-    assert!(mux.reap_idle_terminals(start + 10 * HOUR).is_empty());
-=======
-    mux.control_clients.attach_surface(viewer, idle, stream).unwrap();
     assert!(reap(start).is_empty());
     assert!(reap(start + 10 * HOUR).is_empty());
->>>>>>> theirs
 
     // The clock starts when the last view detaches.
     mux.control_clients().remove(viewer);
