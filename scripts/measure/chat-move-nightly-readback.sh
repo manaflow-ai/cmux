@@ -15,6 +15,7 @@
 #     --artifact .build/chat-move-nightly-readback/report.tgz --timeout 2400
 #   build=VERSION  a NIGHTLY's build number (CFBundleVersion, e.g. 4612541169301): its DMG on files-next.cmux.com
 #   dmg=URL        any NIGHTLY DMG (default: the newest in the NEXT feed)
+#   local-only=1   the rig's own check, signed out (no --sign-in): make, launch, start the chat, read it local
 # Leo, 2026-11-25 (ask-af0e3bf355): "cli stuff/agents being able to toggle to and from and whatever
 # autocloud and such".
 # Prints CMV PASS/FAIL lines with ms, then the receipt (CHAT_MOVE_READBACK {json}); report.tgz holds
@@ -25,11 +26,12 @@ cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/chat-move-nightly-readback"
 rm -rf "$out" && mkdir -p "$out"
-dmg="" build=""
+dmg="" build="" local_only=""
 for arg in "$@"; do
   case "$arg" in
     dmg=https://*) dmg="${arg#dmg=}" ;;
     build=*) build="${arg#build=}" ;;
+    local-only=1) local_only=1 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -44,7 +46,7 @@ fi
 [[ "$dmg" == https://* ]] || { echo "no nightly DMG in the feed" >&2; exit 3; }
 echo "CMV host macOS $(sw_vers -productVersion) dmg $dmg"
 # A move to the Cloud needs the account: signed out, the run is the rig's (exit 3), not the product's.
-[[ -n "${CMUX_CI_SIGNIN_FILE:-}" ]] || { echo "CMV FAIL rig: no CMUX_CI_SIGNIN_FILE (send the step with --sign-in agent)"; exit 3; }
+[[ -n "$local_only" || -n "${CMUX_CI_SIGNIN_FILE:-}" ]] || { echo "CMV FAIL rig: no CMUX_CI_SIGNIN_FILE (send the step with --sign-in agent)"; exit 3; }
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/chat-move-readback.XXXXXX")"
 mkdir -p "$work/side" "$work/chat"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
@@ -54,6 +56,7 @@ cleanup() {
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "${codex_stub_pid:-}" ]] && kill "$codex_stub_pid" >/dev/null 2>&1
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -80,7 +83,7 @@ git -C "$folder" init -q && git -C "$folder" add -A \
 python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$app" --config "$config" --out "$out" \
   | sed 's/^CMR /CMV /'
 [[ ${PIPESTATUS[0]} -eq 0 ]] || exit 3
-[[ -s "$out/token-store-path" ]] || { echo "CMV FAIL rig: the copy was not signed in"; exit 3; }
+[[ -n "$local_only" || -s "$out/token-store-path" ]] || { echo "CMV FAIL rig: the copy was not signed in"; exit 3; }
 
 # Why the copy's daemon could not sign a Cloud call (run 46341796753: the copy held a token, yet `place --on cloud`
 # failed auto.unreachable in 44 ms and report.tgz kept no daemon log). The daemon mints its token with
@@ -176,14 +179,74 @@ PY
 }
 
 eval "$("$side" env "$name")"
-# The runner's acpmux names are not the copy's (run 46212427562: the CLI asked a daemon no one started).
-unset ACPMUX_HOME ACPMUX_SOCKET ACPMUX_SESSION_ID
+# The copy's CLI identity: its control socket and build key, with the runner's acpmux names unset (run 46212427562:
+# the CLI asked a daemon no one started).
+eval "$("$side" cli-env "$name")" || exit 3
+# The chat's agent, installed for the copy before its app starts (as cloud-move-matrix.sh does): a fleet Mac's runner
+# user has no Claude Code or Codex, so the copy started its chat on Chief and every move to Cloud answered "Cloud v2
+# does not run chief" (cmux-bridge acpmux.ts moves only an agent family it runs). Codex is cmux's managed runtime
+# (pinned release, SHA-256 checked), answering from the model stub on this Mac, never a real model or login.
+# Leo, 2026-12-08: always stub the model in CI.
+cli="$app/Contents/Resources/bin/cmux" harness=""
+if "$cli" acp harness install codex --json >"$out/harness-install-codex.log" 2>&1; then
+  codex_bin="$(tail -n 1 "$out/harness-install-codex.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null || true)"
+else
+  codex_bin=""; echo "CMV harness install codex refused: $(tail -n 1 "$out/harness-install-codex.log")"
+fi
+if [[ -x "$codex_bin" ]]; then
+  # A move reads and restores the Codex transcript under $HOME/.codex/sessions (cloud-ts move-git.ts), so the stub's
+  # Codex goes there unless that HOME holds a real login or config (a person's Mac), which it never touches.
+  codex_home="$work/codex-home"
+  if [[ ! -e "$HOME/.codex/auth.json" && ! -e "$HOME/.codex/config.toml" ]]; then codex_home="$HOME/.codex"; fi
+  codex_home_arg=()
+  if stub="$(python3 -I scripts/measure/codex-stub-home.py local "$codex_home" "$out" 2>"$out/codex-stub.err")"; then
+    codex_stub_pid="${stub##* }"; codex_home_arg=(--home "$codex_home")
+    echo "CMV codex stub: $stub (home $codex_home)"
+  else
+    echo "CMV codex stub refused: $(tail -n 1 "$out/codex-stub.err")"
+  fi
+  # The installed program is the codex CLI, which acpmux bridges as `codex app-server` (cloud-move-matrix.sh).
+  if "$cli" acp harness add codex --example codex --command "$codex_bin" --arg app-server ${codex_home_arg[@]+"${codex_home_arg[@]}"} --force >"$out/codex-profile.log" 2>&1; then
+    harness=codex; echo "CMV harness codex: $codex_bin"
+  else
+    echo "CMV codex profile refused: $(tail -n 1 "$out/codex-profile.log")"
+  fi
+fi
 "$side" launch "$name" -- --skip-onboarding >&2 || exit 3
-signin_diag before
-python3 scripts/measure/chat-move-nightly-readback.py --app "$app" --folder "$folder" --dmg "$dmg" --out "$out" \
-  --control-socket "$("$side" socket "$name")" 2>&1 | tee "$out/run.log"
-status=${PIPESTATUS[0]}
-[[ $status -eq 0 ]] || signin_diag after
+# Fail fast when the bundled CLI can't reach the copy's daemon. Exit 2 is the step's environment (rig); exit 1, the
+# copy's own app or acpmux, goes on so the readback names it as the product's.
+ready=0; "$side" agents-ready "$name" --timeout 120 2>&1 | tee "$out/agents-ready.log" >&2 || ready=${PIPESTATUS[0]}
+if [[ "$ready" == 2 ]]; then
+  echo "CMV FAIL rig: the copy's CLI dials a daemon the copy did not start: $(tail -n 1 "$out/agents-ready.log")" | tee "$out/run.log"
+  status=3
+else
+  signin_diag before
+  python3 scripts/measure/chat-move-nightly-readback.py --app "$app" --folder "$folder" --dmg "$dmg" --out "$out" \
+    --control-socket "$("$side" socket "$name")" ${local_only:+--local-only} ${harness:+--harness "$harness"} \
+    2>&1 | tee "$out/run.log"
+  status=${PIPESTATUS[0]}
+  # A turn the CI host's Claude route refused (no free account: run 47746637205, "The selected Claude model route is
+  # unavailable", chat.turn_failed) says nothing about the move: retry once after a backoff, then report it as the rig's
+  # (exit 3, "infra: model route"), never as a product red.
+  if [[ $status -ne 0 ]] && grep -q 'selected Claude model route is unavailable' "$out/run.log"; then
+    echo "CMV retry: the Claude model route was unavailable; once more after 90 s" | tee -a "$out/run.log"
+    sleep 90
+    cp "$out/run.log" "$out/run-first-try.log"
+    python3 scripts/measure/chat-move-nightly-readback.py --app "$app" --folder "$folder" --dmg "$dmg" --out "$out" \
+      --control-socket "$("$side" socket "$name")" ${local_only:+--local-only} ${harness:+--harness "$harness"} \
+      2>&1 | tee "$out/run.log"
+    status=${PIPESTATUS[0]}
+    if [[ $status -ne 0 ]] && grep -q 'selected Claude model route is unavailable' "$out/run.log"; then
+      echo "CMV FAIL infra: model route (the CI host's Claude route had no account twice; no product result)" | tee -a "$out/run.log"
+      status=3
+    fi
+  fi
+  [[ $status -eq 0 ]] || signin_diag after
+fi
+# The copy's own output: why its daemon or a chat did not start (side-instance.sh logs).
+if [[ "$status" != 0 ]]; then
+  while IFS= read -r log; do [[ -f "$log" ]] && tail -n 400 "$log" >"$out/$(basename "$log")"; done < <("$side" logs "$name")
+fi
 # The zstd level each link class learned across these moves (cmux#65737): the copy's acpmux keeps it
 # in its own home (~/.acpmux/builds/<side bundle>), and the next move over that class starts there.
 learned=0

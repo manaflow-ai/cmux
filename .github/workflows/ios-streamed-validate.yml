@@ -24,6 +24,13 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ios-streamed-validate
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   validate:
     # The dev bundle, dogfood login, and agent OAuth token belong only to this
     # branch-restricted environment. The workflow file alone is not a branch
@@ -56,6 +63,7 @@ jobs:
       RESEND_API_KEY: "ci-dummy"
       CMUX_FEEDBACK_FROM_EMAIL: "ci@cmux.com"
       CMUX_FEEDBACK_RATE_LIMIT_ID: "ci-dummy"
+    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -82,6 +90,12 @@ jobs:
         # use); fall back to a local build only if the prebuilt is unavailable.
         run: ./scripts/download-prebuilt-ghosttykit.sh || ./scripts/ensure-ghosttykit.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The cmux-next web bundles the Mac app build makes need bun 1.4.4 or
       # newer; the runner's own bun is older, so pin it as nightly.yml does.
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
@@ -101,29 +115,34 @@ jobs:
         run: |
           set -euo pipefail
           command -v bun >/dev/null 2>&1 || curl -fsSL https://bun.sh/install | bash
-          command -v postgres >/dev/null 2>&1 || brew install postgresql@16 || true
+          # Homebrew only for a user who owns it: fleet Macs run CI as separate users (tests/test_ci_workflow_fleet_mac_brew.py).
+          brew_own() { [ -w "$(brew --prefix 2>/dev/null)/Cellar" ]; }  # this user owns Homebrew (GitHub-hosted: yes)
+          command -v postgres >/dev/null 2>&1 || { brew_own && brew install postgresql@16; } || true
           # idb_companion lives in the facebook/fb tap, not core (bare
           # "idb-companion" => "No available formula"). The python `idb` client
           # auto-spawns it from the hardcoded /usr/local/bin/idb_companion, but
           # arm64 brew installs to /opt/homebrew/bin, so symlink it there.
-          command -v idb_companion >/dev/null 2>&1 || brew install facebook/fb/idb-companion || true
+          command -v idb_companion >/dev/null 2>&1 || { brew_own && brew install facebook/fb/idb-companion; } || true
           COMP="$(command -v idb_companion || true)"
           if [ -n "$COMP" ] && [ ! -e /usr/local/bin/idb_companion ]; then
             sudo mkdir -p /usr/local/bin && sudo ln -sf "$COMP" /usr/local/bin/idb_companion || \
               { mkdir -p /usr/local/bin && ln -sf "$COMP" /usr/local/bin/idb_companion; } || true
           fi
           echo "idb_companion: ${COMP:-<not found>} ; /usr/local/bin symlink: $(ls -l /usr/local/bin/idb_companion 2>/dev/null || echo none)"
-          # fb-idb (the `idb` CLI, requires-python >=3.10) goes into a dedicated venv on the fleet's
-          # pinned Python (3.15: cmuxterm-hq scripts/lib/pinned-python, ~/.local/bin/python3.15), and
-          # that venv's bin goes on PATH for later steps, so `idb` resolves the same on every host.
-          IDB_PY="$HOME/.local/bin/python3.15"
-          [ -x "$IDB_PY" ] || IDB_PY="$(command -v python3.15 || true)"
+          # fb-idb (the `idb` CLI, requires-python >=3.10) goes into a dedicated venv on a Python 3.15 picked
+          # at run time: the first python3.15 on PATH, else uv's (`uv python find` also finds one uv installed
+          # earlier), else Homebrew's. No home folder's interpreter path is named (tests/test_hook_python.py).
+          # That venv's bin goes on PATH for later steps, so `idb` resolves the same on every host.
+          IDB_PY="$(command -v python3.15 || true)"
           if [ -z "$IDB_PY" ] && command -v uv >/dev/null 2>&1; then
             uv python install 3.15 >/dev/null 2>&1 || true
             IDB_PY="$(uv python find 3.15 2>/dev/null || true)"
           fi
-          [ -n "$IDB_PY" ] || { brew install python@3.15 || true; IDB_PY="$(brew --prefix python@3.15 2>/dev/null)/bin/python3.15"; }
+          [ -n "$IDB_PY" ] || { { brew_own && brew install python@3.15; } || true; IDB_PY="$(brew --prefix python@3.15 2>/dev/null)/bin/python3.15"; }
           [ -x "$IDB_PY" ] || IDB_PY="python3"
+          # Its real file, links resolved: a venv made through a linked python looks for the standard library beside
+          # the link and dies with "No module named 'encodings'".
+          IDB_PY="$("$IDB_PY" -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$(command -v "$IDB_PY")")"
           echo "using python for fb-idb: $IDB_PY ($($IDB_PY --version 2>&1))"
           "$IDB_PY" -m venv /tmp/idbvenv
           /tmp/idbvenv/bin/pip install --quiet --upgrade pip
@@ -316,8 +335,8 @@ jobs:
           # workspace shells (and the agents they run) inherit it.
           # No team login or other model route left in the GUI environment from an
           # earlier job on a reused runner: the stub run sends only its throwaway login.
-          for key in CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL \
-            CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX ANTHROPIC_CUSTOM_HEADERS; do
+          for key in CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_CUSTOM_HEADERS \
+            CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX ANTHROPIC_BASE_URL; do  # no-llm-ok: clears any model route before the stub run
             launchctl unsetenv "$key" 2>/dev/null || true
           done
           # The shared model stub on loopback, for as long as this step runs.
@@ -331,7 +350,7 @@ jobs:
           [ -s "$STUB_DIR/ready.json" ] || { echo "::error::the model stub did not start ($(command -v python3))"; cat "$STUB_DIR/out.txt"; exit 1; }
           STUB_URL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["url"])' "$STUB_DIR/ready.json")"
           echo "model stub on $STUB_URL"
-          launchctl setenv ANTHROPIC_BASE_URL "$STUB_URL"
+          launchctl setenv ANTHROPIC_BASE_URL "$STUB_URL"  # no-llm-ok: the local model stub on loopback
           # A throwaway bearer login: Claude Code signs in without the team's login.
           STUB_LOGIN="stub-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
           launchctl setenv ANTHROPIC_AUTH_TOKEN "$STUB_LOGIN"
@@ -402,7 +421,7 @@ jobs:
           rm -f "$HOME/.secrets/cmuxterm-dev.env"
           rmdir "$HOME/.secrets" 2>/dev/null || true
           launchctl unsetenv CLAUDE_CODE_OAUTH_TOKEN 2>/dev/null || true
-          launchctl unsetenv ANTHROPIC_BASE_URL 2>/dev/null || true
+          launchctl unsetenv ANTHROPIC_BASE_URL 2>/dev/null || true  # no-llm-ok: removes the stub route
           launchctl unsetenv ANTHROPIC_AUTH_TOKEN 2>/dev/null || true
           launchctl unsetenv ANTHROPIC_API_KEY 2>/dev/null || true
           # The model stub this job started (its own pid, recorded at start).

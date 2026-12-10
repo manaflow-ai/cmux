@@ -4,6 +4,22 @@
 use super::*;
 use crate::hub::page_replies;
 
+pub(super) async fn dispatch(
+    hub: &Arc<Hub>,
+    method: &str,
+    params: &Value,
+    caller: Option<&str>,
+) -> Result<Value, RpcError> {
+    // Wait without occupying a blocking thread. Queued reads of the same page can use
+    // the cached reply while the log stays unchanged.
+    let _read = if method == method::MUX_EVENTS {
+        hub.page_replies.read_slot(&page_replies::key(params)).await
+    } else {
+        None
+    };
+    crate::qos::off_worker(|| handle(hub, method, params, caller))
+}
+
 pub(super) fn handle(
     hub: &Arc<Hub>,
     m: &str,
@@ -32,6 +48,22 @@ pub(super) fn handle(
             "sinceSeen cannot be combined with afterSeq, beforeSeq, promptIndex, or turnOpener",
         ));
     }
+    // A window of the newest turns (`turns`), and the window before one (`cursor`).
+    let turns = params.get("turns").and_then(Value::as_u64);
+    let cursor = match params.get("cursor") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(window_cursor(v)?),
+    };
+    if cursor.is_some() && turns.is_none() {
+        return Err(RpcError::invalid_params("cursor needs turns"));
+    }
+    if turns.is_some()
+        && (since_seen || explicit_after.is_some() || before.is_some() || prompt_index)
+    {
+        return Err(RpcError::invalid_params(
+            "turns cannot be combined with sinceSeen, afterSeq, beforeSeq, or promptIndex",
+        ));
+    }
     let mut after = explicit_after.unwrap_or(0);
     let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(5000) as usize;
     let max_bytes = Some(crate::hub::page_bytes(params));
@@ -52,7 +84,9 @@ pub(super) fn handle(
         .matching(pattern)
         // The phone's pages: a tool call past it goes with its output cut, marked with the
         // record's size and seq, and is read whole on the person's tap (`hub/tool_output_cut.rs`).
-        .cutting_tool_output(tool_output_max(params));
+        .cutting_tool_output(tool_output_max(params))
+        // The phone's pages: a streamed reply's chunks go joined (`hub/chunk_join.rs`).
+        .joining_chunks(joins_chunks(params));
     // After a hard stop the log runs ahead of the saved session until the chat's log loads: a
     // client reading the records it missed (its own cursor, a lag's resync) asks past the saved
     // `lastSeq`, and was refused as `cursor_future`, so its hole stayed.
@@ -89,15 +123,16 @@ pub(super) fn handle(
     }
     // The same ask of an unchanged log is answered as it was (`hub/page_replies.rs`): an app
     // asks for a chat's newest page again and again while nothing is appended.
-    let kept = (!since_seen
-        && caller.is_none()
-        && max_bytes.is_some_and(|b| b <= page_replies::MAX_PAGE_BYTES))
-    .then(|| hub.page_log_stamp(&s.id))
-    .flatten()
-    .map(|stamp| (page_replies::key(params), stamp));
+    let kept = (!since_seen && max_bytes.is_some_and(|b| b <= page_replies::MAX_PAGE_BYTES))
+        .then(|| hub.page_log_stamp(&s.id))
+        .flatten()
+        .map(|stamp| (page_replies::key(params), stamp));
     if let Some((key, stamp)) = &kept
         && let Some(reply) = hub.page_replies.get(&s.id, key, last, *stamp)
     {
+        if !prompt_index {
+            hub.lane_report_event_page_read(caller, &s.id, &reply);
+        }
         return Ok(reply);
     }
     // The prompt index (`Hub::prompt_index`): the newest prompts before `beforeSeq`, cut short,
@@ -106,8 +141,9 @@ pub(super) fn handle(
     // `promptIndex` as nothing and answers the bounded page the pane also asks for. Kept while the
     // log is unchanged, as the other pages are: no prompt reads as live state.
     if prompt_index {
+        let include_replies = params.get("includeReplies").and_then(Value::as_bool).unwrap_or(true);
         let page = hub
-            .prompt_index(&s.id, before, limit, max_bytes)
+            .prompt_index_with_options(&s.id, before, limit, max_bytes, include_replies)
             .map_err(|e| RpcError::internal(e.to_string()))?;
         let through = newest_seq(&page.events);
         let keep = kept.filter(|(_, stamp)| {
@@ -120,6 +156,38 @@ pub(super) fn handle(
             "pageThrough": through,
             "createdAt": created,
         });
+        if let Some((key, stamp)) = keep {
+            hub.page_replies.put(&s.id, key, last, stamp, reply.clone());
+        }
+        return Ok(reply);
+    }
+    if let Some(turns) = turns {
+        let turns = usize::try_from(turns).unwrap_or(usize::MAX);
+        let window = hub
+            .turn_window(&s.id, cursor, turns, limit, max_bytes, &filter)
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        let page = window.page;
+        // A window from the log's end holds to it; an older one to its own newest record.
+        let through = if cursor.is_none() { last } else { newest_seq(&page.events) };
+        let opener = if turn_opener { turn_opener::turn_opener(hub, &s.id, &page) } else { None };
+        hub.lane_report_events_read(caller, &s.id, &page.events);
+        let keep = kept.filter(|(_, stamp)| {
+            page_replies::keepable(&page.events)
+                && s.read_meta(|m| m.last_seq) == last
+                && hub.page_log_stamp(&s.id) == Some(*stamp)
+        });
+        let mut reply = json!({
+            "events": values(&s.id, page.events),
+            "hasMore": page.has_more,
+            "lastSeq": last,
+            "pageThrough": through,
+            "createdAt": created,
+            "turns": window.turns,
+            "cursor": window.before.map(window_cursor_text),
+        });
+        if turn_opener && let Some(object) = reply.as_object_mut() {
+            object.insert("turnOpener".to_owned(), json!(opener));
+        }
         if let Some((key, stamp)) = keep {
             hub.page_replies.put(&s.id, key, last, stamp, reply.clone());
         }
@@ -181,6 +249,25 @@ pub(super) fn handle(
         hub.page_replies.put(&s.id, key, last, stamp, reply.clone());
     }
     Ok(reply)
+}
+
+/// A window's `cursor` as the reply carries it: opaque to a client, which only sends it back.
+pub(super) fn window_cursor_text(before: u64) -> String {
+    format!("w1.{before}")
+}
+
+/// The seq a window `cursor` names: the next window holds the turns before it.
+pub(super) fn window_cursor(v: &Value) -> Result<u64, RpcError> {
+    v.as_str()
+        .and_then(|s| s.strip_prefix("w1."))
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|seq| *seq > 0)
+        .ok_or_else(|| RpcError::invalid_params("cursor is not one a window reply gave"))
+}
+
+/// `joinChunks`: a newest-first page joins each run of a streamed reply's chunks into one record.
+pub(super) fn joins_chunks(params: &Value) -> bool {
+    params.get("joinChunks").and_then(Value::as_bool) == Some(true)
 }
 
 /// `toolOutputMaxBytes`: the most bytes a tool call record goes whole with (none: every one).

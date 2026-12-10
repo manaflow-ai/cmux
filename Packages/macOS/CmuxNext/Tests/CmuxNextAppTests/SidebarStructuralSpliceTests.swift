@@ -98,7 +98,7 @@ struct SidebarStructuralSpliceTests {
     @Test(arguments: [[0, 1], [3, 4, 5], [0, 13], [10, 12], [2, 11, 14]])
     func aBatchShowsTheFullLayout(at indices: [Int]) {
         for byComputer in [false, true] {
-            let h = Insert.make(10, extra: Close.extra(), groupsByComputer: byComputer)
+            let h = Insert.make(10, extra: Close.extra(), groupsByComputer: byComputer, foldsDone: true)
             defer { h.window.close() }
             var nodes = Self.adding(indices, to: h.rows)
             Close.set(h, nodes)
@@ -118,13 +118,13 @@ struct SidebarStructuralSpliceTests {
         let ws = { (id: String) in SidebarNode.workspace(SidebarWorkspace(id: WorkspaceID(id), title: id)) }
         let (a, b, c, d, e) = (ws("a"), ws("b"), ws("c"), ws("d"), ws("e"))
         let s = { (nodes: [SidebarNode]) in Insert.sections(nodes) }
-        #expect(SidebarSection.looseEdits(from: s([a, b, c]), to: s([d, a, e, b, c]))?.first?.inserted == [0, 2])
-        #expect(SidebarSection.looseEdits(from: s([a, b, c, d]), to: s([b, d]))?.first?.removed == [0, 2])
-        #expect(SidebarSection.looseEdits(from: s([a, b, c]), to: s([e, b, d]))?.first.map { [$0.removed, $0.inserted] } == [[0, 2], [0, 2]])
+        #expect(SidebarSection.looseEdits(.init(from: s([a, b, c]), to: s([d, a, e, b, c])))?.first?.inserted == [0, 2])
+        #expect(SidebarSection.looseEdits(.init(from: s([a, b, c, d]), to: s([b, d])))?.first?.removed == [0, 2])
+        #expect(SidebarSection.looseEdits(.init(from: s([a, b, c]), to: s([e, b, d])))?.first.map { [$0.removed, $0.inserted] } == [[0, 2], [0, 2]])
         // An order change, or a row closed and added back in the same list, is no batch.
-        #expect(SidebarSection.looseEdits(from: s([a, b, c]), to: s([c, b, a])) == nil)
-        #expect(SidebarSection.looseEdits(from: s([a, b, c]), to: s([b, c, a, d])) == nil)
-        #expect(SidebarSection.looseEdits(from: s([a, b]), to: s([a, b])) == nil)
+        #expect(SidebarSection.looseEdits(.init(from: s([a, b, c]), to: s([c, b, a]))) == nil)
+        #expect(SidebarSection.looseEdits(.init(from: s([a, b, c]), to: s([b, c, a, d]))) == nil)
+        #expect(SidebarSection.looseEdits(.init(from: s([a, b]), to: s([a, b]))) == nil)
     }
 
     /// The session tree's agents' states alone (a lane's turn starting or ending) draw no row unless a folded parent

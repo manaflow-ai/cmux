@@ -92,8 +92,8 @@ listed="$(printf '%s\n' "${exports[@]}")"
 while IFS= read -r line; do
   [[ -n "$line" ]] || continue
   path="${line:3}"
-  grep -qxF -- "$path" <<<"$listed" && continue
-  grep -qxF -- "$line" <<<"$dirty_before" && [[ ! "$path" -nt "$marker" ]] && continue
+  grep -qxF -- "$path" < <(printf '%s\n' "$listed") && continue
+  grep -qxF -- "$line" < <(printf '%s\n' "$dirty_before") && [[ ! "$path" -nt "$marker" ]] && continue
   echo "::error::the settings export wrote $path, which regenerate-settings-exports.sh does not list" >&2; exit 1
 done < <(git status --porcelain --untracked-files=all -- docs/mdm schemas/settings)
 for file in "${exports[@]}"; do

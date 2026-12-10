@@ -71,18 +71,24 @@ import Testing
         let registry = ActionRegistry.standard()
         let bar = MainMenu.make(registry: registry)
         // The audit counts the rows a menu shows. An alternate (Edit's Opt-Shift-Cmd-V Paste and
-        // Match Style, #27619) takes its primary's row while Option is held, so it adds none.
+        // Match Style, #27619) takes its primary's row while Option is held, so it adds none; a hidden item (a palette-only
+        // action's key holder, ``ActionID/isPaletteOnly``) shows none.
         let counts = ActionMainMenu.allCases.reduce(into: [ActionMainMenu: Int]()) { result, menu in
-            result[menu] = Self.topMenu(menu, in: bar)?.items.filter { !$0.isSeparatorItem && !$0.isAlternate }.count ?? 0
+            result[menu] = Self.topMenu(menu, in: bar)?.items.filter { !$0.isSeparatorItem && !$0.isAlternate && !$0.isHidden }.count ?? 0
         }
-        // Install an Earlier Nightly… (Leo 2026-11-02); Customize… beside Settings… (#43304, Leo 2026-11-15); one Quit
-        // (CMUX-630, Leo 2026-11-15); Set Up cmux… (#46793, Leo 2026-11-18).
-        #expect(counts[.app] == 11)
-        #expect(counts[.file] == 16) // Screen Sharing, beside Connect to Machine… and Add Device…
+        // Install an Earlier Nightly… (Leo 2026-11-02); one Quit (CMUX-630, Leo 2026-11-15). Customize… and Set Up cmux…
+        // are palette rows only (Lucas 2026-12-09).
+        #expect(counts[.app] == 9)
+        // New Terminal Tab (`newSurface`, Leo #60727). Screen Sharing's File item is hidden: it is palette-only (Lawrence 2026-12-07).
+        #expect(counts[.file] == 16)
         #expect(counts[.edit] == 7)
-        #expect(counts[.view] == 10) // the right sidebar and Feed rows left with #41025
+        // The right sidebar and Feed rows left with #41025; Split Right and Split Down (Leo #60854);
+        // Toggle Right Dock (⌥⌘B) directly beneath Toggle Left Sidebar (#74660).
+        #expect(counts[.view] == 13)
         #expect(counts[.server] == 2)
-        #expect(counts[.window] == 13) // Merge All Windows (Leo 2026-10-29); New / Previous / Next Space (2026-11-15)
+        // Merge All Windows (Leo 2026-10-29); New / Previous / Next Space (2026-11-15); Go to Longest-Waiting Agent and
+        // Allow and Go to Next Waiting Agent (`agent.triage.next`, `agent.triage.answer`, Leo #63099).
+        #expect(counts[.window] == 15)
         #expect(counts[.help] == 5)
     }
 

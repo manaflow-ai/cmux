@@ -335,9 +335,11 @@ out = pathlib.Path({SETTINGS_SWIFT!r})
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text('let settingKeys = [\\n' + ''.join(f'    "{{k}}",\\n' for k in keys) + ']\\n')
 """
-# Stands for regenerate-settings-exports.sh, which only a Mac runs: in this fixture each side's commit ran it,
-# the merge never does.
-MAC_EXPORTER = """import json, pathlib
+# Stands for export-settings-linux.sh (python3, any host): each side's commit ran it, and regenerate --merge reruns
+# it on the merged sources. A file `undecided` stands for its exit 2 (a Swift shape it cannot read): nothing written.
+EXPORTER = """import json, pathlib, sys
+if pathlib.Path('undecided').exists():
+    sys.exit(2)
 keys = sorted(p.stem for p in pathlib.Path('settings-sources').glob('*.key'))
 def write(path, text):
     pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -362,8 +364,9 @@ class SettingsKeysFromBothSidesTests(unittest.TestCase):
     never runs when a merge stops on a hand-written conflict and is finished with `git commit`.
 
     The detector: a merge of two sides that each add a different settings key keeps both keys in every output,
-    after `regenerate --merge` and with no regenerate at all, and an old `driver = true` clone fails regenerate
-    naming the file that lost base's rows."""
+    after `regenerate --merge` and with no regenerate at all; regenerate rebuilds every settings export on any host
+    (export-settings-linux.sh since 2026-12-08), so even an old `driver = true` clone ends with every key, and an
+    export that cannot decide (exit 2) fails regenerate naming each file that lost base's rows."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="generated-merge-keys-"))
@@ -382,7 +385,7 @@ class SettingsKeysFromBothSidesTests(unittest.TestCase):
                 {"id": "settings-sources", "generator": "gen_swift.py", "outputs": [SETTINGS_SWIFT],
                  "status": "committed"}]}))
         (self.repo / "gen_swift.py").write_text(SWIFT_GENERATOR)
-        (self.repo / "mac_export.py").write_text(MAC_EXPORTER)
+        (self.repo / "settings_export.py").write_text(EXPORTER)
         (self.repo / "notes.txt").write_text("base\n")
         self.git("init", "-q", "-b", "main")
         self.add_keys("aaa.first", "zzz.last")
@@ -390,7 +393,8 @@ class SettingsKeysFromBothSidesTests(unittest.TestCase):
         self.addCleanup(lambda: (generated_merge.REGENERATE.clear(), generated_merge.REGENERATE.update(saved)))
         generated_merge.REGENERATE.clear()
         generated_merge.REGENERATE["settings-sources"] = generated_merge.here((sys.executable, "gen_swift.py"))
-        generated_merge.REGENERATE["docs/mdm/com.manaflow.cmux.json"] = generated_merge.autofix("mac_export.py")
+        generated_merge.REGENERATE["docs/mdm/com.manaflow.cmux.json"] = generated_merge.here(
+            (sys.executable, "settings_export.py"))
 
     def drivers(self, *, old: bool):
         """The drivers scripts/install-git-hooks.sh registers, or (OLD) the `true` every clone had before."""
@@ -409,7 +413,7 @@ class SettingsKeysFromBothSidesTests(unittest.TestCase):
             (self.repo / "settings-sources" / f"{key}.key").write_text(key + "\n")
         if notes is not None:
             (self.repo / "notes.txt").write_text(notes)
-        for script in ("gen_swift.py", "mac_export.py"):  # a Mac commit: every output rebuilt
+        for script in ("gen_swift.py", "settings_export.py"):  # every output rebuilt
             subprocess.run([sys.executable, script], cwd=self.repo, check=True)
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "add " + " ".join(keys))
@@ -460,18 +464,33 @@ class SettingsKeysFromBothSidesTests(unittest.TestCase):
         code, err = self.regenerate()
         self.assertEqual(code, 0, err)
 
-    def test_an_old_keep_ours_clone_fails_regenerate_naming_the_file(self):
+    def test_an_old_keep_ours_clone_gets_every_key_back_from_the_rebuild(self):
+        """The settings exports are rebuilt on any host now, so even a clone whose drivers keep one side ends
+        the merge with base's keys: regenerate --merge reruns the export on the merged sources."""
         self.drivers(old=True)
         self.branches(conflict=False)
         merged = self.git("merge", "--no-edit", "main", check=False)
         self.assertEqual(merged.returncode, 0, merged.stdout + merged.stderr)
         self.assertNotIn("appearance.twoTone", (self.repo / "schemas/settings/settings-schema.json").read_text())
         code, err = self.regenerate()
+        self.assertEqual(code, 0, err)
+        self.assert_both_keys("after regenerate --merge")
+
+    def test_an_export_that_cannot_decide_fails_regenerate_naming_the_dropped_rows(self):
+        """export-settings-linux.sh's exit 2 leaves the merge's copy: regenerate --merge must not count the family
+        rebuilt, so a copy that kept one side is named instead of passed (the catch-up then pushes nothing)."""
+        self.drivers(old=True)
+        self.branches(conflict=False)
+        merged = self.git("merge", "--no-edit", "main", check=False)
+        self.assertEqual(merged.returncode, 0, merged.stdout + merged.stderr)
+        (self.repo / "undecided").write_text("")
+        code, err = self.regenerate()
         self.assertEqual(code, 1)
+        self.assertIn("settings_export.py` exited 2", err)
         for path in SETTINGS_EXPORTS:
             self.assertIn(f"{path}: the merge dropped", err)
         self.assertIn("appearance.twoTone", err)
-        self.assertNotIn(SETTINGS_SWIFT, err)  # regenerate rebuilt that one from the merged sources
+        self.assertNotIn(SETTINGS_SWIFT, err)  # its own rebuild succeeded
         self.assertIn("appearance.twoTone", (self.repo / SETTINGS_SWIFT).read_text())
 
 

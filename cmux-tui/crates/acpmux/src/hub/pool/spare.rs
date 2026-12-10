@@ -237,12 +237,25 @@ impl Hub {
     /// `who` start it (`spare_guard.rs`). Returns whether it was wanted.
     async fn spare_want(self: &Arc<Self>, r: Remembered, who: Start) -> bool {
         let Remembered { harness, preset, cwd, model, .. } = r;
-        match self
-            .pool_spec_in(Some(harness.clone()), preset, cwd, Some(model), &PrewarmShape::default())
-            .await
+        let shape = if dirs::home_dir()
+            .is_some_and(|home| super::reserved::is_home_chat_folder(&home, &cwd))
         {
+            PrewarmShape {
+                claude_auth: lock(&self.pool.reserved_claude_auth).clone(),
+                ..PrewarmShape::default()
+            }
+        } else {
+            PrewarmShape::default()
+        };
+        match self.pool_spec_in(Some(harness.clone()), preset, cwd, Some(model), &shape).await {
             Ok(spec) if self.spare_admit(&spec.key, who) => {
-                self.pool_want(Role::Spare, spec).await;
+                // A person's new session wants its spare again: one refill per session, paced
+                // by them, never a loop of the daemon's own (`breaker.rs` `admit_paced`).
+                if who == Start::Used {
+                    self.pool_want_paced(Role::Spare, spec).await;
+                } else {
+                    self.pool_want(Role::Spare, spec).await;
+                }
                 true
             }
             Ok(_) => false,
@@ -294,6 +307,7 @@ impl Hub {
         folder: &Path,
         reserved: &PoolKey,
         given: Vec<super::reserved::HomeShape>,
+        claude_auth: &std::collections::BTreeMap<String, String>,
     ) -> Vec<PoolKey> {
         if !self.spare_enabled().await {
             return Vec::new();
@@ -305,6 +319,7 @@ impl Hub {
         })
         .await
         .unwrap_or_default();
+        let shape = PrewarmShape { claude_auth: claude_auth.clone(), ..PrewarmShape::default() };
         let mut wanted = Vec::new();
         for r in recent(&list, now_ms()).into_iter().filter(|r| r.cwd == folder) {
             let Remembered { harness, preset, cwd, model, .. } = r;
@@ -314,16 +329,7 @@ impl Hub {
                 tracing::debug!(%harness, "no personal spare: its model probe failed here");
                 continue;
             }
-            match self
-                .pool_spec_in(
-                    Some(harness.clone()),
-                    preset,
-                    cwd,
-                    Some(model),
-                    &PrewarmShape::default(),
-                )
-                .await
-            {
+            match self.pool_spec_in(Some(harness.clone()), preset, cwd, Some(model), &shape).await {
                 Ok(spec) if &spec.key == reserved => {}
                 Ok(spec) if !self.spare_admit(&spec.key, Start::Auto) => {}
                 Ok(spec) => {

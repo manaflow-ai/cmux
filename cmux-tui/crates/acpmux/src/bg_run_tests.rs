@@ -43,6 +43,18 @@ fn a_tasks_outcome_is_one_line_and_a_status() {
     assert_eq!(killed, ("Background command killed: x (signal 9)".to_owned(), "failed"));
     assert_eq!(view(json!({"state": "stopped", "command": "x"})).1, "failed");
     assert_eq!(view(json!({"state": "lost", "command": "x"})).1, "failed");
+    // An exit 0 whose last stage is an echo says its exit may not be the command's own.
+    let masked = view(json!({"state": "exited", "exitCode": 0,
+        "command": "cmux-ci test -- x > log 2>&1; echo \"cmux-ci exit $?\" >> log"}));
+    assert_eq!(
+        masked.0,
+        "Background command finished: cmux-ci test -- x > log 2>&1; echo \"cmux-ci exit $?\" >> log (exit 0; this command's exit may not be its own: last stage is echo)"
+    );
+    assert_eq!(masked.1, "ok");
+    // A failed exit is already a failure; a resultLine task prints its own outcome.
+    let failed = view(json!({"state": "exited", "exitCode": 1, "command": "make || true"}));
+    assert_eq!(failed.0, "Background command finished: make || true (exit 1)");
+    assert_eq!(exit_warning(&json!({"command": "make || true", "resultLine": true})), None);
     let long = label(None, &"a".repeat(500));
     assert_eq!(long.chars().count(), LABEL_MAX);
     assert!(long.ends_with('…'));

@@ -212,6 +212,7 @@ pub(super) const EXCLUDED: &[(&str, &str)] = &[
     ("cloud.machine.chat_access", CLOUD_API_REASON),
     ("cloud.machine.io", CLOUD_API_REASON),
     ("cloud.machine.share_chat", CLOUD_API_REASON),
+    ("cloud.machine.chat_secrets", CLOUD_API_REASON),
     ("cloud.machine.chief_start", CLOUD_API_REASON),
     ("cloud.machine.chief_resize", CLOUD_API_REASON),
     ("cloud.machine.setup_desktop", CLOUD_API_REASON),
@@ -233,6 +234,7 @@ pub(super) const EXCLUDED: &[(&str, &str)] = &[
     ("cloud.owner.harness_login_copy", CLOUD_API_REASON),
     ("cloud.owner.slack", CLOUD_API_REASON),
     ("cloud.owner.slack_awake", CLOUD_API_REASON),
+    ("cloud.owner.account", CLOUD_API_REASON),
     ("cloud.owner.turn_checkpoint", CLOUD_API_REASON),
     ("cloud.owner.turn_rewind", CLOUD_API_REASON),
     ("cloud.owner.turns", CLOUD_API_REASON),
@@ -571,7 +573,8 @@ impl V2Tool {
             text.push_str(
                 " Lists this Mac's workspaces, then each connected Cloud machine's (from the cmux \
                  app), marked origin cloud with machine_id, machine_name and target \
-                 machine:<id>; pass machine to list one Cloud machine's. A Cloud workspace is \
+                 machine:<id>; pass machine to list one Cloud machine's. The pinned argument \
+                 keeps only rows with that sidebar pin state. A Cloud workspace is \
                  named by machine_id and id together: machines made from one image share ids.",
             );
         }

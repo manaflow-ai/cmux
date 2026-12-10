@@ -1,0 +1,14 @@
+{
+  "id": "terminal-composer-empty-return",
+  "title": "With nothing typed, the terminal composer's send circle over a full-screen app (a coding agent's permission menu, Press Enter, a pager) is Return and sends a bare Return; at a shell prompt an empty send stays off; a draft is Send everywhere",
+  "source": ["t13:2026-12-05"],
+  "kit": ["CmuxMobileTerminalTests/ComposerSendActionTests", "CmuxMobileTerminalTests/ComposerSubmitTests"],
+  "ui": ["TerminalComposerEmptyReturnUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/ComposerSubmit.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/MockTerminalSession.swift",
+    "cmux-next-ios/UITests/TerminalComposerEmptyReturnUITests.swift"
+  ]
+}

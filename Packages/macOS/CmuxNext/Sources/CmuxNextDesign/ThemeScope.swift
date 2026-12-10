@@ -320,6 +320,8 @@ public final class ThemeScope {
     public func setParent(_ newParent: ThemeScope, animated: Bool = false) {
         ThemeRepaint.batch {
             guard newParent !== parent, newParent !== self else { return }
+            let before = BackdropKey(selection: backdropSelection, tint: backdropTintOpacity,
+                                     surfaces: surfaceBackgrounds, tuning: appearanceTuning)
             parent?.children.remove(self)
             parent = newParent
             newParent.children.add(self)
@@ -328,6 +330,9 @@ public final class ThemeScope {
                 for view in self.roots.allObjects { self.applyAppearance(to: view) }
             }
             update(animated: animated, repaint: true)
+            let after = BackdropKey(selection: backdropSelection, tint: backdropTintOpacity,
+                                    surfaces: surfaceBackgrounds, tuning: appearanceTuning)
+            if after != before { repaintBackdropArt(force: false) }
         }
     }
 
@@ -395,6 +400,17 @@ public final class ThemeScope {
         ThemeRepaint.batch {
             update(animated: false, repaint: false)
         }
+    }
+
+    /// Notifies this scope's and every descendant scope's `ThemeResponsive` responders after the
+    /// current repaint batch's hooks (`ThemeStore.repaintAll` reaches hidden and detached pages too).
+    func notifyResponders() {
+        ThemeRepaint.afterHooks { [weak self] in
+            for responder in self?.responders.allObjects ?? [] {
+                (responder as? any ThemeResponsive)?.themeDidChange()
+            }
+        }
+        for child in children.allObjects { child.notifyResponders() }
     }
 
     /// Art Color turned on or off: the config's own colors did not change, so every scope below

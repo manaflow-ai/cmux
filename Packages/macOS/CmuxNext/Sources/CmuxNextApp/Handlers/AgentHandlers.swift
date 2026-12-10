@@ -28,12 +28,12 @@ import Observation
 /// Launch Claude/Codex Teams run `AgentTeamsLaunch`. Computer Use
 /// focus/stop are typed-unavailable.
 enum AgentHandlers {
-    /// Point at Element (#24707, ask-5077a4ec48): the menus that place it (the agent chat page's, and the native
-    /// tab, pane, workspace row and sidebar item menus) leave it out while Debug Settings' UI pointer inspector
-    /// (`AgentPaneTunables.pointerInspector`, on by default) is turned off (InspectElementScopeTests).
+    /// Point at Element (#24707, ask-5077a4ec48): the menus that place it (the chat page's; native tab, pane, workspace
+    /// row, sidebar item) offer it only with Settings > Developer's `developerTools.pointAtElement` on (off by default,
+    /// Leo 2026-12-10) and Debug Settings' UI pointer inspector on (PointerInspectorMenuGateTests). Palette, keys, CLI keep it.
     static func gatePointerInspectorMenuRows(in registry: ActionRegistry) {
         ActionTargetVisibility.hide("agentPane.togglePointerInspector", in: registry) { _ in
-            !AgentPaneTunables.pointerInspector.value
+            !AgentPaneTunables.pointerInspector.value || !DesignSettings.shared.pointAtElementInMenus
         }
     }
 
@@ -145,7 +145,7 @@ enum AgentHandlers {
                 // action-wait-allow: the saved approvals live in cmux Remote's Computer Use worker, another process.
                 return .waiting(.externalProcess) {
                     do { try await remote.editComputerUseApproval(appID: app, decision: id == "computerUse.approval.set" ? decision : nil) } catch {
-                        return ActionWorkFailure(String(describing: error))
+                        return ActionWorkFailure(log: String(describing: error), reason: PlainErrorText.words(error))
                     }
                     return nil
                 }
@@ -168,10 +168,10 @@ enum AgentHandlers {
             _ = registry.perform("palette.newAgentChat", invocation: invocation)
             return .done
         })
-        registry.bindEffect("palette.newCloudChat", effect: { invocation in  // New Agent Chat's tab; its seed picks Cloud, carrying a page's `handoff` token
-            let handoff = invocation["handoff"]?.stringValue; if invocation.target == nil, invocation.allowsViewChange, openChatWorkspace(invocation, context: context, seed: .picksCloud(after: context.scope(invocation).pane?.agentSeedFromSelectedTab(), handoff: handoff), cloud: true) { return .done } // a person's own: a workspace of its own (cmux#45947)
-            withAgentPane(invocation, context: context, seed: .picksCloud(handoff: handoff)) { $0.openAgentTab(seed: .picksCloud(after: $0.agentSeedFromSelectedTab(), handoff: handoff)) }
-            return .done })
+        registry.bindEffect("palette.newCloudChat", effect: { invocation in
+            openLocalChat(invocation, context: context)
+            return .done
+        })
         registry.bindAgentPaneSessionInfo { invocation in
             focusedAgentView(.toggleSessionInfo, context, invocation)?.toggleSessionInfo()
         }
@@ -463,10 +463,10 @@ enum AgentHandlers {
         }
         let connection = try context.requireConnection()
         let handle = pane.pane.handle
-        let options = SpawnOptions(cwd: tab.cwd, workspace: context.services.workspaceKey(of: pane.pane))
-        let cwd = tab.cwd
-        // A new row is as tall as the agent's row (New Row's G3 rule).
         let rowHeight = pane.workspace?.layoutModel.newRowHeight(below: pane.layoutPaneID) ?? 1000
+        let targetSize = paneForkTerminalSize(pane, destination: TerminalForkPlacement(destination), rowHeight: rowHeight)
+        let options = SpawnOptions(cwd: tab.cwd, size: targetSize, workspace: context.services.workspaceKey(of: pane.pane))
+        let cwd = tab.cwd
         let logger = context.daemon.logger
         let refusals = context.services.refusalHUD, windows = context.services.windows
         let repair = context.services.emptyWorkspaces
@@ -487,21 +487,23 @@ enum AgentHandlers {
                 }
                 let surface: SurfaceID?
                 var workspace: WorkspaceKey?
+                let store = pane.daemon.store
                 switch TerminalForkPlacement(destination) {
                 case let .split(down, swap):
-                    surface = try await connection.split(handle, direction: down ? .down : .right, options: options).surface
+                    let target = try await store.daemonTarget(handle)
+                    surface = try await connection.split(target, direction: down ? .down : .right, options: options).surface
                     // A split always opens right/below; swap to put the fork first.
-                    if swap { try await connection.swapPane(handle, with: .direction(down ? .down : .right)) }
+                    if swap { try await connection.swapPane(target, with: .direction(down ? .down : .right)) }
                 case let .column(left):
-                    surface = try await connection.newColumn(beside: handle, left: left, options: options).surface
+                    surface = try await connection.newColumn(beside: try await store.daemonTarget(handle), left: left, options: options).surface
                 case .row:
-                    surface = try await RowCommands(connection).newRow(below: handle, height: rowHeight, options: options).surface
+                    surface = try await RowCommands(connection).newRow(below: try await store.daemonTarget(handle), height: rowHeight, options: options).surface
                 case .tab:
-                    surface = try await connection.newTab(in: handle, options: options).surface
+                    surface = try await connection.newTab(in: try await store.daemonTarget(handle), options: options).surface
                 case .workspace:
                     workspace = key
                     surface = try await WorkspaceCreation.create(key, name: nil, on: connection, repair: repair) { created in
-                        try await WorkspaceCreation.firstTerminal(in: created, cwd: options.cwd, on: connection).surface
+                        try await WorkspaceCreation.firstTerminal(in: created, cwd: options.cwd, size: options.size, on: connection).surface
                     }
                 }
                 if let surface { try await connection.send(surface, text: line) }
@@ -547,6 +549,10 @@ enum AgentHandlers {
         }
         // Open as Text applies on the file's machine, including Cloud Markdown.
         let asText = invocation["asText"]?.boolValue ?? (invocation["asText"]?.stringValue == "true")
+        // `cmux open` run from an agent chat: a quote or annotation from the file's viewer goes back to that chat, also off screen.
+        if target == .tab, let session = invocation.callerAgentSession, let chat = context.services.agentTabs.tab(showing: session), let url = AgentPaneFileOpen.resolve(path) {
+            context.services.chatQuoteOpeners.noteOpened(url, byAgentTab: chat)
+        }
         // A pane no window shows (an agent's workspace off screen): a tab there, the view unchanged (user, 2026-11-18).
         if !paneless, target == .tab, let parked = context.parkedPane(invocation) {
             if let reason = context.services.viewers.openFile(URL(fileURLWithPath: path), parkedIn: parked, userChose: invocation.origin == .user,
@@ -574,10 +580,6 @@ enum AgentHandlers {
                 throw ActionFailure(message: MiscHandlerStrings.pathNotAbsolute(path))
             }
             guard let url = AgentPaneFileOpen.resolve(path) else { throw ActionFailure(message: MiscHandlerStrings.fileNotFound(path)) }
-            // `cmux open` run from an agent chat: a quote from the file's viewer goes back to that chat.
-            if let session = invocation.callerAgentSession, let chat = context.services.agentTabs.tab(showing: session) {
-                context.services.chatQuoteOpeners.noteOpened(url, byAgentTab: chat)
-            }
             if let reason = context.services.viewers.openFile(url, on: nil, from: pane, userChose: invocation.origin == .user, asText: asText) { throw ActionFailure(message: reason) }
             return
         }

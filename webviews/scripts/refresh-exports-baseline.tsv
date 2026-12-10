@@ -9,12 +9,10 @@ src/agent-session/acpmux/MarkdownField.tsx	1
 src/agent-session/acpmux/MoveLanded.tsx	1
 src/agent-session/acpmux/chips/FactsHoverCard.tsx	1
 src/agent-session/acpmux/composer/attachmentIntake.tsx	1
-src/agent-session/acpmux/conversation/AnchoredTranscript.tsx	1
 src/agent-session/acpmux/conversation/CloudAgentStartLine.tsx	1
 src/agent-session/acpmux/conversation/ForkedFromLine.tsx	1
 src/agent-session/acpmux/conversation/ForumCallCard.tsx	1
 src/agent-session/acpmux/conversation/PendingAsks.tsx	2
-src/agent-session/acpmux/conversation/writtenArtifacts.tsx	2
 src/agent-session/acpmux/place/AutoReserveControl.tsx	2
 src/agent-session/acpmux/session-info/TasksSection.tsx	1
 src/agent-session/acpmux/spareRehearsal.tsx	1
@@ -68,7 +66,6 @@ src/pages/changelog/UpdatedNotes.tsx	1
 src/pages/chief-usage/charts.tsx	2
 src/pages/chief-usage/parts.tsx	4
 src/pages/chief-views/parts.tsx	4
-src/pages/cloud-progress/CloudProgressPage.tsx	1
 src/pages/cloud/MachineList.tsx	1
 src/pages/cloud/Notices.tsx	2
 src/pages/cloud/Storefront.tsx	1
@@ -106,10 +103,8 @@ src/pages/settings/components/AllConnections.tsx	2
 src/pages/settings/components/BackdropLink.tsx	1
 src/pages/settings/components/BackdropScope.tsx	1
 src/pages/settings/components/BackgroundPlacementPreview.tsx	1
-src/pages/settings/components/ChiefPetCard.tsx	2
 src/pages/settings/components/ComputerUseCard.tsx	1
 src/pages/settings/components/ConsentPrompt.tsx	1
-src/pages/settings/components/DevicesCard.tsx	1
 src/pages/settings/components/EndpointForm.tsx	1
 src/pages/settings/components/GitHubAccountsCard.tsx	1
 src/pages/settings/components/GroupList.tsx	2

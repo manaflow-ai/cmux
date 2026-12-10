@@ -2,6 +2,7 @@
 import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileRealtime
+import CmuxTelemetryUplink
 import SwiftUI
 import UIKit
 
@@ -39,15 +40,19 @@ public struct LiveCallScreen: View {
         return nil
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
+
+    @ViewBuilder private var screenBody: some View {
         VStack(spacing: 0) {
-            topBar
-            header
-                .padding(.top, 8)
             if session.hasEnded, let failure {
+                topChrome
                 failureView(failure)
             } else {
+                // The header is the captions' top bar, so the captions scrolling under it take the
+                // system's soft scroll edge (no mask drawn by hand at the top, Aziz 2026-12-05).
                 captions
+                    .safeAreaBar(edge: .top, spacing: 0) { topChrome }
+                    .scrollEdgeEffectStyle(.soft, for: .top)
             }
             if typing, session.isLive { composer }
             controls
@@ -67,6 +72,14 @@ public struct LiveCallScreen: View {
     }
 
     // MARK: Top
+
+    private var topChrome: some View {
+        VStack(spacing: 0) {
+            topBar
+            header
+                .padding(.top, 8)
+        }
+    }
 
     private var topBar: some View {
         HStack {
@@ -169,7 +182,9 @@ public struct LiveCallScreen: View {
             // The newest caption stays in view when the keyboard opens or closes.
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
-            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08),
+            // The bottom fades out above the controls (kept as drawn, Aziz 2026-12-06: only the top
+            // edge is the system's).
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0),
                                          .init(color: .black, location: 0.94), .init(color: .clear, location: 1)],
                                  startPoint: .top, endPoint: .bottom))
             // A caption growing word by word stays on the bottom through the size-change
@@ -193,7 +208,11 @@ public struct LiveCallScreen: View {
                 .font(.headline)
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
-            InPlaceSelectionLabel(failure.detail, textStyle: .callout, color: .secondaryLabel, alignment: .center)
+            Text(failure.detail)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
                 .accessibilityIdentifier("chief.call.failure")
             Spacer()
         }
@@ -217,7 +236,7 @@ public struct LiveCallScreen: View {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.title)
                     .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, draft.isEmpty ? Color.gray.opacity(0.5) : CmuxMobileTheme.standard.colors.success.color)
+                    .foregroundStyle(.white, draft.isEmpty ? Color.gray.opacity(0.5) : Color.green)
             }
             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .accessibilityLabel(LiveCallText.send)
@@ -422,7 +441,9 @@ public struct LiveCallPill: View {
         self.session = session
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
+
+    @ViewBuilder private var screenBody: some View {
         Button {
             call.isMinimized = false
         } label: {
@@ -439,8 +460,8 @@ public struct LiveCallPill: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
-            .cmuxMobilePressBackground(CmuxMobileTheme.standard.colors.success.color, in: .capsule)
-            .shadow(color: CmuxMobileTheme.standard.colors.scrim.color, radius: 8, y: 2)
+            .cmuxMobilePressBackground(Color.green, in: .capsule)
+            .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
         }
         .buttonStyle(.cmuxPressFillInLabel)
         .accessibilityLabel(LiveCallText.pillAccessibility)

@@ -480,6 +480,7 @@ const fn access(operation: Op) -> Access {
         | Op::CloudOwnerGithubCloneToken
         | Op::CloudOwnerSlack
         | Op::CloudOwnerSlackAwake
+        | Op::CloudOwnerAccount
         | Op::CloudOwnerTurnCheckpoint
         | Op::CloudOwnerTurnRewind
         | Op::CloudOwnerTurns
@@ -489,6 +490,7 @@ const fn access(operation: Op) -> Access {
         | Op::CloudArtifactsRead
         | Op::CloudMachineChatAccess
         | Op::CloudMachineShareChat
+        | Op::CloudMachineChatSecrets
         | Op::CloudMachineChiefStart
         | Op::CloudMachineChiefResize
         | Op::CloudMachineSetupDesktop

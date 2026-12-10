@@ -8,10 +8,11 @@ import Testing
     @Test func aRefusedFolderIsPlainLanguage() {
         let notice = TabNotice(action: .open(optionTitle: "New Claude Chat"), macName: mac,
                                reason: "cwd is refused: a remote WebSocket connection may use only a known project or a configured webRoots folder")
-        #expect(notice.text == "Aziz's MacBook Pro doesn't allow agent chats in this folder from your iPhone.")
+        // T45: the Mac's refusal in plain words, never a phone rule ("from your iPhone").
+        #expect(notice.text == "Aziz's MacBook Pro didn't open an agent chat in this folder.")
         #expect(notice.detail.contains("webRoots"))
         let terminal = TabNotice(action: .open(optionTitle: "New Terminal"), macName: mac, reason: "cwd is refused")
-        #expect(terminal.text == "Can't open a terminal in this folder from your iPhone.")
+        #expect(terminal.text == "Aziz's MacBook Pro didn't open a terminal in this folder.")
     }
 
     @Test func offlineAsksToConnect() {
@@ -24,7 +25,7 @@ import Testing
         #expect(TabNotice(action: .open(optionTitle: "New Browser"), macName: mac, reason: "workspace not found").text
             == "This workspace is no longer on Aziz's MacBook Pro.")
         #expect(TabNotice(action: .open(optionTitle: "New Claude Chat"), macName: mac, reason: "not_admitted").text
-            == "Aziz's MacBook Pro didn't allow an agent chat from your iPhone.")
+            == "Aziz's MacBook Pro didn't open an agent chat.")
         #expect(TabNotice(action: .open(optionTitle: "New Agent Chat"), macName: mac, reason: "no pane").text
             == "Couldn't open an agent chat on Aziz's MacBook Pro.")
         #expect(TabNotice(action: .open(optionTitle: "New Terminal"), macName: mac, reason: "no pane").text
@@ -35,9 +36,9 @@ import Testing
     /// The model-agnostic entry (the Mac's New Agent Chat) reads as "an agent chat".
     @Test func theAgentEntryReadsPlainly() {
         let notice = TabNotice(action: .open(optionTitle: "New Agent Chat"), macName: mac, reason: "cwd is refused: webRoots")
-        #expect(notice.text == "Aziz's MacBook Pro doesn't allow agent chats in this folder from your iPhone.")
+        #expect(notice.text == "Aziz's MacBook Pro didn't open an agent chat in this folder.")
         #expect(TabNotice(action: .open(optionTitle: "New Agent Chat"), macName: mac, reason: "forbidden").text
-            == "Aziz's MacBook Pro didn't allow an agent chat from your iPhone.")
+            == "Aziz's MacBook Pro didn't open an agent chat.")
     }
 
     @Test func noToastCarriesTheRawReason() {
@@ -47,6 +48,7 @@ import Testing
                 let text = TabNotice(action: action, macName: mac, reason: reason).text
                 #expect(!text.contains(reason))
                 #expect(!text.contains(":"))
+                #expect(!text.contains("iPhone"), "no phone-only refusal: \(text)")
             }
         }
     }

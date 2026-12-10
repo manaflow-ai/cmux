@@ -1,0 +1,23 @@
+{
+  "id": "link-resume-keeps-link",
+  "title": "Back from another app the link to the Mac is still there: a short background keeps it (one quick probe), a long one dials with the old link kept beside; a dial restarted by a network change or the Mac's return races the one in flight instead of closing it on arrival; a redial of a linked Mac shows no \"Reconnecting…\" before the terminals' offline bound and offers Retry when it keeps failing",
+  "source": [
+    "regression:link-resume-keeps-link"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/LinkResumeAwayTests",
+    "CmuxMobileLiveTests/LinkDialRaceTests",
+    "CmuxMobileLiveTests/LinkControllerRaceTests",
+    "CmuxMobileLiveTests/LinkRecoveryTests",
+    "CmuxMobileLiveTests/LinkResumeMachineTests",
+    "CmuxMobileLiveTests/MultiMacLinkTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkMachine.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellView.swift"
+  ]
+}

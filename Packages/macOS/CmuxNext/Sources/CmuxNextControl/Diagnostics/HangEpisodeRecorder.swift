@@ -73,8 +73,10 @@ public final class HangEpisodeRecorder: Sendable {
     ///   that starts while it is off writes nothing.
     public convenience init(directory: URL, bundle: Bundle = .main, maxFiles: Int = 20, maxBytes: Int = 64 * 1_024,
                             isEnabled: @escaping @Sendable () -> Bool = { true }) {
+        // One memo for every hang of this run: most frames repeat across threads and hangs (cmux#74402).
+        let memo = StackSymbolicator.Memo()
         self.init(directory: directory, bundle: bundle, maxFiles: maxFiles, maxBytes: maxBytes, isEnabled: isEnabled,
-                  symbolicate: { StackSymbolicator().frames(for: $0).map(\.description) })
+                  symbolicate: { StackSymbolicator().frames(for: $0, memo: memo).map(\.description) })
     }
 
     init(directory: URL, bundle: Bundle = .main, maxFiles: Int = 20, maxBytes: Int = 64 * 1_024,

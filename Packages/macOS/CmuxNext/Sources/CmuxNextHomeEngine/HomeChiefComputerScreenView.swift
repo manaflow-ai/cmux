@@ -5,9 +5,10 @@ import CmuxNextDesign
 /// computer that takes input this way (``input`` set), it is the computer's mouse and keyboard: a
 /// click, a drag, a scroll and, once it is first responder, a key press go to the computer in its
 /// screen pixels. Otherwise it takes no events and a click reaches the view behind it (the chat's
-/// popup opens the page).
+/// popup opens the page). While it takes input it owns the keyboard (``TypedKeysOwner``): Home's
+/// message box, whose chat the popup floats over, would otherwise take every printable key it gets.
 @MainActor
-final class HomeChiefComputerScreenView: NSView {
+final class HomeChiefComputerScreenView: NSView, TypedKeysOwner {
     /// A press moved at least this far (points) is a drag, not a click.
     static let dragSlop: CGFloat = 4
     /// Trackpad scrolling sends one step per this many points.
@@ -27,6 +28,7 @@ final class HomeChiefComputerScreenView: NSView {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { input != nil }
+    var ownsTypedKeys: Bool { input != nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { input != nil }
 
     /// The frame on show (the layer's contents); nil before the first frame.
@@ -135,12 +137,36 @@ final class HomeChiefComputerScreenView: NSView {
     }
 
     /// A Command or Control chord while the person drives goes to the computer (Command-L to its
-    /// browser), not to cmux's menus, when no cmux shortcut took it first. Quit, Hide and Minimize stay the Mac's.
+    /// browser), not to cmux's menus, when no cmux shortcut took it first. Quit, Hide and Minimize stay the
+    /// Mac's; Command-V pastes the Mac's clipboard (``paste(_:)``).
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let mac = event.modifierFlags.contains(.command) && ["q", "h", "m"].contains(event.charactersIgnoringModifiers?.lowercased() ?? "")
+        let bare = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let command = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+        let mac = event.modifierFlags.contains(.command) && ["q", "h", "m"].contains(bare)
         guard input != nil, !mac, window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
+        if command, bare == "v" {
+            paste(nil)
+            return true
+        }
         keyDown(with: event)
         return true
+    }
+
+    /// Edit > Paste (Command-V) while the person drives: the Mac's clipboard text is typed on the computer,
+    /// where the computer's own clipboard does not have it.
+    @objc func paste(_ sender: Any?) { paste(from: .general) }
+
+    /// Types `pasteboard`'s text on the computer while the person drives.
+    func paste(from pasteboard: NSPasteboard) {
+        guard let input, let text = Self.pasteText(pasteboard.string(forType: .string)) else { return }
+        input(.type(text))
+    }
+
+    /// What a paste types: the clipboard's text with Mac line ends as the computer's; nil for none.
+    static func pasteText(_ text: String?) -> String? {
+        guard let text = text?.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"),
+              !text.isEmpty else { return nil }
+        return text
     }
 
     override func keyDown(with event: NSEvent) {
@@ -149,5 +175,13 @@ final class HomeChiefComputerScreenView: NSView {
                                                     bare: event.charactersIgnoringModifiers,
                                                     modifiers: event.modifierFlags.intersection(.deviceIndependentFlagsMask)) else { return }
         input(key)
+    }
+}
+
+extension HomeChiefComputerScreenView: NSMenuItemValidation {
+    /// Paste is on while the person drives and the clipboard has text.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard item.action == #selector(paste(_:)) else { return true }
+        return input != nil && NSPasteboard.general.string(forType: .string) != nil
     }
 }

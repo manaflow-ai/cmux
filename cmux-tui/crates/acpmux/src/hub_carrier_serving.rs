@@ -175,7 +175,7 @@ impl HubCarrier {
                 }
             })
         };
-        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket, allowed });
+        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket });
         // Direct circuits are admitted as this registration's relay circuits are.
         self.direct.set_incoming(&incoming);
         let registration = spawn_relay_daemon_registration(
@@ -230,6 +230,14 @@ impl HubCarrier {
                     *self.serving_on.write().unwrap_or_else(|e| e.into_inner()) = None;
                     down_since.get_or_insert_with(tokio::time::Instant::now);
                 }
+            }
+            // Handing over (`hub_carrier_handover.rs`): the relay dropped this registration, as it
+            // does when the next daemon's registers the slot. Registering again would take the
+            // slot back from it, so this carrier stops here.
+            if self.handover.on() && !matches!(now, RegistrationState::Registered) {
+                tracing::info!("hub carrier: the next daemon's registration replaced this one");
+                self.handover.end();
+                return Served::Stop;
             }
             let rehome_at =
                 down_since.filter(|_| relays > 1).map(|since| since + self.timings.rehome_after);
@@ -295,7 +303,7 @@ impl HubCarrier {
                 }
             })
         };
-        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket, allowed });
+        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket });
         match spawn_relay_daemon_registration(
             incoming,
             RelayDaemonConfig {

@@ -11,26 +11,43 @@ extension Metrics {
     /// The tokens a theme-free caller paints with: the active scope's, else the app's.
     static var activeTokens: ThemeTokens { ThemeContext.active ?? ThemeScope.app.tokens }
 
-    /// Whether the frame around the card is Subtle Tone's ink frame: the flush corner on the curved main pane with
-    /// `appearance.titleAreaTone` Subtle Tone. One Color and the other chrome styles keep their own shade.
+    /// Whether the frame around the card uses the lifted ink shell: active for the rounded
+    /// four-sided shell (Shell or Connected Tab Sheet) or Subtle Tone on Flat.
     public static var drawsInkFrame: Bool {
-        mainPaneCurved && CornerFlush.current.isOn && DesignSettings.shared.titleAreaTone == .subtleTone
+        mainPaneCurved && CornerFlush.current.isOn
+            && (DesignSettings.shared.chromeStyle.drawsShell || DesignSettings.shared.effectiveTitleAreaTone == .subtleTone)
     }
 
-    /// Subtle Tone's frame alpha (ink over the card): the theme's least separating share times
-    /// `appearance.titleAreaContrast`; nil when ``drawsInkFrame`` is off. A caller with only `isDark` gets the active
-    /// scope's tokens when they match it, else the frame rung.
-    public static func inkFrameShade(isDark: Bool, tokens: ThemeTokens? = nil) -> CGFloat? {
+    /// Outer shell alpha (theme ink over the card surface, or a subtle veil over the frosted wallpaper):
+    /// driven by ``TabLayoutStyle/shellShade(isDark:frosted:)`` in Shell / Connected Tab Sheet, or Subtle
+    /// Tone's theme-derived frame share in Flat, scaled by `appearance.titleAreaContrast`.
+    public static func inkFrameShade(isDark: Bool, tokens: ThemeTokens? = nil, frosted: Bool? = nil) -> CGFloat? {
         guard drawsInkFrame else { return nil }
         let theme = tokens ?? activeTokens
+        if DesignSettings.shared.chromeStyle.drawsShell {
+            let isFrosted = frosted ?? (!WindowBackdrop.current(theme, reduceTransparency: ReduceTransparency.shared.isEnabled).panesPaintBackground
+                && !ReduceTransparency.shared.isEnabled)
+            let share = TabLayoutStyle.current.shellShade(isDark: isDark, frosted: isFrosted)
+            return min(1, max(0, share * DesignSettings.shared.titleAreaContrast))
+        }
         let share = theme.isDark == isDark ? frameShare(theme) : FrameTone.frameRung
         return min(1, max(0, CGFloat(share) * DesignSettings.shared.titleAreaContrast))
     }
 
-    /// The color the chrome's frame is washed in, opaque (its alpha is ``mainPaneChromeShade(isDark:)``): the theme's
-    /// ink under ``drawsInkFrame``, else black, as the shade always was.
-    public static func chromeFrameInk(_ tokens: ThemeTokens? = nil) -> NSColor {
-        drawsInkFrame ? (tokens ?? activeTokens).textPrimary.withAlpha(1).nsColor : .black
+    /// Outer frame shade for callers that already know whether the window backdrop is frosted
+    /// (avoiding an extra backdrop lookup per redraw).
+    public static func mainPaneChromeShade(isDark: Bool, tokens: ThemeTokens? = nil, frosted: Bool) -> CGFloat {
+        if let frame = inkFrameShade(isDark: isDark, tokens: tokens, frosted: frosted) { return frame }
+        return mainPaneChromeShade(isDark: isDark, tokens: tokens)
+    }
+
+    /// The color the chrome's frame is washed in, opaque (its alpha is ``mainPaneChromeShade(isDark:)``):
+    /// on dark themes in Shell / Connected Tab Sheet, black recesses the outer shell; otherwise the theme's ink.
+    public static func chromeFrameInk(_ tokens: ThemeTokens? = nil, frosted: Bool? = nil) -> NSColor {
+        guard drawsInkFrame else { return .black }
+        let theme = tokens ?? activeTokens
+        if DesignSettings.shared.chromeStyle.drawsShell && theme.isDark { return .black }
+        return theme.textPrimary.withAlpha(1).nsColor
     }
 
     /// A tab's state on Subtle Tone's frame, one theme step over its ground (the frame, at
@@ -45,7 +62,11 @@ extension Metrics {
 
     public static func frameStateFills(_ tokens: ThemeTokens? = nil) -> FrameStateFills? {
         let theme = tokens ?? activeTokens
-        guard let under = inkFrameShade(isDark: theme.isDark, tokens: theme), under >= folderTabMinimumShade else { return nil }
+        // On dark themes in Shell / Connected Tab Sheet, the shell recesses with black rather than lifting with white ink.
+        if DesignSettings.shared.chromeStyle.drawsShell && theme.isDark { return nil }
+        let isFrosted = !WindowBackdrop.current(theme, reduceTransparency: ReduceTransparency.shared.isEnabled).panesPaintBackground
+            && !ReduceTransparency.shared.isEnabled
+        guard let under = inkFrameShade(isDark: theme.isDark, tokens: theme, frosted: isFrosted), under >= folderTabMinimumShade else { return nil }
         let step = frameShare(theme), ground = Double(under)
         let ink = theme.textPrimary.withAlpha(1)
         func fill(_ steps: Double) -> NSColor {

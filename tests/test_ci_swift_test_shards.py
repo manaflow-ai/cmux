@@ -157,6 +157,9 @@ if { [ -n "${FAKE_LOCK_ONCE:-}" ] && [ ! -e "$dir/locked-$name" ]; } || ! mkdir 
   echo "error: unable to attach DB: database is locked"; exit 1
 fi
 sleep 1; rmdir "$dir/db"
+if [ -n "${FAKE_NO_TESTS:-}" ]; then
+  echo "◇ Test run started."; echo "Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds"; exit 0
+fi
 echo "◇ Test run started."
 echo "$name" >> "$dir/ran"
 sleep 1
@@ -166,7 +169,7 @@ echo "✔ Test run with 1 test in 1 suite passed after 1 seconds."
 
 class Run(unittest.TestCase):
     def run_shards(self, count: int, at_once: int, lock_once: bool = False, left: float = 600,
-                   spill: bool = False) -> tuple[int, list[str], Path]:
+                   spill: bool = False, no_tests: bool = False) -> tuple[int, list[str], Path]:
         tmp = Path(tempfile.mkdtemp())
         wrapper = tmp / "fake.sh"
         wrapper.write_text(FAKE_SWIFT_TEST)
@@ -175,6 +178,8 @@ class Run(unittest.TestCase):
         env = {"FAKE_DIR": str(tmp), "GITHUB_STEP_SUMMARY": ""}
         if lock_once:
             env["FAKE_LOCK_ONCE"] = "1"
+        if no_tests:
+            env["FAKE_NO_TESTS"] = "1"
         with mock.patch.dict("os.environ", env), mock.patch("sys.stdout"):
             status = shards.run(plan, at_once, str(wrapper), [], time.time() + left,
                                 tmp / "spilled.json" if spill else None)
@@ -186,6 +191,14 @@ class Run(unittest.TestCase):
         status, ran, _ = self.run_shards(3, 3)
         self.assertEqual(status, 0)
         self.assertEqual(len(ran), 3)
+
+    def test_a_shard_that_exits_0_having_run_no_test_fails_loudly(self) -> None:
+        # A shard whose filter matched nothing (its bundle gone or misnamed) prints "◇ Test run started." and
+        # "Executed 0 tests", then exits 0: that is no pass.
+        with mock.patch("builtins.print") as printed:
+            status, ran, _ = self.run_shards(1, 1, no_tests=True)
+        self.assertEqual((status, ran), (1, []))
+        self.assertTrue(any("shard ran no test" in str(c) for c in printed.call_args_list))
 
     def test_a_shard_that_lost_the_database_before_any_test_runs_again_once(self) -> None:
         status, ran, _ = self.run_shards(2, 2, lock_once=True)

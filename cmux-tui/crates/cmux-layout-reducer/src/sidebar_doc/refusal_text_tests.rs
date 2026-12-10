@@ -32,6 +32,16 @@ fn an_unknown_code_is_a_failure_not_a_refusal() {
 fn the_limits_the_text_names_are_the_reducers() {
     assert!(Refusal::InvalidTitle.text().contains(&format!("1 to {MAX_TITLE_CHARS}")));
     assert!(Refusal::Nesting.text().contains(&MAX_GROUP_DEPTH.to_string()));
-    assert!(Refusal::TooMany.text().contains(&MAX_SECTIONS.to_string()));
-    assert!(Refusal::TooMany.text().contains("20,000") && MAX_ITEMS == 20_000);
+}
+
+/// The sidebar takes any number of sections and items: no refusal says it is
+/// full (issue 74711: "The sidebar is full: 64 sections and 20,000 items at
+/// most"), and an older daemon's `too_many` reads as a plain failure.
+#[test]
+fn no_refusal_says_the_sidebar_is_full() {
+    for refusal in Refusal::ALL {
+        assert!(!refusal.text().contains("full"), "{refusal}: {}", refusal.text());
+    }
+    assert_eq!(Refusal::from_code("too_many"), None);
+    assert_eq!(change_failure_text("too_many"), change_failure_text("failed"));
 }

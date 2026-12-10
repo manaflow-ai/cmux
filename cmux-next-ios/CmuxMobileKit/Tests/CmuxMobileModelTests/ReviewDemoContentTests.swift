@@ -9,7 +9,7 @@ import Testing
 @Suite struct ReviewDemoContentTests {
     private func signedOutStore() -> AppStore {
         let defaults = UserDefaults(suiteName: "review-demo-\(UUID())") ?? .standard
-        let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: TabMemory(defaults: defaults))
+        let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
         store.resetForSignOut(defaults: defaults)
         return store
     }
@@ -26,6 +26,18 @@ import Testing
         #expect(macs.allSatisfy { $0.isOnline })
     }
 
+    /// Home waits for no Mac list in the demo space (it would say "Loading conversations…"
+    /// forever), and only the demo space says so: a live account's own space does not.
+    @Test func onlyTheDemoSpaceSaysNoMacListIsComing() {
+        let store = signedOutStore()
+        #expect(!store.showsReviewDemo)
+        store.loadReviewDemo()
+        #expect(store.showsReviewDemo)
+        store.teams = [Team(id: "personal-live", name: "Personal", macs: [MacDevice(id: "mac-1", name: "Mac", isOnline: true)])]
+        store.activeTeamID = "personal-live"
+        #expect(!store.showsReviewDemo)
+    }
+
     @Test func everyWorkspaceIsOnTheDemoMacWithTerminalsAndPages() {
         let store = signedOutStore()
         store.loadReviewDemo()
@@ -37,6 +49,8 @@ import Testing
         let pages = tabs.filter { $0.kind == .browser }
         #expect(!pages.isEmpty)
         #expect(pages.allSatisfy { $0.url?.scheme == "https" })
+        // No page leads App Review to prices: cmux.com's home page links Pricing in its nav (I23, I37 walk).
+        #expect(!pages.contains { ["", "/", "/pricing"].contains($0.url?.path ?? "") && $0.url?.host == "cmux.com" })
         // An agent chat needs a live Mac: the demo has none.
         #expect(!tabs.contains { $0.isAgent })
         #expect(Set(tabs.map(\.id)).count == tabs.count)

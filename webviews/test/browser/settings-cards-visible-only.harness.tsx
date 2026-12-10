@@ -56,7 +56,7 @@ createRoot(document.getElementById("root")!).render(<SettingsPage store={store} 
 window.benchRowSelector = {
   keys: '[data-card="keys"] [data-key]',
   library: '[data-card="customizeLibrary"] [data-library-entry]',
-  search: "[data-search-results] .rows > .collapse",
+  search: "[data-search-results] .rows > .search-slot",
   shares: '[data-card="sharedLinks"] [data-shared-link]',
 }[card];
 window.benchRowRenders = rowPropsRenders(() => document.querySelectorAll(window.benchRowSelector));

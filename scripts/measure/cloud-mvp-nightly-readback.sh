@@ -129,10 +129,29 @@ grep -q '^READY' "$out/rec.log" || { echo "CMR FAIL rig: recorder did not start:
 # the app is launched with CMUX_NEXT_ACCESSIBILITY=1 (run 46142896615 read 0 nodes and called the control missing).
 eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
 CMUX_NEXT_ACCESSIBILITY=1 "$side" launch "$name" --front -- --skip-onboarding >&2 || exit 3
-python3 scripts/measure/cloud-mvp-nightly-readback.py run --app "$app" --pid-file "$CMUX_SIDE_ROOT/$name/pid" \
-  --control-socket "$("$side" socket "$name")" --config "$config" --folder "$folder" --dmg "$dmg" \
-  --out "$out" 2>&1 | tee "$out/run.log"
-status=${PIPESTATUS[0]}
+# Fail fast when the copy's bundled CLI can't reach the copy's daemon (exit 2: the step's environment, the rig's).
+# A sentinel-only model catalog is also a rig precondition failure: without a usable model, the readback cannot
+# exercise a normal chat and any later UI failure would be misleading. Other app-health failures still go through
+# the readback so the product-specific gate can name them.
+ready=0; (eval "$("$side" cli-env "$name")" && "$side" agents-ready "$name" --timeout 120) 2>&1 \
+  | tee "$out/agents-ready.log" >&2 || ready=${PIPESTATUS[0]}
+if [[ "$ready" == 2 || ( "$ready" != 0 && $(grep -c 'models\.empty' "$out/agents-ready.log" 2>/dev/null || true) -gt 0 ) ]]; then
+  if [[ -f "$CMUX_SIDE_ROOT/$name/app-health.json" ]]; then
+    cp "$CMUX_SIDE_ROOT/$name/app-health.json" "$out/app-health.json"
+  fi
+  if [[ "$ready" == 2 ]]; then
+    reason="the copy's CLI dials a daemon the copy did not start"
+  else
+    reason="the copy has no usable agent model"
+  fi
+  echo "CMR FAIL rig: $reason: $(tail -n 1 "$out/agents-ready.log")" | tee "$out/run.log"
+  status=3
+else
+  python3 scripts/measure/cloud-mvp-nightly-readback.py run --app "$app" --pid-file "$CMUX_SIDE_ROOT/$name/pid" \
+    --control-socket "$("$side" socket "$name")" --config "$config" --folder "$folder" --dmg "$dmg" \
+    --out "$out" 2>&1 | tee "$out/run.log"
+  status=${PIPESTATUS[0]}
+fi
 kill -TERM "$rec_pid" 2>/dev/null; wait "$rec_pid" 2>/dev/null; rec_pid=""
 video="$(sed -n 's/^VIDEO //p' "$out/rec.log" | tail -1)"
 if [[ -n "$video" && -s "$video" ]]; then
@@ -140,6 +159,10 @@ if [[ -n "$video" && -s "$video" ]]; then
   echo "CMR video $(basename "$video") $(($(stat -f %z "$video") / 1024)) KiB"
 else
   echo "CMR video none: $(tail -c 300 "$out/rec.log")"
+fi
+# The copy's own output: why its daemon, its Cloud provider or a chat did not come up (side-instance.sh logs).
+if [[ "$status" != 0 ]]; then
+  while IFS= read -r log; do [[ -f "$log" ]] && tail -n 400 "$log" >"$out/$(basename "$log")"; done < <("$side" logs "$name")
 fi
 "$side" stop "$name" >&2 || true
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true

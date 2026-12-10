@@ -135,12 +135,20 @@ extension AppSceneNodeNSView {
         let radius = Float(node.blurRadius)
         let current = contentFilters.lazy.compactMap { $0 as? CIGaussianBlur }.first
         guard radius > 0 || current != nil else { return }
-        if let current, current.radius == radius { return }
+        if let current, current.radius == radius {
+            if changeMotion == nil { layer.removeAnimation(forKey: "scene.blur") }
+            return
+        }
+        blurGeneration &+= 1
+        let gen = blurGeneration
+        let preCommit = layer.presentation() == nil ? ((layer.animation(forKey: "scene.blur") as? CABasicAnimation)?.fromValue as? NSNumber)?.floatValue : nil
+        let shownRadius = preCommit ?? (Motion.presentationValue(layer, "filters.blur.inputRadius") as? NSNumber)?.floatValue ?? current?.radius ?? 0
         let animation = changeMotion.flatMap { motion in
             Motion.canAnimate(in: self) ? Motion.appScenes.sceneAnimation(motion, "filters.blur.inputRadius",
-                                                                           from: NSNumber(value: current?.radius ?? 0), to: NSNumber(value: radius), in: window) : nil
+                                                                           from: NSNumber(value: shownRadius), to: NSNumber(value: radius), in: window) : nil
         }
         if radius == 0, animation == nil {
+            layer.removeAnimation(forKey: "scene.blur")
             contentFilters = []
             return
         }
@@ -155,12 +163,14 @@ extension AppSceneNodeNSView {
             CATransaction.begin()
             if radius == 0 {
                 CATransaction.setMainCompletion { [weak self] in
-                    guard let self, self.node.blurRadius == 0 else { return }
+                    guard let self, self.blurGeneration == gen, self.node.blurRadius == 0 else { return }
                     self.contentFilters = []
                 }
             }
             layer.add(animation, forKey: "scene.blur")
             CATransaction.commit()
+        } else {
+            layer.removeAnimation(forKey: "scene.blur")
         }
     }
 
