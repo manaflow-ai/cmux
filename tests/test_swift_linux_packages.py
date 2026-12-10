@@ -218,7 +218,7 @@ def check_mac_fallback_args(failures: list[str]) -> None:
     import json
     import yaml
 
-    job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["mac-fallback-fleet"]
+    job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["mac-fallback"]
     step = next((st for st in job["steps"] if st.get("name") == "Rerun the Linux failures on a fleet Mac"), None)
     if step is None:
         failures.append(f"{WORKFLOW.name}: mac-fallback has no 'Rerun the Linux failures on a fleet Mac' step")

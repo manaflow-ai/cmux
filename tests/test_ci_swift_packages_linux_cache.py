@@ -246,13 +246,14 @@ class SwiftPackagesLinuxExecutionTests(unittest.TestCase):
 
     def test_the_mac_fallback_reruns_only_what_linux_handed_and_logs_it(self):
         jobs = load_yaml(WORKFLOW)["jobs"]
-        plan, mac = jobs["fallback-plan"], jobs["mac-fallback-fleet"]
+        plan, mac = jobs["fallback-plan"], jobs["mac-fallback"]
         self.assertEqual(plan["needs"], JOB)
         self.assertIn("needs.fallback-plan.outputs.needed == '1'", mac["if"])
-        # Our runs wait on mac-gateway, a tailnet runner, and hand each row to the build fleet as a Mac step: the
-        # controller is tailnet-only, so cmux-linux and its Blacksmith overflow had no route to it (run 48288380665).
-        self.assertTrue(mac["runs-on"].rstrip().endswith("|| 'mac-gateway' }}"), mac["runs-on"])
-        self.assertNotIn("cmux-linux", mac["runs-on"])
+        # #70818 (linux-pickers-gone): our runs wait on cmux-linux and hand each row to the build fleet as a Mac
+        # step; no repository variable moves the job back to a Mac runner.
+        self.assertTrue(mac["runs-on"].rstrip().endswith("|| 'cmux-linux' }}"), mac["runs-on"])
+        # #78319: no overflow switch either; the job's work is the tailnet-only controller, which an overflow VM
+        # cannot reach (run 48241880444).
         self.assertNotIn("CI_OVERFLOW_LINUX", mac["runs-on"])
         handoff = next(s for s in jobs[JOB]["steps"] if s.get("id") == "handoff")
         self.assertIn("env.MAC_FALLBACK == '1'", handoff["if"])
