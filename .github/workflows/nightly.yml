@@ -4153,7 +4153,7 @@ jobs:
           name: macos-matrix-dmg-${{ github.run_attempt }}
           path: final-dmg/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           compression-level: 0
 
       - name: Bundle size budget
@@ -4422,7 +4422,7 @@ jobs:
           name: macos-matrix-dmg-recovered-${{ github.run_attempt }}
           path: recovered/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           compression-level: 0
 
       - name: Upload tested DMG digests
@@ -5007,7 +5007,7 @@ jobs:
           name: macos-matrix-${{ github.run_attempt }}-${{ matrix.major }}-${{ matrix.leg }}
           path: ${{ runner.temp }}/macos-matrix
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3  # retention-class: report
       - name: Upload the leg's verdict
         if: always()
         continue-on-error: true
@@ -5016,7 +5016,7 @@ jobs:
           name: macos-matrix-leg-${{ github.run_attempt }}-${{ matrix.major }}-${{ matrix.leg }}
           path: ${{ runner.temp }}/macos-matrix/leg.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 1  # retention-class: handoff
 
   # The DMG wait, on a shared runner: the VM legs start once this run's DMG is handed over, so no VM host is held while
   # the build still signs (run 47727630581: four legs sat 1h43 in await-artifact on their VM hosts with no
@@ -7244,7 +7244,7 @@ jobs:
           name: macos-matrix-dmg-${{ github.run_attempt }}
           path: final-dmg/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           compression-level: 0
       # The bundle size budget reads only the final DMG, so it runs beside the smoke and the delta wait; its
       # verdict is reported after the feed (the "Bundle size budget" step below).

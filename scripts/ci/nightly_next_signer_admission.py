@@ -56,9 +56,17 @@ def positive_int(value):
 def github_json(path, *, paginate=False):
     if not os.environ.get("GH_TOKEN"):
         raise AdmissionError("Checking the reservation owner requires GH_TOKEN")
-    args = ["gh", "api", path]
     if paginate:
-        args += ["--paginate", "--slurp"]
+        # One bounded call per page, never `gh api --paginate` (one unbounded call the gh quota wrapper
+        # refuses: tests/test_gh_pages.py). A page shorter than per_page=100 is the last one.
+        pages = []
+        for page in range(1, PUBLIC_MAX_JOB_PAGES + 1):
+            payload = github_json(f"{path}&page={page}")
+            pages.append(payload)
+            if not isinstance(payload, dict) or len(payload.get("jobs") or []) < 100:
+                return pages
+        raise AdmissionError("GitHub owner jobs exceeded the page limit")
+    args = ["gh", "api", path]
     try:
         result = subprocess.run(
             args, check=True, capture_output=True, timeout=15,

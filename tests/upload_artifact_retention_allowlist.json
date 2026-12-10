@@ -177,6 +177,7 @@
   {"step": ".github/workflows/ios-sim-linux-build.yml::build-fleet::ios-sim-app", "reason": "large same-run handoff; retention is capped at 3 days while the owning producer moves durable storage to R2 or the fleet SSD store"},
   {"step": ".github/workflows/ios-sim-linux-build.yml::build-fleet::ios-sim-build", "reason": "large same-run handoff; retention is capped at 3 days while the owning producer moves durable storage to R2 or the fleet SSD store"},
   {"step": ".github/workflows/ios-sim-linux-build.yml::build-fleet::ios-sim-xctest-platform", "reason": "large same-run handoff; retention is capped at 3 days while the owning producer moves durable storage to R2 or the fleet SSD store"},
-  {"step": ".github/workflows/ios-sim-linux-build.yml::build-fleet::ios-sim-products", "reason": "large same-run handoff of the two simulator tarballs; retention is capped at 3 days while the owning producer moves durable storage to R2 or the fleet SSD store"}
+  {"step": ".github/workflows/ios-sim-linux-build.yml::build-fleet::ios-sim-products", "reason": "large same-run handoff of the two simulator tarballs; retention is capped at 3 days while the owning producer moves durable storage to R2 or the fleet SSD store"},
+  {"step": ".github/workflows/nightly-golden-compile.yml::compile::golden-release-manifest", "reason": "the golden Release compile's product digests, a small JSON; a later nightly run's shadow compare (scripts/ci/nightly-steps/shadow-compare-golden.sh) downloads it from the newest golden run, so it outlives this run: retention-days 7"}
  ]
 }

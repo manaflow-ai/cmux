@@ -40,6 +40,10 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # run as `python3 -I`: no script dir on sys.path
+import github_refusal  # noqa: E402
+import job_deadline  # noqa: E402
+
 STATUS_CONTEXT = "nightly-golden/compile"
 GOLDEN_REF = "refs/golden/compile"
 LABEL = "nightly-fail-fast"
@@ -170,6 +174,8 @@ def gh_call(*args: str, stdin: str | None = None, wait_s: int | None = None) -> 
         if not rate_limited(out.stderr) or left <= 0:
             return False
         nap = rate_delay(out, backoff)
+        if not job_deadline.fits(nap, f"nightly_golden: gh api {args[0]}"):
+            return False  # the runner would kill the job mid-sleep (JOB_END_EPOCH); fits() named the reset
         if nap >= deadline - time.monotonic():
             print(f"nightly_golden: rate limited for {nap}s; retry would exceed the {budget}s wait budget",
                   file=sys.stderr)
@@ -412,7 +418,9 @@ def watch_primary(repo: str, run_id: str, attempt: str) -> int:
     """0 when the primary job of this run failed on a compile error (its annotation says so)."""
     try:
         jobs = gh_json(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")["jobs"]
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        print(f"nightly_golden: watch-primary: this run's jobs unreadable: {github_refusal.gh_reason(str(e))}",
+              file=sys.stderr)
         return 1
     for job in jobs:
         failed = any(s.get("conclusion") == "failure" and s.get("name") == "Build nightly app (Release)"
