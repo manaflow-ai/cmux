@@ -158,7 +158,19 @@ actor PagingMatrixMac: LinkChannel {
         return (rows(), Set(arrived.union(placed).map(Self.key)), ghosts, readOver)
     }
 
-    private func went(_ page: [Int]) { arrived.formUnion(page) }
+    private func went(_ page: [Int]) {
+        arrived.formUnion(page)
+        if !page.isEmpty { lastWent = Date() }
+    }
+
+    private var lastWent = Date.distantPast
+    /// No page went in the last 0.3 s and none is due in the next 0.2 s: what the phone shows
+    /// can be compared with what it was sent.
+    func steady() -> Bool {
+        let now = Date()
+        guard now.timeIntervalSince(lastWent) > 0.3, let holdUntil else { return false }
+        return holdUntil.timeIntervalSince(now) > 0.2
+    }
 
     /// The rows the Mac moved during the read: a move can take a row out of the part shown, to come back with its page.
     func movedKeys() -> Set<String> { Set(moved.map(Self.key)) }
@@ -571,15 +583,9 @@ public final class PagingMatrixRun {
                 await self.sync.waitForUpdates()
                 let truth = await self.mac.truth()
                 guard !truth.over else { return }
-                var mid = self.look(truth.rows, known: truth.known, ghosts: truth.ghosts)
-                // A page whose reply just went may not be drawn yet: looked at again for half a second.
-                for _ in 0..<10 where !mid.clean {
-                    try? await Task.sleep(for: .milliseconds(50))
-                    let truth = await self.mac.truth()
-                    guard !truth.over else { break }
-                    mid = self.look(truth.rows, known: truth.known, ghosts: truth.ghosts)
-                }
-                self.mid = mid
+                // (Only while no page is on its way: one that just went may not be drawn yet.)
+                guard await self.mac.steady(), self.sync.backlog == 0 else { continue }
+                self.mid = self.look(truth.rows, known: truth.known, ghosts: truth.ghosts)
                 return
             }
         }
