@@ -164,8 +164,8 @@ def test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job() -> Non
     assert any("actions/upload-artifact@" in str(step.get("uses", "")) for step in smoke["steps"])
 
     assert workflow_jobs.resolve(installer).environment is None
-    # ci-infra-overlay joins every needs list (RFD 0284 step 2): the guarded edge is the smoke job.
-    assert "public-installer-smoke" in ([installer["needs"]] if isinstance(installer["needs"], str) else installer["needs"])
+    # #78543 adds ci-infra-overlay to needs; the installer still waits for the public smoke.
+    assert "public-installer-smoke" in ([installer["needs"]] if isinstance(installer.get("needs"), str) else installer.get("needs") or [])
     assert (installer.get("permissions") or {}).get("attestations") == "read"
     assert not workflow_jobs.secret_names(installer)
     assert not re.search(r"vars\.(?!RUNNER_POOLS)", OVERFLOW_FAILOVER.sub("", runs_on_text(installer)))

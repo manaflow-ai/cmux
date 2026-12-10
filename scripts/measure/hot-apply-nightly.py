@@ -218,9 +218,12 @@ def main() -> int:
 
     other = None
     if args.sessions:
-        # Another session's owner from the same bin, as the app runs its Chief's: started by the copy's CLI.
-        ensured = subprocess.run([str(cli), "--session", OTHER, "--json", "server", "ensure"], capture_output=True,
-                                 text=True, timeout=60)
+        # Start another terminal daemon from the copy's bin, like the app's Chief.
+        terminal_cli = rust_live.terminal_cli(cli)
+        ensured = subprocess.run([str(terminal_cli), "--session", OTHER, "--json", "server", "ensure"],
+                                 capture_output=True, text=True, timeout=60)
+        if ensured.returncode:
+            raise RuntimeError(f"the second terminal daemon did not start: {ensured.stderr.strip()}")
         started = json.loads(ensured.stdout or "{}")
         other = {"socket": started.get("socket"), "pid": started.get("pid")}
         receipt["other_session"] = dict(other)
@@ -289,7 +292,7 @@ def main() -> int:
         receipt["checks"]["other_session_handed_back"] = bool(row.get("new_pid")) and \
             row.get("new_pid") != (receipt["other_session_apply"] or {}).get("new_pid")
         receipt["after_rollback_other_shells"] = shells_survive(other["socket"], other["terms"], "rolledback")
-        subprocess.run([str(cli), "--session", OTHER, "server", "stop", "--end-terminals"], capture_output=True,
+        subprocess.run([str(terminal_cli), "--session", OTHER, "server", "stop", "--end-terminals"], capture_output=True,
                        timeout=60)
 
     extra, applies = [], [applied]
