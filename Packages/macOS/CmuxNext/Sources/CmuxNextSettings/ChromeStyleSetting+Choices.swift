@@ -8,7 +8,6 @@ extension ChromeStyleSetting {
     static func title(_ style: ChromeStyle) -> SettingText {
         switch style {
         case .flat: SettingsText.keyed("settings.choice.chromeStyle.flat", "Flat")
-        case .flatNoBorder: SettingsText.keyed("settings.choice.chromeStyle.flatNoBorder", "Flat (No Border)")
         case .shell: SettingsText.keyed("settings.choice.chromeStyle.shell", "Shell")
         case .connectedTabSheet: SettingsText.keyed("settings.choice.chromeStyle.connectedTabSheet", "Connected Tab Sheet")
         }

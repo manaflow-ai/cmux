@@ -47,7 +47,7 @@
 
   // Layout: the work sits in one rounded panel with a hairline outline, inset 8 px from the window,
   // beside the pale sidebar.
-  "appearance.chromeStyle": "card-outlined",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "subtleTone",
   "appearance.focusIndicator": "border",

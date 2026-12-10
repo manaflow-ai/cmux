@@ -1,4 +1,13 @@
-import { createContext, useContext, useRef, useSyncExternalStore } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { ManagedInfo, RowNoteData } from "./ops";
 import { HARNESS_PLACEMENT_KEY } from "../../ui/harnessPlacement";
@@ -59,6 +68,29 @@ export function useSettingsSelector<T>(
     return value;
   };
   return useSyncExternalStore(store.subscribe, read, read);
+}
+
+const isDevBuild = (state: SettingsState) => state.host?.dev_build === true;
+
+/** Whether the host is a DEV build (its DEV-only categories show). */
+export function useDevBuild(): boolean {
+  return useSettingsSelector(isDevBuild);
+}
+
+/**
+ * A card's host state that outlives the card: a section visited again draws the card's last answer
+ * in its first frame, not its loading line, and the card's own mount read replaces it when it
+ * lands. Before the first answer it is null, as a plain `useState(null)` is. `card` is the card's
+ * fixed name, so the store holds one entry per card.
+ */
+export function useCardMemory<T>(card: string): [T | null, Dispatch<SetStateAction<T | null>>] {
+  const store = useStore();
+  const [account] = useState(() => store.cardAccount());
+  const [state, setState] = useState<T | null>(() => store.recallCard<T | null>(card) ?? null);
+  useEffect(() => {
+    store.rememberCard(card, account, state);
+  }, [store, card, account, state]);
+  return [state, setState];
 }
 
 /** What one setting's row shows. */

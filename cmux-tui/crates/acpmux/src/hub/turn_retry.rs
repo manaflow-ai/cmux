@@ -136,7 +136,7 @@ fn attempt_of(text: &str) -> Option<(u64, u64)> {
 
 /// An HTTP status anywhere in Codex's `codexErrorInfo` (`{"responseStreamDisconnected":
 /// {"httpStatusCode": 502}}`).
-fn http_status(info: &Value) -> Option<u64> {
+pub(super) fn http_status(info: &Value) -> Option<u64> {
     match info {
         Value::Object(map) => map
             .iter()

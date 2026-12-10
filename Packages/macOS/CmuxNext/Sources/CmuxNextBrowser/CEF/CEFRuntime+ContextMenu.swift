@@ -1,7 +1,11 @@
 import AppKit
+import CmuxNextDesign
 import Foundation
 
 extension CEFRuntime {
+    /// Chromium's `IDC_SAVE_PAGE` (`chrome_command_ids.h`), shown as "Save As…" in the page context menu.
+    static let chromiumSavePageCommandID = 35004
+
     /// Chromium's page menu. A tab with a host gets the model without the
     /// link, image and selection rows (the host shows the cmux rows for
     /// them, the same in both engines) and with the link's text, which
@@ -15,7 +19,24 @@ extension CEFRuntime {
         let all = extensionStores.withRowIcons(BrowserContextMenuItem.decodeList(itemsJSON), profile: tab.profileID)
         let target = BrowserContextMenuTarget.chromium(paramsJSON)
         let location = CGPoint(x: x, y: y)
-        let done: (Int?) -> Void = { [weak self] id in self?.shim?.contextMenuDone(token, Int32(id ?? -1), 0) }
+        let done: (Int?) -> Void = { [weak self, weak tab] id in
+            guard let self else { return }
+            // In-tree pages cannot run Chromium's native SavePackageFilePicker (IsInvisiblePageWindow cancels
+            // unhandled dialogs, and CEF's OnFileDialog passes filter index 0 which SIGTRAPs SavePackage::Init).
+            // Dismiss Chromium's menu and run cmux's download-backed Save Page As panel instead.
+            if id == Self.chromiumSavePageCommandID, InTreePages.shared.isActive, let tab {
+                self.shim?.contextMenuDone(token, -1, 0)
+                _ = tab.promptSavePage()
+                return
+            }
+            switch BrowserViewSource.contextMenuAction(for: id, target: target, pageURL: tab?.state.url, canOpenInHost: tab?.delegate != nil) {
+            case .openViewSource(let source):
+                self.shim?.contextMenuDone(token, -1, 0)
+                tab?.emit(.openURL(source, .foregroundTab))
+            case .forwardToChromium(let commandID):
+                self.shim?.contextMenuDone(token, Int32(commandID ?? -1), 0)
+            }
+        }
         guard tab.delegate != nil else {
             let request = BrowserContextMenuRequest(items: all, target: target, location: location, completion: done)
             return tab.host.contextMenus.present(request, in: tab.contentView)

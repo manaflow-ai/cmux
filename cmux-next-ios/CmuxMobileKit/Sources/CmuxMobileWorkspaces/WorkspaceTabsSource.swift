@@ -150,8 +150,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
     var neighbourWebViewsBuilt = 0
     /// When the last neighbour's web view was built, to space them apart.
     @ObservationIgnored var lastNeighbourWebView: ContinuousClock.Instant?
-    /// The chrome insets the pages were last laid out with, for cards.
-    @ObservationIgnored private var lastInsets = EdgeInsets(top: 62, leading: 0, bottom: 98, trailing: 0)
+    /// The chrome insets the pages were last laid out with, for cards. Observed, as the page size
+    /// is: a card (and the dock's still of it, `TabsKitStillWatch`) reads them in its own body and is
+    /// drawn again when they settle or change (a cold launch's first pass, a rotation, iPhone Duo
+    /// folded or unfolded, its Workspaces list shown or hidden). A still drawn before the page's
+    /// first insets kept the terminal's rows at the page's leading edge, under the list, for good.
+    private(set) var lastInsets = EdgeInsets(top: 62, leading: 0, bottom: 98, trailing: 0)
     /// The page's top inset (the status bar and the page's top bar): the page notice sits under it.
     private(set) var pageTopInset: CGFloat = 62
     /// The page size (`rememberPageSize`): observed, so the cards follow a rotation.
@@ -636,6 +640,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // Safari's short label: the host, or a local file's name (a file: URL has no host,
             // and its full path overflowed the collapsed pill).
             let host = url.map(TabsKitAddress.displayLabel(for:)) ?? ""
+            // A streamed page's own background (`rb.page` `background`, one steady color).
+            let streamedColor = (model as? StreamedBrowserModel)?.topColor
             return TabsKitTab(
                 id: tab.id, kind: .web, title: Self.browserTitle(model?.title, fallback: tab.title, url: url, label: host),
                 subtitle: host, systemImage: tab.isPinned ? "pin.fill" : "globe",
@@ -646,10 +652,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
                                                    canGoBackInPage: model?.canGoBack ?? false),
                 // With the horizontal tabs the bottom row (`BrowserBottomRow`) has the page's ‹ ›.
                 features: [.web, .accessoryHistory],
+                // The status bar sits over a streamed page's background: its clock reads over it.
+                statusBarStyle: streamedColor.map { TabsKitStatusBarStyle(over: UIColor(cgColor: $0)) },
                 // The page's own top color runs up under the horizontal tabs' bar.
                 pageColor: (model as? BrowserTabModel)?.topColor.map { Color(uiColor: $0) }
-                    // A streamed page's, sampled from its frames.
-                    ?? (model as? StreamedBrowserModel)?.topColor.map { Color(cgColor: $0) }
+                    // A streamed page's background, as the Mac reads it from the page.
+                    ?? streamedColor.map { Color(cgColor: $0) }
             )
         case .simulator:
             // A Mac phone tab: no address or page history; Back leaves the workspace.
@@ -1414,7 +1422,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     public func card(for kit: TabsKitTab) -> some View {
-        WorkspaceTabCard(source: self, tabID: kit.id, insets: lastInsets)
+        WorkspaceTabCard(source: self, tabID: kit.id)
     }
 
     public func accessory(for kit: TabsKitTab, context: TabsKitContentContext) -> some View {

@@ -70,9 +70,7 @@ import Testing
         withStockChrome {
             let design = DesignSettings.shared
             design.chromeStyle = .flat
-            design.densityTokens = .compact
-            #expect(CornerFlush.current == .off, "compact keeps the pill in flat")
-            design.densityTokens = DensityPreset.cozy.tokens
+            #expect(CornerFlush.current == .off, "the default keeps flat edge to edge")
             design.cornerFlush = .goo
             #expect(CornerFlush.current == .goo)
             #expect(CornerFlush.current.feetRadius > 0)

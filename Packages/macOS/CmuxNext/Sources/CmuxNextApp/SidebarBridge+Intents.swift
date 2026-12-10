@@ -127,7 +127,9 @@ extension SidebarBridge {
             rows.send(rows.edits.add(intent), closes, failed: saveFailed(intent))
         case .switchProfile(let profile):
             services.windows.switchProfile(ProfileID(rawValue: profile.rawValue), in: state)
-        case .newProfile, .openProfileInNewWindow:
+        case .newProfile:
+            beginSpaceComposer()
+        case .openProfileInNewWindow:
             SidebarIntentActions(registry: services.registry, remoteRuns: services.cmuxRemote.started).handle(intent, sections: model.sections)
         case .reorderProfile(let profile, let index):
             model.apply(intent)

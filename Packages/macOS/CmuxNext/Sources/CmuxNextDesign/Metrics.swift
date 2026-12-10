@@ -285,11 +285,11 @@ public struct Metrics {
         // A density's own end gap (the Density Playground's Strip end insets).
         return densityToken("tabStripEndGap") ?? PaneChromeMetrics.currentResolved(scale: 2).pillTop
     }
-    /// Where the first tab's icon starts in a pane's strip: the strip's leading inset (0 when flush
-    /// with the content card's leading edge, else ``tabStripEndGap``) plus the icon's inset in its
-    /// pill. The browser's back arrow starts its ink there (`OmnibarStyle.toolbarInset`).
+    /// Where the first tab's icon starts in a pane's strip: the strip's leading inset (0 under the flush
+    /// shell, where tab 1 aligns flush with the card's leading edge, else ``tabStripEndGap``) plus the
+    /// icon's inset in its pill. The browser's back arrow starts its ink there (`OmnibarStyle.toolbarInset`).
     public static var firstTabIconLeading: CGFloat {
-        (CornerFlush.current.isOn ? 0 : tabStripEndGap) + tabContentLeadingInset
+        (CornerFlush.isShellActive ? 0 : tabStripEndGap) + tabContentLeadingInset
     }
     /// The opt-in tight tab strip (`ChromeTunables.compactTabs`), at compact density only.
     public static var compactTabs: Bool { density == .compact && ChromeTunables.compactTabs.value }

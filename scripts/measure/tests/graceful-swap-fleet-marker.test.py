@@ -39,6 +39,10 @@ class Fake(methods()):
     def dev_log_tail(self):
         return ""
 
+    def window_change(self, film):
+        """The production method reads a captured movie; this fixture only tests the cause text around it."""
+        return "window change fixture"
+
     def rpc(self, method, params, timeout):
         assert params["selector"] == ".acpmux-composer-foot"
         text = self.foot_texts[{"pa": "a", "pb": "b"}[params["pane"]]]

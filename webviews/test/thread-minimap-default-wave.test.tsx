@@ -99,8 +99,8 @@ const nextFrame = () => new Promise<void>((resolve) => dom.window.requestAnimati
 test("the shipped arm is the wave", () => {
   expect(threadMinimapLayout.defaultArm).toBe("compact");
   expect(experimentArm(threadMinimapLayout, { overrides: {}, stored: {} })).toBe("compact");
-  // Full and off stay selectable for dogfood (`cmux.experiments`).
-  expect(Object.keys(threadMinimapLayout.arms).sort()).toEqual(["compact", "full", "off"]);
+  // Off stays selectable for dogfood (`cmux.experiments`); the full-height map is removed (2026-12-08).
+  expect(Object.keys(threadMinimapLayout.arms).sort()).toEqual(["compact", "off"]);
 });
 
 // The pane reads the arm from localStorage's `cmux.experiments` when the host sets none: a stored
@@ -115,7 +115,8 @@ test("a stored cmux.experiments choice is read, and an unknown one falls back to
       dom.window.localStorage.setItem("cmux.experiments", JSON.stringify(value));
       return experimentArm(threadMinimapLayout, { overrides: {} });
     };
-    expect(stored({ "thread-minimap-layout": "full" })).toBe("full");
+    // A stored full-height map, removed 2026-12-08, falls back to the wave.
+    expect(stored({ "thread-minimap-layout": "full" })).toBe("compact");
     expect(stored({ "thread-minimap-layout": "off" })).toBe("off");
     expect(stored({ "thread-minimap-layout": "minimap" })).toBe("compact");
     expect(stored({ "another-experiment": "full" })).toBe("compact");

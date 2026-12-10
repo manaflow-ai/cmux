@@ -20,17 +20,6 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
-        id: "appearance.chromeStyle.flatNoBorder",
-        group: GROUP,
-        title: t("SettingsActions", "action.appearance.chromeStyle.flatNoBorder", "Window Style: Flat (No Border)"),
-        keywords: &["window", "style", "chrome", "appearance", "look", "flat", "no border", "borderless", "no lines", "seamless", "minimal"],
-        category: "settings",
-        symbol: "rectangle.dashed",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
-        cli_name: "settings window-style-flat-no-border",
-        ..Action::DEFAULT
-    },
-    Action {
         id: "appearance.chromeStyle.shell",
         group: GROUP,
         title: t("SettingsActions", "action.appearance.chromeStyle.shell", "Window Style: Shell"),

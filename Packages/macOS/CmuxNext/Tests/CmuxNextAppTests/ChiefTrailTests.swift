@@ -25,6 +25,10 @@ struct ChiefTrailTests {
             defer { services.keyWindowSource = keyWindow }
             let (window, home) = try await HomeSplitKeysTests.showHome(services, connection)
             services.keyWindowSource = { [weak window] in window?.window }
+            // The test window is never key: its focus machine is told so (as AttentionRingTimingTests does), or no settle
+            // names a pane's content and no workspace is a step.
+            window.focus.send(.windowKey(true))
+            try await PasswordManagerRouteTests.until({ window.focus.state.windowKey }, report: { "the window's focus never took the key" })
             let trail = services.locationTrail
 
             // Click workspace A in the sidebar.
@@ -37,8 +41,11 @@ struct ChiefTrailTests {
             window.focus.send(.focusPane(aPane.paneKey, source: .programmatic))
             try await PasswordManagerRouteTests.until({ trail.trail.current?.location.workspace == a.id }, report: {
                 "A is not the trail's current step: \(Self.steps(services)); shows \(String(describing: window.state.workspaceID)), A \(a.id), "
-                    + "Home \(home.id), focus \(window.focus.state.topology.workspace ?? "-")/\(window.focus.state.pane ?? "-")"
+                    + "Home \(home.id), focus \(window.focus.state.topology.workspace ?? "-")/\(window.focus.state.pane ?? "-") \(window.focus.state.target)"
             })
+            // A person stays on A before clicking the Chief: a step left sooner than the trail's coalesce interval is a
+            // quick sweep, replaced by the next one, and Back would have no A to return to.
+            try await Task.sleep(for: .seconds(LocationTrail.defaultCoalesceInterval + 0.25))
 
             // Click the Chief: Home's own step after A.
             #expect(services.registry.perform("home.show", invocation: ActionInvocation(origin: .user)))
@@ -51,7 +58,8 @@ struct ChiefTrailTests {
             #expect(services.registry.perform("home.show", invocation: ActionInvocation(origin: .user)))
             try await Task.sleep(for: .milliseconds(500))
             #expect(trail.trail.entries.count == count, "a repeated Chief click added a step: \(Self.steps(services))")
-            #expect(trail.trail.entries.filter { $0.location.workspace == home.id }.count == 1, "\(Self.steps(services))")
+            // The Chief is the step right after A. Home shown before A is an earlier visit of its own and stays in the trail.
+            #expect(trail.trail.entries.suffix(2).map(\.location.workspace) == [a.id, home.id], "\(Self.steps(services))")
 
             // Back: A. Forward: the Chief.
             #expect(trail.canNavigate(.back, in: window))

@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextActions
 @testable import CmuxNextBrowser
 import CmuxNextBrowserCore
 import CmuxNextIcons
@@ -69,8 +70,11 @@ import Testing
         let menu = try #require(bar.egressButton.choicesMenu())
         #expect(menu.items.map(\.title) == ["Automatic: localhost from Cloud", "Every Site from Cloud", "Every Site from This Mac"])
         #expect(menu.items.map(\.state) == [.off, .on, .off])
+        // Each row runs its choice's action (check-menu-actions.py), not a selector of its own.
+        #expect(menu.items.map { ActionRegistry.menuRun(of: $0)?.id.rawValue } == ["browser.egress.automatic", "browser.egress.cloud", "browser.egress.local"])
         menu.performActionForItem(at: 0)
-        #expect(chosen == [.automatic])
+        menu.performActionForItem(at: 2)
+        #expect(chosen == [.automatic, .local])
     }
 
     @Test func theTabStateDrivesTheSwitchForEachPage() {

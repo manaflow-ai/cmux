@@ -8,7 +8,6 @@
 
 import { holdPaintForClaim } from "./paintGate";
 import { installNativeMenu, NATIVE_MENU_OP } from "../../ui/nativeMenu";
-import { DRAG_REORDER_HAPTIC_OP, installDragReorderHaptics } from "../../ui/dragReorderHaptics";
 import { installSwipeNavigation } from "../../swipeNavigation/install";
 import { installPageHealth } from "./pageHealth";
 import { installBusyWatchdog } from "./busyWatchdog";
@@ -376,10 +375,6 @@ export function createPageClient(fallback?: () => PageClient): PageClient | null
     const client = new BridgePageClient(handler);
     // The page's right-click menus are the app's native menus (ui/nativeMenu.ts).
     installNativeMenu((request) => client.call(NATIVE_MENU_OP, request));
-    // A drag-to-reorder's trackpad tick is the app's (ui/dragReorderHaptics.ts); never awaited.
-    installDragReorderHaptics(
-      (pattern) => void client.call(DRAG_REORDER_HAPTIC_OP, { pattern }).catch(() => undefined),
-    );
     // Two-finger Back / Forward over the page, when its host forwards trackpad gestures.
     if (typeof document !== "undefined") installSwipeNavigation(client);
     // App health: the heartbeat, input count and kept scroll and draft (pageHealth.ts).

@@ -21,7 +21,7 @@ import { asPlainKey, useListKeys } from "../../ui/useListKeys";
 import type { ListCommand } from "../../ui/keyStyle";
 import { isMousePress } from "../../ui/pressRelease";
 import { useOpenSide } from "../../ui/openSide";
-import { AddAccountDialog } from "./AddAccountDialog";
+import { openModelSettings } from "./links";
 import { SearchIcon } from "./ComposerPickers";
 import { nearestLevel, reasoningChoices, type Choice } from "./composerPickerModel";
 import { isDefaultChoice, modelIdName } from "./defaultChoice";
@@ -37,6 +37,7 @@ import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { droppedOrder, orderTabs, setModelPickerOrder, useModelPickerOrder } from "./modelPickerOrder";
 import { startRailDrag } from "./railReorder";
 import { CHAT_COLUMN } from "./modelPickerLayout";
+import { heldRanks, inHeldOrder, mergedLadder } from "./pickerHeldOrder";
 import { startPopupResize, type PopupResizeAxes } from "../../ui/popupResizeDrag";
 import {
   effortColumnWidth,
@@ -173,11 +174,13 @@ function markFades(list: HTMLElement) {
 /// Keeps the rail's highlighted tab in view as the keyboard moves it. The models column keeps its own
 /// (ModelRowWindow), from the rows' heights, not the row's drawn place: a row gliding up from far below
 /// scrolled the list down to its old place and it stayed there (Lucas 2026-11-25, a search for "pi").
+/// The effect returns nothing: Chromium's scroll methods return a Promise (Chrome 158, CEF 159), and React
+/// calls a returned value as the effect's cleanup. The Promise threw on the next tab or on unmount, and the
+/// pane's boundary reloaded the page (a New Tab Send unmounts the picker).
 function useRowInView(list: React.RefObject<HTMLDivElement | null>, key: unknown) {
-  useLayoutEffect(
-    () => list.current?.querySelector<HTMLElement>("[data-hl]")?.scrollIntoView?.({ block: "nearest" }),
-    [list, key],
-  );
+  useLayoutEffect(() => {
+    list.current?.querySelector<HTMLElement>("[data-hl]")?.scrollIntoView?.({ block: "nearest" });
+  }, [list, key]);
 }
 
 type QuickSurfaceProps = React.ComponentProps<typeof QuickModelMenu>;
@@ -185,6 +188,9 @@ type QuickSurfaceProps = React.ComponentProps<typeof QuickModelMenu>;
 /// The model button's menu: columns where it has a rail, else the list menu. A chat on the Chief (which
 /// picks its own model) keeps the columns, its tab saying so (Lucas 2026-11-25: a click on Chief "takes
 /// you back to the other design").
+/// A model row's identity, as its `data-flip` names it.
+const rowKey = (model: QuickModel) => `${model.family}\u0000${model.id}`;
+
 export function QuickModelColumns(props: QuickSurfaceProps) {
   const { families } = props.menu;
   if (!families) return <QuickModelMenu {...props} />;
@@ -323,7 +329,6 @@ function Columns({
   const { families, current, effort, fast, auth, search, setup } = menu;
   const account = menu.ownModel ? undefined : menu.account;
   const accounts = useAccountList(open, account);
-  const [addingAccount, setAddingAccount] = useState(false);
 
   const [tab, setTab] = useState(families.current);
   const [query, setQuery] = useState("");
@@ -433,24 +438,20 @@ function Columns({
   // quickModelColumns.css). A farther row would fly across the list under non-gliding headings and leave
   // frames with no rows (Lucas 2026-11-25: "make the searching less snappy"), so after a keystroke it
   // fades in at its new slot, like a row the search just found. A tab is another list: rows are there at
-  // once (tabbed, below). A keystroke that only removes rows glides the rest up; one that adds fades them in.
+  // once. A keystroke that only removes rows glides the rest up; one that adds fades them in. Nothing else glides.
   const flipSlots = useRef<Map<string, number>>(new Map());
   const flipQuery = useRef(query);
-  const flipTab = useRef(tab);
   useLayoutEffect(() => {
     const list = modelsList.current;
     if (!list) {
       flipSlots.current = new Map();
       flipQuery.current = query;
-      flipTab.current = tab;
       return;
     }
-    const typed = flipQuery.current !== query;
     // Another tab is another list: a model it shares (a starred one under its harness) is there at once,
-    // never gliding from its slot in the old list.
-    const tabbed = !typed && !query && flipTab.current !== tab;
+    // never gliding from its slot in the old list; only a keystroke glides (below).
+    const typed = flipQuery.current !== query;
     flipQuery.current = query;
-    flipTab.current = tab;
     // Each keystroke shows its matches from the top, the first heading too (ModelRowWindow scrolls there).
     // Only the drawn rows glide or fade in: a keystroke that moves hundreds of rows animates a view's worth.
     const top = list.getBoundingClientRect().top - list.scrollTop;
@@ -473,7 +474,9 @@ function Columns({
       const key = row.dataset.flip ?? "";
       const { slot, height } = places[at]!;
       slots.set(key, slot);
-      if (reduced || tabbed || before.size === 0) return;
+      // Only a keystroke glides rows: a pick or late data never moves a row in an open list (the list
+      // holds its order, pickerHeldOrder.ts), and a glide there drew two rows in one slot.
+      if (reduced || !typed || before.size === 0) return;
       const was = before.get(key);
       if (was === undefined && offView(slot, height)) return;
       const dy = was === undefined ? Number.POSITIVE_INFINITY : was - slot;
@@ -682,7 +685,7 @@ function Columns({
     [found, list, families],
   );
   // The list: a search's matches under their family's name, else the tab's models, then Legacy ones.
-  const rows: QuickModel[] = groups
+  const fresh: QuickModel[] = groups
     ? groups.flatMap((group) => group.rows)
     : shown
       ? [...shown.models, ...shown.more]
@@ -690,10 +693,22 @@ function Columns({
   const isRunning = (model: QuickModel) =>
     model.family === families.current && (model.id === current || runsOffers(model, current));
   // Only beside other rows: a tab listing none (a harness that picks its own model) keeps its note.
-  if (!query && current && shown?.id && shown.id === families.current && rows.length > 0 && !rows.some(isRunning)) {
+  if (!query && current && shown?.id && shown.id === families.current && fresh.length > 0 && !fresh.some(isRunning)) {
     // Named as the chip names it ("Fable 5.2 · 1M context"), not by its id ("claude-fable-5-2[1m]").
-    rows.unshift({ id: current, name: modelIdName(current, t), family: shown.id });
+    fresh.unshift({ id: current, name: modelIdName(current, t), family: shown.id });
   }
+  // A tab keeps the order it first drew in this opening (pickerHeldOrder.ts): a pick, or data landing
+  // late, re-sorts the tab's models (the running model leads its line), and the open list shuffled under
+  // the pointer (Leo 2026-12-08: "weird shuffle aniation behaviour"). The next opening sorts afresh.
+  const heldOrders = useRef(new Map<string, Map<string, number>>());
+  if (!open && heldOrders.current.size > 0) heldOrders.current = new Map();
+  const heldTabId = !groups && open && shown ? shown.id : undefined;
+  let heldOrder = heldTabId !== undefined ? heldOrders.current.get(heldTabId) : undefined;
+  if (heldTabId !== undefined && !heldOrder && fresh.length > 0) {
+    heldOrder = heldRanks(fresh, rowKey);
+    heldOrders.current.set(heldTabId, heldOrder);
+  }
+  const rows: QuickModel[] = heldOrder ? inHeldOrder(fresh, heldOrder, rowKey) : fresh;
   // Rows listed twice under one name (two routes of one model) show their model id under the name, so
   // variants read apart (Lawrence 2026-11-05). One pass; `rows` is rebuilt each render.
   const twins = twinRows(groups ?? [{ id: "", name: "", rows }]);
@@ -817,7 +832,18 @@ function Columns({
     fastOffFor !== `${model.family}\u0000${model.id}` &&
     (!!model.fast || (!!(held?.fast ?? fast?.checked) && !!model.canFast));
   // Lowest first: Low up to Max, then Ultracode (Lucas 2026-11-12).
-  const ladder = focus ? levelsOf(focus) : [];
+  const ownLadder = focus ? levelsOf(focus) : [];
+  // Every level of the tab's rows, the shown model's own enabled and the rest disabled, so the column
+  // keeps its rows as the highlight or a pick moves between models (Max and Ultra came and went). A
+  // search mixes harnesses' ladders and keeps the shown model's own.
+  const ownLevelIds = new Set(ownLadder.map((choice) => choice.id));
+  const ladder =
+    ownLadder.length > 0 && !groups
+      ? mergedLadder([ownLadder, ...rows.map(levelsOf)]).map(
+          (choice) => ownLadder.find((own) => own.id === choice.id) ?? choice,
+        )
+      : ownLadder;
+  const levelOff = (id: string) => !ownLevelIds.has(id);
   // The key includes the names' font, so density, Text Size or font changes re-measure on next open; a loading web font re-measures once loaded.
   // The effort column is measured from a level row: with none shown, the width is kept and re-measured when one draws.
   const tuneHasLevels = ladder.length > 0;
@@ -847,7 +873,14 @@ function Columns({
   }, [open, names, namesKey, effortLabels, effortKey, natural?.key, popupNode, tuneHasLevels]);
   const keyOf = (model: QuickModel) => `${model.family}\u0000${model.id}`;
   const focusKey = focus ? keyOf(focus) : "";
-  type Shown = { model: QuickModel; effort?: string; fast: boolean; chosen: boolean; picked?: QuickModel; named?: QuickModel };
+  type Shown = {
+    model: QuickModel;
+    effort?: string;
+    fast: boolean;
+    chosen: boolean;
+    picked?: QuickModel;
+    named?: QuickModel;
+  };
   /// What the settings column shows for `row` and a pick of it lands (model or provider, level, Fast): one
   /// set by hand on this row under this query, else the search's ("neon xhigh" over Neon held at Medium, user
   /// report 2026-12-06), else a pick here or a held fork pick, else the session's, else the carried one.
@@ -1010,7 +1043,11 @@ function Columns({
     const base = withoutChoice(model);
     const pick: Pending = {
       // Fast off is named too: a chat with no session holds the Fast the column showed (ComposerPickers `combo`).
-      model: { ...base, ...(choice.effort ? { effort: choice.effort } : {}), ...(choice.fast !== undefined ? { fast: choice.fast } : {}) },
+      model: {
+        ...base,
+        ...(choice.effort ? { effort: choice.effort } : {}),
+        ...(choice.fast !== undefined ? { fast: choice.fast } : {}),
+      },
       viaSearch: !!query,
     };
     setPending(pick);
@@ -1099,7 +1136,7 @@ function Columns({
   const runTune = (index: number) => {
     const row = tuneRows[index];
     if (!row) return;
-    if (row.kind === "level") return pickLevel(row.choice.id);
+    if (row.kind === "level") return levelOff(row.choice.id) ? undefined : pickLevel(row.choice.id);
     if (row.kind === "offer") return pickOffer(row.offer);
     return toggleFast();
   };
@@ -1315,25 +1352,17 @@ function Columns({
       isModelRouterKind(choice.kind) ||
       choice.id === accounts.list?.active,
   );
-  // Add account… is on every harness's card: the chat's own adds to the family its routes serve, another to its tab's. A signed-out harness offers an API key instead.
+  // Add account… is on every harness's card where this Mac can add accounts. A signed-out harness with no
+  // sign-in of its own says Use an API key instead. Both open Settings > Models (openModelSettings), where
+  // every account and provider is added.
   const appAccounts = useChatAccounts();
   const addAccount = account?.accounts.add ?? appAccounts?.add;
   const addFamily = (onChatTab ? accounts.list?.family : undefined) ?? owner?.accountFamily;
   const canAdd = !!addAccount && !!addFamily;
-  const [adding, setAdding] = useState<{ family: string; apiKey: boolean; harness: string; name: string }>();
-  // The sign-ins the sheet runs: this Mac's (a chat elsewhere has none; its card signs in there).
-  const accountSignIn = account?.accounts.signIn ?? appAccounts?.signIn;
   const accountLogIn = account?.accounts.logIn ?? appAccounts?.logIn;
   const openAdd = () => {
-    if (!addFamily) return;
     close();
-    setAdding({
-      family: addFamily,
-      apiKey: signedOut && !accountLogIn,
-      harness: owner?.id ?? addFamily,
-      name: owner?.name ?? ownerName,
-    });
-    setAddingAccount(true);
+    openModelSettings();
   };
   /// An account switches in place: the card folds back to the avatar and the menu stays.
   const pickAccount = (routeId: string | null) => {
@@ -2144,7 +2173,7 @@ function Columns({
                       tuneRow(
                         choice.id,
                         levelChosen && choice.id === level,
-                        focusOff || !canLandEffort,
+                        focusOff || !canLandEffort || levelOff(choice.id),
                         () => pickLevel(choice.id),
                         <>
                           <span className="acpmux-cols-name">{choice.name}</span>
@@ -2239,22 +2268,6 @@ function Columns({
           )}
         </div>
       </Popover>
-      {addingAccount && addAccount && adding && (
-        <AddAccountDialog
-          add={addAccount}
-          family={adding.family}
-          harnessName={adding.name}
-          {...(accountSignIn ? { signIn: accountSignIn } : {})}
-          {...(accountLogIn ? { logIn: () => accountLogIn(adding.harness) } : {})}
-          existing={accounts.list?.ids ?? (accounts.list?.accounts ?? []).map((choice) => choice.id)}
-          {...(adding.apiKey ? { kinds: ["direct-api-key" as const] } : {})}
-          onClose={() => setAddingAccount(false)}
-          onAdded={() => {
-            setAddingAccount(false);
-            onOpenChange(true);
-          }}
-        />
-      )}
     </>
   );
 }

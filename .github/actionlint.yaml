@@ -87,6 +87,8 @@ paths:
       # brings the live approval back, and tests/test_nightly_promotion_admission.py
       # pins that shape. Deleting them is a cross-branch decision, not a lint fix.
       - 'constant expression "false" in condition'
+      # GitHub supports queue: max on the Nightly source admission job.
+      - 'unexpected key "queue" for "concurrency" section'
   .github/workflows/backend.yml:
     ignore:
       # `concurrency.queue: max` keeps every pending run of a group in order instead of

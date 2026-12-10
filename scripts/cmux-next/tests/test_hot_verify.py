@@ -757,11 +757,29 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(fleet({"Rust the app links (FFI): the app's release is not the change's": ["pin.json"]}))
         self.assertTrue(fleet({"Rust the app links (FFI), in the commits the app lacks": ["lib.rs"]}))
         self.assertTrue(fleet({"web ABI": ["the change's web needs ABI 5, the app has 4"]}))
+        # cmux#78616: a bundled helper's source the app builds from Native/ (optchat-chief's inspector page).
+        self.assertTrue(fleet({"Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/index.html"]}))
+        self.assertTrue(fleet({"Swift, resources or manifests": ["Native/DiffSidecar/src/lib.rs"]}))
+        self.assertFalse(fleet({"Swift, resources or manifests": ["Native/OptChat/run.sh"]}))
         # What changes what the app is, or has no NIGHTLY before, stays a build.
         self.assertFalse(fleet({"Swift, resources or manifests": ["Resources/Info.plist"]}))
         self.assertFalse(fleet({"Swift, resources or manifests": ["Resources/cmux.entitlements"]}))
         self.assertFalse(fleet({"Swift": ["App.swift"], "unrelated history": ["x"]}))
         self.assertFalse(fleet({"Swift": []}))
+
+    def test_a_fleet_app_covers_a_regenerated_web_bundle_output(self):
+        def fleet(build):
+            return hv.can_build_swift_app({"needs_build": True, "build": build})
+
+        # 2026-12-09, cmux#78596's plan: only the regenerated Chief inspector page, which every app build rebuilds
+        # (web-bundle-key.py OUTPUTS); it was refused a look, so cmux/ui-proof stayed pending.
+        page = "Native/OptChat/optchat-chief/inspector/index.html"
+        self.assertIn(page, hv.web_bundle_outputs())
+        self.assertTrue(fleet({"Swift, resources or manifests": [page]}))
+        self.assertTrue(fleet({"Swift, resources or manifests": ["Resources/markdown-viewer/webviews-app/index.html"]}))
+        # A neighbour of an output is not one, and an app-defining file beside the page still needs a build.
+        self.assertFalse(fleet({"Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/x.sh"]}))
+        self.assertFalse(fleet({"Swift, resources or manifests": [page, "Resources/Info.plist"]}))
 
     def test_fleet_zip_fallback_preserves_app_archive_with_ditto(self):
         for code in (3, 1):
@@ -1409,6 +1427,8 @@ class PublishedPullRequestWebTest(unittest.TestCase):
         planned = {"head": self.HEAD, "pr": 62289}
 
         def run(argv, **_kw):
+            if "ls-remote" in argv:
+                return subprocess.CompletedProcess(argv, origin_exit, "", "")
             if "merge-base" in argv:
                 return subprocess.CompletedProcess(argv, 1, "", "")
             if "log" in argv:
@@ -1419,28 +1439,38 @@ class PublishedPullRequestWebTest(unittest.TestCase):
         side.name = "side"  # the pooled web tree's folder (web_checkout's pool)
         with unittest.mock.patch.object(hv, "published_web_key", return_value=None), \
                 unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
-                unittest.mock.patch.object(hv, "git", return_value=""), \
                 unittest.mock.patch.object(hv, "base_tip", return_value="origin/feat-cmux-next"), \
                 unittest.mock.patch.object(hv, "web_checkout", return_value=Path("/tree")), \
                 unittest.mock.patch.object(hv, "free_port", return_value=1), \
                 unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
-            done = hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
-        self.assertEqual(done["how"], "dev server")
+            for origin_exit in (0, 128):
+                with self.subTest(origin_exit=origin_exit):
+                    done = hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
+                    self.assertEqual(done["how"], "dev server")
 
-    def test_a_head_of_a_pr_not_on_the_base_still_stops(self):
+    def test_untrusted_head_distinguishes_failed_origin_query_from_no_branches(self):
         planned = {"head": self.HEAD, "pr": 62289}
 
         def run(argv, **_kw):
+            if "ls-remote" in argv:
+                return subprocess.CompletedProcess(argv, origin_exit, "", origin_stderr)
             return subprocess.CompletedProcess(argv, 1 if "merge-base" in argv else 0, "", "")
 
         side = unittest.mock.Mock(env=lambda: {})
         with unittest.mock.patch.object(hv, "published_web_key", return_value=None), \
                 unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
-                unittest.mock.patch.object(hv, "git", return_value=""), \
                 unittest.mock.patch.object(hv, "base_tip", return_value="origin/feat-cmux-next"), \
+                unittest.mock.patch.object(hv, "web_checkout") as web_checkout, \
                 unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
-            with self.assertRaises(hv.LookError):
-                hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
+            for origin_exit, origin_stderr, reason in (
+                (0, "", "is on no branch of origin"),
+                (128, "fatal: could not read from private origin", "could not list origin branches"),
+            ):
+                with self.subTest(origin_exit=origin_exit):
+                    with self.assertRaisesRegex(hv.LookError, reason) as error:
+                        hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/nonexistent"))
+                    self.assertNotIn("private origin", str(error.exception))
+            web_checkout.assert_not_called()
 
     def test_stop_ends_a_dev_server_still_starting_before_server_off(self):
         side = hv.Side("t")
@@ -1990,6 +2020,49 @@ class GoldenCopyTest(unittest.TestCase):
             (tree / "webviews/new.ts").write_text("untracked\n")
             hv.tree_web_key(tree)
             self.assertEqual(runs(), 4, "an untracked file keys the tree again")
+
+    def test_a_clean_published_commit_reads_its_key_from_head_pointer(self):
+        """team-dev-build-swap 2026-12-07: web-bundle-key.py --source took 6-11 s for a landed commit against a 5 s
+        budget. A clean checkout of a commit CI published reads head/<sha>.json in one fetch and hashes nothing; an
+        edited tree, or a pointer naming another commit, is hashed as before."""
+        tree = self.root / "pointed"
+        (tree / "scripts/cmux-next").mkdir(parents=True)
+        counter = self.root / "pointed-runs"
+        (tree / "scripts/cmux-next/web-bundle-key.py").write_text(
+            f"with open({str(counter)!r}, 'a') as f: f.write('x')\nprint('{'e' * 64}')\n")
+        (tree / "webviews").mkdir()
+        (tree / "webviews/page.ts").write_text("one\n")
+        git_fixture_env.init_repo(tree)
+        subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"],
+                       check=True)
+        head = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        runs = lambda: len(counter.read_text()) if counter.exists() else 0
+        asked = []
+
+        def published(url, timeout=60):
+            asked.append((url, timeout))
+            if url.endswith(f"/head/{head}.json"):
+                return {"schema": 1, "head": pointed_head, "key": "f" * 64}
+            return {"published": True}
+        pointed_head = head
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(self.root / "cache")}), \
+                unittest.mock.patch.object(hv, "fetch_json", side_effect=published):
+            self.assertEqual(hv.tree_web_key(tree), "f" * 64)
+            self.assertEqual(runs(), 0, "a published head was hashed")
+            self.assertEqual(asked, [(f"{hv.WEB_BASE}/head/{head}.json", hv.HEAD_KEY_SECONDS)])
+            pointed_head = "0" * 40
+            self.assertEqual(hv.tree_web_key(tree), "e" * 64)
+            self.assertEqual(runs(), 1, "a pointer naming another commit was trusted")
+            pointed_head = head
+            (tree / "webviews/page.ts").write_text("two\n")
+            asked.clear()
+            self.assertEqual(hv.tree_web_key(tree), "e" * 64)
+            self.assertFalse([u for u, _ in asked if "/head/" in u], "an edited tree asked for its head's key")
+            with unittest.mock.patch.dict(os.environ, {"CMUX_WEB_BUN_VERSION": "9.9.9"}):
+                (tree / "webviews/page.ts").write_text("one\n")
+                self.assertIsNone(hv.head_web_key(tree))
 
     def test_a_look_of_a_checkout_keeps_its_dev_server_first(self):
         tree = self.root / "tree"
@@ -2898,6 +2971,31 @@ class FinishLogsErrors(unittest.TestCase):
                 code = hv.finish(Path(tmp), receipt, phases, 0.0, hv.EXIT_FAILED)
         self.assertEqual(code, hv.EXIT_FAILED)
         self.assertIn("hot-verify: look error: LookError: side-instance.sh launch said no pid: boom", err.getvalue())
+
+
+class HotApplyWhyTest(unittest.TestCase):
+    """A failed hot-apply.py says why in its receipt (stdout's last line); stderr has only its timings."""
+
+    TIMINGS = "hot-apply: apply 39.8 s: fetch 32.2, plan 3.6, handoff 2.5, verify 0.6, rollback 0.1\n"
+
+    def done(self, stdout: str, stderr: str = TIMINGS) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess(["hot-apply.py"], 1, stdout, stderr)
+
+    def test_the_receipts_error_wins_over_the_timings(self):
+        receipt = {"action": "apply", "error": "the daemon did not answer after the swap", "rolled_back": True,
+                   "rollback": {"rust": {"ok": True}}}
+        said = hv.hot_apply_why(self.done("plan line\n" + json.dumps(receipt) + "\n"))
+        self.assertEqual(said, "the daemon did not answer after the swap")
+        self.assertNotIn("hot-apply: apply", said)
+
+    def test_a_part_the_rollback_left_is_named(self):
+        receipt = {"error": "boom", "rollback": {"rust": {"ok": False}, "web": {"ok": True}}}
+        self.assertEqual(hv.hot_apply_why(self.done(json.dumps(receipt))), "boom (rollback left rust not put back)")
+
+    def test_no_receipt_falls_back_to_the_output(self):
+        self.assertIn("fatal: bad object", hv.hot_apply_why(self.done("", "fatal: bad object deadbeef\n")))
+        self.assertEqual(hv.hot_apply_why(self.done("", "")), "exited 1 and printed nothing")
+
 
 if __name__ == "__main__":
     unittest.main()

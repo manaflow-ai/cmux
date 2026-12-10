@@ -132,7 +132,7 @@ public final class AgentPaneView: NSView {
     var heldKeyTyping: Task<Void, Never>?
     /// Re-pushes the theme when ui.animationSpeed or Reduce Motion changes, so the
     /// page's `--agent-motion-*` fades follow them (AgentPaneTheme.values).
-    private var motionObservation: Task<Void, Never>?, iconFamilyObservation: Task<Void, Never>?
+    private var motionObservation: OwnedTask?, iconFamilyObservation: OwnedTask? // a reassign and the pane's release cancel them
     /// The theme last pushed to the page (I5: a push only when it changed since then; a page load
     /// pushes again with `force`, a page-host replay or a crash forgets it).
     var deliveredThemeEvent: AgentPageEvent?
@@ -147,7 +147,7 @@ public final class AgentPaneView: NSView {
     }) { [weak self] in
         self?.evaluateScript($0)
     }
-    private var uiScaleObservation: Task<Void, Never>?
+    private var uiScaleObservation: OwnedTask?
     /// Hands the old host's document `app.language` on every change (``observeLanguage()``).
     var languageObservation: Task<Void, Never>?
     /// Tells the page each time this app's acpmux answers a lookup (``observeAcpmuxAnswers()``).
@@ -171,6 +171,7 @@ public final class AgentPaneView: NSView {
         state["usesPageHost"] = pageEvents != nil
         if let pageEvents { state["provider"] = pageEvents.debugState }
         state["blank_recovery"] = documentCover.report // ``AgentPaneDocumentCover``'s detector
+        state["pictures"] = pictureCounts.report // who asked for this page's picture, and which thread drew it
         return state
     }
     struct QuestionKeyBinding: Equatable {
@@ -378,6 +379,7 @@ public final class AgentPaneView: NSView {
         model.onTabRowToolMenuRequested = { [weak self] id, menuItemID in
             self?.onNativeToolMenuRequested?(id, menuItemID)
         }
+        bindTabRowPopups()
         openURL = { [weak self] url, modifiers in
             if let self { LinkRouter.shared.open(url, modifiers: modifiers, from: self) } else { Self.routedOpenURL(url, modifiers) }
         }
@@ -487,16 +489,16 @@ public final class AgentPaneView: NSView {
                 guard let self else { return }
                 self.applyIconFamily()
             }
-        }
+        }.owned()
     }
 
-    private func observeMotion() {
+    func observeMotion() {
         motionObservation = Task { [weak self] in
             for await _ in ObservationStream({ (Motion.speed, Motion.web.isEnabled, Motion.indicators.isEnabled, DesignSettings.shared.statusIndicator.animation, DesignSettings.shared.focusRing.enabled, DesignSettings.shared.homeCardStyle) }) {
                 guard let self else { return }
                 self.applyTheme()
             }
-        }
+        }.owned()
         // Reduce Motion is not observable through Observation.
         reduceMotionObserver = MainActorObservation(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, center: NSWorkspace.shared.notificationCenter) { [weak self] in
             self?.applyTheme()
@@ -506,7 +508,7 @@ public final class AgentPaneView: NSView {
         }
     }
 
-    private func observeUIScale() {
+    func observeUIScale() {
         guard page == nil else { return }
         applyZoom()
         uiScaleObservation = Task { [weak self] in
@@ -514,7 +516,7 @@ public final class AgentPaneView: NSView {
                 guard let self else { return }
                 self.applyZoom()
             }
-        }
+        }.owned()
     }
 
     func applyZoom() {
@@ -561,8 +563,8 @@ public final class AgentPaneView: NSView {
         } else { webView.frame = shown }
         placeChromiumMove(at: frame)
         ground.place(in: frame, of: self)
-        if loadingView.superview === self { loadingView.frame = topBar.contentFrame(in: bounds) }
-        layOutDocumentCover(frame)
+        if loadingView.superview === self { loadingView.frame = AgentPaneTabRow.belowTabRowFrame(topBar.contentFrame(in: bounds), in: bounds, cover: tabRowCoverHeight, isFlipped: isFlipped) }
+        layOutDocumentCover(topBar.contentFrame(in: bounds))
         layoutSessionInfo()
         layoutHostGlass()
         // A pane resized or moved under shown toasts: they stay clear of its composer.
@@ -581,6 +583,8 @@ public final class AgentPaneView: NSView {
     lazy var snapshotPage: () async -> NSImage? = { [weak self] in
         await self?.pageSnapshot()
     }
+    /// How often this page was pictured, by who asked, and which thread drew each picture (`debug.agent_pane pacer`).
+    public internal(set) var pictureCounts = PagePictureCounts()
     /// Times the re-apply's steps (tests set it).
     var clock: any Clock<Duration> = ContinuousClock()
 
@@ -633,6 +637,7 @@ public final class AgentPaneView: NSView {
         personReload?.cancel()
         personReload = nil
         dismissProjectPalette()
+        model.modalHost.dismissActiveConfirmation()
         popupHostStorage?.hide()
         rateReapply?.cancel()
         motionObservation?.cancel()
@@ -662,6 +667,7 @@ public final class AgentPaneView: NSView {
         model.transport.onRemoteApprovalsOff = nil
         model.transport.onPeerApprovalsOff = nil
         model.onTabRowToolMenuRequested = nil
+        unbindTabRowPopups()
         model.onCustomizationsMenuRequested = nil
         model.onNewTabToolbarMenuRect = nil
         toolbarMenuPresenter.dismiss()
@@ -700,6 +706,7 @@ public final class AgentPaneView: NSView {
         dismissProjectPalette()
         toolbarMenuPresenter.dismiss()
         popupHostStorage?.dismiss()
+        model.modalHost.dismissActiveConfirmation()
         // Hidden, itself or an ancestor (a workspace switch): toasts stop avoiding its composer.
         toastAvoidanceMoved()
     }
@@ -737,6 +744,7 @@ public final class AgentPaneView: NSView {
         if window == nil {
             dictation.handle(.stop)
             dismissProjectPalette()
+            model.modalHost.dismissActiveConfirmation()
             popupHostStorage?.dismiss()
             // The rect it last told a window belongs to that window: moved into another one (even
             // at the same frame), it tells the new window afresh.
@@ -793,7 +801,7 @@ public final class AgentPaneView: NSView {
         themeFollower.rebind()
         let tokens = themeTokens
         let surface = surfaceKind
-        webKitViewIfLoaded?.underPageBackgroundColor = AgentPaneTheme.underPageColor(tokens, surface: surface).nsColor
+        webKitViewIfLoaded?.underPageBackgroundColor = tabRowCoverHeight > 0 ? .clear : AgentPaneTheme.underPageColor(tokens, surface: surface).nsColor
         ground.paint(AgentPaneTheme.pageBackground(tokens, surface: surface, backgrounds: themeScope.surfaceBackgrounds))
         themeCrashNotice(tokens)
         themeSessionInfo(tokens)

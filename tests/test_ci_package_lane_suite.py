@@ -169,7 +169,7 @@ def main() -> int:
                "CMUX_PACKAGE_LANE_TEST_OS": "Darwin"}
         (scratch / "tmp").mkdir()
         for name in ("GITHUB_OUTPUT", "GITHUB_ACTIONS", "EVENT_NAME", "FULL_SUITE", "CMUX_SWIFT_TEST_DEBUG_INFO",
-                     "CMUX_SWIFT_SANITIZE", "CMUX_SWIFT_SUITE_CONFIGURATION"):
+                     "CMUX_SWIFT_SANITIZE", "CMUX_SWIFT_SUITE_CONFIGURATION", "CMUX_CI_CPU_BUDGET"):
             env.pop(name, None)
 
         r = run(repo, env, "suite", "Packages/macOS/Pkg", "FooTests")

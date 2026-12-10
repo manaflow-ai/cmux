@@ -8,8 +8,8 @@ private let theme = CmuxMobileTheme.standard
 /// message, inline primary capsule, optional text CTA. Vertically centered.
 public struct EmptyState: View {
     let symbol: String
-    let title: LocalizedStringKey
-    let message: LocalizedStringKey?
+    var title: Text
+    var message: Text?
     let primaryTitle: LocalizedStringKey?
     let isPrimaryLoading: Bool
     let primary: (() -> Void)?
@@ -29,8 +29,8 @@ public struct EmptyState: View {
         secondary: (() -> Void)? = nil
     ) {
         self.symbol = symbol
-        self.title = title
-        self.message = message
+        self.title = Text(title)
+        self.message = message.map { Text($0) }
         self.primaryTitle = primaryTitle
         self.isPrimaryLoading = isPrimaryLoading
         self.primary = primary
@@ -39,19 +39,33 @@ public struct EmptyState: View {
         self.secondary = secondary
     }
 
+    /// Title and message already resolved (a localized format with a name in it), drawn as they are: a Mac's name
+    /// like `mac_mini_2` is not read as Markdown.
+    public init(
+        symbol: String,
+        verbatimTitle: String,
+        verbatimMessage: String? = nil,
+        primaryTitle: LocalizedStringKey? = nil,
+        primary: (() -> Void)? = nil
+    ) {
+        self.init(symbol: symbol, title: "", primaryTitle: primaryTitle, primary: primary)
+        self.title = Text(verbatim: verbatimTitle)
+        self.message = verbatimMessage.map { Text(verbatim: $0) }
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             Image(systemName: symbol)
                 .font(.system(size: 28, weight: .regular))
                 .foregroundStyle(theme.colors.label)
                 .accessibilityHidden(true)
-            Text(title)
+            title
                 .font(theme.type.emptyTitle)
                 .foregroundStyle(theme.colors.label)
                 .multilineTextAlignment(.center)
                 .padding(.top, 16)
             if let message {
-                Text(message)
+                message
                     .font(theme.type.rowSubtitle)
                     .foregroundStyle(theme.colors.label2)
                     .multilineTextAlignment(.center)
