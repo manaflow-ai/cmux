@@ -781,6 +781,20 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(fleet({"Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/x.sh"]}))
         self.assertFalse(fleet({"Swift, resources or manifests": [page, "Resources/Info.plist"]}))
 
+    def test_a_fleet_app_covers_the_app_packages_it_bundles(self):
+        def fleet(build):
+            return hv.can_build_swift_app({"needs_build": True, "build": build})
+
+        # 2026-12-10, cmux#79316's plan: a STORE widget's source, dist and preview beside web; every app build copies
+        # the package into the bundle (sync-app-runtime.sh --store), so a fleet app of the head carries it.
+        self.assertTrue(fleet({"Swift, resources or manifests": [
+            "first-party-apps/widget-projects/dist/main.js", "first-party-apps/widget-projects/preview/scenes.json",
+            "first-party-apps/widget-projects/src/main.ts", "first-party-apps/widget-projects/src/projects.ts"]}))
+        self.assertTrue(fleet({"Swift, resources or manifests": ["samples/apps/hello/cmux-app.json"]}))
+        # A script in a package, or a file beside the packages, still needs a build.
+        self.assertFalse(fleet({"Swift, resources or manifests": ["first-party-apps/widget-projects/run.sh"]}))
+        self.assertFalse(fleet({"Swift, resources or manifests": ["first-party-apps/build.ts"]}))
+
     def test_fleet_zip_fallback_preserves_app_archive_with_ditto(self):
         for code in (3, 1):
             with self.subTest(bundle_exit=code):
@@ -2063,6 +2077,45 @@ class GoldenCopyTest(unittest.TestCase):
             with unittest.mock.patch.dict(os.environ, {"CMUX_WEB_BUN_VERSION": "9.9.9"}):
                 (tree / "webviews/page.ts").write_text("one\n")
                 self.assertIsNone(hv.head_web_key(tree))
+
+    def test_a_squash_merged_commit_with_no_head_pointer_reads_its_pr_layer(self):
+        """team-dev-build-swap 23:40Z 2026-12-09: 0a84d075c9db (#78374) landed before head/<sha>.json existed, so
+        its re-try hashed the tree (about 5 s of a 7.2 s apply). Its PR's merged layer, pr/78374/latest.json, names
+        it as head with its key: that is read instead. A layer naming another commit is not trusted."""
+        tree = self.root / "squashed"
+        (tree / "scripts/cmux-next").mkdir(parents=True)
+        counter = self.root / "squashed-runs"
+        (tree / "scripts/cmux-next/web-bundle-key.py").write_text(
+            f"with open({str(counter)!r}, 'a') as f: f.write('x')\nprint('{'e' * 64}')\n")
+        (tree / "webviews").mkdir()
+        (tree / "webviews/page.ts").write_text("one\n")
+        git_fixture_env.init_repo(tree)
+        subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm",
+                        "Update NEXT WebView esbuild (#78374)"], check=True)
+        head = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        runs = lambda: len(counter.read_text()) if counter.exists() else 0
+        asked = []
+        layer = {"head": head}
+
+        def published(url, timeout=60):
+            asked.append((url, timeout))
+            if url.endswith("/pr/78374/latest.json"):
+                return {"schema": 1, "head": layer["head"], "merge": layer["head"], "key": "d" * 64,
+                        "state": "merged"}
+            if "/head/" in url:
+                return None
+            return {"published": True}
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(self.root / "cache")}), \
+                unittest.mock.patch.object(hv, "fetch_json", side_effect=published):
+            self.assertEqual(hv.tree_web_key(tree), "d" * 64)
+            self.assertEqual(runs(), 0, "a squash-merged commit with a published PR layer was hashed")
+            self.assertEqual(sorted(asked), sorted([(f"{hv.WEB_BASE}/head/{head}.json", hv.HEAD_KEY_SECONDS),
+                                                    (f"{hv.WEB_BASE}/pr/78374/latest.json", hv.HEAD_KEY_SECONDS)]))
+            layer["head"] = "0" * 40
+            self.assertEqual(hv.tree_web_key(tree), "e" * 64)
+            self.assertEqual(runs(), 1, "a PR layer naming another commit was trusted")
 
     def test_a_look_of_a_checkout_keeps_its_dev_server_first(self):
         tree = self.root / "tree"

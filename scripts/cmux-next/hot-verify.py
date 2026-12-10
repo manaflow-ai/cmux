@@ -96,6 +96,7 @@ from __future__ import annotations
 
 import ast
 import argparse
+import concurrent.futures
 import contextlib
 import fcntl
 import hashlib
@@ -2208,7 +2209,8 @@ HEAD_KEY_SECONDS = 3
 
 def head_web_key(tree: Path) -> str | None:
     """The web source key CI published for TREE's HEAD commit (cmux-next-web-bundle-publish.yml writes
-    head/<sha>.json after it publishes a pushed commit's bundles), in one bounded fetch, when TREE is that commit
+    head/<sha>.json after it publishes a pushed commit's bundles; for a squash merge, its PR's merged layer
+    pr/<N>/latest.json too), in one bounded round of fetches, when TREE is that commit
     with no edit (clean_tree_identity) and no toolchain override; else None. web-bundle-key.py --source took 6 s
     and 11 s for two landed feat-cmux-next commits on a Mac (2026-12-07), against the 5 s a dev build has
     end to end (goal team-dev-build-is-swap)."""
@@ -2222,9 +2224,25 @@ def head_web_key(tree: Path) -> str | None:
         return None
     if not SHA.fullmatch(head):
         return None
-    value = fetch_json(f"{WEB_BASE}/head/{head}.json", timeout=HEAD_KEY_SECONDS)
-    key = str((value or {}).get("key"))
-    return key if (value or {}).get("head") == head and re.fullmatch(r"[0-9a-f]{64}", key) else None
+    urls = [f"{WEB_BASE}/head/{head}.json"]
+    # A squash-merged commit ("... (#N)") whose push predates head/<sha>.json (cmux#76849, 2026-12-09 20:34Z), or
+    # whose push publish failed, still has its PR's merged layer: the publish workflow writes pr/N/latest.json with
+    # head = merge = that commit. team-dev-build-swap 23:40Z 2026-12-09: commit 0a84d075c9db (#78374) had no head
+    # pointer, so its re-try hashed the tree (about 5 s) inside an apply of 7.2 s.
+    try:
+        subject = git(tree, "log", "-1", "--format=%s", head, check=False).strip()
+    except (Usage, LookError, OSError, subprocess.SubprocessError):
+        subject = ""
+    squashed = re.search(r"\(#(\d+)\)$", subject)
+    if squashed:
+        urls.append(f"{WEB_BASE}/pr/{squashed.group(1)}/latest.json")
+    with concurrent.futures.ThreadPoolExecutor(len(urls)) as pool:
+        answers = list(pool.map(lambda url: fetch_json(url, timeout=HEAD_KEY_SECONDS), urls))
+    for value in answers:
+        key = str((value or {}).get("key"))
+        if (value or {}).get("head") == head and re.fullmatch(r"[0-9a-f]{64}", key):
+            return key
+    return None
 
 
 def tree_web_key(tree: Path) -> str | None:
@@ -3539,6 +3557,22 @@ def bundled_resource(path: str) -> bool:
 HELPER_SOURCE_ROOTS = ("Native/",)
 
 
+# The app packages every app build copies into the bundle (build-web-bundles.sh runs sync-app-runtime.sh --store:
+# first-party-apps/<name> with a BUNDLED or STORE marker, samples/apps/<name>; plain copies of committed packages).
+APP_PACKAGE_ROOTS = ("first-party-apps/", "samples/apps/")
+
+
+def app_package(path: str) -> bool:
+    """Whether PATH is a file of an app package the complete app bundles (APP_PACKAGE_ROOTS). cmux#79316 changed
+    first-party-apps/widget-projects (src, dist/main.js, preview/scenes.json) beside web: live_apply planned them
+    `Swift, resources or manifests` ("other app file") with no .swift path, so the look was refused a fleet app,
+    `--record` exited 3 and cmux/ui-proof stayed pending with no way to pass. Scripts and configuration
+    (RESOURCE_NOT_DATA) stay a build, as under Resources/."""
+    name = path.rsplit("/", 1)[-1]
+    return (path.startswith(APP_PACKAGE_ROOTS) and path.count("/") >= 2 and not name.startswith(".")
+            and not name.endswith(RESOURCE_NOT_DATA))
+
+
 def helper_source(path: str) -> bool:
     """Whether PATH is source a bundled helper is built from (Native/...), which the head's complete fleet app builds
     and bundles. cmux#78616 changed only Native/OptChat/optchat-chief/inspector/index.html (the page optchat-chief
@@ -3586,7 +3620,7 @@ def can_build_swift_app(planned: dict) -> bool:
     # crate, so Cargo.lock) planned that reason beside Swift and was refused a build, so it could get no look.
     return all(paths and all(True if reason in FLEET_APP_REASONS else copy(path) if reason == "strings"
                              else (swift(path) or bundled_resource(path) or helper_source(path) or manifest(path)
-                                   or web_bundle_output(path))
+                                   or web_bundle_output(path) or app_package(path))
                              for path in paths)
                for reason, paths in build.items())
 
