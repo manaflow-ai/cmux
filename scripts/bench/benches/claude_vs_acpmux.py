@@ -32,7 +32,7 @@ UNITS = {"throughput": ("per_s", "higher"), "cpu_s": ("s", "lower"), "daemon_cpu
          "rss_mb": ("MB", "lower")}
 METRICS = ("spawn", "start_wait", "first_token", "daemon_first_token", "first_block", "first_tool", "tool_rt",
            "model_after_tool", "throughput", "total", "cpu_s", "daemon_cpu_s", "rss_mb", "initialize", "first_list")
-PASS_THROUGH = ("arms", "runs", "mcp_runs", "model", "effort", "harness", "app_socket", "acpmux_bin")
+PASS_THROUGH = ("arms", "runs", "mcp_runs", "model", "effort", "harness", "app_socket", "acpmux_bin", "claude")
 
 
 def report(text: str) -> dict | None:
@@ -66,12 +66,16 @@ class ClaudeVsAcpmux(Bench):
         log = ctx.workdir / "claude-vs-acpmux.log"
         got = subprocess.run(cmd, capture_output=True, text=True, timeout=7200)
         log.write_text(got.stdout + got.stderr, encoding="utf-8")
+        if got.returncode:
+            raise BenchError(f"claude-vs-acpmux: harness exited {got.returncode}; diagnostic log: {log}")
         self.ingest(ctx, log)
 
     def ingest(self, ctx: Context, path: Path) -> None:
         found = report(Path(path).read_text(encoding="utf-8", errors="replace"))
         if found is None:
             raise BenchError(f"claude-vs-acpmux: no {MARK.strip()} line in {path}")
+        if found.get("errors") or found.get("complete") is not True:
+            raise BenchError(f"claude-vs-acpmux: incomplete measurement: {found.get('errors') or 'no completion receipt'}")
         samples: dict[tuple[str, str, str], list[float]] = {}
         for row in found.get("rows") or []:
             for metric in METRICS:

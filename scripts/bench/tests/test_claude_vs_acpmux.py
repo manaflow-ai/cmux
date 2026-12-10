@@ -1,11 +1,17 @@
 """Import contract for claude-vs-acpmux: a CLAUDE-VS-ACPMUX line becomes rows per arm and turn; nothing measured
 publishes nothing. And the harness's own math: its stream-json turn marks and its guard."""
 import importlib.util
+import contextlib
+import hashlib
+import io
+import itertools
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from benchlib.bench import BenchError, Context
@@ -24,9 +30,11 @@ class ImportTest(unittest.TestCase):
         self.path = Path(self.folder.name) / "run.log"
         self.ctx = Context(bench=BENCH, build={"channel": "sha", "sha": "a" * 40}, host_role="anywhere")
 
-    def write(self, rows):
+    def write(self, rows, **updates):
         # Synthetic contract values, not performance evidence.
-        line = {"bench": "claude-vs-acpmux", "rows": rows, "errors": [], "env": {}}
+        line = {"bench": "claude-vs-acpmux", "rows": rows, "errors": [], "complete": True,
+                "env": {"model": "test-model", "effort": "medium", "harness": "test-harness"}}
+        line.update(updates)
         self.path.write_text("| table |\nCLAUDE-VS-ACPMUX " + json.dumps(line) + "\n")
 
     def test_rows_per_arm_and_turn(self):
@@ -49,6 +57,152 @@ class ImportTest(unittest.TestCase):
         with self.assertRaises(BenchError):
             BENCH.ingest(self.ctx, self.path)
         self.assertEqual(self.ctx.rows, [])
+
+    def test_failed_or_unconfirmed_report_publishes_nothing(self):
+        for changes in ({"errors": ["run 1 gui: timed out"]}, {"complete": False}, {"complete": None}):
+            with self.subTest(changes=changes):
+                self.write([{"arm": "stdio", "turn": "cold", "total": 1}], **changes)
+                with self.assertRaises(BenchError):
+                    BENCH.ingest(self.ctx, self.path)
+                self.assertEqual(self.ctx.rows, [])
+
+    def test_legacy_report_without_completion_receipt_is_not_comparable(self):
+        self.path.write_text('CLAUDE-VS-ACPMUX {"rows": [{"arm":"stdio","turn":"cold","total":1}]}\n')
+        with self.assertRaises(BenchError):
+            BENCH.ingest(self.ctx, self.path)
+        self.assertEqual(self.ctx.rows, [])
+
+    def test_nonzero_process_retains_diagnostics_and_never_imports(self):
+        self.ctx.workdir = Path(self.folder.name)
+        self.ctx.args["claude"] = "/test/claude"
+        with mock.patch("benches.claude_vs_acpmux.subprocess.run",
+                        return_value=SimpleNamespace(returncode=1, stdout="partial report\n", stderr="failed\n")) as run, \
+                mock.patch.object(BENCH, "ingest") as ingest:
+            with self.assertRaisesRegex(BenchError, "harness exited 1"):
+                BENCH.run(self.ctx)
+        ingest.assert_not_called()
+        self.assertIn("--claude", run.call_args.args[0])
+        self.assertIn("/test/claude", run.call_args.args[0])
+        self.assertEqual((self.ctx.workdir / "claude-vs-acpmux.log").read_text(), "partial report\nfailed\n")
+
+
+def complete_turns(arm="stdio", run=1):
+    # Contract fixtures, never runtime performance evidence.
+    return [{"arm": arm, "run": run, "turn": turn, "total": 2, "first_tool": 0, "first_token": 1}
+            for turn in ("cold", "warm")]
+
+
+class HarnessReceiptTest(unittest.TestCase):
+    def run_main(self, arm):
+        output = io.StringIO()
+        with mock.patch.object(sys, "argv", [str(HARNESS), "--arms=stdio", "--runs=1", "--cwd=/test"]), \
+                mock.patch.dict(harness.ARMS, {"stdio": arm}), \
+                mock.patch.object(harness, "file_identity", return_value={"sha256": "b" * 64}), \
+                mock.patch.object(harness.subprocess, "run", return_value=SimpleNamespace(stdout="a" * 40)), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            code = harness.main()
+        receipt = json.loads(next(line.split(" ", 1)[1] for line in output.getvalue().splitlines()
+                                  if line.startswith("CLAUDE-VS-ACPMUX ")))
+        return code, receipt
+
+    def test_arm_exception_and_missing_turn_exit_nonzero_with_receipt(self):
+        for arm in (mock.Mock(side_effect=RuntimeError("provider failed")), lambda a, run: complete_turns()[:1]):
+            with self.subTest(arm=arm):
+                code, receipt = self.run_main(arm)
+                self.assertEqual(code, 1)
+                self.assertFalse(receipt["complete"])
+                self.assertTrue(receipt["errors"])
+
+    def test_complete_run_exits_zero_with_identity_and_requested_matrix(self):
+        code, receipt = self.run_main(lambda a, run: complete_turns())
+        self.assertEqual(code, 0)
+        self.assertTrue(receipt["complete"])
+        self.assertEqual(receipt["env"]["source_sha"], "a" * 40)
+        self.assertEqual(receipt["env"]["identities"]["claude"]["sha256"], "b" * 64)
+        self.assertEqual(receipt["requested"]["arms"], ["stdio"])
+
+    def test_required_marks_are_finite_nonnegative_and_cells_unique(self):
+        self.assertEqual(harness.completeness_errors(complete_turns(), ["stdio"], 1, 1), [])
+        for value in (None, -1, float("nan"), float("inf"), True):
+            with self.subTest(value=value):
+                rows = complete_turns()
+                rows[0]["first_token"] = value
+                self.assertTrue(harness.completeness_errors(rows, ["stdio"], 1, 1))
+        self.assertTrue(harness.completeness_errors(complete_turns() * 2, ["stdio"], 1, 1))
+        self.assertTrue(harness.completeness_errors(complete_turns(), ["stdio"], 2, 1))
+        mcp = [{"arm": "mcp", "run": 1, "turn": "cold", "initialize": 0, "first_list": 1}]
+        self.assertEqual(harness.completeness_errors(mcp, ["mcp"], 5, 1), [])
+        self.assertTrue(harness.completeness_errors(mcp, ["mcp"], 1, 2))
+
+    def test_executable_identity_hashes_observed_bytes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            executable = Path(folder) / "launcher"
+            executable.write_bytes(b"benchmark fixture")
+            identity = harness.file_identity(str(executable))
+        self.assertEqual(identity["path"], str(executable))
+        self.assertEqual(identity["sha256"], hashlib.sha256(b"benchmark fixture").hexdigest())
+
+    def test_socket_identity_uses_observed_darwin_peer_not_caller_pid(self):
+        peer = mock.MagicMock()
+        peer.__enter__.return_value = peer
+        peer.getsockopt.return_value = 1234
+        with mock.patch.object(harness.sys, "platform", "darwin"), \
+                mock.patch.object(harness.socket, "socket", return_value=peer), \
+                mock.patch.object(harness.subprocess, "run", return_value=SimpleNamespace(stdout="/test/app\n")), \
+                mock.patch.object(harness, "file_identity", return_value={"sha256": "c" * 64}) as identity:
+            receipt = harness.socket_identity("/test/socket")
+        peer.getsockopt.assert_called_once_with(0, 2)
+        identity.assert_called_once_with("/test/app")
+        self.assertEqual(receipt["pid"], 1234)
+
+
+class GuiMeasurementTest(unittest.TestCase):
+    def args(self):
+        return SimpleNamespace(app_socket="/test/socket", pane="test-pane", harness="test-harness",
+                               model="test-model", effort="high", cwd="/test", tool_selector="tool",
+                               text_selector="text", acpmux_home=None)
+
+    def test_gui_sets_model_and_requires_new_output_on_both_turns(self):
+        args = self.args()
+        sent, queries, selections = 0, 0, []
+
+        def rpc(method, params, timeout):
+            nonlocal sent, queries
+            action = params["action"]
+            if action == "set_model":
+                selections.append(params)
+                return {"model": args.model, "effort": args.effort}
+            if action == "send_prompt":
+                sent += 1
+                queries = 0
+            if action == "chat_state":
+                return {"sessionId": "observed-session", "status": "ready"}
+            if action == "query":
+                queries += 1
+                # The first poll still has only the preceding turn's DOM nodes.
+                return {"count": sent - 1 if sent and queries <= 2 else sent}
+            return {}
+
+        with mock.patch.object(harness, "App") as app, \
+                mock.patch.object(harness, "now", side_effect=itertools.count(0, .4)), \
+                mock.patch.object(harness.time, "sleep"):
+            app.return_value.rpc.side_effect = rpc
+            rows = harness.arm_gui(args, 1)
+        self.assertEqual([(r["turn"], r["session_id"]) for r in rows],
+                         [("cold", "observed-session"), ("warm", "observed-session")])
+        self.assertTrue(all(r["first_token"] >= 1600 for r in rows))
+        self.assertEqual([(p["model"], p["effort"]) for p in selections], [(args.model, args.effort)])
+
+    def test_gui_refuses_unconfirmed_model(self):
+        with mock.patch.object(harness, "App") as app:
+            app.return_value.rpc.return_value = {"model": "other-model", "effort": "high"}
+            with self.assertRaisesRegex(RuntimeError, "did not confirm model"):
+                harness.arm_gui(self.args(), 1)
+
+    def test_acpmux_model_argument_keeps_profile_and_requested_model(self):
+        args = self.args()
+        args.harness = "test-harness/previous-model"
+        self.assertEqual(harness.harness_model(args), "test-harness/test-model")
 
 
 class HarnessMathTest(unittest.TestCase):
