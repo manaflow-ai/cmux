@@ -1,16 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ClaudeMark, GeminiMark, OpenAIMark, OpenCodeMark, TerminalGlyph } from "./brand-marks";
+import { ClaudeMark, GeminiMark, OpenAIMark, OpenCodeMark } from "./brand-marks";
 import { PackIcon, TOOLBAR_GLYPH } from "./browser-toolbar-icons";
-import { ArrowUp, ChevronDown, Globe, Laptop, Mic, Plus, SquarePlus } from "./icons";
+import { ArrowUp, Mic, Plus, SquarePlus } from "./icons";
 import {
+  PROJECTS,
   type ModelOption,
   type PermissionMode,
   type ProviderId,
   type ReasoningLevel,
 } from "./interactive-data";
 import { ModelPickerPopover } from "./model-picker-popover";
+import { MachineMenu, ProjectMenu, type ProjectFolder } from "./new-tab-pickers";
 import { PermissionMenuButton } from "./permission-popover";
 import { mayTakeTypingFocus, showsComposerCaret } from "./typing-focus";
 
@@ -30,8 +32,12 @@ type Props = {
   tourOmnibarOpen?: boolean;
   tourOmnibarInput?: string | null;
   tourProvider?: ProviderId | null;
-  onCycleProject: () => void;
-  onCycleMachine: () => void;
+  projectIndex: number;
+  machineIndex: number;
+  onSelectProject: (index: number) => void;
+  onSelectMachine: (index: number) => void;
+  /** Something only the real app does (open a folder, add a host). */
+  onNeedsApp: () => void;
   onSelectPermission: (mode: PermissionMode) => void;
   onToggleModelPicker: () => void;
   onCloseModelPicker: () => void;
@@ -39,7 +45,6 @@ type Props = {
   onSelectReasoning: (r: ReasoningLevel) => void;
   onToggleFast: () => void;
   onSubmitPrompt: (text: string) => void;
-  onQuickOpen?: (kind: "chat" | "browser" | "terminal") => void;
 };
 
 type OmniSuggestion = {
@@ -90,24 +95,6 @@ function ProviderInlineMark({ provider }: { provider: ModelOption["provider"] })
   if (provider === "gemini") return <GeminiMark size={13} idSuffix="nt" />;
   if (provider === "opencode") return <OpenCodeMark size={12} />;
   return <ClaudeMark size={13} />;
-}
-
-function AgentChatBubbleIcon() {
-  return (
-    <svg
-      width="11.5"
-      height="11.5"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.45"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M13.5 7.6c0 2.75-2.46 5-5.5 5a6.1 6.1 0 0 1-2.55-.55L2.5 13l.78-2.38A4.65 4.65 0 0 1 2.5 7.6c0-2.76 2.46-5 5.5-5s5.5 2.24 5.5 5Z" />
-    </svg>
-  );
 }
 
 function NewTabOmnibar({
@@ -257,6 +244,19 @@ function NewTabOmnibar({
   );
 }
 
+// Recent folders in the project menu; the first three are the demo's projects.
+const FOLDERS: ProjectFolder[] = [
+  ...PROJECTS.map((name, i) => ({
+    name,
+    where: i === 0 ? "~/code" : undefined,
+    branches: [8, 3, 2][i],
+    app: i === 0,
+  })),
+  { name: "manaflow" },
+  { name: "scratch" },
+  { name: "tmp" },
+];
+
 /**
  * The New Tab composer's focus: it takes the keyboard when the New Tab opens, as in cmux, so the
  * caret it shows is where typed keys go. `tourDriven` (the tour plays or types into it) keeps the
@@ -302,8 +302,11 @@ export function NewTabPane({
   tourOmnibarOpen = false,
   tourOmnibarInput = null,
   tourProvider = null,
-  onCycleProject,
-  onCycleMachine,
+  projectIndex,
+  machineIndex,
+  onSelectProject,
+  onSelectMachine,
+  onNeedsApp,
   onSelectPermission,
   onToggleModelPicker,
   onCloseModelPicker,
@@ -311,7 +314,6 @@ export function NewTabPane({
   onSelectReasoning,
   onToggleFast,
   onSubmitPrompt,
-  onQuickOpen,
 }: Props) {
   const [localInput, setLocalInput] = useState("");
   const [localUrlInput, setLocalUrlInput] = useState("");
@@ -363,16 +365,20 @@ export function NewTabPane({
       <div className={`cm-nt-center${compact ? " is-compact" : ""}`}>
         <div className="cm-nt-stack">
           <div className="cm-nt-pickers">
-            <button type="button" className="cm-nt-pick" onClick={onCycleProject}>
-              <span className="cm-nt-proj-thumb" aria-hidden="true" />
-              <span>{project}</span>
-              <ChevronDown size={10} strokeWidth={1.9} className="cm-nt-chev" />
-            </button>
-            <button type="button" className="cm-nt-pick" onClick={onCycleMachine}>
-              <Laptop size={13} strokeWidth={1.7} className="cm-nt-laptop" />
-              <span>{machine}</span>
-              <ChevronDown size={10} strokeWidth={1.9} className="cm-nt-chev" />
-            </button>
+            <ProjectMenu
+              label={project}
+              folders={FOLDERS}
+              selected={projectIndex}
+              onSelect={(i) => (i < PROJECTS.length ? onSelectProject(i) : onNeedsApp())}
+              onAction={onNeedsApp}
+            />
+            <MachineMenu
+              label={machine}
+              selected={machineIndex}
+              otherDevices={2}
+              onSelect={onSelectMachine}
+              onAction={onNeedsApp}
+            />
           </div>
 
           <div className="cm-nt-card">
@@ -462,22 +468,6 @@ export function NewTabPane({
             </div>
           </div>
 
-          {compact && onQuickOpen && (
-            <div className="cm-nt-quick">
-              <button type="button" className="cm-nt-quick-btn" data-tour="nt-quick-chat" onClick={() => onQuickOpen("chat")}>
-                <AgentChatBubbleIcon />
-                <span>Agent chat</span>
-              </button>
-              <button type="button" className="cm-nt-quick-btn" data-tour="nt-quick-browser" onClick={() => onQuickOpen("browser")}>
-                <Globe size={11} strokeWidth={1.8} />
-                <span>Browser</span>
-              </button>
-              <button type="button" className="cm-nt-quick-btn" data-tour="nt-quick-terminal" onClick={() => onQuickOpen("terminal")}>
-                <TerminalGlyph size={11} />
-                <span>Terminal</span>
-              </button>
-            </div>
-          )}
         </div>
       </div>
     </>
