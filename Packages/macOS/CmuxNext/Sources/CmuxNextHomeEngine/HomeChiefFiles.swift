@@ -2,6 +2,7 @@ import CmuxNextCompat
 public import CmuxNextHomeModel
 public import Foundation
 import CmuxNextDaemon
+import Darwin
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -66,13 +67,6 @@ public nonisolated struct HomeChiefFiles: Sendable {
     var traceDirectory: URL { muxHome.appendingPathComponent("optchat/traces", isDirectory: true) }
     /// The Chief home's acpmux config (`ChiefHome.acpmuxHome`), read only.
     var acpmuxConfigFile: URL { muxHome.appendingPathComponent("acpmux/config.json") }
-
-    private func object(_ file: URL) -> [String: Any] {
-        // concurrency-allow: HomeChiefFiles runs only inside Task.detached, never on the main actor
-        guard let data = try? Data(contentsOf: file),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
-        return object
-    }
 
     /// engine.json, profile.json and acpmux's config.json (its CodeRouter Claude route, which
     /// `ACPMUX_CODEROUTER_CLAUDE_ROUTE` in the environment overrides) as Rust's
@@ -161,7 +155,7 @@ public nonisolated struct HomeChiefFiles: Sendable {
         try picture.data.write(to: partial)
         for old in Self.pictureFiles { try? FileManager.default.removeItem(at: folder.appendingPathComponent(old)) }
         try FileManager.default.moveItem(at: partial, to: folder.appendingPathComponent(name))
-        writeAvatar(name)
+        try writeAvatar(name)
     }
 
     /// The picture file profile.json still names (from before the registry kept pictures), when it
@@ -175,7 +169,11 @@ public nonisolated struct HomeChiefFiles: Sendable {
 
     /// Goes back to the bundled picture: no avatar, and the pictures this wrote removed.
     public func clearPicture() {
-        writeAvatar("")
+        do { try writeAvatar(nil) } catch { return }
+        removePictureFiles()
+    }
+
+    func removePictureFiles() {
         let folder = profileFile.deletingLastPathComponent()
         // concurrency-allow: HomeChiefFiles runs only inside Task.detached, never on the main actor
         for old in Self.pictureFiles { try? FileManager.default.removeItem(at: folder.appendingPathComponent(old)) }
@@ -241,25 +239,38 @@ public nonisolated struct HomeChiefFiles: Sendable {
         return CGImageDestinationFinalize(destination) ? copy : nil
     }
 
-    func writeAvatar(_ text: String) {
-        var profile = object(profileFile)
-        if text.isEmpty { profile.removeValue(forKey: "avatar") } else { profile["avatar"] = text }
-        write(profile, to: profileFile)
-    }
-
-    /// 0600, through a temporary file and a replace, as optchat-chief writes.
-    private func write(_ object: [String: Any], to file: URL) {
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]) else { return }
-        let directory = file.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let temporary = directory.appendingPathComponent(file.lastPathComponent + ".app.tmp")
-        guard FileManager.default.createFile(atPath: temporary.path, contents: data + Data("\n".utf8),
-                                             attributes: [.posixPermissions: 0o600]) else { return }
-        if FileManager.default.fileExists(atPath: file.path) {
-            _ = try? FileManager.default.replaceItemAt(file, withItemAt: temporary)
-        } else {
-            try? FileManager.default.moveItem(at: temporary, to: file)
+    /// Atomically updates the owner-only profile, returning its previous avatar for rollback.
+    @discardableResult
+    func writeAvatar(_ text: String?, replacing expected: String? = nil) throws -> String? {
+        let file = profileFile
+        var profile: [String: Any]
+        do {
+            // concurrency-allow: HomeChiefFiles runs only inside Task.detached, never on the main actor
+            let data = try Data(contentsOf: file)
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            profile = object
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            profile = [:]
         }
+        let previous = profile["avatar"] as? String
+        if let expected, previous != expected { return previous }
+        profile["avatar"] = text
+        let data = try JSONSerialization.data(withJSONObject: profile, options: [.prettyPrinted, .sortedKeys])
+        let directory = file.deletingLastPathComponent()
+        let manager = FileManager.default
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let temporary = directory.appendingPathComponent(".profile-\(UUID().uuidString).tmp")
+        guard manager.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        defer { try? manager.removeItem(at: temporary) }
+        try (data + Data("\n".utf8)).write(to: temporary)
+        guard rename(temporary.path, file.path) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        return previous
     }
 
     /// The trace's last `turn.end`s, newest first (today's file, then yesterday's).

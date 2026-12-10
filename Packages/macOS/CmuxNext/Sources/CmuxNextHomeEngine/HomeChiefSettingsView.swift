@@ -184,6 +184,7 @@ public final class HomeChiefSettingsView: NSView {
     let cropPanel = HomeChiefPictureCropPanel()
     /// The last picture write and whether it saved (Debug: `debug.home.api edit_picture`).
     private var pictureWrite: Task<Void, Never>?
+    private var pictureWriteID = 0
     private var pictureSaved = false
 
     public init(muxHome: URL, source: any HomeChiefEngineSource) {
@@ -385,51 +386,6 @@ public final class HomeChiefSettingsView: NSView {
 
     // MARK: Picture
 
-    /// The avatar's menu: a picture of your own, or the bundled one again (backgrounds plan phase 4).
-    @objc func showPictureMenu() {
-        let menu = NSMenu()
-        let presets = NSMenuItem(title: HomeEngineStrings.changePicture, action: nil, keyEquivalent: "")
-        let presetMenu = NSMenu()
-        for preset in HomeChiefAvatarPreset.allCases {
-            let item = NSMenuItem(title: preset.face, action: #selector(selectAvatarPreset(_:)), keyEquivalent: "")
-            item.representedObject = preset.rawValue
-            item.target = self
-            presetMenu.addItem(item)
-        }
-        presets.submenu = presetMenu
-        menu.addItem(presets)
-        menu.addItem(.separator())
-        let choose = NSMenuItem(title: HomeEngineStrings.choosePicture, action: #selector(choosePicture), keyEquivalent: "")
-        let reset = NSMenuItem(title: HomeEngineStrings.useDefaultPicture, action: #selector(useDefaultPicture), keyEquivalent: "")
-        for item in [choose, reset] {
-            item.target = self
-            menu.addItem(item)
-        }
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: avatarButton), in: avatarButton)
-    }
-
-    @objc func choosePicture() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = HomeChiefFiles.pictureTypes
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        let use = { [weak self] (response: NSApplication.ModalResponse) in
-            guard response == .OK, let url = panel.url else { return }
-            self?.editPicture(url)
-        }
-        if let window = pictureWindow() ?? window { panel.beginSheetModal(for: window, completionHandler: use) } else { use(panel.runModal()) }
-    }
-
-    @objc func useDefaultPicture() {
-        usePicture(nil)
-    }
-
-    @objc func selectAvatarPreset(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let preset = HomeChiefAvatarPreset(rawValue: raw) else { return }
-        useAvatarPreset(preset)
-    }
-
     @discardableResult
     func useAvatarPreset(_ preset: HomeChiefAvatarPreset) -> Task<Void, Never> {
         writePicture { try await $0.avatars.setPreset(preset, chief: $0.chief) }
@@ -492,9 +448,13 @@ public final class HomeChiefSettingsView: NSView {
 
     private func writePicture(_ write: @escaping @MainActor ((avatars: HomeChiefAvatars, chief: String)) async throws -> Void) -> Task<Void, Never> {
         let store = pictureStore ?? (avatars: HomeChiefAvatars(muxHome: muxHome), chief: HomeChiefAvatars.defaultChief)
+        let previous = pictureWrite
+        pictureWriteID += 1
+        let writeID = pictureWriteID
         changeFailed = false
         // task-owner: one picture write (registry or files), then the header reads it
         let task = Task { [weak self] in
+            await previous?.value
             let written: Bool
             do {
                 try await write(store)
@@ -502,11 +462,11 @@ public final class HomeChiefSettingsView: NSView {
             } catch {
                 written = false
             }
-            guard let self else { return }
+            guard let self, pictureWriteID == writeID else { return }
             pictureSaved = written
+            onAvatar()
             if written {
                 hideNote()
-                onAvatar()
             } else {
                 NSSound.beep()
                 note(HomeEngineStrings.pictureUnreadable, kept: true)

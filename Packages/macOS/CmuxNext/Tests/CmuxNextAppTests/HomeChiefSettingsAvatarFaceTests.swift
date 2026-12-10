@@ -40,6 +40,25 @@ import Testing
         #expect(view.avatarButton.title.isEmpty)
         #expect(view.avatarButton.layer?.backgroundColor == nil)
     }
+
+    @Test func rapidAvatarChoicesSaveInSelectionOrder() async throws {
+        let home = try ChiefAvatarRegistryTests.folder()
+        let cache = try ChiefAvatarRegistryTests.folder()
+        let registry = ChiefAvatarRegistryTests.FakeRegistry(setDelay: .milliseconds(100))
+        let avatars = HomeChiefAvatars(muxHome: home, registry: registry, cache: cache)
+        let chief = HomeChiefAvatars.defaultChief
+        let view = HomeChiefSettingsView(muxHome: home, source: AvatarOfflineChief())
+        view.pictureStore = (avatars, chief)
+        let picture = ChiefAvatarPicture(mediaType: "image/png", data: try ChiefAvatarRegistryTests.png())
+
+        let first = view.usePicture(picture)
+        view.usePicture(nil)
+        await view.useAvatarPreset(.fox).value
+        await first.value
+
+        #expect(await registry.sets == 1)
+        #expect(await avatars.read(chief: chief) == .text(HomeChiefAvatarPreset.fox.face))
+    }
 }
 
 private struct AvatarOfflineChief: HomeChiefEngineSource {

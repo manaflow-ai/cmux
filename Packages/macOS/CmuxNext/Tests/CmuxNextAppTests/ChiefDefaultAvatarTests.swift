@@ -27,7 +27,7 @@ import Testing
         #expect(shown.text == nil)
         #expect(shown.picture == nil)
         let own = HomeChiefFiles(muxHome: try Self.home())
-        own.writeAvatar("AB")
+        try own.writeAvatar("AB")
         let kept = await HomeChiefAvatars.headerAvatar(files: own)
         #expect(kept.text == "AB")
         #expect(kept.picture == nil)
@@ -35,7 +35,7 @@ import Testing
 
     @Test func aChiefsOwnAvatarIsNotReplaced() throws {
         let files = HomeChiefFiles(muxHome: try Self.home())
-        files.writeAvatar("AB")
+        try files.writeAvatar("AB")
         #expect(files.tileAvatar() == .text("AB"))
         #expect(files.headerAvatar().text == "AB")
         // Another Chief with no profile still has none of its own.

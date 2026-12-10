@@ -66,11 +66,11 @@ import UniformTypeIdentifiers
         #expect(await HomeChiefAvatars(muxHome: home).read(chiefs: chiefs).isEmpty)
 
         // Setting Scout's avatar changes Scout only.
-        scout.writeAvatar("SC")
+        try scout.writeAvatar("SC")
         #expect(await HomeChiefAvatars(muxHome: home).read(chiefs: chiefs) == ["agent_scout01": .text("SC")])
 
         // Setting the default Chief's avatar leaves Scout's as it was.
-        mux.writeAvatar("MX")
+        try mux.writeAvatar("MX")
         // A new reader is a relaunch: the pictures come back from each Chief's own files.
         let relaunched = await HomeChiefAvatars(muxHome: home).read(chiefs: chiefs)
         #expect(relaunched == ["agent_mux": .text("MX"), "agent_scout01": .text("SC")])
@@ -93,7 +93,7 @@ import UniformTypeIdentifiers
             let picture = folder.appendingPathComponent("avatar.png")
             try ChiefPictureFilesTests.picture(.png, width: 120, height: 60, to: picture)
             try FileManager.default.setAttributes([.modificationDate: stamp], ofItemAtPath: picture.path)
-            files.writeAvatar("avatar.png")
+            try files.writeAvatar("avatar.png")
             guard case .picture(let tile)? = files.tileAvatar() else {
                 Issue.record("\(chief) shows no picture")
                 return

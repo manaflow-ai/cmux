@@ -4,30 +4,18 @@ public import Foundation
 
 /// The nine built-in Chief faces offered by Home Settings.
 public nonisolated enum HomeChiefAvatarPreset: String, CaseIterable, Sendable {
-    case fox
-    case panda
-    case frog
-    case owl
-    case octopus
-    case tiger
-    case koala
-    case unicorn
-    case bee
+    case fox = "🦊"
+    case panda = "🐼"
+    case frog = "🐸"
+    case owl = "🦉"
+    case octopus = "🐙"
+    case tiger = "🐯"
+    case koala = "🐨"
+    case unicorn = "🦄"
+    case bee = "🐝"
 
     /// The stable text avatar stored in the Chief's profile.
-    public var face: String {
-        switch self {
-        case .fox: "🦊"
-        case .panda: "🐼"
-        case .frog: "🐸"
-        case .owl: "🦉"
-        case .octopus: "🐙"
-        case .tiger: "🐯"
-        case .koala: "🐨"
-        case .unicorn: "🦄"
-        case .bee: "🐝"
-        }
-    }
+    public var face: String { rawValue }
 }
 
 /// Each of this Mac's Chiefs' own avatar, keyed by participant id, for the Home list and each
@@ -203,15 +191,19 @@ public nonisolated struct HomeChiefAvatars: Sendable {
         await Task.detached { files.clearPicture() }.value
     }
 
-    /// Gives Chief `chief` one of Home's built-in text faces, clearing any picture first.
-    /// - Throws: when the registry cannot be reached.
+    /// Gives Chief `chief` one of Home's built-in text faces.
+    /// - Throws: when the profile cannot be saved or the registry cannot clear the picture.
     public func setPreset(_ preset: HomeChiefAvatarPreset, chief: String) async throws {
         let files = files(chief)
-        try await registry?.clearPicture(of: chief)
-        await Task.detached(priority: .utility) {
-            files.clearPicture()
-            files.writeAvatar(preset.face)
-        }.value
+        let face = preset.face
+        let previous = try await Task.detached(priority: .high) { try files.writeAvatar(face) }.value
+        do {
+            try await registry?.clearPicture(of: chief)
+        } catch {
+            _ = try await Task.detached(priority: .high) { try files.writeAvatar(previous, replacing: face) }.value
+            throw error
+        }
+        await Task.detached(priority: .utility) { files.removePictureFiles() }.value
     }
 }
 

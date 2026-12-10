@@ -58,7 +58,7 @@ import UniformTypeIdentifiers
     @Test func aFileThatIsNotAPictureChangesNothing() throws {
         let home = try Self.home(), source = try Self.home()
         let files = HomeChiefFiles(muxHome: home)
-        files.writeAvatar("AB")
+        try files.writeAvatar("AB")
         let notes = source.appendingPathComponent("notes.png")
         try Data("not a picture".utf8).write(to: notes)
         #expect(throws: (any Error).self) { try files.writePicture(from: notes) }
