@@ -571,11 +571,13 @@ async fn a_new_credential_for_the_phone_cancels_nothing_on_the_peer() {
     let (a, b, id, dirs) = two_daemons("reissue").await;
     let mut on_b = Client::new(&b, Origin::Local, ConnAuth::LocalSocket);
     let (_, phone) = phones_long_turn(&a, &mut on_b, &id).await;
-    let (renewed, _) = a.pairing.issue_phone("phone-iphone").unwrap();
+    // As the Mac app reissues it, which also tells B the old credential ended.
+    let mut mac = Client::new(&a, Origin::Local, ConnAuth::LocalSocket);
+    let r = mac.call("_acpmux/pair_issue", json!({"name": "phone-iphone", "role": "phone"})).await;
+    let renewed = r["result"]["deviceId"].as_str().unwrap_or_else(|| panic!("{r}")).to_owned();
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(runs(&mut on_b, &id).await, "a new credential stopped the phone's turn on B");
-    let mut mac = Client::new(&a, Origin::Local, ConnAuth::LocalSocket);
-    let r = mac.call("_acpmux/pair_set", json!({"id": renewed.id, "fullAccess": false})).await;
+    let r = mac.call("_acpmux/pair_set", json!({"id": renewed, "fullAccess": false})).await;
     assert!(r.get("error").is_none(), "{r}");
     until_runs(&mut on_b, &id, false, 10, "the phone's turn runs on B after the turn-off").await;
     last_cancelled(&b, &id).await.unwrap_or_else(|e| panic!("{e}"));
@@ -607,11 +609,11 @@ async fn only_the_phone_as_the_app_sends_its_claim_and_an_older_peer_still_gets_
     let mut web = Client::device(&a, &held_token);
     let p = json!({"sessionId": "rec/lane", "prompt": [{"type": "text", "text": "hi"}],
         "_meta": {"acpmux": forged}});
-    if web.call("session/prompt", p).await.get("error").is_none() {
-        let p = &seen(&mut got, &[method::SESSION_PROMPT]).await[0];
-        assert_eq!(p.pointer("/_meta/acpmux/via"), Some(&json!("web")), "{p}");
-        assert!(p.pointer("/_meta/acpmux/appPhone").is_none(), "a forged claim went on: {p}");
-    }
+    let r = web.call("session/prompt", p).await;
+    assert!(r.get("error").is_none(), "the held phone's prompt never went on: {r}");
+    let p = &seen(&mut got, &[method::SESSION_PROMPT]).await[0];
+    assert_eq!(p.pointer("/_meta/acpmux/via"), Some(&json!("web")), "{p}");
+    assert!(p.pointer("/_meta/acpmux/appPhone").is_none(), "a forged claim went on: {p}");
     // The phone served as the app: its own claim, whatever it says itself.
     let (device, token) = a.pairing.issue_phone("phone-iphone").unwrap();
     let mut phone = Client::device(&a, &token);
@@ -631,6 +633,29 @@ async fn only_the_phone_as_the_app_sends_its_claim_and_an_older_peer_still_gets_
     drop(phone);
     a.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// B reads a claim only from its peer's link: a prompt B's own local client sends with the
+/// phone's very key (`appPhone`) is not ended when A's person turns that phone off.
+#[tokio::test]
+async fn a_claim_sent_to_the_peer_by_anyone_but_its_peer_daemon_ends_nothing() {
+    let (a, b, id, dirs) = two_daemons("claim-gate").await;
+    let (device, _) = a.pairing.issue_phone("phone-iphone").unwrap();
+    let key = a.pairing.app_phone_key("phone-iphone");
+    let mut on_b = Client::new(&b, Origin::Local, ConnAuth::LocalSocket);
+    let mut local = Client::new(&b, Origin::Local, ConnAuth::LocalSocket);
+    let p = json!({"sessionId": id, "prompt": [{"type": "text", "text": "long-step"}],
+        "_meta": {"acpmux": {"appPhone": {"key": key, "at": 1}}}});
+    local.send("session/prompt", p).await;
+    until_runs(&mut on_b, &id, true, 20, "B's own turn never ran").await;
+    let mut mac = Client::new(&a, Origin::Local, ConnAuth::LocalSocket);
+    let r = mac.call("_acpmux/pair_set", json!({"id": device.id, "fullAccess": false})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(runs(&mut on_b, &id).await, "a claim from B's own client ended its turn");
+    assert!(b.pairing.app_claims.for_tests().is_empty(), "B kept a claim no peer sent");
+    drop(local);
+    end(a, b, dirs).await;
 }
 
 /// What the stand-in peer got of each of `methods`, in that order, whatever came between.

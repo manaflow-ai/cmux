@@ -52,6 +52,9 @@ impl AppClaims {
     /// The forwarding daemon says `key`'s phone had its Full access turned off or was removed at
     /// `epoch` (its clock): every run claimed for it at or before then ends. How many it ended.
     pub fn end(&self, key: &str, epoch: u64) -> usize {
+        // Another daemon's clock: at most a day ahead of this one's, so no notice ends the key's
+        // later claims for good.
+        let epoch = epoch.min(crate::store::now_ms().saturating_add(24 * 60 * 60 * 1000));
         {
             let mut ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
             let at = ended.entry(key.to_owned()).or_insert(epoch);

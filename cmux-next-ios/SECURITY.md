@@ -148,7 +148,9 @@ where a section below says otherwise, this section wins.
   read only from a link that presented that daemon's peer token, which controls every chat there
   already: a Web client, another phone or a forged claim gains nothing. An older daemon ignores
   the claim and still gets this daemon's cancel at the switch-off or removal. Not covered: a run
-  the other daemon restores after its own restart carries no claim.
+  the other daemon restores after its own restart carries no claim; a switch-off or removal made
+  while this daemon has no link to the other one (the notice goes only to connected peers); and a
+  run claimed before an older acpmux rewrote `pairing.json` without the origin (the key changes).
 
 ## Who the peer is
 
