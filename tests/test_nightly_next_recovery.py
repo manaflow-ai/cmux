@@ -326,8 +326,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(gate_index, 0)
         helper_index = job["steps"].index(step(job, "Claim the whole Mac for signing"))
         self.assertGreater(helper_index, job["steps"].index(step(job, "Checkout publication tooling at the workflow commit")))
+        # The ci-stable overlay's read-only CI_INFRA_READ_TOKEN fetch is not a release credential (#78289, #78584).
         credential_indices = [index for index, item in enumerate(job["steps"])
-                              if workflow_jobs.secret_names(item)]
+                              if workflow_jobs.credential_names(item)]
         self.assertTrue(credential_indices, "publication must have a credentialed step to guard")
         self.assertLess(gate_index, min(credential_indices))
         self.assertLess(helper_index, min(credential_indices))
@@ -473,7 +474,7 @@ class FailureIssueTests(unittest.TestCase):
     # a run-scoped run of the rest of the tail (nightly_next_post_publish), which reads the published build from
     # published-build (cross_run, run_tail). Each run has its own report and close jobs: the issue opens if either
     # reports and closes if either closes.
-    PUSH_JOBS = ("decide", "build-nightly-ghostty-cli-helper", "build-nightly-app", "build-nightly-remote-daemon",
+    PUSH_JOBS = ("decide", "admit-nightly-next-source", "build-nightly-ghostty-cli-helper", "build-nightly-app", "build-nightly-remote-daemon",
                  "resolve-nightly-cmux-tui-client", "prepare-nightly-variant", "build-sign-notarize-nightly",
                  "verify-signed-nightly", "verify-final-dmg-nightly", "verify-recovered-nightly-next",
                  "republish-nightly-next", "publish-nightly", "publish-nightly-next-github", "dispatch-published-in")
