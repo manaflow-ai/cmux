@@ -51,6 +51,7 @@ import { writeScrollBy, writeScrollTop } from "../conversation/scrollController"
 import { noteSendFromLatest } from "../conversation/sendMorph";
 import { thumbMotion } from "../conversation/thumbMotion.experiment";
 import { LIVE_THINKING } from "../conversation/turns";
+import { PIN_LIVE_ATTR } from "../conversation/pinnedLiveLine";
 import { useBesideStack } from "../conversation/useBesideStack";
 import { attachUserScrollIntent, userScrollIntent } from "../conversation/userScroll";
 import { useRowRepositories } from "../conversation/useRowRepositories";
@@ -275,13 +276,16 @@ function createVirtualPlacedLayout(
   holdOffset: number,
   totalHeight: number,
   origin = 0,
+  liveLift = 0,
 ): PlacedLayout {
   const shift = contentStart + holdOffset;
   const topAt = (index: number): number => {
     if (index >= count) return totalHeight;
     if (index < 0) return 0;
     const m = index < measurements.length ? measurements[index] : undefined;
-    return m ? m.start - shift : 0;
+    // The last row (the running turn's live line) sits `liveLift` lower, at the foot of the room a
+    // sent turn holds (see `liveLift` in the list).
+    return m ? m.start - shift + (index === count - 1 ? liveLift : 0) : 0;
   };
   const gapAt = (index: number): number => (index >= 0 && index < estimateGaps.length ? estimateGaps[index]! : 0);
   const heightAt = (index: number): number => {
@@ -487,6 +491,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     session: string | undefined;
     promptId: string | undefined;
     room: number;
+    /// The room's unrounded height, for the live line's seat at its foot.
+    tail?: number;
     released?: boolean;
   }>({
     session: sessionId,
@@ -494,6 +500,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     room: 0,
   });
   const sendTopRoom = !canLoadNewer && sendTopState.session === sessionId ? sendTopState.room : 0;
+  // While a sent turn holds its room below the reply, the running turn's live line sits at the room's
+  // foot (where the anchored list's bottom follow shows it), not under the reply: each line the reply
+  // streams in shrinks the room by its height, so the line holds still instead of being pushed down
+  // the pane (chat-flow-shift-budget send). Once the reply reaches it the room is gone and it rides
+  // under the reply as before.
+  const liveLift =
+    !canLoadNewer && sendTopState.session === sessionId && rows.at(-1)?.id === LIVE_THINKING
+      ? Math.max(0, Math.min(sendTopState.tail ?? 0, sendTopRoom + 3))
+      : 0;
   if (sendTopState.session !== sessionId) {
     setSendTopState({ session: sessionId, promptId: undefined, room: 0 });
   }
@@ -686,7 +701,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const firstGap = rows.length > 0 && estimateGaps.length > 0 ? estimateGaps[0]! : 0;
   const contentStart = topInset + THREAD_TOP;
-  const baseBottomPadding = Math.max(0, Math.max(stack.space, copyDock) + restExtra);
+  // Whole px: the dock's space animates through fractions, and a fractional end padding rounds the
+  // scroll height up and down frame to frame, so the follow clamp walked the rows by a pixel back and
+  // forth while the dock grew or shrank (chat-flow-shift-budget background, 1.5 px at the turn's end).
+  const baseBottomPadding = Math.ceil(Math.max(0, Math.max(stack.space, copyDock) + restExtra));
 
   // Estimated content span (without footRoom) for openHold settling and foot-seating short chats.
   // `estimate.totalHeight` already includes `firstGap` and every row height + inter-row gap (O(1)).
@@ -865,6 +883,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         holdOffset,
         Math.max(box.height, totalSize),
         origin,
+        liveLift,
       ),
     [
       rows.length,
@@ -876,6 +895,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       box.height,
       totalSize,
       origin,
+      liveLift,
     ],
   );
   useLayoutEffect(() => {
@@ -2649,12 +2669,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     }
     const visibleHeight = Math.max(0, box.height - topInset - baseBottomPadding);
     const turnHeight = Math.max(0, lastItem.end - promptItem.start);
-    const rawTail = Math.max(0, Math.round(visibleHeight - turnHeight - SCROLL_PREVIOUS_ITEM_PEEK));
+    const tail = Math.max(0, visibleHeight - turnHeight - SCROLL_PREVIOUS_ITEM_PEEK);
+    const rawTail = Math.round(tail);
     const needed = rawTail <= 2 ? 0 : rawTail;
     setSendTopState((prev) =>
-      prev.session === sessionId && prev.promptId === promptId && prev.room === needed
+      prev.session === sessionId && prev.promptId === promptId && prev.room === needed && prev.tail === tail
         ? prev
-        : { session: sessionId, promptId, room: needed },
+        : { session: sessionId, promptId, room: needed, tail },
     );
   }, [
     canLoadNewer,
@@ -2756,6 +2777,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     settleTurnEnd(host, turnEnd.current.end);
     turnEnd.current.end = playTurnEnd(host, capture, sessionId, scroller.current);
   }, [rows, sessionId]);
+  // The live line seated at the room's foot holds still while the reply grows toward it: the thread
+  // says so as pinnedLiveLine.ts does for the anchored list's chase (`data-pin-live`).
+  const livePinned = liveLift > 0.5;
+  useLayoutEffect(() => {
+    const host = thread.current;
+    if (!host) return;
+    if (livePinned) host.setAttribute(PIN_LIVE_ATTR, "");
+    else host.removeAttribute(PIN_LIVE_ATTR);
+  }, [livePinned]);
   // Another chat shown, or the list unmounting: a playing fold ends at once.
   useLayoutEffect(
     () => () => {

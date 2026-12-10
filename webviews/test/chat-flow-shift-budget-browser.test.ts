@@ -479,6 +479,17 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
       } catch {
         // WebKit: no layout-shift entries.
       }
+      // The live line's place in the viewport, each painted frame (both engines): reply text that
+      // streams in above it must not push it down the pane.
+      const live = window as unknown as { cmuxLiveTops: number[] };
+      live.cmuxLiveTops = [];
+      const sample = () => {
+        const row = document.querySelector<HTMLElement>('.acpmux-row[data-row-id="thinking-live"]');
+        const box = row?.getBoundingClientRect();
+        if (box && box.height > 0) live.cmuxLiveTops.push(Math.round(box.top * 10) / 10);
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
     });
   /** The layout-shift sources since the last read, largest first (empty in WebKit). */
   const takeClsBy = (page: Page) =>
@@ -490,6 +501,14 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         .map(({ line }) => line);
       w.cmuxFlowClsBy = [];
       return by;
+    });
+  /** How far the live line travelled in the viewport since the last read (0 when it never showed). */
+  const takeLiveDrift = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as { cmuxLiveTops?: number[] };
+      const tops = w.cmuxLiveTops ?? [];
+      w.cmuxLiveTops = [];
+      return tops.length > 0 ? Math.round((Math.max(...tops) - Math.min(...tops)) * 10) / 10 : 0;
     });
   const takeCls = (page: Page) =>
     page.evaluate(() => {
@@ -616,33 +635,6 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         });
         page.on("crash", () => said.push("crash"));
         await installClsRecorder(page);
-        if (process.env.PROBE_LIST === "anchored")
-          await page.addInitScript(() => localStorage.setItem("cmux.acpmux.tanstackVirtual", "0"));
-        await page.addInitScript(() => {
-          const w = window as unknown as { probe: string[] };
-          w.probe = [];
-          let last = "";
-          const tick = () => {
-            const sc = document.querySelector<HTMLElement>(".acpmux-scroll");
-            const th = document.querySelector<HTMLElement>(".acpmux-thread");
-            const live = document.querySelector<HTMLElement>('.acpmux-row[data-row-id="thinking-live"]');
-            const rows = [...document.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")];
-            const lastRows = rows
-              .slice(-3)
-              .map((r) =>
-                `${(r.dataset.rowId ?? "").slice(0, 14)}@${r.getBoundingClientRect().top.toFixed(1)}h${r.offsetHeight}t${r.style.transform || getComputedStyle(r).transform}`.replace(
-                  "none",
-                  "",
-                ),
-              );
-            const dock = document.querySelector<HTMLElement>(".acpmux-dock");
-            const line = `st${sc?.scrollTop.toFixed(1)} sh${sc?.scrollHeight} ch${sc?.clientHeight} thTop${th?.style.top}|${th ? getComputedStyle(th).transform : ""}|thH${th?.offsetHeight} live${live ? live.getBoundingClientRect().top.toFixed(1) : "-"} dock${dock?.offsetHeight}@${dock?.getBoundingClientRect().top.toFixed(1)} ${lastRows.join(" ")}`;
-            if (line !== last && w.probe.length < 400) w.probe.push(`${performance.now().toFixed(0)} ${line}`);
-            last = line;
-            requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
-        });
         if (flow === "reload") {
           await installBoxTrackerOnLoad(page);
           if (seeded)
@@ -710,7 +702,10 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         for (const text of await page.locator(TRANSCRIPT_ROW).allInnerTexts())
           rowsBefore.set(text, (rowsBefore.get(text) ?? 0) + 1);
         for (const [index, [step, play]] of flows(turn)[flow].entries()) {
+          // The send flow's reply streams in over a live line that stays where it first showed.
+          if (flow === "send" && step === "reply") await takeLiveDrift(page);
           report.push(await measure(page, step, () => play(pane!, page), seeded && index === 1));
+          if (flow === "send" && step === "reply" && !seeded) expect(await takeLiveDrift(page)).toBeLessThanOrEqual(1);
           if (SHOWS[step]) expect(await page.locator(".acpmux-scroll").innerText()).toMatch(SHOWS[step]!);
         }
         // The flow drew what it plays (a fixture that renders nothing would pass with 0px): rows it did
@@ -733,10 +728,6 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
             .join("; ")}${entry.cls ? ` cls by ${entry.clsBy?.join("; ")}` : ""}`.slice(0, 700),
         );
       reports[`${engine} ${flow}${seeded ? " seeded" : ""}`] = report;
-      if (!seeded)
-        console.log(
-          `PROBE ${engine} ${flow} ${process.env.PROBE_LIST ?? "tanstack"}\n${(await page.evaluate(() => (window as unknown as { probe: string[] }).probe)).slice(-160).join("\n")}`,
-        );
       return report;
     } catch (error) {
       await tell(error);
