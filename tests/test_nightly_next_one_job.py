@@ -415,10 +415,10 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertIn("refuse_stray_processes.py", steps[stray].get("run", ""))
         secrets = [i for i, b in enumerate(blobs) if "secrets." in b]
         # The pinned CI-infra bootstrap runs once, after the job's last checkout (cmux-infra
-        # cmux/live_ref_steps.py); the hold above keeps that secret-backed step behind the whole-Mac claim as well.
+        # cmux/live_ref_steps.py), and reads no secret (tests/test_nightly_overlay_tokenless.py).
         bootstrap = names.index("Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)")
         self.assertEqual(names.count(names[bootstrap]), 1)
-        self.assertEqual(secrets, [bootstrap, read_r2, build, upload])
+        self.assertEqual(secrets, [read_r2, build, upload])
         self.assertLess(0, bootstrap)
         self.assertEqual(
             set(re.findall(r"secrets\.([A-Za-z0-9_]+)", blobs[read_r2])),
