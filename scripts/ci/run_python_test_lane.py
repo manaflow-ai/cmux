@@ -31,8 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
-from test_execution_registry import load_tree  # noqa: E402
+from test_execution_registry import load_tree
 
 
 ROOT = Path(__file__).resolve().parents[2]

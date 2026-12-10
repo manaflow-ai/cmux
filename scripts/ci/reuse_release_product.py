@@ -24,8 +24,7 @@ import time
 import zipfile
 from pathlib import Path, PurePosixPath
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
-import reuse_app_host_products as app_host_reuse  # noqa: E402
+import reuse_app_host_products as app_host_reuse
 
 PREFIX = "release-products-v1-"
 RECEIPT = "cmux-release-product-reuse.json"

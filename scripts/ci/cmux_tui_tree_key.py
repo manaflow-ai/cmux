@@ -76,10 +76,8 @@ def inputs_text(revision: str) -> str:
             listed = subprocess.check_output(["git", "-C", str(ROOT), "ls-tree", revision, "--", INPUTS_PATH],
                                              text=True, stderr=subprocess.DEVNULL, env=GIT_ENV,
                                              timeout=GIT_TIMEOUT_SECONDS).split()
-        except subprocess.SubprocessError as error:
-            raise RuntimeError(f"cannot determine whether {revision} has its own {INPUTS_PATH}: {error}") from None
-        if listed and (len(listed) < 3 or listed[1] != "blob"):
-            raise RuntimeError(f"{revision}'s {INPUTS_PATH} is not a blob")
+        except subprocess.SubprocessError:
+            listed = []  # the tree itself is not readable: as before, the checkout's list
         if listed[1:2] == ["blob"]:
             # One blob from the promisor remote, fetched by its id (a blob has no history to pull, unlike a lazy
             # fetch, which runs the noop negotiator): the list this revision is keyed by.

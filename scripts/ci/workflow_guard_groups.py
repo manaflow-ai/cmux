@@ -19,10 +19,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-import sys  # noqa: E402
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # this script's siblings, under `python3 -I` too
-import workload_entrypoints  # noqa: E402
+import workload_entrypoints
 
 
 GUARD_WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/ci-guards.yml"
