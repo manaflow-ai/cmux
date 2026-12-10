@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-10",
+  "row": "app_lines",
+  "allow": 10,
+  "why": "The usage readout and Settings > Usage (Leo 2026-12-10: \"the bottom left i wanted the usage as an option, and usage data in settings\") keep their logic out of the App: aggregation and labels in acpmux (server/accounts/summary.rs), the view, feed and footer placement in CmuxNextSidebar (SidebarUsageView, SidebarUsageFeed, SidebarFooterBand+Usage), the settings op in CmuxNextAccounts (SettingsAccountsUsage). What stays in CmuxNextApp is composition-root wiring that needs App-only types: AppServices+SidebarUsageHost.swift (one-line forwards to AcpmuxEnvironment.resolvedApp and settingsWindow), one wiring line in WindowController+Sidebar, one PageFactory parts entry.",
+  "author": "lane/usage-display (claude opus)",
+  "owner": "lane/usage-display",
+  "receipt": "Review (claude opus subagent a3743b9b, independent): SHIP at 4dbf961d31820fbf9ddb31127a98afadff189555",
+  "expiry": "2027-01-10"
+}
