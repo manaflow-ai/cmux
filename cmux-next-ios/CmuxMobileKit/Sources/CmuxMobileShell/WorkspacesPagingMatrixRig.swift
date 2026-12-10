@@ -75,6 +75,7 @@ final class WorkspacesPagingMatrixRig {
     private var shownEver: Set<String> = []
     private var leftOut: Set<String> = []
     private var parked = false
+    private var tourRun: PagingMatrixRun?
 
     static func configured(shell: ShellModel, environment: [String: String] = ProcessInfo.processInfo.environment)
         -> WorkspacesPagingMatrixRig? {
@@ -146,7 +147,7 @@ final class WorkspacesPagingMatrixRig {
         }
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                              CFNotificationName("dev.cmux.mobile.paging-matrix.done" as CFString), nil, nil, true)
-        WorkspacesListPages.benchShowsAll = false
+        if tourRun == nil { WorkspacesListPages.benchShowsAll = false }
         if exitsWhenDone { exit(snapshotClean ? 0 : 1) }
     }
 
@@ -184,14 +185,23 @@ final class WorkspacesPagingMatrixRig {
         watch.showsLabel = false
         watch.start()
         let environment = ProcessInfo.processInfo.environment
+        // (A tour is driven by the test's own scrolling: nothing parks the reader.)
+        let tour = environment["CMUX_MOBILE_PAGING_TOUR"] == "1"
         let run = PagingMatrixRun(store: store, macID: macID, count: count, snapshots: cell.snapshots, change: cell.change,
                                   point: cell.point,
                                   pageDelay: environment["CMUX_MOBILE_PAGING_DELAY"].flatMap(Double.init) ?? 0.03,
-                                  holdAfterBatch: environment["CMUX_MOBILE_PAGING_HOLD"].flatMap(Double.init) ?? 0)
+                                  holdAfterBatch: environment["CMUX_MOBILE_PAGING_HOLD"].flatMap(Double.init) ?? 0,
+                                  batchDelay: tour ? 2.5 : 0, quiet: tour)
+        if tour {
+            // The test's clock: the read starts at the second it named, and the list stays after it.
+            tourRun = run
+            if let at = environment["CMUX_MOBILE_PAGING_START_AT"].flatMap(Double.init) {
+                let wait = at - Date().timeIntervalSince1970
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            }
+        }
         await run.start()
         // Park the reader mid-list once the first pages show: rows change above it while the rest come.
-        // (A tour is driven by the test's own scrolling: nothing parks the reader.)
-        let tour = environment["CMUX_MOBILE_PAGING_TOUR"] == "1"
         let parking = Task { @MainActor [weak self] in
             while !tour, !Task.isCancelled, self?.parked == false {
                 try? await Task.sleep(for: .milliseconds(30))

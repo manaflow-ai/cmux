@@ -29,31 +29,38 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
     @MainActor func testProgressive600() { matrix("snapshot", rows: 600, gated: true, hold: 2.5) }
 
     // MARK: Recorded tours (run with `video`): one slow read each, light and dark.
+    // A 1,488-row Mac, a page (100 rows) every 1.2 s. The Mac makes its change 2.5 s after the
+    // named page, then holds the next page back so the list can be seen and scrolled meanwhile.
 
-    /// A 1,488-row Mac read at a page a second. Before page 2 the Mac adds rows at the top, moves
-    /// rows that have not come to the top and rows shown to the end, and renames rows that have
-    /// not come. The reader stays at the top, then goes to the end of the rows read so far (the
-    /// "Loading workspaces…" row) while the rest come.
-    @MainActor func testTourTopThenEnd() { tours("seam-moves:after-page-1", progressive: true, name: "top-then-end") }
-    /// The same Mac; midway it closes, adds, moves and renames hundreds of rows at once. The
-    /// reader sits a few screens down and stays there while the pages land.
-    @MainActor func testTourStormMidList() { tours("mixed:middle", progressive: true, name: "storm-mid-list", parks: true) }
-    /// The first tour with the progressive read off: the list as it is read today.
-    @MainActor func testTourBefore() { tours("seam-moves:after-page-1", progressive: false, name: "before") }
+    /// Before page 2 the Mac moves its first 100 rows (the ones on screen) to the end of its list
+    /// and its last 100 rows to the top: rows on screen leave the part read, rows never read
+    /// arrive. Then the reader goes to the end of the rows read (the "Loading workspaces…" row)
+    /// and stays there while the pages land.
+    @MainActor func testTourLeaveAndArrive() { tours("far-reorder:after-page-1", name: "leave-and-arrive", hold: 14) }
+    /// Before page 2 the Mac adds 40 rows at the top and closes 20 of them, moves 50 rows that
+    /// have not come to the top and 50 rows shown to the end, and renames 50 rows that have not come.
+    @MainActor func testTourStormBeforePage2() { tours("seam-moves:after-page-1", name: "storm-before-page-2", hold: 14) }
+    /// Midway the Mac closes, adds, moves and renames hundreds of rows at once. The reader sits a
+    /// few screens down and stays there while the storm and the pages land.
+    @MainActor func testTourStormMidList() { tours("mixed:middle", name: "storm-mid-list", hold: 6, parks: true) }
+    /// The first tour with the progressive read off: the list as it was read before.
+    @MainActor func testTourBefore() { tours("far-reorder:after-page-1", name: "before", hold: 14, progressive: false) }
 
     @MainActor
-    private func tours(_ cell: String, progressive: Bool, name: String, parks: Bool = false) {
+    private func tours(_ cell: String, name: String, hold: Double, parks: Bool = false, progressive: Bool = true) {
         for look in [XCUIDevice.Appearance.light, .dark] {
             let tag = "TOUR-\(name)-\(look == .dark ? "dark" : "light")"
             XCUIDevice.shared.appearance = look
             XCUIDevice.shared.orientation = .portrait
             let app = XCUIApplication()
+            let start = Date().addingTimeInterval(22)
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
             app.launchEnvironment["CMUX_MOBILE_PAGING_MATRIX"] = "\(cell):snapshot"
             app.launchEnvironment["CMUX_MOBILE_LIST_COUNT"] = "1488"
             app.launchEnvironment["CMUX_MOBILE_PAGING_TOUR"] = "1"
-            app.launchEnvironment["CMUX_MOBILE_PAGING_DELAY"] = "1.0"
-            app.launchEnvironment["CMUX_MOBILE_PAGING_HOLD"] = "4"
+            app.launchEnvironment["CMUX_MOBILE_PAGING_DELAY"] = "1.2"
+            app.launchEnvironment["CMUX_MOBILE_PAGING_HOLD"] = "\(hold)"
+            app.launchEnvironment["CMUX_MOBILE_PAGING_START_AT"] = "\(start.timeIntervalSince1970)"
             app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                     "-cmuxMobile.settings.appearance", look == .dark ? "dark" : "light",
                                     "-cmuxMobile.workspaces.progressive", progressive ? "YES" : "NO"]
@@ -63,31 +70,37 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
             if choose.waitForExistence(timeout: 5) { app.buttons["Manaflow"].tap() }
             let list = app.collectionViews["workspaces.list"]
             XCTAssertTrue(list.waitForExistence(timeout: 60), "the Workspaces list")
+            // Seconds after the read starts.
+            func at(_ seconds: Double, _ shot: String) {
+                let left = start.addingTimeInterval(seconds).timeIntervalSinceNow
+                if left > 0 { UIStateCaptureCase.pause(left) }
+                edgeShot(app, "\(tag)-\(shot)")
+            }
             let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
             let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22))
             if parks {
-                // A few screens down, then still: the pages and the storm land around the reader.
-                UIStateCaptureCase.pause(5)
-                for _ in 0..<4 { from.press(forDuration: 0.05, thenDragTo: to) }
-                edgeShot(app, "\(tag)-1-parked")
-                UIStateCaptureCase.pause(9)
-                edgeShot(app, "\(tag)-2-after-storm")
+                // Page 1 at 1.2 s, a page every 1.2 s; the storm 2.5 s after page 7 is asked for.
+                at(2.4, "1-first-page")
+                for _ in 0..<3 { from.press(forDuration: 0.05, thenDragTo: to) }
+                at(8.5, "2-parked-before-storm")
+                at(13.5, "3-parked-after-storm")
+                at(21, "4-parked-pages-landing")
             } else {
-                // The first page, then the Mac's changes before page 2, seen from the top.
-                UIStateCaptureCase.pause(4)
-                edgeShot(app, "\(tag)-1-first-page")
-                UIStateCaptureCase.pause(4)
-                edgeShot(app, "\(tag)-2-changes-before-page-2")
-                // To the end of the rows read so far, and on as more come.
-                for round in 0..<3 {
-                    for _ in 0..<6 { list.swipeUp(velocity: .fast) }
-                    edgeShot(app, "\(tag)-3-end-of-rows-\(round)")
-                }
+                // Page 1 at 1.2 s, the Mac's change at about 3.7 s, page 2 after the hold.
+                at(2.6, "1-first-page")
+                at(4.2, "2-change-landing")
+                at(6, "3-after-change")
+                // To the end of the rows read so far.
+                for _ in 0..<5 { list.swipeUp(velocity: .fast) }
+                at(15, "4-end-of-rows-read")
+                at(19.5, "5-pages-landing-at-end")
+                at(24, "6-more-pages")
             }
             XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: 300), .completed, "\(tag): the rig wrote no result")
             let status = app.descendants(matching: .any)["list.paging.matrix"].firstMatch
             XCTAssertTrue(status.waitForExistence(timeout: 30), "\(tag): the result element")
-            edgeShot(app, "\(tag)-4-whole-list")
+            UIStateCaptureCase.pause(1.5)
+            edgeShot(app, "\(tag)-7-whole-list")
             edgeNote(status.label, tag)
             let result = ((try? JSONSerialization.jsonObject(with: Data(status.label.utf8))) as? [[String: Any]])?.first
             // The list on screen at the end, against the Mac's, row by row.

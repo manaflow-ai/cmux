@@ -114,12 +114,22 @@ actor PagingMatrixMac: LinkChannel {
     /// next page comes: the worst moment for a list that is live while it is read.
     private let holdAfterBatch: Double
     private var holdUntil: Date?
+    /// A recorded tour: the batch goes this long after the page before it was asked for (the
+    /// list is seen before and after it), and the pages come one after another, `pageDelay` apart.
+    private let batchDelay: Double
+    private var lastReplyAt = Date.distantPast
+
+    private func fireBatch() {
+        applyBatch(change)
+        firedAt = Date()
+    }
     /// When the batch went.
     private(set) var firedAt: Date?
 
     init(count: Int, snapshots: Bool, change: PagingMatrix.Change, point: PagingMatrix.Point,
-         perPage: Int = 100, pageDelay: Double = 0.03, holdAfterBatch: Double = 0) {
+         perPage: Int = 100, pageDelay: Double = 0.03, holdAfterBatch: Double = 0, batchDelay: Double = 0, quiet: Bool = false) {
         self.holdAfterBatch = holdAfterBatch
+        self.batchDelay = batchDelay
         self.snapshots = snapshots
         self.change = change
         self.point = point
@@ -135,7 +145,7 @@ actor PagingMatrixMac: LinkChannel {
             default: break
             }
             // Every 50th row runs an agent; half of them start out asking the person.
-            if id % 50 == 0 {
+            if id % 50 == 0, !quiet {
                 agents.insert(id)
                 if id % 100 == 0 { blocked.insert(id) }
             }
@@ -337,9 +347,17 @@ actor PagingMatrixMac: LinkChannel {
             if !fired, pagesThisRead == batchPage + 1 {
                 fired = true
                 log.notice("PAGING-MATRIX batch \(self.change.rawValue, privacy: .public) before page \(self.pagesThisRead + 1, privacy: .public)")
-                applyBatch(change)
-                firedAt = Date()
-                if holdAfterBatch > 0 { holdUntil = Date().addingTimeInterval(holdAfterBatch) }
+                if batchDelay > 0 {
+                    holdUntil = Date().addingTimeInterval(batchDelay + holdAfterBatch)
+                    let wait = batchDelay
+                    Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(wait))
+                        await self?.fireBatch()
+                    }
+                } else {
+                    fireBatch()
+                    if holdAfterBatch > 0 { holdUntil = Date().addingTimeInterval(holdAfterBatch) }
+                }
             }
         }
         if request["snapshot"] as? Bool == true, snapshots {
@@ -433,6 +451,11 @@ actor PagingMatrixMac: LinkChannel {
                 reply["data"] = data
                 if request["limit"] != nil, request["since"] == nil {
                     delay = max(pageDelay, holdUntil?.timeIntervalSinceNow ?? 0)
+                    if batchDelay > 0 {
+                        let at = max(Date().addingTimeInterval(delay), lastReplyAt.addingTimeInterval(pageDelay))
+                        lastReplyAt = at
+                        delay = at.timeIntervalSinceNow
+                    }
                 }
                 if last { readOver = true }
             case "list-agents":
@@ -540,11 +563,12 @@ public final class PagingMatrixRun {
     private var midWatch: Task<Void, Never>?
 
     public init(store: AppStore, macID: String, count: Int, snapshots: Bool, change: PagingMatrix.Change,
-                point: PagingMatrix.Point, pageDelay: Double = 0.03, holdAfterBatch: Double = 0) {
+                point: PagingMatrix.Point, pageDelay: Double = 0.03, holdAfterBatch: Double = 0, batchDelay: Double = 0,
+                quiet: Bool = false) {
         self.store = store
         self.macID = macID
         mac = PagingMatrixMac(count: count, snapshots: snapshots, change: change, point: point,
-                              pageDelay: pageDelay, holdAfterBatch: holdAfterBatch)
+                              pageDelay: pageDelay, holdAfterBatch: holdAfterBatch, batchDelay: batchDelay, quiet: quiet)
         sync = WorkspaceSync(deviceID: "paging-matrix", deviceName: "iPhone")
         sync.onTree = { [weak self] tree in
             guard let self else { return }
