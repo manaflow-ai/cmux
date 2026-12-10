@@ -185,14 +185,12 @@ export function CloudLimitActions({
     else openPage();
     // Once, for the limit this card was drawn with.
   }, [appAsks, askApp, openPage]);
-  useEffect(
-    () => () => {
-      const claim = pageClaim.current;
-      if (!claim) return;
-      pageClaim.current = undefined;
-      releaseSheet(claim);
-    },
-  );
+  useEffect(() => () => {
+    const claim = pageClaim.current;
+    if (!claim) return;
+    pageClaim.current = undefined;
+    releaseSheet(claim);
+  });
   const close = () => {
     seen.add(seenKey);
     setOpen(false);
