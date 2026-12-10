@@ -5173,6 +5173,10 @@ jobs:
     steps:
       - *hold-the-whole-mac
       - *clean-owned-workdir
+      # The workdir is empty here: the Select step below runs .publish-tooling, so check it out first.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-10-publish-nightly-tooling-before-select.md
+      - *github-token-for-git
+      - *checkout-publication-tooling-a
 
       - name: Select the build to publish
         id: source
@@ -5218,7 +5222,6 @@ jobs:
           SOURCE: ${{ steps.source.outputs.source }}
         run: '[ "$CHECKED" = "$SOURCE" ] || { echo "::error title=nightly-next macOS matrix::the matrix checked the ${CHECKED:-no} build, and this job would publish the $SOURCE one"; exit 1; }'
 
-      - *github-token-for-git
       - name: Checkout publish ref
         uses: *a-checkout
         with:
