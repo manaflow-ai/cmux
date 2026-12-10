@@ -119,7 +119,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         env:
-          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
         run: bash scripts/ci/pool-token-pick.sh
       - name: Full-ci base merge carry
@@ -130,7 +130,7 @@ jobs:
           CI_FULL_CI_BASE_MERGE_CARRY: ${{ vars.CI_FULL_CI_BASE_MERGE_CARRY || '1' }}
           GH_TOKEN: ${{ github.token }}
           CI_ROUTER_READ_FIRST: ${{ steps.tier-read-token.outputs.token }}
-          CI_ROUTER_READ_TOKENS: ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          CI_ROUTER_READ_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
         run: if [ -f scripts/ci/head_tier.py ]; then python3 -I scripts/ci/head_tier.py; fi
 
   # Which fast checks this pull request can change the verdict of (scripts/ci/fast-check-inputs.json). The CI guard

@@ -172,6 +172,15 @@ on:
         required: false
       CI_CACHE_R2_ACCOUNT_ID:
         required: false
+      # Tier reads go on these when a caller passes them; without them the tier reads on the job token as before.
+      CI_POOL_TOKEN_3:
+        required: false
+      CI_POOL_TOKEN_4:
+        required: false
+      CI_POOL_TOKEN_5:
+        required: false
+      CI_READ_POOL_TOKEN_1:
+        required: false
   workflow_dispatch:
     inputs:
       commit:
