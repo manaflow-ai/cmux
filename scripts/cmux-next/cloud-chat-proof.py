@@ -893,6 +893,9 @@ def browser_event_proof(events: list[dict]) -> dict:
     call_text: dict[str, str] = {}
     browser_call_ids = set()
     browser_result_seen = False
+    # What the browser call said, kept when it read no page: runs 48498004674 (staging) and its prod leg navigated
+    # and read nothing, and the evidence held no word of why.
+    browser_said = ""
     for event in events:
         update = event_update(event)
         kind = update.get("sessionUpdate") or event.get("kind")
@@ -914,6 +917,10 @@ def browser_event_proof(events: list[dict]) -> dict:
                 browser_call_ids.add(call_id)
             tied_to_browser = isinstance(call_id, str) and call_id in browser_call_ids
             status = str(update.get("status", "")).lower()
+            if tied_to_browser:
+                said = next((update.get(k) for k in ("output", "rawOutput", "content") if update.get(k)), None)
+                if said:
+                    browser_said = said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
             if tied_to_browser and status in {"completed", "complete", "success", "succeeded"}:
                 # A completed browser update carrying the page text is the readback proof. The
                 # final assistant marker alone is deliberately not accepted as this evidence.
@@ -924,6 +931,8 @@ def browser_event_proof(events: list[dict]) -> dict:
         "page_read_observed": browser_result_seen,
         "browser_tool_call": bool(browser_call_ids),
         "browser_tool_result": browser_result_seen,
+        **({"browser_said": "[left out: it looks like it holds a secret]" if EVIDENCE_SCAN.search(browser_said)
+            else clean(browser_said[-600:], 600)} if browser_said and not browser_result_seen else {}),
     }
 
 
@@ -1632,8 +1641,11 @@ code, out, err = bridge("start-chat", "--prompt", BROWSER_PROOF_PROMPT, "--agent
                         *(("--machine", machine) if machine else ()), "--title", args.tag,
                         *(("--no-model-login",) if args.model_stub else ()), "--no-github-login",
                         "--wait", "--timeout", "600", "--json", timeout=900)
-answer = parsed(out) if code == 0 else {}
-reply = answer.get("reply")
+# A start that ran and whose turn failed answers its chat on stdout with a non-zero exit (cli-cloud.ts: state
+# "failed", exit 1). Run 48498010951 (staging codex) dropped that answer, so it had no chat to read events from and
+# recorded only the folder line: "no chat in the start result".
+answer = parsed(out)
+reply = answer.get("reply") if code == 0 else None
 reply_text = reply if isinstance(reply, str) else ""
 thread = answer.get("thread_id") or (error_object(err, out).get("details") or {}).get("thread_id")
 machine = machine or answer.get("machine_id") or v2_machine_by_title(args.tag)
@@ -1648,6 +1660,8 @@ record("cloud start-chat", code, "", failure_text(err, out) if code != 0 else ""
                             "mode": folder_answer.get("mode")}} if FOLDER_PROOF_DIR else {}),
        machine_id=clean(machine or "") or None, thread_id=clean(thread or "") or None,
        stages=answer.get("stages") if isinstance(answer.get("stages"), dict) else None,
+       **({"state": clean(str(answer.get("state") or "")) or None, "chat_failure": v2_chat_failure(thread) or None}
+          if code != 0 else {}),
        elapsed_ms=round((time.monotonic() - chat_started) * 1000))
 
 # 4. The reply's marker is not browser evidence: the chat's own events must hold a browser tool call with the URL

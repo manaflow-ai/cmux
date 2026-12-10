@@ -148,7 +148,7 @@ class StubShape(unittest.TestCase):
         steps = turn["steps"]
         self.assertEqual(steps[0], {"shell": "cat cmux-folder-proof.txt"})
         self.assertIn("agent-browser open", steps[1]["shell"])
-        self.assertIn("chromium-browser --headless=new", steps[1]["shell"])  # the Cloud machine has no agent-browser
+        self.assertIn("for c in chromium-browser chromium google-chrome", steps[1]["shell"])  # the Cloud machine has no agent-browser
         self.assertTrue(steps[2]["text"].startswith("MARK title="))
         self.assertIn("folder={{result.0", steps[2]["text"])
         no_folder = proof_model_stub.script("https://example.com/", "MARK", None)["steps"]
@@ -171,6 +171,32 @@ class StubShape(unittest.TestCase):
             done = subprocess.run(["/bin/sh", "-c", proof_model_stub.browser_shell(url)], env=env,
                                   capture_output=True, text=True, timeout=30)
             self.assertNotEqual(done.returncode, 0)
+
+    def test_browser_step_falls_back_when_agent_browser_fails_and_says_why(self):
+        # Run 48498004674: the browser step navigated and read no title, with no reason anywhere. An agent-browser
+        # that fails falls back to Chromium (run with --no-sandbox, as a container needs); with no title at all the
+        # step names each browser's last error line.
+        import subprocess, tempfile
+        url = "https://example.com/?cmux_browser_proof=ab"
+        with tempfile.TemporaryDirectory() as bin_dir:
+            ab = Path(bin_dir, "agent-browser")
+            ab.write_text("#!/bin/sh\necho 'browser not installed' >&2\nexit 1\n")
+            ab.chmod(0o755)
+            fake = Path(bin_dir, "chromium-browser")
+            fake.write_text("#!/bin/sh\ncase \"$*\" in *--no-sandbox*) ;; *) echo 'No usable sandbox' >&2; exit 1;; esac\n"
+                            "printf '<html><head><title>Example Domain</title></head></html>\\n'\n")
+            fake.chmod(0o755)
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": bin_dir}
+            run = lambda: subprocess.run(["/bin/sh", "-c", proof_model_stub.browser_shell(url)], env=env,
+                                         capture_output=True, text=True, timeout=30)
+            done = run()
+            self.assertEqual((done.returncode, done.stdout), (0, "Example Domain\n"))
+            fake.write_text("#!/bin/sh\necho 'chromium crashed' >&2\nexit 1\n")
+            done = run()
+            self.assertNotEqual(done.returncode, 0)
+            self.assertTrue(done.stdout.startswith("no browser read the page\n"))
+            self.assertIn("browser not installed", done.stdout)
+            self.assertIn("chromium crashed", done.stdout)
 
     def test_install_command_points_the_agent_and_says_ready(self):
         for claude in (True, False):
