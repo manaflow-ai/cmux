@@ -23,6 +23,17 @@ extension WorkspaceRowView {
         (renaming, title.isHidden, needsLayout, needsDisplay) = (hidden, hidden, true, true)
         if hidden { title.stopMarquee() }
     }
+    /// The person typed `name` over the title and pressed Return: the title draws it now, at rest, so the frame that
+    /// closes the editor shows it, and the model's change to it (this turn or later) finds it drawn and moves nothing.
+    /// Only when the row draws the name being edited (`original`), not a tab's title or a breadcrumb.
+    func showTypedTitle(_ name: String, replacing original: String) {
+        guard renaming, !name.isEmpty, title.stringValue == original else { return }
+        title.cancelRoll()
+        title.layer?.removeAnimation(forKey: "workspace-title-motion")
+        title.stringValue = name
+        lastTitle = name
+        needsLayout = true
+    }
 
     /// An AppKit label cell draws its text this far inside its frame; the
     /// marquee label draws at its edge, so it sits this much further in.

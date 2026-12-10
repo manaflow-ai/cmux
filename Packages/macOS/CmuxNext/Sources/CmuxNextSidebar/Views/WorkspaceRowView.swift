@@ -464,13 +464,13 @@ final class WorkspaceRowView: SidebarRowView {
         needsDisplay = true
     }
 
-    /// Applies a title-only transition after the row's content has been set.
+    /// Applies a title-only transition after the row's content has been set; none under the rename editor (it shows at rest).
     /// CATransition snapshots the old and new glyphs in the same layer, which
     /// avoids the blank frame that a separate fade-out/fade-in would expose.
     private func animateTitleChange(from old: String?, to new: String,
                                     variant: SidebarWorkspaceTitleMotionVariant,
                                     placeholder: Bool) {
-        guard !placeholder, let old, !old.isEmpty, !new.isEmpty, old != new,
+        guard !placeholder, !renaming, let old, !old.isEmpty, !new.isEmpty, old != new,
               variant != .instant, Motion.sidebar.animatesMovement(in: window) else { return }
         let transition: CATransition
         switch variant {
