@@ -56,6 +56,25 @@ import Testing
         #expect(WorkspaceComposeButton.pillHeight >= 44)
     }
 
+    /// Aziz, 2026-12-09: the + was larger than Slack's, and New Workspace came in differently from
+    /// Slack's Message. Slack's + is 14 pt across (SF's plus at 17 pt); the pill's icon and words are one
+    /// centered group laid out at full size under the pill's clip, the + cross-fading into the compose
+    /// icon in place (no symbol replace effect, no words inserted mid-morph).
+    @Test func thePillComesInAsSlacksDoes() throws {
+        let button = try Self.source("CmuxMobileWorkspaces/WorkspaceComposeButton.swift")
+        #expect(button.contains("static let plusFont = Font.system(size: 17, weight: .semibold)"))
+        #expect(!button.contains(".contentTransition(.symbolEffect(.replace"))
+        #expect(!button.contains("if open {\n                    Text(\"New Workspace\")"))
+        #expect(button.contains(".offset(x: open ? 0 : (wordsWidth + Self.spacing) / 2)"))
+        #expect(button.contains(".clipShape(.capsule)"))
+        // The label carries no animation of its own: its fades are states changed in their own
+        // transactions, so the icon and the words only ever move with the morph's spring.
+        let start = try #require(button.range(of: "struct ComposePillLabel: View {"))
+        let end = try #require(button.range(of: "struct ComposeFades", range: start.upperBound..<button.endIndex))
+        #expect(!button[start.upperBound..<end.lowerBound].contains(".animation("))
+        #expect(ComposePillLabel.hidden > 0, "a view at opacity 0 leaves the render tree and joins the morph late")
+    }
+
     @Test func namesFoldersAndAgentsAsTheMenuDid() {
         #expect(WorkspaceComposeButton.folderName("~") == "Home")
         #expect(WorkspaceComposeButton.folderName("/Users/a/code/cmux") == "cmux")

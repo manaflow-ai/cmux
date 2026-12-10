@@ -53,6 +53,8 @@ struct WorkspaceComposeButton: View, Equatable {
     }
 
     @State private var isOpen = false
+    /// The pill's fades (Slack's pill is its color from the first frame, so its words always read).
+    @State private var fades = ComposeFades()
     /// The row open in place to its choices (a folder, an agent, a Mac), if any.
     @State private var expanded: ComposeSection?
     /// The options' natural height at the panel's width, measured: the panel grows to it.
@@ -72,6 +74,8 @@ struct WorkspaceComposeButton: View, Equatable {
     /// concentric with the pill's. Slack's pill measured about 44 pt (the recording at 1 pt per pixel).
     static let pillHeight: CGFloat = 46
     static let pillInset: CGFloat = 8
+    /// The least room between the pill's words and its ends, so large text shrinks before it is cut.
+    static let pillTextInset: CGFloat = 16
     static let panelRadius: CGFloat = pillHeight / 2 + pillInset
     /// The panel's widest, on an iPad or an unfolded phone (Slack's is a phone's width there too).
     static let panelMaxWidth: CGFloat = 400
@@ -192,27 +196,19 @@ struct WorkspaceComposeButton: View, Equatable {
                 setOpen(true)
             }
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: open ? "square.and.pencil" : "plus")
-                    .font(open ? .body.weight(.semibold) : .title2.weight(.medium))
-                    .contentTransition(.symbolEffect(.replace.downUp))
-                if open {
-                    Text("New Workspace")
-                        .font(.body.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)
-                        .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
+            ComposePillLabel(open: open, fades: fades,
+                             room: panelWidth - 2 * Self.pillInset - 2 * Self.pillTextInset)
+                .foregroundStyle(fades.filled ? theme.colors.onAccent.color : theme.colors.label.color)
+                .frame(width: open ? panelWidth - 2 * Self.pillInset : Self.size,
+                       height: open ? Self.pillHeight : Self.size)
+                .background {
+                    Capsule(style: .continuous)
+                        .fill(theme.colors.accent.color)
+                        .opacity(fades.filled ? 1 : 0)
                 }
-            }
-            .foregroundStyle(open ? theme.colors.onAccent.color : theme.colors.label.color)
-            .frame(width: open ? panelWidth - 2 * Self.pillInset : Self.size,
-                   height: open ? Self.pillHeight : Self.size)
-            .background {
-                Capsule(style: .continuous)
-                    .fill(theme.colors.accent.color)
-                    .opacity(open ? 1 : 0)
-            }
-            .contentShape(.capsule)
+                // The words are laid out at full size from the first frame; the growing pill uncovers them.
+                .clipShape(.capsule)
+                .contentShape(.capsule)
         }
         .buttonStyle(ComposePressStyle())
         .disabled(target == nil)
@@ -424,6 +420,10 @@ struct WorkspaceComposeButton: View, Equatable {
 
     private func setOpen(_ open: Bool) {
         guard isOpen != open else { return }
+        // The fades first, each in its own transaction; the morph last.
+        withAnimation(ComposeFades.fill(open).unlessReduceMotion) { fades.filled = open }
+        withAnimation(ComposeFades.words(open).unlessReduceMotion) { fades.words = open }
+        withAnimation(ComposeFades.swap(open).unlessReduceMotion) { fades.swapped = open }
         withAnimation((open ? Self.openAnimation : Self.closeAnimation).unlessReduceMotion) {
             isOpen = open
             if !open { expanded = nil }
@@ -463,6 +463,82 @@ struct WorkspaceComposeButton: View, Equatable {
 
     static func folderName(_ directory: String) -> String {
         directory == "~" ? "Home" : (directory as NSString).lastPathComponent
+    }
+}
+
+/// The pill's icon and words, as Slack's Message pill (Aziz's recording, frames 206 to 232 and 412 to
+/// 427 at 60 fps): one group, centered in the pill. Closed, only the + shows, in the circle's middle;
+/// the group's shift from there rides the morph's spring, so the + slides left as the pill grows and
+/// the words, at full size from the first frame, come in beside it under the pill's clip. The +
+/// cross-fades into the compose icon in place about four frames in; the words fade up in about 100 ms.
+/// Closing runs the same backwards, quicker, so the shrinking pill is never empty.
+///
+/// The fades are separate states, each changed in its own transaction (`ComposeFades`); nothing here
+/// carries an animation, so where the icon and the words sit only ever moves with the morph's spring.
+/// (Animations scoped to their opacity let the words' position wait out the icon fade's delay: they
+/// sat still for three frames while the icon moved, measured frame by frame.)
+struct ComposePillLabel: View {
+    let open: Bool
+    let fades: ComposeFades
+    /// The widest the words get (the open pill less its end insets); the same open and closed, so the
+    /// words keep one layout and width through the morph.
+    let room: CGFloat
+    @State private var wordsWidth: CGFloat = 0
+
+    static let spacing: CGFloat = 8
+    /// Hidden, not gone: a view at opacity 0 leaves the render tree and joins late when it shows again.
+    static let hidden: Double = 0.001
+    /// Slack's + is 14 pt across with a 2 pt stroke (1 pt per pixel in the recording): SF's plus at
+    /// 17 pt semibold. Fixed, because the circle it sits in is.
+    static let plusFont = Font.system(size: 17, weight: .semibold)
+
+    var body: some View {
+        HStack(spacing: Self.spacing) {
+            ZStack {
+                Image(systemName: "plus")
+                    .font(Self.plusFont)
+                    .opacity(fades.swapped ? Self.hidden : 1)
+                Image(systemName: "square.and.pencil")
+                    .font(.body.weight(.semibold))
+                    .opacity(fades.swapped ? 1 : Self.hidden)
+            }
+            .accessibilityHidden(true)
+            Text("New Workspace")
+                .font(.body.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { wordsWidth = $0 }
+                .opacity(fades.words ? 1 : Self.hidden)
+        }
+        // Closed, the + is the middle: the group moves right by half the words and their gap.
+        .offset(x: open ? 0 : (wordsWidth + Self.spacing) / 2)
+        .frame(width: max(room, 0))
+    }
+}
+
+/// The pill's fades, apart from the morph: its accent and label color, the words, and the + turning
+/// into the compose icon. Each turns in its own transaction, timed from Slack's frames.
+struct ComposeFades: Equatable {
+    var filled = false
+    var words = false
+    var swapped = false
+
+    /// The accent comes in over the first three frames of the open and goes over the last of the close,
+    /// when the pill is nearly the circle again.
+    static func fill(_ open: Bool) -> Animation {
+        open ? .easeOut(duration: 0.05) : .easeInOut(duration: 0.08).delay(0.1)
+    }
+
+    /// The words are faintly there one frame in and whole by about 100 ms; closing, they fade evenly
+    /// over the first four frames, as Slack's do.
+    static func words(_ open: Bool) -> Animation {
+        open ? .easeOut(duration: 0.1) : .linear(duration: 0.07)
+    }
+
+    /// Slack keeps the + beside the words coming in for three frames, then swaps it in two (frames 211
+    /// and 212); closing, it swaps back over frames 3 to 6 of the shrink (frames 416 to 419).
+    static func swap(_ open: Bool) -> Animation {
+        open ? .easeInOut(duration: 0.05).delay(0.05) : .easeInOut(duration: 0.05).delay(0.06)
     }
 }
 
