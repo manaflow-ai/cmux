@@ -52,6 +52,11 @@ jobs:
     # every tick behind it queued or was replaced and no NEXT nightly published. A tick cut
     # short loses nothing: the next one (a landing, a finished build, or the cron) asks again.
     timeout-minutes: 30
+    # The cmux-bot App key (the mint below) is read under an environment, as every dispatchable credential reader's is
+    # (tests/test_supplychain_security.py); ci-routing-agent names no reviewer and no branch rule, so nothing waits on it.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     env:
       GH_BUDGET_WAIT_MAX_SECONDS: "240"
     # One tick runs and the newest waits: GitHub replaces an older pending tick
