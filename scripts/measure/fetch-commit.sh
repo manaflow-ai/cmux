@@ -13,8 +13,14 @@
 # (CMUX_CI_GIT_PROXY, hq worker github_proxy.go withStepGitProxyBase). A step's shallow source has no history of its own and
 # its promisor bundle omits it too, so a GitHub that stalls left the look nowhere to go: steps 89f83cfe (cmuxs-Mac-mini)
 # and 61c58ce4 (cmux14) died deepening from GitHub, "curl 28 Operation too slow", on 2026-12-01.
+# A fleet Mac also keeps a local mirror of this repository (CMUX_CI_STEP_GLAEDA_MIRROR_DIR, as
+# scripts/ci/ios-sim-fetch-commit.sh already uses): tried right after origin, so a warm slot with no origin fetches
+# from local disk instead of GitHub. cargo-test-macos.sh died on a warm slot with "'origin' does not appear to be a git
+# repository" for want of it (2026-12-10).
 measure_fetch_remotes() {
+  local mirror="${CMUX_CI_STEP_GLAEDA_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
   git -C "$1" remote get-url origin >/dev/null 2>&1 && echo origin
+  [[ -d "$mirror" ]] && echo "$mirror"
   echo "${CMUX_MEASURE_FETCH_URL:-https://github.com/manaflow-ai/cmux.git}"
   [[ -z "${CMUX_CI_GIT_PROXY:-}" ]] || echo "${CMUX_CI_GIT_PROXY%/}/manaflow-ai/cmux.git"
 }
