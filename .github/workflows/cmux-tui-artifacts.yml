@@ -190,6 +190,15 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-tui-artifacts
+      # The gate reads the overlay, so skip the fetch on the same unrequested pushes as preflight.
+      enabled: >-
+        ${{ !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') &&
+        (github.event_name != 'push' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' ||
+        github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/release-next' ||
+        startsWith(github.ref, 'refs/heads/next-batch/') || startsWith(github.ref, 'refs/heads/rc/') ||
+        startsWith(github.ref, 'refs/heads/feat-cmux-next-') || github.run_attempt != 1 ||
+        format('{0}', vars.CMUX_TUI_BRANCH_ON_REQUEST) == '0' || format('{0}', vars.CMUX_TUI_UNASKED_PUSH_NO_RUNNER) == '0' ||
+        contains(github.event.head_commit.message, 'Cmux-Daemon-Tests:')) }}
     secrets:
       CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
