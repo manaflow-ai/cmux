@@ -180,6 +180,7 @@ tests/test_ci_merge_live_base_jobs.py
 tests/test_ci_merged_past_red.py
 tests/test_ci_mobile_old_phones.py
 tests/test_ci_motion_frames_dispatch.py
+tests/test_ci_needs_skip_propagation.py
 tests/test_ci_next_macos_cascade.py
 tests/test_ci_nightly_bundle_time_fallback.py
 tests/test_ci_nightly_jobs_own_label.py

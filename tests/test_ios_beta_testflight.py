@@ -53,6 +53,17 @@ def is_mint(step: dict) -> bool:
     return str(step.get("uses", "")).startswith("actions/create-github-app-token@")
 
 
+# The one environment a job that holds only the read-only cmux-bot mint may name (#75796, for
+# tests/test_supplychain_security.py, which wants every dispatchable job holding a credential in an environment).
+# ci-routing-agent has no protection rules, no reviewers and no secrets, so it gates nothing and adds nothing: the
+# guard still runs at once and still holds no secret but the read-only mint. Any other environment fails.
+ROUTING_ONLY = "${{ !contains(fromJSON('[\"pull_request\",\"merge_group\"]'), github.event_name) && 'ci-routing-agent' || '' }}"
+
+
+def holds_only_the_routing_environment(job: dict) -> bool:
+    return "environment" not in job or job["environment"] == ROUTING_ONLY
+
+
 def steps_text(job: dict) -> str:
     return "\n".join(str(step.get("run", "")) + str(step.get("with", "")) for step in job.get("steps", []))
 
@@ -90,7 +101,7 @@ class Workflows(unittest.TestCase):
             env = {k: v for step in guard["steps"] for k, v in (step.get("env") or {}).items()}
             self.assertEqual(env.get("ACTOR"), "${{ github.actor }}", path.name)
             self.assertEqual(env.get("TRIGGERING_ACTOR"), "${{ github.triggering_actor }}", path.name)
-            self.assertNotIn("environment", guard, f"{path.name}: the guard holds no secret")
+            self.assertTrue(holds_only_the_routing_environment(guard), f"{path.name}: the guard holds no secret")
 
     def test_the_build_reaches_only_the_team(self):
         doc = load(BUILD_WORKFLOW)
@@ -121,6 +132,14 @@ class Workflows(unittest.TestCase):
                 secret_steps = [i for i, step in enumerate(steps) if "secrets." in str(step) and not is_mint(step)]
                 if "environment" not in job:
                     self.assertFalse(secret_steps, f"{path.name}:{name} reads a secret outside an environment")
+                    continue
+                if not secret_steps and job["environment"] == ROUTING_ONLY:
+                    # Only the read-only mint (its permissions are all read: the quota test below), in an
+                    # environment that holds nothing: no secret to order the people check before.
+                    mints = [step for step in steps if is_mint(step)]
+                    for mint in mints:
+                        perms = {k: v for k, v in mint["with"].items() if k.startswith("permission-")}
+                        self.assertTrue(perms and set(perms.values()) == {"read"}, f"{path.name}:{name}: {perms}")
                     continue
                 people = [i for i, step in enumerate(steps) if "ios_beta_testflight.py people" in str(step.get("run", ""))]
                 self.assertTrue(people, f"{path.name}:{name} never checks the people")
