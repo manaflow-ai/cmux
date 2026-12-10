@@ -2375,7 +2375,7 @@
    }
   },
   {
-   "name": "fold keeps the active member",
+   "name": "fold hides the active member",
    "reply": {
     "earlierChatsY": null,
     "gapHeight": 0.0,
@@ -2502,31 +2502,6 @@
        "treeDepth": 0,
        "treeFold": null
       },
-      "depth": 1,
-      "group": "g",
-      "groupColor": "red",
-      "height": 28.0,
-      "isCollapsed": false,
-      "isLastInGroup": true,
-      "key": {
-       "workspace": "g2"
-      },
-      "parentIndex": 1,
-      "section": {
-       "machine": "local"
-      },
-      "siblingIndex": 1,
-      "standsForGroup": false,
-      "titlesProjects": false,
-      "y": 170.0
-     },
-     {
-      "childCount": 0,
-      "content": {
-       "rollUp": null,
-       "treeDepth": 0,
-       "treeFold": null
-      },
       "depth": 0,
       "group": null,
       "groupColor": null,
@@ -2543,7 +2518,7 @@
       "siblingIndex": 2,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 200.0
+      "y": 170.0
      },
      {
       "childCount": 2,
@@ -2564,7 +2539,7 @@
       "siblingIndex": 3,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 230.0
+      "y": 200.0
      },
      {
       "childCount": 0,
@@ -2589,7 +2564,7 @@
       "siblingIndex": 0,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 260.0
+      "y": 230.0
      },
      {
       "childCount": 0,
@@ -2614,7 +2589,7 @@
       "siblingIndex": 1,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 290.0
+      "y": 260.0
      },
      {
       "childCount": 5,
@@ -2635,7 +2610,7 @@
       "siblingIndex": 4,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 320.0
+      "y": 290.0
      },
      {
       "childCount": 0,
@@ -2660,7 +2635,7 @@
       "siblingIndex": 0,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 350.0
+      "y": 320.0
      },
      {
       "childCount": 0,
@@ -2685,7 +2660,7 @@
       "siblingIndex": 1,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 380.0
+      "y": 350.0
      },
      {
       "childCount": 0,
@@ -2710,7 +2685,7 @@
       "siblingIndex": 2,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 410.0
+      "y": 380.0
      },
      {
       "childCount": 0,
@@ -2735,7 +2710,7 @@
       "siblingIndex": 3,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 440.0
+      "y": 410.0
      },
      {
       "childCount": 0,
@@ -2760,7 +2735,7 @@
       "siblingIndex": 4,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 470.0
+      "y": 440.0
      },
      {
       "childCount": 2,
@@ -2783,7 +2758,7 @@
       "siblingIndex": 0,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 512.0
+      "y": 482.0
      },
      {
       "childCount": 0,
@@ -2808,7 +2783,7 @@
       "siblingIndex": 0,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 542.0
+      "y": 512.0
      },
      {
       "childCount": 2,
@@ -2829,7 +2804,7 @@
       "siblingIndex": 1,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 572.0
+      "y": 542.0
      },
      {
       "childCount": 0,
@@ -2854,7 +2829,7 @@
       "siblingIndex": 0,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 602.0
+      "y": 572.0
      },
      {
       "childCount": 0,
@@ -2879,10 +2854,10 @@
       "siblingIndex": 1,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 632.0
+      "y": 602.0
      }
     ],
-    "totalHeight": 674.0
+    "totalHeight": 644.0
    },
    "request": {
     "collapsed": true,
@@ -3589,7 +3564,7 @@
    }
   },
   {
-   "name": "fold keeps revealed and active members",
+   "name": "fold ignores revealedWorkspaces",
    "reply": {
     "earlierChatsY": null,
     "gapHeight": 0.0,
@@ -3716,56 +3691,6 @@
        "treeDepth": 0,
        "treeFold": null
       },
-      "depth": 1,
-      "group": "g",
-      "groupColor": "red",
-      "height": 28.0,
-      "isCollapsed": false,
-      "isLastInGroup": false,
-      "key": {
-       "workspace": "g1"
-      },
-      "parentIndex": 1,
-      "section": {
-       "machine": "local"
-      },
-      "siblingIndex": 0,
-      "standsForGroup": false,
-      "titlesProjects": false,
-      "y": 170.0
-     },
-     {
-      "childCount": 0,
-      "content": {
-       "rollUp": null,
-       "treeDepth": 0,
-       "treeFold": null
-      },
-      "depth": 1,
-      "group": "g",
-      "groupColor": "red",
-      "height": 28.0,
-      "isCollapsed": false,
-      "isLastInGroup": true,
-      "key": {
-       "workspace": "g3"
-      },
-      "parentIndex": 1,
-      "section": {
-       "machine": "local"
-      },
-      "siblingIndex": 2,
-      "standsForGroup": false,
-      "titlesProjects": false,
-      "y": 200.0
-     },
-     {
-      "childCount": 0,
-      "content": {
-       "rollUp": null,
-       "treeDepth": 0,
-       "treeFold": null
-      },
       "depth": 0,
       "group": null,
       "groupColor": null,
@@ -3782,7 +3707,7 @@
       "siblingIndex": 2,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 230.0
+      "y": 170.0
      },
      {
       "childCount": 2,
@@ -3803,7 +3728,7 @@
       "siblingIndex": 3,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 260.0
+      "y": 200.0
      },
      {
       "childCount": 0,
@@ -3828,7 +3753,7 @@
       "siblingIndex": 0,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 290.0
+      "y": 230.0
      },
      {
       "childCount": 0,
@@ -3853,7 +3778,7 @@
       "siblingIndex": 1,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 320.0
+      "y": 260.0
      },
      {
       "childCount": 5,
@@ -3874,7 +3799,7 @@
       "siblingIndex": 4,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 350.0
+      "y": 290.0
      },
      {
       "childCount": 0,
@@ -3899,7 +3824,7 @@
       "siblingIndex": 0,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 380.0
+      "y": 320.0
      },
      {
       "childCount": 0,
@@ -3924,7 +3849,7 @@
       "siblingIndex": 1,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 410.0
+      "y": 350.0
      },
      {
       "childCount": 0,
@@ -3949,7 +3874,7 @@
       "siblingIndex": 2,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 440.0
+      "y": 380.0
      },
      {
       "childCount": 0,
@@ -3974,7 +3899,7 @@
       "siblingIndex": 3,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 470.0
+      "y": 410.0
      },
      {
       "childCount": 0,
@@ -3999,7 +3924,7 @@
       "siblingIndex": 4,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 500.0
+      "y": 440.0
      },
      {
       "childCount": 2,
@@ -4022,7 +3947,7 @@
       "siblingIndex": 0,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 542.0
+      "y": 482.0
      },
      {
       "childCount": 0,
@@ -4047,7 +3972,7 @@
       "siblingIndex": 0,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 572.0
+      "y": 512.0
      },
      {
       "childCount": 2,
@@ -4068,7 +3993,7 @@
       "siblingIndex": 1,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 602.0
+      "y": 542.0
      },
      {
       "childCount": 0,
@@ -4093,7 +4018,7 @@
       "siblingIndex": 0,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 632.0
+      "y": 572.0
      },
      {
       "childCount": 0,
@@ -4118,10 +4043,10 @@
       "siblingIndex": 1,
       "standsForGroup": false,
       "titlesProjects": false,
-      "y": 662.0
+      "y": 602.0
      }
     ],
-    "totalHeight": 704.0
+    "totalHeight": 644.0
    },
    "request": {
     "collapsed": true,

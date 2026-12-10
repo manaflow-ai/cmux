@@ -31,6 +31,13 @@ public struct ConversationHeaderPresentation {
     /// knows who it talks to sets it, so the header never shows a blank avatar and no name. The
     /// store's own info replaces it. Nil leaves the header empty until then.
     public var placeholder: ConversationInfo?
+    /// The host's navigation bar shows over the header's top row: Back (or the host's leading
+    /// button) and the trailing control are that bar's items, so UIKit morphs them into the items
+    /// of the screen before and after on a push or pop (Mail's and Conductor's bars). The header
+    /// then draws neither glass circle; the avatar and the name stay where they are. The host puts
+    /// ``ConversationViewController/headerTrailingControl`` in its bar and keeps the conversation
+    /// out of the bar's safe area (the header lays out from the status bar, as before).
+    public var systemBar: Bool
 
     /// A leading button other than Back (``leading``).
     public struct Leading: Sendable, Equatable {
@@ -52,7 +59,8 @@ public struct ConversationHeaderPresentation {
         avatarAccessibilityLabel: String? = nil,
         avatarAccessibilityHint: String? = nil,
         leading: Leading? = nil,
-        placeholder: ConversationInfo? = nil
+        placeholder: ConversationInfo? = nil,
+        systemBar: Bool = false
     ) {
         self.scrollEdge = scrollEdge
         self.transcriptTopSpacing = transcriptTopSpacing
@@ -61,6 +69,7 @@ public struct ConversationHeaderPresentation {
         self.avatarAccessibilityHint = avatarAccessibilityHint
         self.leading = leading
         self.placeholder = placeholder
+        self.systemBar = systemBar
     }
 }
 #endif
