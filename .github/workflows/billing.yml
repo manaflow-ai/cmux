@@ -12,7 +12,8 @@ name: Billing
 # - web-billing: every billing web test (bun, Linux).
 # - web-billing-db: the CMUX_DB_TEST-gated billing tests against Postgres 16
 #   with every migration applied twice, as ci-web.yml's web-db-migrations does.
-# - web-billing-typecheck: the web typecheck, which covers the billing modules.
+#   The web typecheck runs in this job after the tests, reusing its checkout and
+#   installed dependencies.
 # - ios-billing: `swift test` for Packages/iOS/CmuxMobileBilling, only when it
 #   changed (macOS: an idle owned light-lane Mac first, Blacksmith otherwise).
 # - billing: one verdict over the jobs above. Make this the required check: it
@@ -189,6 +190,25 @@ jobs:
           printf '  %s\n' "${files[@]}"
           bun test --isolate "${files[@]}"
 
+      # tsgo checks the whole web project in well under a minute. Keep it in
+      # this lane so billing validation pays for checkout, Bun setup and
+      # dependency installation only once.
+      - name: Typecheck
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/web-typecheck.log"
+          set +e
+          bun run typecheck 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          set -e
+          # Same one retry as ci-web.yml for the native compiler's transient abort.
+          if [ "$status" -ne 0 ] && grep -Fq 'Aborted (core dumped)' "$log"; then
+            echo "::warning::native tsgo aborted during typecheck; retrying once"
+            bun run typecheck
+            exit $?
+          fi
+          exit "$status"
+
   web-billing-db:
     name: web-billing-db
     needs: changes
@@ -270,65 +290,6 @@ jobs:
           fi
           bash scripts/run-db-behavior-tests.sh "${files[@]}"
 
-  web-billing-typecheck:
-    name: web-billing-typecheck
-    needs: changes
-    if: ${{ needs.changes.outputs.web == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        env:
-          # Why: a private HOME gives setup-bun its own ~/.bun/bin (tests/test_ci_setup_bun_private_home.py).
-          HOME: ${{ runner.temp }}/setup-bun-home
-        with:
-          no-cache: ${{ !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-          bun-version: "1.3.14"
-
-      - name: Cache Bun package cache
-        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/bun.lock') }}
-
-      - name: Cache Bun package cache (restore only off base branches)
-        if: ${{ !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/bun.lock') }}
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      # tsgo checks the whole web project in well under a minute; a per-module
-      # check would need its own tsconfig and still load the shared types.
-      - name: Typecheck
-        run: |
-          set -o pipefail
-          log="$RUNNER_TEMP/web-typecheck.log"
-          set +e
-          bun run typecheck 2>&1 | tee "$log"
-          status=${PIPESTATUS[0]}
-          set -e
-          # Same one retry as ci-web.yml for the native compiler's transient abort.
-          if [ "$status" -ne 0 ] && grep -Fq 'Aborted (core dumped)' "$log"; then
-            echo "::warning::native tsgo aborted during typecheck; retrying once"
-            bun run typecheck
-            exit $?
-          fi
-          exit "$status"
-
   ios-billing:
     name: ios-billing
     needs: changes
@@ -360,7 +321,7 @@ jobs:
 
   billing:
     name: billing
-    needs: [changes, web-billing, web-billing-db, web-billing-typecheck, ios-billing]
+    needs: [changes, web-billing, web-billing-db, ios-billing]
     if: ${{ always() }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
@@ -373,7 +334,6 @@ jobs:
           ROUTES: >-
             {"web-billing": "${{ needs.changes.outputs.web }}",
             "web-billing-db": "${{ needs.changes.outputs.web }}",
-            "web-billing-typecheck": "${{ needs.changes.outputs.web }}",
             "ios-billing": "${{ needs.changes.outputs.ios }}"}
         run: |
           python3 - <<'PY'
