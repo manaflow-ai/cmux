@@ -381,7 +381,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             let mut params = json!({"sessions": [id]});
             if let Some(cwd) = cwd {
                 let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
-                params["cwd"] = json!(cwd.to_string_lossy());
+                crate::surge_triage::set_key(&mut params, "cwd", json!(cwd.to_string_lossy()));
             }
             let v = client.request(method::MUX_SESSIONS_RESTART_HARNESS, params).await?;
             if json_out {

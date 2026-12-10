@@ -648,6 +648,27 @@ def _is_docs_table(path: str) -> bool:
     return path.startswith("docs/") and path.endswith((".toml", ".json", ".yml", ".yaml"))
 
 
+# Suffixes of a table a script reads. A file with one directly under .github/ (not workflows/, not actions/) is
+# data: GitHub runs nothing there but workflows and actions, and every such file the walk had placed by hand
+# (24 .json, 3 .toml, a .tsv, a .yaml in _NON_RUNNING_FILES) was one. Listing each by hand drifted: six landed
+# unlisted (ci-infra.manifest, ci-infra.pin, job-size-classes.json, pr-slow-checks.json, runner-vocabulary.json,
+# sparse-checkout-default-path.json), and the manifest, which lists every scripts/ci copy with its hash, made
+# those scripts every area (test_repository_helpers_route_by_where_they_run went red on the base, cmux#78682).
+_GITHUB_TABLE_SUFFIXES = (".json", ".toml", ".yml", ".yaml", ".tsv", ".pin", ".manifest")
+# Image files: never run, and git grep skips them, so they name nothing; placed so no .github file is unplaced.
+_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
+
+
+def _is_github_table(path: str) -> bool:
+    """A `.github/NAME.EXT` table (EXT in _GITHUB_TABLE_SUFFIXES) or an image anywhere under .github/ outside
+    workflows/ and actions/: data whatever it names, so the next one needs no _NON_RUNNING_FILES line."""
+    if not path.startswith(".github/") or path.startswith((".github/workflows/", ".github/actions/")):
+        return False
+    if path.endswith(_IMAGE_SUFFIXES):
+        return True
+    return path.count("/") == 1 and path.endswith(_GITHUB_TABLE_SUFFIXES)
+
+
 def _is_run_request_file(path: str) -> bool:
     """A `.github/NAME/request` file: prose whose edit triggers a workflow by its `paths:` filter, never run. Each was
     listed by hand; #70854's cloud-prod-test-sweep/request was not, and the helper walk test went red on the base."""
@@ -688,7 +709,7 @@ def referrer_role(path: str) -> Optional[str]:
         # A step's generated input list (#75289: `inputs_from`, from the crate graph): paths and prose, never run. Its
         # header names cmux-next-member-tests.sh, which made that script, and every helper it reaches, every area.
         return "data"
-    if _is_run_request_file(path):
+    if _is_run_request_file(path) or _is_github_table(path):
         return "data"
     if path.startswith("tests/fixtures/") and path.endswith((".yml", ".yaml", ".json")):
         # A captured workflow or a table a test reads, never run as CI
