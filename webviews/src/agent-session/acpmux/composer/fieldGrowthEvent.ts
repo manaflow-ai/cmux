@@ -56,4 +56,3 @@ export function growthTranslate(detail: FieldGrowthDetail, delta: number): Keyfr
   const progress = detail.progress ?? [0, 1];
   return progress.map((value) => ({ translate: `0 ${delta * (1 - value)}px` }));
 }
-
