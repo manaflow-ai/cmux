@@ -1075,6 +1075,10 @@ name = "github:scripts"
 paths = [".github/scripts/**"]
 
 [[unit]]
+name = "github:signer-handoff"
+paths = [".github/signer-handoff/**"]
+
+[[unit]]
 name = "github:workflows"
 paths = [".github/workflows/**"]
 
@@ -3951,8 +3955,8 @@ dependents = ["cmux-app-ffi", "cmux-tui", "cmux-tui-lib"]
 [[unit]]
 name = "rust:cmux-deadline"
 paths = ["cmux-tui/crates/cmux-deadline/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-deadline", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-bounded -p cmux-cloud-config -p cmux-remote -p cmux-tui-lib"]
-dependents = ["acpmux", "cmux-bounded", "cmux-cloud-config", "cmux-remote", "cmux-tui-lib"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-deadline", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-bounded -p cmux-remote"]
+dependents = ["acpmux", "cmux-bounded", "cmux-remote"]
 
 [[unit]]
 name = "rust:cmux-design-core"

@@ -67,6 +67,14 @@ APP_TOKEN_EXEMPT = {
         "reads the tested DMG back from R2 with the nightly-next R2 keys and uploads the variant artifact; "
         "it writes nothing to a release and sends no github.token"
     ),
+    "admit-nightly-next-source": (
+        "reserves the Nightly build source in R2 with the nightly-next R2 keys under release-next "
+        "(nightly_next_signer_admission.py) and checks the appcasts; it writes nothing to a release"
+    ),
+    "release-unadopted-nightly-next-source": (
+        "releases that R2 reservation with the nightly-next R2 keys when the signer did not adopt it; "
+        "it writes nothing to a release"
+    ),
 }
 RELEASE_APP_SECRETS = ("CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY")
 # nightly-next-one builds before it publishes: its build steps' gh calls already wait through a rate limit
@@ -199,9 +207,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(steps["Prune old nightly release assets"]["env"]["GH_APP_TOKEN"],
                          "${{ steps.gh-app-token.outputs.token }}")
         for name in ("Publish verified nightly release metadata", "Record verified nightly publication"):
-            # nightly-next's GH_TOKEN is already the release App's, with Workflows write.
+            # nightly-next's GH_TOKEN is already the release App's, with Workflows write; #76360 gave the rc
+            # track the same token, so neither mints a second one here.
             self.assertEqual(steps[name]["env"]["GH_APP_TOKEN"],
-                             "${{ needs.decide.outputs.track != 'nightly-next' && steps.gh-app-token.outputs.token || '' }}")
+                             "${{ needs.decide.outputs.track != 'nightly-next' && needs.decide.outputs.track != 'rc' "
+                             "&& steps.gh-app-token.outputs.token || '' }}")
 
     def test_the_wrapper_comes_from_the_workflow_commit(self) -> None:
         for name in APP_JOBS:
