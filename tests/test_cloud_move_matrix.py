@@ -92,12 +92,14 @@ class CloudMoveMatrixTests(unittest.TestCase):
         reply = {"thread_id": thread, "machine_id": machine, "sent": True, "state": "ended", "timed_out": False,
                  "reply": matrix["PAUSED_REPLY"]}
         for change, expected in (({}, True), ({"state": "running"}, False), ({"reply": "ok"}, False),
-                                 ({"machine_id": "different_machine"}, False)):
+                                 ({"machine_id": "different_machine"}, False), ({"thread_id": "th_other"}, False)):
             with self.subTest(change=change):
                 cli = Mock()
                 cli.bridge.return_value = (0, {**reply, **change}, "receipt")
                 scenario = matrix["Scenario"](cli, "claude", "paused-vm", Path("repo"), Path("out"), "cloud")
-                scenario.send_on_paused_cloud_thread(thread, machine)
+                scenario.send_on_cloud_thread(
+                    thread, matrix["PAUSED_PROMPT"], expect_reply=matrix["PAUSED_REPLY"], machine=machine
+                )
                 self.assertEqual(scenario.row["steps"][0]["ok"], expected)
 
     def test_round_trip_sends_the_cloud_turn_to_the_thread_returned_by_move(self):
