@@ -440,7 +440,11 @@ jobs:
           [[ "$TUNNEL_ARCHS" == *arm64* && "$TUNNEL_ARCHS" == *x86_64* ]]
           ./scripts/verify-tunnel-extension-engine.sh "$TUNNEL_BINARY"
           ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR"
-          [[ "$SDK_VERSION" == 26.* ]]
+          SELECTED_SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+          if [[ "${SDK_VERSION%%.*}" != "${SELECTED_SDK_VERSION%%.*}" ]]; then
+            echo "Release app SDK $SDK_VERSION does not match the selected macOS SDK major ($SELECTED_SDK_VERSION)" >&2
+            exit 1
+          fi
 
       - name: Run CLI version memory guard regression
         if: steps.guard_release_assets.outputs.skip_all != 'true'

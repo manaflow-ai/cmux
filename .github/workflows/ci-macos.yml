@@ -4886,7 +4886,11 @@ jobs:
           test "$(shasum -a 256 "$HELPER_BINARY" | awk '{print $1}')" = "$EXPECTED_GHOSTTY_SHA256"
           codesign --verify --strict --verbose=4 "$CMUX_CUA_BINARY"
           ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR" --archs "$RELEASE_ARCHS"
-          [[ "$SDK_VERSION" == 26.* ]]
+          SELECTED_SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+          if [[ "${SDK_VERSION%%.*}" != "${SELECTED_SDK_VERSION%%.*}" ]]; then
+            echo "Release app SDK $SDK_VERSION does not match the selected macOS SDK major ($SELECTED_SDK_VERSION)" >&2
+            exit 1
+          fi
           ended="$(date +%s)"
           echo "validation_seconds=$((ended - started))" >> "$GITHUB_OUTPUT"
 
