@@ -50,7 +50,7 @@ import Testing
             model.validationMessage(for: .showHideAllWindows)
                 == String(
                     localized: "shortcut.recorder.error.systemWideHotkeyRequiresModifier",
-                    defaultValue: "System-wide hotkeys must include Command, Option, or Control."
+                    defaultValue: "System-wide hotkeys must include Command, Option, or Control. Shift alone works only with Space."
                 )
         )
     }
