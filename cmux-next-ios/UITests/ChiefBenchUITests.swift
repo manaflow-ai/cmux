@@ -524,6 +524,10 @@ class ChiefBenchCase: XCTestCase {
                                 // Workspaces, so the screen is first built when the runner opens it.
                                 "-cmux-mobile-tab", "workspaces",
                                 "-cmux-mobile-demo", "chief-bench"] + arguments
+        // The app keeps a developer switch a launch named (`DevSwitches.prepareAtLaunch`), so a
+        // launch that names none runs with whatever an earlier test left: the bench names the
+        // conversation's scroll indicator every time, the shipped one unless a test asks.
+        if !arguments.contains("-devswitch.conversation.knob") { app.launchArguments += ["-devswitch.conversation.knob", "app"] }
         for (key, value) in environment { app.launchEnvironment[key] = value }
         app.launch()
         app.passFirstRunSetup(appearTimeout: 6)

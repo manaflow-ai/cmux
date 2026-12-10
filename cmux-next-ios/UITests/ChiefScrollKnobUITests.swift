@@ -91,10 +91,12 @@ class ChiefScrollKnobCase: ChiefBenchCase {
         defer { app?.terminate() }
         var results: [[String: Any]] = []
         for look in ["light", "dark"] {
-            try launch(fresh: true, history: 6_000, appearance: look, environment: Self.probe,
-                       arguments: ["-devswitch.conversation.knob", mode])
+            try launch(fresh: true, history: 6_000, appearance: look, environment: Self.probe)
             send("open")
             pause(2)
+            // Whose indicator shows, for this launch only: a launch argument would be kept by
+            // the app and met by every test after this one.
+            send("knob", ["mode": mode])
             send("deep", ["pages": 44], timeout: 120)
             send("bottom")
             pause(2)
