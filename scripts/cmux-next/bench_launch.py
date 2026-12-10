@@ -432,6 +432,43 @@ def rpc_at(path, method, params=None, timeout=60):
     return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
 
 
+def control_socket_for_pid(pid, named=None):
+    """Find this app's control socket, including side-instance.sh's private named path.
+
+    Never trust a path alone: another running app can own an inherited environment socket.
+    An existing named socket is authoritative; old apps that never create it use the legacy scan.
+    """
+    def belongs_to_app(path):
+        reply = rpc_at(path, "system.identify", timeout=5)
+        return isinstance(reply, dict) and reply.get("pid") == pid
+
+    if named and os.path.exists(named):
+        return named if belongs_to_app(named) else None
+    explicit = [named, os.environ.get("CMUX_SOCKET_PATH"), os.environ.get("CMUX_NEXT_SOCKET_PATH")]
+    seen = set()
+
+    def probe(paths):
+        for path in paths:
+            if not path:
+                continue
+            real = os.path.realpath(path)
+            if real in seen:
+                continue
+            seen.add(real)
+            if belongs_to_app(path):
+                return path
+        return None
+
+    found = probe(explicit)
+    if found:
+        return found
+    candidates = set(glob.glob("/tmp/cmux-*.sock"))
+    for home in dict.fromkeys([account_home(), os.path.expanduser("~")]):
+        candidates.update(glob.glob(os.path.join(home, ".local/state/cmux/*.sock")))
+    candidates.update(glob.glob(os.path.join(os.environ.get("TMPDIR") or "/tmp", "cmux-side-*.sock")))
+    return probe(sorted(candidates))
+
+
 def socket_in_use(path):
     """Whether a process accepts connections on the socket at `path`. Only a refused connect (nothing listens) or a
     missing file (a dangling link) is free: a socket that accepts but answers slowly (a busy main thread, a long
