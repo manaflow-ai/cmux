@@ -51,5 +51,4 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_pr_target_trust_gate.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_pr_target_trust_gate.py"
+lane = "linux-guard"
