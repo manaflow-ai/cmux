@@ -45,6 +45,21 @@ extension WorkspaceSync {
         var next: Int? { Page(last)?.next }
     }
 
+    /// One step of a snapshot read, for a list that is live while it is read
+    /// (`WorkspaceProjection.beginProgressive`): the rows the read starts with (`first`: a new
+    /// snapshot's first page; `resumed`: the pages an earlier line read, whose changes since are
+    /// not known), each page after it, in the Mac's order, and the moment before the catch-up is
+    /// asked (`catchUp`: what the Mac sends from here is the catch-up's to bring).
+    struct ListProgress: @unchecked Sendable {
+        enum Step { case first, resumed, page, catchUp }
+        var step: Step
+        /// The snapshot's first page (the tree's shape, its `total`).
+        var start: Data
+        /// `first`, `resumed`: every row so far. `page`: that page's rows.
+        var rows: [[String: Any]]
+        var total: Int?
+    }
+
     /// The rows a page asks for: the daemon's 64 KiB bound ends each page first.
     nonisolated static let wholeListPageLimit = 100_000
     /// Reads again from the first page when the workspaces changed while the pages were read
@@ -93,6 +108,7 @@ extension WorkspaceSync {
                                       resume: WholeListResume? = nil, macID: String = "", window: Int = 1,
                                       saved: (@Sendable (WholeListResume?) async -> Void)? = nil,
                                       firstRows: (@Sendable (Data) async -> Void)? = nil,
+                                      progress: (@Sendable (ListProgress) async -> Void)? = nil,
                                       request: @escaping @Sendable (Data) async throws -> Data) async throws -> Data {
         guard pages else {
             // A Mac that makes snapshots answers a whole tree past the frame cap `too_large`
@@ -100,11 +116,11 @@ extension WorkspaceSync {
             let reply = try await request(params)
             guard snapshots, isTooLarge(reply) else { return reply }
             return try await snapshotList(params: params, first: nil, resume: resume, macID: macID, window: window,
-                                          saved: saved, firstRows: firstRows, request: request)
+                                          saved: saved, firstRows: firstRows, progress: progress, request: request)
         }
         if snapshots {
             return try await snapshotList(params: params, first: held, resume: resume, macID: macID, window: window,
-                                          saved: saved, firstRows: firstRows, request: request)
+                                          saved: saved, firstRows: firstRows, progress: progress, request: request)
         }
         // Pages of a snapshot are not pages of the live list: such a read starts over here.
         var resume = resume?.macID == macID && resume?.snapshot == nil ? resume : nil
@@ -226,6 +242,7 @@ extension WorkspaceSync {
                                          resume: WholeListResume? = nil, macID: String = "", window: Int = 1,
                                          saved: (@Sendable (WholeListResume?) async -> Void)?,
                                          firstRows: (@Sendable (Data) async -> Void)?,
+                                         progress: (@Sendable (ListProgress) async -> Void)? = nil,
                                          request: @escaping @Sendable (Data) async throws -> Data) async throws -> Data {
         // Where an earlier read of this Mac stopped in a snapshot, with pages still to read.
         var resume: WholeListResume? = resume
@@ -282,6 +299,7 @@ extension WorkspaceSync {
             var position = 0
             var showAt = 1
             var expired = false
+            await progress?(ListProgress(step: kept == nil ? .first : .resumed, start: start.raw, rows: rows, total: start.total))
             if let firstRows, rows.count > shown {
                 shown = rows.count
                 showAt = 2
@@ -289,12 +307,18 @@ extension WorkspaceSync {
             }
             // Several pages on their way at once, when the snapshot's first page says how many rows
             // there are and how many a page holds (``snapshotPages(...)``).
-            let perPage: Int = start.workspaces.count
+            // A first page of one screen of rows (`firstScreenRows`) says how large a row is, not how
+            // many a page holds: a 64 KiB page holds its rows scaled by the bytes it took.
+            // (Only then: a page the Mac's byte bound ended is the measure it always was.)
+            let listed: Int = start.workspaces.count
+            let screenful: Bool = listed <= WorkspaceSync.firstScreenRows
+            let perPage: Int = screenful ? max(listed, listed * 65_536 / max(start.raw.count, 1)) : listed
             if window > 1, let total = start.total, let from = last.next, perPage > 0, from < total {
                 let read = SnapshotRead(macID: macID, snapshot: snapshot, start: start, from: from, total: total,
                                         rowsPerRequest: max(1, perPage * 3 / 4), window: window, rows: rows,
                                         count: count, shown: shown, showAt: showAt)
-                let ended: SnapshotRead.Ended = try await snapshotPages(read, saved: saved, firstRows: firstRows, request: request)
+                let ended: SnapshotRead.Ended = try await snapshotPages(read, saved: saved, firstRows: firstRows,
+                                                                        progress: progress, request: request)
                 rows = ended.rows
                 count = ended.count
                 shown = ended.shown
@@ -323,6 +347,7 @@ extension WorkspaceSync {
                 rows += page.workspaces
                 last = page
                 count += 1
+                await progress?(ListProgress(step: .page, start: start.raw, rows: page.workspaces, total: start.total))
                 if let saved, page.next != nil {
                     await saved(WholeListResume(macID: macID, start: start.raw, rows: rows, last: page.raw,
                                                 count: count, revision: nil, snapshot: snapshot))
@@ -349,6 +374,7 @@ extension WorkspaceSync {
             let since: [String: Any] = ["epoch": epoch, "seq": seq]
             let asked: [String: Any] = ["since": since, "limit": wholeListPageLimit]
             let catchUpParams: Data = try JSONSerialization.data(withJSONObject: asked)
+            await progress?(ListProgress(step: .catchUp, start: start.raw, rows: [], total: start.total))
             // A catch-up that fails leaves the joined tree as read, with no revision: the next list reads it again.
             let catchUp: Data? = try? await request(catchUpParams)
             guard let catchUp else { return joined }
@@ -398,6 +424,7 @@ extension WorkspaceSync {
     /// before.
     nonisolated static func snapshotPages(_ read: SnapshotRead, saved: (@Sendable (WholeListResume?) async -> Void)?,
                                           firstRows: (@Sendable (Data) async -> Void)?,
+                                          progress: (@Sendable (ListProgress) async -> Void)? = nil,
                                           request: @escaping @Sendable (Data) async throws -> Data) async throws -> SnapshotRead.Ended {
         struct Arrived: @unchecked Sendable {
             var after: Int
@@ -459,6 +486,7 @@ extension WorkspaceSync {
                     rows += page.workspaces
                     position += page.workspaces.count
                     count += 1
+                    await progress?(ListProgress(step: .page, start: read.start.raw, rows: page.workspaces, total: read.total))
                     let more: Bool = position < read.total
                     if let saved, more {
                         await saved(WholeListResume(macID: read.macID, start: read.start.raw, rows: rows, last: page.raw,

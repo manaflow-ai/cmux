@@ -107,13 +107,14 @@ extension LiveCoordinator {
         // The line is still setting up when its setup's own pages come (`WorkspaceSync.firstList`).
         session.workspaces.onFirstRows = { [weak self, weak session] part in
             guard let self, let session, self.sessions[session.macID] === session, session.workspaces.daemon != nil,
-                  !part.workspaces.isEmpty else { return }
+                  !part.workspaces.isEmpty || session.workspaces.progressiveLive else { return }
             let macID = session.macID
             let held = self.store.workspaces.reduce(0) { $1.macID == macID ? $0 + 1 : $0 }
             if session.showsFirstRows {
                 // A read that failed midway starts again at its first page: the list never loses
                 // rows it shows to a shorter part.
-                guard part.workspaces.count > held else { return }
+                // (A progressive read's parts are live: one may hold fewer rows, a workspace closed.)
+                guard part.workspaces.count > held || session.workspaces.progressiveLive else { return }
             } else {
                 guard held == 0 else { return }
                 session.showsFirstRows = true
@@ -317,7 +318,9 @@ extension LiveCoordinator {
             // A Mac whose list the phone kept is asked only for what changed since (`KeptList`).
             let since: KeptList.Cursor? = macID.flatMap(KeptList.cursor)
             return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName,
-                                                                                        pages: pages, known: known, since: since,
+                                                                                        pages: pages, known: known,
+                                                                                        screenful: macID.map(WorkspaceSync.asksScreenful) ?? false,
+                                                                                        since: since,
                                                                                         compressed: !args.isEmpty)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))

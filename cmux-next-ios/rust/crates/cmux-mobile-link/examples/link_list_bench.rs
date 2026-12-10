@@ -238,6 +238,11 @@ struct Args {
     page_kb: u64,
     serve_ms: u64,
     first_serve_ms: u64,
+    /// Real daemon: rows the setup's first page asks for (0: as many as a page holds), and whether
+    /// that page is the snapshot's first page (the read goes on from it) instead of a live page
+    /// the snapshot's first page then repeats.
+    first_limit: u64,
+    first_snapshot: bool,
     chat_kbs: u64,
     browser_kbs: u64,
     /// A file transfer beside them (counted with the browser's bytes).
@@ -281,6 +286,8 @@ fn args() -> Args {
         page_kb: 19,
         serve_ms: 0,
         first_serve_ms: 0,
+        first_limit: 0,
+        first_snapshot: false,
         chat_kbs: 0,
         browser_kbs: 0,
         file_kbs: 0,
@@ -318,6 +325,8 @@ fn args() -> Args {
             "--page-kb" => parsed.page_kb = number(),
             "--serve-ms" => parsed.serve_ms = number(),
             "--first-serve-ms" => parsed.first_serve_ms = number(),
+            "--first-limit" => parsed.first_limit = number(),
+            "--first-snapshot" => parsed.first_snapshot = number() > 0,
             "--chat-kbs" => parsed.chat_kbs = number(),
             "--browser-kbs" => parsed.browser_kbs = number(),
             "--file-kbs" => parsed.file_kbs = number(),
@@ -381,6 +390,9 @@ struct Real {
     bytes: u64,
     /// What a phone that kept its list holds, and where its catch-up is (`--policy kept`).
     kept: Kept,
+    /// The setup's first page (`Args::first_limit`, `Args::first_snapshot`).
+    first_limit: u64,
+    first_snapshot: bool,
 }
 
 /// The list a phone kept, as the catch-up needs it: each row's digest by id, the cursor, and
@@ -672,7 +684,19 @@ async fn real_page(
     let at = usize::try_from(page).unwrap_or(0);
     match kind {
         b'F' => {
-            let (reply, _) = line.list(serde_json::json!({"limit": PAGE_LIMIT})).await?;
+            let (limit, snapshot) = {
+                let real = lock(&daemon.real);
+                (if real.first_limit > 0 { real.first_limit } else { PAGE_LIMIT }, real.first_snapshot)
+            };
+            if !snapshot {
+                let (reply, _) = line.list(serde_json::json!({"limit": limit})).await?;
+                return Some(Some(reply));
+            }
+            let (reply, data) = line.list(serde_json::json!({"limit": limit, "snapshot": true})).await?;
+            let mut real = lock(&daemon.real);
+            real.snapshot =
+                data.get("snapshot").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+            real.first_next = next_of(&data).unwrap_or(real.total);
             Some(Some(reply))
         }
         b'P' => {
@@ -881,6 +905,8 @@ struct Progress {
     /// The phone has pages of a snapshot it may ask the daemon to go on from.
     snapshot: bool,
     first_rows_ms: Option<u64>,
+    /// When each page of the read that finished came, in order (a read that starts over starts these over).
+    page_ms: Vec<u64>,
     whole_ms: Option<u64>,
     binds: u64,
     timeouts: u64,
@@ -982,6 +1008,14 @@ async fn bind(link: &cmux_mobile_link::Link, args: &Args, progress: &mut Progres
             Ok(_) => {
                 let now = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
                 progress.first_rows_ms.get_or_insert(now);
+                if args.first_snapshot && progress.next == 0 && args.pages > 1 {
+                    // The snapshot's first page: the read goes on from it.
+                    progress.snapshot = true;
+                    progress.next = 1;
+                    progress.pages_read += 1;
+                    progress.page_ms.clear();
+                    progress.page_ms.push(now);
+                }
                 if args.pages <= 1 {
                     // A list that fits the setup's page is whole with it.
                     progress.next = args.pages;
@@ -1045,6 +1079,8 @@ async fn bind(link: &cmux_mobile_link::Link, args: &Args, progress: &mut Progres
                 progress.pages_read += 1;
                 let now = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
                 progress.first_rows_ms.get_or_insert(now);
+                progress.page_ms.truncate(usize::try_from(progress.next - 1).unwrap_or(0));
+                progress.page_ms.push(now);
                 if progress.next >= args.pages {
                     progress.whole_ms = Some(now);
                 }
@@ -1150,6 +1186,17 @@ async fn main() {
         };
         let windows = matches!(args.policy.as_str(), "after" | "kept") && args.window > 1;
         args.pages = if windows { windowed } else { serial };
+        {
+            let mut real = lock(&daemon.real);
+            real.first_limit = args.first_limit;
+            real.first_snapshot = args.first_snapshot;
+            if args.first_snapshot && args.first_limit > 0 && real.chunk > 0 {
+                // The setup's page is the snapshot's first: the windows go on from its last row.
+                let first = args.first_limit.min(real.total);
+                real.first_next = first;
+                args.pages = 1 + (real.total - first).div_ceil(real.chunk);
+            }
+        }
         if args.policy == "kept" && keep(&args.daemon_sock, &daemon, &args).await.is_none() {
             eprintln!("link_list_bench: could not read the list to keep from {}", args.daemon_sock);
             std::process::exit(2);
@@ -1338,18 +1385,49 @@ async fn main() {
         tokio::time::sleep(Duration::from_secs(args.redial_s)).await;
     }
     let seconds = began.elapsed().as_secs_f64();
-    let (list_bytes, kept_requests, kept_rows, kept_path) = {
+    // When the phone held the list's first 300 rows: drawn at every page (a progressive read),
+    // and at the pages today's read draws (1, 2, 4, 8, ...: each twice the last, then the whole list).
+    let (rows300_ms, rows300_steps_ms, list_bytes, list_rows, kept_requests, kept_rows, kept_path) = {
         let real = lock(&daemon.real);
+        let want = real.total.min(300);
+        let held = |pages: usize| -> u64 {
+            if pages == 0 {
+                return 0;
+            }
+            if pages as u64 >= args.pages {
+                return real.total;
+            }
+            match args.policy.as_str() {
+                "after" if args.window > 1 => {
+                    (real.first_next + (pages as u64 - 1) * real.chunk).min(real.total)
+                }
+                "before" => real.live.get(pages).copied().unwrap_or(0),
+                _ => real.serial.get(pages).copied().unwrap_or(0),
+            }
+        };
+        let every = (1..=progress.page_ms.len()).find(|pages| held(*pages) >= want);
+        let mut step = 1usize;
+        let mut steps = None;
+        while step <= progress.page_ms.len() {
+            if held(step) >= want {
+                steps = Some(step);
+                break;
+            }
+            step *= 2;
+        }
+        let at = |pages: Option<usize>| pages.and_then(|pages| progress.page_ms.get(pages - 1).copied());
+        let whole = if real.total > 0 { progress.whole_ms } else { None };
         let path = if real.kept.refetch { "pages" } else { real.kept.path };
-        (real.bytes, real.kept.requests, real.kept.rows, path)
+        (at(every), at(steps).or(whole), real.bytes, real.total, real.kept.requests, real.kept.rows, path)
     };
     println!(
         "{{\"policy\":\"{}\",\"row\":\"{}\",\"path\":\"{}\",\"relay_rtt_ms\":{},\"mbit\":{},\"loss\":{},\
          \"chat_kbs\":{},\"browser_kbs\":{},\"drop_s\":{},\"pages\":{},\"page_kb\":{},\"serve_ms\":{},\
-         \"first_serve_ms\":{},\"window\":{},\"complete\":{},\"first_rows_ms\":{},\"whole_ms\":{},\"binds\":{},\
+         \"first_serve_ms\":{},\"first_limit\":{},\"first_snapshot\":{},\"window\":{},\"complete\":{},\"first_rows_ms\":{},\"rows300_ms\":{},\
+         \"rows300_steps_ms\":{},\"snapshot_first_ms\":{},\"list_rows\":{},\"list_bytes\":{},\"whole_ms\":{},\"binds\":{},\
          \"timeouts\":{},\"kept_alive\":{},\"restarts\":{},\"expired\":{},\"pages_read\":{},\
          \"pages_have\":{},\"dials\":{},\"drops\":{},\"dial_ms\":{},\"input_lane\":\"{}\",\
-         \"chat_kb_s\":{:.0},\"browser_kb_s\":{:.0},\"seconds\":{:.1},\"list_bytes\":{list_bytes},\
+         \"chat_kb_s\":{:.0},\"browser_kb_s\":{:.0},\"seconds\":{:.1},\
          \"changes\":{},\"closes\":{},\"stale\":{},\"kept_requests\":{kept_requests},\
          \"kept_rows\":{kept_rows},\"kept_path\":\"{kept_path}\"}}",
         args.policy,
@@ -1365,9 +1443,16 @@ async fn main() {
         args.page_kb,
         args.serve_ms,
         args.first_serve_ms,
+        args.first_limit,
+        args.first_snapshot,
         if args.policy == "after" { args.window } else { 1 },
         progress.whole_ms.is_some(),
         optional(progress.first_rows_ms),
+        optional(rows300_ms),
+        optional(rows300_steps_ms),
+        optional(progress.page_ms.first().copied()),
+        list_rows,
+        list_bytes,
         optional(progress.whole_ms),
         progress.binds,
         progress.timeouts,

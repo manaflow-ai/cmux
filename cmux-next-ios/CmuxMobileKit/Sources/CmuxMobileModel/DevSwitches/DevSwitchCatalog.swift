@@ -47,6 +47,8 @@ extension DevSwitches {
         .perfMonitor,
         .workspacesFirstList,
         .workspacesKeptList,
+        .workspacesProgressive,
+        .workspacesFirstScreen,
         .workspacesPaging,
         .workspacesFastScrollHold,
         .workspacesLiveCopies,

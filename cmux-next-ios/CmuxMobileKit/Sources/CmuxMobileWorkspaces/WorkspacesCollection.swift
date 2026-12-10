@@ -24,6 +24,8 @@ enum WorkspacesListItem: Equatable {
     case row(WorkspaceRowModel)
     /// Placeholder rows under the Mac lines while a Mac links.
     case loading
+    /// Under the last row while the rest of a long list comes in (DEBUG prototype only).
+    case loadingMore(WorkspacesLoadingMore)
 
     var isRow: Bool {
         if case .row = self { return true }
@@ -770,6 +772,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         case .fold: EdgeInsets(top: 10, leading: 0, bottom: 4, trailing: 20)
         case .asleep: EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)
         case .loading: EdgeInsets()
+        case .loadingMore(let more): more.style == "skeleton" ? EdgeInsets() : EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 20)
         }
     }
 
