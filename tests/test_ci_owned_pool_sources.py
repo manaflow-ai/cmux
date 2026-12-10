@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The owned-pool rescue watches every workflow that can take an owned pool, on main and on feat-cmux-next.
 
-ci-owned-pool-rescue.yml and scripts/ci/owned_pool_rescue.py run from main for
+ci-owned-pool-rescue.yml and owned_pool_rescue.py run from cmux main's own copy for
 both branches, and the rescue acts only on the workflow files it lists
 (owned_pool_rescue.WATCHED_WORKFLOW_PATHS). Run 39638669325
 (cmux-next-base-autofix.yml, a feat-cmux-next push, 2026-10-21) had its Mac job
@@ -532,8 +532,10 @@ class WorkflowTwins(unittest.TestCase):
     def test_the_known_drift_file_reads_back(self) -> None:
         rows = workflow_twins.known_drift()
         self.assertTrue(all(path.startswith(f"{sources.WORKFLOWS_DIR}/") for path, _ in rows), rows)
-        self.assertNotIn((f"{sources.WORKFLOWS_DIR}/ui-proof-stale-sweep.yml", "sweep"), rows,
-                         "cmux#63743's twin is fixed here; it is no known drift")
+        # A row may come back for a new reason: #77322 recorded ui-proof-stale-sweep/sweep again for #76467's
+        # cmux-need-* labels, after cmux#63743's JIT/floor drift had left. Each row names a workflow this tree has.
+        for path, _ in rows:
+            self.assertTrue((ROOT / path).is_file(), path)
 
 
 # A main twin is a workflow both branches carry because main's copy is the one that runs (a schedule fires the

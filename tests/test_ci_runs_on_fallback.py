@@ -59,7 +59,7 @@ PICKER_CONTEXTS = ("needs", "inputs", "steps", "matrix", "env", "jobs", "strateg
 LARGE_MAC_LAST_RESORT: dict[str, str] = {}
 # Jobs that must run on one machine, and why. Each needs a declared outcome when that machine is away
 # (nightly_terminal_labels in .github/single-host-fallbacks.json); one no job needs any more fails the test.
-# None today: the macOS VM matrix left cmux-lawrence-2 for a pool of VM hosts with a fallback per major (2026-12-04,
+# None today: the macOS VM matrix left lead-mac-2 for a pool of VM hosts with a fallback per major (2026-12-04,
 # docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md; Leo: "A host problem why dont we move them to more
 # macs too?").
 ONE_MACHINE_BY_DESIGN: dict[str, str] = {}
@@ -67,7 +67,7 @@ ONE_MACHINE_BY_DESIGN: dict[str, str] = {}
 # One machine: a per-runner glaeda label, or a mini or perf host's name.
 SINGLE_HOST = re.compile(
     r"\b(?:glaeda-runner-[a-z0-9][a-z0-9-]*|cmux\d+s?(?:-perf)?|cmuxs-mac-mini-\d+|cmux-austin-mini-\d+"
-    r"|cmux-lawrence)\b",
+    r"|lead-mac)\b",
     re.IGNORECASE,
 )
 # A repository variable naming one trusted runner (vars.CI_NIGHTLY_TRUSTED_RUNNER and the like).
@@ -99,6 +99,7 @@ RESERVED_RUNNER_VARIABLES = (
 OWNED_ROLE_LABEL = re.compile(r"'(glaeda-(?:[a-z]+-)*?(?:gui|session)-[a-z0-9.-]+|mac-(?:gui|session)(?:-[a-z0-9.-]+)?)'")
 # A placement's role route and the health-checked overflow that must sit beside it (side_lane_placement.py).
 ROLE_OUTPUT = re.compile(r"needs\.([\w-]+)\.outputs\.(?:gui_runner|session_runner)\b")
+RESCUE = WORKFLOWS / "ci-owned-pool-rescue.yml"
 # A session label (glaeda-session-<class>-xcode-<v>, pr_runner_pool.session_label()) and a variable naming one
 # (vars.CI_SESSION_LANE_RUNNER; a switch like vars.CI_SESSION_LABEL names no label). A runs-on takes one only
 # from a placement output that role_room() judged.
@@ -438,7 +439,24 @@ def ungated_role_labels(expression: str, gated: bool = False) -> list[str]:
     return found
 
 
-def role_label_problems(path: str, text: str) -> list[str]:
+def rescued_paths() -> set[str]:
+    """The workflows ci-owned-pool-rescue.yml watches: a queue on an owned label there is re-dispatched.
+
+    The rescue runs from main's copy (a scheduled workflow runs from the default branch); feat-cmux-next carries none
+    since ci-v2 R4, so this reads main's. Skips when main is not fetched here."""
+    if RESCUE.is_file():
+        text = RESCUE.read_text(encoding="utf-8")
+    else:
+        import subprocess
+        shown = subprocess.run(["git", "-C", str(ROOT), "show", f"origin/main:.github/workflows/{RESCUE.name}"],
+                               capture_output=True, text=True, check=False)
+        if shown.returncode != 0:
+            raise unittest.SkipTest(f"main's {RESCUE.name} is not readable here (origin/main not fetched)")
+        text = shown.stdout
+    return set(str(yaml.safe_load(text)["env"]["SOURCE_WORKFLOW_PATHS"]).split())
+
+
+def role_label_problems(path: str, text: str, rescued: set[str]) -> list[str]:
     """Why a runs-on that can take an owned GUI or session label could wait on that one pool with no way off.
 
     Leo, 2026-10-24: "a CI test fails on a runs-on that can resolve to a single-host label with no fallback";
@@ -446,8 +464,9 @@ def role_label_problems(path: str, text: str) -> list[str]:
     tests waited 45+ minutes on the std gui label while it existed but had no room. Such a runs-on needs
     - a last alternative that always names a runner off the owned pools (a Blacksmith macOS label), so the
       route has a member to fall to;
-    - the alternative that names the label gated on github.run_attempt, so a re-run leaves that queue instead
-      of joining it again (ci-owned-pool-rescue.yml, which watched the queue and re-ran it, is gone: ci-v2 R4);
+    - its workflow watched by ci-owned-pool-rescue.yml, so a job already queued there is moved after the
+      queue alarm, and the alternative that names the label gated on github.run_attempt, so the rescue's
+      re-run leaves that queue instead of joining it again;
     - where it reads a placement's gui_runner or session_runner, the same placement's gui_overflow too:
       the route side_lane_placement.role_room() takes when that queue is deeper than the pool.
     """
@@ -465,6 +484,8 @@ def role_label_problems(path: str, text: str) -> list[str]:
             found.append(f"{labels[0]} has no last alternative off the owned pools")
         found += [f"{label} is taken on every attempt, so a re-run queues on it again"
                   for label in ungated_role_labels(expression)]
+    if path not in rescued:
+        found.append(f"{labels[0]} is not watched by ci-owned-pool-rescue.yml")
     for placement in dict.fromkeys(ROLE_OUTPUT.findall(text)):
         if f"needs.{placement}.outputs.gui_overflow" not in text:
             found.append(f"reads needs.{placement}'s gui route without its gui_overflow")
@@ -887,13 +908,13 @@ class RunsOnFallbackTests(unittest.TestCase):
         self.assertEqual(json.loads(result["runs_on"]), "blacksmith-6vcpu-macos-26")
 
     def test_an_owned_gui_or_session_label_always_has_a_way_off(self) -> None:
-        failures, seen = [], 0
+        rescued, failures, seen = rescued_paths(), [], 0
         for path in workflows():
             for job_id, job in (load(path).get("jobs") or {}).items():
                 cells = runs_on_cells(job, path.name, job_id)
                 seen += bool(OWNED_ROLE_LABEL.search("\n".join(cells)))
                 for text in cells:
-                    for why in role_label_problems(f".github/workflows/{path.name}", text):
+                    for why in role_label_problems(f".github/workflows/{path.name}", text, rescued):
                         failures.append(f"{path.name} {job_id}: {why}")
         self.assertEqual(failures, [], "a gui or session pool is one queue: it needs a member off it")
         self.assertGreaterEqual(seen, 3, "cmux-next's swift-test, daemon-test and generated-files read the gui pool")
@@ -917,43 +938,48 @@ class RunsOnFallbackTests(unittest.TestCase):
         legacy = expression.index("vars.CI_PR_POOL_OWNED == '1' && vars.CI_SIDE_LANE_RUNNER")
         self.assertLess(retry, deferred)
         self.assertLess(deferred, legacy)
+        self.assertIn(".github/workflows/cmux-next.yml", rescued_paths())
         self.assertNotIn("needs.macos-placement.outputs", fast["if"])
 
     def test_the_role_label_rule_catches_what_it_is_for(self) -> None:
         here = ".github/workflows/x.yml"
         gui = "'glaeda-gui-std-xcode-26.6'"
         # A bare gui label, or one whose last alternative is another owned label or a variable.
-        self.assertTrue(role_label_problems(here, f"${{{{ {gui} }}}}"))
-        self.assertTrue(role_label_problems(here, f"${{{{ a && {gui} || 'glaeda-side-std-xcode-26.6' }}}}"))
-        self.assertTrue(role_label_problems(here, f"${{{{ a && {gui} || vars.MACOS_RUNNER_26 }}}}"))
+        self.assertTrue(role_label_problems(here, f"${{{{ {gui} }}}}", {here}))
+        self.assertTrue(role_label_problems(here, f"${{{{ a && {gui} || 'glaeda-side-std-xcode-26.6' }}}}", {here}))
+        self.assertTrue(role_label_problems(here, f"${{{{ a && {gui} || vars.MACOS_RUNNER_26 }}}}", {here}))
         # A gui label on every attempt: the rescue's re-run would queue on it again.
-        self.assertTrue(role_label_problems(here, f"${{{{ a && {gui} || 'blacksmith-6vcpu-macos-26' }}}}"))
+        self.assertTrue(role_label_problems(here, f"${{{{ a && {gui} || 'blacksmith-6vcpu-macos-26' }}}}", {here}))
         self.assertEqual(role_label_problems(
-            here, f"${{{{ a && github.run_attempt == 1 && (b && {gui} || {gui}) || 'blacksmith-6vcpu-macos-26' }}}}"), [])
+            here, f"${{{{ a && github.run_attempt == 1 && (b && {gui} || {gui}) || 'blacksmith-6vcpu-macos-26' }}}}",
+            {here}), [])
         # Review of #27201: an attempt test that another `||` branch can bypass is no gate.
         self.assertTrue(role_label_problems(
-            here, f"${{{{ (github.run_attempt == 1 || vars.X) && {gui} || 'blacksmith-6vcpu-macos-26' }}}}"))
+            here, f"${{{{ (github.run_attempt == 1 || vars.X) && {gui} || 'blacksmith-6vcpu-macos-26' }}}}", {here}))
         for bypass in ("github.triggering_actor", "github.run_attempt", "github.run_attempt > 1",
                        "github.run_attempt != 1", "contains(fromJSON('[\"cmux-bot[bot]\"]'), github.triggering_actor)",
                        # Review of #27201 at 175560bc: a bot list that misses a rescue actor, and bounds the re-run meets.
                        "!contains(fromJSON('[\"github-actions[bot]\"]'), github.triggering_actor)",
                        "github.run_attempt == 2", "github.run_attempt <= 3", "github.run_attempt <= 99"):
             self.assertTrue(role_label_problems(
-                here, f"${{{{ (github.run_attempt == 1 || {bypass}) && {gui} || 'blacksmith-6vcpu-macos-26' }}}}"), bypass)
+                here, f"${{{{ (github.run_attempt == 1 || {bypass}) && {gui} || 'blacksmith-6vcpu-macos-26' }}}}",
+                {here}), bypass)
         self.assertEqual(role_label_problems(
             here, f"${{{{ (github.run_attempt == 1 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), "
-                  f"github.triggering_actor)) && {gui} || 'blacksmith-6vcpu-macos-26' }}}}"), [])
+                  f"github.triggering_actor)) && {gui} || 'blacksmith-6vcpu-macos-26' }}}}", {here}), [])
         self.assertTrue(role_label_problems(
-            here, f"${{{{ github.run_attempt <= 3 && {gui} || 'blacksmith-6vcpu-macos-26' }}}}"))
+            here, f"${{{{ github.run_attempt <= 3 && {gui} || 'blacksmith-6vcpu-macos-26' }}}}", {here}))
         self.assertEqual(role_label_problems(
-            here, f"${{{{ vars.X == '1' && github.run_attempt == 1 && {gui} || 'blacksmith-6vcpu-macos-26' }}}}"), [])
+            here, f"${{{{ vars.X == '1' && github.run_attempt == 1 && {gui} || 'blacksmith-6vcpu-macos-26' }}}}", {here}), [])
+        # A Blacksmith last member, but nothing watches the workflow's queue.
+        self.assertTrue(role_label_problems(here, f"${{{{ a && {gui} || 'blacksmith-6vcpu-macos-26' }}}}", set()))
         self.assertEqual(role_label_problems(
-            here, f"${{{{ github.run_attempt == 1 && ({gui}) || vars.X || 'blacksmith-6vcpu-macos-26' }}}}"), [])
+            here, f"${{{{ github.run_attempt == 1 && ({gui}) || vars.X || 'blacksmith-6vcpu-macos-26' }}}}", {here}), [])
         # A placement's gui route without its health-checked overflow.
         placed = f"${{{{ needs.p.outputs.gui_runner || github.run_attempt == 1 && {gui} || 'blacksmith-6vcpu-macos-26' }}}}"
-        self.assertTrue(role_label_problems(here, placed))
+        self.assertTrue(role_label_problems(here, placed, {here}))
         self.assertEqual(role_label_problems(here, placed.replace(
-            "|| github.run_attempt == 1", "|| needs.p.outputs.gui_overflow || github.run_attempt == 1")), [])
+            "|| github.run_attempt == 1", "|| needs.p.outputs.gui_overflow || github.run_attempt == 1"), {here}), [])
 
     def test_no_fixed_blacksmith_leg_comes_before_the_gui_overflow(self) -> None:
         failures, seen = [], 0
@@ -1075,14 +1101,14 @@ class RunsOnFallbackTests(unittest.TestCase):
                                                          "'pull_request' && github.event.pull_request.number) }}"}))
         self.assertIsNotNone(evicting("x.yml", {"group": "${{ github.ref == 'refs/heads/main' && 'main' }}"}))
         # A scalar `labels` is one label, and an empty or single-host alternative is no fallback.
-        self.assertIn("glaeda-runner-cmux15", runs_on_text({"runs-on": {"group": "mac",
-                                                                        "labels": "glaeda-runner-cmux15"}}))
+        self.assertIn("glaeda-runner-cmux75", runs_on_text({"runs-on": {"group": "mac",
+                                                                        "labels": "glaeda-runner-cmux75"}}))
         self.assertIsNone(POOL_FALLBACK.search(" || ''"))
         self.assertIsNone(POOL_FALLBACK.search(" || vars.CI_SEED_TRUSTED_RUNNER"))
         self.assertIsNotNone(POOL_FALLBACK.search(" || 'blacksmith-6vcpu-macos-26'"))
         self.assertIsNotNone(POOL_FALLBACK.search(" || vars.MACOS_RUNNER_26 || 'x'"))
-        self.assertTrue(SINGLE_HOST.search("glaeda-runner-cmux15"))
-        self.assertTrue(SINGLE_HOST.search("runs-on: cmux22"))
+        self.assertTrue(SINGLE_HOST.search("glaeda-runner-cmux75"))
+        self.assertTrue(SINGLE_HOST.search("runs-on: cmux82"))
         self.assertFalse(SINGLE_HOST.search("glaeda-side-std-xcode-26.6"))
         self.assertFalse(SINGLE_HOST.search("blacksmith-6vcpu-macos-26"))
         # The large-Mac rule: a literal last resort fails; a picker's answer, or a 6 vCPU last resort, passes.
