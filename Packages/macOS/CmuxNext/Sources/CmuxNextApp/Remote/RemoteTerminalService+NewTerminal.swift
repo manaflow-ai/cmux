@@ -42,6 +42,20 @@ extension RemoteTerminalService {
     /// reference tab here. Refused while that computer is not connected, is this Mac in a workspace of another computer,
     /// or either daemon is too old for the reference (the refusal names the computer to update).
     func chatPlace(besides tab: TabModel?, home: DaemonService) throws(AgentTabRefusal) -> RemoteChatPlace {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        do throws(AgentTabRefusal) {
+            let place = try decideChatPlace(besides: tab, home: home)
+            DebugRemoteOrigin.notePlace(tab, verdict: place.machine.map { "machine:\(sessionName(of: $0))" } ?? "here")
+            return place
+        } catch {
+            DebugRemoteOrigin.notePlace(tab, verdict: "refused: \(error.message)")
+            throw error
+        }
+        #else
+        try decideChatPlace(besides: tab, home: home)
+        #endif
+    }
+    private func decideChatPlace(besides tab: TabModel?, home: DaemonService) throws(AgentTabRefusal) -> RemoteChatPlace {
         switch origin(of: tab, home: home) {
         case .home:
             return .here

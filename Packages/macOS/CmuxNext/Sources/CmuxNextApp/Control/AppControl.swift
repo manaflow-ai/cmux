@@ -520,6 +520,8 @@ final class AppControl {
             }.withDeadline(.fixed(.seconds(15))), DebugNewTerminalTrace.method(services), DebugNewTab.stagesMethod(services),
             // Agent chat open: stages and the pane's surface per frame (Leo 2026-10-22, the black gap).
             DebugChatOpenTrace.method(services),
+            // The computer a create beside a tab takes, and New Chat's last placements (remote-spaces-DESIGN.md D3).
+            DebugRemoteOrigin.method(services),
             // R131: hover card retarget timing across the focused strip's tabs.
             .async("debug.hover_sweep") { [weak services] call in
                 guard let services else { return .null }
