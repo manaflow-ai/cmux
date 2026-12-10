@@ -6,7 +6,8 @@
 # Run from the repo root on Linux or macOS. It builds cmux-tui-core's test binary (the daemon's
 # real Mux and socket server holding ROWS workspaces) and link_list_bench, then prints one
 # `CELL name {json}` line per run. ROWS (default 3000), LIMIT seconds per run (default 240),
-# CELLS (a regex of cell names; default all), RUNS (times each cell runs; default 1).
+# CELLS (a regex of cell names; default all), RUNS (times each cell runs; default 1),
+# POLICIES (default "before snapshot after").
 set -uo pipefail
 root="$(pwd)"
 rows="${ROWS:-3000}"
@@ -48,7 +49,7 @@ cell() { # name sock policies... -- flags
   wait
   done
 }
-all=(before snapshot after)
+read -r -a all <<<"${POLICIES:-before snapshot after}"
 cell cellular            big "${all[@]}" -- --row turn --relay-rtt 60 --mbit 8
 cell cellular-chat       big "${all[@]}" -- --row turn --relay-rtt 60 --mbit 8 --chat-kbs 1000
 cell relay               big "${all[@]}" -- --row turn-tls --relay-rtt 300 --mbit 1.5
