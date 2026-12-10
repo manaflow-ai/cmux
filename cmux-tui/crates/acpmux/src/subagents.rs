@@ -729,6 +729,10 @@ impl SubagentTree {
                 if update.get("recovered") == Some(&Value::Bool(true)) {
                     event.insert("recovered".into(), json!(true));
                 }
+                // A resumed agent runs in the background again (`claude_stdio`'s `running_again`).
+                if update.get("background") == Some(&Value::Bool(true)) {
+                    event.insert("background".into(), json!(true));
+                }
                 self.remember_label(&id, &event);
                 self.label(&id, &mut event);
                 vec![Value::Object(event)]

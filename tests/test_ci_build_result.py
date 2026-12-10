@@ -33,7 +33,8 @@ BASE_ENV = {
     "BUILD_RESULT_TREE_KEY": TREE,
     "BUILD_RESULT_WORKFLOW_SHA": COMMIT,
     "BUILD_RESULT_INPUTS": json.dumps({"lto": "fat", "artifact_prefix": "a", "retention_days": 3,
-                                       "version": f"0.0.0-r2.sha-{COMMIT}", "package_npm": False}),
+                                       "version": f"0.0.0-r2.sha-{COMMIT}", "package_npm": False,
+                                       "reuse_by_tree": True}),
     "BUILD_RESULT_MATRIX": json.dumps({"target": "x86_64-unknown-linux-musl", "runner": "linux"}),
     "BUILD_RESULT_VARS": "keys",
     "RUNNER_OS": "Linux",
@@ -84,6 +85,17 @@ class KeyTests(unittest.TestCase):
             with self.subTest(tree=tree):
                 bare = dict(BASE_ENV, BUILD_RESULT_TREE_KEY=tree)
                 self.assertNotEqual(build_result.key(bare), build_result.key(dict(bare, BUILD_RESULT_COMMIT=OTHER_COMMIT)))
+
+    def test_only_listed_callers_reuse_by_tree(self):
+        # Every caller that ships a commit-identified binary (npm, PyPI, attestations, artifacts, release) stays off.
+        callers = {}
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            for name, job in (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).items():
+                if str(job.get("uses", "")).endswith("cmux-tui-build-package.yml"):
+                    callers[f"{path.name}:{name}"] = (job.get("with") or {}).get("reuse_by_tree", False)
+        self.assertEqual({c for c, on in callers.items() if on},
+                         {"cmux-tui.yml:build-artifacts", "macos-cross-parity.yml:mac-build",
+                          "cmux-machine-channel.yml:build-x86_64", "cmux-machine-channel.yml:build-aarch64"})
 
     def test_a_leg_that_packages_the_commit_keeps_it(self):
         for name in build_result.COMMIT_BOUND:
@@ -174,7 +186,8 @@ class PackUnpackTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
-        self.steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["build"]["steps"]
+        self.steps = [step for step in yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["build"]["steps"]
+                      if step.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"]  # RFD 0284's lay step is not one of this job's own
         self.names = [step.get("name") for step in self.steps]
 
     def test_the_lookup_follows_checkout_and_precedes_every_build_step(self):
