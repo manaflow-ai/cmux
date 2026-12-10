@@ -145,8 +145,9 @@ final class DraftsCaptureUITests: UIStateCaptureCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
         XCTAssertNil(C.tap(C.any(app, "drafts.send").firstMatch, "Start Agent Chat"))
-        let folder = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'drafts.send.'")).firstMatch
-        XCTAssertNil(C.tap(folder, "a folder"))
+        // A menu's items keep their titles, not their identifiers. "web" is a folder of the sample Mac and
+        // no workspace row's name.
+        XCTAssertNil(C.tap(app.buttons["web"].firstMatch, "the web folder"))
 
         let field = C.any(app, "chat.composer.field")
         XCTAssertTrue(field.waitForExistence(timeout: 15), "the new agent chat opens")

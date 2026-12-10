@@ -171,6 +171,8 @@ struct PhoneDraftActions: View {
 struct PhoneDraftSendMenu: View {
     let draft: PhoneDraft
     let sending: PhoneDraftSending
+    /// The editor's bottom bar: its words, not just a symbol (a bar shows a Label's icon alone).
+    var spelledOut = false
 
     var body: some View {
         Menu {
@@ -182,8 +184,18 @@ struct PhoneDraftSendMenu: View {
                 }
             }
         } label: {
-            Label("Start Agent Chat", systemImage: "bubble.left.and.bubble.right")
+            if spelledOut {
+                HStack(spacing: 6) {
+                    Image(systemName: "bubble.left.and.bubble.right")
+                    Text("Start Agent Chat")
+                }
+                .font(.body.weight(.semibold))
+                .fixedSize()
+            } else {
+                Label("Start Agent Chat", systemImage: "bubble.left.and.bubble.right")
+            }
         }
+        .accessibilityLabel("Start Agent Chat")
         .accessibilityIdentifier("drafts.send")
     }
 
@@ -255,8 +267,7 @@ struct PhoneDraftEditor: View {
                     }
                     if !sending.isEmpty {
                         ToolbarItem(placement: .bottomBar) {
-                            PhoneDraftSendMenu(draft: draft, sending: sending)
-                                .labelStyle(.titleAndIcon)
+                            PhoneDraftSendMenu(draft: draft, sending: sending, spelledOut: true)
                         }
                     }
                 }
