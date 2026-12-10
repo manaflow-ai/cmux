@@ -1486,8 +1486,10 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
     /// settles (a delta arrived that the current fetch's snapshot may miss).
     var stateSyncFetchFollowUpRequested = false
     /// Single-flight handle for negotiation and gap-repair fetches, restart-on-
-    /// newest like ``workspaceListRefreshTask``. Bool payload = fetch applied.
-    var stateSyncFetchTask: Task<Bool, Never>?
+    /// newest like ``workspaceListRefreshTask``. The payload separates a
+    /// refresh being applied from the Mac answering the RPC, since an RPC
+    /// error still proves the transport is alive.
+    var stateSyncFetchTask: Task<MobileStateSyncFetchOutcome, Never>?
     /// Identifies the fetch generation that owns ``stateSyncFetchTask``, so a
     /// cancelled predecessor's deferred cleanup cannot clear its replacement.
     var stateSyncFetchGeneration = UUID()

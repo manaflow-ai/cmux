@@ -251,6 +251,55 @@ struct MobileShellForegroundConnectionRecoveryTests {
 }
 
 @MainActor
+@Test func longBackgroundWorkspaceErrorKeepsAnsweredSessionWithoutConfirmation() async throws {
+    // A non-auth RPC error is still a reply from the Mac. It must not trigger
+    // the direct confirmation probe or redial an otherwise open transport.
+    let router = LivenessHostRouter()
+    let box = TransportBox()
+    let clock = TestClock()
+    let (store, directory) = try await makeForegroundRecoveryStore(
+        router: router,
+        box: box,
+        clock: clock,
+        probeTimeoutNanoseconds: 50_000_000
+    )
+    defer {
+        Task { await router.releaseAllHeld() }
+        try? FileManager.default.removeItem(at: directory)
+    }
+    let originalTransport = try #require(box.get())
+    let originalClient = try #require(store.remoteClient)
+    let workspaceListCount = await router.count(of: "mobile.workspace.list")
+        + await router.count(of: "workspace.list")
+    let statusCount = await router.count(of: "mobile.host.status")
+
+    store.suspendForegroundRefresh()
+    clock.advance(by: MobileShellComposite.foregroundProbeSilenceIsDeadAfterBackground + 1)
+    await router.failWorkspaceListRequest(
+        number: workspaceListCount + 1,
+        code: "workspace_refresh_failed"
+    )
+    // If recovery mistakes the answered RPC error for an unanswered probe,
+    // this request is the confirmation/redial trigger and will be held.
+    await router.holdNextHostStatusRequests()
+    store.resumeForegroundRefresh()
+
+    #expect(await router.waitForCount(
+        of: "mobile.workspace.list",
+        atLeast: workspaceListCount + 1
+    ))
+    #expect(try await pollUntil {
+        store.connectionRecoveryOwner.phase == .idle
+            && !store.isRecoveringConnection
+            && store.connectionState == .connected
+    })
+    #expect(await router.count(of: "mobile.host.status") == statusCount)
+    #expect(store.remoteClient === originalClient)
+    #expect(box.get() === originalTransport)
+    #expect(store.macConnectionStatus == .connected)
+}
+
+@MainActor
 @Test func longBackgroundProbeAuthFailureSettlesWithoutReconnecting() async throws {
     // An auth error during the probe tears the session down for re-auth.
     // The probe must settle so Reconnecting never masks the disconnected
