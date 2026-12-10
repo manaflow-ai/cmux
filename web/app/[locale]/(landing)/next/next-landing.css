@@ -4,6 +4,10 @@
   --next-wall-pos: center 54%;
 }
 
+:root.dark {
+  --next-wall: url("/next/live/dahl-cloud-study.avif");
+}
+
 /* Editorial architectural frame & scenic hero backdrop for /next. */
 
 .next-page {
@@ -293,7 +297,7 @@
   box-shadow: inset 0 0 0 1px var(--next-chip-ring), var(--next-chip-shadow);
   /* The negative block margins keep the chip out of the line box, so each
      subtitle line stays exactly 24px like the home page's. */
-  vertical-align: -4px;
+  vertical-align: middle;
   margin: -4px 1px;
   position: relative;
   cursor: pointer;
@@ -327,7 +331,7 @@
 .next-chip-stack {
   display: inline-flex;
   align-items: center;
-  vertical-align: -4px;
+  vertical-align: middle;
   margin: -4px 3px;
 }
 
@@ -442,31 +446,32 @@
   }
 }
 
-/* The tour window on the plain page. */
+/* Keep the window aligned with the hero copy and FAQ on smaller screens. */
 .next-hero-stage {
-  position: relative;
-  overflow: visible;
-  padding: 28px 24px 16px;
+  padding-block: 28px 16px;
 }
 
 @media (min-width: 640px) {
   .next-hero-stage {
-    padding: 36px 40px 20px;
+    padding-block: 36px 20px;
+  }
+}
+
+@media (min-width: 48rem) {
+  .next-hero-stage {
+    /* Grow from the text column to the original 72rem limit. */
+    margin-inline: max(calc(48rem - 100vw), calc((100% - min(72rem, 100vw - 3rem)) / 2));
   }
 }
 
 @media (min-width: 1024px) {
   .next-hero-stage {
-    padding: 44px 64px 24px;
+    padding-block: 44px 24px;
   }
 }
 
 .next-hero-window-wrap {
   position: relative;
-  z-index: 2;
-  width: 100%;
-  max-width: 1100px;
-  margin: 0 auto;
 }
 
 .next-hero-stage .cm-tour-hint {
@@ -576,3 +581,26 @@
   background: none;
 }
 
+
+/* The hero icon chips link to the apps they show (HeroSubtitle). */
+.next-chip-link {
+  text-decoration: none;
+  outline: none;
+}
+
+.next-chip-link:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px var(--next-chip-ring),
+    0 0 0 2px #3b82f6;
+  z-index: 12;
+}
+
+@media (hover: hover) {
+  /* In the fanned-out agent stack, the chip under the pointer comes forward. */
+  .next-chip-stack .next-chip-link:hover {
+    z-index: 12;
+    box-shadow:
+      inset 0 0 0 1px var(--next-chip-ring),
+      0 8px 18px -4px rgba(0, 0, 0, 0.22);
+  }
+}
