@@ -3409,268 +3409,6 @@
         }
       }
     },
-    "layout.dockEmpty.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nothing in the Dock"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dock には何もありません"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "لا شيء في Dock"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Ništa u Docku"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Intet i Dock"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Nichts im Dock"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "No hay nada en el Dock"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Rien dans le Dock"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Niente nel Dock"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "គ្មានអ្វីនៅក្នុង Dock"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dock에 아무것도 없음"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Ingenting i Dock"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dock jest pusty"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Nada no Dock"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "В Dock ничего нет"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ไม่มีอะไรใน Dock"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dock’ta hiçbir şey yok"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "У Dock нічого немає"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Không có gì trong Dock"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dock 中没有内容"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dock 中沒有內容"
-          }
-        }
-      }
-    },
-    "layout.dockEmpty.subtitle": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start a chat or a terminal here. Add controls to .cmux/dock.json to fill the Dock when it opens."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ここでチャットやターミナルを始めましょう。.cmux/dock.json にコントロールを追加すると、Dock を開いたときに表示されます。"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ابدأ محادثة أو طرفية هنا. أضف عناصر تحكم إلى ‎.cmux/dock.json لملء Dock عند فتحه."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pokrenite chat ili terminal ovdje. Dodajte kontrole u .cmux/dock.json da se Dock popuni kad se otvori."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Start en chat eller en terminal her. Tilføj kontroller til .cmux/dock.json for at fylde Dock, når den åbner."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Starte hier einen Chat oder ein Terminal. Füge Steuerelemente zu .cmux/dock.json hinzu, um das Dock beim Öffnen zu füllen."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Empieza aquí un chat o una terminal. Añade controles a .cmux/dock.json para llenar el Dock al abrirlo."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Lancez ici une discussion ou un terminal. Ajoutez des contrôles à .cmux/dock.json pour remplir le Dock à son ouverture."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Avvia qui una chat o un terminale. Aggiungi controlli a .cmux/dock.json per riempire il Dock quando si apre."
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ចាប់ផ្ដើមការជជែក ឬស្ថានីយនៅទីនេះ។ បន្ថែមវត្ថុបញ្ជាទៅ .cmux/dock.json ដើម្បីបំពេញ Dock ពេលវាបើក។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "여기서 채팅이나 터미널을 시작하세요. .cmux/dock.json에 컨트롤을 추가하면 Dock을 열 때 채워집니다."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Start en chat eller en terminal her. Legg til kontroller i .cmux/dock.json for å fylle Dock når den åpnes."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Rozpocznij tutaj czat lub terminal. Dodaj kontrolki do .cmux/dock.json, aby wypełnić Dock przy otwarciu."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Inicie um chat ou um terminal aqui. Adicione controles a .cmux/dock.json para preencher o Dock ao abrir."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Начните здесь чат или терминал. Добавьте элементы в .cmux/dock.json, чтобы Dock заполнялся при открытии."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "เริ่มแชตหรือเทอร์มินัลที่นี่ เพิ่มตัวควบคุมใน .cmux/dock.json เพื่อเติม Dock เมื่อเปิด"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Burada bir sohbet veya terminal başlatın. Dock açıldığında dolması için .cmux/dock.json dosyasına denetimler ekleyin."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Почніть тут чат або термінал. Додайте елементи керування до .cmux/dock.json, щоб Dock заповнювався під час відкриття."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Bắt đầu trò chuyện hoặc terminal tại đây. Thêm điều khiển vào .cmux/dock.json để Dock tự điền khi mở."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "在这里开始聊天或终端。将控件添加到 .cmux/dock.json，Dock 打开时会自动填充。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "在這裡開始聊天或終端機。將控制項加入 .cmux/dock.json，Dock 開啟時會自動填入。"
-          }
-        }
-      }
-    },
     "layout.dockEmpty.newChat": {
       "extractionState": "manual",
       "localizations": {
@@ -3933,137 +3671,6 @@
         }
       }
     },
-    "layout.dockEmpty.docs": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dock Docs"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dock のドキュメント"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "وثائق Dock"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dokumentacija za Dock"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dock-dokumentation"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dock-Dokumentation"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Documentación del Dock"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Documentation du Dock"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Documentazione del Dock"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ឯកសារ Dock"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dock 문서"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dock-dokumentasjon"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dokumentacja Dock"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Documentação do Dock"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Документация Dock"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "เอกสาร Dock"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dock Belgeleri"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Документація Dock"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Tài liệu Dock"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dock 文档"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Dock 文件"
-          }
-        }
-      }
-    },
     "layout.dockEmpty.hideHint": {
       "extractionState": "manual",
       "localizations": {
@@ -4322,6 +3929,268 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "終端機未能啟動：%@\n按 Return 鍵重試。"
+          }
+        }
+      }
+    },
+    "layout.dockEmpty.heading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock"
+          }
+        }
+      }
+    },
+    "layout.dockEmpty.explainer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Dock keeps a chat or a terminal beside every workspace. It stays here while you switch workspaces."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock は、どのワークスペースの横にもチャットやターミナルを置いておけます。ワークスペースを切り替えてもここに残ります。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يُبقي Dock محادثة أو طرفية بجانب كل مساحة عمل. ويبقى هنا أثناء تنقلك بين مساحات العمل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock drži chat ili terminal pored svakog radnog prostora. Ostaje ovdje dok mijenjate radne prostore."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock holder en chat eller en terminal ved siden af hvert arbejdsområde. Den bliver her, mens du skifter arbejdsområde."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Das Dock hält einen Chat oder ein Terminal neben jedem Arbeitsbereich bereit. Es bleibt hier, während du zwischen Arbeitsbereichen wechselst."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "El Dock mantiene un chat o una terminal junto a cada espacio de trabajo. Se queda aquí mientras cambias de espacio de trabajo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Le Dock garde une discussion ou un terminal à côté de chaque espace de travail. Il reste ici quand vous changez d’espace de travail."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Il Dock tiene una chat o un terminale accanto a ogni spazio di lavoro. Resta qui mentre passi da uno spazio di lavoro all’altro."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock រក្សាការជជែក ឬស្ថានីយនៅក្បែរកន្លែងធ្វើការនីមួយៗ។ វានៅទីនេះ ពេលអ្នកប្ដូរកន្លែងធ្វើការ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock은 모든 작업 공간 옆에 채팅이나 터미널을 띄워 둡니다. 작업 공간을 전환해도 여기에 그대로 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock holder en chat eller en terminal ved siden av hvert arbeidsområde. Den blir her mens du bytter arbeidsområde."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock trzyma czat lub terminal obok każdego obszaru roboczego. Zostaje tutaj, gdy przełączasz obszary robocze."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O Dock mantém um chat ou um terminal ao lado de cada espaço de trabalho. Ele fica aqui enquanto você troca de espaço de trabalho."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock держит чат или терминал рядом с каждым рабочим пространством. Он остаётся здесь, пока вы переключаетесь между ними."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock เก็บแชตหรือเทอร์มินัลไว้ข้างทุกพื้นที่ทำงาน และยังอยู่ที่นี่ขณะที่คุณสลับพื้นที่ทำงาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock, her çalışma alanının yanında bir sohbet veya terminal tutar. Çalışma alanları arasında geçiş yaparken burada kalır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock тримає чат або термінал поруч із кожним робочим простором. Він залишається тут, коли ви перемикаєте робочі простори."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock giữ một cuộc trò chuyện hoặc terminal bên cạnh mọi không gian làm việc. Nó vẫn ở đây khi bạn chuyển không gian làm việc."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock 会在每个工作区旁边保留一个聊天或终端。切换工作区时，它会一直留在这里。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dock 會在每個工作區旁保留一個聊天或終端機。切換工作區時，它會一直留在這裡。"
           }
         }
       }

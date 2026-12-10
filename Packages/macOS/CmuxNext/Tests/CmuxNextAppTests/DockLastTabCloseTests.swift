@@ -62,27 +62,30 @@ struct DockLastTabCloseTests {
 
     // MARK: The empty Dock page
 
-    @Test func theEmptyDockPageOffersAChatATerminalAndTheDocsAndShowsTheHideShortcut() throws {
-        var chats = 0, terminals = 0, docs = 0
+    @Test func theEmptyDockPageExplainsTheDockOffersAChatOrATerminalAndShowsTheHideShortcut() throws {
+        var chats = 0, terminals = 0
         let page = DockEmptyView { terminal in if terminal { terminals += 1 } else { chats += 1 } }
         page.frame = NSRect(x: 0, y: 0, width: 320, height: 600)
-        page.onDocs = { docs += 1 }
-        #expect(DockEmptyView.docsURL?.absoluteString == "https://cmux.com/docs/dock")
         page.hideShortcut = "⌥⌘B"
         page.layoutSubtreeIfNeeded()
 
         let buttons = Self.all(NSButton.self, in: page)
-        let chat = try #require(buttons.first { $0.title == "New Chat" })
-        let terminal = try #require(buttons.first { $0.title == "New Terminal" })
-        let docsButton = try #require(buttons.first { $0.title == "Dock Docs" })
-        #expect(chat.keyEquivalent == "\r", "New Chat is the default: Return opens the composer")
+        #expect(buttons.map(\.title) == ["New Chat", "New Terminal"], "two choices only: no docs or dock.json button")
+        #expect(buttons.allSatisfy { $0.keyEquivalent.isEmpty }, "no default button: nothing is drawn in the accent color")
+        let chat = try #require(buttons.first), terminal = try #require(buttons.last)
         chat.performClick(nil)
         terminal.performClick(nil)
-        docsButton.performClick(nil)
-        #expect((chats, terminals, docs) == (1, 1, 1))
+        #expect((chats, terminals) == (1, 1))
+        // Return on the page itself opens New Chat.
+        let returnKey = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                                      context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        page.keyDown(with: returnKey)
+        #expect(chats == 2)
 
         let labels = Self.all(NSTextField.self, in: page).filter { !$0.isHidden }.map(\.stringValue)
-        #expect(labels.contains("Nothing in the Dock"))
+        #expect(labels.contains("Dock"))
+        #expect(labels.contains { $0.hasPrefix("The Dock keeps a chat or a terminal beside every workspace.") })
+        #expect(!labels.contains { $0.contains("dock.json") }, "no config wording on the page")
         #expect(labels.contains("⌥⌘B hides the Dock"), "the page says how to hide the dock: Cmd-W never does")
         page.hideShortcut = nil
         #expect(!Self.all(NSTextField.self, in: page).filter { !$0.isHidden }.map(\.stringValue).contains { $0.contains("hides") })

@@ -8,11 +8,11 @@ extension LayoutStrings {
                               defaultValue: "The terminal did not start: %@\nPress Return to try again.", bundle: .localizedModule), reason)
     }
     static var dockEmptyTitle: String {
-        String(localized: "layout.dockEmpty.title", defaultValue: "Nothing in the Dock", bundle: .localizedModule)
+        String(localized: "layout.dockEmpty.heading", defaultValue: "Dock", bundle: .localizedModule)
     }
-    static var dockEmptySubtitle: String {
-        String(localized: "layout.dockEmpty.subtitle",
-               defaultValue: "Start a chat or a terminal here. Add controls to .cmux/dock.json to fill the Dock when it opens.",
+    static var dockEmptyExplainer: String {
+        String(localized: "layout.dockEmpty.explainer",
+               defaultValue: "The Dock keeps a chat or a terminal beside every workspace. It stays here while you switch workspaces.",
                bundle: .localizedModule)
     }
     static var dockEmptyNewChat: String {
@@ -20,9 +20,6 @@ extension LayoutStrings {
     }
     static var dockEmptyNewTerminal: String {
         String(localized: "layout.dockEmpty.newTerminal", defaultValue: "New Terminal", bundle: .localizedModule)
-    }
-    static var dockEmptyDocs: String {
-        String(localized: "layout.dockEmpty.docs", defaultValue: "Dock Docs", bundle: .localizedModule)
     }
     /// `shortcut`: the Toggle Right Dock shortcut as the menu shows it (⌥⌘B).
     static func dockEmptyHideHint(_ shortcut: String) -> String {
