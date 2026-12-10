@@ -6,6 +6,7 @@ import CmuxNextBridge
 @testable import CmuxNextDaemon
 @testable import CmuxNextDesign
 @testable import CmuxNextHomeEngine
+import CmuxNextHomeModel
 import CmuxNextSidebar
 import Foundation
 

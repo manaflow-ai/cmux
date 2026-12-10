@@ -24,7 +24,6 @@ src/agent-session/acpmux/conversation/ToolGroupRow.tsx	1
 src/agent-session/acpmux/conversation/ToolRow.tsx	1
 src/agent-session/acpmux/conversation/TurnRows.tsx	1
 src/agent-session/acpmux/conversation/UserBubble.tsx	1
-src/agent-session/acpmux/conversation/writtenArtifacts.tsx	1
 src/agent-session/acpmux/FileSearch.tsx	1
 src/agent-session/acpmux/harnesses/HarnessesScreen.tsx	1
 src/agent-session/acpmux/HarnessUpdates.tsx	1
