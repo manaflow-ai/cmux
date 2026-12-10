@@ -193,7 +193,9 @@ production.
 
 Not covered yet: the phone's own signaling socket and the service calls the Rust link core makes (ICE, signal
 upgrade) are inside the FFI; their steps arrive as a dial's `step` events, not as their own. The Mac says a
-channel's open, not its close.
+channel's open, not its close. The two ends name a channel's `service` differently (the phone: `daemon`, `acpmux`,
+`chief`; the Mac its channel kinds: `terminal`, `chat`, `control`), so traffic per service joins by `trace` and
+time, not by name (seen on the first real run, 2026-12-10).
 
 ### Fields
 
@@ -292,7 +294,14 @@ Dataset by backend (`cmux-ios-telemetry-preview`, `cmux-ios-telemetry-prod`); `k
 // 8. One moment, everything: the 60 s around T on both ends
 ['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area != "request" and area != "traffic"
 | project _time, side, area, name, state, ['path'], reason, rule, error_code, status, ms | sort by _time asc
+
+// 9. Where did a dial's time go (its timed steps)
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "dial" and name == "step"
+| summarize n = count(), p50 = percentile(ms, 50), max_ms = max(ms) by route | sort by max_ms desc
 ```
+
+For query 2, add `or (area == "link" and name in ("phase", "down", "probe_failed"))`: a banner is recorded by the
+Workspaces screen that draws it, so on another screen the link's phase and the rows' dimming say the same thing.
 
 ## Sentry
 
