@@ -12,6 +12,7 @@
 
 pub mod acpmux_lean;
 pub mod acpmux_policy;
+pub mod acpmux_row_pace;
 pub mod activity;
 pub mod appearance;
 pub mod auth;
