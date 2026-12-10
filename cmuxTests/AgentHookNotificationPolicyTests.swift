@@ -54,6 +54,8 @@ struct AgentHookNotificationPolicyTests {
         "The build error is resolved.",
         "All test failures have been resolved.",
         "All errors and failures have been resolved.",
+        "All errors and failures had been resolved.",
+        "The previously found errors and failures were fixed.",
         "The build error and lint error were fixed.",
         "The build error and lint error are now fixed.",
         "The QA failures I hit were fixed and the build error is resolved.",

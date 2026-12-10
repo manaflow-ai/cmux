@@ -484,7 +484,7 @@ enum AgentHookNotificationClassifier {
                 || isContractionNegator(tokens, at: pos) {
                 return .none
             }
-            if token == "are" || token == "were" || token == "have" {
+            if token == "are" || token == "were" || token == "have" || token == "had" {
                 auxiliaryNumber = .plural
             } else if token == "is" || token == "was" || token == "has" {
                 auxiliaryNumber = .singular
@@ -531,7 +531,7 @@ enum AgentHookNotificationClassifier {
     private static let coordinationPrefixVerbs: Set<Substring> = [
         "is", "are", "was", "were", "has", "have", "had",
         "still", "remain", "remains", "remained", "exist", "exists",
-        "found", "hit", "saw", "got", "occurred", "happened",
+        "hit", "saw", "got", "occurred", "happened",
     ]
     private static let partialResolutionModifiers: Set<Substring> = [
         "some", "only", "half", "most", "several", "few",
