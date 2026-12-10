@@ -1235,6 +1235,13 @@ jobs:
 
       # This MSRV job installs Rust directly instead of using setup-cmux-tui-rust,
       # so preload the same lockfile-keyed sources before rust-cache can build.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Read Cargo sources from the hash cache
         if: ${{ runner.os != 'Windows' }}
         continue-on-error: true
@@ -1261,12 +1268,6 @@ jobs:
           key: rust-1.88.0-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', 'cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock', 'cmux-tui/bindings/examples/rust-agent-dashboard/Cargo.lock', 'cmux-tui/bindings/examples/rust-sidebar-monitor/Cargo.lock', '.cargo/config.toml') }}
           save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Test public Rust SDK crates and examples on MSRV
         run: |
           cargo +1.88.0 fmt --manifest-path cmux-tui/bindings/rust/Cargo.toml -- --check
