@@ -194,11 +194,11 @@ class MergeTests(unittest.TestCase):
             reds = ROOT / "scripts" / "ci" / "guards_new_reds.py"
             head.write_text(json.dumps({"A": False, "_cmux_complete": True}))
             self.assertEqual(subprocess.run([sys.executable, str(reds), str(head), str(out)],
-                                            capture_output=True).returncode, 0)
+                                            capture_output=True, stdin=subprocess.DEVNULL).returncode, 0)
             recorded.write_text(json.dumps({"A": True, "_cmux_complete": False}))
             gbv.merge(recorded, None, out)
             self.assertEqual(subprocess.run([sys.executable, str(reds), str(head), str(out)],
-                                            capture_output=True).returncode, 1)
+                                            capture_output=True, stdin=subprocess.DEVNULL).returncode, 1)
 
 
 class UnreachableTests(unittest.TestCase):
