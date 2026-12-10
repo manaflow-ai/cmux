@@ -630,6 +630,8 @@ struct Progress {
     /// The phone has pages of a snapshot it may ask the daemon to go on from.
     snapshot: bool,
     first_rows_ms: Option<u64>,
+    /// When each page of the read that finished came, in order (a read that starts over starts these over).
+    page_ms: Vec<u64>,
     whole_ms: Option<u64>,
     binds: u64,
     timeouts: u64,
@@ -778,6 +780,8 @@ async fn bind(link: &cmux_mobile_link::Link, args: &Args, progress: &mut Progres
                 progress.pages_read += 1;
                 let now = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
                 progress.first_rows_ms.get_or_insert(now);
+                progress.page_ms.truncate(usize::try_from(progress.next - 1).unwrap_or(0));
+                progress.page_ms.push(now);
                 if progress.next >= args.pages {
                     progress.whole_ms = Some(now);
                 }
@@ -1003,10 +1007,45 @@ async fn main() {
         tokio::time::sleep(Duration::from_secs(args.redial_s)).await;
     }
     let seconds = began.elapsed().as_secs_f64();
+    // When the phone held the list's first 300 rows: drawn at every page (a progressive read),
+    // and at the pages today's read draws (1, 2, 4, 8, ...: each twice the last, then the whole list).
+    let (rows300_ms, rows300_steps_ms, list_bytes, list_rows) = {
+        let real = lock(&daemon.real);
+        let want = real.total.min(300);
+        let held = |pages: usize| -> u64 {
+            if pages == 0 {
+                return 0;
+            }
+            if pages as u64 >= args.pages {
+                return real.total;
+            }
+            match args.policy.as_str() {
+                "after" if args.window > 1 => {
+                    (real.first_next + (pages as u64 - 1) * real.chunk).min(real.total)
+                }
+                "before" => real.live.get(pages).copied().unwrap_or(0),
+                _ => real.serial.get(pages).copied().unwrap_or(0),
+            }
+        };
+        let every = (1..=progress.page_ms.len()).find(|pages| held(*pages) >= want);
+        let mut step = 1usize;
+        let mut steps = None;
+        while step <= progress.page_ms.len() {
+            if held(step) >= want {
+                steps = Some(step);
+                break;
+            }
+            step *= 2;
+        }
+        let at = |pages: Option<usize>| pages.and_then(|pages| progress.page_ms.get(pages - 1).copied());
+        let whole = if real.total > 0 { progress.whole_ms } else { None };
+        (at(every), at(steps).or(whole), real.bytes, real.total)
+    };
     println!(
         "{{\"policy\":\"{}\",\"row\":\"{}\",\"path\":\"{}\",\"relay_rtt_ms\":{},\"mbit\":{},\"loss\":{},\
          \"chat_kbs\":{},\"browser_kbs\":{},\"drop_s\":{},\"pages\":{},\"page_kb\":{},\"serve_ms\":{},\
-         \"first_serve_ms\":{},\"window\":{},\"complete\":{},\"first_rows_ms\":{},\"whole_ms\":{},\"binds\":{},\
+         \"first_serve_ms\":{},\"window\":{},\"complete\":{},\"first_rows_ms\":{},\"rows300_ms\":{},\
+         \"rows300_steps_ms\":{},\"snapshot_first_ms\":{},\"list_rows\":{},\"list_bytes\":{},\"whole_ms\":{},\"binds\":{},\
          \"timeouts\":{},\"kept_alive\":{},\"restarts\":{},\"expired\":{},\"pages_read\":{},\
          \"pages_have\":{},\"dials\":{},\"drops\":{},\"dial_ms\":{},\"input_lane\":\"{}\",\
          \"chat_kb_s\":{:.0},\"browser_kb_s\":{:.0},\"seconds\":{:.1}}}",
@@ -1026,6 +1065,11 @@ async fn main() {
         if args.policy == "after" { args.window } else { 1 },
         progress.whole_ms.is_some(),
         optional(progress.first_rows_ms),
+        optional(rows300_ms),
+        optional(rows300_steps_ms),
+        optional(progress.page_ms.first().copied()),
+        list_rows,
+        list_bytes,
         optional(progress.whole_ms),
         progress.binds,
         progress.timeouts,
