@@ -22,6 +22,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "../../../../test/support/domTeardown";
 import { mountedSettled } from "../../../../test/support/mountedSettled";
+import { mountedTranscript } from "../../../../test/support/mountedTranscript";
 import type { AcpmuxRow } from "../model";
 
 const VIEW = 600;
@@ -369,10 +370,10 @@ function fieldGrows(field: HTMLElement, to: number) {
 const fieldRests = (field: HTMLElement) =>
   void ((field as unknown as { getAnimations: () => Animation[] }).getAnimations = () => []);
 
-for (const list of ["shipped", "anchored"] as const) {
+for (const list of ["shipped", "anchored", "tanstack"] as const) {
   async function mount(name: string, parts: Parts, first: Props) {
     // Named both ways, so the case draws the list it says whichever one is the default.
-    dom.window.location.hash = list === "anchored" ? "#tanstackVirtual=0&anchoredList=1" : "#anchoredList=0";
+    dom.window.location.hash = list === "tanstack" ? "#tanstackVirtual=1" : list === "anchored" ? "#tanstackVirtual=0&anchoredList=1" : "#tanstackVirtual=0&anchoredList=0";
     const stack = makeStack(parts);
     const host = doc.createElement("div");
     doc.body.append(host);
@@ -395,6 +396,9 @@ for (const list of ["shipped", "anchored"] as const) {
     };
     await render();
     await mountedSettled(dom.window);
+    expect(mountedTranscript(host), "mounted transcript implementation").toBe(
+      list === "tanstack" ? "TanStackTranscript" : list === "anchored" ? "AnchoredList" : "TranscriptView",
+    );
     const scroller = () => host.querySelector<HTMLElement>(".acpmux-scroll")!;
     const rowNodes = () => [...host.querySelectorAll<HTMLElement>(".acpmux-row")];
     return {
