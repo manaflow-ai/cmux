@@ -4665,6 +4665,53 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
 .cv-shell__body:empty {
   display: none;
 }
+/* A card drawn before its output was read (ShellBlock `reserve`, a background task's note opened
+   early, BackgroundTaskNote.tsx): the box stands at the size a cut output fills from the first frame,
+   empty or not, so the output landing (or not coming) moves nothing under it. */
+.cv-shell__body[data-reserve] {
+  min-height: calc(8lh + var(--cv-lane, 0px));
+}
+.cv-shell__body[data-reserve]:empty {
+  display: flex;
+}
+/* The output not read yet (ShellBlock `pending`): three faint bars at the output's line height, no
+   words, a slow pulse that stops under reduced motion. */
+.cv-shell__pending {
+  display: flex;
+  flex-direction: column;
+  gap: calc(1lh - 0.6em);
+  padding-top: 0.2em;
+}
+.cv-shell__pending > span {
+  display: block;
+  height: 0.6em;
+  border-radius: var(--ds-radius-control);
+  background: color-mix(in srgb, var(--cv-text-dim) 16%, transparent); /* chat-surface-allow: a placeholder's faint ink, not a surface level */
+  animation: cv-shell-pending 1.6s ease-in-out infinite;
+}
+.cv-shell__pending > span:nth-child(1) {
+  width: 62%;
+}
+.cv-shell__pending > span:nth-child(2) {
+  width: 78%;
+}
+.cv-shell__pending > span:nth-child(3) {
+  width: 44%;
+}
+@keyframes cv-shell-pending {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-shell__pending > span {
+    animation: none;
+  }
+}
+/* A held exit line (ShellBlock `holdExit`): one empty line where a failed task's code lands. */
+.cv-shell__exit[data-held] {
+  min-height: 1lh;
+}
 /* Past eight lines the output scrolls inside an eight-line box (the lane under them added, never
    taken out), so a long or streaming output never pushes the transcript down; its bottom edge fades
    only while more lies under it (moreBelow.ts), hard once scrolled to the end. */

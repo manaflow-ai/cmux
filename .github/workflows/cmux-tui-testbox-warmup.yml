@@ -34,6 +34,13 @@ env:
   CMUX_GHOSTTY_SRC: ""
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-tui-testbox-warmup
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   cmux-tui-rust:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
@@ -59,6 +66,7 @@ jobs:
     # minutes, so this is only a hard ceiling for one continuously active
     # session (observed sessions run 10-60 minutes).
     timeout-minutes: 240
+    needs: ci-infra-overlay
     steps:
       # Every check here is main-controlled. `blacksmith testbox warmup`
       # resolves both this file and the hydrated source from the same --ref, so
@@ -157,6 +165,12 @@ jobs:
           printf 'source_sha=%s\nsource_tree_sha=%s\nghostty_next_gitlink_sha=%s\n' \
             "$actual_sha" "$source_tree_sha" "$ghostty_next_gitlink_sha"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # cmux-tui builds libghostty-vt from the ghostty-next gitlink only; the
       # classic ghostty submodule is not an input of the Testbox build.
       - name: Initialize ghostty-next source submodule
