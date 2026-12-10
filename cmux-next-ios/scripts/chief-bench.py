@@ -49,15 +49,37 @@ WORST = {
     "stillShiftMax", "stillShiftSum", "stillShiftFrames", "rigidShiftMax", "rigidShiftFrames", "readerShiftMax",
     "readerShifts", "followJumps", "screenLandings", "followJumpMax", "flightJumpMax", "flightJumpFrames", "messagesMax", "rowsMax",
     "layoutsMax", "keptMax", "memoryPeakMB", "edgeFrames", "updateMaxMs", "cpuMaxMs", "maxMs",
-    "liveCoverMax", "liveCoverFrames", "behindAtEnd", "offscreenShiftMax",
+    "behindAtEnd", "offscreenShiftMax",
 }
+
+
+def exported_names(folder: Path) -> dict[Path, str]:
+    """The attachment each exported file is, where the export names files by id.
+
+    `xcresulttool export attachments` writes `<id>.<ext>` files and a `manifest.json` that gives
+    each one's name (`chief-bench-history_0_<id>.json`); older exports named the files themselves.
+    """
+    names: dict[Path, str] = {}
+    for manifest in folder.rglob("manifest.json"):
+        try:
+            tests = json.loads(manifest.read_text(errors="replace"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        for test in tests if isinstance(tests, list) else []:
+            for attachment in test.get("attachments", []) if isinstance(test, dict) else []:
+                file, name = attachment.get("exportedFileName"), attachment.get("suggestedHumanReadableName")
+                if isinstance(file, str) and isinstance(name, str):
+                    names[manifest.parent / file] = name
+    return names
 
 
 def results_in(path: Path) -> list[dict]:
     """Every scenario result under `path`."""
     found: list[dict] = []
     files = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file())
+    names = {} if path.is_file() else exported_names(path)
     for file in files:
+        name = names.get(file, file.name)
         if file.suffix in {".png", ".jpg", ".mp4", ".mov", ".zip", ".xcresult"} or file.stat().st_size > 200_000_000:
             continue
         try:
@@ -73,7 +95,7 @@ def results_in(path: Path) -> list[dict]:
                     found.append(json.loads(line[at + len(MARK):]))
                 except json.JSONDecodeError:
                     continue
-        elif "chief-bench-" in file.name and "trace" not in file.name:
+        elif "chief-bench-" in name and "trace" not in name and "stacks" not in name:
             try:
                 value = json.loads(text)
             except json.JSONDecodeError:
@@ -188,8 +210,6 @@ COLUMNS = [
     ("screenLandings", "screen landings", 0),
     ("behindAtEnd", "behind at end", 0),
     ("edgeFrames", "edge frames", 0),
-    ("liveCoverMax", "reply covers row pt", 1),
-    ("liveCoverFrames", "frames", 0),
     ("messagesMax", "window max", 0),
     ("keptMax", "kept max", 0),
     ("memoryPeakMB", "peak MB", 0),
@@ -242,8 +262,11 @@ SAMPLE_MS = 2.0
 def stacks(folder: Path, top: int = 25, only: str | None = None) -> str:
     """Per phase, where the main thread's busy samples were (folded stacks: `a;b;c count`)."""
     lines: list[str] = []
-    for file in sorted(folder.glob("chief-bench-stacks-*.txt")):
-        phase = file.stem[len("chief-bench-stacks-"):]
+    named = {file: name for file, name in exported_names(folder).items() if name.startswith("chief-bench-stacks-")}
+    named.update({file: file.name for file in folder.glob("chief-bench-stacks-*.txt")})
+    for file, name in sorted(named.items(), key=lambda item: item[1]):
+        # `chief-bench-stacks-<scenario>-<phase>`, then the export's `_0_<id>` and the extension.
+        phase = Path(name).stem[len("chief-bench-stacks-"):].split("_0_")[0]
         if only and only not in phase:
             continue
         total = 0

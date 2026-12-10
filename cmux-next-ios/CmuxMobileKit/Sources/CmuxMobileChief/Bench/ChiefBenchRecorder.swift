@@ -75,11 +75,6 @@ public struct ChiefBenchPhase: Codable, Sendable {
     public var offscreenShiftMax = 0.0
     /// Frames that showed the loading row: the reader reached the end of what is loaded.
     public var edgeFrames = 0
-    /// The streaming reply overlay against the newest row on screen: frames the overlay showed,
-    /// frames it covered that row by more than 0.5 pt, and the most it covered (pt).
-    public var liveFrames = 0
-    public var liveCoverFrames = 0
-    public var liveCoverMax = 0.0
     /// How long each older or newer page took to land (ms).
     public var pageLandMs: [Double] = []
     /// The distance from the bottom rest when the phase ended.
@@ -399,14 +394,6 @@ final class ChiefBenchRecorder {
             open.phase.openMs = Self.round((tick.timestamp - requested) * 1000)
         }
         if frame.showsLoadingRow { open.phase.edgeFrames += 1 }
-        // The streaming reply is drawn over the end of the transcript: how far it reaches into
-        // the newest row on screen.
-        if let live = ChiefDemoHook.shared.container?.benchLiveFrame, live.height > 0.5, let newest = frame.rows.last {
-            open.phase.liveFrames += 1
-            let cover = Double(max(0, min(newest.bottom, live.maxY) - max(newest.top, live.minY)))
-            if cover > 0.5 { open.phase.liveCoverFrames += 1 }
-            open.phase.liveCoverMax = max(open.phase.liveCoverMax, Self.round(cover))
-        }
         if frame.olderLoading {
             if open.loadingSince == nil { open.loadingSince = tick.timestamp }
         } else if let since = open.loadingSince {
@@ -468,14 +455,13 @@ final class ChiefBenchRecorder {
         if open.traced {
             let first = frame.rows.first, last = frame.rows.last
             func f(_ value: CGFloat) -> String { String(format: "%.2f", Double(value)) }
-            let live = ChiefDemoHook.shared.container?.benchLiveFrame
             trace.append("{\"t\":\(String(format: "%.4f", tick.timestamp - open.started)),\"dt\":\(String(format: "%.2f", interval * 1000)),"
                 + "\"cpu\":\(String(format: "%.2f", (open.cpu.last ?? 0) * 1000)),\"y\":\(f(frame.offsetY)),\"gap\":\(f(frame.gapToBottom)),"
                 + "\"composer\":\(f(frame.composerTop)),\"pinned\":\(frame.isPinnedToBottom),\"track\":\(frame.isTracking),"
                 + "\"decel\":\(frame.isDecelerating),\"upd\":\(open.updatedThisFrame),\"n\":\(frame.rows.count),\"msgs\":\(frame.messageCount),"
                 + "\"first\":\"\(first?.id ?? "")\",\"firstTop\":\(f(first?.top ?? 0)),\"last\":\"\(last?.id ?? "")\","
                 + "\"lastTop\":\(f(last?.top ?? 0)),\"lastBottom\":\(f(last?.bottom ?? 0)),"
-                + "\"vis\":\(f(frame.visibleFraction)),\"liveTop\":\(live.map { f($0.minY) } ?? "null"),\"liveBottom\":\(live.map { f($0.maxY) } ?? "null"),"
+                + "\"vis\":\(f(frame.visibleFraction)),"
                 + "\"common\":\(common.map { f($0) } ?? "null"),\"quiet\":\(open.knobQuiet),\"knob\":\(controller.benchKnobTrace())}")
         }
         open.updatedThisFrame = false

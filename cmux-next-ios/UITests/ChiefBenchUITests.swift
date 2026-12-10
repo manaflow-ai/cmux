@@ -114,8 +114,9 @@ final class ChiefBenchUITests: ChiefBenchCase {
         judge(try finish("history"), still: ["deep-rest"])
     }
 
-    /// Streaming for a reader at the bottom: one fast reply, twelve at once, then bursts of
-    /// fifty messages ten times a second.
+    /// Replies for a reader at the bottom (typing dots, then the message: nothing draws a reply
+    /// before its message arrives): one, twelve at once, then bursts of fifty messages ten times
+    /// a second.
     @MainActor
     func testStreaming() throws {
         defer { app?.terminate() }
@@ -140,7 +141,7 @@ final class ChiefBenchUITests: ChiefBenchCase {
         send("begin", ["name": "after-rest", "still": true])
         pause(2)
         send("end")
-        judge(try finish("streaming"), still: ["after-rest"], following: ["stream-one", "stream-bulk"])
+        judge(try finish("streaming"), still: ["after-rest"])
     }
 
     /// A reader in history while Chief streams and bursts: nothing on screen may move while they
@@ -220,7 +221,7 @@ final class ChiefBenchUITests: ChiefBenchCase {
         pause(1.5)
         send("end")
         shot("keyboard-down")
-        judge(try finish("keyboard"), still: [], following: ["keyboard-stream"])
+        judge(try finish("keyboard"), still: [])
     }
 
     /// Every state, light and dark, for the report: empty, short, a long history, a streaming
@@ -348,6 +349,49 @@ final class ChiefConversationBoundUITests: ChiefBenchCase {
     }
 }
 
+/// Pressure (`CMUX_MOBILE_CHIEF_BENCH=...,pressure=3`, verify/chief-bench.md): the bench Chief
+/// streams and bursts by itself, as it does for a person trying the conversation by hand on a
+/// phone. No stream or burst command is sent here: the conversation grows on its own, a reader
+/// resting on the newest message follows it, a reader resting in history is not moved, and the
+/// window stays within its cap.
+final class ChiefBenchPressureUITests: ChiefBenchCase {
+    @MainActor
+    func testTheChiefDrivesItselfAndAStillReaderStaysStill() throws {
+        defer { app?.terminate() }
+        try launch(fresh: true, history: 6_000, pressure: 3)
+        send("open")
+        send("wait", ["ms": 2500])
+        let opened = try XCTUnwrap(state()?["head"] as? Int, "the bench Chief's newest message (state \(state() ?? [:]))")
+        send("begin", ["name": "pressure-follow", "trace": true])
+        send("wait", ["ms": 12_000], timeout: 40)
+        send("end")
+        shot("pressure-follow")
+        let followed = try XCTUnwrap(state(), "the runner's state")
+        let head = try XCTUnwrap(followed["head"] as? Int)
+        // 12 s at level 3: two bursts of 40 and a dozen replies.
+        XCTAssertGreaterThan(head, opened + 60, "the Chief sent messages by itself (\(opened) → \(head))")
+        XCTAssertEqual(followed["pinned"] as? Bool, true, "the reader at the bottom still follows the newest message (state \(followed))")
+
+        for _ in 0..<3 {
+            fling(towardOlder: true)
+            pause(0.3)
+        }
+        pause(2)
+        send("begin", ["name": "pressure-reading", "trace": true])
+        send("wait", ["ms": 12_000], timeout: 40)
+        send("end")
+        shot("pressure-reading")
+        let read = try XCTUnwrap(state()?["head"] as? Int)
+        XCTAssertGreaterThan(read, head + 60, "it kept sending while the reader was in history (\(head) → \(read))")
+        send("bottom")
+        send("wait", ["ms": 2000])
+        shot("pressure-returned")
+        let back = try XCTUnwrap(state(), "the runner's state")
+        XCTAssertEqual(back["pinned"] as? Bool, true, "the jump leaves the reader following the newest message (state \(back))")
+        judge(try finish("pressure"), still: [], reader: ["pressure-reading"])
+    }
+}
+
 /// What the bench's test classes share: the channel to the app's runner, touches, captures and
 /// the judging of a result.
 class ChiefBenchCase: XCTestCase {
@@ -373,11 +417,9 @@ class ChiefBenchCase: XCTestCase {
     // MARK: Judging
 
     /// Holds a scenario to what no host changes: `still` phases may not move a row at all,
-    /// `reader` phases may not move one under a reader who is not scrolling, in `following`
-    /// phases (the reader rests on the newest message while a reply streams) the streaming
-    /// reply stays clear of the newest message, and the window and the kept-history copies stay
-    /// within their caps in every phase.
-    func judge(_ result: [String: Any], still: [String], reader: [String] = [], following: [String] = []) {
+    /// `reader` phases may not move one under a reader who is not scrolling, and the window and
+    /// the kept-history copies stay within their caps in every phase.
+    func judge(_ result: [String: Any], still: [String], reader: [String] = []) {
         let limits = result["limits"] as? [String: Int] ?? [:]
         let cap = limits["windowCap"] ?? limits["windowTrimThreshold"] ?? 1500
         // A page may land before the trim that follows it.
@@ -393,12 +435,6 @@ class ChiefBenchCase: XCTestCase {
             if still.contains(name) {
                 XCTAssertEqual(number("behindAtEnd"), 0, "\(name): at rest the transcript was \(Int(number("behindAtEnd"))) messages behind what Chief had sent")
             }
-            if following.contains(name) {
-                // The rows settle for a few frames as the reply lands; resting under the
-                // streaming reply (every frame of it, before the transcript kept room) fails.
-                XCTAssertGreaterThan(number("liveFrames"), 0, "\(name): the streaming reply showed")
-                XCTAssertLessThanOrEqual(number("liveCoverFrames") * 4, number("liveFrames"), "\(name): the streaming reply covered the newest message in \(Int(number("liveCoverFrames"))) of \(Int(number("liveFrames"))) frames (by up to \(number("liveCoverMax")) pt)")
-            }
             XCTAssertLessThanOrEqual(number("messagesMax"), Double(cap + slack), "\(name): the window held \(Int(number("messagesMax"))) messages (cap \(cap))")
             let keptCap = limits["keptCap"] ?? cap + slack
             XCTAssertLessThanOrEqual(number("keptMax"), Double(keptCap), "\(name): the kept-history cache held \(Int(number("keptMax"))) messages in memory (cap \(keptCap))")
@@ -408,7 +444,7 @@ class ChiefBenchCase: XCTestCase {
     // MARK: The channel to the app's runner
 
     @MainActor
-    func launch(fresh: Bool, history count: Int? = nil, pageDelayMs: Int = 0, appearance: String = "light",
+    func launch(fresh: Bool, history count: Int? = nil, pageDelayMs: Int = 0, appearance: String = "light", pressure: Int = 0,
                 environment: [String: String] = [:], arguments: [String] = []) throws {
         channel = "/tmp/cmux-chief-bench-\(UUID().uuidString)"
         nextID = 0
@@ -416,6 +452,7 @@ class ChiefBenchCase: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_CHIEF_BENCH"] = "history=\(count ?? history),seed=7,pageDelayMs=\(pageDelayMs),fresh=\(fresh ? 1 : 0)"
+            + (pressure > 0 ? ",pressure=\(pressure)" : "")
         app.launchEnvironment["CMUX_MOBILE_CHIEF_BENCH_CHANNEL"] = channel
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.setupComplete", "YES",
                                 "-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", appearance,

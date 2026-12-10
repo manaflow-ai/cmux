@@ -936,6 +936,38 @@ import Testing
         #expect(store.message(id: "m6") == nil)
     }
 
+    /// A host holds the indicator for work it watches itself (a Chief's run): it outlasts the
+    /// 15 s a service's signal lasts and the service's own stop, and ends when the host says so.
+    @Test func heldTypingStaysUntilTheHostReleasesIt() async throws {
+        let backend = ScriptedBackend(total: 5)
+        let store = ConversationStore(backend: backend, pageSize: 30, clock: ImmediateClock())
+        store.apply(.connected(info: backend.info, meID: "me", lagged: false))
+        try await waitUntil { store.hasLoadedNewest }
+        store.holdTyping("lc", true)
+        #expect(store.typingParticipantIDs == ["lc"])
+        // With this clock a service's signal would have faded by now.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(store.typingParticipantIDs == ["lc"])
+        store.apply(.typing(participantID: "lc", isTyping: false))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(store.typingParticipantIDs == ["lc"])
+        // The participant's message still replaces the indicator, in one change.
+        var changes: [ConversationStoreChange] = []
+        store.addObserver { changes.append($0) }
+        store.apply(.message(backend.makeMessage(seq: 6, sender: "lc"), eventSeq: 10))
+        #expect(store.typingParticipantIDs.isEmpty)
+        #expect(changes.contains(.typing) == false)
+        // Held again (the work goes on), then released.
+        store.holdTyping("lc", true)
+        #expect(store.typingParticipantIDs == ["lc"])
+        store.holdTyping("lc", false)
+        try await waitUntil { store.typingParticipantIDs.isEmpty }
+        // A release with nothing held changes nothing.
+        store.apply(.typing(participantID: "aw", isTyping: true))
+        store.holdTyping("aw", false)
+        #expect(store.typingParticipantIDs == ["aw"])
+    }
+
     @Test func typingStopWithoutAMessageStillClears() async throws {
         let backend = ScriptedBackend(total: 5)
         let store = ConversationStore(backend: backend, pageSize: 30, clock: ImmediateClock())
