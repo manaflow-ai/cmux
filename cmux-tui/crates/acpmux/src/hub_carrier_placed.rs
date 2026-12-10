@@ -192,7 +192,10 @@ impl Nearest {
 
     /// The nearest placed relay for a dial: measured now ([`Self::now`]), or, while nothing was
     /// ever measured, after one probe of at most [`PROBE_WAIT`].
-    pub(crate) async fn for_dial(self: &std::sync::Arc<Self>, placed: &[PlacedTicket]) -> Option<String> {
+    pub(crate) async fn for_dial(
+        self: &std::sync::Arc<Self>,
+        placed: &[PlacedTicket],
+    ) -> Option<String> {
         if self.cold(placed) {
             return self.nearest(placed).await;
         }
