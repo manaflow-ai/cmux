@@ -43,8 +43,7 @@ extension HomeChiefProfileView {
         column.alignment = .centerX
         column.spacing = 0
         column.translatesAutoresizingMaskIntoConstraints = false
-        column.addArrangedSubview(settings)
-        column.addArrangedSubview(computerPane)
+        for view in [settings, computerPane] as [NSView] { column.addArrangedSubview(view) }
         computerPane.translatesAutoresizingMaskIntoConstraints = false
         computerPane.widthAnchor.constraint(equalToConstant: Self.columnWidth).isActive = true
 
