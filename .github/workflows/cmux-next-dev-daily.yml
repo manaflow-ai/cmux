@@ -73,6 +73,7 @@ jobs:
       # Candidate mode only: the open pull request whose head this run signs.
       pr: ${{ steps.resolve.outputs.pr }}
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       SOURCE_RUN_ID: ${{ inputs.source_run_id }}
       PR_HEAD_SHA: ${{ inputs.pr_head_sha }}
       RELEASE_TAG: cmux-next-dev
@@ -476,6 +477,8 @@ jobs:
       attempt: ${{ steps.cloud.outputs.attempt }}
       # 'true' when every Blacksmith macOS 26 label shows dead: `cloud` then starts nothing.
       cloud_dead: ${{ steps.cloud.outputs.dead }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Only main's own dispatch of this workflow (the sign job's condition)
       # is offered an owned Mac, and only on its first attempt.
@@ -781,6 +784,7 @@ jobs:
     permissions:
       contents: write
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       RELEASE_TAG: cmux-next-dev
       APP_ARCHIVE_NAME: cmux-NEXT-DEV.zip
       SOURCE_SHA: ${{ needs.sign.outputs.source_sha }}
