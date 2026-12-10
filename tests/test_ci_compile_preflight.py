@@ -222,12 +222,14 @@ class FetchDeadline(unittest.TestCase):
         seen = {}
 
         def fake_run(cmd, **kwargs):
-            seen["cmd"], seen["timeout"] = cmd, kwargs.get("timeout")
+            seen["cmd"] = cmd
+            seen.setdefault("timeouts", []).append(kwargs.get("timeout"))
             raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
 
         with mock.patch.object(cp.subprocess, "run", fake_run), self.assertRaises(SystemExit):
             cp.git_run(Path("."), "fetch", "origin", "main")
-        self.assertEqual(seen["timeout"], cp.FETCH_DEADLINE_S)
+        # One retry at twice the limit on a busy runner, then the step fails with its cause.
+        self.assertEqual(seen["timeouts"], [cp.FETCH_DEADLINE_S, 2 * cp.FETCH_DEADLINE_S])
         self.assertIn("http.lowSpeedTime=60", seen["cmd"])
 
     def test_other_git_commands_have_no_deadline(self) -> None:
@@ -694,7 +696,9 @@ class SharedWebArtifact(unittest.TestCase):
             inputs = trigger["workflow_call"]["inputs"]
             self.assertIn("web_bundle_artifact", inputs)
             job = workflow["jobs"][job_name]
-            downloads = [step for step in job["steps"] if "download-artifact" in step.get("uses", "")]
+            # The ci-stable scripts/ci overlay (RFD 0284) is a download too; it reads by pattern, not this name.
+            downloads = [step for step in job["steps"] if "download-artifact" in step.get("uses", "")
+                         and "ci-infra-overlay" not in step.get("with", {}).get("pattern", "")]
             self.assertTrue(downloads)
             self.assertTrue(all(step.get("with", {}).get("name") == "${{ inputs.web_bundle_artifact }}" for step in downloads))
 
