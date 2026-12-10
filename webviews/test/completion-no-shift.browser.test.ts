@@ -120,6 +120,8 @@ window.__completion = {
       rows: shown.rows,
       sessionId: SESSION,
       working,
+      // As App.tsx passes it for the chat's own transcript: it reports what it drew (useLiveRows).
+      streams: true,
       expanded: folds,
       onToggleActivity: () => {},
       sends: 0,
@@ -340,6 +342,17 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
 
   /// Each completion: the live turn's rows (the turn still working) and the rows of the commit that
   /// ends it (the chat stops working in the same commit, as App's next snapshot does).
+  /// A chat opened while its turn runs (the live app's attach after a send, `noteReadWork`): the open
+  /// read found the thought, so the running turn draws its row as the call alone (turns.ts
+  /// `withoutReadWork`), 32 px; the end drew the thought into that row, 84 px on a DEV build at Thinking.
+  const readRow = (version: number, read: boolean) =>
+    row("a80", "activity", START + 500, {
+      version,
+      toolCount: 1,
+      items: [lateThought, { ...lateCall, tool: { ...lateCall.tool, id: "c8" } }],
+      ...(read && { readAtOpen: 1 }),
+    });
+
   const KINDS: Record<string, { live: Row[]; end: Row[] }> = {
     text: {
       live: [prompt, reply(REPLY, true)],
@@ -373,6 +386,11 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
         reply(REPLY, true),
       ],
       end: [prompt, lateRow(2, [lateThought, lateCall]), reply(REPLY, false), summary("completed")],
+    },
+    // The thought the open read found: the live turn drew its row as the call alone.
+    "thinking-read-at-open": {
+      live: [prompt, readRow(1, true), reply(REPLY, true)],
+      end: [prompt, readRow(2, false), reply(REPLY, false), summary("completed")],
     },
     tools: {
       live: [prompt, c1, c2, reply(REPLY, true)],

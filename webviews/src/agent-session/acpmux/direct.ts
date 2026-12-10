@@ -12079,8 +12079,31 @@ export class AcpmuxDirectClient {
     this.turnStartedAtMs = startedAt;
   }
 
-  /// acpmux holds no turn while the pane holds one open: its end never reached the pane. The turn closes as its end would, with no summary row (no Stop, no typing dots). A late end record still settles it (`turn_end`, `turn_result`).
+  /// acpmux holds no turn while the pane holds one open: its end never reached the pane. The turn closes as its end would (no Stop, no typing dots). A late end record still settles it (`turn_end`, `turn_result`).
   private hostEndedTurn(): void {
+    // acpmux clears the summary's `turn` before it logs the turn's end (hostTurnState.ts), so this
+    // close usually comes a frame before `turn_end`. Closed with no summary row, the turn drew one
+    // frame as neither running nor ended: its "Working for" line and live line went, the rows above
+    // moved down 72 px, and came back with the end's "Worked for" (Leo, 2026-12-09: "we need to
+    // prevent layout shifts on all manner of completions"). It draws the end the turn's own
+    // `turn_end` would, under the summary its `turn_result` fills in.
+    const turnId = this.runningTurnId;
+    const ending = turnId === undefined ? undefined : `summary-${turnId}`;
+    if (ending !== undefined && this.interrupting === undefined && !this.rows.has(ending)) {
+      let at = this.turnStartedAtMs ?? 0;
+      for (const row of this.rows.values()) at = Math.max(at, row.at);
+      const turnStartedAtMs = this.turnStartedAtMs;
+      this.rows.set(ending, {
+        id: ending,
+        version: 1,
+        at,
+        kind: "turnSummary",
+        ...(turnStartedAtMs !== undefined && { turnStartedAtMs }),
+        turnId,
+        ...this.turnTotals(at, turnStartedAtMs),
+        status: this.stopAfterSeq !== undefined ? "cancelled" : "completed",
+      });
+    }
     this.turnOpen = false;
     this.turnEndSeen = true;
     this.turnStartedAtMs = undefined;
