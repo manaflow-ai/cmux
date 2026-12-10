@@ -1937,7 +1937,10 @@ jobs:
       # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
       # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
-      linux_fat_runner: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64' || '' }}
+      # The NIGHTLY's own tree (nightly-next) takes a label no other build names, which the owned hosts serve
+      # first: on the shared bulk label its legs queued behind every lane's tree build (run 48418834045:
+      # 70+ min queued, 2026-12-09).
+      linux_fat_runner: ${{ github.ref == 'refs/heads/nightly-next' && 'cmux-owned-build-x64-64vcpu' || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64' || '' }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false
@@ -2175,7 +2178,10 @@ jobs:
       # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
       # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
-      linux_fat_runner: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64' || '' }}
+      # The NIGHTLY's own tree (nightly-next) takes a label no other build names, which the owned hosts serve
+      # first: on the shared bulk label its legs queued behind every lane's tree build (run 48418834045:
+      # 70+ min queued, 2026-12-09).
+      linux_fat_runner: ${{ github.ref == 'refs/heads/nightly-next' && 'cmux-owned-build-x64-64vcpu' || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64' || '' }}
       # Raw R2 artifacts are not npm releases and must never claim that an
       # older published package can reproduce their source contents.
       version: 0.0.0-r2.sha-${{ github.sha }}
@@ -2723,7 +2729,7 @@ jobs:
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
       # COLD_DARWIN_REROUTE (RFD 0021): a leg the owned runner would have built cold takes the warm route
       # (vars.CMUX_TUI_FAT_RUNNER, whose sticky disk keeps the feat-cmux-next tree), not the owned label again.
-      linux_fat_runner: ${{ needs.darwin-fallback-plan.outputs.cold == 'true' && vars.CMUX_TUI_FAT_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64' || '' }}
+      linux_fat_runner: ${{ needs.darwin-fallback-plan.outputs.cold == 'true' && vars.CMUX_TUI_FAT_RUNNER || github.ref == 'refs/heads/nightly-next' && 'cmux-owned-build-x64-64vcpu' || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64' || '' }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false
@@ -3269,12 +3275,11 @@ jobs:
     # is a green build-only run (publish-ref-notice says how to publish).
     if: ${{ !cancelled() && (needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success') && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
     needs: [build-linux, linux-retry-plan, build-linux-retry, build, darwin-fallback-plan, build-darwin-fallback]
-    # Publish takes its Blacksmith size (linux_sizes: 8) on every run (a literal label: tests/test_ci_linux_runs_on_no_variable.py
-    # forbids a variable in runs-on): it holds only R2 credentials,
-    # and on cmux-need-xl (attempt 1) it lost its runner 17 min in with no log after all three legs were green
-    # (run 47627694623 job 146016165519, 2026-12-06 08:36-08:54Z), while a rerun queued on the starved cmux-linux.
-    # RFD 0021: the nightly path takes capacity that starts in seconds.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'blacksmith-8vcpu-ubuntu-2404' }} # frozen-label: credentialed job (R2 publish)
+    # Publish holds R2 credentials (frozen-label: credentialed), so it stays on owned runners: secrets never run on
+    # overflow (tests/test_ci_overflow_holds_no_secret.py, frozen-label rule). It was on 'blacksmith-8vcpu-ubuntu-2404'
+    # after cmux-need-xl lost its runner 17 min in (run 47627694623 job 146016165519, 2026-12-06); the owned
+    # cmux-linux pool serves it now (a literal label: tests/test_ci_linux_runs_on_no_variable.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: credentialed job (R2 publish)
     # 15 minutes of work, plus the 50 minutes the attestation retry may wait for the API budget, plus the
     # downloads' stall bounds and retries (DOWNLOAD_STALL_RETRY).
     timeout-minutes: 90
@@ -6455,7 +6460,8 @@ jobs:
     name: mark the commits whose tree is ready
     needs: [tree-preflight, publish-tree]
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && needs.tree-preflight.result == 'success' && (needs.publish-tree.result == 'success' || needs.publish-tree.result == 'skipped') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # This gate writes the exact commit marker and uses the nightly Linux release signing key.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
       contents: read
