@@ -315,7 +315,7 @@ impl Mux {
             reply: notification.reply,
         }));
         if ring {
-            self.emit(MuxEvent::TreeChanged);
+            self.emit_notification_ring_changed(notification);
         }
         self.publish_resource_event();
     }
@@ -326,6 +326,30 @@ impl Mux {
     /// a viewed notification with `ack-tab-notifications`, so focus in one
     /// client cannot hide attention from the others. Caller holds the feed
     /// lock.
+    /// Tells subscribers that a notification's ring went up: `tab-changed` for each tab that
+    /// shows it (every placement of its terminal, or its one tab).
+    ///
+    /// The ring is a marker on a tab and nothing else in the tree reads it
+    /// (`tab_tree_decorations`), so the tab's delta is the whole change. This sent
+    /// `tree-changed`, which makes a delta client drop what it holds and read the whole
+    /// tree again (`list-workspaces`, a reply that grows with the session): in a session
+    /// of 1,484 workspaces with 200 agents the app read 6.8 MB about every 2.6 s, and 77%
+    /// of those reads came with a notification (2026-12-06). A coarse subscriber still
+    /// hears `tree-changed`: that is the name a delta has on its stream. A terminal that no
+    /// tab shows changes nothing a tree lists.
+    fn emit_notification_ring_changed(&self, notification: &ResourceNotification) {
+        let placements = match (&notification.terminal_id, notification.surface) {
+            (Some(terminal), _) => self.with_state(|state| {
+                state.placements_of_content(&ContentPublicId::Terminal(terminal.clone())).to_vec()
+            }),
+            (None, Some(surface)) => vec![surface],
+            (None, None) => Vec::new(),
+        };
+        for placement in placements {
+            self.emit_tab_changed(placement);
+        }
+    }
+
     fn raise_notification_ring(&self, notification: &ResourceNotification, id: u64) -> bool {
         let marker = SurfaceNotification {
             notification: id,
@@ -439,11 +463,10 @@ impl Mux {
         );
         drop(placement_markers);
         drop(feed);
-        if !cleared.is_empty() {
-            for placement in cleared {
-                self.emit_tab_changed(placement);
-            }
-            self.emit(MuxEvent::TreeChanged);
+        // Each cleared ring is one tab's marker: its `tab-changed` is the whole change (see
+        // `emit_notification_ring_changed`). No `tree-changed` after them.
+        for placement in cleared {
+            self.emit_tab_changed(placement);
         }
         self.publish_journal_event();
         Ok(changes.upserts)

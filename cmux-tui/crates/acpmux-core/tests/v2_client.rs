@@ -543,12 +543,10 @@ fn randomized_mirror_runs_against_hub_with_cut_frames() {
             writer.apply(row).unwrap();
         }
         let mut client = Client::<Summary>::connected_v2();
-        let hello = Frame::json(
-            FrameKind::Hello,
-            &wire::HelloReply { daemon_id: "d".into(), limits: wire::Limits::default() },
-        )
-        .unwrap()
-        .encode();
+        let hello =
+            Frame::json(FrameKind::Hello, &wire::HelloReply::new("d", wire::Limits::default()))
+                .unwrap()
+                .encode();
         let mut rows = HashMap::new();
         let mut random = seed;
         feed_cut_bytes(&mut client, &hello, &mut rows, &mut random);

@@ -178,6 +178,23 @@ import SwiftUI
         #expect(rig.source.closeNotice == nil)
     }
 
+    /// The person's Back leaves each time (it never latches), but not after a close already took
+    /// the screen back: that would pop the screen under it.
+    @Test func backLeavesEachTimeButNotAfterACloseLeft() {
+        let rig = Self.rig()
+        rig.source.goBack("t-claude")
+        rig.source.goBack("t-claude")
+        #expect(rig.exits.count == 2, "each Back leaves")
+        let tabs = Dictionary(uniqueKeysWithValues: (rig.store.workspace(id: "ws-cmux")?.tabs ?? []).map { ($0.id, "ws-cmux") })
+        rig.store.noteClosed(macID: Self.mac, tabs: tabs, workspaces: ["ws-cmux"])
+        Self.publish(rig.store, dropping: true)
+        rig.source.refreshTabs()
+        #expect(rig.exits.count == 3, "the close took the screen back")
+        rig.source.goBack("t-claude")
+        rig.source.leave("t-claude")
+        #expect(rig.exits.count == 3, "a Back after it does not pop the screen under it")
+    }
+
     @Test func aClosedWorkspaceLeavesAtOnceAndItsRowGoesAfter() async {
         let rig = Self.rig()
         let tabs = Dictionary(uniqueKeysWithValues: (rig.store.workspace(id: "ws-cmux")?.tabs ?? []).map { ($0.id, "ws-cmux") })

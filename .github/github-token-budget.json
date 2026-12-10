@@ -51,9 +51,6 @@
     "ci-macos.yml: Try parallel GitHub artifact transport": "polls (tests/test_ci_no_github_token_polling.py): retry only: an artifact download is retried after a failure, at most 4 tries, 1-8 s apart",
     "ci-macos.yml: Try shared R2 artifact transport": "baseline 2026-11-04",
     "ci-macos.yml: Wait for routed Linux preflight": "polls (tests/test_ci_no_github_token_polling.py): release-admission only (release_build and full_suite): one jobs read every 5 s, up to 210; should become a `needs:` on linux-preflight",
-    "ci-owned-pool-rescue.yml: Watch runs on persistent pools": "polls (tests/test_ci_no_github_token_polling.py): watches owned-pool runs (up to 5 h for a sweeper): reads and mutations use the existing cmux-bot token, with github.token fallback; the routing App is never used",
-    "ci-queue-janitor.yml: Cancel wasted macOS runs": "baseline 2026-11-04",
-    "ci-queue-janitor.yml: Skip when the pool snapshot is fresh": "baseline 2026-11-04",
     "ci.yml: Choose the pull request macOS pool": "baseline 2026-11-04",
     "ci.yml: Look for an earlier run that compiled these inputs": "baseline 2026-11-04",
     "ci.yml: Reject superseded manual dispatch before routing": "baseline 2026-11-04",
@@ -134,7 +131,6 @@
     "cmux-tui-artifacts.yml: Attest raw binary subjects (try 2)": "baseline 2026-11-04",
     "cmux-tui-artifacts.yml: Attest raw binary subjects (try 3)": "baseline 2026-11-04",
     "cmux-tui-artifacts.yml: Check the branch head and tree publication": "baseline 2026-11-04",
-    "cmux-tui-artifacts.yml: Check whether a newer push superseded this one": "polls (tests/test_ci_no_github_token_polling.py): the scan reads every loop of a script the step runs; the step runs only pin-cmux-tui.sh key, which has no loop and no API call",
     "cmux-tui-artifacts.yml: Find the macOS targets the build left without artifacts": "baseline 2026-11-04",
     "cmux-tui-artifacts.yml: Hand the key to a run that deferred to this one": "baseline 2026-11-04",
     "cmux-tui-artifacts.yml: Point the channel at this tree once it is daemon-tested": "baseline 2026-11-04",
@@ -178,7 +174,7 @@
     "nightly-next-launch-smoke.yml: File the crash": "baseline 2026-11-04",
     "nightly-next-launch-smoke.yml: Roll the feed back": "baseline 2026-11-04",
     "nightly-next-launch-smoke.yml: Skip a build another run is smoking": "baseline 2026-11-04",
-    "nightly-next-tick.yml: Ask for a nightly of the tip, unless one is running": "polls (tests/test_ci_no_github_token_polling.py): one in-progress read, one dispatch, at most 12 run-id lookups 5 s apart, then gh run watch of main's promote run every 20 s (it ends within the job's 30 minutes)",
+    "nightly-next-tick.yml: Ask for a nightly of the tip, unless one is running": "one tip read and one in-progress run read, up to 5 jobs reads, and one dispatch; after dispatch, authenticated git ls-remote ref checks spend no REST budget and run every 20 s for at most 20 min",
     "nightly-next-tick.yml: Start the nightly-next train": "retry only: dispatches the train at most twice, then performs one best-effort run listing for the durable receipt",
     "nightly-next-train.yml: Run the train": "polls (tests/test_ci_no_github_token_polling.py): a train run: waits for its candidate builds, one run read per pending build every 60 s, within the train's cap (NIGHTLY_NEXT_TRAIN_CAP_MINUTES, default 120)",
     "nightly-next-verdict.yml: Check the verdict and write the document": "baseline 2026-11-04",
@@ -258,6 +254,15 @@
     "update-homebrew.yml: Check the signed macOS build job": "baseline 2026-11-04",
     "storage-maintenance.yml: Prune Actions artifacts": "polls (tests/test_ci_no_github_token_polling.py): hourly: paces artifact deletes 0.4 s apart (at most 150 a minute) and stops at 50 calls left",
     "storage-maintenance.yml: Prune PR media": "baseline 2026-11-04",
-    "storage-maintenance.yml: Trunk commits, pins and windows": "baseline 2026-11-04"
+    "storage-maintenance.yml: Trunk commits, pins and windows": "baseline 2026-11-04",
+    "acpmux-harness-parity-nightly.yml: Each harness raw and through acpmux on a quiet fleet Mac": "bounded retry: the fleet measurement is submitted at most three times, only after the controller sweeps a queued step",
+    "ci-macos.yml: Install Release helpers": "retry only: install-cmux-tui-client.sh bounds manifest and attestation retries and rate-limit waits with its attempt and deadline caps",
+    "cloud-chat-proof.yml: Install the matching published cmux-tui client": "retry only: install-cmux-tui-client.sh bounds manifest and attestation retries and rate-limit waits with its attempt and deadline caps",
+    "ios-internal-nightly.yml: Start the cmux TestFlight build": "retry only: ios_internal_builder.py _gh_api tries 4 times, 10/20/40 s apart, only after a failed call",
+    "nightly-golden-compile.yml: Release compile (the nightly's Xcode, defines and settings)": "bounded wait: nightly-app-ffi-tip-pin.sh waits for the published FFI source only within its configured deadline, then compiles from the checkout",
+    "nightly-golden-compile.yml: Record the verdict and alert on a failure": "retry only: nightly_golden.py retries transient GitHub reads four times with 5/15/25 s waits, then fails; rate-limit writes have the job budget",
+    "nightly.yml: Build nightly app (Release)": "bounded watcher: the nightly hedge checks the primary golden verdict every 20 s and exits when the primary records a result or the job ends",
+    "release.yml: Install universal Ghostty CLI helper": "retry only: install-cmux-tui-client.sh bounds manifest and attestation retries and rate-limit waits with its attempt and deadline caps",
+    "screen-share-remote-commands-timing.yml: Install the matching published cmux-tui client": "retry only: install-cmux-tui-client.sh bounds manifest and attestation retries and rate-limit waits with its attempt and deadline caps"
   }
 }

@@ -483,7 +483,7 @@ struct AgentChatsList: View {
         guard model.refreshing || model.reconnecting else { return nil }
         if model.stale {
             return .page(String(localized: "Can't reach your Mac. Showing chats from earlier."),
-                         symbol: "wifi.exclamationmark", id: "agentChats.stale")
+                         symbol: ToastSymbol.warning, id: "agentChats.stale")
         }
         if model.reconnecting {
             return .page(String(localized: "Reconnecting to your Mac…"), spinner: true, id: "agentChats.reconnecting")

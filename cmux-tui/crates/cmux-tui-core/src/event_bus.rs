@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crate::{MuxEvent, PaneId, ScreenId, SurfaceId, TreeDelta, TreeDeltaKind, WorkspaceId};
 
 // A subscriber may drain accepted events after crossing this limit, then observes a disconnect.
-const MAX_PENDING_EVENTS: usize = 4_096;
+pub(crate) const MAX_PENDING_EVENTS: usize = 4_096;
 
 type SessionPathUpdate = (SurfaceId, WorkspaceId, ScreenId, PaneId);
 

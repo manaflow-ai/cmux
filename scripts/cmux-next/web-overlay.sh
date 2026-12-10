@@ -36,6 +36,7 @@
 # app's commit (CMUXCommit in the app's Info.plist): a tree much newer than the app can call ops the
 # app does not have yet.
 set -euo pipefail
+if [[ $OSTYPE == darwin* ]] && ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)); then BASH_COMPAT=50; fi  # macOS heredoc pipe hang: tests/test_bash_heredoc_pipe_guard.py
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # An inherited `BUN_OPTIONS=--preload PATH` would fail every bun install here; this joins it to --preload=PATH.
@@ -376,7 +377,14 @@ start_local() {
     ( cd "$tree/webviews"
       self="$(exec sh -c 'echo $PPID')"
       watch_exit "$self" "$port" &
-      CMUX_WEBVIEWS_DEV_PORT="$port" CMUX_VITE_TRANSFORM_CACHE="$transforms" exec nohup bun run dev
+      # Default to native Oxc JSX + Fast Refresh without the Babel React Compiler in live HMR dev
+      # (100-1500x faster per-save transforms on large chat files). Callers testing memoization can
+      # still set CMUX_REACT_COMPILER=oxc or babel.
+      CMUX_WEBVIEWS_DEV_PORT="$port" \
+        CMUX_NEXT_CONFIG_FILE="$config_file" \
+        CMUX_REACT_COMPILER="${CMUX_REACT_COMPILER:-off}" \
+        CMUX_VITE_TRANSFORM_CACHE="$transforms" \
+        exec nohup bun run dev
     ) </dev/null >"$state/dev-server.log" 2>&1 &
     echo $! >"$state/dev-server.pid" )
   echo "$tree:$port" >"$state/dev-server.tree"
@@ -385,15 +393,15 @@ start_local() {
     # Its own last words, not only where they are: `cmux app try .` shows this line alone.
     echo "the dev server did not start: $(grep -E 'Error|error' "$state/dev-server.log" 2>/dev/null | head -n 3 | tr '\n' ' ')(log: $state/dev-server.log)" >&2; exit 1
   fi
-  # Answering is not ready: it compiles each module on first request, a minute or more cold, and an
-  # app pointed at it now reloads every open chat onto that and shows them loading the whole time.
-  # Point it there only once the pages it opens first are compiled.
+  # Warm the agent chat entry first so the app points at a hot server in seconds; warm Settings and
+  # the Monaco editor in the background right after so they never block chat iteration startup.
   local warmed
-  if warmed="$(cd "$tree/webviews" && bun scripts/warm-dev-server.ts "http://127.0.0.1:$port" --timeout-s "${CMUX_WEB_DEV_WARM_TIMEOUT_S:-240}" 2>&1)"; then
+  if warmed="$(cd "$tree/webviews" && bun scripts/warm-dev-server.ts "http://127.0.0.1:$port" --timeout-s "${CMUX_WEB_DEV_WARM_TIMEOUT_S:-240}" /src/agent-session/acpmux/dev.tsx 2>&1)"; then
     echo "$warmed"
   else
     echo "warning: $warmed; pointing the app at it anyway" >&2
   fi
+  ( cd "$tree/webviews" && nohup bun scripts/warm-dev-server.ts "http://127.0.0.1:$port" --timeout-s "${CMUX_WEB_DEV_WARM_TIMEOUT_S:-240}" /src/pages/settings/main.tsx /src/pages/editor/main.tsx >/dev/null 2>&1 & )
   trap - EXIT
   echo "dev server: http://127.0.0.1:$port/ from $tree (log: $state/dev-server.log)"
 }

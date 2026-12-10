@@ -76,12 +76,11 @@ beforeAll(() => {
   host = window.document.getElementById("root")!;
 });
 
-// The inline view, the one this is about: since #55723 the strip is the default view (Leo,
-// 2026-11-25: one place for an attachment), where the strip above the text is that place.
+// The inline view (the default): every attachment stays inline, never also in the strip above.
 beforeEach(() => setComposerSettings({ attachmentView: "inline" }));
 
 afterEach(() => {
-  setComposerSettings({ attachmentView: "strip" });
+  setComposerSettings({ attachmentView: "inline" });
   act(() => root?.unmount());
   root = undefined;
   host.replaceChildren();

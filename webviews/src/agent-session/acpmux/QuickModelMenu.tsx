@@ -2,7 +2,7 @@ import { authLoginText, authText, canSessionLogin } from "./sessionAuth";
 import React, { Fragment, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "../shared/AgentMark";
 import { signInName, type ChatAccountList } from "./chatAccounts";
-import { AddAccountDialog } from "./AddAccountDialog";
+import { openModelSettings } from "./links";
 import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { isModelRouterKind } from "./routerKinds";
 import { SearchIcon } from "./ComposerPickers";
@@ -111,7 +111,6 @@ export function QuickModelMenu({
     currentModel?.efforts?.length === 0 ? [] : (effort?.levels.filter((choice) => !isDefaultChoice(choice)) ?? []);
   const level = levels.find((choice) => choice.id === effort?.current);
   const accounts = useAccountList(open, account);
-  const [addingAccount, setAddingAccount] = useState(false);
   // Rail tab and filter reset on each opening.
   const [tab, setTab] = useState(families?.current);
   const [query, setQuery] = useState("");
@@ -539,11 +538,12 @@ export function QuickModelMenu({
       failed={accounts.failed}
       switchFailed={accounts.switchFailed}
       grouped={menu.routeLayout !== "inline"}
+      // Add account opens Settings > Models, as the columns' account card does (openModelSettings).
       onAdd={
         account.accounts.add && accounts.list?.family
           ? () => {
               onOpenChange(false);
-              setAddingAccount(true);
+              openModelSettings();
             }
           : undefined
       }
@@ -1233,18 +1233,6 @@ export function QuickModelMenu({
           )}
         </MenuPopup>
       </Menu>
-      {addingAccount && account?.accounts.add && accounts.list?.family && (
-        <AddAccountDialog
-          add={account.accounts.add}
-          family={accounts.list.family}
-          existing={accounts.list.ids ?? accounts.list.accounts.map((choice) => choice.id)}
-          onClose={() => setAddingAccount(false)}
-          onAdded={() => {
-            setAddingAccount(false);
-            onOpenChange(true);
-          }}
-        />
-      )}
     </>
   );
 }

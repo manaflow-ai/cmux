@@ -121,6 +121,14 @@ extension WorkspaceTabsSource {
         exit()
     }
 
+    /// The person's own way back (Back, All Workspaces, Reveal): it leaves, unless a close is
+    /// already taking the screen back (`exitOnce`), and never latches. A Back the system did not
+    /// carry out (a pop it declined mid-transition) can be pressed again, and each Back leaves.
+    func exitAsked() {
+        guard !leavingClosed else { return }
+        exit()
+    }
+
     /// A tab id the Mac lists in another of its workspaces moved there; it did not close.
     private func listedElsewhere(_ id: String, macID: String) -> Bool {
         let own = store.resolvedWorkspaceID(workspaceID)
