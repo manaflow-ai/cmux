@@ -14,6 +14,7 @@ struct InternalSection: View {
 
     var body: some View {
         Section {
+            InternalJumpTopRow()
             Picker(selection: $indicator) {
                 ForEach(InternalSettings.workspacesIndicators, id: \.value) { choice in
                     Text(verbatim: choice.title).tag(choice.value)

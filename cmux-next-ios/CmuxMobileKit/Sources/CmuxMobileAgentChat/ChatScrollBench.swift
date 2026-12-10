@@ -52,6 +52,8 @@ final class ChatScrollBench: NSObject {
         /// Jump to top is still going on to the chat's first turn: each older page that goes in
         /// above puts the reader on its first row.
         var goesToTop: () -> Bool
+        /// Jump to top's one-screen motion is running, or the jump waits for the chat's first page.
+        var topBusy: () -> Bool
     }
 
     static var isRequested: Bool { ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH"] == "1" }
@@ -84,6 +86,8 @@ final class ChatScrollBench: NSObject {
         case jump(toTop: Bool)
         /// A tap on the status bar (the system's scroll to the top).
         case statusBar
+        /// Jump to top, and a finger that touches the list 0.12 s into the jump and holds it for 0.6 s.
+        case jumpTouched
         /// The stress Mac streams turns into the chat (or stops): waits for the first one.
         case stream(on: Bool)
         /// The stress Mac streams one long answer after another (`StressCodexMac.Stream.long`).
@@ -163,6 +167,9 @@ final class ChatScrollBench: NSObject {
         /// The `knob` pass: where the indicator was put, and what showed there.
         var knob: [String: Any]?
         var landedOnFirstTurn: Bool?
+        /// Where the chat's first page was when Jump to top was asked: `disk` (this phone's),
+        /// `kept` (read ahead from the Mac), `wait` (still on the Mac), `memory` (in the list).
+        var topRoute: String?
         /// After a jump or a status-bar tap, by the rows as drawn (a row on screen in two frames running):
         /// frames they moved, how far in all, the times they turned back, frames with no row in common
         /// (a cut), and when they last moved.
@@ -251,6 +258,8 @@ final class ChatScrollBench: NSObject {
     private var zigzagLegStart: CFTimeInterval = 0
     private var jumped = false
     private var jumpAt: CFTimeInterval = 0
+    /// `jumpTouched`: when the finger came down (nil: not yet).
+    private var touchAt: CFTimeInterval?
     /// Each row's place on screen last frame, and the rows' last move (`noteRowMotion`).
     private var drawnBefore: [String: CGFloat] = [:]
     private var lastRowMove: CGFloat = 0
@@ -433,6 +442,42 @@ final class ChatScrollBench: NSObject {
                 steps.append(Step(pass: name, name: "jumpToTop", drive: .jump(toTop: true), seconds: 12))
                 // The jump's own step ends when the list first comes to rest; the pages go on arriving.
                 steps.append(Step(pass: name, name: "throughPagesToFirstTurn", drive: .rest, seconds: edgeSeconds))
+                continue
+            }
+            if ["jumpmid", "jumpnear", "jumpdisk", "jumpkept", "jumpstream"].contains(name) {
+                // One Jump to top per run, after the setup that makes its case, with a rest after it: what
+                // the frame sheets read. `mid`: from the middle of the loaded rows. `near`: from a little
+                // below the chat's top (a whole short chat is loaded: `--history 20`). `disk`: the first
+                // page has gone to this phone's disk (a fling to the first turn and back). `kept`: the
+                // first page was read ahead before the jump. `stream`: from the middle while a turn streams.
+                func rest(_ seconds: Double) -> Step { Step(pass: name, name: "rest", drive: .rest, seconds: seconds, quiet: true) }
+                let flingUp = Step(pass: name, name: "flingUp", drive: .fling(velocity: -speed), seconds: 1.2, quiet: true)
+                switch name {
+                case "jumpmid":
+                    // Two screens up from the newest row, by a slow drag (a fling at the bench's speed ends at the loaded rows' top).
+                    steps += [Step(pass: name, name: "dragUp", drive: .drag(velocity: -2 * screen / 3), seconds: 3, quiet: true), rest(1.5)]
+                case "jumpnear":
+                    steps += [Step(pass: name, name: "flingUpToTop", drive: .flingToEdge(up: true), seconds: edgeSeconds, quiet: true), rest(1),
+                              Step(pass: name, name: "dragDown", drive: .drag(velocity: 0.8 * screen), seconds: 1.5, quiet: true), rest(1)]
+                case "jumpdisk":
+                    steps += [Step(pass: name, name: "flingUpToTop", drive: .flingToEdge(up: true), seconds: edgeSeconds, quiet: true),
+                              Step(pass: name, name: "flingDownToBottom", drive: .flingToEdge(up: false), seconds: edgeSeconds, quiet: true), rest(1.5)]
+                case "jumpkept": steps.append(rest(3))
+                default:
+                    steps += [Step(pass: name, name: "streamOn", drive: .stream(on: true), seconds: 20, quiet: true), flingUp, rest(1)]
+                }
+                steps.append(Step(pass: name, name: "jumpToTop", drive: .jump(toTop: true), seconds: 12))
+                steps.append(Step(pass: name, name: "afterJump", drive: .rest, seconds: 2.5))
+                if name == "jumpstream" { steps.append(Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true)) }
+                continue
+            }
+            if name == "jumptouch" || name == "jumptouchkept" {
+                // `jumptouchkept`: the same after a rest long enough for the first page to have been read ahead.
+                if name == "jumptouchkept" { steps.append(Step(pass: name, name: "rest", drive: .rest, seconds: 3, quiet: true)) }
+                // Jump to top, and a finger that touches the list in the middle of the jump: the list stays where
+                // the finger holds it, and nothing moves under it after.
+                steps.append(Step(pass: name, name: "jumpToTopTouched", drive: .jumpTouched, seconds: 4))
+                steps.append(Step(pass: name, name: "afterTouch", drive: .rest, seconds: 3))
                 continue
             }
             if name == "toptap" {
@@ -719,6 +764,9 @@ final class ChatScrollBench: NSObject {
                 jumpAt = now
                 landRun = 0
                 landAt = nil
+                if toTop {
+                    stats.topRoute = store.oldestOnDisk ? "disk" : store.firstPageHeld ? "kept" : store.hasEarlierHistory ? "wait" : "memory"
+                }
                 // Tapped while the fling before it still runs, when there was one.
                 port.jump(toTop)
                 scrollView.benchTracking = false
@@ -728,7 +776,7 @@ final class ChatScrollBench: NSObject {
                 if abs(offset - lastOffset) > 0.01 { lastDelta = offset - lastOffset }
                 noteRowMotion(rows, offset: offset, elapsedMs: (now - jumpAt) * 1000)
                 let landed = toTop
-                    ? firstRowOnScreen(rows, list, offset: offset, bandTop: bandTop, bandBottom: bandBottom)
+                    ? !port.topBusy() && firstRowOnScreen(rows, list, offset: offset, bandTop: bandTop, bandBottom: bandBottom)
                     // A streaming answer grows under the reader, and the follow rises to it over a few
                     // frames: within a line or two of the end is landed.
                     : (surface.following && abs(offset - maxOffset) < (store.isRunning ? 60 : 1) && !list.endsBeforeNewest)
@@ -744,6 +792,25 @@ final class ChatScrollBench: NSObject {
                     if toTop { stats.landedOnFirstTurn = !store.hasEarlierHistory && store.turnsOnDisk == 0 }
                     done = true
                 }
+            }
+        case .jumpTouched:
+            if !jumped {
+                checksAnchors = false
+                jumped = true
+                jumpAt = now
+                stats.topRoute = store.oldestOnDisk ? "disk" : store.firstPageHeld ? "kept" : store.hasEarlierHistory ? "wait" : "memory"
+                port.jump(true)
+                scrollView.benchTracking = false
+                scrollView.benchDecelerating = false
+            } else if touchAt == nil {
+                checksAnchors = false
+                noteRowMotion(rows, offset: offset, elapsedMs: (now - jumpAt) * 1000)
+                if now - jumpAt >= 0.12 {
+                    touchAt = now
+                    beginDrag(scrollView, list)
+                }
+            } else if let touchAt, now - touchAt >= 0.6, scrollView.benchTracking {
+                release(scrollView, list, decelerate: false)
             }
         case .statusBar:
             checksAnchors = false
@@ -930,12 +997,35 @@ final class ChatScrollBench: NSObject {
         edgeFrames = 0
         edgeWaitRun = 0
         jumped = false
+        touchAt = nil
         lastDelta = 0
         drawnBefore = [:]
         lastRowMove = 0
         stillFrames = 0
         pass = steps[stepIndex].pass
         if !steps[stepIndex].quiet { ChatPerfSignal.event("chat.bench", "\(pass) \(steps[stepIndex].name)") }
+        switch steps[stepIndex].drive {
+        case .jump(let toTop) where toTop: setMarker(true)
+        case .jumpTouched, .statusBar: setMarker(true)
+        default: setMarker(false)
+        }
+    }
+
+    /// A red square in the window's corner while a jump to the top's step runs (a recording's own clock: the
+    /// frame sheets cut their frames from the first red frame). Only with `CMUX_MOBILE_CHAT_BENCH_MARKER=1`.
+    private var marker: UIView?
+
+    private func setMarker(_ on: Bool) {
+        guard ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_MARKER"] == "1", let window = port.scrollView?.window else { return }
+        let view = marker ?? UIView(frame: CGRect(x: 0, y: 0, width: 8, height: 8))
+        if marker == nil {
+            view.backgroundColor = .red
+            view.isUserInteractionEnabled = false
+            marker = view
+        }
+        if view.superview !== window { window.addSubview(view) }
+        window.bringSubviewToFront(view)
+        view.isHidden = !on
     }
 
     private func advance(_ scrollView: ChatTranscriptCollectionView, _ list: ChatTranscriptList, now: CFTimeInterval) {
@@ -1136,12 +1226,15 @@ final class ChatScrollBench: NSObject {
         var toTop: Bool?
         if case .jump(let top) = step.drive { toTop = top }
         if case .statusBar = step.drive { toTop = true }
+        if case .jumpTouched = step.drive { toTop = true }
         if let toTop {
             var jump: [String: Any] = ["landed": stats.landMs != nil, "reversals": stats.reversals, "turns": stats.turns,
                                        "moveFrames": stats.moveFrames, "movedPt": num(stats.movedPt, 0), "cuts": stats.cuts,
                                        "lastMoveMs": num(stats.lastMoveMs, 0)]
             if let ms = stats.landMs { jump["landMs"] = num(ms, 0) }
             if toTop, let first = stats.landedOnFirstTurn { jump["firstTurn"] = first }
+            if toTop, let route = stats.topRoute { jump["firstPage"] = route }
+
             if let end = stats.endFromTopPt { jump["endFromTopPt"] = num(end, 0) }
             if let following = stats.endFollowing { jump["endFollowing"] = following }
             if let route = stats.tapRoute { jump["route"] = route }
