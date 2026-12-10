@@ -14,11 +14,10 @@ fn signing(login: &str, family: &str, expires: u64) -> Mark {
             login_id: login.into(),
             url: "https://auth.openai.com/codex/device".into(),
             user_code: Some("ABCD-EFGH".into()),
-            auto_url: None,
-            needs_code: false,
             expires_at_ms: expires,
+            ..Default::default()
         }),
-        problem: None,
+        ..Default::default()
     }
 }
 
@@ -74,13 +73,7 @@ fn an_expired_row_clears_once_its_credential_is_newer() {
     let mut marks = HashMap::new();
     marks.insert(
         "claude-login".to_owned(),
-        Mark {
-            state: State::Expired,
-            family: "claude".into(),
-            at_ms: 100,
-            sign_in: None,
-            problem: None,
-        },
+        Mark { state: State::Expired, family: "claude".into(), at_ms: 100, ..Default::default() },
     );
     let old = |_: &Value| Some(50);
     let new = |_: &Value| Some(150);

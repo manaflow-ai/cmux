@@ -4,10 +4,8 @@ fn start(login: &str, expires_at_ms: u64) -> Event {
     Event::SignInStarted(SignIn {
         login_id: login.into(),
         url: "https://claude.ai/oauth/authorize".into(),
-        user_code: None,
-        auto_url: None,
-        needs_code: false,
         expires_at_ms,
+        ..Default::default()
     })
 }
 
