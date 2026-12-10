@@ -129,6 +129,12 @@ const CHEAP_TOOLS: &[&str] = &[
     "land_outcomes",
     "rest_breakdown",
     "slack_read",
+    // Control reads: a few hundred bytes that gate other work. `content_pause` is asked before
+    // every queued PR create and `now_keys` before every key lookup; as bulk calls they waited
+    // behind the same machine's routine state syncs and fetches, and a machine whose bulk slots
+    // stayed full never learned the pause was off, so its creates queued for hours.
+    "content_pause",
+    "now_keys",
 ];
 
 /// A call's cost lane. Each lane has slots of its own on a machine, so one never waits on the

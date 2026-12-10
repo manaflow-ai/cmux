@@ -55,6 +55,9 @@ fn pings_and_reads_are_cheap_and_everything_else_is_bulk() {
         r#"{"op":"call","tool":"get","repo":"a/b","lane":"x","args":{}}"#,
         r#"{"op":"call","tool":"ci_status","lane":"x"}"#,
         r#"{"op":"call","tool":"ci_wait","lane":"x"}"#,
+        // Control reads that gate creates and key lookups never wait behind bulk calls.
+        r#"{"op":"call","tool":"content_pause","repo":"a/b","args":{}}"#,
+        r#"{"op":"call","tool":"now_keys","repo":"a/b","args":{}}"#,
     ];
     for line in cheap {
         assert_eq!(classify(line.as_bytes()).cost, Cost::Cheap, "{line}");
