@@ -182,7 +182,8 @@ public final class FirstWorkspaces {
         let end: End = pressedCloses.remove(run) != nil ? .closed(byPress: true) : raw
         guard let current = records.first(where: { $0.value.run == run })?.key else { return end } // replaced or forgotten
         if case .made(let id) = end, awaits(id, current.windowID) {
-            records[current]?.phase = .landing(id, takeable: records[current]?.phase == .starting(takeable: true))
+            let takeable = records[current]?.phase == .starting(takeable: true)
+            records[current]?.phase = .landing(id, takeable: takeable)
         } else { records[current] = nil }
         return end
     }
