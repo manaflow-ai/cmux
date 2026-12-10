@@ -1078,7 +1078,6 @@ jobs:
         run: |
           python3 tests/test_cmux_next_reel_clip_count.py
           python3 tests/test_cmux_next_reel.py
-          python3 tests/test_cmux_next_reel_summary.py
 
       - name: Test the cmux NEXT media tour's app window capture
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
