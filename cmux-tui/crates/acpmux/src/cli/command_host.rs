@@ -444,6 +444,13 @@ pub enum PeerCmd {
         /// sessions both ways.
         #[arg(long)]
         reverse: bool,
+        /// Keep a Linux machine off acpmux-update.timer (the marker
+        /// ~/.acpmux/no-auto-update, as `machine setup --no-auto-update`).
+        /// Without it the machine follows this Mac's Automatic Updates: Off or
+        /// Notify Only leave the marker (cmux moves it to the app's build when
+        /// it connects), Download Automatically or Install When Idle keep the timer.
+        #[arg(long)]
+        no_auto_update: bool,
     },
     /// The Macs whose cmux app may allow this machine's prompts in a chat it
     /// reaches through its own daemon (`acpmux machine enroll` from the Mac adds

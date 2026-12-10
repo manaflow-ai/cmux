@@ -98,6 +98,7 @@ fn plan(harnesses: &[&str]) -> Plan {
         reverse: false,
         lends_github: false,
         accept_new_host_key: false,
+        auto_update: true,
     }
 }
 
@@ -1548,4 +1549,44 @@ fn doctor_says_when_the_hub_already_carries_the_machine() {
     assert_eq!(hub_route_note(&peers, "down"), None);
     assert_eq!(hub_route_note(&peers, "direct"), None);
     assert_eq!(hub_route_note(&peers, "nobody"), None);
+}
+
+/// RFD 0224: a machine enrolled from this Mac follows the person's Automatic
+/// Updates. Off and Notify Only hold the host's own timer; Download
+/// Automatically, Install When Idle, no file or an unreadable one keep it.
+#[test]
+fn the_apps_automatic_updates_choice_decides_the_hosts_timer() {
+    use crate::user_settings::Settings;
+    let parsed = |v: Value| Settings::Parsed(v);
+    for (mode, holds) in [("off", true), ("notify", true), ("download", false), ("idle", false)] {
+        let s = parsed(json!({"updates": {"automatic": mode}}));
+        assert_eq!(app_holds_updates(&s), holds, "{mode}");
+    }
+    assert!(app_holds_updates(&parsed(json!({"updates": {"automatic": false}}))));
+    assert!(!app_holds_updates(&parsed(json!({}))));
+    assert!(!app_holds_updates(&Settings::Missing));
+    assert!(!app_holds_updates(&Settings::Unreadable("x".into())));
+}
+
+/// `enroll --no-auto-update` (or the app's Off): the marker is written before
+/// the update step reads the host, so that step reports updates off; with
+/// updates on, nothing is written.
+#[test]
+fn an_enroll_without_auto_update_leaves_the_marker_before_the_update_step() {
+    let local = local_with("marker", "pi", "command = \"/Users/leo/bin/pi\"\n");
+    let update = |_: &dyn Remote, _: bool, _: Option<&str>| {
+        StepResult::new(Step::Update, StepState::Skip, "off")
+    };
+    let mark = format!("touch {}/{}", hosts::REMOTE_HOME, hosts::NO_AUTO_UPDATE);
+    let wrote = |auto_update: bool| {
+        let old: &[(&str, &str)] = &[(LOCAL_BIN, "old")];
+        let fake = host_with(old, Some(("old", false)), LOCAL_BIN, crate::hub::build());
+        let plan = Plan { auto_update, ..plan(&[]) };
+        let results =
+            super::machine_steps(&fake, &plan, &local, true, Some(&update), &mut |_| {}).0;
+        assert_eq!(results[3].step, Step::Update, "{results:?}");
+        fake.calls.borrow().iter().any(|(s, _)| s.contains(&mark))
+    };
+    assert!(wrote(false));
+    assert!(!wrote(true));
 }

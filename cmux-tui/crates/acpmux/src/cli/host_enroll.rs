@@ -49,6 +49,11 @@ pub(crate) struct Plan {
     pub lends_github: bool,
     /// Only an explicit enroll may record an unknown key during its first reach check.
     pub accept_new_host_key: bool,
+    /// False: the update step first leaves [`hosts::NO_AUTO_UPDATE`] on the
+    /// host, so it keeps off acpmux-update.timer (`enroll --no-auto-update`,
+    /// or this Mac's Automatic Updates holds updates: [`app_holds_updates`]).
+    /// `host doctor` never writes the marker.
+    pub auto_update: bool,
 }
 
 impl Plan {
@@ -70,7 +75,27 @@ impl Plan {
             reverse,
             lends_github: true,
             accept_new_host_key,
+            auto_update: true,
         }
+    }
+}
+
+/// Whether this Mac's Automatic Updates (`updates.automatic`, or the toggles it
+/// replaced while it is unset) asks before an update: Off or Notify Only. A
+/// machine enrolled from here then follows the app (RFD 0224, "a user's Linux
+/// or ssh host follows the app that set it up") instead of its own
+/// acpmux-update.timer. No file, an unreadable one, or Download Automatically
+/// or Install When Idle: the timer stays, as before.
+pub(crate) fn app_holds_updates(settings: &crate::user_settings::Settings) -> bool {
+    let crate::user_settings::Settings::Parsed(root) = settings else { return false };
+    let path = ["updates".to_owned(), "automatic".to_owned()];
+    let value = cmux_config::value::value_at(root, &["updates", "automatic"])
+        .cloned()
+        .or_else(|| cmux_config::migrations::renamed::legacy_value(&path, root));
+    match value {
+        Some(serde_json::Value::String(mode)) => matches!(mode.as_str(), "off" | "notify"),
+        Some(serde_json::Value::Bool(on)) => !on,
+        _ => false,
     }
 }
 
@@ -232,6 +257,13 @@ pub(crate) fn hub_route_note(peers: &[Value], name: &str) -> Option<String> {
 type UpdateStep<'a> = &'a dyn Fn(&dyn Remote, bool, Option<&str>) -> StepResult;
 
 /// reach, install, daemon, update and harness: the steps on the machine
+/// Leaves [`hosts::NO_AUTO_UPDATE`] on the host (what `host setup
+/// --no-auto-update` writes); the update step then reads it as off.
+fn hold_updates(r: &dyn Remote) -> Result<()> {
+    let (home, mark) = (hosts::REMOTE_HOME, hosts::NO_AUTO_UPDATE);
+    hosts::run(r, &format!("mkdir -p {home} && touch {home}/{mark}")).map(drop)
+}
+
 /// itself, and the port the peer link uses (the daemon step's). The
 /// `update` step runs right after the daemon's, when one is given.
 fn machine_steps(
@@ -256,7 +288,18 @@ fn machine_steps(
                 result
             }
             (Step::Update, Some(update), _) => match daemon_owner(r) {
-                Ok(cmux_own) => update(r, fix, cmux_own.as_deref()),
+                Ok(cmux_own) => {
+                    let held = if plan.auto_update { Ok(()) } else { hold_updates(r) };
+                    match held {
+                        Ok(()) => update(r, fix, cmux_own.as_deref()),
+                        Err(e) => StepResult::new(
+                            Step::Update,
+                            StepState::Warn,
+                            format!("could not turn automatic updates off: {e:#}"),
+                        )
+                        .with_fix("Check again."),
+                    }
+                }
                 // Not knowing whose daemon runs, it writes nothing.
                 Err(e) => StepResult::new(
                     Step::Update,
