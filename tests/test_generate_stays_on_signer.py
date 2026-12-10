@@ -23,13 +23,23 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 from nightly_workflow_text import expand  # noqa: E402
 import workflow_jobs  # noqa: E402
 
-WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
+WORKFLOWS = ROOT / ".github" / "workflows"
+WORKFLOW = WORKFLOWS / "nightly.yml"
 SIGNER = "glaeda-trusted-next-signing"
 SHARED = ("nightly-only", "CI_NIGHTLY_ONLY_RUNNER", "blacksmith", "cmux-need", "ubuntu", "CI_SIDE_LANE_RUNNER",
           "glaeda-std", "MACOS_RUNNER", "RUNNER_POOLS")
 SPARKLE_KEY = re.compile(r"secrets\.[A-Z0-9_]*SPARKLE[A-Z0-9_]*(?:PRIVATE_KEY|_KEY)\b")
 MUST_BE_KEYED = ("generate-nightly-deltas", "nightly-next-deltas")
 KEYLESS = ("build-nightly-deltas",)
+# auto-resume-nightly-notarization.yml generate-deltas predates #78425 and ran the key on the shared macOS pool.
+# Jobs OUTSIDE nightly.yml that still read a Sparkle key off the signer today. Each is a known open item (the
+# signer-service design, RFD 0284 step 2), listed so a NEW one fails this test; shrink this list, never grow it.
+KNOWN_OFF_SIGNER = {
+    "auto-resume-nightly-notarization.yml": ("wait-and-staple", "staple-outer", "staple-stapled"),
+    "release.yml": ("build-sign-notarize", "build-sign-notarize-blacksmith"),
+    "stable-next.yml": ("sign",),
+}
+MUST_BE_KEYED_BY_FILE = {"auto-resume-nightly-notarization.yml": ("generate-deltas",)}
 
 
 def holds_sparkle_key(job: dict) -> bool:
@@ -59,6 +69,40 @@ def failures(jobs: dict) -> list[str]:
         if name in jobs and holds_sparkle_key(jobs[name]):
             found.append(f"{name}: the keyless delta prebuild on the shared pool now holds a Sparkle key")
     return found
+
+
+def workflow_jobs_of(path: Path) -> dict:
+    text = path.read_text()
+    return workflow_jobs.document(expand(text) if path == WORKFLOW else text)["jobs"]
+
+
+class EveryWorkflowKeepsSparkleKeyOnSigner(unittest.TestCase):
+    """A job in any .github/workflows file that reads a Sparkle private key secret is held to the same rule."""
+
+    def test_no_workflow_job_reads_the_key_off_the_signer(self) -> None:
+        found = []
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            if "SPARKLE" not in path.read_text():
+                continue
+            jobs = workflow_jobs_of(path)
+            known = KNOWN_OFF_SIGNER.get(path.name, ())
+            found += [f"{path.name}: {why}" for why in failures({n: j for n, j in jobs.items() if n not in known})]
+        self.assertEqual(found, [])
+
+    def test_known_off_signer_list_has_no_stale_entries(self) -> None:
+        for name, jobs in KNOWN_OFF_SIGNER.items():
+            doc = workflow_jobs_of(WORKFLOWS / name)
+            for job in jobs:
+                with self.subTest(file=name, job=job):
+                    self.assertTrue(holds_sparkle_key(doc.get(job, {})), "no longer holds the key: drop it from the list")
+
+    def test_named_keyed_jobs_in_other_workflows_are_seen(self) -> None:
+        for name, jobs in MUST_BE_KEYED_BY_FILE.items():
+            doc = workflow_jobs_of(WORKFLOWS / name)
+            for job in jobs:
+                with self.subTest(file=name, job=job):
+                    self.assertIn(job, doc)
+                    self.assertTrue(holds_sparkle_key(doc[job]))
 
 
 class SparkleKeyStaysOnSigner(unittest.TestCase):
