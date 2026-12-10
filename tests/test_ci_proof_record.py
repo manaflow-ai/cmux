@@ -485,9 +485,19 @@ class Plan(unittest.TestCase):
                             self.assertEqual(pairs[0]["worker"], workers[0] if workers else None)
 
     def test_never_on_leos_gui_macs(self):
-        for bad in ("cosmic-gray", "air-blue.local"):
-            with self.assertRaises(SystemExit):
-                ios_verify.workers_from(f"cmux23,{bad}")
+        # FORBIDDEN_WORKERS is the registry's owner "leo" machines (fleet_config.personal_hosts), read at import; a CI
+        # runner has no registry, so the test hands it one
+        with tempfile.TemporaryDirectory() as d:
+            reg = pathlib.Path(d) / "fleet-registry.json"
+            reg.write_text(json.dumps({"machines": {"cosmic-gray": {"owner": "leo"}, "air-blue": {"owner": "leo"},
+                                                   "cmux23": {}}}))
+            personal = set(ios_verify.fleet_config.personal_hosts({"FLEET_REGISTRY": str(reg), "HOME": d}))
+        self.assertEqual(personal, {"cosmic-gray", "air-blue"})
+        with mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", personal):
+            for bad in ("cosmic-gray", "air-blue.local"):
+                with self.assertRaises(SystemExit):
+                    ios_verify.workers_from(f"cmux23,{bad}")
+            self.assertEqual(ios_verify.workers_from("cmux23"), ["cmux23"])
 
     def test_swift_is_named_as_delegated(self):
         got = ios_verify.delegated(self.selection(swift=[{"package": "P", "filter": "F"}]))
