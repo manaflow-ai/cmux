@@ -24,6 +24,7 @@ FAKE_TOKEN = "sk-ant-oat01-" + "x" * 40
 sys.path.insert(0, str(SCRIPT.parent))
 import claude_login_cache  # noqa: E402
 import codex_chatgpt_import  # noqa: E402
+import proof_model_stub  # noqa: E402
 
 # A fake Codex auth.json body and the acpmux home its import makes (codex_chatgpt_import.Import, faked here).
 FAKE_CODEX_AUTH = '{"tokens": {"id_token": "fake-codex-login"}}'
@@ -54,12 +55,15 @@ class CloudChatProofTests(unittest.TestCase):
                   signed_in=True, reply="CLOUD_BROWSER_PROOF_OK title=Example Domain", cleanup_exit=0, app_exits=True,
                   from_folder=False, folder_reply=True, cut_off_chat=False, grant=False, login="", agent="claude",
                   cache=False, secret_exit=0, shipped=False, codex_import=None, owner_stop_exit=0, owner_pids=(),
-                  owner_survives=False, browser_events=None):
+                  owner_survives=False, model_stub=False, fixture_failure=False, cut_off_fixture=False,
+                  browser_events=None):
         calls = []
         owners = list(owner_pids)
         signals = []
         stored = {}
         codex = agent == "codex"
+        stub_codex_auth = proof_model_stub.codex_login() if model_stub else FAKE_CODEX_AUTH
+        stub_claude_token = proof_model_stub.claude_login() if model_stub else FAKE_TOKEN
         FakeCodexImport.made = []
         FakeCodexImport.answer = codex_import or {
             "home": FAKE_CODEX_HOME,
@@ -95,11 +99,11 @@ class CloudChatProofTests(unittest.TestCase):
                 (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.cmuxterm.app.nightly"}))
 
             chats = []
+            fixture = {"exists": False, "installed": False}
 
-            def bridge_run(command, env, timeout):
+            def bridge_run(command, env, timeout, input=None):
                 # Cloud v2's command line (#75040), beside the app's `cmux`: it signs in with this app's token
                 # command and never gets this runner's model or GitHub login.
-                self.assertEqual(command[1], "cloud")
                 self.assertEqual(json.loads(env["CMUX_CLOUD_V2_TOKEN_COMMAND"]),
                                  [str(app / "Contents/Resources/bin/cmux"), "--json", "auth", "token"])
                 self.assertEqual((env["CMUX_CLOUD_V2_GITHUB_LOGIN"], env["CMUX_CLOUD_V2_GIT_IDENTITY"]), ("off", "off"))
@@ -110,6 +114,19 @@ class CloudChatProofTests(unittest.TestCase):
                     self.assertNotIn(name, env)
                 self.assertFalse(any(FAKE_TOKEN in word or FAKE_CODEX_AUTH in word for word in command))
                 self.assertGreater(timeout, 0)
+                if command[1] == "mcp":
+                    self.assertTrue(model_stub)
+                    request = json.loads(input.splitlines()[-1])
+                    self.assertEqual(request["params"], {"name": "machine_create", "arguments": {"name": "proof-test"}})
+                    calls.append(["bridge", "machine_create"])
+                    fixture["exists"] = not fixture_failure
+                    if cut_off_fixture:
+                        signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+                        self.fail("the cut-off handler must end the proof")
+                    result = ({"isError": True, "structuredContent": {"error": {"code": "not_signed_in", "message": "refused"}}}
+                              if fixture_failure else {"structuredContent": {"machine_id": "machine-proof"}})
+                    return subprocess.CompletedProcess(command, 0, json.dumps({"id": 2, "result": result}), "")
+                self.assertEqual(command[1], "cloud")
                 words = ["bridge", *command[2:]]
                 calls.append(words)
                 code, value = 0, None
@@ -118,6 +135,11 @@ class CloudChatProofTests(unittest.TestCase):
                     signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
                     self.fail("the cut-off handler must end the proof")
                 elif words[1] == "start-chat":
+                    if model_stub and not fixture["installed"]:
+                        # A real backend refuses the old holder before fixture installation.
+                        fixture["exists"] = False
+                        return subprocess.CompletedProcess(command, 1, json.dumps({
+                            "error": "no team model route and no login", "code": "cloud_setup_required"}), "")
                     self.assertEqual(words[2:4], ["--prompt", words[3]])
                     self.assertIn("https://example.com/?cmux_browser_proof=", words[3])
                     rest = words[4:]
@@ -138,11 +160,32 @@ class CloudChatProofTests(unittest.TestCase):
                         rest = rest[:2] + rest[4:]
                         folder_answer = {"mode": "copied"}
                     # No `--login`: a v2 chat runs on the Cloud model route, and the bridge never copies a login.
+                    if model_stub:
+                        self.assertEqual(rest[2:4], ["--machine", "machine-proof"])
+                        self.assertIn("--no-model-login", rest)
+                        rest = rest[:2] + rest[4:]
+                        rest.remove("--no-model-login")
                     self.assertEqual(rest, ["--agent", agent, "--title", "proof-test", "--no-github-login", "--wait",
                                             "--timeout", "600", "--json"])
                     chats.append({"thread_id": "thread-proof", "machine_id": "machine-proof", "title": "proof-test"})
                     value = {"thread_id": "thread-proof", "machine_id": "machine-proof", "reply": answer,
                              "stages": {"machine_ms": 1, "turn_ms": 2}, **({"folder": folder_answer} if folder_answer else {})}
+                elif words[1] == "exec":
+                    self.assertTrue(fixture["exists"])
+                    self.assertEqual(words[2:6], ["--machine", "machine-proof", "--json", "--"])
+                    shell = words[-1]
+                    if shell == 'printf %s "$HOME"':
+                        stdout = "/home/cmux"
+                    elif shell == proof_model_stub.LOG_COMMAND:
+                        bearer = proof_model_stub.bearer(not codex, stub_codex_auth if codex else stub_claude_token)
+                        stdout = json.dumps({"method": "POST", "step": 0, "cred_sha256": hashlib.sha256(bearer.encode()).hexdigest()})
+                    elif "stub-ready" in shell:
+                        fixture["installed"] = True
+                        stdout = "stub-ready 4321"
+                    else:
+                        self.assertTrue(fixture["installed"])
+                        stdout = "@@stub-kept"
+                    value = {"exit_code": 0, "stdout": stdout, "stderr": ""}
                 elif words[1] == "events":
                     self.assertEqual(words[2:], ["thread-proof", "--raw", "--json"])
                     start_words = next(words for words in reversed(calls) if words[1:2] == ["start-chat"])
@@ -157,6 +200,9 @@ class CloudChatProofTests(unittest.TestCase):
                 elif words[1:] == ["doctor", "--json"]:
                     # Cloud v2's own sign-in read (no token in its answer): what a shipped build names its user by.
                     value = {"signed_in": signed_in, "user_id": "stack-user-1", "team_id": "team-1"}
+                elif words[1:3] == ["machines", "list"]:
+                    value = {"machines": [{"machine_id": "machine-other", "name": "another-run"}] + (
+                        [{"machine_id": "machine-proof", "name": "proof-test"}] if fixture["exists"] else [])}
                 elif words[1] == "chats":
                     self.assertEqual(words[2:], ["--json"])
                     value = {"chats": chats + [{"thread_id": "t-other", "machine_id": "machine-other", "title": "another-run"}]}
@@ -180,7 +226,7 @@ class CloudChatProofTests(unittest.TestCase):
                     # launch_diagnostics (#64908) lists the app's processes when a launch never answers.
                     return subprocess.CompletedProcess(command, 1, "", "")
                 if command[0] == str(app / "Contents/Resources/bin/cmux-cloud-v2-bridge"):
-                    return bridge_run(command, env, timeout)
+                    return bridge_run(command, env, timeout, input)
                 self.assertEqual(command[0], str(app / "Contents/Resources/bin/cmux"))
                 # The token reaches the CLI on `cloud secret set`'s stdin only, never its environment or argv.
                 self.assertNotIn(claude_login_cache.TOKEN_ENV, env)
@@ -248,7 +294,7 @@ class CloudChatProofTests(unittest.TestCase):
                 elif words[:3] == ["cloud", "connect", "claude"]:
                     # The token reaches `connect` on stdin only; the gate needs this connection (not the cache).
                     self.assertIn("--token-stdin", words)
-                    self.assertEqual(input, FAKE_TOKEN)
+                    self.assertEqual(input, stub_claude_token)
                     value = {"connection": {"id": "conn-proof", "serves_cloud": True},
                              "keychain": {"service": "cmux-model-key", "account": "claude-token-0a1b2c3d"}}
                 elif words[:3] == ["cloud", "connections", "--remove"]:
@@ -285,7 +331,7 @@ class CloudChatProofTests(unittest.TestCase):
                     "--cloud-backend", backend_name, "--expected-api-origin", expected_api,
                     "--evidence", str(evidence_path)] + (["--from-folder"] if from_folder else []) \
                 + (["--grant-claude-login"] if grant else []) + (["--login", login] if login else []) \
-                + (["--cache-claude-login"] if cache else [])
+                + (["--cache-claude-login"] if cache else []) + (["--model-stub"] if model_stub else [])
             token_env = {claude_login_cache.TOKEN_ENV: FAKE_TOKEN} if cache else {}
             if codex:
                 token_env["CODEX_AUTH_JSON"] = FAKE_CODEX_AUTH
@@ -315,6 +361,9 @@ class CloudChatProofTests(unittest.TestCase):
                     patch.object(claude_login_cache, "probe", return_value=("ok", "HTTP 200")), \
                     patch("subprocess.Popen", side_effect=popen), \
                     patch.object(codex_chatgpt_import, "Import", FakeCodexImport), \
+                    patch.object(proof_model_stub, "codex_login", return_value=stub_codex_auth), \
+                    patch.object(proof_model_stub, "claude_login", return_value=stub_claude_token), \
+                    patch.object(proof_model_stub, "start_check_stub", return_value=(Mock(), "http://127.0.0.1:12345", "")), \
                     patch("time.monotonic", side_effect=lambda: clock), \
                     patch("time.sleep", side_effect=sleep), patch("os.kill", side_effect=kill), \
                     contextlib.redirect_stdout(io.StringIO()):
@@ -330,7 +379,7 @@ class CloudChatProofTests(unittest.TestCase):
             if codex:
                 # The import ran once, before the launch, on the job's Codex login, and was cleared after the quit.
                 self.assertEqual(len(FakeCodexImport.made), 1)
-                self.assertEqual(FakeCodexImport.made[0].prepared[1], FAKE_CODEX_AUTH)
+                self.assertEqual(FakeCodexImport.made[0].prepared[1], stub_codex_auth)
                 self.assertEqual(FakeCodexImport.made[0].cleared, True)
                 if not imported:
                     self.assertEqual(launch.call_count, 0, "A refused import fails before the app launches")
@@ -339,9 +388,11 @@ class CloudChatProofTests(unittest.TestCase):
                 expected_launch += ["--env", f"ACPMUX_HOME={FAKE_CODEX_HOME}"]
             else:
                 self.assertEqual(FakeCodexImport.made, [], "A Claude proof imports no Codex login")
-                self.assertEqual(len(claude_homes), 1, "The CLI calls and the launch read one acpmux home")
+                self.assertEqual(len(claude_homes), 1, evidence_path.read_text())
                 home = next(iter(claude_homes))
                 expected_launch += ["--env", f"ACPMUX_HOME={home}"]
+                if model_stub and cache:
+                    expected_launch += ["--env", f"{proof_model_stub.CHECK_BASE_ENV}=http://127.0.0.1:12345"]
                 self.assertFalse(Path(home).exists(), "The proof removes its acpmux home")
             if grant or codex:
                 self.assertEqual(len(configs), 1, "The CLI and the launch read one scratch cmux.json")
@@ -370,6 +421,32 @@ class CloudChatProofTests(unittest.TestCase):
             self.assertEqual(stored, {}, "The proof removes every cached login it stored")
             return stopped.exception.code, json.loads(evidence_path.read_text()), calls
 
+    def test_model_fixture_is_ready_before_auth_checked_chat_for_each_backend_and_agent(self):
+        for backend in ("staging", "prod"):
+            for agent in ("claude", "codex"):
+                with self.subTest(backend=backend, agent=agent):
+                    code, evidence, calls = self.run_proof(backend_name=backend, agent=agent, model_stub=True,
+                                                           cache=agent == "claude", grant=agent == "claude")
+                    self.assertEqual(code, 0, evidence)
+                    self.assertEqual(evidence["machine_cleanup"], "killed")
+                    starts = [c for c in calls if c[:2] == ["bridge", "start-chat"]]
+                    self.assertEqual(len(starts), 1, "no unauthenticated holder chat")
+                    self.assertIn("--prompt", starts[0])
+                    self.assertLess(calls.index(["bridge", "machine_create"]), calls.index(starts[0]))
+
+    def test_fixture_auth_refusal_stops_before_chat(self):
+        code, evidence, calls = self.run_proof(agent="codex", model_stub=True, fixture_failure=True)
+        self.assertNotEqual(code, 0)
+        self.assertFalse(any(c[:2] == ["bridge", "start-chat"] for c in calls))
+        self.assertIn("not_signed_in", json.dumps(evidence))
+
+    def test_cancelled_fixture_without_chat_is_cleaned_by_exact_name(self):
+        code, evidence, calls = self.run_proof(agent="codex", model_stub=True, cut_off_fixture=True)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(evidence["machine_cleanup"], "killed")
+        self.assertFalse(any(c[:2] == ["bridge", "start-chat"] for c in calls))
+        self.assertIn(["bridge", "machines", "delete", "machine-proof", "--json"], calls)
+
     def test_browser_title_comes_from_the_completed_calls_terminal(self):
         def events(url, tool_id="browser-1", status="completed"):
             return [
@@ -381,8 +458,13 @@ class CloudChatProofTests(unittest.TestCase):
                 {"t": "tool_output", "id": tool_id, "terminalId": "term-1", "data": "Domain\r\n"},
             ]
 
+        # Cloud v2's raw chat events carry the protocol's ToolStatus (pending, running, done, failed):
+        # its machine maps ACP's "completed" to "done" (cloud-ts/apps/machine/src/agents/map.ts toolStatus).
         for tool_id, status, passed in (("browser-1", "completed", True),
+                                        ("browser-1", "done", True),
                                         ("other-1", "completed", False),
+                                        ("other-1", "done", False),
+                                        ("browser-1", "running", False),
                                         ("browser-1", "failed", False)):
             with self.subTest(tool_id=tool_id, status=status):
                 code, evidence, _ = self.run_proof(browser_events=lambda url: events(url, tool_id, status))
