@@ -45,8 +45,9 @@ function setupFromListReply(
   reply: ListReply | undefined,
   repos: readonly CloudRepo[],
 ): GitHubCloudSetupState | undefined {
-  const mode = readCloudGitHubAuthMode(reply?.github_auth_mode);
-  if (!mode) return undefined;
+  // Older Cloud hosts do not include the persisted setting in the repository response. A received
+  // response still represents a loaded status, so use the explicit first-use default in that case.
+  const mode = readCloudGitHubAuthMode(reply?.github_auth_mode) ?? "unset";
   const appConnected = reply?.app_connected === true || repos.some((repo) => repo.source === "installation");
   const localAccount = readLocalGitHubAccount(reply?.local_account);
   return {
