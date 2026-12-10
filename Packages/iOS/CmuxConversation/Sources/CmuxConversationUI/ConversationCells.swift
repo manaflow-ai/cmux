@@ -111,6 +111,12 @@ final class MessageCell: UICollectionViewCell {
         // A row scrolled on before its effect glyphs were rendered ahead
         // shows them when ready instead of typesetting them in the frame.
         textLabel.rendersEffectsOffMainThread = true
+        // A bubble's text is drawn on a background thread at commit, as the
+        // Feed's and the agent chat's rows do. Drawing its glyphs was the
+        // largest single cost of a frame that shows a screen of new rows
+        // (stack samples of a status-bar tap, 2026-12-10: 8 to 22 ms of a
+        // 28 to 48 ms frame in CoreGraphics' glyph drawing on the main thread).
+        for label in [textLabel, quoteLabel, emojiLabel] as [UILabel] { label.layer.drawsAsynchronously = true }
         emojiLabel.font = .systemFont(ofSize: ConversationTheme.emojiOnlyFontSize)
         emojiLabel.numberOfLines = 0
         footerLabel.font = ConversationTheme.footerFont
