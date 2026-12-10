@@ -55,6 +55,19 @@ struct CloudV2ToolRoutesTests {
         #expect(!marks.isMarked(plain) && marks.chat(surface: plain, browserMachine: nil) == nil)
     }
 
+    /// A surviving Cloud bridge terminal rehydrates its strip identity from process info, while an ordinary shell
+    /// remains a local terminal.
+    @Test func theMarksRehydrateOnlyCloudBridgeTerminals() {
+        let marks = CloudTerminalMarks()
+        let cloud = SurfaceID(rawValue: 6), plain = SurfaceID(rawValue: 7)
+        marks.rehydrate(cloud, from: TerminalProcessInfoRequest.Response(
+            command: "/tmp/cmux-cloud-v2-bridge term --thread thread-1",
+            foregroundExecutable: "/tmp/cmux-cloud-v2-bridge"))
+        marks.rehydrate(plain, from: TerminalProcessInfoRequest.Response(command: "/bin/zsh", foregroundExecutable: "/bin/zsh"))
+        #expect(marks.isMarked(cloud))
+        #expect(!marks.isMarked(plain))
+    }
+
     /// Ctrl-` / New Terminal (`newSurface`) from a chat's machine terminal: another terminal of the same chat.
     @Test func newTerminalFromAMachineTerminalGoesToItsChat() throws {
         let f = try Fixture()

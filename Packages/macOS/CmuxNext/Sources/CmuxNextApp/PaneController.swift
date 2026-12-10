@@ -45,6 +45,10 @@ final class PaneController: SurfacePresenter, PresentablePane {
     var pendingSelect = PendingTabSelect()
     let placements = WorkLine<ActionWorkFailure?>() // this pane's new tabs' moves into their slots, in press order: each reads its slot after the last (NewTabSlot)
     private var observation: Task<Void, Never>?
+    /// Local terminals whose process identity has been read for Cloud v2 rehydration. A plain shell is recorded too,
+    /// so a strip update cannot start the same daemon read repeatedly.
+    private var cloudTerminalReadSurfaces: Set<SurfaceID> = []
+    private var cloudTerminalReads: [SurfaceID: Task<Void, Never>] = [:]
     lazy var hoverLoad = HoverWakeGate(owner: "PaneHoverLoad") { [weak self] in if case let .tab(key) = $0 { self?.loadOnHover(key) } } // a rest on a strip tab (PaneController+Neighbors)
     /// One observation per daemon tab's strip item and focus kind (`focusPane` reads it; I1, I2).
     private lazy var tabItems = ObservedItems<TabModel, (StripTabItem, FocusTopology.Kind)>(
@@ -146,6 +150,8 @@ final class PaneController: SurfacePresenter, PresentablePane {
 
     func teardown() {
         observation?.cancel()
+        for read in cloudTerminalReads.values { read.cancel() }
+        cloudTerminalReads.removeAll()
         hoverLoad.cancel()
         tabItems.cancelAll()
         services.presentation.cancel(self); view.paintHold.cancel()
@@ -278,6 +284,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
 
     /// Daemon tab `tab`'s strip item; observed one tab at a time (`tabItems`).
     private func tabItem(_ tab: TabModel) -> StripTabItem {
+        rehydrateCloudTerminalMark(for: tab)
         let fallback = Strings.untitledTerminal
         // Terminals on another machine carry its name; browsers always run here.
         let machine = daemon.isLocal ? nil : services.machines.tabBadge(daemon.machineID)
@@ -338,6 +345,26 @@ final class PaneController: SurfacePresenter, PresentablePane {
         item.applyShellIconTheme(DesignSettings.shared.tabShellIconTheme, machineIcon: shellMachine.flatMap { services.machines.shellTabIcon(machine: $0) })
         item.agentTone = tab.userIcon == nil ? SubagentTabTitles.shared.tone(ofTab: tab.id) : nil; if let mark = SubagentTabTitles.shared.icon(ofTab: tab.id) { item.icon = TabItemMapping.subagentIcon(harness: mark.harness) }; TabItemMapping.shared.applyUserIcon(tab, to: &item, asset: IconAssetImages.shared.tabIcon(owner: daemon)); if let sub = SubagentTabTitles.shared.facts(ofTab: tab.id) { item.showSubagent(state: sub.state.rawValue, since: sub.since, model: sub.model, spins: DesignSettings.shared.statusIndicator.showsAgentWorkingOnTabs) }
         return item
+    }
+
+    /// A restored local terminal has no in-memory Cloud mark. Read the bridge identity once at the strip item's
+    /// observation boundary so its badge returns without changing ordinary terminal behavior.
+    private func rehydrateCloudTerminalMark(for tab: TabModel) {
+        guard daemon.isLocal, tab.kind == .pty, tab.remote == nil,
+              !services.agentTabs.cloudTerminals.isMarked(tab.surface),
+              !cloudTerminalReadSurfaces.contains(tab.surface), let connection = daemon.connection else { return }
+        let surface = tab.surface
+        cloudTerminalReadSurfaces.insert(surface)
+        cloudTerminalReads[surface] = Task { [weak self] in
+            let process = await connection.readProcessInfo(surface, timeout: .seconds(1))
+            guard !Task.isCancelled, let self else { return }
+            guard self.pane.tabs.contains(where: { $0.surface == surface }) else {
+                self.cloudTerminalReads.removeValue(forKey: surface)
+                return
+            }
+            self.services.agentTabs.cloudTerminals.rehydrate(surface, from: process)
+            self.cloudTerminalReads.removeValue(forKey: surface)
+        }
     }
 
     /// The page icon, favicon, throbber or globe of browser tab `key`: its live page's address, load state and favicon,

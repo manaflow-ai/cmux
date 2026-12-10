@@ -25,6 +25,14 @@ public final class CloudTerminalMarks {
         if let chat { terminalChats[surface] = chat }
     }
 
+    /// Restores the Cloud identity of a terminal that survived an app relaunch. The process info is the daemon's
+    /// source of truth for terminals opened by the Cloud v2 bridge, while a missing or ordinary shell response stays
+    /// a plain terminal.
+    public func rehydrate(_ surface: SurfaceID, from process: TerminalProcessInfoRequest.Response?) {
+        guard process?.isCloudMachineTerminal == true else { return }
+        mark(surface)
+    }
+
     /// Whether the terminal on `surface` wears the cloud.
     public func isMarked(_ surface: SurfaceID) -> Bool { surfaces.contains(surface) }
 
