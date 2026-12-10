@@ -168,14 +168,35 @@ def build_commit(api: Callable[..., object], repo: str, build: str) -> str | Non
         raise TrainError(str(error)) from error
 
 
+FEED_SOURCE = re.compile(r"sourceCommit[^>]*>\s*([0-9a-f]{40})\s*<")
+
+
+def feed_source_commit(build: str, fetch: Callable[[str], bytes | None], feed_url: str = FEED) -> str | None:
+    """The `cmux:sourceCommit` of BUILD's item in the nightly-next feed, or None."""
+    body = fetch(feed_url)
+    if not body:
+        return None
+    for item in FEED_ITEM.findall(body.decode("utf-8", "replace")):
+        version = FEED_VERSION.search(item)
+        source = FEED_SOURCE.search(item)
+        if version and version.group(1) == build and source:
+            return source.group(1)
+    return None
+
+
 def checked_verdict(api: Callable[..., object], repo: str, build: str, verdict: str, canary_run: str,
-                    now: Callable[[], str] | None = None) -> dict:
+                    now: Callable[[], str] | None = None, fetch: Callable[[str], bytes | None] | None = None) -> dict:
     """verdict_document() after checking the canary run and reading the commit."""
     if not canary_run.isdigit():
         raise TrainError(f"canary run {canary_run!r} is not a run id")
     if verdict not in VERDICTS_ALLOWED:
         raise TrainError(f"verdict {verdict!r} is not one of {', '.join(VERDICTS_ALLOWED)}")
     commit = build_commit(api, repo, build)
+    if not commit and verdict != "pass":
+        # A build published with no nightly-next run here (builds 4848082834801 on, 2026-12-10) names its
+        # source in the feed item it was published as. A fail or skip only holds the train back, so the
+        # feed is enough; a pass still needs the canary's authenticated source report below.
+        commit = feed_source_commit(build, fetch or http_get)
     if not commit and verdict != "pass":
         raise TrainError(f"build {build} has no nightly-next run in {repo}, so no commit")
     run = api(f"repos/{repo}/actions/runs/{canary_run}")

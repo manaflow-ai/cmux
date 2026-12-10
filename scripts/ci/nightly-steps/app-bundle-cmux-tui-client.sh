@@ -270,7 +270,7 @@ in_run_client() {
     echo "building the build commit's cmux-tui client set here (build-cmux-tui-client.sh)" >&2
     # The same warm build as app-prefetch-pending-cmux-tui.sh in-run (tree-keyed output, its in-run profile).
     path="$(CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CMUX_TUI_IN_RUN_CODEGEN_UNITS:-256}" CARGO_PROFILE_RELEASE_LTO=off \
-      CARGO_PROFILE_RELEASE_INCREMENTAL=true CARGO_INCREMENTAL=1 RUSTC_WRAPPER= CARGO_BUILD_RUSTC_WRAPPER= \
+      CARGO_PROFILE_RELEASE_INCREMENTAL=true CARGO_INCREMENTAL=1 RUSTC_WRAPPER="$PWD/scripts/ci/nightly-steps/rustc-parallel-acpmux.sh" CARGO_BUILD_RUSTC_WRAPPER="$PWD/scripts/ci/nightly-steps/rustc-parallel-acpmux.sh" \
       bash scripts/cmux-next/build-cmux-tui-client.sh --print-path | tail -n 1)" || return 1
   fi
   [[ -x "$path" ]] || return 1

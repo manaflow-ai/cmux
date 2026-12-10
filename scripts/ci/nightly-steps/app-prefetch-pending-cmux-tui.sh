@@ -52,15 +52,18 @@ case "${1:-}" in
     # (cmux_tui_tree_key.py: the crate dirs, Cargo.lock, the toolchain) in cmux-tui/target/client-local/<key>,
     # which the warm builder keeps (warm-checkout.sh), so a tree built once compiles nothing again. A changed
     # tree rebuilds in the persistent cmux-tui/target/client-app with the in-run profile: LTO off, 256 codegen
-    # units on the giant crates, incremental on (the rustc wrapper off, since a wrapper turns incremental off),
+    # units on the giant crates, incremental on (no sccache, which turns incremental off),
     # the same every run so no crate refingerprints.
     # Leo, 2026-12-10: "this should just incrementally rebuild and be able to have a warm thing". One idle
     # Linux host (96 cores, load 20-37), ba2183c843d9 then e79216fb3834 (26 of 920 crates changed):
     # thin LTO, 16 units, wrapper on: cold 616 s, changed 580 s (the cmux-tui link 113 s); this profile: cold
     # 547 s, changed 393 s (the link under 7 s); unchanged 0-1 s either way. lld gained nothing (448 s), and
     # acpmux (one crate, 1M lines) is now 363 s of the changed build (cargo build --timings).
+    # rustc-parallel-acpmux.sh compiles acpmux alone with rustc's parallel frontend (-Zthreads=8, non-incremental)
+    # and passes every other crate through. One 30-core Mac, the same pair, 24 jobs, load 12-15: changed 326 s -> 239 s
+    # (acpmux 298 s -> 196 s). CMUX_TUI_ACPMUX_THREADS=0 turns it off.
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CMUX_TUI_IN_RUN_CODEGEN_UNITS:-256}" CARGO_PROFILE_RELEASE_LTO=off \
-      CARGO_PROFILE_RELEASE_INCREMENTAL=true CARGO_INCREMENTAL=1 RUSTC_WRAPPER= CARGO_BUILD_RUSTC_WRAPPER= \
+      CARGO_PROFILE_RELEASE_INCREMENTAL=true CARGO_INCREMENTAL=1 RUSTC_WRAPPER="$PWD/scripts/ci/nightly-steps/rustc-parallel-acpmux.sh" CARGO_BUILD_RUSTC_WRAPPER="$PWD/scripts/ci/nightly-steps/rustc-parallel-acpmux.sh" \
       nice -n 10 bash scripts/cmux-next/build-cmux-tui-client.sh --print-path >"$out.part"
     mv "$out.part" "$out"
     ;;

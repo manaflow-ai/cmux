@@ -550,7 +550,10 @@ def prepare_incremental(workspace: Path, runner_state: Path, identity: str, key:
         note = f'adopted the DerivedData of another toolchain or path{"; " + note if note else ""}'
     mode, why = ('clean', reason) if reason else ('incremental', f'{state["since_clean"]} since the last clean build'
                                                               + (f'; {note}: Xcode rebuilds what it reaches' if note else ''))
-    log_build(runner_state, mode, why, head, note)
+    if not flagged():
+        # nightly-next-one's Release build always takes the one-job host build root (prepare-host logs that build);
+        # this per-runner tree is only its fallback, so it is no build of its own to count.
+        log_build(runner_state, mode, why, head, note)
     return mode, why
 
 
@@ -660,7 +663,14 @@ def prepare(workspace: Path, home: Path, runner: str, track: str, toolchain: str
             remove(derived)
     if incremental:
         mode, why = incremental
-        print(f'NEXT Release build: {mode} DerivedData ({why}) in {runner_state / identity}')
+        if flagged():
+            # Not the Release build's DerivedData: the build takes the one-job host build root, whose
+            # `NEXT Release build:` line (prepare-host) follows. Run 48480828372 printed this tree's first use as
+            # "NEXT Release build: clean DerivedData (no earlier build on this builder)" beside an incremental host-root build.
+            print(f'NEXT fallback DerivedData (used only when the host build root cannot be taken): {mode} ({why}) '
+                  f'in {runner_state / identity}')
+        else:
+            print(f'NEXT Release build: {mode} DerivedData ({why}) in {runner_state / identity}')
         if output := os.environ.get('GITHUB_OUTPUT'):
             with open(output, 'a', encoding='utf-8') as stream:
                 stream.write(f'mode={mode}\n')
