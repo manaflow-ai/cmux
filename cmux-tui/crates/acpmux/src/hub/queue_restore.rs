@@ -202,8 +202,8 @@ impl Hub {
                             // removed before it is not its editor's (`phone_sender.rs`). An
                             // update that names none (`transfer_out.rs`) keeps it.
                             if let Some(sender) = e.msg.get(phone_sender::KEY) {
-                                q.msg[phone_sender::KEY] = sender.clone();
-                                q.msg[EDITED_AT] = json!(e.at);
+                                crate::surge_triage::set_key(&mut q.msg, phone_sender::KEY, sender.clone());
+                                crate::surge_triage::set_key(&mut q.msg, EDITED_AT, json!(e.at));
                             }
                             if let Some(meta) =
                                 q.msg.get_mut("_meta").and_then(Value::as_object_mut)

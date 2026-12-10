@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/ci/tests/run-webviews-tests-retry.test.sh: on a contended fleet worker (cmuxs-Mac-mini-3,
+# scripts/ci/tests/run-webviews-tests-retry.test.sh: on a contended fleet worker (a fleet mini,
 # step 7a7920f90018502137c79111) 47 webviews files failed or timed out beside their neighbours, on
 # bun's 5 s test default, and each one tried passed alone on the same worker. run-webviews-tests.sh
 # gives every test a 30 s default (CMUX_WEB_TEST_TIMEOUT_MS) and reruns a failed or timed-out file
