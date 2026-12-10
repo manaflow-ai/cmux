@@ -9,16 +9,32 @@ export type ModelOption = {
   favorite?: boolean;
 };
 
+export const DEFAULT_DEMO_MODEL: ModelOption = {
+  id: "gpt-6.3-astra",
+  name: "GPT-6.3 Astra",
+  provider: "openai",
+  favorite: true,
+};
+
+export const TOUR_SWITCH_MODEL: ModelOption = {
+  id: "fable-5.2",
+  name: "Fable 5.2",
+  provider: "claude",
+  favorite: true,
+};
+
 export const MODEL_CATALOG: ModelOption[] = [
   { id: "opus-5.5", name: "Opus 5.5", provider: "claude", favorite: true },
-  { id: "fable-5.2", name: "Fable 5.2", provider: "claude", favorite: true },
+  TOUR_SWITCH_MODEL,
   { id: "sonnet-5.5", name: "Sonnet 5.5", provider: "claude", favorite: true },
   { id: "haiku-5.5", name: "Haiku 5.5", provider: "claude" },
   { id: "fable-5.1", name: "Fable 5.1", provider: "claude" },
   { id: "fable-5", name: "Fable 5", provider: "claude" },
   { id: "opus-5", name: "Opus 5", provider: "claude" },
-  { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", provider: "openai", favorite: true },
-  { id: "gpt-6.1-sol-fast", name: "GPT-6.1 Sol Fast", provider: "openai" },
+  DEFAULT_DEMO_MODEL,
+  { id: "gpt-6.3-sol", name: "GPT-6.3 Sol", provider: "openai" },
+  { id: "gpt-6.3-luna", name: "GPT-6.3 Luna", provider: "openai" },
+  { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", provider: "openai" },
   { id: "gpt-6-astra", name: "GPT-6 Astra", provider: "openai", favorite: true },
   { id: "gpt-6-luna", name: "GPT-6 Luna", provider: "openai" },
   { id: "gpt-5.6-sol", name: "GPT-5.6 Sol", provider: "openai" },
@@ -178,7 +194,7 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
     title: "Fix rate limiter race",
     kind: "split",
     chatTabTitle: "Fix rate limiter race",
-    modelId: "opus-5.5",
+    modelId: DEFAULT_DEMO_MODEL.id,
     reasoning: "Medium",
     browserTab: "github-pr",
     diffTitle: "git diff",

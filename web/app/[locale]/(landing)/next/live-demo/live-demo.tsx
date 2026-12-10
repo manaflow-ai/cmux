@@ -11,10 +11,12 @@ import {
   type PaletteSubpage,
 } from "./command-palette";
 import {
+  DEFAULT_DEMO_MODEL,
   INITIAL_WORKSPACES,
   MACHINES,
   MODEL_CATALOG,
   PROJECTS,
+  TOUR_SWITCH_MODEL,
   type DemoWorkspace,
   type ModelOption,
   type PermissionMode,
@@ -541,9 +543,10 @@ export function LiveDemo({ label }: { label: string }) {
   const [backgroundId, setBackgroundId] = useState<DemoBackgroundId>(DEFAULT_BACKGROUND);
   const [previewBackgroundId, setPreviewBackgroundId] = useState<DemoBackgroundId | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
-  const [selectedModel, setSelectedModel] = useState<ModelOption>(MODEL_CATALOG[0]);
+  const [selectedModel, setSelectedModel] = useState<ModelOption>(DEFAULT_DEMO_MODEL);
   const [reasoning, setReasoning] = useState<ReasoningLevel>("Medium");
   const [fastMode, setFastMode] = useState<boolean>(false);
+  const modelPrefs = useRef(new Map<string, { reasoning: ReasoningLevel; fast: boolean }>());
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("bypass");
   const [projectIdx, setProjectIdx] = useState<number>(0);
   const [machineIdx, setMachineIdx] = useState<number>(0);
@@ -636,6 +639,9 @@ export function LiveDemo({ label }: { label: string }) {
     setWorkspaces((prev) => [prev[0], newWs, ...prev.slice(1)]);
     setLayouts((prev) => ({ ...prev, [id]: createWorkspaceLayout(newWs) }));
     setActiveId(id);
+    setSelectedModel(DEFAULT_DEMO_MODEL);
+    setReasoning("Medium");
+    setFastMode(false);
   }, []);
 
   const clearTourTransient = useCallback(() => {
@@ -682,7 +688,7 @@ export function LiveDemo({ label }: { label: string }) {
         "Audit webhook retries",
         createAuditMessages(startedAt),
         undefined,
-        "openai",
+        TOUR_SWITCH_MODEL.provider,
       );
       nextLayouts[ws.id] = {
         id: `pane-nt-${ws.id}`,
@@ -714,9 +720,9 @@ export function LiveDemo({ label }: { label: string }) {
         ? createChiefSpawnedItems(TOUR_CHIEF_PROMPT)
         : INITIAL_CHIEF_ITEMS,
     );
-    const sol = MODEL_CATALOG.find((m) => m.id === "gpt-6.1-sol") ?? MODEL_CATALOG[0];
-    setSelectedModel(chapterIdx >= 2 ? sol : MODEL_CATALOG[0]);
+    setSelectedModel(chapterIdx >= 2 ? TOUR_SWITCH_MODEL : DEFAULT_DEMO_MODEL);
     setReasoning(chapterIdx >= 2 ? "High" : "Medium");
+    setFastMode(false);
 
     const activeByChapter = [
       "greeting",
@@ -795,7 +801,7 @@ export function LiveDemo({ label }: { label: string }) {
           "Audit webhook retries",
           createAuditMessages(startedAt),
           undefined,
-          "openai",
+          TOUR_SWITCH_MODEL.provider,
         );
         setWorkspaces((prev) =>
           prev.map((w) => (w.id === TOUR_CUSTOM_WS_ID ? { ...w, status: "spinner" } : w)),
@@ -1146,10 +1152,10 @@ export function LiveDemo({ label }: { label: string }) {
   const attentionPaneId =
     !isChief && workspaces.find((w) => w.id === activeId)?.status === "dot" ? `pane-term-${activeId}` : null;
 
-  /** Saves the model or reasoning picked in the active workspace onto that workspace. */
-  const rememberWorkspaceModel = (pick: { modelId?: string; reasoning?: ReasoningLevel }) => {
+  /** Keeps the selected model when a visitor switches workspaces. */
+  const rememberWorkspaceModel = (modelId: string) => {
     if (isChief) return;
-    setWorkspaces((prev) => prev.map((w) => (w.id === activeId ? { ...w, ...pick } : w)));
+    setWorkspaces((prev) => prev.map((w) => (w.id === activeId ? { ...w, modelId } : w)));
   };
 
   const handleSelectWorkspace = (id: string) => {
@@ -1171,14 +1177,18 @@ export function LiveDemo({ label }: { label: string }) {
     // attention ring until it is focused, so land on the chat beside it.
     const ringPane = targetWs?.status === "dot" && layouts[id] ? findPane(layouts[id], `pane-term-${id}`) : null;
     setFocusedPaneId(ringPane ? `pane-chat-${id}` : `pane-term-${id}`);
-    if (targetWs?.modelId) {
-      const found = MODEL_CATALOG.find((m) => m.id === targetWs.modelId);
-      if (found) setSelectedModel(found);
-      if (targetWs.reasoning) setReasoning(targetWs.reasoning);
-    }
+    const model = MODEL_CATALOG.find((m) => m.id === targetWs?.modelId) ?? DEFAULT_DEMO_MODEL;
+    selectComposerModel(model, targetWs?.reasoning);
     // Blue dots are unread indicators. One whose terminal can show the ring stays until that pane is
     // focused; any other is read on opening. Persistent workspace colors stay either way.
     if (!ringPane) markWorkspaceRead(id);
+  }
+
+  function selectComposerModel(model: ModelOption, fallback: ReasoningLevel = "Medium") {
+    const prefs = modelPrefs.current.get(model.id);
+    setSelectedModel(model);
+    setReasoning(prefs?.reasoning ?? fallback);
+    setFastMode(prefs?.fast ?? false);
   }
 
   const { drag: effectiveDrag, target: effectiveDropTarget } = pickDrag(activeDrag, dropTarget, tourDrag);
@@ -1249,9 +1259,9 @@ export function LiveDemo({ label }: { label: string }) {
     onCloseModelPicker: () => setModelPickerPaneId(null),
     onSelectModel: (m) => {
       stopTourOnInteract();
-      setSelectedModel(m);
+      selectComposerModel(m);
       // The workspace remembers the pick, so leaving and coming back keeps it (as in the app).
-      rememberWorkspaceModel({ modelId: m.id });
+      rememberWorkspaceModel(m.id);
       if (modelPickerPaneId) {
         mutateActiveLayout((l) => {
           const targetTabId = findPane(l, modelPickerPaneId)?.activeTabId;
@@ -1264,12 +1274,13 @@ export function LiveDemo({ label }: { label: string }) {
     },
     onSelectReasoning: (r) => {
       stopTourOnInteract();
+      modelPrefs.current.set(selectedModel.id, { reasoning: r, fast: fastMode });
       setReasoning(r);
-      rememberWorkspaceModel({ reasoning: r });
     },
     onToggleFast: () => {
       stopTourOnInteract();
-      setFastMode((f) => !f);
+      modelPrefs.current.set(selectedModel.id, { reasoning, fast: !fastMode });
+      setFastMode(!fastMode);
     },
     onSendChatMessage: (paneId, _tabId, text) => {
       stopTourOnInteract();

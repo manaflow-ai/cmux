@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { DemoBackgroundId } from "./command-palette";
-import type { ProviderId, ReasoningLevel } from "./interactive-data";
+import { TOUR_SWITCH_MODEL, type ProviderId, type ReasoningLevel } from "./interactive-data";
+import { TOUR_CHIEF_PROMPT } from "./tour-helpers";
 import {
   CAMERA_REST,
   INITIAL_CURSOR,
@@ -24,7 +25,7 @@ export const TOUR_CHAPTERS: TourChapter[] = [
   {
     id: "chief",
     label: "Chief",
-    caption: "Message Chief to spin up a Claude Opus agent in a new workspace",
+    caption: "Message Chief to spin up a GPT-6.3 Astra agent in a new workspace",
   },
   {
     id: "models",
@@ -129,7 +130,7 @@ async function runChiefChapter(ctx: StepCtx): Promise<boolean> {
     return false;
   }
 
-  const prompt = "send an opus agent to summarize our last merged PRs";
+  const prompt = TOUR_CHIEF_PROMPT;
   if (!(await ctx.typeText(prompt, (s) => ctx.driver.setChiefDraft(s), 26))) return false;
   if (!(await ctx.sleep(220))) return false;
 
@@ -194,9 +195,9 @@ async function runModelsChapter(ctx: StepCtx): Promise<boolean> {
 
   if (
     !(await ctx.clickAt(
-      "[data-tour='mp-provider-openai']",
+      "[data-tour='mp-provider-claude']",
       [500, 488],
-      () => ctx.driver.setTourProvider("openai"),
+      () => ctx.driver.setTourProvider(TOUR_SWITCH_MODEL.provider),
       { durationMs: 420 },
     ))
   ) {
@@ -206,9 +207,9 @@ async function runModelsChapter(ctx: StepCtx): Promise<boolean> {
 
   if (
     !(await ctx.clickAt(
-      "[data-tour='mp-model-gpt-6.1-sol']",
+      `[data-tour='mp-model-${TOUR_SWITCH_MODEL.id}']`,
       [624, 440],
-      () => ctx.driver.pickModel("gpt-6.1-sol"),
+      () => ctx.driver.pickModel(TOUR_SWITCH_MODEL.id),
       { durationMs: 360 },
     ))
   ) {

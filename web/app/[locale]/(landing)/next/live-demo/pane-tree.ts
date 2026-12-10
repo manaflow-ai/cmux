@@ -1,4 +1,5 @@
 import {
+  DEFAULT_DEMO_MODEL,
   GLASS_DIFF_LINES,
   MODEL_CATALOG,
   PRIME_DIFF_LINES,
@@ -122,7 +123,7 @@ export function createWorkspaceLayout(ws: DemoWorkspace): LayoutNode {
   }
 
   const wsProvider =
-    MODEL_CATALOG.find((m) => m.id === ws.modelId)?.provider ?? "claude";
+    MODEL_CATALOG.find((m) => m.id === ws.modelId)?.provider ?? DEFAULT_DEMO_MODEL.provider;
   const chatTab = createChatTabItem(ws.chatTabTitle, ws.messages, `chat-${ws.id}`, wsProvider);
   const ghTab = createBrowserTabItem("github-pr", `br-gh-${ws.id}`);
   const xTab = createBrowserTabItem("x-home", `br-x-${ws.id}`);
