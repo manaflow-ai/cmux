@@ -268,19 +268,23 @@ def jobs_text() -> dict[str, str]:
 
 
 class Wiring(unittest.TestCase):
-    """The workflow jobs, their routes and the script agree with each other."""
+    """The two jobs, their routes and the script agree with each other."""
 
     def setUp(self) -> None:
         self.jobs = jobs_text()
 
-    def test_workflow_jobs(self) -> None:
-        self.assertEqual(set(self.jobs), {"ci-infra-overlay", "billing", "ios-billing"})
+    def test_two_jobs(self) -> None:
+        # Two runner jobs only: every job a pull request starts costs a runner. ci-infra-overlay is the
+        # reusable call (#78543) that lays cmux-infra's scripts at ci-stable (RFD 0284); it is the only extra.
+        self.assertEqual(set(self.jobs), {"billing", "ios-billing", "ci-infra-overlay"})
 
     def test_routing_is_tested_with_the_ci_overlay(self) -> None:
         billing = self.jobs["billing"]
         self.assertIn("    needs: ci-infra-overlay\n", billing)
-        self.assertLess(billing.index("- name: Lay ci-stable scripts/ci"),
-                        billing.index("- name: Test the lane's routing and selection"))
+        self.assertLess(
+            billing.index("- name: Lay ci-stable scripts/ci"),
+            billing.index("- name: Test the lane's routing and selection"),
+        )
 
     def test_route_outputs_match_the_script(self) -> None:
         outputs = set(re.findall(r"^      ([a-z_]+): \$\{\{ steps\.route\.outputs\.\1 \}\}",
