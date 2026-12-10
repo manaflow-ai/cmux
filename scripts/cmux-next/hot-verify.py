@@ -165,8 +165,9 @@ RULES_SPARSE = ["/scripts/ci/", "/scripts/cmux-next/", "/cmux-tui/Cargo.toml", "
 RULES_KEEP = 2
 # A head's webviews checkout for a dev server: everything but the large folders no bundle imports (as
 # hot-apply.py's web key), then the inputs web-bundle-key.py names outside them.
-# Of cmux-tui/crates/, the crate bun install builds to wasm (webviews/scripts/gen-github-refs-wasm.mjs): without it
-# the look died at ENOENT and githubRefs.wasm.ts never existed (cmux#78138, 2026-12-10).
+# Of cmux-tui/crates/, the crate bun install builds to wasm (webviews/scripts/gen-github-refs-wasm.mjs, from the crate
+# and cmux-tui/'s root files alone): without it the look died at ENOENT and githubRefs.wasm.ts never existed
+# (cmux#78138, 2026-12-10).
 WEB_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/cmux-tui/crates/", "/cmux-tui/crates/cmux-github-refs/",
               "!/ghostty/", "!/ghostty-next/"]
 # Bounds, in seconds.

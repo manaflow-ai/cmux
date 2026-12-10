@@ -1641,6 +1641,14 @@ class WebTreeCratesTest(unittest.TestCase):
             self.assertFalse((tree / "cmux-tui/crates/unrelated").exists(), "the other crates stay out")
 
 
+    def test_the_generator_builds_the_crate_from_the_look_trees_files(self):
+        # The crate alone is not enough when the generator builds through the cmux-tui workspace: cargo loads every
+        # member manifest (~240 crates the look's tree leaves out) and the wasm is never written (cmux#79800 review).
+        gen = (HERE.parents[2] / "webviews" / "scripts" / "gen-github-refs-wasm.mjs").read_text()
+        self.assertNotRegex(gen, r"""["']--manifest-path["']\s*,\s*join\(\s*tui\s*,\s*["']Cargo\.toml["']\s*\)""",
+                            "gen-github-refs-wasm.mjs builds through the workspace manifest a look's tree cannot load")
+
+
 class RecycledCheckoutTest(unittest.TestCase):
     """rules_root and web_checkout move an existing worktree to the new commit instead of writing a new tree: fseventsd
     counts every file a fresh checkout writes (2026-12-01)."""
