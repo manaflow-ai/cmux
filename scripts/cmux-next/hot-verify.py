@@ -254,6 +254,24 @@ def why_failed(output: str, most: int = 300) -> str:
     return " | ".join(reversed(kept))[:most] if kept else text[-most:]
 
 
+def hot_apply_why(done: subprocess.CompletedProcess, most: int = 400) -> str:
+    """Why a hot-apply.py run failed: the `error` of the receipt it prints as stdout's last line (with any part
+    its rollback could not put back), else why_failed of its output. hot-apply prints only its phase timings on
+    stderr, so `why_failed(stderr or stdout)` kept just "hot-apply: apply 39.8 s: fetch 32.2, ..." and hid the
+    reason: cmux#77484's two looks (2026-12-09) failed on the rust part with nothing else said."""
+    receipt: dict = {}
+    with contextlib.suppress(ValueError, IndexError):
+        receipt = json.loads((done.stdout or "").strip().splitlines()[-1])
+    said = str(receipt.get("error") or "").strip() if isinstance(receipt, dict) else ""
+    if said:
+        stuck = [part for part, step in (receipt.get("rollback") or {}).items()
+                 if isinstance(step, dict) and not step.get("ok")]
+        if stuck:
+            said += f" (rollback left {', '.join(stuck)} not put back)"
+        return said[:most]
+    return why_failed(done.stderr or done.stdout, most) or f"exited {done.returncode} and printed nothing"
+
+
 def why_exited(done: subprocess.CompletedProcess, most: int = 300) -> str:
     """Why a step failed, never empty: its own words (why_failed of stderr, else stdout), else its exit status and
     that it printed nothing (an empty "web-overlay.sh server --local:" said nothing at all, 2026-11-22)."""
@@ -1935,10 +1953,10 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-def fetch_json(url: str) -> dict | None:
+def fetch_json(url: str, timeout: float = 60) -> dict | None:
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cmux-hot-verify"}),
-                                    timeout=60) as answer:
+                                    timeout=timeout) as answer:
             data = json.loads(answer.read())
     except (urllib.error.URLError, OSError, ValueError):
         return None
@@ -2184,12 +2202,42 @@ def tree_source_key(tree: Path, script: Path) -> str | None:
     return key
 
 
+# How long the head's published key may take to answer before the tree is hashed instead.
+HEAD_KEY_SECONDS = 3
+
+
+def head_web_key(tree: Path) -> str | None:
+    """The web source key CI published for TREE's HEAD commit (cmux-next-web-bundle-publish.yml writes
+    head/<sha>.json after it publishes a pushed commit's bundles), in one bounded fetch, when TREE is that commit
+    with no edit (clean_tree_identity) and no toolchain override; else None. web-bundle-key.py --source took 6 s
+    and 11 s for two landed feat-cmux-next commits on a Mac (2026-12-07), against the 5 s a dev build has
+    end to end (goal team-dev-build-is-swap)."""
+    if os.environ.get("CMUX_WEB_BUN_VERSION") or os.environ.get("CMUX_WEB_NODE_VERSION"):
+        return None
+    if clean_tree_identity(tree) is None:
+        return None
+    try:
+        head = git(tree, "rev-parse", "--verify", "HEAD^{commit}")
+    except (Usage, LookError, OSError, subprocess.SubprocessError):
+        return None
+    if not SHA.fullmatch(head):
+        return None
+    value = fetch_json(f"{WEB_BASE}/head/{head}.json", timeout=HEAD_KEY_SECONDS)
+    key = str((value or {}).get("key"))
+    return key if (value or {}).get("head") == head and re.fullmatch(r"[0-9a-f]{64}", key) else None
+
+
 def tree_web_key(tree: Path) -> str | None:
     """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
-    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None."""
+    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None.
+    A clean checkout of a commit CI published reads its key from head/<sha>.json instead (head_web_key): that
+    pointer is written only after the bundles are."""
     script = tree / "scripts/cmux-next/web-bundle-key.py"
     if not script.is_file():
         return None
+    published = head_web_key(tree)
+    if published:
+        return published
     key = tree_source_key(tree, script)
     if key is None:
         return None
@@ -2350,8 +2398,7 @@ def apply_ffi_baseline(rules: Path, planned: dict, side: Side) -> dict:
     env = {**os.environ, "CMUX_HOT_APPLY_STATE_DIR": str(side.dir() / "hot-apply")}
     done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
-        raise LookError(f"hot-apply.py apply --parts ffi exited {done.returncode}: "
-                        f"{why_failed(done.stderr or done.stdout, 400)}")
+        raise LookError(f"hot-apply.py apply --parts ffi exited {done.returncode}: {hot_apply_why(done)}")
     receipt = {}
     with contextlib.suppress(ValueError, IndexError):
         receipt = json.loads(done.stdout.strip().splitlines()[-1])
@@ -2497,8 +2544,7 @@ def run_hot_apply_rust(argv: list[str], side: Side, how: str) -> dict:
     env = {**os.environ, "CMUX_HOT_APPLY_STATE_DIR": str(side.dir() / "hot-apply")}
     done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
-        raise LookError(f"hot-apply.py apply --parts rust exited {done.returncode}: "
-                        f"{why_failed(done.stderr or done.stdout, 400)}")
+        raise LookError(f"hot-apply.py apply --parts rust exited {done.returncode}: {hot_apply_why(done)}")
     receipt = {}
     with contextlib.suppress(ValueError, IndexError):
         receipt = json.loads(done.stdout.strip().splitlines()[-1])

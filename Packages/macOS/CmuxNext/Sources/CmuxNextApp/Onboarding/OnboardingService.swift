@@ -46,12 +46,14 @@ final class OnboardingService {
     /// UserDefaults for `FirstLaunchOnboarding` (injectable for tests; defaults to `.standard`).
     var firstLaunchDefaults: UserDefaults = .standard
     let opticalScalerRegistry = OpticalScalerRegistry()
-    weak var immersivePinnedController: WindowController?
+    weak var immersivePinnedController: WindowController?; var immersiveDedicatedWindowID: String?; var immersiveDedicatedSpaceID: ProfileID?; weak var immersivePreviousUserWindow: NSWindow?
     var immersiveCursorDemo = AgentCursorDemo()
     /// The browser-data import offer on the first browser tab of a launch.
     private(set) lazy var browserImportOffer = BrowserImportOfferService(services: services)
     /// Background-discovered local folders offered by new agent tabs.
-    private(set) var projectFolders: [String] = []
+    private var classicProjectFolders = ClassicProjectFolders()
+    var projectFolders: [String] { classicProjectFolders.folders }
+    var classicFolderDefaults: UserDefaults? { get { classicProjectFolders.defaults } set { classicProjectFolders.defaults = newValue } }
     private var projectScanTask: Task<Void, Never>?
     /// Follows `browser.import.enabled` (``BrowserImportGate``).
     private var importSettingFollow: Task<Void, Never>?
@@ -113,7 +115,7 @@ final class OnboardingService {
                 return scan.run().map(\.id)
             }.value
             guard let self else { return }
-            addProjectFolders(agent + (classicFolderDefaults?.stringArray(forKey: Self.classicFoldersKey) ?? []))
+            classicProjectFolders.addScanned(agent)
         }
         presenter.makeModel = { [weak self] step in
             self.map { OnboardingModel(services: AppOnboardingServices(owner: $0), step: step, choices: $0.firstRunChoices) }
@@ -121,29 +123,8 @@ final class OnboardingService {
         presenter.onWindowClose = { [weak self] in if let self, let page = pageLeftForSignIn { pageLeftForSignIn = nil; _ = TopPages.show(page, services: services) } }
     }
 
-    var classicFolderDefaults: UserDefaults?
-    private static let classicFoldersKey = "classicImportedProjectFolders"
-
     /// Remember local project suggestions from the accepted plan in NEXT's defaults.
-    func rememberClassicFolders(in plan: ClassicMigrationPlan) {
-        let folders = plan.workspaces.filter { $0.remote == nil && $0.cloudVM == nil }.flatMap { workspace in
-            [workspace.workingDirectory] + workspace.layout.tabs.compactMap(\.workingDirectory)
-        }
-        guard !folders.isEmpty else { return }
-        var seen = Set<String>()
-        let saved = classicFolderDefaults?.stringArray(forKey: Self.classicFoldersKey) ?? []
-        let combined = (saved + folders).filter { seen.insert($0).inserted }
-        classicFolderDefaults?.set(combined, forKey: Self.classicFoldersKey)
-        addProjectFolders(combined)
-    }
-
-    private func addProjectFolders(_ folders: [String]) {
-        var seen = Set(projectFolders)
-        projectFolders += folders.compactMap { path in
-            let normalized = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
-            return seen.insert(normalized).inserted ? normalized : nil
-        }
-    }
+    func rememberClassicFolders(in plan: ClassicMigrationPlan) { classicProjectFolders.remember(in: plan) }
 
     /// Follows `browser.import.enabled` from `settings` (`AppServices.settings`).
     func followImportSetting(_ settings: SettingsController) {
@@ -248,9 +229,14 @@ final class OnboardingService {
             if showDevBar { existing.state.showDevBar = true }; existing.state.isSignedInToCmux = services.cloud.isSignedIn
             existing.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha); return
         }
+        let recorded = Set(firstLaunchDefaults.stringArray(forKey: ImmersiveDemoWorkspaceTracker.demoWorkspacesKey) ?? [])
+        let hasExistingSetup = services.windows.controllers.count > 1 || launchFirstWorkspaceID == nil || immersiveFinishedThisLaunch || services.windows.previousLaunch != nil || services.machines.local.store.profiles.count > 1 || services.machines.allWorkspaces.contains { $0.0.id != launchFirstWorkspaceID && !recorded.contains($0.0.id) }
+        immersivePreviousUserWindow = hasExistingSetup ? (services.windows.active?.window ?? services.windows.controllers.first { !services.windows.isIncognito(window: $0.state.id) }?.window) : nil
+        immersiveDedicatedWindowID = hasExistingSetup ? UUID().uuidString.lowercased() : nil; immersiveDedicatedSpaceID = nil
+        if hasExistingSetup { immersivePinnedController = nil }
         let host = ImmersiveOnboardingHostImpl(adapter: self, opticalRegistry: opticalScalerRegistry, defaults: firstLaunchDefaults)
         let controller = ImmersiveOnboardingController(host: host, opticalRegistry: opticalScalerRegistry, showDevBar: showDevBar)
-        controller.keepsAppWindowFrame = launchFirstWorkspaceID == nil || immersiveFinishedThisLaunch // only a new person's first window takes the walk's own size
+        controller.keepsAppWindowFrame = hasExistingSetup // only a new person's first window takes the walk's own size
         immersiveHost = host; immersiveController = controller; immersiveFlagsUnsubscribe?()
         immersiveFlagsUnsubscribe = controller.state.bindRuntimeFeatureFlags(
             read: { [weak self] in self.map { OnboardingFeatureFlags(pricingWall: $0.services.featureFlags.peekBool(.onboardingPricingWall), mobileQR: $0.services.featureFlags.peekBool(.onboardingMobileQR), cloud: $0.services.featureFlags.peekBool(.onboardingCloud)) } ?? OnboardingFeatureFlags() },
@@ -293,14 +279,16 @@ final class OnboardingService {
     }
 
     func immersiveOnboardingDidFinish(completed: Bool) {
-        FirstLaunchOnboarding(defaults: firstLaunchDefaults).markFinished()
-        immersiveFinishedThisLaunch = true
+        FirstLaunchOnboarding(defaults: firstLaunchDefaults).markFinished(); immersiveFinishedThisLaunch = true
         immersiveFlagsUnsubscribe?(); immersiveFlagsUnsubscribe = nil
+        let cleanupSpace = immersiveDedicatedSpaceID
+        immersiveDedicatedWindowID = nil; immersiveDedicatedSpaceID = nil; immersivePinnedController = nil; immersivePreviousUserWindow = nil
         immersiveController = nil; immersiveHost = nil
-        let waiters = immersiveFinishWaiters
-        immersiveFinishWaiters.removeAll()
-        for waiter in waiters { waiter.resume() }
-        _ = completed
+        if let space = cleanupSpace {
+            let windows = services.windows
+            if let conn = services.machines.local.connection { Task { _ = try? await conn.deleteProfile(space, moveTo: nil); windows.spaceInstances.assign(space, to: nil) } } else { windows.spaceInstances.assign(space, to: nil) } // task-owner: one-shot cleanup of temporary onboarding space on exit
+        }
+        let waiters = immersiveFinishWaiters; immersiveFinishWaiters.removeAll(); for waiter in waiters { waiter.resume() }; _ = completed
     }
 }
 
