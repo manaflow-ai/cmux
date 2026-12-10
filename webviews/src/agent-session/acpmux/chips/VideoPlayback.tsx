@@ -52,6 +52,9 @@ function snapshotOf(video: HTMLVideoElement | undefined): VideoSnapshot {
   };
 }
 
+/// The viewer row's Play button id, unique while a viewer is open (one at a time).
+export const VIEWER_PLAY_ID = "cv-viewer-play";
+
 /// The lead of `videos`, followed through its rate, loop, play state and position.
 function useVideoState(videos: () => HTMLVideoElement[]): VideoSnapshot {
   const [snapshot, setSnapshot] = useState<VideoSnapshot>(NO_VIDEO);
@@ -87,9 +90,6 @@ function useVideoState(videos: () => HTMLVideoElement[]): VideoSnapshot {
 /// viewer). The scrub seeks on a click or a drag; Left and Right on it move a frame's worth of the
 /// range's step (the dialog's own Left and Right move five seconds). `videos` changes identity when
 /// its elements do.
-/// The viewer row's Play button id, unique while a viewer is open (one at a time).
-export const VIEWER_PLAY_ID = "cv-viewer-play";
-
 export function PlaybackBar({ videos, transport = false }: { videos: () => HTMLVideoElement[]; transport?: boolean }) {
   const t = useT();
   const state = useVideoState(videos);
