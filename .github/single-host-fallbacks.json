@@ -374,11 +374,11 @@
       "after_minutes": 5
     },
     "CMUX_TUI_NIGHTLY_RUNNER": {
-      "fallback": "unset by default, so the tree workflow's nightly jobs take the cmux-gcp-nightly-x64 pool label; a rerun attempt takes cmux-linux",
+      "fallback": "unset by default, so the tree workflow's nightly jobs take the cmux-need-xl pool label; a rerun attempt takes cmux-linux",
       "after_minutes": 5
     },
     "CMUX_TUI_PUBLISH_RUNNER": {
-      "fallback": "unset by default, so publish falls through to CMUX_TUI_NIGHTLY_RUNNER and then the cmux-gcp-nightly-x64 pool label; a rerun attempt takes cmux-linux",
+      "fallback": "unset by default, so publish falls through to CMUX_TUI_NIGHTLY_RUNNER and then the cmux-need-xl pool label; a rerun attempt takes cmux-linux",
       "after_minutes": 5
     }
   },
