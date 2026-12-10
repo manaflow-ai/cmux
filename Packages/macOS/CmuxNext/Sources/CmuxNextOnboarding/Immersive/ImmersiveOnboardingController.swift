@@ -32,6 +32,7 @@ public final class ImmersiveOnboardingController {
     private var savedAppWindowMovableByBg: Bool?
     private var savedAppWindowResizable: Bool?
     private var savedAppWindowCollectionBehavior: NSWindow.CollectionBehavior?
+    private var savedAppWindowFullScreen: Bool? // the lock leaves native full screen; exit goes back (ImmersiveWindowHome)
     /// Screen and frame lock so Mission Control, Spaces, multi-monitor drags, external window
     /// managers (Rectangle/Magnet/Raycast), and macOS tiling shortcuts cannot displace onboarding.
     weak var lockedStageScreen: NSScreen?
@@ -496,7 +497,9 @@ public final class ImmersiveOnboardingController {
             if let appWindow = self.featuredAppWindow {
                 appWindow.alphaValue = 1
                 FocusRoute(.person, "immersive onboarding exit restore").makeKey(appWindow, front: true)
+                if ImmersiveWindowHome.reentersFullScreen(wasFullScreen: self.savedAppWindowFullScreen, isFullScreen: appWindow.styleMask.contains(.fullScreen)) { appWindow.toggleFullScreen(nil) }
             }
+            self.savedAppWindowFullScreen = nil
 
             // Preserve the full `.finale` chord + concert-hall reverb ring-out when completed, even
             // after `onboardingDidFinish` releases `ImmersiveOnboardingController`.
@@ -1687,6 +1690,7 @@ public final class ImmersiveOnboardingController {
         if savedAppWindowMovableByBg == nil { savedAppWindowMovableByBg = appWindow.isMovableByWindowBackground }
         if savedAppWindowResizable == nil { savedAppWindowResizable = appWindow.styleMask.contains(.resizable) }
         if savedAppWindowCollectionBehavior == nil { savedAppWindowCollectionBehavior = appWindow.collectionBehavior }
+        if savedAppWindowFullScreen == nil { savedAppWindowFullScreen = appWindow.styleMask.contains(.fullScreen) }
 
         appWindow.isMovable = false
         appWindow.isMovableByWindowBackground = false
@@ -1700,6 +1704,8 @@ public final class ImmersiveOnboardingController {
     }
 
     private func finalRestoredAppFrame(for appWindow: NSWindow, completed: Bool) -> NSRect {
+        if !completed || keepsAppWindowFrame, let saved = savedAppWindowFrame,
+           let home = ImmersiveWindowHome.frame(saved: saved, displays: NSScreen.screens.map(\.frame)) { return home }
         let screen = resolveLockedStageScreen() ?? appWindow.screen
         let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         var visible = screen?.visibleFrame ?? screenFrame
@@ -3025,7 +3031,7 @@ private final class OmnibarCoachmarkCardNSView: NSView {
         let cardY: CGFloat = 12
         let cardRect = CGRect(x: cardX, y: cardY, width: cardW, height: cardH)
         bubbleLayer.frame = bounds
-        bubbleLayer.path = Self.bubblePath(in: cardRect, cornerRadius: 13, caretWidth: 14, caretHeight: 7)
+        bubbleLayer.path = CoachmarkBubblePath.path(in: cardRect, cornerRadius: 13, caretWidth: 14, caretHeight: 7)
 
         titleLabel.sizeToFit()
         subtitleLabel.sizeToFit()
@@ -3037,27 +3043,5 @@ private final class OmnibarCoachmarkCardNSView: NSView {
         let btnH: CGFloat = 28
         actionButton.frame = NSRect(x: cardRect.maxX - 16 - btnW, y: cardY + 7 + (cardH - 7 - btnH) * 0.5, width: btnW, height: btnH)
         actionButton.layer?.cornerRadius = btnH * 0.5 // radius-allow: full-pill onboarding coachmark CTA
-    }
-
-    private static func bubblePath(in rect: CGRect, cornerRadius: CGFloat, caretWidth: CGFloat, caretHeight: CGFloat) -> CGPath {
-        let r = min(cornerRadius, min(rect.width, rect.height - caretHeight) * 0.5)
-        let top = rect.minY + caretHeight
-        let midX = rect.midX
-        let halfCaret = caretWidth * 0.5
-        let path = CGMutablePath()
-        path.move(to: CGPoint(x: rect.minX + r, y: top))
-        path.addLine(to: CGPoint(x: midX - halfCaret, y: top))
-        path.addLine(to: CGPoint(x: midX, y: rect.minY))
-        path.addLine(to: CGPoint(x: midX + halfCaret, y: top))
-        path.addLine(to: CGPoint(x: rect.maxX - r, y: top))
-        path.addArc(center: CGPoint(x: rect.maxX - r, y: top + r), radius: r, startAngle: -.pi * 0.5, endAngle: 0, clockwise: false)
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
-        path.addArc(center: CGPoint(x: rect.maxX - r, y: rect.maxY - r), radius: r, startAngle: 0, endAngle: .pi * 0.5, clockwise: false)
-        path.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
-        path.addArc(center: CGPoint(x: rect.minX + r, y: rect.maxY - r), radius: r, startAngle: .pi * 0.5, endAngle: .pi, clockwise: false)
-        path.addLine(to: CGPoint(x: rect.minX, y: top + r))
-        path.addArc(center: CGPoint(x: rect.minX + r, y: top + r), radius: r, startAngle: .pi, endAngle: .pi * 1.5, clockwise: false)
-        path.closeSubpath()
-        return path
     }
 }

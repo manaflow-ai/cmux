@@ -24,6 +24,20 @@ nonisolated enum HandoffPlacementMath {
     static func screenIndex(of bounds: CGRect, in screens: [CGRect]) -> Int? {
         screens.firstIndex { $0.contains(CGPoint(x: bounds.midX, y: bounds.midY)) }
     }
+
+    /// The index of the window at `origin` (window-list top-left) among `positions`, nil when none sits there:
+    /// the hand-off moves only the window it saw, never another of the app's windows in its place.
+    static func windowIndex(at origin: CGPoint, in positions: [CGPoint?]) -> Int? {
+        positions.firstIndex { $0.map { abs($0.x - origin.x) < 2 && abs($0.y - origin.y) < 2 } ?? false }
+    }
+}
+
+/// Another app's window the hand-off moved: its pid, where it was, and where it went. It goes back to `from`
+/// when the hand-off ends, unless the person moved it meanwhile (it is no longer at `to`).
+nonisolated struct HandoffMovedWindow: Equatable, Sendable {
+    let pid: pid_t
+    let from: CGPoint
+    let to: CGPoint
 }
 
 /// Finds the hand-off's window (System Settings', or the front window of the app that took the
@@ -33,12 +47,17 @@ nonisolated enum HandoffPlacementMath {
 enum HandoffWindowMover {
     enum Outcome: Equatable {
         case placed(OnboardingHandoffPlacement)
+        /// Moved onto onboarding's display; it goes back when the hand-off ends.
+        case moved(HandoffMovedWindow)
         /// On this other display and not movable.
         case other(NSScreen)
 
         var value: OnboardingHandoffPlacement {
-            if case .placed(let placement) = self { return placement }
-            return .otherDisplay
+            switch self {
+            case .placed(let placement): placement
+            case .moved: .moved
+            case .other: .otherDisplay
+            }
         }
     }
 
@@ -83,7 +102,9 @@ enum HandoffWindowMover {
         guard let target = HandoffPlacementMath.destination(for: match.bounds, screen: rect(screen.frame), visible: rect(screen.visibleFrame)) else {
             return .placed(.sameDisplay)
         }
-        if match.pid > 0, AXIsProcessTrusted(), await HandoffWindowAX.move(pid: match.pid, from: match.bounds, to: target) { return .placed(.moved) }
+        if match.pid > 0, AXIsProcessTrusted(), await HandoffWindowAX.move(pid: match.pid, from: match.bounds.origin, to: target) {
+            return .moved(HandoffMovedWindow(pid: match.pid, from: match.bounds.origin, to: target))
+        }
         let screens = NSScreen.screens
         guard let index = HandoffPlacementMath.screenIndex(of: match.bounds, in: screens.map { rect($0.frame) }) else {
             return .placed(.otherDisplay)
@@ -108,18 +129,23 @@ nonisolated enum HandoffWindowAX {
         return nil
     }
 
-    /// Sets the AX position of `pid`'s window at `bounds` (its first window when none matches).
-    @concurrent static func move(pid: pid_t, from bounds: CGRect, to target: CGPoint) async -> Bool {
+    /// Sets the AX position of `pid`'s window at `origin` to `target`; false when no window of it is there.
+    @concurrent static func move(pid: pid_t, from origin: CGPoint, to target: CGPoint) async -> Bool {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.5)
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
-              let windows = value as? [AXUIElement], !windows.isEmpty else { return false }
-        let window = windows.first { position(of: $0).map { abs($0.x - bounds.minX) < 2 && abs($0.y - bounds.minY) < 2 } ?? false }
-            ?? windows[0]
+              let windows = value as? [AXUIElement],
+              let index = HandoffPlacementMath.windowIndex(at: origin, in: windows.map(position(of:))) else { return false }
+        let window = windows[index]
         var point = target
         guard let axValue = AXValueCreate(.cgPoint, &point) else { return false }
         return AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, axValue) == .success
+    }
+
+    /// Puts a moved window back where it was, if it still sits where the hand-off put it.
+    @concurrent static func moveBack(_ moved: HandoffMovedWindow) async {
+        _ = await move(pid: moved.pid, from: moved.to, to: moved.from)
     }
 
     private static func position(of window: AXUIElement) -> CGPoint? {

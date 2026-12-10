@@ -277,13 +277,13 @@ final class OnboardingService {
             showImmersiveOnboarding(showDevBar: services.environment.immersiveOnboardingDevBar)
         }
         immersivePostRestoreTask?.cancel(); immersivePostRestoreTask = Task {
-            await untilImmersiveOnboardingFinished(); await ImmersiveTourSettingsStore(defaults: firstLaunchDefaults).restorePending(into: services.settings)
-            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
-            prior.reselect(now: windowSelections(), exists: { services.workspace(id: $0) != nil }) { window, id in if let shown = services.windows.controllers.first(where: { $0.state.id == window }) { services.windows.select(id, in: shown.state) } }
+            await untilImmersiveOnboardingFinished(); reselect(prior); await ImmersiveTourSettingsStore(defaults: firstLaunchDefaults).restorePending(into: services.settings); let made = Set(services.machines.allWorkspaces.map(\.0.id)) // reselect first: the walk covered every window, no later choice yet
+            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace); reselect(prior, from: { $0.map { !made.contains($0) } ?? false }) // only off a workspace the migration made
             await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
         }
     }
     private func windowSelections() -> [(window: String, workspace: String?)] { services.windows.controllers.map { (window: $0.state.id, workspace: $0.state.workspaceID) } }
+    private func reselect(_ prior: ImmersivePriorSelection, from: (String?) -> Bool = { _ in true }) { prior.reselect(now: windowSelections(), exists: { services.workspace(id: $0) != nil }, from: from) { window, id in if let shown = services.windows.controllers.first(where: { $0.state.id == window }) { services.windows.select(id, in: shown.state) } } }
 
     /// Suspends until the currently presented immersive onboarding finishes or is dismissed;
     /// returns immediately if none is presented or it already finished this launch.
