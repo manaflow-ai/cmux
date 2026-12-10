@@ -754,14 +754,13 @@ impl SignalingClient {
             // The writer waits on the queue, not on the socket: stop it, so
             // it releases the socket's write half.
             pinger.close();
-            *shared.closed.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason.clone());
-            let sessions: Vec<_> = shared
-                .sessions
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .drain()
-                .map(|(_, tx)| tx)
-                .collect();
+            // Hold `sessions` while marking the socket closed so a concurrent
+            // `subscribe()` cannot check an open socket and insert afterward.
+            let sessions: Vec<_> = {
+                let mut sessions = shared.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+                *shared.closed.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason.clone());
+                sessions.drain().map(|(_, tx)| tx).collect()
+            };
             for tx in sessions {
                 let _ = tx.send(SessionEvent::Disconnected);
             }
@@ -859,10 +858,12 @@ impl SignalingClient {
     /// returned receiver.
     pub fn subscribe(&self, session_id: &str) -> mpsc::UnboundedReceiver<SessionEvent> {
         let (tx, rx) = mpsc::unbounded_channel();
-        if self.closed_reason().is_some() {
+        let mut sessions = self.shared.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.shared.closed.lock().unwrap_or_else(PoisonError::into_inner).is_some() {
             let _ = tx.send(SessionEvent::Disconnected);
+        } else {
+            sessions.insert(session_id.to_owned(), tx);
         }
-        self.shared.sessions.lock().unwrap_or_else(PoisonError::into_inner).insert(session_id.to_owned(), tx);
         rx
     }
 
@@ -1163,6 +1164,21 @@ mod tests {
         shared.dispatch_text("pong", &incoming);
         assert_eq!(shared.pings_unanswered.load(std::sync::atomic::Ordering::Relaxed), 0);
         assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn subscribing_after_close_does_not_retain_a_dead_session() {
+        let (shared, _events) = shared_for_test();
+        *shared.closed.lock().unwrap() = Some("signaling socket closed".to_owned());
+        let client = super::SignalingClient {
+            shared: Arc::new(shared),
+            incoming: Arc::new(tokio::sync::Mutex::new(mpsc::unbounded_channel().1)),
+            mailbox: Arc::new(tokio::sync::Mutex::new(mpsc::unbounded_channel().1)),
+        };
+
+        let mut events = client.subscribe("closed-session");
+        assert!(matches!(events.try_recv(), Ok(SessionEvent::Disconnected)));
+        assert!(client.shared.sessions.lock().unwrap().is_empty());
     }
 
     use super::*;
