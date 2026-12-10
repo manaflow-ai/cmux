@@ -330,7 +330,17 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         DebugWorkspaceSwitch.mark(self, "sidebar")
         // Catch up parked workspace theme/background before unhiding its view, so no stale color shows on switch.
         services.themes.contentDidShow(controller)
-        root.show(controller.contentView); controller.layoutView.releaseHeldAttention { [hold = root.paintHold, view = controller.contentView] release in hold.kept.map { $0 !== view && hold.afterHold(of: $0, release) } ?? false } // never on the kept workspace
+        root.show(controller.contentView)
+        controller.layoutView.releaseHeldAttention { [hold = root.paintHold, view = controller.contentView] release in
+            if let kept = hold.kept, kept !== view {
+                return hold.afterHold(of: kept, release)
+            }
+            // A cold workspace has no outgoing view for PanePaintHold to keep. Wait for the
+            // incoming workspace's first visible frame so its attention ring cannot land on the
+            // old (or clear) picture during the generic after-frame release.
+            view.whenFirstPainted(release)
+            return true
+        }
         DebugWorkspaceSwitch.mark(self, "root")
         arrangeOnScreen() // with `sidebar.multiView`, the workspaces shown beside it
         // Only the room's own views (sidebar, titlebar, backdrop) run their theme hook and blend; content never blends.
