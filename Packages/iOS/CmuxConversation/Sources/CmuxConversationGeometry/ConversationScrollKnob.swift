@@ -455,6 +455,15 @@ public struct ConversationScrollKnobModel: Sendable {
                 if abs(change) > 0.01, let kept = weights[seq] { weights[seq] = max(0, kept + change) }
             }
         }
+        // A page nobody had landed above the oldest message known: that message was measured as
+        // the transcript's first row, with what the transcript draws above its first row (a
+        // date), and is measured again now that it has its neighbour. The conversation grew in
+        // this layout, so the indicator may move.
+        if previous.isUsable, let wasFirst = previous.seqs.first, let first = next.seqs.first, first < wasFirst,
+           let old, wasFirst == old.lowerBound, weights[wasFirst] != nil {
+            let index = next.index(from: wasFirst)
+            if index < next.seqs.count, next.seqs[index] == wasFirst { weights[wasFirst] = next.height(index..<index + 1) }
+        }
         var before: Int?
         for (index, seq) in next.seqs.enumerated() {
             if old?.contains(seq) != true {
@@ -561,11 +570,17 @@ public struct ConversationScrollKnobModel: Sendable {
     /// `anchored`: the weight above the content's `y`.
     private func weight(above y: CGFloat) -> CGFloat {
         let count = window.seqs.count
-        if y <= window.start { return lead }
+        if y <= window.start {
+            // Above the oldest row held (the row that says a page is loading): point for point
+            // into the messages known above it, so the page that lands there finds the screen
+            // where it was.
+            return above > 0 ? max(0, lead - (window.start - y)) : lead
+        }
         let bottom = window.ends[count - 1]
         if y >= bottom {
-            // Under the newest message the content counts point for point.
-            return marks[count - 1] + (below == 0 ? min(y - bottom, tail) : 0)
+            // Under the newest row held the content counts point for point: into the
+            // conversation's own end, or into the messages known below.
+            return marks[count - 1] + min(y - bottom, below == 0 ? tail : trail)
         }
         var low = 0, high = count - 1
         while low < high {

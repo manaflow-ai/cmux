@@ -82,18 +82,24 @@ class ChiefScrollKnobCase: ChiefBenchCase {
         XCTAssertGreaterThan(abs(ours[0] - system[0]), 5, "far up, the app's place \(ours[0]) is not the place in the rows held \(system[0])")
     }
 
+    /// 44 pages up (the phone knows 2,200 messages), the jump back to the newest message (the
+    /// window holds the newest page again), then real flings up through the pages known, down
+    /// again, a rest and a flash. Returns each look's result.
     @MainActor
-    func tour(mode: String) throws {
+    func tour(mode: String) throws -> [[String: Any]] {
         defer { app?.terminate() }
+        var results: [[String: Any]] = []
         for look in ["light", "dark"] {
             try launch(fresh: true, history: 6_000, appearance: look, environment: Self.probe,
                        arguments: ["-devswitch.conversation.knob", mode])
             send("open")
             pause(2)
             send("deep", ["pages": 44], timeout: 120)
+            send("bottom")
+            pause(2)
             send("begin", ["name": "tour-\(mode)-\(look)", "trace": true])
-            for towardOlder in [false, true, false] {
-                for _ in 0..<6 {
+            for (towardOlder, flings) in [(true, 14), (false, 8)] {
+                for _ in 0..<flings {
                     fling(towardOlder: towardOlder)
                     pause(0.35)
                 }
@@ -105,10 +111,11 @@ class ChiefScrollKnobCase: ChiefBenchCase {
             pause(2.5)
             send("end")
             shot("tour-\(mode)-\(look)")
-            _ = try finish("knob-tour-\(mode)-\(look)")
+            results.append(try finish("knob-tour-\(mode)-\(look)"))
             app.terminate()
             removeChannel()
         }
+        return results
     }
 
     // MARK: Judging
@@ -203,45 +210,55 @@ final class ChiefScrollKnobUITests: ChiefScrollKnobCase {
         judge(result, still: ["knob-rest-up", "knob-rest-down"])
     }
 
-    /// The app's bar is the system's bar: in a conversation held whole (400 messages), where
-    /// the system's place is right, both are drawn in the same place, the same size, from the
-    /// newest message to the first, light and dark.
+    /// The app's bar is the system's bar: in a conversation held whole, where the system's
+    /// place is right, both are drawn in the same place, the same size, from the first message
+    /// to the newest, light and dark; in a short conversation (a long bar) and a long one (the
+    /// shortest bar). Both are there a moment after a flash and gone after it.
     @MainActor
     func testTheBarIsTheSystemsBar() throws {
         defer { app?.terminate() }
-        for look in ["light", "dark"] {
-            try launch(fresh: true, history: 400, appearance: look)
+        for (look, history, stops, step) in [("light", 400, 13, 4.3), ("dark", 400, 13, 4.3), ("light", 40, 6, 1.1), ("dark", 40, 6, 1.1)] {
+            try launch(fresh: true, history: history, appearance: look)
             send("open")
             pause(2.5)
-            var compared = 0
-            for stop in 0..<13 {
+            // Every message in memory: no page lands between two readings.
+            send("deep", ["pages": history / 50 + 2], timeout: 60)
+            send("scroll", ["screens": -1_000, "times": 1])
+            pause(1)
+            let whole = try XCTUnwrap(state(), "the runner's state")
+            XCTAssertEqual(whole["messages"] as? Int, history, "\(look), \(history): the conversation is held whole (state \(whole))")
+            var lines: [String] = []
+            for stop in 0..<stops {
                 send("knob", ["mode": "system"])
                 send("flash")
-                send("wait", ["ms": 250])
-                let system = try XCTUnwrap(state()?["knobSystem"] as? [Double], "\(look), stop \(stop): UIKit's indicator (state \(state() ?? [:]))")
-                if stop == 0 || stop == 5 { shot("bar-system-\(look)-\(stop)") }
+                send("wait", ["ms": 650])
+                let system = try XCTUnwrap(state()?["knobSystem"] as? [Double], "\(look), \(history), stop \(stop): UIKit's indicator (state \(state() ?? [:]))")
+                if stop == 0 || stop == stops / 2 { shot("bar-system-\(look)-\(history)-\(stop)") }
                 send("knob", ["mode": "app"])
                 send("flash")
-                send("wait", ["ms": 250])
-                let own = try XCTUnwrap(state()?["knobOwn"] as? [Double], "\(look), stop \(stop): the app's indicator (state \(state() ?? [:]))")
-                if stop == 0 || stop == 5 { shot("bar-app-\(look)-\(stop)") }
-                let now = state() ?? [:]
-                print("CMUX_CHIEF_KNOB_BAR \(look) \(stop) system=\(system) own=\(own) scroll=\(now["knobScroll"] ?? "-") track=\(now["knobTrack"] ?? "-")")
-                XCTAssertGreaterThan(own[4], 0.9, "\(look), stop \(stop): the app's bar shows after a flash (alpha \(own[4]))")
+                send("wait", ["ms": 650])
+                let now = try XCTUnwrap(state(), "the runner's state")
+                let own = try XCTUnwrap(now["knobOwn"] as? [Double], "\(look), \(history), stop \(stop): the app's indicator (state \(now))")
+                if stop == 0 || stop == stops / 2 { shot("bar-app-\(look)-\(history)-\(stop)") }
+                lines.append("\(look) \(history) \(stop) system=\(system) own=\(own) scroll=\(now["knobScroll"] ?? "-") track=\(now["knobTrack"] ?? "-")")
+                XCTAssertGreaterThan(system[4], 0.9, "\(look), \(history), stop \(stop): the system's bar shows 0.65 s into a flash (alpha \(system[4]))")
+                XCTAssertGreaterThan(own[4], 0.9, "\(look), \(history), stop \(stop): the app's bar shows 0.65 s into a flash (alpha \(own[4]))")
                 for (index, edge) in ["left", "top", "width", "height"].enumerated() {
-                    XCTAssertEqual(own[index], system[index], accuracy: 0.5,
-                                   "\(look), stop \(stop): the app's bar \(edge) \(own[index]) against the system's \(system[index]) (app \(own), system \(system))")
+                    XCTAssertEqual(own[index], system[index], accuracy: Self.bar,
+                                   "\(look), \(history), stop \(stop): the app's bar \(edge) \(own[index]) against the system's \(system[index]) (app \(own), system \(system))")
                 }
-                compared += 1
-                // Toward the first message: the last stops rest on it.
-                send("scroll", ["screens": stop < 10 ? -4.3 : -1_000, "times": 1])
+                // Toward the newest message: the last stops rest on it.
+                send("scroll", ["screens": stop < stops - 3 ? step : 1_000, "times": 1])
                 pause(0.6)
             }
-            XCTAssertEqual(compared, 13)
-            // A moment after the scroll rests it is gone, as the system's is.
-            send("wait", ["ms": 1600])
+            let attachment = XCTAttachment(string: lines.joined(separator: "\n"))
+            attachment.name = "chief-knob-bars-\(look)-\(history)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            // A flash is over 1.5 s after it began, as the system's is.
+            send("wait", ["ms": 1500])
             let rested = try XCTUnwrap(state(), "the runner's state")
-            XCTAssertLessThan((rested["knobOwn"] as? [Double])?[4] ?? 0, 0.05, "\(look): the bar goes after the scroll rests (state \(rested))")
+            XCTAssertLessThan((rested["knobOwn"] as? [Double])?[4] ?? 0, 0.05, "\(look), \(history): the bar goes after its flash (state \(rested))")
             app.terminate()
             removeChannel()
         }
@@ -365,17 +382,23 @@ final class ChiefScrollKnobDeepUITests: ChiefScrollKnobCase {
 
 /// Recordings of each indicator (`video`).
 final class ChiefScrollKnobTourUITests: ChiefScrollKnobCase {
-    /// The indicator through real flings, for the recording (`video`): 2,200 messages up, then
-    /// flings down and up while pages land and the window's far side goes, light and dark.
+    /// The indicator through real flings, recorded (`video`) and traced frame by frame, light
+    /// and dark: pages the phone knows land under the flings, and the bar goes on as if the
+    /// conversation were held whole.
     @MainActor
     func testTourOfTheAppsIndicator() throws {
-        try tour(mode: "app")
+        for result in try tour(mode: "app") {
+            judgeKnob(result, expecting: ["page-older-known"])
+        }
     }
 
     /// The same with the system's indicator (`devswitch.conversation.knob` `system`): the bar
-    /// jumps as the window moves. Nothing is asserted; the recording is the "before".
+    /// jumps as each page lands. Nothing is held to a number; the recording is the "before".
     @MainActor
     func testTourOfTheSystemsIndicator() throws {
-        try tour(mode: "system")
+        for result in try tour(mode: "system") {
+            let held = Self.knob(result, kind: "held")
+            XCTAssertGreaterThan(held.events["page-older-known"]?.top ?? 0, 5, "the system's place did not move as pages landed (\(held.events)): the recording shows nothing")
+        }
     }
 }

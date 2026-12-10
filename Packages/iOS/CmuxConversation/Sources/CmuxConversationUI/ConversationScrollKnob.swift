@@ -13,9 +13,11 @@ final class ConversationScrollIndicatorBar: UIView {}
 /// window's far side was let go or a page came back.
 ///
 /// It looks and behaves as the system's: the same bar on the same track (the scroll view's
-/// indicator insets, `ScrollIndicatorEdges`), shown while a finger scrolls or the scroll coasts,
-/// gone a moment after it rests, wider under a finger that holds it, and dragged to scroll. A
-/// drag past the rows held scrolls to their edge, and goes on as pages land.
+/// indicator insets, `ScrollIndicatorEdges`), on whole pixels, shown at once while a finger
+/// scrolls or the scroll coasts, gone a second after it rests, wider under a finger that holds
+/// it, and dragged to scroll. Its times are the system indicator's, read off it frame by frame
+/// (`ChiefScrollKnobTourUITests`). A drag past the rows held scrolls to their edge, and goes on
+/// as pages land.
 ///
 /// With VoiceOver on the system's indicator stays, as in the Workspaces list.
 @MainActor
@@ -42,6 +44,8 @@ final class ConversationScrollKnob: NSObject {
     private(set) var isShown = false
     /// A fade is waiting for its moment (`fadeLater`); a new reason to stay on screen calls it off.
     private var fadeWaits = false
+    /// How long the waiting fade takes.
+    private var fadeTakes = ConversationScrollKnob.fade
     /// A finger holds the indicator: where on it, and where its top is.
     private var drag: (grab: CGFloat, top: CGFloat)?
     var isDragged: Bool { drag != nil }
@@ -53,9 +57,15 @@ final class ConversationScrollKnob: NSObject {
     static let heldWidth: CGFloat = 7
     static let edge: CGFloat = 3
     static let reach = CGSize(width: 28, height: 10)
-    /// How long it stays after the list rests, and how long it takes to go.
-    static let rest: TimeInterval = 0.8
-    static let fade: TimeInterval = 0.3
+    /// How long it stays after the list rests, and how long it takes to go (the system's:
+    /// 1.0 s and 0.25 s).
+    static let rest: TimeInterval = 1.0
+    static let fade: TimeInterval = 0.25
+    /// A flash (`flashScrollIndicators`): how long it takes to come, how long after the flash
+    /// began it starts to go, and how long it takes to go (the system's: 0.47 s, 1.0 s, 0.47 s).
+    static let flashIn: TimeInterval = 0.47
+    static let flashStay: TimeInterval = 1.0
+    static let flashOut: TimeInterval = 0.47
     /// How long a finger rests on it before it is taken (a tap or a swipe that starts there
     /// scrolls the list as anywhere else).
     static let hold: TimeInterval = 0.15
@@ -135,7 +145,11 @@ final class ConversationScrollKnob: NSObject {
         let bounds = list.bounds
         let leftToRight = list.effectiveUserInterfaceLayoutDirection == .leftToRight
         let x = leftToRight ? bounds.maxX - track.right - Self.edge - wide : bounds.minX + track.left + Self.edge
-        return CGRect(x: x, y: bounds.minY + track.start + top, width: wide, height: length)
+        // On whole pixels of the screen, as the system's is (the list's own offset is on them).
+        let scale = max(1, list.traitCollection.displayScale)
+        let y = ((track.start + top) * scale).rounded() / scale
+        let height = drag == nil ? (length * scale).rounded() / scale : length
+        return CGRect(x: x, y: bounds.minY + y, width: wide, height: height)
     }
 
     /// After each layout pass of the list: the indicator at its place on screen. Nothing while it
@@ -154,35 +168,47 @@ final class ConversationScrollKnob: NSObject {
 
     // MARK: Showing and going
 
-    /// The list moved: shown while a finger moves it, or its coast.
+    /// The list moved: shown while a finger moves it, or its coast, and at its place for this
+    /// offset at once (the layout pass that follows places it again).
     func scrolled(byFinger: Bool) {
-        guard isOn, byFinger else { return }
-        show()
+        guard isOn else { return }
+        if byFinger { show() }
+        place()
     }
 
     /// The list came to rest: the indicator goes a moment later.
     func rested() {
         guard isOn, isShown, drag == nil else { return }
-        fadeLater()
+        fadeLater(after: Self.rest, taking: Self.fade)
     }
 
     /// Shown for a moment (`flashScrollIndicators`). False: the system's indicator is in use.
     func flash() -> Bool {
         guard isOn else { return false }
-        show()
-        if drag == nil { fadeLater() }
+        show(taking: Self.flashIn)
+        if drag == nil { fadeLater(after: Self.flashStay, taking: Self.flashOut) }
         return true
     }
 
-    private func show() {
+    /// On screen, at once (a scroll) or faded in over `taking` (a flash).
+    private func show(taking: TimeInterval = 0) {
         stay()
-        guard !isShown, barFrame() != nil else { return }
-        isShown = true
-        for view in [touch, bar] { view.isHidden = false }
-        touch.isUserInteractionEnabled = true
-        touch.alpha = 1
-        UIView.performWithoutAnimation { place() }
-        UIView.animate(withDuration: 0.1, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.bar.alpha = 1 }
+        guard barFrame() != nil else { return }
+        if !isShown {
+            isShown = true
+            for view in [touch, bar] { view.isHidden = false }
+            touch.isUserInteractionEnabled = true
+            touch.alpha = 1
+            UIView.performWithoutAnimation { place() }
+        }
+        if taking > 0 {
+            guard bar.alpha < 1 else { return }
+            UIView.animate(withDuration: taking, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.bar.alpha = 1 }
+        } else if bar.alpha < 1 || bar.layer.animationKeys()?.isEmpty == false {
+            // A fade on its way (in or out) ends here.
+            bar.layer.removeAllAnimations()
+            bar.alpha = 1
+        }
     }
 
     private func stay() {
@@ -191,10 +217,11 @@ final class ConversationScrollKnob: NSObject {
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(fadeNow), object: nil)
     }
 
-    private func fadeLater() {
+    private func fadeLater(after delay: TimeInterval, taking: TimeInterval) {
         stay()
         fadeWaits = true
-        perform(#selector(fadeNow), with: nil, afterDelay: Self.rest, inModes: [.common])
+        fadeTakes = taking
+        perform(#selector(fadeNow), with: nil, afterDelay: delay, inModes: [.common])
     }
 
     @objc private func fadeNow() {
@@ -215,7 +242,7 @@ final class ConversationScrollKnob: NSObject {
             hidden?()
             return
         }
-        UIView.animate(withDuration: Self.fade, delay: 0, options: [.beginFromCurrentState]) { self.bar.alpha = 0 } completion: { [weak self] _ in
+        UIView.animate(withDuration: fadeTakes, delay: 0, options: [.beginFromCurrentState]) { self.bar.alpha = 0 } completion: { [weak self] _ in
             guard let self, !isShown else { return }
             for view in [touch, bar] { view.isHidden = true }
             hidden?()
@@ -255,7 +282,7 @@ final class ConversationScrollKnob: NSObject {
             drag = nil
             released?()
             UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
-            fadeLater()
+            fadeLater(after: Self.rest, taking: Self.fade)
         default:
             break
         }

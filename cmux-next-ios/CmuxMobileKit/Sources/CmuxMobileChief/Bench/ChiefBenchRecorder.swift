@@ -134,6 +134,10 @@ public struct ChiefBenchKnob: Codable, Sendable {
     public var backwardMax = 0.0
     /// The most a frame's bar step differed from the step in proportion to the scroll.
     public var stepErrorMax = 0.0
+    /// Frames in which the rows moved farther than any finger or coast takes them (the bench's
+    /// own scroll to an edge of the rows held), counted apart: the same difference over them.
+    public var leapFrames = 0
+    public var leapErrorMax = 0.0
     /// The lowest and highest the bar's top went.
     public var topLow = 0.0
     public var topHigh = 0.0
@@ -278,6 +282,10 @@ final class ChiefBenchRecorder {
         phase.keptMax = max(phase.keptMax, kept())
     }
 
+    /// The farthest a finger or a coast moves the rows in one frame, with room: 60,000 pt a
+    /// second at 60 Hz. Past it the bench itself set the offset.
+    static let leap: CGFloat = 1000
+
     /// The scroll indicator in this frame against the last: still when the rows are, with the
     /// scroll when they move, and by how much each change of the window moved it.
     private func judgeKnob(_ controller: ConversationViewController, frame: ConversationBenchFrame, common: CGFloat?, into open: inout Open) {
@@ -311,9 +319,14 @@ final class ChiefBenchRecorder {
                     knob.stillLengthMax = max(knob.stillLengthMax, Double(abs(reading.length - last.length)))
                 } else if abs(common) > 0.05 {
                     // Rows moved down by `common`: the reader went that far toward older messages.
-                    knob.scrollFrames += 1
                     let expected = -common * reading.perPoint
-                    knob.stepErrorMax = max(knob.stepErrorMax, Double(abs(step - expected)))
+                    if abs(common) > Self.leap {
+                        knob.leapFrames += 1
+                        knob.leapErrorMax = max(knob.leapErrorMax, Double(abs(step - expected)))
+                    } else {
+                        knob.scrollFrames += 1
+                        knob.stepErrorMax = max(knob.stepErrorMax, Double(abs(step - expected)))
+                    }
                     if step * expected < 0, abs(step) > 0.02 {
                         knob.backward += 1
                         knob.backwardMax = max(knob.backwardMax, Double(abs(step)))

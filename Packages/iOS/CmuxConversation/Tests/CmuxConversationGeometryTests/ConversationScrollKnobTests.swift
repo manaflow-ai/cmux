@@ -290,14 +290,63 @@ import Testing
 
     @Test func aRowThatChangesAsItsNeighboursComeAndGoKeepsItsWeight() {
         var model = Model()
-        model.sync(Self.window(101...1800, newest: 1800))
-        model.sync(Self.window(101...1400, newest: 1800))
+        model.sync(Self.window(51...1800, newest: 1800))
+        // The older side goes, and the window's new first row draws a date above itself.
+        let dated: (Int) -> CGFloat = { $0 == 101 ? Self.height($0) + 29 : Self.height($0) }
         let all = model.all
-        // The page above lands, and the window's old first row gains a quote.
-        model.sync(Self.window(51...1400, newest: 1800) { $0 == 101 ? Self.height($0) + 140 : Self.height($0) })
-        var page: CGFloat = 0
-        for seq in 51...100 { page += Self.height(seq) }
-        #expect(abs(model.all - all - page) < 0.01)
+        let before = Self.bar(model, at: 900, into: 7)
+        model.sync(Self.window(101...1800, newest: 1800, height: dated))
+        #expect(abs(model.all - all) < 0.001)
+        #expect(abs(Self.bar(model, at: 900, into: 7).top - before.top) < 0.0001)
+        // The page comes back, and the row is as it was.
+        model.sync(Self.window(51...1700, newest: 1800))
+        #expect(abs(model.all - all) < 0.001)
+        #expect(abs(Self.bar(model, at: 900, into: 7).top - before.top) < 0.0001)
+    }
+
+    /// The oldest message known was measured as the transcript's first row, under the date the
+    /// transcript draws above its first row. When a page nobody had lands above it, it is
+    /// measured again: every message weighs what it measures among its neighbours, not what it
+    /// measured at a page's edge.
+    @Test func theFirstRowIsMeasuredAgainWhenANewPageLandsAboveIt() {
+        var model = Model()
+        let dated: (Int) -> (Int) -> CGFloat = { first in { $0 == first ? Self.height($0) + 29 : Self.height($0) } }
+        model.sync(Self.window(1751...1800, newest: 1800, height: dated(1751)))
+        var low = 1751
+        while low > 1001 {
+            low -= 50
+            model.sync(Self.window(low...1800, newest: 1800, height: dated(low)))
+        }
+        var content: CGFloat = 29
+        for seq in 1001...1800 { content += Self.height(seq) }
+        // 16 pages: one date, not 16.
+        #expect(abs(model.all - content) < 0.001)
+    }
+
+    /// The screen rests on the row that says an older page is loading, above the oldest row
+    /// held. The page (known) lands and the rows on screen stay where they are: the bar does
+    /// too.
+    @Test func aPageLandingUnderAScreenOnTheLoadingRowChangesNothing() {
+        var model = Model()
+        model.sync(Self.window(1...1800, newest: 1800))
+        var trimmed = Self.window(401...1800, newest: 1800)
+        // 44 pt of loading row above the oldest row held.
+        trimmed.start = 44
+        trimmed.ends = trimmed.ends.map { $0 + 44 }
+        trimmed.contentHeight += 44
+        model.sync(trimmed)
+        // The screen's top edge is 30 pt above the oldest row held.
+        let before = model.geometry(top: 14, bottom: 14 + Self.screen, track: Self.track).bar
+        var paged = Self.window(351...1800, newest: 1800)
+        paged.start = 44
+        paged.ends = paged.ends.map { $0 + 44 }
+        paged.contentHeight += 44
+        model.sync(paged)
+        // The same rows at the same place on screen: 30 pt above message 401's top.
+        let y = Self.top(of: 401, in: paged) - 30
+        let after = model.geometry(top: y, bottom: y + Self.screen, track: Self.track).bar
+        #expect(abs(after.top - before.top) < 0.0001)
+        #expect(abs(after.length - before.length) < 0.0001)
     }
 
     @Test func aDeletedMessageLeavesTheConversationShorter() {
