@@ -7,7 +7,7 @@ anyone using the machine. All of it is Rust in `cmux-tui/crates/cmux-tui/src/cli
 (`perf_doctor.rs`, `perf.rs` and `perf/`).
 
 ```sh
-cmux --app-socket "$SOCK" app perf sim --profile cosmic-gray --seconds 600 &    # load, in its own workspaces
+cmux --app-socket "$SOCK" app perf sim --profile baseline --seconds 600 &    # load, in its own workspaces
 cmux --app-socket "$SOCK" app perf doctor --seconds 20 --probe --gpu --json > before.json
 cmux --app-socket "$SOCK" app perf ab --patch SHA --probe --rollback          # doctor, hot-apply, doctor, compare
 cmux app perf compare before.json after.json
@@ -88,7 +88,7 @@ listing each step and whether it worked. `before.json` and `after.json` are doct
 `cmux app perf compare` reads them again later. Over ssh on macOS, hot-apply can't restart sessions
 (`--restart-sessions`); the daemon swap and web bundle still go in, and the summary says so.
 
-## `cmux app perf sim [--profile cosmic-gray|unreasonable] [--scale N] [--seconds N] [--build-seconds N] [--events N] [--shape FILE]`
+## `cmux app perf sim [--profile baseline|unreasonable] [--scale N] [--seconds N] [--build-seconds N] [--events N] [--shape FILE]`
 
 It needs `--app-socket` or `--socket` and refuses without one: it never picks an app for you.
 
@@ -138,7 +138,7 @@ terminals (no model runs), so the capture's agent chat tabs and `agent_sessions`
 chats. The timings, commands, burst and churn come from the built-in profile. A count the profile
 sets higher stays.
 
-The built-in `cosmic-gray` is the capture in `perf/captures/cosmic-gray-2026-11-21.json`: 213
+The built-in `baseline` is the capture in `perf/captures/baseline-2026-11-21.json`: 213
 workspaces, 217 panes, 40 streaming chats, 16 pages and no busy terminals. `unreasonable` is
 that capture times 4 (852 workspaces, 160 fake agents, 64 pages, 32 busy loops), with a
 10,000-event burst every 5 s and churn every 120 ms. `--scale N` (1 to 100) multiplies every

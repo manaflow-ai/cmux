@@ -63,7 +63,7 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// The probes stay on at most this long past the window if the CLI dies before it turns them off.
 const TTL_MARGIN_S: u64 = 60;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::cli) struct Command {
     pub seconds: u64,
     pub top: usize,
@@ -118,7 +118,14 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     };
     let probe = super::perf::probe_option(options.flag("probe"), options.value("probe-samples"))?;
     let gpu = options.flag("gpu");
-    Ok(AppCommand::PerfDoctor(Command { seconds, top, log, record, probe, gpu }))
+    Ok(AppCommand::Perf(super::perf::Command::Doctor(Command {
+        seconds,
+        top,
+        log,
+        record,
+        probe,
+        gpu,
+    })))
 }
 
 /// The opt-in log's default place.
@@ -293,10 +300,7 @@ pub(super) fn measure(
     let mut measured =
         Measured { seconds: command.seconds, top: command.top, ..Measured::default() };
 
-    measured.handover = match call("agent.chat.memory", json!({})) {
-        Ok(answer) => answer,
-        Err(transport) => return Err(transport),
-    };
+    measured.handover = call("agent.chat.memory", json!({}))?;
     let mut pids = measured.handover.as_ref().map(pids).unwrap_or_default();
     if let Ok(handover) = &measured.handover {
         measured.related = related_pids(handover, &pids);

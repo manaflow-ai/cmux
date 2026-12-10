@@ -117,6 +117,33 @@ fn step(name: &str, ok: bool, detail: Value) -> Value {
     json!({ "step": name, "ok": ok, "detail": detail })
 }
 
+/// Record the process result, rather than treating a requested operation as completed.
+pub(super) fn record_hot_apply(
+    steps: &mut Vec<Value>,
+    name: &str,
+    result: Result<(i32, String, String), String>,
+) -> bool {
+    let (code, stdout, stderr) = match result {
+        Ok(result) => result,
+        Err(error) => (1, String::new(), error),
+    };
+    let ok = code == 0;
+    let receipt = stdout.lines().rev().find_map(|line| serde_json::from_str::<Value>(line).ok());
+    steps.push(step(
+        name,
+        ok,
+        receipt.unwrap_or_else(
+            || json!({ "exit": code, "stderr": stderr.lines().rev().take(8).collect::<Vec<_>>() }),
+        ),
+    ));
+    ok
+}
+
+/// Every completed step contributes to the command's status, in every output mode.
+pub(super) fn result_status(steps: &[Value]) -> i32 {
+    i32::from(steps.iter().any(|step| step["ok"] != true))
+}
+
 pub(super) fn run(global: &GlobalArgs, args: &AbArgs) -> i32 {
     let messages = &crate::localization::catalog().app_control.perf;
     let output = global.output;
@@ -264,18 +291,7 @@ pub(super) fn run(global: &GlobalArgs, args: &AbArgs) -> i32 {
             messages.ab_applying,
             &[("sha", args.patch.clone()), ("parts", plan.parts.join(","))],
         ));
-        let (code, stdout, stderr) = match hot_apply(&repo, &apply_args) {
-            Ok(result) => result,
-            Err(error) => (1, String::new(), error),
-        };
-        applied = code == 0;
-        let receipt =
-            stdout.lines().rev().find_map(|line| serde_json::from_str::<Value>(line).ok());
-        steps.push(step(
-            "apply",
-            applied,
-            receipt.unwrap_or_else(|| json!({ "exit": code, "stderr": stderr.lines().rev().take(8).collect::<Vec<_>>() })),
-        ));
+        applied = record_hot_apply(&mut steps, "apply", hot_apply(&repo, &apply_args));
         if applied {
             progress(super::fill(
                 messages.ab_profiling,
@@ -296,22 +312,25 @@ pub(super) fn run(global: &GlobalArgs, args: &AbArgs) -> i32 {
         }
     }
 
-    if args.rollback && applied {
+    let rolled_back = if args.rollback && applied {
         let mut rollback_args =
             vec!["rollback".to_owned(), "--socket".into(), socket.display().to_string()];
         rollback_args.extend(app_args);
-        let ok = matches!(hot_apply(&repo, &rollback_args), Ok((0, _, _)));
-        steps.push(step("rollback", ok, Value::Null));
-    }
+        record_hot_apply(&mut steps, "rollback", hot_apply(&repo, &rollback_args))
+    } else {
+        false
+    };
 
+    let exit = result_status(&steps);
     let summary = json!({
         "schema": "cmux.perf.ab/1",
+        "ok": exit == 0,
         "patch": args.patch,
         "dir": dir,
         "before": before_path,
         "after": after_path,
         "applied": applied,
-        "rolled_back": args.rollback && applied,
+        "rolled_back": rolled_back,
         "steps": steps,
         "notes": notes,
         "rows": comparison.as_ref().map(|(_, rows)| rows),
@@ -332,8 +351,11 @@ pub(super) fn run(global: &GlobalArgs, args: &AbArgs) -> i32 {
                 "{}",
                 super::fill(messages.wrote, &[("path", dir.join("ab.json").display().to_string())])
             );
-            i32::from(!applied && !plan.parts.is_empty())
+            exit
         }
-        _ => super::super::super::wire::print_local_success(&summary, output),
+        _ => {
+            let printed = super::super::super::wire::print_local_success(&summary, output);
+            if printed == 0 { exit } else { printed }
+        }
     }
 }

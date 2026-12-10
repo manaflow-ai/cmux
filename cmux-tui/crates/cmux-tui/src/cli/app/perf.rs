@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{GlobalArgs, Options, UsageError};
+use super::{AppCommand, GlobalArgs, Options, UsageError, perf_doctor};
 
 mod ab;
 mod compare;
@@ -36,12 +36,18 @@ pub(super) const DEFAULT_PROBE_SAMPLES: usize = 30;
 pub(super) const MAX_PROBE_SAMPLES: usize = 500;
 /// The longest a sim's build may take before it is cut short and the run starts.
 pub(super) const DEFAULT_SIM_BUILD_SECONDS: u64 = 180;
+// timeout: bounded RPC request deadline; a slow app must not stall the perf run.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// A parsed `cmux app perf compare|ab|sim` command.
+/// A parsed `cmux app perf` command: the doctor, or the loop around it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Command {
-    Compare { before: PathBuf, after: PathBuf },
+pub(in crate::cli) enum Command {
+    /// `cmux app perf [doctor]`: runs over the app's connection (perf_doctor.rs).
+    Doctor(perf_doctor::Command),
+    Compare {
+        before: PathBuf,
+        after: PathBuf,
+    },
     Ab(AbArgs),
     Sim(SimArgs),
 }
@@ -87,6 +93,7 @@ pub(super) fn probe_option(
     samples: Option<&str>,
 ) -> Result<Option<usize>, UsageError> {
     let messages = &crate::localization::catalog().app_control.perf;
+    let enabled = probe || samples.is_some();
     let samples = match samples {
         None => DEFAULT_PROBE_SAMPLES,
         Some(text) => text
@@ -95,7 +102,7 @@ pub(super) fn probe_option(
             .filter(|n| (1..=MAX_PROBE_SAMPLES).contains(n))
             .ok_or_else(|| UsageError::new(messages.probe_samples))?,
     };
-    Ok((probe || samples != DEFAULT_PROBE_SAMPLES).then_some(samples))
+    Ok(enabled.then_some(samples))
 }
 
 fn seconds(value: Option<&str>, default: u64, max: u64) -> Result<u64, UsageError> {
@@ -137,8 +144,8 @@ pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
                 rollback: options.flag("rollback"),
                 seconds: seconds(
                     options.value("seconds"),
-                    super::perf_doctor::DEFAULT_SECONDS,
-                    super::perf_doctor::MAX_SECONDS,
+                    perf_doctor::DEFAULT_SECONDS,
+                    perf_doctor::MAX_SECONDS,
                 )?,
                 probe: probe_option(options.flag("probe"), options.value("probe-samples"))?,
                 out_dir: options.value("out-dir").map(PathBuf::from),
@@ -191,9 +198,36 @@ pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
     }
 }
 
-/// Runs a parsed `cmux app perf compare|ab|sim`; the exit code.
+/// `cmux app perf ...`: `compare`, `ab` and `sim` here; anything else is the doctor's.
+pub(super) fn parse_app(rest: &[String]) -> Result<AppCommand, UsageError> {
+    match rest.get(1).map(String::as_str) {
+        Some("compare" | "ab" | "sim") => Ok(AppCommand::Perf(parse(&rest[1..])?)),
+        _ => perf_doctor::parse(rest),
+    }
+}
+
+impl Command {
+    /// Runs without the app's connection: everything but the doctor opens its own, or none.
+    pub(super) fn local(&self) -> bool {
+        !matches!(self, Command::Doctor(_))
+    }
+}
+
+/// The doctor over `stream`; the rest never needs it.
+pub(super) fn run_on(global: &GlobalArgs, stream: &mut UnixStream, command: &Command) -> i32 {
+    match command {
+        Command::Doctor(doctor) => perf_doctor::run(global, stream, doctor),
+        _ => run(global, command),
+    }
+}
+
+/// Runs a parsed `cmux app perf` command; the exit code. The doctor connects first.
 pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     match command {
+        Command::Doctor(doctor) => match super::connect_command(global) {
+            Ok(mut stream) => perf_doctor::run(global, &mut stream, doctor),
+            Err(error) => super::super::wire::print_local_error(&error, global.output, 3),
+        },
         Command::Compare { before, after } => compare::run(global, before, after),
         Command::Ab(args) => ab::run(global, args),
         Command::Sim(args) => sim::run(global, args),
@@ -215,6 +249,6 @@ pub(super) fn fill(template: &str, pairs: &[(&str, String)]) -> String {
     })
 }
 
-fn local_error(code: &str, message: String) -> serde_json::Value {
+fn local_error(code: &str, message: String) -> Value {
     serde_json::json!({ "code": code, "message": message, "details": {}, "retryable": false })
 }

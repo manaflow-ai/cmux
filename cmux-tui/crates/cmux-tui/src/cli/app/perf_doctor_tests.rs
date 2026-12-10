@@ -1,5 +1,6 @@
 use super::*;
 use crate::cli::app::AppCommand;
+use crate::cli::app::perf::Command::Doctor;
 
 fn args(text: &str) -> Vec<String> {
     text.split_whitespace().map(String::from).collect()
@@ -7,7 +8,7 @@ fn args(text: &str) -> Vec<String> {
 
 #[test]
 fn parse_defaults_writes_no_log() {
-    let AppCommand::PerfDoctor(command) = parse(&args("perf doctor")).unwrap() else { panic!() };
+    let AppCommand::Perf(Doctor(command)) = parse(&args("perf doctor")).unwrap() else { panic!() };
     assert_eq!(
         command,
         Command {
@@ -23,7 +24,7 @@ fn parse_defaults_writes_no_log() {
 
 #[test]
 fn parse_takes_seconds_top_and_log_file() {
-    let AppCommand::PerfDoctor(command) =
+    let AppCommand::Perf(Doctor(command)) =
         parse(&args("perf doctor --seconds 30 --top 5 --log-file /tmp/x.jsonl")).unwrap()
     else {
         panic!()
@@ -246,7 +247,7 @@ fn log_appends_one_line_per_run() {
 #[test]
 fn parse_record_takes_its_window_in_seconds() {
     for text in ["perf doctor --record 60s", "perf doctor --record 60"] {
-        let AppCommand::PerfDoctor(command) = parse(&args(text)).unwrap() else { panic!() };
+        let AppCommand::Perf(Doctor(command)) = parse(&args(text)).unwrap() else { panic!() };
         assert_eq!((command.seconds, command.record, command.log), (60, true, None), "{text}");
     }
 }
@@ -297,7 +298,7 @@ fn without_record_there_are_no_passes_and_an_old_app_says_unavailable() {
 #[test]
 fn parse_takes_probe_and_gpu() {
     let parsed = |text: &str| {
-        let AppCommand::PerfDoctor(command) = parse(&args(text)).unwrap() else { panic!() };
+        let AppCommand::Perf(Doctor(command)) = parse(&args(text)).unwrap() else { panic!() };
         (command.probe, command.gpu)
     };
     assert_eq!(
