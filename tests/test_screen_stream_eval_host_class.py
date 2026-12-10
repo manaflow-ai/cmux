@@ -2,9 +2,9 @@
 
 The eval's pin is a preference: after pin_fallback_after (10 min) the controller moves the
 step to any worker carrying the step's labels. Run 48535175239 (2026-12-10) moved twice and
-ended on a 10-core Mac, which read encode p50 8.086 ms over its 8 ms budget; the twin run
-48535180314 on the same commit passed. The 12-core Macs read 6.7 to 7.3 ms. So the step asks
-for the cores-12 label, and a fallback can never land the measurement on a smaller Mac.
+ended on a 10-core Mac, which read encode p50 8.086 ms over its 8 ms budget (it read 8.11 ms
+in 46369404573), where 12-core Macs read 6.7 to 7.3 ms. So the step asks for the cores-12
+label, and a fallback can never land the measurement on a smaller Mac.
 """
 
 from pathlib import Path

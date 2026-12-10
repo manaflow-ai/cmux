@@ -189,7 +189,7 @@ jobs:
           if (w and w.get("state", "online") == "online" and not w.get("pool")
                   and not w.get("claim_paused")):
               labels = w.get("labels", [])
-              if ("measure" in labels and "screen-eval-granted" in labels
+              if ("measure" in labels and "screen-eval-granted" in labels and "cores-12" in labels
                       and (not iphone or "simulator" in labels)):
                   print(sys.argv[1])
           ' "$named" "$TARGETS" || true)
@@ -206,7 +206,7 @@ jobs:
           def ok(w):
               labels = w.get("labels", [])
               return (w.get("state", "online") == "online" and not w.get("pool")
-                      and "measure" in labels and "screen-eval-granted" in labels
+                      and "measure" in labels and "screen-eval-granted" in labels and "cores-12" in labels
                       and (not iphone or "simulator" in labels))
           def load(w):
               t = w.get("telemetry") or {}
@@ -239,6 +239,11 @@ jobs:
           # screen-eval-granted. After the controller's pin_fallback_after (10 min) the step moves to
           # another worker with these labels.
           target+=(--label screen-eval-granted)
+          # The encode budget was set on 12 or more cores: the one 10-core granted Mac read encode p50
+          # 8.11 ms (46369404573) and, reached by two pin fallbacks, 8.086 ms over its 8 ms budget (run
+          # 48535175239), where 12-core Macs read 6.7 to 7.3 ms (46351114530, 48214408405). So the step
+          # and both resolvers ask for cores-12, and a moved pin stays in the class the budget was set on
+          # (--label cores-12 below; tests/test_screen_stream_eval_host_class.py).
           [[ ",${TARGETS// /}," == *",iphone-sim,"* ]] && target+=(--label simulator)
           # A queue wait past its bound ends the client with 75 and leaves the step queued; the step is
           # then cancelled below, so a paused or drained worker never holds this runner without end.
@@ -259,7 +264,7 @@ jobs:
             python3 "$gate_py" follow "$log" --out "$out/gate.json" --stop-file "$RUNNER_TEMP/gate.stop" &
             follower=$!
           fi
-          "$client" run --class exclusive --measurement --label measure --label gui-session-v1 ${target[@]+"${target[@]}"} \
+          "$client" run --class exclusive --measurement --label measure --label gui-session-v1 --label cores-12 ${target[@]+"${target[@]}"} \
             --script scripts/measure/screen-stream-eval.sh --ref "$sha" --timeout 7200 \
             --artifact artifacts/screen-stream-eval/results.json \
             --arg="targets=$TARGETS" --arg="samples=$SAMPLES" --arg="repeats=$REPEATS" 2>&1 | tee -a "$log" || status=${PIPESTATUS[0]}
