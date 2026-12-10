@@ -45,8 +45,6 @@ struct WorkspaceComposeButton: View, Equatable {
     var browsesFolders = false
     /// A tap while `target` is nil: say why no workspace can be made (the app's toast).
     var unavailable: () -> Void = {}
-    /// Where it is, closed or open, for the list under it to leave its touches to it.
-    var floats: (FloatingControlArea) -> Void = { _ in }
     let create: (NewWorkspaceStart, String?) -> Void
 
     /// Its values, not `creator` or the actions.
@@ -180,14 +178,9 @@ struct WorkspaceComposeButton: View, Equatable {
         .frame(width: open ? panelWidth : Self.size, height: open ? panelHeight : Self.size, alignment: .bottomTrailing)
         .clipShape(shape)
         .glassEffect(.regular.interactive(!open), in: shape)
-        // The list under it gives up a touch on it (`WorkspacesCollectionView.hitTest`). `.global` is
-        // the window's space: the page fills its window. Never cleared when the page goes (another
-        // tab, a pushed workspace): the list is not hit tested then, and the same frame back would
-        // not be sent again.
-        .onGeometryChange(for: FloatingControlArea.self) { proxy in
-            FloatingControlArea(frame: proxy.frame(in: .global), cornerRadius: open ? Self.panelRadius : Self.size / 2,
-                                everywhere: open)
-        } action: { floats($0) }
+        // Its touch area is its shape, said outright: on iOS 26.5 the dimmed pill (its opacity below)
+        // lost its own, and the tap fell to the workspace row under it.
+        .contentShape(shape)
         .shadow(color: .black.opacity(open ? 0.18 : 0), radius: 24, y: 8)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(open ? .isModal : [])

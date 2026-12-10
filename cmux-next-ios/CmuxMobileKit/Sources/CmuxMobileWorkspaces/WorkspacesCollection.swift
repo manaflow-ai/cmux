@@ -145,8 +145,6 @@ struct WorkspacesCollectionActions {
 @MainActor
 final class WorkspacesListControl {
     weak var controller: WorkspacesListController?
-    /// New Workspace's +, floating over the list's bottom right: the list leaves a touch on it to it.
-    var floatingControl: FloatingControlArea?
 
     /// Brings an item to the top or the bottom of the visible area, then runs `completion`.
     func scrollTo(_ itemID: String, atTop: Bool, animated: Bool, completion: (() -> Void)? = nil) {
@@ -208,26 +206,6 @@ struct WorkspacesCollection: UIViewRepresentable {
     }
 }
 
-/// A control that floats over the Workspaces list (New Workspace's +), in the window's space: its
-/// frame and the corner radius of its shape; open, the whole screen (a tap outside it closes it
-/// and goes nowhere else).
-struct FloatingControlArea: Equatable {
-    var frame: CGRect
-    var cornerRadius: CGFloat
-    var everywhere = false
-
-    /// Whether `point` (in the window's space) is the control's: on its rounded shape, not only
-    /// its frame, so the corners a round + leaves stay the list's; anywhere while it is open.
-    func contains(_ point: CGPoint) -> Bool {
-        if everywhere { return true }
-        guard frame.contains(point) else { return false }
-        let r = min(cornerRadius, frame.width / 2, frame.height / 2)
-        let dx = max(frame.minX + r - point.x, point.x - (frame.maxX - r), 0)
-        let dy = max(frame.minY + r - point.y, point.y - (frame.maxY - r), 0)
-        return dx * dx + dy * dy <= r * r
-    }
-}
-
 /// The list's collection view: its screen's content scroll view, so the
 /// navigation bar's scroll edge, the search drawer and the tab bar's
 /// minimize on scroll follow it.
@@ -250,21 +228,10 @@ final class WorkspacesCollectionView: UICollectionView {
         super.flashScrollIndicators()
     }
 
-    /// Whether a point in the window's space is on a control floating over the list
-    /// (`WorkspacesListControl.floatingControl`).
-    var yieldsTouch: ((CGPoint) -> Bool)?
-
-    /// A touch on a control floating over the list (New Workspace's +) is that control's: the list
-    /// gives it up. The + is SwiftUI drawn over this UIKit list in the same hosting view, and on
-    /// iOS 26.5 the list's cell under it won the touch, so a tap on the + opened the row under it.
-    ///
     /// A touch on an indicator that stands in for the list's is that indicator's. Hit testing goes
     /// by the order the subviews were added in, and the cells come after it, so the list would
     /// give it to a cell.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if let yieldsTouch, self.point(inside: point, with: event), yieldsTouch(convert(point, to: nil)) {
-            return nil
-        }
         if let indicatorProxy, let hit = indicatorProxy.hitTest(convert(point, to: indicatorProxy), with: event),
            self.point(inside: point, with: event) {
             return hit
@@ -653,7 +620,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         self.layout = layout
         indicatorMode = WorkspacesIndicatorMode.current
         let view = WorkspacesCollectionView(frame: .zero, collectionViewLayout: layout)
-        view.yieldsTouch = { [weak control] point in control?.floatingControl?.contains(point) ?? false }
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
         view.keyboardDismissMode = .onDrag
