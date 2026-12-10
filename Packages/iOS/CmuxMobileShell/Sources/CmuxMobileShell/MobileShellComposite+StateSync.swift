@@ -9,6 +9,20 @@ private let mobileStateSyncLog = Logger(
     category: "mobile-state-sync"
 )
 
+/// Result of a workspace/state-sync probe. A server RPC error or malformed
+/// response is a failed refresh, but it still proves that the Mac answered;
+/// recovery must not redial an open transport in that case.
+struct MobileStateSyncFetchOutcome: Sendable {
+    let didRefresh: Bool
+    let didAnswer: Bool
+
+    static let unanswered = Self(didRefresh: false, didAnswer: false)
+
+    static func answered(didRefresh: Bool = false) -> Self {
+        Self(didRefresh: didRefresh, didAnswer: true)
+    }
+}
+
 // MARK: - Mobile state sync v2 (docs/mobile-state-sync-v2.md)
 //
 // Consumes `mobile.sync.delta` events and the `mobile.sync.fetch` cursor RPC,
@@ -128,6 +142,18 @@ extension MobileShellComposite {
         client: MobileCoreRPCClient,
         timeoutNanoseconds: UInt64? = nil
     ) async -> Bool {
+        await performStateSyncFetchOutcome(
+            client: client,
+            timeoutNanoseconds: timeoutNanoseconds
+        ).didRefresh
+    }
+
+    /// Awaitable state-sync probe result for connection recovery. The Bool
+    /// wrapper above remains the refresh API used by ordinary callers.
+    func performStateSyncFetchOutcome(
+        client: MobileCoreRPCClient,
+        timeoutNanoseconds: UInt64? = nil
+    ) async -> MobileStateSyncFetchOutcome {
         // Single-flight: same-client demand coalesces onto the in-flight
         // runner, so awaiting the returned task IS awaiting the authoritative
         // outcome (a trailing follow-up sweep runs inside the same task). The
@@ -145,7 +171,7 @@ extension MobileShellComposite {
         let race = await Self.raceAgainstDeadline(nanoseconds: timeoutNanoseconds) {
             await task.value
         }
-        return race.value ?? false
+        return race.value ?? .unanswered
     }
 
     /// Account-boundary teardown: wipes mirrored records (titles,
@@ -174,7 +200,7 @@ extension MobileShellComposite {
     private func scheduleStateSyncFetch(
         client: MobileCoreRPCClient,
         timeoutNanoseconds: UInt64? = nil
-    ) -> Task<Bool, Never> {
+    ) -> Task<MobileStateSyncFetchOutcome, Never> {
         // Single-flight per client: new demand while a runner is in flight
         // requests one trailing sweep and attaches to the runner. Cancelling
         // in-flight repairs on every demand starves convergence under
@@ -191,27 +217,28 @@ extension MobileShellComposite {
         stateSyncFetchGeneration = generation
         stateSyncFetchClientID = ObjectIdentifier(client)
         stateSyncFetchFollowUpRequested = false
-        let task = Task { @MainActor [weak self] () -> Bool in
-            var applied = false
+        let task = Task { @MainActor [weak self] () -> MobileStateSyncFetchOutcome in
+            var outcome = MobileStateSyncFetchOutcome.unanswered
             while true {
                 guard let self, !Task.isCancelled,
-                      self.stateSyncFetchGeneration == generation else { return applied }
+                      self.stateSyncFetchGeneration == generation else { return outcome }
                 self.stateSyncFetchFollowUpRequested = false
-                applied = await self.runStateSyncFetch(
+                outcome = await self.runStateSyncFetch(
                     client: client,
                     generation: generation,
                     timeoutNanoseconds: timeoutNanoseconds
                 )
                 // One trailing sweep per follow-up request; a failed fetch
                 // does not loop (the fallback path owns failure recovery).
-                guard applied, self.stateSyncFetchGeneration == generation,
+                guard outcome.didRefresh,
+                      self.stateSyncFetchGeneration == generation,
                       self.stateSyncFetchFollowUpRequested, !Task.isCancelled else { break }
             }
             if let self, self.stateSyncFetchGeneration == generation {
                 self.stateSyncFetchTask = nil
                 self.stateSyncFetchClientID = nil
             }
-            return applied
+            return outcome
         }
         stateSyncFetchTask = task
         return task
@@ -222,37 +249,50 @@ extension MobileShellComposite {
         client: MobileCoreRPCClient,
         generation: UUID,
         timeoutNanoseconds: UInt64? = nil
-    ) async -> Bool {
+    ) async -> MobileStateSyncFetchOutcome {
         // Currency check BEFORE the send, not only after: a negotiation task
         // scheduled for a listener generation that has since been replaced
         // must not touch its stale client at all — `sendRequest` on a
         // torn-down session would redial that client's route underneath the
         // replacement connection (an extra transport dial the reconnect
         // paths never asked for).
-        guard remoteClient === client, connectionState == .connected, !Task.isCancelled else { return false }
+        guard remoteClient === client, connectionState == .connected, !Task.isCancelled else {
+            return .unanswered
+        }
         let params: [String: Any]
         do {
             params = try MobileSyncFrameCoder().jsonObject(from: stateSyncMirror.fetchRequest)
         } catch {
-            return false
+            return .unanswered
         }
+        let request: Data
         do {
-            let request = try MobileCoreRPCClient.requestData(
+            request = try MobileCoreRPCClient.requestData(
                 method: "mobile.sync.fetch",
                 params: params
             )
+        } catch {
+            return .unanswered
+        }
+        var didReceiveResponse = false
+        do {
             let data = try await client.sendRequest(
                 request,
                 timeoutNanoseconds: timeoutNanoseconds ?? runtime?.rpcRequestTimeoutNanoseconds
             )
-            guard remoteClient === client, connectionState == .connected, !Task.isCancelled else { return false }
+            didReceiveResponse = true
+            guard remoteClient === client, connectionState == .connected, !Task.isCancelled else {
+                return .unanswered
+            }
             let response = try JSONDecoder().decode(MobileSyncFetchResponse.self, from: data)
             // The response shape tolerates missing sections for forward
             // compatibility, but v2 must never become authoritative on a
             // partial answer: projecting an empty workspace mirror would
             // clear a valid list. Both requested collections must be present.
             guard response.workspaces != nil, response.groups != nil else {
-                guard !Task.isCancelled, stateSyncFetchGeneration == generation else { return false }
+                guard !Task.isCancelled, stateSyncFetchGeneration == generation else {
+                    return .unanswered
+                }
                 mobileStateSyncLog.error("state sync fetch returned a partial response; staying on legacy")
                 recordAppEvent(
                     .workspaceStateSyncFailed,
@@ -260,7 +300,7 @@ extension MobileShellComposite {
                     failure: .protocolViolation
                 )
                 fallBackToLegacyListAfterFetchFailure(client: client)
-                return false
+                return .answered()
             }
             let result = stateSyncMirror.apply(response: response)
             stateSyncAuthorityClientID = ObjectIdentifier(client)
@@ -288,13 +328,15 @@ extension MobileShellComposite {
                 // building the response's sections; one repair round covers it.
                 scheduleStateSyncFetch(client: client)
             }
-            return true
+            return .answered(didRefresh: true)
         } catch {
             // Failure handling belongs to the OWNING generation only: a
             // cancelled predecessor's send can surface as a timeout after its
             // replacement already succeeded, and acting on it would disable
             // v2 underneath authoritative state.
-            guard !Task.isCancelled, stateSyncFetchGeneration == generation else { return false }
+            guard !Task.isCancelled, stateSyncFetchGeneration == generation else {
+                return .unanswered
+            }
             if case MobileShellConnectionError.rpcError(let code, _) = error, code == "method_not_found" {
                 // Legacy Mac: stay on the workspace.updated refetch loop for
                 // this connection. Not an error.
@@ -304,7 +346,7 @@ extension MobileShellComposite {
                     correlationID: foregroundMacDeviceID,
                     failure: .policyUnavailable
                 )
-                return false
+                return .answered()
             }
             mobileStateSyncLog.error(
                 "state sync fetch failed: \(String(describing: error), privacy: .private)"
@@ -315,8 +357,28 @@ extension MobileShellComposite {
                 correlationID: foregroundMacDeviceID,
                 failure: DiagnosticFailureKind.classify(error)
             )
+            if remoteClient === client {
+                _ = disconnectForAuthorizationFailureIfNeeded(error)
+            }
             fallBackToLegacyListAfterFetchFailure(client: client)
-            return false
+            if didReceiveResponse {
+                return .answered()
+            }
+            return Self.stateSyncOutcome(for: error)
+        }
+    }
+
+    private static func stateSyncOutcome(for error: Error) -> MobileStateSyncFetchOutcome {
+        guard let error = error as? MobileShellConnectionError else {
+            return .unanswered
+        }
+        switch error {
+        case .invalidResponse, .authorizationFailed, .accountMismatch, .rpcError:
+            return .answered()
+        case .connectionClosed, .requestTimedOut, .transportWriteTimedOut,
+             .routeCleanupBlocked, .connectAttemptGated, .insecureManualRoute,
+             .attachTicketExpired:
+            return .unanswered
         }
     }
 
