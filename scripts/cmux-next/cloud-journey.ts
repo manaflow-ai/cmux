@@ -8826,8 +8826,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           );
         let r = await keepWarm();
         // Run 48596825725 (staging, 2026-12-10): the guest's one POST to the platform answered machine.unreachable
-        // (its transport error: 4.6-5.9 s, not the 1.1-3 s of a pass) on 3 of 4 first tries and 0 of the retries'
-        // neighbours; `machine request` over the same route passed each time. The hold is idempotent (hours 1, then 0
+        // (its transport error: 4.6-5.9 s, not the 1.1-3 s of a pass) on 3 of 4 tries (the pass came on a retry of the
+        // whole job); `machine request` over the same route passed each time. The hold is idempotent (hours 1, then 0
         // ends it), so one more try tells a transport blip from a refusal; a second unreachable still fails the step.
         if (/machine\.unreachable/.test(r.stdout) && !/"outcome"\s*:\s*"kept"/.test(r.stdout)) r = await keepWarm();
         const out = r.stdout.trim();
