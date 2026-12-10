@@ -75,6 +75,8 @@ mod peer;
 mod interrupts;
 #[path = "session_move_preflight.rs"]
 mod preflight;
+#[path = "session_move_progress.rs"]
+mod progress;
 use link::SLOW_COPY;
 #[path = "session_move_cleanup.rs"]
 mod cleanup;
@@ -92,6 +94,8 @@ mod receipt;
 use folder::prepare;
 #[path = "session_move_lane.rs"]
 mod lane;
+#[path = "session_move_prestage.rs"]
+mod prestage;
 #[cfg(test)]
 use lane::prefixed_branch;
 pub(crate) use lane::{branch_prefix, lane_of, push_or_prefixed, push_refusal};
@@ -108,7 +112,7 @@ use steps::move_steps;
 mod target_ask;
 
 /// `--timeout`'s default: the longest an `--after-turn` move waits for the running turn.
-pub(crate) const DEFAULT_TURN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+pub(crate) use crate::mesh_control::DEFAULT_TURN_TIMEOUT;
 
 /// How often a move that waits on something says what (`waiting`).
 const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
@@ -117,8 +121,10 @@ const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 /// step it waits on: no step of a move is silent for longer (a `--cwd --after-turn` move once
 /// sat 12 minutes with no output).
 async fn waiting<T>(chat: &str, step: &str, fut: impl std::future::Future<Output = T>) -> T {
-    progress_every(PROGRESS_EVERY, fut, |secs| eprintln!("{}", progress_line(chat, step, secs)))
-        .await
+    progress_every(PROGRESS_EVERY, fut, |secs| {
+        eprintln!("{}{}", progress_line(chat, step, secs), progress::suffix());
+    })
+    .await
 }
 
 /// `move: CHAT: STEP (Ns so far)`.
@@ -195,8 +201,9 @@ fn after_turn_failed(name: &str, bound: std::time::Duration) -> String {
 /// target (`await_arrival`), and how often it asks. The row is there within a poll or two of
 /// the commit while the link is up; the bound is for a link on its way back (connecting,
 /// reconnecting, degraded). A link that is offline (never reached and its attempts failed,
-/// removed, or its token refused) ends the wait at once (`link_gone`): no row comes from it
-/// within the bound, and waiting it out cost every such move the whole 5 s.
+/// removed, or its token refused) or idle (no link open, and the wait's own reads are lists,
+/// which never dial one, `peer_demand_wait.rs`) ends the wait at once (`link_gone`): no row
+/// comes from it within the bound, and waiting it out cost every such move the whole 5 s.
 const ARRIVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 const ARRIVAL_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
@@ -236,8 +243,9 @@ fn arrived(reply: &Value, id: &str) -> Result<(), String> {
 }
 
 /// Why the peer `name` in a `_acpmux/peers` answer will not list a moved chat within the
-/// arrival bound: its link is offline (never reached and its attempts failed, or removed), or
-/// a person must act (its token refused, the peer too old). None while it is up or on its way.
+/// arrival bound: its link is offline (never reached and its attempts failed, or removed), idle
+/// (nothing opened it; this wait only lists, and a list never dials), or a person must act (its
+/// token refused, the peer too old). None while it is up or on its way.
 fn link_gone(peers: &Value, name: &str) -> Option<String> {
     let peer = peers
         .get("peers")
@@ -245,7 +253,7 @@ fn link_gone(peers: &Value, name: &str) -> Option<String> {
         .iter()
         .find(|p| p.get("name").and_then(Value::as_str) == Some(name))?;
     let link = peer.get("link").or_else(|| peer.get("state")).and_then(Value::as_str)?;
-    if !matches!(link, "offline" | "authFailed" | "updateRequired") {
+    if !matches!(link, "offline" | "idle" | "authFailed" | "updateRequired") {
         return None;
     }
     Some(match peer.get("error").and_then(Value::as_str) {
@@ -1111,11 +1119,14 @@ fn unbundle_folder(
     let out = if host.is_empty() {
         run_here(UNBUNDLE_SCRIPT, &input)?
     } else {
-        crate::cli::hosts::Remote::exec(
+        progress::begin("the checkout's bundle", input.len() as u64);
+        let out = crate::cli::hosts::Remote::exec(
             &crate::cli::hosts::SshRemote(host),
             UNBUNDLE_SCRIPT,
             Some(&input),
-        )?
+        );
+        progress::end();
+        out?
     };
     let host = if host.is_empty() { "this machine" } else { host };
     if !out.ok {

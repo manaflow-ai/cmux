@@ -6,7 +6,6 @@ export const LABS_AUTO_CLOUD = "labs.autoCloud";
 
 /// Each gated row's key and the Labs flag that must be on for it to show.
 const GATED_ROWS: Readonly<Record<string, string>> = {
-  "cloud.autoCloud": LABS_AUTO_CLOUD,
   "cloud.autoCloudEnroll": LABS_AUTO_CLOUD,
 };
 

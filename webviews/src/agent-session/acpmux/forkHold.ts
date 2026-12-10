@@ -22,6 +22,10 @@ export type HeldFork = {
   /// A typed combo's effort and Fast ("gpt high fast"), applied with the model.
   effort?: string;
   fast?: boolean;
+  /// The permission mode the fork starts in, one of `harness`'s own (harnessAccess.ts): a pick on the
+  /// access chip while the pick is held, else the mode last picked for a new chat on that harness.
+  /// None: the fork starts in acpmux's start mode.
+  mode?: string;
 };
 
 const held = new Map<string, HeldFork>();
@@ -40,6 +44,18 @@ function subscribe(listener: () => void): () => void {
 export function holdFork(pick: HeldFork): void {
   held.set(pick.sessionId, pick);
   changed();
+}
+
+/// A permission mode picked on the access chip while `sessionId` holds a pick of `harness`: the fork
+/// starts in it. False when no such pick is held (it changed or was dropped meanwhile).
+export function holdForkMode(sessionId: string, harness: string, mode: string): boolean {
+  const pick = held.get(sessionId);
+  if (pick?.harness !== harness) return false;
+  if (pick.mode !== mode) {
+    held.set(sessionId, { ...pick, mode });
+    changed();
+  }
+  return true;
 }
 
 /// Drops the chat's held pick (a pick of its own harness again, a send that forked, leaving it).
@@ -88,6 +104,7 @@ export function sendHeldFork(
     ...(pick.model ? { model: pick.model } : {}),
     ...(pick.effort ? { effort: pick.effort } : {}),
     ...(pick.fast ? { fast: true } : {}),
+    ...(pick.mode ? { mode: pick.mode } : {}),
   }).then(
     (target) => {
       clearHeldFork(pick.sessionId);
@@ -110,4 +127,6 @@ export type HeldForkParams = {
   model?: string;
   effort?: string;
   fast?: boolean;
+  /// The held mode (HeldFork.mode), set on the fork before its first message.
+  mode?: string;
 };

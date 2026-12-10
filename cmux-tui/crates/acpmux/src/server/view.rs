@@ -260,7 +260,7 @@ pub(super) fn set_page_visible(hub: &Hub, conn: &Conn, visible: bool) {
         return;
     }
     let subs = conn.subs.lock().unwrap_or_else(|e| e.into_inner());
-    conn.page_hidden.store(!visible, Ordering::SeqCst);
+    conn.hidden.page.store(!visible, Ordering::SeqCst);
     let rows = conn.sync_list_hidden_locked(hub, &subs);
     conn.send_hidden_list_catchup(rows);
 }

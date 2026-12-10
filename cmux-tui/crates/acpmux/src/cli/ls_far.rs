@@ -40,7 +40,7 @@ use crate::client::Client;
 
 /// How long `ls` waits for the far reads: a healthy `lane-gh sessions` answers well inside it,
 /// and a listing that cannot have them in time is printed without them.
-pub(crate) const FAR_BUDGET: Duration = Duration::from_millis(1500);
+pub(crate) const FAR_BUDGET: Duration = Duration::from_millis(600);
 
 /// Overrides [`FAR_BUDGET`] (milliseconds), for a script that would rather wait.
 const BUDGET_ENV: &str = "ACPMUX_LS_FAR_BUDGET_MS";
@@ -87,6 +87,8 @@ pub(crate) const FROM_CACHE: &str = "from the last listing, refreshing";
 /// After the budget, how long `finish` still waits for a read the deadline already killed.
 const GRACE: Duration = Duration::from_millis(250);
 
+const _: () = assert!(FAR_BUDGET.as_millis() + GRACE.as_millis() < 1000);
+
 /// The far budget: [`BUDGET_ENV`] when set to a number of milliseconds, else [`FAR_BUDGET`].
 pub(crate) fn budget() -> Duration {
     std::env::var(BUDGET_ENV)
@@ -119,7 +121,7 @@ pub(crate) struct RelayRead {
     pub state: RemoteState,
     /// The relay program (`lane-gh`).
     pub source: String,
-    /// Why the fresh read was not used (`not read within 1.5s`, `failed: ...`).
+    /// Why the fresh read was not used (`not read within 0.6s`, `failed: ...`).
     pub missed: Option<String>,
 }
 

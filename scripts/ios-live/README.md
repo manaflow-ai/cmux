@@ -25,7 +25,8 @@ each other and signed in to the staging agent account. It is up before you ask. 
 scripts/ios-live/ios-live pair                 # take a pair (yours again, else a free one) -> ios-live-pair/phone.png, mac.png
 scripts/ios-live/ios-live pair swap            # your change into the phone app, warm, still paired
 scripts/ios-live/ios-live pair up              # your change into both apps (incremental), then they pair again
-scripts/ios-live/ios-live pair tap X Y | type TEXT | tree | video [SECONDS]
+scripts/ios-live/ios-live pair tap X Y | tap --label TEXT | tap --id ID   # HID to the phone: no window, no focus
+scripts/ios-live/ios-live pair type TEXT | tree | video [SECONDS]
 scripts/ios-live/ios-live pair list            # every pair: up, base, holder, reservation
 scripts/ios-live/ios-live pair release         # free it; it goes back to the tip on its own
 ```
@@ -43,6 +44,19 @@ scripts/ios-live/ios-live pair release         # free it; it goes back to the ti
   the hold ends, launchd starts a new one, and the apps pair again. A crash or a reboot heals itself, and the
   supervisor keeps the phone's app running in between. NOW pages when a pair is down for more than 5 min
   (leo-workspace `tools/now_ios_pairs_source.py`, `machines/ios-live-pairs.json`).
+- Every slot's and pair's phone is an iPhone 17 Pro on the newest iOS runtime that has one (host.sh `device_pick`;
+  with none, the newest runtime's last one-screen iPhone, said in the log). An agent slot's build (`up`, `swap`) and
+  `pair up` (also the keeper's rebuild at the tip) make a phone of another model or runtime again, and delete the set's
+  devices whose runtime is gone. `pair up` does it after the Mac build, as the hold restarts and pairs the new phone,
+  so the running pair keeps its phone through the build. `pair swap`, `shot`, `tap` and
+  `tree` take the phone as it is. A person's phone and the host's default device are never made again.
+- `tap`, `type` and `tree` drive the phone in its own device set through AXe with `devset.dylib` inserted (host.sh
+  `axe_set`; plain AXe reads only the default set and found no slot's or pair's phone). The host builds it at the first
+  use, or at `pair setup` and every `pair up`, under `~/ios-live/tools/axe-devset-VERSION-KEY/`. Taps are HID events
+  to the simulator: no Simulator window, no focus taken on the host.
+- `pair setup` and every `pair up` set `"pressure_sim_runtimes": false` in the host's `~/.config/glaeda/disk-policy.json`
+  (host.sh `keep_pair_runtimes`). glaeda-disk's pressure pass deletes the runtimes no booted simulator uses on a host
+  no CI simulator job reaches, and it reads only the default device set, so it deleted the runtime under running pairs.
 - Setting up a pair is one command from a Mac with `gh`: `ios-live pair setup HOST/N`. It signs the host in (below)
   if it isn't yet, builds both apps at the tip and starts the agent. The first Mac build is cold, about 20 to 40 min
   on a fleet M4 Pro.
@@ -244,6 +258,10 @@ One device with one driver made agents queue, so the default is slots:
   tip (`IOS_LIVE_WARM_SLOTS` 2, `IOS_LIVE_WARM_EVERY` 1800 s, which the env may lower and lengthen but not raise or
   shorten; a held slot is never touched): every slot every 600 s was six cold builds at once on aws-m4pro-1 (2026-12-04).
   `IOS_LIVE_PREVIEW_HOSTS=0` gives the old default: the ios pool alone.
+- A build controller member's Mac (its member directory exists; such a Mac runs only trusted signing work, nothing
+  untrusted beside the member's secrets) takes no slot, starts no test run and
+  warms nothing, whatever list names it: `ios-live: HOST: signing_only: ...; no slot here` (exit 3), and a take goes on
+  to the next host.
 - `ios-live lease take` holds the first free slot on any host (your own first, so a second take
   renews it) and prints `HOST/SLOT`. Every other command then drives that slot. The client
   remembers it in `~/.cache/ios-live/held-OWNER`.

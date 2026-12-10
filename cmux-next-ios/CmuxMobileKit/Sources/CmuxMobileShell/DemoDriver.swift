@@ -27,7 +27,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-videos", "chief-videos-tour", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "short-first-page-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -224,6 +224,13 @@ struct DemoDriver {
         case "chief-open":
             // Opens Chief (the Chief tab's root) and leaves it to real touches (verify/imsg-parity.sh).
             shell.tab = .chief
+        case "chief-videos":
+            // Chief with sample videos in the photo library (ChiefVideoUITests): the app asks for
+            // Photos access (the test answers Full or Limited), then saves its samples once.
+            shell.tab = .chief
+            let status = await DemoVideoSeed.seed()
+            mark("video seed \(status.rawValue)")
+        case "chief-videos-tour": await chiefVideosTour()
         case "ws-terminal": await workspaceTerminal()
         case "ws-terminal-idle", "ws-agent-idle", "ws-browser-idle":
             // A tab of a workspace, as the app shows it (TabsKit chrome), and nothing scripted after:
@@ -343,7 +350,7 @@ struct DemoDriver {
         case "offline-send":
             AgentSessionDirectory.shared.makeSource = { summary in
                 var summary = summary
-                summary.name = "Offline draft"
+                summary.name = "Queued draft"
                 summary.macName = "Mac"
                 summary.cwd = "~/project"
                 return DisconnectedAgentSource(summary: summary)
@@ -360,6 +367,8 @@ struct DemoDriver {
             }
             shell.tab = .chief
             shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+        case "short-first-page-chat":
+            shortFirstPageChat()
         case "slow-history-chat":
             // An existing chat whose Mac answers 4 s late (AgentChatLoadingUITests): the chat
             // shows its loading state, never the new-chat screen, until the history lands.
@@ -677,30 +686,30 @@ struct DemoDriver {
         shell.tab = .workspaces
         await pause(1.8)
         step("tap")
-        tapNewWorkspace()
+        await tapNewWorkspace()
         await pause(1.2)
         step("pushed \(shell.workspacesPath.last?.title ?? "-")")
         await pause(2.4)
         WorkspaceDemoDirector.shared.post(.exit)
         await pause(1.6)
-        step("hold")
-        let menu = holdNewWorkspace()
+        step("open")
+        WorkspaceComposeDemo.post(.open)
         await pause(3.2)
-        menu?.dismissMenu()
+        WorkspaceComposeDemo.post(.close)
         await pause(0.5)
         step("pick claude")
         if let ws = shell.creator.create(start: .agent("claude")) { shell.workspacesPath.append(ws) }
         await pause(3.2)
         WorkspaceDemoDirector.shared.post(.exit)
         await pause(1.4)
-        step("hold again")
-        let again = holdNewWorkspace()
+        step("open again")
+        WorkspaceComposeDemo.post(.open)
         await pause(2.4)
-        again?.dismissMenu()
+        WorkspaceComposeDemo.post(.close)
         await pause(0.5)
         step("refused")
         shell.mockCreation.failNext = "The Mac refused"
-        tapNewWorkspace()
+        await tapNewWorkspace()
         await pause(3.5)
     }
 
@@ -732,57 +741,17 @@ struct DemoDriver {
 
     /// The toolbar's New Workspace bar button view: the visible navigation
     /// bar's trailing item that has both a primary action and a menu.
-    private func newWorkspaceControl() -> UIView? {
-        func bars(_ view: UIView) -> [UINavigationBar] {
-            (view as? UINavigationBar).map { [$0] } ?? view.subviews.flatMap(bars)
-        }
-        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
-        for bar in windows.flatMap(bars) where bar.window != nil && !bar.isHidden {
-            let items = (bar.topItem?.trailingItemGroups.flatMap(\.barButtonItems) ?? []) + (bar.topItem?.rightBarButtonItems ?? [])
-            if let item = items.first(where: { $0.accessibilityLabel == "New Workspace" || $0.title == "New Workspace" })
-                ?? items.first(where: { $0.menu != nil && $0.primaryAction != nil }),
-               let view = item.value(forKey: "view") as? UIView {
-                return view
-            }
-        }
-        return nil
-    }
-
-    private func menuInteraction(_ view: UIView) -> UIContextMenuInteraction? {
-        if let found = view.interactions.lazy.compactMap({ $0 as? UIContextMenuInteraction }).first { return found }
-        for sub in view.subviews { if let found = menuInteraction(sub) { return found } }
-        return nil
-    }
-
-    private func tapNewWorkspace() {
+    /// The compose button's plain start: its panel opens, then New Workspace in it, as a person taps.
+    private func tapNewWorkspace() async {
         let before = shell.workspacesPath.count
-        if let control = newWorkspaceControl() as? UIControl {
-            step("control \(type(of: control))")
-            control.sendActions(for: .primaryActionTriggered)
-            if shell.workspacesPath.count == before { control.sendActions(for: .touchUpInside) }
-        }
+        WorkspaceComposeDemo.post(.open)
+        await pause(0.6)
+        WorkspaceComposeDemo.post(.primary)
+        await pause(0.2)
         if shell.workspacesPath.count == before, let ws = shell.creator.create() {
             step("tap fallback")
             shell.workspacesPath.append(ws)
         }
-    }
-
-    /// Presents the control's menu as a long press does (DEBUG only: the
-    /// interaction's private present-at-location entry point).
-    private func holdNewWorkspace() -> UIContextMenuInteraction? {
-        guard let control = newWorkspaceControl(), let interaction = menuInteraction(control) else {
-            step("hold: no menu interaction")
-            return nil
-        }
-        let selector = NSSelectorFromString("_presentMenuAtLocation:")
-        guard interaction.responds(to: selector) else {
-            step("hold: no present entry point")
-            return nil
-        }
-        typealias Present = @convention(c) (AnyObject, Selector, CGPoint) -> Void
-        let present = unsafeBitCast(interaction.method(for: selector), to: Present.self)
-        present(interaction, selector, CGPoint(x: control.bounds.midX, y: control.bounds.midY))
-        return interaction
     }
 
     /// Waits (polling each 0.25 s) for `condition`, up to `timeout` seconds.
@@ -1152,6 +1121,36 @@ struct DemoDriver {
         mark("back")
         if !shell.chiefPath.isEmpty { shell.chiefPath.removeLast() }
         await pause(2.5)
+        mark("end")
+    }
+
+    /// Chief videos with no touches and no Photos access (the What's New clip,
+    /// release-notes/next/clips/2026-12-06-iphone-chief-videos.json): a sample video attached as
+    /// Files hands one over, its card prepared, sent, answered by the demo Chief and played.
+    private func chiefVideosTour() async {
+        let hook = ChiefDemoHook.shared
+        shell.tab = .chief
+        let sample = DemoVideoSeed.samples[0]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(sample.name)
+        try? FileManager.default.removeItem(at: url)
+        do {
+            try await Task.detached(priority: .userInitiated) { try await DemoVideoSeed.write(sample, to: url) }.value
+        } catch {
+            mark("video tour: no sample (\(error))")
+            return
+        }
+        await pause(1.5)
+        mark("video attach \(hook.photoLab("video \(url.path)"))")
+        // Send once the card is ready (Send is held while it prepares).
+        for _ in 0..<40 {
+            await pause(0.5)
+            if hook.photoLab("send") == "ok" { break }
+        }
+        mark("video sent")
+        await pause(5.0)
+        mark("video play \(hook.photoLab("play"))")
+        await pause(4.0)
+        hook.photoLab("close")
         mark("end")
     }
 

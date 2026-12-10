@@ -1,4 +1,5 @@
 import CmuxMobileAgentChat
+import CmuxSurfaceLatency
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
 import Foundation
@@ -25,12 +26,23 @@ public actor AcpmuxConnection {
     }
 
     private let channel: any LinkChannel
+    /// Requests waiting for their answer, timed for the `rpc` latency surface (OBSERVABILITY.md):
+    /// registered where a request is numbered (`request`, `submit`), ended where its answer is
+    /// routed (`dispatch`) or where it times out or is abandoned.
+    private var rpcLedger = RPCLedger<Int>()
+    private let latency: SurfaceLatencyReporter
     private var nextID = 1
     private var pending: [Int: CheckedContinuation<JSONValue, any Error>] = [:]
     private var readTask: Task<Void, Never>?
     private var sends: [Int: Task<Void, Never>] = [:]
     private var ended: (any Error)?
     var isClosed: Bool { ended != nil }
+    /// The Mac's acpmux daemon is being taken over (it closed its WebSocket with 1012, and the
+    /// Mac's host closed this channel as ``restartingCode``): the next daemon answers on a fresh
+    /// channel at once (RFD 0082 path 5).
+    var endedByRestart: Bool { (ended as? LinkError)?.code == Self.restartingCode }
+    /// The channel close code of a daemon take-over (hostd `services::RESTARTING`).
+    public static let restartingCode = "restarting"
     public nonisolated let notifications: AsyncStream<Notification>
     private let continuation: AsyncStream<Notification>.Continuation
 
@@ -45,8 +57,9 @@ public actor AcpmuxConnection {
     /// (the channel closes), so a peer that never passes the check cannot fill the phone's memory.
     /// The answers to this phone's own requests are kept whole, as on any connection: one each,
     /// at most ``MessageJoiner/maxMessage``, so an older Mac's whole chat list still arrives.
-    public init(channel: any LinkChannel, held: Bool = false) {
+    public init(channel: any LinkChannel, held: Bool = false, latency: SurfaceLatencyReporter = .shared) {
         self.channel = channel
+        self.latency = latency
         (notifications, continuation) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
         if held { self.held = [] }
     }
@@ -100,15 +113,31 @@ public actor AcpmuxConnection {
         let isWrite = !AcpmuxHub.steadyMethods.contains(method)
         if isWrite { writes.insert(id) }
         defer { if isWrite { writes.remove(id) } }
+        rpcLedger.begin(id, op: RPCCatalog.op(channel: .acpmux, method: method), reporter: latency)
         let message: JSONValue = .object(["jsonrpc": .string("2.0"), "id": .number(Double(id)), "method": .string(method), "params": params])
         let data = try JSONEncoder().encode(message)
         rpcLog.debug("-> \(id) \(method, privacy: .public) \(data.count) bytes")
-        return try await LinkDeadline.run(
-            timeout: timeout,
-            timeoutError: LinkError(code: "timeout", message: "no reply to \(method)"),
-            operation: { try await self.sendAndWait(id: id, data: data) },
-            onCancel: { await self.fail(id, CancellationError()) }
-        )
+        do {
+            return try await LinkDeadline.run(
+                timeout: timeout,
+                timeoutError: LinkError(code: "timeout", message: "no reply to \(method)"),
+                operation: { try await self.sendAndWait(id: id, data: data) },
+                onCancel: { await self.fail(id, CancellationError()) }
+            )
+        } catch {
+            // An answer already ended its entry in `dispatch`; this is a deadline, a failed write or a cancel.
+            noteEnded(id, error)
+            throw error
+        }
+    }
+
+    /// A request that did not get its answer: a deadline or a failure is counted, a cancel is not.
+    private func noteEnded(_ id: Int, _ error: any Error) {
+        if let outcome = LatencyOutcome.of(error) {
+            rpcLedger.end(id, outcome: outcome, reporter: latency)
+        } else {
+            rpcLedger.drop(id)
+        }
     }
 
     private func sendAndWait(id: Int, data: Data) async throws -> JSONValue {
@@ -185,6 +214,7 @@ public actor AcpmuxConnection {
         let data = try JSONEncoder().encode(message)
         rpcLog.debug("-> \(id) \(method, privacy: .public) \(data.count) bytes (submitted)")
         submitted.insert(id)
+        rpcLedger.begin(id, op: RPCCatalog.op(channel: .acpmux, method: method), reporter: latency)
         if !AcpmuxHub.steadyMethods.contains(method) { writes.insert(id) }
         let channel = channel
         do {
@@ -203,6 +233,7 @@ public actor AcpmuxConnection {
 
     /// A submitted request whose write failed, timed out or was cancelled: nothing waits for it.
     private func release(_ id: Int) {
+        rpcLedger.drop(id)
         submitted.remove(id)
         writes.remove(id)
         answered[id] = nil
@@ -244,6 +275,8 @@ public actor AcpmuxConnection {
     }
 
     public func close() async {
+        // Closed here: requests still waiting are abandoned, not failures of the link.
+        rpcLedger = RPCLedger()
         readTask?.cancel()
         finish(LinkError(code: "closed", message: "acpmux channel closed"))
         await channel.close(code: "eof", reason: "client closed")
@@ -265,7 +298,13 @@ public actor AcpmuxConnection {
                     return
                 }
             }
-            finish(LinkError(code: "closed", message: "acpmux channel closed"))
+            // A take-over says so (the requests in flight fail as `restarting`, and the hub asks
+            // its reads again on the next channel); any other end is a plain close.
+            if let closedBy = channel.closedBy, closedBy.code == Self.restartingCode {
+                finish(closedBy)
+            } else {
+                finish(LinkError(code: "closed", message: "acpmux channel closed"))
+            }
         } catch {
             finish(error)
         }
@@ -291,13 +330,23 @@ public actor AcpmuxConnection {
             return
         }
         guard let value = message else {
+            // A full-size part of a message larger than one frame: a long reply on its way. (A
+            // shorter frame that does not parse is not a part: the joiner drops it.)
+            if data.count >= MessageJoiner.chunk { replyProgress &+= 1 }
             rpcLog.debug("frame of \(data.count) bytes is not a whole JSON message yet")
             return
         }
+        if value["id"] != nil, value["method"] == nil { replyProgress &+= 1 }
         dispatch(value, bytes: joiner.lastBytes)
     }
 
     private var frames = MessageJoiner()
+    /// Replies the Mac sent on this channel so far, counting each 256 KiB part of a large message
+    /// on its way. Notifications are not counted: the Mac's event fan-out keeps sending them while
+    /// its request handling for this channel is wedged, so they say nothing about whether a read
+    /// will be answered. A read waiting while this moves is queued behind other replies on a live
+    /// channel, not on a dead one (`AcpmuxHub+Steady.swift`).
+    private(set) var replyProgress: UInt64 = 0
     /// Requests whose answer already took its allowance before the check (one message each).
     private var claimedReplies: Set<Int> = []
 
@@ -316,6 +365,7 @@ public actor AcpmuxConnection {
                 outcome = .success(value["result"] ?? .null)
             }
             writes.remove(Int(id))
+            rpcLedger.end(Int(id), outcome: value["error"] == nil ? .ok : .fail, reporter: latency)
             guard let continuation = pending.removeValue(forKey: Int(id)) else {
                 // A submitted request answered before its ``reply(to:)``: keep it for the caller.
                 if submitted.contains(Int(id)) {
@@ -522,6 +572,8 @@ public actor AcpmuxConnection {
     private func finish(_ error: any Error) {
         guard ended == nil else { return }
         ended = error
+        // The channel ended under requests still waiting (a link that dropped): each is a failure.
+        rpcLedger.endAll(outcome: LatencyOutcome.of(error) ?? .fail, reporter: latency)
         // What waited for the check is dropped, never delivered.
         if held != nil { held = [] }
         for task in sends.values { task.cancel() }

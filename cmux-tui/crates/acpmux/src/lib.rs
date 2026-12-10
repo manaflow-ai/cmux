@@ -19,7 +19,7 @@
 
 pub mod abi_compat;
 pub mod abi_hello;
-pub mod accept_errors;
+pub use acpmux_sandbox::accept_errors;
 pub(crate) mod acp_key_auth;
 pub mod acpmux_mcp;
 pub mod acpmux_mcp_names;
@@ -45,8 +45,6 @@ mod artifacts_fs;
 pub mod artifacts_sync;
 pub mod attach;
 pub mod author;
-/// Auto mode: a chat keeps running in the Cloud when the laptop goes away (`auto_session/`).
-pub mod auto_session;
 pub mod autocloud_enroll;
 /// One budget and background priority for the agent CLIs the daemon starts unasked.
 pub mod background_cli;
@@ -78,18 +76,28 @@ pub mod claude_peers;
 pub mod claude_stdio;
 pub mod claude_token;
 pub mod cli;
+#[path = "cli/list_read.rs"]
+pub(crate) mod list_read;
+#[path = "cli/machine_auth.rs"]
+pub mod machine_auth;
+#[path = "cli/owned_child.rs"]
+pub(crate) mod owned_child;
+#[path = "cli/place.rs"]
+pub mod place;
+/// Whether `argv` runs `daemon run` (the acpmux daemon).
+pub(crate) fn is_daemon_run(argv: &[String]) -> bool {
+    argv.windows(2).any(|w| matches!(w, [a, b] if a == "daemon" && b == "run"))
+}
 pub mod cli_caller;
 pub mod client;
 pub(crate) mod client_deadline;
 pub mod clock;
 pub(crate) mod clock_text;
 pub mod close_why;
-pub mod cloud_folder;
 pub mod cloud_host;
 pub mod cloud_model_plane;
 pub mod cloud_readme;
 pub mod cloud_repo_mcp;
-pub mod cloud_rewind;
 /// The pinned cmux-rd a joined Linux machine installs, and its `linux-host enable` (`cmux_rd.rs`).
 pub mod cmux_rd;
 /// The cmux-tui remote daemon this machine serves to its other machines (`cmux_tui_service.rs`).
@@ -177,6 +185,8 @@ pub mod memory_follow;
 pub mod model_router;
 pub mod parked_wait;
 pub(crate) mod pause_quiet;
+#[path = "cli/process_owner.rs"]
+pub mod process_owner;
 pub mod spec_exec;
 mod subscription_store;
 mod subscriptions;
@@ -212,6 +222,8 @@ pub mod harness_health;
 pub mod harness_icon_set;
 pub mod harness_install;
 pub mod harness_limits;
+#[path = "cli/harness_secret.rs"]
+pub mod harness_secret;
 pub(crate) mod harness_secret_ref;
 pub(crate) mod heap_future;
 pub mod heap_profile;
@@ -222,12 +234,21 @@ pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
 #[cfg(all(test, acpmux_tests_rest))]
 mod home_writers_by_path_tests;
+/// The lane-gh broker carried from another machine (`cli/host_broker_forward.rs`). Base layer (RFD 0280):
+/// the hub's machine join and an agent's command env use it, and it uses only base modules.
+#[cfg(unix)]
+#[path = "cli/host_broker_forward.rs"]
+pub mod host_broker_forward;
 pub(crate) mod host_fingerprint;
 pub mod host_load;
 pub mod host_load_watch;
 pub mod host_pressure;
+#[path = "cli/host_vault.rs"]
+pub mod host_vault;
 pub mod hosted_mcp;
 pub mod hosted_mcp_select;
+#[path = "cli/hosts.rs"]
+pub mod hosts;
 pub mod hub;
 /// The live stream to one's own machines through the platform's relay (`hub_carrier.rs`).
 #[cfg(feature = "hub-carrier")]
@@ -237,11 +258,15 @@ pub mod hub_carrier;
 pub mod hub_carrier_pipe_host;
 #[cfg(all(windows, feature = "hub-carrier"))]
 mod hub_carrier_session_windows;
+pub(crate) mod hub_origin;
 pub mod hunk_summary;
 pub mod idempotency;
 #[cfg(windows)]
 mod job;
 mod joined_model_plane;
+#[path = "server/peer_auth.rs"]
+pub mod peer_auth;
+mod starter_session_marks;
 pub mod terminal_autocompact;
 pub mod turns_file;
 #[cfg(all(test, acpmux_tests_rest))]
@@ -263,8 +288,9 @@ pub mod launch_credential;
 pub mod launch_policy;
 pub mod left_on_mac;
 pub mod link_v2;
+pub(crate) mod machine_env_files;
 #[cfg(target_os = "linux")]
-pub(crate) mod linux_sandbox;
+pub(crate) use acpmux_sandbox::linux_sandbox;
 pub mod list_bytes;
 pub mod listener_record;
 /// The TCP ports listening here, numbers only, for the person's other machines (`listening_ports.rs`).
@@ -356,6 +382,8 @@ pub(crate) mod peer_row_patch;
 pub mod peer_states;
 pub mod person_proof;
 pub mod person_tokens;
+// The model picker's one rule, served as `_acpmux/pick/next` (`hub/pick_view.rs`).
+pub mod pick_rule;
 pub mod place_move;
 // A new chat's place mode (Auto, Cloud, one machine) and where it starts with it.
 pub mod fleet_elastic;
@@ -400,12 +428,11 @@ pub(crate) mod rearm;
 pub(crate) mod rebalance;
 pub mod recovery;
 pub mod registry;
-pub(crate) mod remote_chain_profile;
+pub(crate) use acpmux_sandbox::remote_chain_profile;
 pub(crate) mod replay_rules;
 pub mod request_cancel;
 pub mod resume;
 pub mod review_box;
-pub mod review_brief;
 pub mod route_account;
 mod route_probe;
 pub mod route_shadow;
@@ -421,7 +448,6 @@ pub mod secret_mcp;
 pub mod secret_scan;
 pub mod self_command;
 pub mod send_fanout;
-pub mod send_trace;
 pub(crate) mod sender_env;
 pub mod sender_harness;
 pub mod sender_program;

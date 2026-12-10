@@ -49,7 +49,7 @@ jobs:
   selftest:
     # The dev project's server key goes only to feat-cmux-next's own reviewed code.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux'
-    runs-on: cmux-linux
+    runs-on: cmux-linux # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment: cloud-vm-staging
     timeout-minutes: 60
     steps:

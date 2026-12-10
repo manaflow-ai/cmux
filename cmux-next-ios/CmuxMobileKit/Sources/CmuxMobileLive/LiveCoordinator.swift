@@ -224,7 +224,7 @@ public final class LiveCoordinator {
     /// `clock`'s now, for the instants kept beside its sleeps (link idle times, link down since).
     @ObservationIgnored let instants: ClockInstants
     @ObservationIgnored private var presence: PresenceListener?
-    @ObservationIgnored private var isBackgrounded = false
+    @ObservationIgnored private(set) var isBackgrounded = false
     /// When the scene last went to the background, on ``instants`` (the production clock is
     /// `ContinuousClock`, which counts the time iOS kept the process suspended).
     @ObservationIgnored private var backgroundedAt: ContinuousClock.Instant?
@@ -318,6 +318,9 @@ public final class LiveCoordinator {
     static let workspacesDeadline: Duration = .seconds(10)
     /// What the Mac's status line says when the list did not come by `workspacesDeadline`.
     static let workspacesLate = "the Mac didn't send its workspaces"
+    /// How long a link must have no route before its return binds a list whose tries ran out
+    /// (`workspacesLinkBack`): a network switch, not a path monitor's flicker.
+    static let noPathDrop: Duration = .seconds(3)
     /// The list's deadline after each word that cmux on the Mac is still starting (`macStarting`): the Mac
     /// host's own stall bound (120 s, `daemon_ready.rs` `STALL`) and a margin for the link.
     static let macStartingDeadline: Duration = .seconds(135)
@@ -370,10 +373,15 @@ public final class LiveCoordinator {
         let apiForIncidents = api
         // A headless coordinator (a notification reply on a cold background launch) never watches: its
         // reporter has no file, so it neither sends nor recovers the app's own open incidents.
+        // The connection ledger runs for everyone (the uplink decides what is sent); the reporter feeds it
+        // the same events and its one foreground tick. Instants and sleeps share the injected clock.
+        let ledgerInstants = ClockInstants(clock)
+        let reachabilityCheck = ConnectivityIncidentReporter.liveCheck(serviceBase: api.baseURL)
         incidents = ConnectivityIncidentReporter(
             file: watchesConnectivity ? ConnectivityIncidentReporter.file(account: userID) : nil, clock: clock,
             watches: watchesConnectivity,
-            check: ConnectivityIncidentReporter.liveCheck(serviceBase: api.baseURL),
+            ledger: watchesConnectivity ? ConnectionLedgerRecorder(now: ledgerInstants.now, check: reachabilityCheck) : nil,
+            check: reachabilityCheck,
             send: { incident, simulations, app in
                 try await apiForIncidents.reportConnectivityIncident(incident, simulations: simulations, app: app)
             })
@@ -852,6 +860,7 @@ public final class LiveCoordinator {
                 push.attach(api: api, deviceID: identity.link)
                 checkRelay()
                 ConnectTimeline.shared.mark("macs_loaded", detail: "\(boot.macs.count)")
+                ConnectTimeline.shared.updateLaunchFacts { $0.pairedMacs = boot.macs.count }
                 applyMacs(boot.macs, teamID: teamID, askedAt: asked)
                 store.teamDataState = .loaded
                 if let mine = boot.myMacs { applyDiscovered(mine, askedAt: asked) }
@@ -876,6 +885,7 @@ public final class LiveCoordinator {
             let macs = try await api.macs(teamID: teamID)
             guard !Task.isCancelled, store.activeTeamID == teamID else { return }
             ConnectTimeline.shared.mark("macs_loaded", detail: "\(macs.count)")
+            ConnectTimeline.shared.updateLaunchFacts { $0.pairedMacs = macs.count }
             applyMacs(macs, teamID: teamID, askedAt: askedForMacs)
             store.teamDataState = .loaded
             log.info("team \(teamID, privacy: .private) registered, \(macs.count, privacy: .public) Macs")
@@ -923,6 +933,7 @@ public final class LiveCoordinator {
             // A Mac came or went: discovery looks now (another team's Mac to follow, or the
             // fast wait again) instead of at its backed-off cadence.
             discovery.wake()
+            incidents.macPresence(macID: mac.deviceId, online: mac.livenessInput.online, awake: mac.livenessInput.awake)
             var current = store.teams.first { $0.id == teamID }?.macs ?? []
             let known = current.first { $0.id == mac.deviceId }
             // A Worker that predates machine ids sends none: keep the one the list had. A
@@ -967,6 +978,8 @@ public final class LiveCoordinator {
         parkedTerminals[id] = nil
         // Its Feed rows' open-tab record goes too: a Mac added again under this id starts from a whole tree.
         feedStore.forgetOpenTabs(macID: id)
+        // So does what the phone learned of its daemon's paging: a Mac added again is asked afresh.
+        WorkspaceSync.forgetPages(macID: id)
         // Its banner, pairing prompt and Chief go with it (retarget may focus another Mac).
         if focusedMacID == id { setFocus(nil) }
         lastShown[id] = nil
@@ -990,6 +1003,7 @@ public final class LiveCoordinator {
             return MacDevice(id: mac.deviceId, name: mac.name, isOnline: reading.isOnline, lastSeenAt: mac.lastSeenOrOfflineDate,
                              ownerUserID: mac.ownerUserId, machineID: mac.machineId, offlineReason: reading.offlineReason)
         }, teamID: teamID)
+        for mac in macs { incidents.macPresence(macID: mac.deviceId, online: mac.livenessInput.online, awake: mac.livenessInput.awake) }
         noteStandby(macs)
         #if DEBUG
         if let id = dogfoodFocusMacID, macs.contains(where: { $0.deviceId.lowercased() == id.lowercased() }) {
@@ -1130,6 +1144,8 @@ public final class LiveCoordinator {
     /// Closes a Mac's link and forgets its session.
     private func closeSession(_ id: String) {
         guard let session = sessions.removeValue(forKey: id) else { return }
+        store.setMacListReading(false, macID: id)
+        store.setMacListPartial(false, macID: id)
         let kept = session.terminals.filter { $0.session != nil }
         if !kept.isEmpty { parkedTerminals[id] = kept }
         session.pairingRetry?.cancel()
@@ -1148,6 +1164,8 @@ public final class LiveCoordinator {
         // Here, not only through the link's close (`linkChanged`): a Mac removed while its link
         // proves itself (a missed probe) holds that link as standby, and no close is said for it.
         endWorkspacesRebind(session)
+        endWorkspacesRefusalRetry(session)
+        store.setWorkspacesRefusal(nil, macID: id)
         session.acpmux.cancelWaiters()
         // Signed out: the unbind below ends each chat's link, which saves its kept copy; nothing
         // of the account may be written back after sign-out deleted it.
@@ -1226,6 +1244,7 @@ public final class LiveCoordinator {
                                  offlineReason: reading.offlineReason)
         }
         store.mergeDiscoveredMacs(found, personal: personal)
+        for mac in macs { incidents.macPresence(macID: mac.deviceId, online: mac.livenessInput.online, awake: mac.livenessInput.awake) }
         if store.accountMacCount != found.count { store.accountMacCount = found.count }
         if let team = store.teamToFollow(found, previouslyOnline: previouslyOnline, pinnedTeamID: pinnedTeamID) {
             follow(team, macName: found.first { $0.teamID == team.id && $0.isOnline }?.name ?? "Your Mac")
@@ -1403,6 +1422,7 @@ public final class LiveCoordinator {
     /// seeded with it now (a sign-in made in front has no scene change to start it).
     public func followApplicationState() {
         incidents.followApplicationState()
+        ConnectTimeline.shared.updateLaunchFacts { $0.signedIn = true }
     }
 
     /// Before sign-out, while the token works: open connectivity incidents end and are sent.
@@ -1433,6 +1453,8 @@ public final class LiveCoordinator {
         discovery.resume()
         // How long the app was away decides whether a link is kept (LinkMachine.shortSuspend).
         for session in sessions.values { session.link.send(away.map { .resumed(after: $0) } ?? .resume) }
+        // A refused list's loop that waited in the background binds soon, not up to 30 s later.
+        for session in sessions.values { wakeWorkspacesRefusalRetry(session) }
     }
 
 }

@@ -20864,6 +20864,19 @@
       "constraints": [
        "Stop only while no other client is connected and no terminal is launching, adopting or running; otherwise refuse with error_code daemon_busy, error_details {clients:[{client,name,kind}],terminals}, and keep serving. Checked under the handoff reservation, which refuses new clients, so none can start work between the check and the stop."
       ]
+     },
+     "hand_listener_to": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "since": 12,
+      "capability": "daemon-takeover-v1",
+      "constraints": [
+       "A replacement owner's private side socket path, next to the session socket: once the handoff commits, the daemon hands its listening socket there instead of closing it, so the socket file never goes missing (RFD 0082 path 4). An older daemon ignores the field. Clients must require daemon-takeover-v1 before sending it."
+      ]
      }
     },
     "additional_properties": false
@@ -23648,6 +23661,17 @@
       "default": false,
       "since": 12,
       "capability": "tab-split-keep-focus-v1"
+     },
+     "pane_id": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "since": 12,
+      "capability": "tab-split-client-pane-v1"
      },
      "transaction": {
       "type": {

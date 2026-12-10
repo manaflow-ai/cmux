@@ -1026,23 +1026,12 @@
 }
 .acpmux-composer-bar .acpmux-send:is(.acpmux-send-ready, .acpmux-cancel) { color: var(--agent-muted); }
 
-/* Permission cards use the same quiet material language as the composer: the composer's hairline,
-   clear under appearance.borders = none, and the floating step of the elevation scale. The icon and title form
-   one readable header, while coverage and request count stay secondary metadata. */
-.acpmux-permission-panel .acpmux-permission-card.acpmux-permission-surface {
-  border: var(--cmux-hairline, .5px) solid var(--acpmux-composer-edge);
-  border-radius: 10px;
-  background: linear-gradient(var(--ds-surface-card), var(--ds-surface-card)), var(--agent-surface-elevated);
-  box-shadow: var(--elevation-2);
-}
+/* The permission card's heading (PermissionCardFrame); the card itself is the ask role's flat card (Unified C2). */
 .acpmux-permission-card-heading { display: flex; align-items: flex-start; gap: var(--ds-space-fixed-2); min-width: 0; }
 .acpmux-permission-card-heading strong { min-width: 0; overflow-wrap: anywhere; font-size: var(--text-title); letter-spacing: var(--text-title--letter-spacing); }
 .acpmux-permission-card-leading { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--agent-muted); }
 .acpmux-permission-card-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-fixed-2); margin-top: 2px; color: var(--agent-muted); font-size: var(--text-detail); letter-spacing: var(--text-detail--letter-spacing); }
 .acpmux-permission-card-meta .acpmux-permission-coverage { margin-left: auto; }
-.acpmux-permission-panel .acpmux-permission-surface .acpmux-permission-buttons button { border-radius: var(--ds-radius-control); }
-.acpmux-permission-panel .acpmux-permission-surface .acpmux-permission-buttons button:not(.acpmux-permission-deny) { background: var(--agent-accent); color: var(--agent-accent-text, #fff); }
-.acpmux-permission-panel .acpmux-permission-surface .acpmux-permission-buttons .acpmux-permission-deny { background: transparent; border: 0; color: var(--agent-muted); }
 
 /* A new chat's strip (Leo 2026-10-25: "what is going on with the composer area in the Command I
    section? Like, why is that a different style from everything else?"): the folder and computer
@@ -1493,6 +1482,25 @@
    the GitHub mark in the badge column and a quiet lock for a private one. */
 .acpmux-location-lock { display: inline-flex; flex: none; align-items: center; margin-left: auto; color: var(--agent-muted); }
 .acpmux-location-lock + .acpmux-location-check { margin-left: 0; }
+/* Locked Cloud row in the environment picker: compact `[lock Upgrade]` pill matching locked machine sizes
+   (`acpmux-cloud-size-badge`), keeping the row strictly on one line. */
+.acpmux-location-lock-pill {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-inline-start: auto;
+  padding: var(--grid-half-step) 8px;
+  border-radius: 999px;
+  background: var(--ui-surface-subtle, color-mix(in srgb, currentColor 7%, transparent));
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.acpmux-location-lock-pill > .acpmux-icon { flex: none; color: inherit; }
+.acpmux-location-lock-pill > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* Claude Code's split (Leo 2026-10-19, "stick it to the bottom"; ComposerFoot.tsx): under the plain
    footer look the box keeps +, the prompt, the mic and Send or Stop, and the mode, model and effort
@@ -2120,7 +2128,7 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: var(--text-caption--letter-spacing);
 }
-.acpmux-env-row :is(.acpmux-env-key, .acpmux-env-count) + .acpmux-location-check { margin-left: 6px; }
+.acpmux-env-row :is(.acpmux-env-key, .acpmux-env-count, .acpmux-location-lock-pill) + .acpmux-location-check { margin-left: 6px; }
 .acpmux-env-popover .acpmux-env-icon { flex: none; color: var(--agent-muted); }
 .acpmux-env-popover .acpmux-env-icon[data-kind="ssh"] { color: var(--agent-ansi-2, currentColor); }
 .acpmux-env-popover .acpmux-env-icon[data-kind="cloud"] { color: var(--agent-ansi-4, currentColor); }
