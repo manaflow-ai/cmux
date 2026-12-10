@@ -681,6 +681,8 @@ public final class WorkspaceCreator {
     /// A group change with no workspace to name (New Workspace Group, an empty group's Delete
     /// Group) the Mac refused: its Mac, what failed and the reason.
     @ObservationIgnored public var onGroupFailure: (@MainActor (String, String, String) -> Void)?
+    /// New Workspace was tapped while no Mac can take one: why, in the person's words (the app's toast).
+    @ObservationIgnored public var onNewWorkspaceUnavailable: (@MainActor (String) -> Void)?
     @ObservationIgnored let store: AppStore
     @ObservationIgnored private let recents: RecentDirectories
     /// A Mac's workspace folders by activity, kept until the workspaces change
