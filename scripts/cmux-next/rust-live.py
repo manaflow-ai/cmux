@@ -464,6 +464,25 @@ def run(argv: list[str], **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(argv, capture_output=True, text=True, **kwargs)
 
 
+def terminal_cli(binary: Path) -> Path:
+    """Keep the bundled cmux-tui name: cmux uses `server` for the machine server."""
+    if binary.name == "cmux" and APP_BIN in str(binary):
+        terminal = binary.with_name("cmux-tui")
+        if terminal.is_file():
+            return terminal
+    return binary
+
+
+def owner_state_dir(pid: int) -> str | None:
+    """Read the state directory of the terminal daemon identified by pid."""
+    try:
+        out = run(["ps", "eww", "-o", "command=", "-p", str(pid)], timeout=10).stdout
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    found = re.search(r"(?:^|\s)CMUX_TUI_STATE_DIR=(.*?)(?=\s[A-Za-z_][A-Za-z_0-9]*=|$)", out.strip())
+    return found.group(1) if found and found.group(1) else None
+
+
 # The cargo profile to build (CMUX_RUST_LIVE_PROFILE): dev, so the checkout's warm dev build is reused.
 PROFILE = os.environ.get("CMUX_RUST_LIVE_PROFILE") or "dev"
 
@@ -863,8 +882,19 @@ class Swapper:
         key = hashlib.sha256(json.dumps(self.selector).encode()).hexdigest()[:12]
         return self.state / f"app-original-{key}.json"
 
-    def cli(self, binary: Path, *words: str, timeout: float = 60) -> subprocess.CompletedProcess:
-        return run([str(binary), *self.selector, *words], env=self.env, timeout=timeout)
+    def cli(self, binary: Path, *words: str, timeout: float = 60,
+            env: dict | None = None) -> subprocess.CompletedProcess:
+        return run([str(terminal_cli(binary)), *self.selector, *words],
+                   env=self.env if env is None else env, timeout=timeout)
+
+    def restart_app_owner(self, target: Path, pid: int | None, timeout: float) -> subprocess.CompletedProcess:
+        # The restart checks the state scope before taking over the socket.
+        state_dir = owner_state_dir(pid) if pid is not None else None
+        env = None
+        if state_dir:
+            env = dict(os.environ if self.env is None else self.env)
+            env["CMUX_TUI_STATE_DIR"] = state_dir
+        return self.cli(target, "--json", "server", "restart", timeout=timeout, env=env)
 
     def running_binary(self, cli: Path) -> Path | None:
         """The executable of the daemon running before the first swap, so a failed swap can
@@ -1006,10 +1036,10 @@ class Swapper:
         staged.chmod(0o755)
         self.swap_in(staged, target)  # the running owner keeps the file it mapped
         self.marks["linked"] = time.monotonic()
-        if self.owner_takes_over():
-            # RFD 0082 path 8: an owner that advertises daemon-takeover-v1 is replaced by `server restart`, which
-            # starts the new owner beside it and hands over the listener and the session: no SIGTERM, no poll.
-            restart = self.cli(target, "server", "restart", timeout=APP_OWNER_SECS)
+        if self.owner_takes_over(pid):
+            # RFD 0082 path 8: `server restart` starts the new owner beside the old one and
+            # hands over the listener and the session.
+            restart = self.restart_app_owner(target, pid, timeout=APP_OWNER_SECS)
             self.marks["takeover"] = time.monotonic()
             if restart.returncode == 0 and (self.owner_pid(target, timeout=APP_OWNER_SECS) or pid) != pid:
                 self.marks["new_answered"] = time.monotonic()
@@ -1018,7 +1048,7 @@ class Swapper:
             os.replace(before, target)  # the old owner kept the session: only the file goes back
             raise RuntimeError(f"server restart did not take over from {pid}: "
                                f"{(restart.stderr or restart.stdout).strip()[:200]}; {target} is back as it was")
-        # An owner without take-over (an older build) keeps the cold path.
+        # The app starts the successor with its own launch configuration.
         self.terminate_owner(new, pid)
         self.marks["sigterm"] = time.monotonic()
         if self.wait_for_new_owner(new, pid) is None:
@@ -1033,8 +1063,8 @@ class Swapper:
             raise RuntimeError(f"no new daemon answered {APP_OWNER_SECS} s after the handoff; {target} is back as it was")
         before.unlink(missing_ok=True)
 
-    def owner_takes_over(self) -> bool:
-        """The running owner's `identify` lists daemon-takeover-v1 (cmux-tui server restart then hands over warm)."""
+    def owner_takes_over(self, pid: int) -> bool:
+        """Whether the CLI can take over without losing the app's launch configuration."""
         sock = self.owner_sock or self.sock
         if not sock:
             return False
@@ -1042,7 +1072,18 @@ class Swapper:
             caps = request(Path(sock), {"cmd": "identify"}, timeout=1.0).get("capabilities") or []
         except (OSError, RuntimeError, ValueError, TypeError):
             return False
-        return "daemon-takeover-v1" in caps
+        if "daemon-takeover-v1" not in caps:
+            return False
+        # The app passes its install key through a private descriptor. CLI restart carries argv and
+        # selected environment values, so it cannot pass that key to the successor. Let the app
+        # launch the successor when the old owner received a key or its launch cannot be read.
+        try:
+            command = run(["ps", "-ww", "-p", str(pid), "-o", "command="], timeout=1)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        args = command.stdout.split()
+        key_flags = {"--owner-install-key-fd", "--owner-install-key-stdin"}
+        return command.returncode == 0 and bool(args) and key_flags.isdisjoint(args)
 
     def handoff_to_file(self, pid: int, target: Path) -> int | None:
         """SIGTERM to the owner `pid`; the app's reconnect starts the next one from `target`. Returns
