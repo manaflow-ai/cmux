@@ -68,6 +68,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
 
     public var body: some View {
         @Bindable var settings = settings
+        #if DEBUG
+        let _ = SettingsScrollProbe.noteBody()
+        #endif
         NavigationStack(path: $path) {
             ScrollViewReader { proxy in
             List {
@@ -249,6 +252,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 guard let target else { return }
                 withAnimation(theme.motion.gentle.animation.unlessReduceMotion) { proxy.scrollTo(target, anchor: target == "bottom" ? .bottom : .top) }
             }
+            #if DEBUG
+            .background { SettingsScrollProbe.Attach() }
+            #endif
             .listStyle(.insetGrouped)
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
             .scrollContentBackground(.hidden)
