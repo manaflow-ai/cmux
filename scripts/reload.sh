@@ -2527,8 +2527,15 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
       echo "==> live code: the CmuxNext symbols changed; linking again so every one can be repointed"
       # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
       # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
+      # The new run gets the caller's stdout and stderr back (fds 3 and 4, saved before the body went to the log), and
+      # this run's log watcher stops: the new run saves its own fd 1 as the summary's stdout, so an exec with fd 1 still on
+      # the log printed `App path:` into the log, and every caller that reads it (split-spring.sh, the measure scripts,
+      # live-code/build.sh) said "the tagged reload printed no app path" after a good build (every scale fixture job,
+      # 2026-12-10: PR 79555 job aa84af72, PR 79454 job a85b0115, PR 78994 job 0a59ca08).
+      [[ -n "${RELOAD_LOG_WATCHER_PID:-}" ]] && kill "$RELOAD_LOG_WATCHER_PID" 2>/dev/null
       exec env ${TAG:+CMUX_RELOAD_TAG_LOCK_OWNER=$PPID} CMUX_LIVE_CODE_DEV_RELINK=1 \
-        CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_list_path" "$SCRIPT_DIR/reload.sh" "${RELOAD_ORIGINAL_ARGS[@]}"
+        CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_list_path" "$SCRIPT_DIR/reload.sh" "${RELOAD_ORIGINAL_ARGS[@]}" \
+        1>&3 2>&4 3>&- 4>&-
     fi
     printf '%s\n' "$live_code_list_path" > "$LIVE_CODE_DEV_DIR/interposable.path"
   else
