@@ -490,14 +490,14 @@ class Plan(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             registry = pathlib.Path(d) / "fleet-registry.json"
             registry.write_text(json.dumps({"machines": {"his-mac": {"owner": "leo"}, "his-air": {"owner": "leo"},
-                                                         "cmux23": {"owner": "fleet"}}}))
+                                                         "shared-mac": {"owner": "fleet"}}}))
             forbidden = set(ios_verify.fleet_config.personal_hosts({"FLEET_REGISTRY": str(registry), "HOME": d}))
         self.assertEqual(forbidden, {"his-mac", "his-air"})
         with mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", forbidden):
             for bad in ("his-mac", "his-air.local"):
                 with self.assertRaises(SystemExit):
-                    ios_verify.workers_from(f"cmux23,{bad}")
-            self.assertEqual(ios_verify.workers_from("cmux23"), ["cmux23"])
+                    ios_verify.workers_from(f"shared-mac,{bad}")
+            self.assertEqual(ios_verify.workers_from("shared-mac"), ["shared-mac"])
 
     def test_swift_is_named_as_delegated(self):
         got = ios_verify.delegated(self.selection(swift=[{"package": "P", "filter": "F"}]))
