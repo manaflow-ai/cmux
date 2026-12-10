@@ -186,6 +186,14 @@ impl Nearest {
     }
 }
 
+/// The relays a placed hold registers on once its relay gave no ticket: the reachable relays the
+/// platform places now, nearest first. None: nothing placed is reachable, and the platform's
+/// relay carries this machine alone.
+pub(crate) fn replan(nearest: &Nearest, placed: &[PlacedTicket]) -> Option<Vec<String>> {
+    let ranked = nearest.ranked(placed);
+    (!ranked.is_empty()).then_some(ranked)
+}
+
 /// The relays a dial tries, in order: the nearest placed relay, then the platform's.
 pub(crate) fn dial_order(nearest: Option<String>, platform: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(platform.len() + 1);

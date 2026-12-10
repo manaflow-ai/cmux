@@ -13,6 +13,21 @@ fn placed(relays: &[&str]) -> Vec<PlacedTicket> {
 }
 
 #[test]
+fn a_hold_whose_relay_is_no_longer_placed_moves_to_the_nearest_placed_now() {
+    // A relay on this machine's own host measures nearest from here; the platform then stops
+    // placing it (it does not answer from outside).
+    let nearest = Nearest::default();
+    nearest.record("relay+wss://own-host.example", Some(Duration::from_millis(9)));
+    nearest.record("relay+wss://other.example", Some(Duration::from_millis(12)));
+    let now = placed(&["relay+wss://other.example"]);
+    assert_eq!(replan(&nearest, &now), Some(vec!["relay+wss://other.example".to_owned()]));
+    // Nothing placed is reachable: the hold ends and the platform's relay alone carries it.
+    nearest.record("relay+wss://other.example", None);
+    assert_eq!(replan(&nearest, &now), None);
+    assert_eq!(replan(&nearest, &[]), None);
+}
+
+#[test]
 fn an_answer_with_no_placed_reads_as_before() {
     let old = answer(serde_json::json!({"relay": "relay+do://a", "slot": "s", "ticket": "t"}));
     assert!(old.placed.is_empty());
