@@ -303,7 +303,7 @@ public final class SessionTimeline: Sendable {
             if let shownState {
                 var words = (state.causes[held] ?? [:]).merging(codes) { $1 }
                 words["state"] = shownState
-                words["from"] = was.map { .made($0.state) } ?? "none"
+                words["from"] = was.map { TimelineWord.made($0.state) } ?? "none"
                 state.shown[held] = Shown(state: shownState.value, since: now, codes: words)
                 steps.append((.made(slot.value + "_shown"), words, [:]))
             } else {

@@ -247,8 +247,9 @@ pub async fn run_sampler() {
         // The session timeline: what each kind moved in the last 10 s (every phone's links together).
         if seconds.is_multiple_of(10) && crate::timeline::TIMELINE.is_on() {
             let totals = TRAFFIC.totals();
-            for ((kind, now), before) in Kind::ALL.iter().zip(totals).zip(timeline_base) {
-                let (received, sent) = (now.0.saturating_sub(before.0), now.1.saturating_sub(before.1));
+            for ((kind, current), before) in Kind::ALL.iter().zip(totals).zip(timeline_base) {
+                let (received, sent) =
+                    (current.0.saturating_sub(before.0), current.1.saturating_sub(before.1));
                 if received + sent > 0 {
                     crate::timeline::Event::new("traffic", "window")
                         .id("service", kind.name())

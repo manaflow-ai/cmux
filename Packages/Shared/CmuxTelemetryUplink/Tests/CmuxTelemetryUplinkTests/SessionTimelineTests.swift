@@ -161,9 +161,10 @@ private func timeline(file: URL? = nil, limits: SessionTimeline.Limits = .init()
 
         let (second, _) = timeline(file: file, limits: limits)
         let events = second.snapshot()
-        #expect(events.count == 301)
+        // The 300 kept, then this launch's own two (`timeline_on`, `launch`).
+        #expect(events.count == 302)
         #expect(events.first?.numbers["ms"] == 700)
-        #expect(events.last?.name == "timeline_on")
+        #expect(events.suffix(2).map(\.name) == ["timeline_on", "launch"])
     }
 
     @Test func theDailyBudgetStopsSendingButNotTheRing() {
@@ -197,7 +198,7 @@ private func timeline(file: URL? = nil, limits: SessionTimeline.Limits = .init()
         let (timeline, _) = timeline(limits: limits)
         for _ in 0..<500 { timeline.emit(.request, "done") }
         #expect(timeline.snapshot().count == 50)
-        #expect(timeline.status().dropped == 451)
+        #expect(timeline.status().dropped == 452)
     }
 
     // MARK: Traffic
@@ -248,9 +249,10 @@ private func timeline(file: URL? = nil, limits: SessionTimeline.Limits = .init()
         timeline.emit(.app, "launch")
         timeline.emit(.app, "foreground")
         let events = timeline.snapshot()
-        #expect(events.map(\.seq) == [1, 2, 3])
-        #expect(events[1].tMs <= events[2].tMs)
+        #expect(events.map(\.name) == ["timeline_on", "launch", "launch", "foreground"])
+        #expect(events.map(\.seq) == [1, 2, 3, 4])
+        #expect(events[1].tMs <= events[3].tMs)
         #expect(events.allSatisfy { $0.launch == "testlaunch" })
-        #expect(String(decoding: timeline.exportJSONLines(), as: UTF8.self).split(separator: "\n").count == 3)
+        #expect(String(decoding: timeline.exportJSONLines(), as: UTF8.self).split(separator: "\n").count == 4)
     }
 }
