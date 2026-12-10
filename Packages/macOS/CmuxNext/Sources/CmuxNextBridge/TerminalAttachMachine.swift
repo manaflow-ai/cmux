@@ -185,6 +185,9 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
         }
         phase = .live(link)
         wentLive = true
+        // A replay completes this reconnect run. A later stream loss must get a fresh
+        // automatic retry budget instead of inheriting transient failures from this one.
+        autoReconnects = 0
         reattachRequested = false
         reportedSize = pending.size
         claimed = claimsOnAttach && visible && pending.size != nil && pending.size == announcedSize && pending.size == desiredSize
