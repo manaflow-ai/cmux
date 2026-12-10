@@ -86,8 +86,15 @@ extension WorkspacesChannelLostTests {
         // An outage: offline and still offline 30 s later.
         rig.live.presenceForTests(offline, teamID: teamID)
         #expect(Self.macOnline(rig))
-        rig.clock.advance(by: .seconds(30))
+        // Time passes in steps: the hold's wait starts on its own task, after this call returns.
+        var waited: Duration = .zero
+        while waited < .seconds(30), Self.macOnline(rig) {
+            try await Task.sleep(for: .milliseconds(5)) // test: lets the hold's task reach its wait
+            rig.clock.advance(by: .seconds(1))
+            waited += .seconds(1)
+        }
         try await eventually("the Mac to read offline once the grace ended") { !Self.macOnline(rig) }
+        #expect(waited >= LiveCoordinator.presenceGrace, "said offline before the grace ended")
     }
 
     /// A Mac that says it sleeps, or that this phone holds no link to, is offline at once, as before.
