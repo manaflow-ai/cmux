@@ -201,6 +201,17 @@ final class WorkspacesPagingMatrixRig {
             }
         }
         await run.start()
+        if tour, environment["CMUX_MOBILE_PAGING_TOUR_END"] == "1" {
+            // Two seconds after the Mac's change, the reader goes to the end of the rows read so far.
+            Task { @MainActor [weak self] in
+                while !Task.isCancelled, await run.firedAt == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                try? await Task.sleep(for: .seconds(2))
+                guard let list = self?.list, list.numberOfSections > 0 else { return }
+                let section = list.numberOfSections - 1
+                let item = list.numberOfItems(inSection: section) - 1
+                if item >= 0 { list.scrollToItem(at: IndexPath(item: item, section: section), at: .bottom, animated: true) }
+            }
+        }
         // Park the reader mid-list once the first pages show: rows change above it while the rest come.
         let parking = Task { @MainActor [weak self] in
             while !tour, !Task.isCancelled, self?.parked == false {
@@ -291,8 +302,11 @@ final class WorkspacesPagingMatrixRig {
         if let gap = macIDs.first(where: { !shownSet.contains($0) }) { detail.append("first-gap=\(gap)") }
         if result.viewportJumps > 0 { detail.append(String(format: "max-shift=%.1fpt %@", result.maxShift, watch.watch.worst)) }
         result.detail = detail.joined(separator: " ")
-        await run.stop()
-        store.replaceWorkspaces(macID: macID, with: [])
+        // (A tour leaves the whole list on screen.)
+        if !tour {
+            await run.stop()
+            store.replaceWorkspaces(macID: macID, with: [])
+        }
         result.seconds = ProcessInfo.processInfo.systemUptime - started
         return result
     }

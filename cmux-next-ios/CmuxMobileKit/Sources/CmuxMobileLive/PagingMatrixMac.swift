@@ -700,6 +700,8 @@ public final class PagingMatrixRun {
     /// The Mac's list now.
     public func macRows() async -> [PagingMatrix.Row] { await mac.rows() }
     public func movedKeys() async -> Set<String> { await mac.movedKeys() }
+    /// When the Mac made its change.
+    public var firedAt: Date? { get async { await mac.firedAt } }
 
     public func requests() async -> [String] { await mac.requests }
 

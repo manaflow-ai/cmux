@@ -53,14 +53,13 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
             XCUIDevice.shared.appearance = look
             XCUIDevice.shared.orientation = .portrait
             let app = XCUIApplication()
-            let start = Date().addingTimeInterval(22)
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
             app.launchEnvironment["CMUX_MOBILE_PAGING_MATRIX"] = "\(cell):snapshot"
             app.launchEnvironment["CMUX_MOBILE_LIST_COUNT"] = "1488"
             app.launchEnvironment["CMUX_MOBILE_PAGING_TOUR"] = "1"
             app.launchEnvironment["CMUX_MOBILE_PAGING_DELAY"] = "1.2"
             app.launchEnvironment["CMUX_MOBILE_PAGING_HOLD"] = "\(hold)"
-            app.launchEnvironment["CMUX_MOBILE_PAGING_START_AT"] = "\(start.timeIntervalSince1970)"
+            if !parks { app.launchEnvironment["CMUX_MOBILE_PAGING_TOUR_END"] = "1" }
             app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                     "-cmuxMobile.settings.appearance", look == .dark ? "dark" : "light",
                                     "-cmuxMobile.workspaces.progressive", progressive ? "YES" : "NO"]
@@ -70,31 +69,32 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
             if choose.waitForExistence(timeout: 5) { app.buttons["Manaflow"].tap() }
             let list = app.collectionViews["workspaces.list"]
             XCTAssertTrue(list.waitForExistence(timeout: 60), "the Workspaces list")
-            // Seconds after the read starts.
+            // Seconds after the first page shows.
+            let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Task '")).firstMatch
+            XCTAssertTrue(first.waitForExistence(timeout: 60), "\(tag): the first page")
+            let start = Date()
             func at(_ seconds: Double, _ shot: String) {
                 let left = start.addingTimeInterval(seconds).timeIntervalSinceNow
                 if left > 0 { UIStateCaptureCase.pause(left) }
                 edgeShot(app, "\(tag)-\(shot)")
             }
-            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
-            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22))
             if parks {
-                // Page 1 at 1.2 s, a page every 1.2 s; the storm 2.5 s after page 7 is asked for.
-                at(2.4, "1-first-page")
+                // A page every 1.2 s; the storm about 3 s in, while the reader scrolls and then sits.
+                at(0, "1-first-page")
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
+                let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22))
                 for _ in 0..<3 { from.press(forDuration: 0.05, thenDragTo: to) }
-                at(8.6, "2-parked-before-storm")
-                at(11.5, "3-parked-after-storm")
-                at(18, "4-parked-pages-landing")
+                at(6, "2-parked-after-storm")
+                at(11, "3-parked-pages-landing")
+                at(16, "4-parked-more-pages")
             } else {
-                // Page 1 at 1.2 s, the Mac's change at about 3.7 s, page 2 after the hold.
-                at(2.6, "1-first-page")
-                at(3.5, "2-change-landing")
-                at(5.2, "3-after-change")
-                // To the end of the rows read so far.
-                for _ in 0..<4 { list.swipeUp(velocity: .fast) }
-                at(12, "4-end-of-rows-read")
-                at(16, "5-pages-landing-at-end")
-                at(20, "6-more-pages")
+                // The Mac's change about 2 s in; the app scrolls to the end of the rows read 2 s
+                // later; the pages go on from about 6 s in, one every 1.2 s.
+                at(0, "1-first-page")
+                at(2.6, "2-after-change")
+                at(5.3, "3-end-of-rows-read")
+                at(8.5, "4-pages-landing-at-end")
+                at(13, "5-more-pages")
             }
             XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: 300), .completed, "\(tag): the rig wrote no result")
             let status = app.descendants(matching: .any)["list.paging.matrix"].firstMatch
