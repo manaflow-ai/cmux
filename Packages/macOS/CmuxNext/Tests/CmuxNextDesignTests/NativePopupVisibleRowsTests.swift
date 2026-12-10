@@ -49,8 +49,10 @@ struct NativePopupVisibleRowsTests {
         let view = try #require(content.mounted[last]?.view as? PopupRowView, "the selected row is drawn")
         #expect(view.isHighlighted)
         #expect(content.visibleRect.intersects(view.frame))
-        #expect(content.mounted["row-0"] == nil, "the first row left with the band")
-        #expect(content.rowViewsAlive <= fixture.viewportRows * 3 + 2)
+        let clip = content.enclosingScrollView?.contentView
+        let geometry = "visible \(content.visibleRect), clip \(clip.map { "\($0.bounds)" } ?? "none") a \(clip.map { "\(type(of: $0))" } ?? "-")"
+        #expect(content.mounted["row-0"] == nil, "the first row left with the band: \(geometry)")
+        #expect(content.rowViewsAlive <= fixture.viewportRows * 3 + 2, "\(content.rowViewsAlive) rows drawn: \(geometry)")
     }
 
     /// The walk the baseline names (`items walked`, manaflow-ai/cmuxterm-hq#13530): the page sends the whole model

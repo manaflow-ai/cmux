@@ -215,14 +215,9 @@ protocol PopupViewportFollowing: AnyObject {
 /// The popups' clip view: a scroll (a wheel, a scroller drag, `scrollToVisible`) or a resize (the
 /// popup sized to its rows) tells the document (``NativePopupContent``, ``WebPopupRows``), which
 /// draws the rows that came into view and drops the rows that left.
-final class PopupClipView: NSClipView {
-    override func setBoundsOrigin(_ newOrigin: NSPoint) {
-        super.setBoundsOrigin(newOrigin)
-        (documentView as? PopupViewportFollowing)?.viewportDidChange()
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
+final class PopupClipView: ViewportClipView {
+    override func viewportDidChange() {
+        super.viewportDidChange()
         (documentView as? PopupViewportFollowing)?.viewportDidChange()
     }
 }

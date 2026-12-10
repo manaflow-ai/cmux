@@ -222,11 +222,11 @@ private final class NotificationsPanelScrollView: OverlayScrollView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 }
 
-private final class NotificationsPanelClipView: NSClipView {
+private final class NotificationsPanelClipView: ViewportClipView {
     var onScroll: (() -> Void)?
 
-    override func setBoundsOrigin(_ newOrigin: NSPoint) {
-        super.setBoundsOrigin(newOrigin)
+    override func viewportDidChange() {
+        super.viewportDidChange()
         onScroll?()
     }
 }

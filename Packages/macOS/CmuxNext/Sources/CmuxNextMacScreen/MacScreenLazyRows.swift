@@ -96,12 +96,12 @@ final class MacScreenLazyRows: NSView {
         return scroll
     }
 
-    /// A clip that says when its origin moved (a scroll, live or programmatic).
-    final class Clip: NSClipView {
+    /// A clip that says when what it shows moved (a scroll, live or programmatic) or resized (``ViewportClipView``).
+    final class Clip: ViewportClipView {
         var scrolled: (() -> Void)?
 
-        override func setBoundsOrigin(_ newOrigin: NSPoint) {
-            super.setBoundsOrigin(newOrigin)
+        override func viewportDidChange() {
+            super.viewportDidChange()
             scrolled?()
         }
     }

@@ -256,18 +256,12 @@ final class AgentPaneSessionInfoContent: NSView {
     }
 }
 
-/// Clip view callbacks avoid NotificationCenter's process-wide observer lifetime and keep edge
-/// fades in sync with AppKit's bounds changes while the panel is resized or scrolled.
-private final class SessionInfoClipView: NSClipView {
+/// Keeps the edge fades in sync with each scroll and resize of the panel (``ViewportClipView``).
+private final class SessionInfoClipView: ViewportClipView {
     var onGeometryChange: (() -> Void)?
 
-    override func setBoundsOrigin(_ newOrigin: NSPoint) {
-        super.setBoundsOrigin(newOrigin)
-        onGeometryChange?()
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
+    override func viewportDidChange() {
+        super.viewportDidChange()
         onGeometryChange?()
     }
 }

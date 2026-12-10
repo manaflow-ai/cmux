@@ -414,7 +414,7 @@
   },
   "methods": {
     "fitActions": {"op": "window_browser_fit_actions", "args": "", "field": "actions", "reply": "[FitAction]"},
-    "pipPage": {"op": "window_browser_pip_page", "field": "decision", "reply": "PipPage"},
+    "pipPage": {"op": "window_browser_pip_page"},
     "pipRow": {"op": "window_browser_pip_row"},
     "connectStep": {"op": "window_remote_connect_step"},
     "openMarkdown": {"op": "window_files_open_markdown", "args": "path, local, showsChat, allowsViewChange", "reply": "Open",
