@@ -16,6 +16,7 @@ mod agent_message;
 mod agent_move;
 #[cfg(unix)]
 mod agent_move_cloud;
+#[cfg(unix)]
 mod agent_move_v2;
 #[cfg(unix)]
 mod agent_names;
@@ -73,6 +74,8 @@ mod engine_verbs;
 mod fs_stranded;
 #[cfg(unix)]
 mod share_requests;
+#[cfg(unix)]
+pub(crate) mod ssh_native;
 // `cmux settings change-background [VALUE]`: a YouTube address, file or id as the picker sets it.
 #[cfg(unix)]
 mod change_background;
@@ -332,7 +335,9 @@ mod machine_link;
 mod machine_list_reads;
 #[cfg(unix)]
 mod machine_preview;
+#[cfg(unix)]
 mod machine_request;
+#[cfg(unix)]
 mod machine_resize;
 #[cfg(unix)]
 mod mobile_pair_requests;

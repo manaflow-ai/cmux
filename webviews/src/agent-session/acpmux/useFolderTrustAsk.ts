@@ -306,6 +306,10 @@ export function useFolderTrustAsk(
     visit?: unknown;
     /// Bumped to reread the folder with no other change (a New Tab page Cmd-T adopted with its screen kept: reads made while parked had no tab roots, SHORTCUT FRAMES F2).
     reread?: number;
+    /// The chat's agent already works in its folder: a turn ran or runs (the summary's `turnCount`, a
+    /// working turn, a prompt on screen). acpmux's gate lets such a chat's prompts through with
+    /// no answer (`trust_gate.rs` `pending_passes`), so opening it only to read it never asks.
+    runs?: boolean;
   },
   canAnswer = true,
   /// The chat's folder is on this computer: only then is its answer kept by path.
@@ -314,7 +318,7 @@ export function useFolderTrustAsk(
   blockSend = false,
 ) {
   // A connection/host identity, stable while streaming. Equal paths on another machine are another trust scope, even if a migration keeps the chat id.
-  const { sessionId, family, prompts, authority = source, visit = sessionId, reread = 0 } = chat;
+  const { sessionId, family, prompts, authority = source, visit = sessionId, reread = 0, runs = false } = chat;
   // A live getter also fences the gap between the client's route change and React's render.
   const authorityValue = typeof authority === "function" ? authority() : authority;
   const visitValue = typeof visit === "function" ? visit() : visit;
@@ -727,13 +731,20 @@ export function useFolderTrustAsk(
     }
   }, [ask, trusted, blockSend, sessionId, cwd, family, sameAuthority, sameVisit, visitValue]);
 
+  // A running chat's open question is the viewer's read, not the gate's: the gate passes its
+  // prompts (`trust_gate.rs` `pending_passes`), and on another machine its folder is that
+  // machine's. Leo, 2026-12-08, viewing a Codex lane on another machine that had run for 1 h 27 min: "and it
+  // asks for trust". Only acpmux refusing this chat (`refused`) asks again.
+  const quiet =
+    runs && (ask?.state === "ask" || ask?.state === "remote") && !refusedTrust.current.has(sessionId);
+  const shownAsk = quiet ? undefined : ask;
   const blocked: SendBlock | undefined = reading
     ? READING
-    : ask?.state === "ask" || ask?.state === "failed"
+    : shownAsk?.state === "ask" || shownAsk?.state === "failed"
       ? ANSWER_FIRST
-      : ask?.state === "remote"
+      : shownAsk?.state === "remote"
         ? REMOTE
-        : ask?.state === "decided" && ask.level === "untrusted"
+        : shownAsk?.state === "decided" && shownAsk.level === "untrusted"
           ? NOT_TRUSTED
           : undefined;
 
@@ -742,10 +753,17 @@ export function useFolderTrustAsk(
   const launchSeed = cwd
     ? ((remembers ? knownTrust().get(cwd) : undefined) ?? (local ? agentHomeTrust(cwd) : undefined))
     : undefined;
-  const drawnAtLaunch = askDrawnAtLaunch(ask, cwd, launchSeed, family, canAnswer, askFromRefusal.current !== undefined);
+  const drawnAtLaunch = askDrawnAtLaunch(
+    shownAsk,
+    cwd,
+    launchSeed,
+    family,
+    canAnswer,
+    askFromRefusal.current !== undefined,
+  );
 
   return {
-    ask,
+    ask: shownAsk,
     /// The next launch's first frame draws this ask too (``askDrawnAtLaunch``).
     drawnAtLaunch,
     revision,

@@ -13,6 +13,11 @@ terminal's original process group. Use `password` or `cmuxOnly` when untrusted
 code may run inside a cmux terminal. `allowAll` also grants
 access to other local macOS users and is unsafe on a shared Mac.
 
+cmux-next reads the same `automation.socketControlMode` value and also accepts
+the older spellings `disabled` (off) and `restricted` (cmuxOnly). A value it
+does not recognize is named in the log, with the mode that is in effect, instead
+of being silently replaced by the default (`automation`).
+
 ## Ghostty config live reload
 
 cmux reads terminal settings from the Ghostty config: `~/.config/ghostty/config` and

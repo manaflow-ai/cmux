@@ -400,7 +400,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
         // Settings > Chief's Backend menu: this Mac's acpmux harnesses, only the ones Settings > Models
         // has a signed-in connection for, and Connect other models… opening Settings > Models.
-        settingsView.listHarnesses = { [weak services] in try? await services?.agentHarnesses.harnessList() }
+        settingsView.useHarnesses(services.agentHarnesses)
         settingsView.setUpHarnesses = { [weak services] in
             guard let connections = try? await services?.agentHarnesses.connections() else { return nil }
             return HomeChiefBackendList.setUp(models: ["personal": ["connections": .array(SettingsModels.pageConnections(connections))]], harnesses: nil)

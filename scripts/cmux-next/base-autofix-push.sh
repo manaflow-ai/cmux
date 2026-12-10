@@ -13,7 +13,7 @@
 # a newer commit removed, and when no area is known to build it. An earlier
 # base autofix repair made from an older tree is replaced. The exports land as
 # a whole or not at all (the settings schema and docs/mdm; the
-# four action exports), and files built from an export that waits wait with
+# four action exports with the swift_parity re-pin markers they retire), and files built from an export that waits wait with
 # it. The defaults snapshot reads flags anywhere in the app's sources, so it is
 # never copied: on a moved tip it is derived again there
 # (scripts/ci/defaults_guard.py snapshot), and only when nothing else waits.
@@ -74,6 +74,8 @@ while IFS= read -r cmux_next_export; do settings_exports+=("$cmux_next_export");
 (( ${#settings_exports[@]} )) || { echo "::error::scripts/cmux-next/settings-exports.txt lists no export" >&2; exit 1; }
 # Every file of the action export (regenerate-action-exports.sh writes the same list).
 action_exports=(plans/cmux-next/action-surfaces.json plans/cmux-next/action-catalog.json plans/cmux-next/actions.md plans/cmux-next/links.json)
+# swift_parity's re-pin markers (cmux-tui/crates/cmux-action-catalog/tests/swift_parity.rs marker()).
+repin_markers=cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin
 areas_script="${CMUX_BASE_AUTOFIX_AREAS:-$(dirname "${BASH_SOURCE[0]}")/autofix-areas.sh}"
 
 # The areas whose inputs a list of changed paths (stdin) touches.
@@ -93,6 +95,9 @@ output_areas() {
       cmux-tui/bindings/* | cmux-tui/spec/api-compat.surface.json) echo sdk ;;
       # The exports read the actions area only; what is built from them follows them (built_from).
       plans/cmux-next/action-surfaces.json | plans/cmux-next/action-catalog.json | plans/cmux-next/actions.md | plans/cmux-next/links.json) echo actions ;;
+      # The re-pin markers base-autofix.sh deletes once the regenerated exports carry the re-pin; before
+      # cmux-tui/*, which would put them in the fmt area apart from the exports they belong to.
+      "$repin_markers"/*) echo actions ;;
       plans/cmux-next/daemon-capabilities.json) echo capabilities ;;
       schemas/settings/settings-schema.json | docs/mdm/*) echo settings ;;
       # Grown from the settings schema by cmux-config's writer (base-autofix.sh 5c).
@@ -133,9 +138,16 @@ output_areas() {
 }
 
 # The export a file is part of; an export lands whole (regenerate-*-exports.sh list them).
+# swift_parity reads the action exports against the re-pin markers (awaiting-repin/<kind>/<id>), so a marker
+# base-autofix.sh deleted for a regenerated export is part of that export: they land or wait together.
+# Apart, the exports landed as progress on a tip that moved the actions area while the marker deletion
+# waited on the fmt area (cmux-tui/*), the candidate had an export without the row and a marker still naming
+# it, and swift_parity refused every repair (run 48414353889, 2026-12-09: "action-catalog.json no longer has
+# agentPane.showInMini: the re-pin landed, so delete .../awaiting-repin/removal/agentPane.showInMini").
 export_of() {
   case "$1" in
     plans/cmux-next/action-surfaces.json | plans/cmux-next/action-catalog.json | plans/cmux-next/actions.md | plans/cmux-next/links.json) echo actions ;;
+    "$repin_markers"/*) echo actions ;;
     schemas/settings/settings-schema.json | docs/mdm/*) echo settings ;;
   esac
 }
