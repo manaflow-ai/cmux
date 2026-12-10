@@ -1491,7 +1491,7 @@
         },
         {
           "key": "agentPane.display.minimap",
-          "note": "What the chat's edge shows (webviews threadMinimap/ThreadMinimap.tsx): the prompt rail of ticks, the full map (ScrollMap.tsx), or nothing. The values are the thread-minimap-layout experiment's arms and the default is its default arm (webviews/test/thread-minimap-setting.test.ts checks both), so the row never says one thing while the chat shows another. The keywords are the words people search for it with (Leo, 2026-10-22, searching \"TICK RAIL\": \"doesn't show as an option\"). It was an on/off toggle; AgentPaneDisplaySettingsSchema.pageValue reads the old values.",
+          "note": "What the chat's edge shows (webviews threadMinimap/ThreadMinimap.tsx): the prompt rail of ticks, or nothing. The full map (`full`) was a choice until Leo, 2026-12-08: \"the chat minimap option \\\"full map\\\" is not good let's get rid of it for now as a setting\"; a stored `full` reads as the rail. The values are the thread-minimap-layout experiment's arms and the default is its default arm (webviews/test/thread-minimap-setting.test.ts checks both), so the row never says one thing while the chat shows another. The keywords are the words people search for it with (Leo, 2026-10-22, searching \"TICK RAIL\": \"doesn't show as an option\"). It was an on/off toggle; AgentPaneDisplaySettingsSchema.pageValue (and cmux-config app_ops/schema.rs page_value) reads the old values: `true` and `full` as the rail, `false` as unset.",
           "title": {
             "key": "settings.agentPane.display.minimap",
             "text": "Chat Minimap"
@@ -1510,13 +1510,6 @@
               }
             },
             {
-              "value": "full",
-              "title": {
-                "key": "settings.choice.agentChatMinimapFull",
-                "text": "Full Map"
-              }
-            },
-            {
               "value": "off",
               "title": {
                 "key": "settings.choice.off",
@@ -1525,6 +1518,12 @@
             }
           ],
           "default": "compact",
+          "swift_enum": {
+            "name": "AgentChatMinimapChoice"
+          },
+          "aliases": {
+            "full": "compact"
+          },
           "keywords": [
             "agent",
             "chat",
@@ -2722,56 +2721,6 @@
             "chat",
             "render",
             "scroll"
-          ]
-        },
-        {
-          "key": "agentPane.display.layout.messages",
-          "name": "layoutMessages",
-          "note": "Chat layout (structure a look reshapes; webviews/src/agent-session/acpmux/chatLayout.ts sets it on the page root as a data attribute, chatLayout.css draws it). Hot-applies with the display event.",
-          "title": {
-            "key": "settings.agentPane.display.layout.messages",
-            "text": "Message Layout"
-          },
-          "help": {
-            "key": "settings.agentPane.display.layout.messages.help",
-            "text": "How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left."
-          },
-          "kind": "choice",
-          "choices": [
-            {
-              "value": "bubbles",
-              "title": {
-                "key": "settings.choice.chatLayout.bubbles",
-                "text": "Bubbles"
-              }
-            },
-            {
-              "value": "flat",
-              "title": {
-                "key": "settings.choice.chatLayout.flat",
-                "text": "Flat Rows"
-              }
-            },
-            {
-              "value": "card",
-              "title": {
-                "key": "settings.choice.chatLayout.card",
-                "text": "Cards"
-              }
-            }
-          ],
-          "default": "bubbles",
-          "keywords": [
-            "agent",
-            "chat",
-            "display",
-            "layout",
-            "look",
-            "messages",
-            "bubbles",
-            "flat",
-            "cards",
-            "prompt"
           ]
         },
         {

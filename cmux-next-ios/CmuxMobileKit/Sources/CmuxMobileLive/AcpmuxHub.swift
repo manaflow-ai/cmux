@@ -66,8 +66,15 @@ public final class AcpmuxHub {
     /// fresh `acpmux` channel on the same link, again with backoff, until one is ready. Not said for
     /// an unbind, a newer bind, a cancelled bind, or a pairing that failed. Nil: nothing reopens it.
     @ObservationIgnored public var onDown: (@MainActor () -> Void)?
+    /// The last channel ended because the Mac's acpmux daemon is being taken over (Close 1012,
+    /// ``AcpmuxConnection/endedByRestart``): ``onDown`` reopens at once, not on its backoff
+    /// (RFD 0082 path 5). Cleared by the next bind.
+    @ObservationIgnored public internal(set) var downByRestart = false
     /// The one recovery running now; every stalled read waits on it rather than starting its own.
     @ObservationIgnored var recovering: Task<Void, Never>?
+    /// The probe of a stalled channel under way (`AcpmuxHub+Steady.swift`), shared by every read
+    /// that stalled on that channel.
+    @ObservationIgnored var probing: (channel: ObjectIdentifier, task: Task<Bool, Never>)?
     /// Requests ride out a reconnect (wait for the next ready channel) and retry an idempotent read
     /// once on a fresh channel. False: the old behavior, failing at once (the bench's baseline).
     @ObservationIgnored var steadyReads = true
@@ -238,6 +245,7 @@ public final class AcpmuxHub {
         connection = nil
         isReady = false
         lastError = nil
+        downByRestart = false
         for source in liveSources { source.linkDown() }
         guard let channel else { return }
         let connection = AcpmuxConnection(channel: channel, held: gate != nil)
@@ -251,12 +259,15 @@ public final class AcpmuxHub {
                 guard self?.connection === connection else { return }
                 self?.handle(notification)
             }
+            let restarting = await connection.endedByRestart
             guard !Task.isCancelled, let self, self.connection === connection else { return }
             self.connection = nil
             self.isReady = false
+            self.downByRestart = restarting
             self.lastError = self.lastError ?? "acpmux channel closed"
             ConnectivityTelemetry.shared.record(.hub, "channel_closed", outcome: .failure,
-                                                fields: ["last_error": .text(self.lastError ?? "")])
+                                                fields: ["last_error": .text(self.lastError ?? ""),
+                                                         "restarting": .flag(restarting)])
             for source in self.liveSources { source.linkDown() }
             self.onDown?()
         }
@@ -2658,6 +2669,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         } else {
             loadEarlierHistoryDirect()
         }
+    }
+
+    /// Records before the oldest prompt read, over the records from it to the newest (a record's
+    /// seq counts up from the chat's first).
+    public var earlierShare: Double? {
+        guard let before = earlierBefore, before > 0, lastSeq > before else { return nil }
+        return Double(before) / Double(lastSeq - before)
     }
 
     /// Fan-out calls from the hub bypass the generation fan-out to avoid recursion.

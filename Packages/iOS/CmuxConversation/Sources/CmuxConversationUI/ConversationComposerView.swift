@@ -104,6 +104,11 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     let plusButton = ComposerPlusButton(type: .system)
     private let plusGlass = makeGlassView(cornerRadius: ConversationTheme.plusButtonSize / 2, interactive: true, clipsContent: false)
     let fieldGlass = makeGlassView(cornerRadius: ConversationTheme.composerFieldCornerRadius, interactive: false, clipsContent: false)
+    /// iOS 26 over a dark background: the one-line glass field's fill and rim at every height, behind
+    /// `fieldGlass` over the same frame while its glass is off (`updateFieldSurface()`). Liquid Glass
+    /// on iOS 26 draws a shape by its own height: this field read fill 19 and rim 46-47 at one line,
+    /// 28 and 58-60 at three, 16 and 54-55 from about nine on (iOS 26.5, over black).
+    let fieldSurface = ComposerFieldSurfaceView()
     /// TextKit 1, so the effect overlay can read glyph geometry.
     /// (Built on an explicit stack: the `usingTextLayoutManager:` factory
     /// bypasses Swift's stored-property initialization in subclasses.)
@@ -302,6 +307,16 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         plusButton.accessibilityIdentifier = "conversation.composer.plus"
 
         addSubview(fieldGlass)
+        insertSubview(fieldSurface, belowSubview: fieldGlass)
+        updateFieldSurface()
+        // The background behind the field follows the appearance, a sheet's level and a conversation
+        // background; the look follows Increase Contrast and Reduce Transparency.
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitUserInterfaceLevel.self,
+                                 UITraitAccessibilityContrast.self, ConversationBackdropTrait.self]) { (self: Self, _: UITraitCollection) in
+            self.updateFieldSurface()
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(reduceTransparencyChanged),
+                                               name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
         // Liquid Glass draws its own rim; Messages' field has no stroke
         // (ChatKit `entryFieldBorderWidth` 0). The blur fallback needs one.
         if #unavailable(iOS 26.0) {
@@ -529,6 +544,9 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
             fieldGlass.layer.cornerRadius = min(fieldHeight / 2, ConversationTheme.composerFieldCornerRadius)
         }
         layoutAudioStage(resting: row, sideInset: sideInset)
+        // The drawn surface follows the field in this same pass, so the keyboard's or the audio
+        // stage's animation moves its rings with the field.
+        fieldSurface.follow(fieldGlass.frame, cornerRadius: fieldGlass.layer.cornerRadius)
         // The edge follows the glass: the plus and the field, the recording field's taller capsule too.
         // The plus from its center and bounds (the audio stage scales it; a frame under a transform is
         // undefined).
@@ -576,6 +594,30 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         if traitCollection.changesTextMetrics(from: previousTraitCollection) {
             applyScaledFonts()
         }
+    }
+
+    /// The field's surface for the background behind it (the conversation's, or New Message's sheet's,
+    /// `ConversationTheme.background` in this view's traits): on iOS 26 over a dark one the drawn
+    /// one-line look with the glass off, else the system's glass (`ComposerFieldLook.current`). Over a
+    /// conversation background (a photo, a gradient) the glass stays: it takes its look from the
+    /// picture behind it, which no drawn color can follow. The text view and everything in the
+    /// glass's content view stay as they are, so the keyboard stays up through an appearance change.
+    func updateFieldSurface() {
+        let look = traitCollection.isOverConversationBackdrop ? nil : ComposerFieldLook.current(
+            over: ConversationTheme.background.resolvedColor(with: traitCollection),
+            reduceTransparency: UIAccessibility.isReduceTransparencyEnabled,
+            increasedContrast: traitCollection.accessibilityContrast == .high)
+        fieldSurface.look = look
+        guard #available(iOS 26.0, *) else { return }
+        if look != nil {
+            if fieldGlass.effect != nil { fieldGlass.effect = nil }
+        } else if fieldGlass.effect == nil {
+            fieldGlass.effect = makeGlassEffect(interactive: false)
+        }
+    }
+
+    @objc private func reduceTransparencyChanged() {
+        updateFieldSurface()
     }
 
     /// The placeholder and microphone blend into the field as Messages'

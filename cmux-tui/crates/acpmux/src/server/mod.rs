@@ -62,6 +62,9 @@ pub(crate) mod channels;
 #[cfg(test)]
 #[path = "chat_window_activity_tests.rs"]
 mod chat_window_activity_tests;
+#[cfg(test)]
+#[path = "chat_window_supersede_tests.rs"]
+mod chat_window_supersede_tests;
 mod chat_windows;
 #[cfg(test)]
 #[path = "chatgpt_import_tests.rs"]
@@ -193,7 +196,7 @@ mod outbox_broker;
 mod pairing;
 mod parked_waits;
 mod paused_files;
-pub mod peer_auth;
+pub use crate::peer_auth;
 mod peer_demand_wait;
 mod peer_forward;
 mod peer_presence;
@@ -224,6 +227,7 @@ pub(crate) mod remote_guard;
 mod reply_size_tests;
 #[cfg(test)]
 mod request_admission_tests;
+mod request_supersede;
 mod requests;
 mod review_queue;
 mod routes;

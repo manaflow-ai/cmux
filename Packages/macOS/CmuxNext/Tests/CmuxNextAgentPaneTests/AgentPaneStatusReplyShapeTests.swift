@@ -117,4 +117,17 @@ struct AgentPaneStatusReplyShapeTests {
         #expect(peer["error"] as? String == "doctor refused")
         #expect(peer["url"] == nil && peer["health"] == nil)
     }
+
+    @Test func hubPeerKeepsWhereAndReadsDeviceAsNonCloud() throws {
+        let peers = try Self.peers(Self.reply(["peers": [
+            ["name": "macbook-pro-189", "connected": true, "state": "connected", "via": "hub", "where": "device",
+             "deviceHub": ["listed": false]],
+            ["name": "cloud-chats-11", "connected": true, "state": "connected", "via": "hub", "where": "cloud"],
+        ]]))
+        #expect(peers.map { $0["where"] as? String } == ["device", "cloud"])
+        #expect(peers.allSatisfy { $0["via"] == nil && $0["deviceHub"] == nil })
+        let parsed = AgentChatPeer.read(["peers": peers])
+        #expect(parsed.map(\.name) == ["macbook-pro-189", "cloud-chats-11"])
+        #expect(parsed.map(\.isSSH) == [true, false])
+    }
 }

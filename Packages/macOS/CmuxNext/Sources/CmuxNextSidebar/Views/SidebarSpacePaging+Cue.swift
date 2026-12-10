@@ -22,7 +22,11 @@ extension SidebarSpacePaging {
                                 cutout: Palette.sidebarBackground.withAlphaComponent(1).cgColor, glow: Palette.textPrimary.cgColor)
         }
         cue.place(list: page.frame, flipped: container.isFlipped, edge: container.convert(page.frame, to: host), look: look)
-        _ = cue.show(fill: min(pull / Self.createPull, 1))
+        // The "+" filling to a full circle, and a pull back that empties it, each tap the trackpad (Lucas 2026-12-08):
+        // the fingers feel the point where a release makes a space.
+        if cue.show(fill: min(pull / Self.createPull, 1)) != nil {
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        }
     }
 
     /// One frame of the "+" going back with the band after a release: the pull the band shows on screen now.

@@ -530,6 +530,9 @@ impl LaneGhBrokerGate for ConfiguredBrokerGate {
         let hub =
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
         let configured = hub.config.read().await.lane_gh_broker.clone();
+        // A machine a read dropped a moment ago waits for the reads to list it again
+        // (`Hub::mesh_book_machine_settled`), as every gate on the book does.
+        let _ = hub.mesh_book_machine_settled(from).await;
         let socket = admit(configured.as_deref(), &hub.mesh_book_machines(), from)?;
         // The broker makes a machine's socket only for a machine in its config; none is a
         // machine it does not serve, said as such rather than as a failed connect.

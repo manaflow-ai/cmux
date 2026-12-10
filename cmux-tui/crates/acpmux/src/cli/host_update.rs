@@ -13,8 +13,8 @@ use super::{
     connect_peer, daemon_unit, launchd_reload, linux_restart, lock_updates, migrate, migrate_back,
     old_unit_check, push_update, run, ssh_host,
 };
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::output::print_json;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ use std::sync::Arc;
 #[path = "host_self_update.rs"]
 mod host_self_update;
 pub(crate) use host_self_update::watch::run as watch_channel;
-pub(crate) use host_self_update::{Channel, channel_url, self_update};
+pub(crate) use host_self_update::{channel_url, self_update, signed as signed_channel};
 
 /// Restart the launchd daemon of a macOS host ([`launchd_reload`]: bootout,
 /// then bootstrap, never `kickstart -k`; nothing stopped when launchd refuses

@@ -97,7 +97,7 @@ const MAX_SOCKET_PATH: usize = 100;
 /// Chats per shared server; the next go to another server of the same launch.
 pub const SHARD_CHATS: usize = 32;
 /// Servers per launch; past them a chat runs its own app-server.
-const MAX_SHARDS: usize = 64;
+const MAX_SHARDS: usize = 128;
 /// A server that ends on its own more than this many times in [`RESTART_WINDOW`] is not
 /// started again by its keeper.
 pub const RESTARTS: usize = 5;
@@ -731,6 +731,7 @@ mod exec;
 #[cfg(unix)]
 use exec::exec_own;
 
+#[cfg(unix)]
 type Ws = tokio_tungstenite::WebSocketStream<tokio::net::UnixStream>;
 
 #[cfg(unix)]

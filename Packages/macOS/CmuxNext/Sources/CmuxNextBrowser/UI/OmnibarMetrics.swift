@@ -167,11 +167,11 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
                 ?? tokens.basedOn.flatMap(DensityPreset.init(rawValue:))
                 ?? fallbackPreset(level: tokens.level)
             let table: ToolbarIconTable = switch preset {
-            case .ultraCompact: ToolbarIconTable(toolbar: 18.5, chip: 15.0, annotate: 15.0, star: 21.5)
-            case .compact:      ToolbarIconTable(toolbar: 21.0, chip: 17.0, annotate: 17.5, star: 24.5)
-            case .cozy:         ToolbarIconTable(toolbar: 22.5, chip: 18.5, annotate: 18.5, star: 26.5)
-            case .comfortable:  ToolbarIconTable(toolbar: 24.0, chip: 20.0, annotate: 19.5, star: 28.0)
-            case .spacious:     ToolbarIconTable(toolbar: 26.5, chip: 22.0, annotate: 22.0, star: 31.0)
+            case .ultraCompact: ToolbarIconTable(toolbar: 18.5, chip: 15.0, annotate: 15.0, star: 21.0)
+            case .compact:      ToolbarIconTable(toolbar: 21.0, chip: 17.0, annotate: 17.5, star: 23.5)
+            case .cozy:         ToolbarIconTable(toolbar: 22.5, chip: 18.5, annotate: 18.5, star: 25.0)
+            case .comfortable:  ToolbarIconTable(toolbar: 24.0, chip: 20.0, annotate: 19.5, star: 27.0)
+            case .spacious:     ToolbarIconTable(toolbar: 26.5, chip: 22.0, annotate: 22.0, star: 29.5)
             }
             return (preset, table)
         }

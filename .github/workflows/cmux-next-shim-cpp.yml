@@ -49,6 +49,7 @@ on:
       - scripts/cmux-next/test-shim-file-dialog-cpp.sh
       - scripts/cmux-next/test-shim-helper-signals-cpp.sh
       - scripts/cmux-next/test-shim-webstore-cpp.sh
+      - scripts/cmux-next/test-shim-cookie-import-cpp.sh
       - scripts/cmux-next/test-shim-frame-identifier-cpp.sh
       - scripts/cmux-next/lib/cxx.sh
       - tests/test_cmux_next_shim_cpp_linux.py
@@ -154,6 +155,9 @@ jobs:
       - name: The Web Store gets the brand and headers that drop its Switch to Chrome banner
         if: ${{ !cancelled() }}
         run: ./scripts/cmux-next/test-shim-webstore-cpp.sh
+      - name: CHIPS partitioned cookie import routes to API 44 or fails closed
+        if: ${{ !cancelled() }}
+        run: ./scripts/cmux-next/test-shim-cookie-import-cpp.sh
       - name: A page's frames name its renderer's client id (hex frame identifiers)
         if: ${{ !cancelled() }}
         run: ./scripts/cmux-next/test-shim-frame-identifier-cpp.sh

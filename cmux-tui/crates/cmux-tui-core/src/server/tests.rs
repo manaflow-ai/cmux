@@ -544,6 +544,7 @@ mod agent_app_control;
 mod agent_hook_at_rest_receipt;
 mod agent_presence_replay;
 mod agent_reply_append;
+#[cfg(unix)]
 mod app_terminal_attach;
 mod attach_closed_surface;
 mod classic_import_transport;
@@ -573,6 +574,7 @@ mod read_barrier;
 mod reply_value;
 mod resource_attach;
 mod resource_waits;
+mod restore_preview_refusal;
 mod send_expect_agent_replay;
 mod send_typed_submit;
 mod session_streams;
