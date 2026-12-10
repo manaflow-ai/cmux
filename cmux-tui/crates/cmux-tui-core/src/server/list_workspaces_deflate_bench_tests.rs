@@ -96,7 +96,7 @@ struct Profile {
     bits_per_second: f64,
 }
 
-const PROFILES: [Profile; 6] = [
+const PROFILES: [Profile; 7] = [
     Profile { name: "lan", rtt: 0.001, bits_per_second: 1e9 },
     Profile { name: "direct", rtt: 0.005, bits_per_second: 200e6 },
     Profile { name: "cellular", rtt: 0.060, bits_per_second: 8e6 },
@@ -104,6 +104,10 @@ const PROFILES: [Profile; 6] = [
     Profile { name: "256kbit", rtt: 0.300, bits_per_second: 256e3 },
     // The slow end of a TURN relay seen on the real-link rig (20–75 KB/s, WholeListPages.swift).
     Profile { name: "turn20", rtt: 0.300, bits_per_second: 160e3 },
+    // Aziz's link as measured (2026-12-10): about 4 s per 64 KiB page (17 workspaces a second),
+    // round trips of 1.5 to 3.8 s, and about 150 KB/s of chat on the same link. A page of slim
+    // rows is about 18 KB deflated: 2.5 s of round trip and 1.5 s at the 96 kbit/s left to it.
+    Profile { name: "measured-bad", rtt: 2.5, bits_per_second: 96e3 },
 ];
 /// The phone's deadline on one reply (`DaemonClient.defaultDeadline`): a page that takes longer
 /// from its ask to its last byte is cut and asked again.
@@ -249,8 +253,9 @@ struct Link {
     adaptive: Option<f64>,
     /// Other traffic on the list's stream, bits a second (`CMUX_LIST_SYNC_BENCH_BUSY_KBPS`).
     busy_bps: f64,
-    /// The last reply's wire and text bytes and its time from ask to phone.
-    last: (usize, usize, f64),
+    /// When the read began, and when each reply was on the phone with its text bytes.
+    began: f64,
+    arrivals: Vec<(f64, usize)>,
 }
 
 impl Link {
@@ -280,21 +285,25 @@ impl Link {
             busy_bps: knob("CMUX_LIST_SYNC_BENCH_BUSY_KBPS")
                 .and_then(|v| v.parse::<f64>().ok())
                 .map_or(0.0, |kbps| kbps * 1000.0),
-            last: (0, 0, 0.0),
+            began: now,
+            arrivals: Vec::new(),
         }
     }
 
-    /// What the phone measures and asks with on the adaptive arm: the last reply's bytes over its
-    /// time (round trip included: the phone cannot tell it apart), times the seconds it wants a
-    /// page to take, in row text at that reply's deflate ratio.
-    fn next_page_bytes(&self, request: &mut Value) {
+    /// What the phone measures and asks with on the adaptive arm (`ListPageSizer`): the row text
+    /// that came since the read began over the time since, times the seconds a page should take.
+    /// The whole read's rate, not one reply's: with several pages on their way a reply's own
+    /// time is mostly its wait behind the others.
+    fn next_page_bytes(&self, now: f64, request: &mut Value) {
         let Some(target) = self.adaptive else { return };
-        let (wire, text, took) = self.last;
-        if wire == 0 || took <= 0.0 {
+        let took = now - self.began;
+        // Only what the phone holds by `now` (with a window, later replies are still on their way).
+        let text: usize =
+            self.arrivals.iter().filter(|(at, _)| *at <= now).map(|(_, text)| *text).sum();
+        if text == 0 || took <= 0.0 {
             return;
         }
-        let text_bytes = wire as f64 / took * target * (text as f64 / wire as f64);
-        request["page_bytes"] = json!(text_bytes as usize);
+        request["page_bytes"] = json!((text as f64 / took * target) as usize);
     }
 
     fn transmit(&self, bytes: usize) -> f64 {
@@ -316,7 +325,6 @@ impl Link {
         let arrives = self.up_free + self.profile.rtt / 2.0;
         let (at, reply) = self.serve(churn, arrives, request);
         self.longest = self.longest.max(at - now);
-        self.last.2 = at - now;
         (at, reply)
     }
 
@@ -369,13 +377,13 @@ impl Link {
         self.down_free = down_start + self.transmit_down(wire);
         self.bytes_down += wire;
         self.largest = self.largest.max(wire);
-        self.last = (wire, text.len() + 1, 0.0);
         self.text_down += text.len() + 1;
         self.replies += 1;
         let landed = self.down_free + self.profile.rtt / 2.0;
         let inflate_s = body.map_or(0.0, |body| inflate(&body, text.len()));
         self.inflating += inflate_s;
         self.phone_free = landed.max(self.phone_free) + inflate_s;
+        self.arrivals.push((self.phone_free, text.len() + 1));
         self.phone_free
     }
 }
@@ -430,7 +438,7 @@ fn list_pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
         let mut request = json!({"cmd": "list-workspaces", "known": {}, "limit": 100_000});
         if let Some(after) = after {
             request = json!({"cmd": "list-workspaces", "limit": 100_000, "after": after});
-            link.next_page_bytes(&mut request);
+            link.next_page_bytes(now, &mut request);
         }
         let (at, reply) = link.send(churn, now, request);
         now = at;
@@ -475,7 +483,13 @@ fn snapshot_pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
             (Some(id), Some(after)) => {
                 let mut request = json!({"cmd": "list-workspaces", "limit": 100_000,
                                          "after": after, "snapshot": id});
-                link.next_page_bytes(&mut request);
+                let n = landed.len();
+                let asked = match link.window {
+                    0 => now,
+                    window if n >= window => landed[n - window],
+                    _ => landed[0],
+                };
+                link.next_page_bytes(asked, &mut request);
                 request
             }
             _ => json!({"cmd": "list-workspaces", "known": {}, "limit": 100_000,
@@ -759,11 +773,17 @@ fn list_deflate_bench() {
                 for (first_kib, kib) in page_kibs() {
                     // Paging modes: serial (0), a window of K pages in flight, streamed.
                     let mut modes = vec![(0usize, false, None)];
-                    if let Some(target) = adaptive.filter(|_| (first_kib, kib) == (64, 64)) {
+                    let adaptive = adaptive.filter(|_| (first_kib, kib) == (64, 64));
+                    if let Some(target) = adaptive {
                         modes.push((0, false, Some(target)));
                     }
                     if variant.snapshot {
-                        modes.extend(windows().into_iter().map(|k| (k, false, None)));
+                        for k in windows() {
+                            modes.push((k, false, None));
+                            if let Some(target) = adaptive {
+                                modes.push((k, false, Some(target)));
+                            }
+                        }
                         if stream {
                             modes.push((0, true, None));
                         }
@@ -778,7 +798,9 @@ fn list_deflate_bench() {
                             let run = pages(&mut link, &mut churn, clock);
                             clock += run.whole + run.others_series + run.others_together + 4.0;
                             let mode = if let Some(target) = target {
-                                format!("adaptive{target}s")
+                                let paging =
+                                    if window > 0 { format!("k{window}") } else { "serial".into() };
+                                format!("{paging}+adaptive{target}s")
                             } else if streamed {
                                 "stream".to_string()
                             } else if window > 0 {
