@@ -28,6 +28,7 @@ mod viewport;
 
 mod daemon_reconnect;
 mod frame_geometry;
+mod host_frame_writer;
 mod machine_worker;
 mod run;
 mod status_command;
@@ -43,6 +44,7 @@ mod sidebar_rails;
 mod deferred_replay;
 mod dispatch;
 mod event_loop;
+mod idle_wait;
 mod pointer_frame;
 mod presentation;
 mod session_apply;
@@ -79,6 +81,7 @@ mod key_forward;
 mod mouse_dispatch;
 mod pty_mouse;
 mod pty_write;
+pub(crate) mod synchronized_output;
 mod tab_moves;
 mod workspace_pins;
 pub(crate) use workspace_pins::{WorkspaceDropGeometry, WorkspaceDropSlot};
@@ -366,6 +369,8 @@ pub struct App {
     machine_deleted_rail_index: Option<usize>,
     machine_provider_reconnect_attempts: u8,
     machine_provider_reconnect_retry_at: Option<Instant>,
+    /// Automatic recovery retains its frame and delays actionable failures.
+    machine_recovery: Option<machine_controller::MachineRecovery>,
     /// Reconnecting a plain session client after its daemon was replaced.
     daemon_reconnect: DaemonReconnect,
     pending_machine_replacement: Option<PendingMachineReplacement>,
@@ -385,6 +390,8 @@ pub struct App {
     pub tree: TreeView,
     tab_locations: HashMap<SurfaceId, [usize; 4]>,
     pub render_states: HashMap<SurfaceId, RenderState>,
+    /// Each drawn terminal's last frame, held while a synchronized update runs.
+    pub(crate) synchronized_output: synchronized_output::SynchronizedOutput,
     pub(crate) chrome_row_scratch: ReusableRowBuffer,
     /// Reusable storage for the ordered sidebar kind snapshot taken during a
     /// frame. The draw loop takes this out while dispatching so mutable rail
@@ -481,6 +488,9 @@ pub struct App {
     pub(crate) tabs_footer_scroll: usize,
     projection_rails: HashMap<String, ProjectionRailState>,
     projection_order_cache: AgentOrderCache,
+    /// The rails' row models between frames (projection rows, the roster
+    /// of the last layout frame); see `SidebarFrameCache`.
+    pub(crate) sidebar_frame_cache: crate::sidebar_projection::SidebarFrameCache,
     /// Agent status for the default sidebar and tab chips, rebuilt with
     /// the tree on each layout frame (`sync_layout`), read on every frame.
     pub(crate) sidebar_status: crate::sidebar_status::SidebarStatus,
@@ -723,9 +733,9 @@ impl App {
         if let AppEvent::NormalizedInput(input) = &event
             && self.drops_input_while_reconnecting(input)
         {
-            // Nothing can receive it until the replacement daemon is attached;
-            // a key cleared the status line, so say "reconnecting" again.
-            return Ok(self.show_reconnecting());
+            // Nothing can receive it until the replacement daemon is attached.
+            // Keep the cached frame without narrating an automatic retry.
+            return Ok(RenderAction::None);
         }
         if let AppEvent::NormalizedInput(input) = &event
             && input.is_keyboard_or_paste()

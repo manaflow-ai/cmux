@@ -13,40 +13,39 @@ import Foundation
 extension AppActions {
     static func bindHomeGroups(_ services: AppServices) {
         let registry = services.registry
-        registry.bind("home.conversationInfo", invoke: { invocation in
+        registry.bind("home.conversationInfo", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
-            guard services.home.groupActions.info(id) != nil else { return services.registry.refuse(HomeGroupOutcome.unknownConversation.message ?? "") }
             guard services.home.dock.isClassic else {
                 return withDock(services) { dock in
                     guard let page = dock.messages else { return services.registry.refuse(RefusalStrings.homeNotReady) }
-                    page.present(.groupInfo, conversation: id)
+                    page.presentGroupInfo(id)
                 }
             }
-            homePage(services)?.present(.groupInfo, conversation: id)
+            homePage(services)?.presentGroupInfo(id)
         })
-        registry.bind("home.renameConversation", invoke: { invocation in
+        registry.bind("home.renameConversation", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             let title = invocation["title"]?.stringValue ?? ""
             runGroup(services) { await $0.rename(id, to: title) }
         })
-        registry.bind("home.addMembers", invoke: { invocation in
+        registry.bind("home.addMembers", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             let people = invocation["people"]?.stringValue ?? ""
             runGroup(services) { await $0.add(named: people, to: id) }
         })
-        registry.bind("home.removeMember", invoke: { invocation in
+        registry.bind("home.removeMember", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             let person = invocation["person"]?.stringValue ?? ""
             runGroup(services) { await $0.remove(named: person, from: id) }
         })
-        registry.bind("home.leaveConversation", invoke: { invocation in
+        registry.bind("home.leaveConversation", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
-            // The page showing it moves to its neighbor once the owner took the leave (the same rule as Delete).
-            let page = listedPage(services)
+            // The page showing it moves to its neighbor once the owner took the leave.
+            let page = shownPage(services)
             let next = page.flatMap { $0.shown == id ? $0.sidebar.model().neighbor(of: id, offset: 1) : nil }
             runGroup(services) { actions in
                 let outcome = await actions.leave(id)
-                if outcome == .left, let page { page.conversationLeft(id, next: next) }
+                if outcome == .left, let page, page.shown == id { page.conversationLeft(id, next: next) }
                 return outcome
             }
         })
@@ -59,7 +58,7 @@ extension AppActions {
         }
         // Group chats with Chiefs (chief-group-chats-DESIGN.md): the CLI and MCP get the new
         // group's id back; a person's run (palette) also shows it on the Home page.
-        registry.bind("home.createGroup", invoke: { invocation in
+        registry.bind("home.createGroup", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             let members = invocation["members"]?.stringValue ?? ""
             let title = invocation["title"]?.stringValue ?? ""
             var replies: ChiefReplyPolicy?
@@ -84,14 +83,14 @@ extension AppActions {
                 }
             })
         })
-        registry.bind("home.setChiefReplies", invoke: { invocation in
+        registry.bind("home.setChiefReplies", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             guard let policy = invocation["replies"]?.stringValue.flatMap(ChiefReplyPolicy.init(argument:)) else {
                 return registry.refuse(HomeGroupOutcome.refused("").message ?? "")
             }
             runGroup(services) { await $0.setChiefReplies(policy, id) }
         })
-        HomeListActions(page: { listedPage(services) }, source: { pinSource(services) }, conversation: { conversation($0, services) },
+        HomeListActions(page: { shownPage(services) }, source: { pinSource(services) }, conversation: { conversation($0, services) },
                         notReady: RefusalStrings.homeNotReady, pinTitles: (PinStrings.pinConversation, PinStrings.unpinConversation)).bind(into: registry)
         HomeChannelActions(directory: services.home.directory, contact: { services.home.groupActions.contact($0) }, enableBrain: { _ = await services.home.hostedChief.enableBrain(of: $0) },
                            show: { services.home.pendingSelection = $0 }).bind(into: registry)  // New Channel (chief-channels-DESIGN.md)
@@ -105,7 +104,7 @@ extension AppActions {
             return .done
         })
         registry.bind("home.sendMessage", invoke: { invocation in
-            guard let id = conversation(invocation, services) else { return }
+            guard let id = conversation(invocation, services) else { return }; guard ChiefProfilePagePolicy.allowsConversation(id, rows: services.home.homeStore.rows, visible: services.home.visibleHomeRows(services.home.homeStore.rows)) else { return registry.refuse(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
             let text = invocation["text"]?.stringValue ?? ""
             runGroup(services) { await $0.send(text, to: id) }
         })
@@ -116,29 +115,23 @@ extension AppActions {
         if let text = invocation["conversation"]?.stringValue?.trimmingCharacters(in: .whitespaces), !text.isEmpty {
             return ConversationID(text)
         }
-        guard let shown = shownConversation(services) else {
+        guard let shown = shownPage(services)?.shown else {
             services.registry.refuse(RefusalStrings.homeNotReady)
             return nil
         }
         return shown
     }
 
-    /// Home's Messages page of the active window, without showing it: classic Home's top page, else
-    /// the docked Home's Messages view.
-    static func listedPage(_ services: AppServices) -> HomeMessagesPage? {
-        guard services.home.dock.isClassic else { return HomeDockTab.view(services)?.messages }
-        return services.windows.active?.topPages.views[.home] as? HomeMessagesPage
+    /// The native Home page of the active window (classic) or of the docked Home, without showing it.
+    static func shownPage(_ services: AppServices) -> TopHomePageView? {
+        if services.home.dock.isClassic { return services.windows.active?.topPages.views[.home] as? TopHomePageView }
+        return HomeDockTab.view(services)?.messages
     }
 
-    /// The conversation Home shows: the Messages page's, as it last said.
-    static func shownConversation(_ services: AppServices) -> ConversationID? {
-        listedPage(services)?.shown
-    }
-
-    /// The pins a Home pin change goes to: a source over the owner's stores (pins live with the
-    /// owner or in this account's store, not in a page; the Messages page hears the change from its owner).
+    /// The pins a Home pin change goes to: the shown page's sidebar (its list redraws), else a
+    /// source over the same stores (pins live with the owner or in this account's store, not in a page).
     private static func pinSource(_ services: AppServices) -> HomeSidebarSource {
-        listedPage(services)?.sidebar ?? services.home.makeSidebarSource()
+        shownPage(services)?.sidebar ?? services.home.makeSidebarSource()
     }
 
     /// Runs a group action; the caller that waits (socket, CLI) gets its refusal as the failure.

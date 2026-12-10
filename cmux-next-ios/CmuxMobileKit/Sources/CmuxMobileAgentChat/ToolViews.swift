@@ -26,24 +26,28 @@ extension EnvironmentValues {
 struct ToolRowView: View {
     let call: ACPToolCall
     @State private var localExpanded = false
-    @Environment(\.openSessionFile) private var openFile
     @Environment(\.chatDisclosures) private var disclosures
     @Environment(\.transcriptFoldHold) private var holdFold
+    @Environment(\.dynamicTypeSize) private var typeSize
     private let wording = ToolWording()
 
     /// Kept by the transcript when it has a store (its rows are reused cells), else here.
-    private var expanded: Bool { disclosures?.isOpen("tool-\(call.id)") ?? localExpanded }
+    private var expanded: Bool { opens && (disclosures?.isOpen("tool-\(call.id)") ?? localExpanded) }
+    /// Nothing to open to: no chevron, no tap (`DisclosureContent`).
+    private var opens: Bool { DisclosureContent.opens(call) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
+                guard opens else { return }
                 toggleDisclosure(holdFold, key: "tool-\(call.id)", in: disclosures) {
                     if let disclosures { disclosures.set("tool-\(call.id)", !expanded) } else { localExpanded.toggle() }
                 }
             } label: {
                 header
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressLine)
+            .disabled(!opens)
             // The 44 pt target overlaps the gaps between rows (a 32 pt row in the layout).
             .padding(.vertical, -6)
             if expanded {
@@ -53,56 +57,56 @@ struct ToolRowView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        // The files the call read or wrote open in the preview (long press).
-        .contextMenu {
-            if openFile.isAvailable {
-                ForEach(Array(call.locations.prefix(5).enumerated()), id: \.offset) { _, location in
-                    Button("Open \((location.path as NSString).lastPathComponent)", systemImage: "doc.text.magnifyingglass") {
-                        openFile(location.path, line: location.line)
-                    }
-                }
-            }
-            if let path = call.locations.first?.path {
-                Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
-            }
-        }
     }
 
     private var header: some View {
         let (verb, object) = wording.verb(call)
-        return HStack(spacing: 8) {
+        // At accessibility sizes the object goes under the verb and wraps: on one line beside
+        // the verb, "LinkDialer.swift" read "Li…ft" at AX5 (I35 audit).
+        let stacked = typeSize.isAccessibilitySize
+        let words = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
+        return HStack(alignment: stacked ? .firstTextBaseline : .center, spacing: 8) {
             Image(systemName: wording.symbol(call))
                 .font(.system(size: 14))
                 .foregroundStyle(call.isFailed ? Color.cmuxMobileDanger : .secondary)
                 .frame(width: 18)
-            Group {
-                if call.isRunning {
-                    WorkingLabel(verb, font: .subheadline)
-                } else {
-                    Text(verb).font(.subheadline).foregroundStyle(.secondary)
+            words {
+                Group {
+                    if call.isRunning {
+                        WorkingLabel(verb, font: .subheadline)
+                    } else {
+                        Text(verb).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                .layoutPriority(1)
+                if let object {
+                    Text(object)
+                        .font(.subheadline.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(stacked ? 4 : 1)
+                        // Commands cut at the tail (a token cut in the middle reads wrong);
+                        // paths keep the middle cut so the file name stays.
+                        .truncationMode(call.kind == .execute ? .tail : .middle)
+                }
+                if let code = call.exitCode, code != 0 {
+                    Text("Exit \(code)").font(.footnote).foregroundStyle(Color.cmuxMobileDanger)
                 }
             }
-            .layoutPriority(1)
-            if let object {
-                Text(object)
-                    .font(.subheadline.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    // Commands cut at the tail (a token cut in the middle reads wrong);
-                    // paths keep the middle cut so the file name stays.
-                    .truncationMode(call.kind == .execute ? .tail : .middle)
-            }
-            if let code = call.exitCode, code != 0 {
-                Text("Exit \(code)").font(.footnote).foregroundStyle(Color.cmuxMobileDanger)
-            }
             Spacer(minLength: 4)
+            // A call that returned images shows the first at its edge until the row opens to them.
+            if !expanded, !call.isRunning, let image = call.images.first {
+                ToolImageEdge(image: image)
+            }
             if call.isRunning {
-                CmuxSpinner().controlSize(.mini)
+                CmuxSpinner(role: .thinking).controlSize(.mini)
             } else {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
+                    // Its place stays when the call has nothing to open to: the words do not move.
+                    .opacity(opens ? 1 : 0)
+                    .accessibilityHidden(!opens)
             }
         }
         // 44 pt hit target; the Button's container pulls the row back to 32 pt of layout.
@@ -111,11 +115,47 @@ struct ToolRowView: View {
     }
 }
 
-/// Expanded output: a code card; bash shows `$ command` first; capped at 12 lines.
+/// Expanded output: a code card; bash shows `$ command` first; capped at 12 lines. An output
+/// the Mac sent cut (a page's oversized one) shows its head and reads the rest as it opens.
 struct ToolOutputView: View {
     let call: ACPToolCall
+    @Environment(\.loadFullToolOutput) private var loadFull
+    /// The whole output's read failed (link down, an older source): a tap asks again.
+    @State private var loadFailed = false
 
     var body: some View {
+        let images = call.images
+        VStack(alignment: .leading, spacing: 4) {
+            // The images it returned come first, as on the Mac (ToolRow.tsx `ToolImages`).
+            if !images.isEmpty {
+                ToolImageStrip(images: images).padding(.leading, 26).padding(.bottom, 4)
+            }
+            card(hasImages: !images.isEmpty)
+            if call.outputCut != nil {
+                if loadFailed {
+                    Button("Couldn't load the full output. Try Again") {
+                        loadFailed = false
+                        Task { loadFailed = !(await loadFull(call)) }
+                    }
+                    .font(.footnote)
+                    .padding(.leading, 26)
+                } else {
+                    Text("Loading the full output…")
+                        .font(.footnote)
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 26)
+                }
+            }
+        }
+        .task(id: call.outputCut) {
+            guard call.outputCut != nil else { return }
+            loadFailed = !(await loadFull(call))
+        }
+    }
+
+    /// `hasImages`: the call returned images, so a call with no text shows them alone.
+    @ViewBuilder
+    private func card(hasImages: Bool) -> some View {
         let output = call.outputText
         if call.kind == .execute {
             let command = call.command.map { "$ \($0)\n" } ?? ""
@@ -123,6 +163,8 @@ struct ToolOutputView: View {
         } else if !output.isEmpty {
             CodeCard(language: call.locations.first.map { ($0.path as NSString).pathExtension } ?? nil, code: output,
                      title: call.locations.first?.path ?? call.title, maxHeight: 12 * 19 + 60)
+        } else if hasImages {
+            EmptyView()
         } else {
             Text(call.isRunning ? "Loading output…" : "No output.")
                 .font(.footnote)
@@ -142,11 +184,13 @@ struct ToolGroupView: View {
     private let wording = ToolWording()
 
     private var key: String { "group-\(calls.first?.id ?? "")" }
-    private var expanded: Bool { (disclosures.map { $0.isOpen(key) } ?? userExpanded) ?? false }
+    private var expanded: Bool { opens && ((disclosures.map { $0.isOpen(key) } ?? userExpanded) ?? false) }
+    private var opens: Bool { DisclosureContent.opens(group: calls) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Button {
+                guard opens else { return }
                 toggleDisclosure(holdFold, key: key, in: disclosures) {
                     if let disclosures { disclosures.set(key, !expanded) } else { userExpanded = !expanded }
                 }
@@ -159,9 +203,9 @@ struct ToolGroupView: View {
                     // The summary changes as calls arrive and finish: swap the
                     // label in place, never crossfade old and new text.
                     if calls.contains(where: \.isRunning) {
-                        WorkingLabel(wording.summary(calls), font: .subheadline).transition(.identity)
+                        WorkingLabel(MacToolRun.label(calls), font: .subheadline).transition(.identity)
                     } else {
-                        Text(wording.summary(calls)).font(.subheadline).foregroundStyle(.secondary).transition(.identity)
+                        Text(MacToolRun.label(calls)).font(.subheadline).foregroundStyle(.secondary).transition(.identity)
                     }
                     Spacer(minLength: 4)
                     if let duration = groupDuration {
@@ -171,12 +215,15 @@ struct ToolGroupView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .opacity(opens ? 1 : 0)
+                        .accessibilityHidden(!opens)
                 }
                 // 44 pt hit target on a 32 pt row (the extra overlaps the row gaps).
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressLine)
+            .disabled(!opens)
             .padding(.vertical, -6)
             // The header's 44 pt target overlaps the first call's: the header
             // wins, so a tap on it always closes the group.
@@ -197,7 +244,8 @@ struct ToolGroupView: View {
                     // Each running call is its own row: one call's expansion
                     // does not carry over to the next.
                     .id(live.id)
-                    .padding(.leading, 12)
+                    // On the summary's own leading edge: indented with no rail beside it, the
+                    // live call read as out of line with every other row.
                     .transition(.opacity)
             }
         }
@@ -232,11 +280,15 @@ struct ThoughtRow: View {
     }
     @Environment(\.transcriptFoldHold) private var holdFold
 
-    private var expanded: Bool { choice.isOpen(automatic: isLive) }
+    private var expanded: Bool { opens && choice.isOpen(automatic: isLive) }
+    /// No words yet (the agent just began to think) or none at all: no chevron, no tap; the
+    /// chevron shows in its reserved place when the first words arrive.
+    private var opens: Bool { DisclosureContent.opens(thought: text) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
+                guard opens else { return }
                 toggleDisclosure(holdFold, key: id.map { "thought-\($0)" }, in: disclosures) { choice.toggle(automatic: isLive) }
             } label: {
                 HStack(spacing: 8) {
@@ -251,12 +303,15 @@ struct ThoughtRow: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .opacity(opens ? 1 : 0)
+                        .accessibilityHidden(!opens)
                 }
                 // 44 pt hit target on a 32 pt row (the extra overlaps the row gaps).
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressLine)
+            .disabled(!opens)
             .padding(.vertical, -6)
             if expanded {
                 // Opened by the person: all of it. Opened because it is live: its newest
@@ -267,6 +322,8 @@ struct ThoughtRow: View {
                     .lineLimit(choice.chosen == true ? nil : 3)
                     // Wrapped, the tail can be more than three lines: cut its start, never its newest words.
                     .truncationMode(.head)
+                    // A hold selects the thinking's text (no transcript row has a long-press menu).
+                    .textSelection(.enabled)
                     .padding(.leading, 26)
                     .transition(.disclosureReveal)
             }
@@ -282,7 +339,6 @@ struct DiffSnippet: View {
     let previews: [ChatDiffCache.EditPreview]?
     /// The turn's changes, built when the diff opens (not per body), off the main thread.
     let changeSet: () async -> DiffChangeSet
-    @Environment(\.openSessionFile) private var openFile
     @Environment(\.openDiff) private var openDiff
     @Environment(\.chatDisclosures) private var disclosures
     @State private var localShowAll = false
@@ -312,7 +368,7 @@ struct DiffSnippet: View {
             Text(added ? "Created" : "Edited").font(.footnote.weight(.medium))
             Text((path as NSString).lastPathComponent).font(.footnote.monospaced().weight(.medium)).foregroundStyle(.primary).lineLimit(1)
             Spacer(minLength: 4)
-            CmuxSpinner().controlSize(.mini)
+            CmuxSpinner(role: .thinking).controlSize(.mini)
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 16)
@@ -349,9 +405,9 @@ struct DiffSnippet: View {
                 .frame(height: 44)
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressFill)
             .accessibilityLabel(Text("Edited \(file.fileName), \(file.additions) additions, \(file.deletions) deletions. Open diff"))
-            ScrollView(.horizontal) {
+            HorizontalScroll(fillsWidth: wrapCode) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(preview.lines.enumerated()), id: \.offset) { _, line in
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -364,11 +420,13 @@ struct DiffSnippet: View {
                 }
                 .font(.system(size: codeSize, design: .monospaced))
                 .lineSpacing(4)
+                // A hold selects the diff's text; the card's Open Diff is its header.
+                .textSelection(.enabled)
                 .fixedSize(horizontal: !wrapCode, vertical: true)
                 .padding(.horizontal, 16)
                 .padding(.bottom, preview.remaining > 0 ? 4 : 16)
                 // Wrapping: as wide as the card, so lines break instead of scrolling.
-                .containerRelativeFrame(wrapCode ? .horizontal : [], alignment: .leading)
+                .scrollContentFrame(fills: wrapCode, alignment: .leading)
             }
             .scrollIndicators(.hidden)
             .trailingOverflowFade()
@@ -389,13 +447,6 @@ struct DiffSnippet: View {
         .background(Color.cmuxMobileCodeBackground, in: .rect(cornerRadius: 20, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color(uiColor: .separator).opacity(0.5), lineWidth: 0.5)
-        }
-        .contextMenu {
-            Button("Open Diff", systemImage: "arrow.up.right.square") { open(file.id) }
-            if openFile.isAvailable, file.status != .deleted {
-                Button("Open File", systemImage: "doc.text.magnifyingglass") { openFile(file.path) }
-            }
-            Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = file.path }
         }
     }
 
@@ -438,7 +489,7 @@ struct EditedFilesCard: View {
                 .frame(minHeight: 48)
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressFill)
             Divider().padding(.leading, 16)
             ForEach(changeSet.files) { file in
                 Button {
@@ -483,10 +534,145 @@ struct EditedFilesCard: View {
                     .frame(minHeight: 44)
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.cmuxPressFill)
             }
         }
         .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 20, style: .continuous))
+    }
+}
+
+/// A finished turn's "Worked for 5s ›" line, as the Mac's pane draws it (TurnRows.tsx `WorkedLine`):
+/// one muted line, a chevron that turns down when open, and a hairline under it that sets the work
+/// off from the reply. A turn that said nothing after it draws no hairline while closed; a line with
+/// nothing to open ("Failed after 6s") draws no chevron and opens nothing.
+struct WorkedLine: View {
+    let line: MacTurnFold.Line
+    @Environment(\.chatDisclosures) private var disclosures
+    @Environment(\.transcriptFoldHold) private var holdFold
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                guard !line.empty else { return }
+                toggleDisclosure(holdFold, key: line.id, in: disclosures) { disclosures?.set(line.id, !line.open) }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(line.label)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    if !line.empty {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(line.open ? 90 : 0))
+                    }
+                    Spacer(minLength: 0)
+                }
+                // 44 pt hit target on a 32 pt row (the extra overlaps the row gaps).
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.cmuxPressFill)
+            .disabled(line.empty)
+            .padding(.vertical, -6)
+            .accessibilityLabel(line.label)
+            .accessibilityValue(line.empty ? "" : (line.open ? "Expanded" : "Collapsed"))
+            .accessibilityIdentifier("chat.worked")
+            if !(line.empty || (line.alone && !line.open)) {
+                Rectangle()
+                    .fill(Color(uiColor: .separator))
+                    .frame(height: 1 / displayScale)
+                    .padding(.top, 4)
+            }
+        }
+    }
+}
+
+/// A note acpmux wrote into the chat (``AgentNotice``), drawn as the Mac's `CompactionNote`,
+/// `FailoverNote`, `PolicyUnenforcedNote` and `NoticeRow` draw it: one quiet tool-row line, the
+/// note's icon and its words in the secondary color, nothing to tap.
+struct NoticeLine: View {
+    let notice: AgentNotice
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(alignment: typeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: 8) {
+            if let symbol = notice.symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 14))
+                    .foregroundStyle(notice.isFailure ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                    .frame(width: 18)
+            }
+            Text(notice.text)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 32)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("chat.notice")
+    }
+}
+
+/// A turn the agent ran for a background command's end, as the Mac's `BackgroundTurnLine` draws
+/// it: the clock and one quiet line, "Background task finished: <task>" (a failure's clock in
+/// red). While the turn runs its words shimmer, as a running tool row's do; one that holds the
+/// turn's rows (an acknowledgement) opens them under it with a tap, as "Worked for" does.
+struct BackgroundTaskLine: View {
+    let line: ChatRow.BackgroundLine
+    @Environment(\.chatDisclosures) private var disclosures
+    @Environment(\.transcriptFoldHold) private var holdFold
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.cmuxMobileDrawsStill) private var still
+
+    var body: some View {
+        if line.opens {
+            Button {
+                toggleDisclosure(holdFold, key: line.id, in: disclosures) { disclosures?.set(line.id, !line.open) }
+            } label: {
+                words
+                    // 44 pt hit target on a 32 pt row (the extra overlaps the row gaps).
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.cmuxPressFill)
+            .padding(.vertical, -6)
+            .accessibilityLabel(line.end.text)
+            .accessibilityValue(line.open ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("chat.backgroundTask")
+        } else {
+            // Nothing to open (a failure, a report, which draw under it): a line, no button.
+            words
+                .frame(minHeight: 32)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(line.end.text)
+                .accessibilityIdentifier("chat.backgroundTask")
+        }
+    }
+
+    private var words: some View {
+        HStack(alignment: typeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: 8) {
+            Image(systemName: "clock")
+                .font(.system(size: 14))
+                .foregroundStyle(line.end.failed ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                .frame(width: 18)
+            Shimmer(active: line.running && !reduceMotion && !still) {
+                Text(line.end.text)
+                    .font(.subheadline)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if line.opens {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(line.open ? 90 : 0))
+            }
+            Spacer(minLength: 0)
+        }
     }
 }
 #endif

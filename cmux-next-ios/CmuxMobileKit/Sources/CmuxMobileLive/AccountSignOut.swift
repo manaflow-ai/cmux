@@ -28,7 +28,7 @@ extension LiveCoordinator: SignOutSession {}
 /// the phone its Macs already allowed, with no new prompt.
 ///
 /// It drops what the account's data shows: the Feed's items, the workspace
-/// snapshots, Chief messages not yet sent; and it puts the account's
+/// snapshots, the Home rows and chats kept to show at once; and it puts the account's
 /// preferences away under its id. Pushes stop before the session ends
 /// (`willSignOut`), so a signed-out phone gets no notifications.
 @MainActor
@@ -38,25 +38,40 @@ public struct AccountSignOut {
     public var feedArchive: (String) -> FeedArchive
     public var readMarks: (String) -> FeedReadMarks
     public var preferences: AccountPreferences
-    public var discardChiefOutbox: @MainActor () -> Void
+    /// The last tab per workspace, kept under each account: a deleted account's goes.
+    public var tabMemory: TabMemory
+    /// This phone's group folds (`WorkspaceGroupFolds`): a deleted account's Macs go, and their folds with them.
+    public var groupFolds: WorkspaceGroupFolds
+    public var discardChiefTranscripts: @MainActor () -> Void
+    /// The lists and chats kept so they show at once (each Mac's Home rows, its Agent Chats
+    /// list, every agent chat's newest messages): none of them stays for the next account.
+    public var discardKeptChats: @MainActor () -> Void
 
     public init(snapshots: LiveSnapshotStore = .standard, feedStore: FeedStore = .shared,
                 feedArchive: @escaping (String) -> FeedArchive = FeedArchive.forAccount,
                 readMarks: @escaping (String) -> FeedReadMarks = FeedReadMarks.forAccount,
-                preferences: AccountPreferences = .standard,
-                discardChiefOutbox: @escaping @MainActor () -> Void = {
-                    ChiefSession.shared.discardOutbox()
-                    ChiefSession.cloud.discardOutbox()
+                preferences: AccountPreferences = .standard, tabMemory: TabMemory = .standard, groupFolds: WorkspaceGroupFolds = .standard,
+                discardChiefTranscripts: @escaping @MainActor () -> Void = {
                     // Every kept Chief conversation goes, and neither session shows one.
                     ChiefSession.shared.discardTranscripts()
                     ChiefSession.cloud.discardTranscripts()
+                },
+                discardKeptChats: @escaping @MainActor () -> Void = {
+                    MacHomeFeed.shared.discardForSignOut()
+                    AgentChatsMemory.shared.removeAll()
+                    AgentTranscriptCache.standard.removeAll()
+                    // Each Mac's agents, models and modes kept for a new chat's picker.
+                    AgentCatalogCache.standard.removeAll()
                 }) {
         self.snapshots = snapshots
         self.feedStore = feedStore
         self.feedArchive = feedArchive
         self.readMarks = readMarks
         self.preferences = preferences
-        self.discardChiefOutbox = discardChiefOutbox
+        self.tabMemory = tabMemory
+        self.groupFolds = groupFolds
+        self.discardChiefTranscripts = discardChiefTranscripts
+        self.discardKeptChats = discardKeptChats
     }
 
     /// The hook that runs before the session ends: only pushes stop. It does
@@ -86,10 +101,14 @@ public struct AccountSignOut {
             preferences.stash(userID: userID)
             if session?.accountDeleted == true {
                 preferences.forget(userID: userID)
+                tabMemory.forget(account: userID)
+                groupFolds.forget()
                 readMarks(userID).remove()
             }
         }
         snapshots.removeAll()
-        discardChiefOutbox()
+        WorkspaceSync.forgetAllPages()
+        discardChiefTranscripts()
+        discardKeptChats()
     }
 }

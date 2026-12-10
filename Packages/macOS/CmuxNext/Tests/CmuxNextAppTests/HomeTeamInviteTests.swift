@@ -9,17 +9,30 @@ import Testing
 /// The user, 2026-10-29: "need easier way to invite people to my team from the chief UI". Invite to
 /// Team is one step from Home (its menu, the palette, and an email typed into New Message's To:),
 /// and its dialog shows what a join costs the team before Send can go.
-@MainActor @Suite(.serialized, .closesItsWindows) struct HomeTeamInviteTests {
-    @Test func aJoinOnAPaidTeamPlanIsAPaidSeat() {
-        #expect(HomeTeamSeatImpact.of(canInvite: true, planID: "team", hasSubscription: true, memberCount: 4, memberLimit: nil)
-            == .paidSeat(members: 4))
-        #expect(HomeTeamSeatImpact.of(canInvite: true, planID: "pro", hasSubscription: true, memberCount: 2, memberLimit: 3)
-            == .capped(members: 2, limit: 3))
-        #expect(HomeTeamSeatImpact.of(canInvite: true, planID: nil, hasSubscription: false, memberCount: 1, memberLimit: nil)
-            == .free(members: 1))
-        #expect(HomeTeamSeatImpact.of(canInvite: false, planID: "team", hasSubscription: true, memberCount: 4, memberLimit: nil)
-            == .notAllowed)
-        #expect(!HomeTeamSeatImpact.notAllowed.allowsSending)
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct HomeTeamInviteTests {
+    @Test func aTypedEmailOffersInviteToTheActiveTeamUnderIt() throws {
+        let field = HomeRecipientField(frame: NSRect(x: 0, y: 0, width: 480, height: 44))
+        field.contacts = { [] }
+        field.inviteTeam = { "cmux" }
+        var invited: [ContactAddress] = []
+        field.onInviteToTeam = { invited.append($0) }
+        field.text.stringValue = "leo@cmux.com"
+        field.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field.text))
+
+        let rows = field.suggestions.rows
+        let address = try #require(ContactAddress.parse("leo@cmux.com"))
+        #expect(rows.contains(.inviteToTeam(address, team: "cmux")))
+        let invite = try #require(rows.firstIndex(of: .inviteToTeam(address, team: "cmux")))
+        #expect(rows.firstIndex(of: .recipient(.address(address))).map { $0 < invite } ?? true, "the invite row comes after the address")
+        field.suggestions.activate(rows[invite])
+        #expect(invited == [address])
+        invited.removeAll()
+
+        // Signed out or no team: no row.
+        field.inviteTeam = { nil }
+        field.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field.text))
+        #expect(!field.suggestions.rows.contains { if case .inviteToTeam = $0 { true } else { false } })
+        #expect(invited.isEmpty)
     }
 
     @Test func sendWaitsForTheSeatLineThenSendsTheAddressOnce() async throws {

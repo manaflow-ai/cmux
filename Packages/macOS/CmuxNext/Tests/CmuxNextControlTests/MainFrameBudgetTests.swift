@@ -290,8 +290,8 @@ import Testing
         #expect(shown.withLock { $0 } == 4)
     }
 
-    /// An on-time frame after a long render pass (layout, display and commit past half a refresh) has no
-    /// idle time either: background work waits one more frame; the other classes' first task still runs.
+    /// An on-time frame after a render pass past `passTarget` (`scheduledLimitNanos == 0`) defers both
+    /// background and automation work; visible stays responsive when neither input nor motion holds it.
     @Test func backgroundWorkWaitsAfterALongRenderPass() {
         let clock = BudgetClock()
         let budget = MainFrameBudget(uptimeNanos: clock.read)
@@ -301,11 +301,11 @@ import Testing
         clock.advance(ms: 16.7)
         budget.beginFrame(timestamp: 1 + interval, refreshInterval: interval)
         #expect(!budget.mayRun(.background), "background work ran after a 12 ms render pass")
-        #expect(budget.mayRun(.visible))
-        #expect(budget.mayRun(.automation))
+        #expect(!budget.mayRun(.automation), "automation work ran when renderCharge consumed passTarget")
+        #expect(budget.mayRun(.visible), "visible stays responsive without pending input or motion hold")
         clock.advance(ms: 16.7)
         budget.beginFrame(timestamp: 1 + 2 * interval, refreshInterval: interval)
-        #expect(budget.mayRun(.background), "a frame with idle time runs background work")
+        #expect(budget.mayRun(.background) && budget.mayRun(.automation), "a frame with idle time resumes deferred classes")
     }
 
     /// Under constant load (every frame late) background work still moves: after waiting 300 ms in a
@@ -456,9 +456,8 @@ import Testing
         batch.deactivate()
     }
 
-    /// The commit a frame's requests cause is charged: after a 6 ms render pass (layout, display,
-    /// the Core Animation commit of what the requests changed), the next frame's scheduled work
-    /// stops at the 2 ms left of the 8 ms pass, not at 4 ms, and a cheap pass gives the 4 ms back.
+    /// The commit a frame's requests cause is charged: after a 6 ms render pass, the next frame's
+    /// scheduled work stops at 2 ms (8 ms pass target); past 8 ms, automation defers until lighter or `idleTimeout`.
     @Test func anExpensiveRenderPassLowersTheNextFramesScheduledWork() {
         let clock = BudgetClock()
         let budget = MainFrameBudget(uptimeNanos: clock.read)
@@ -479,7 +478,8 @@ import Testing
         budget.noteRenderPass(nanos: 1_000_000)
         #expect(frame(3) == 8, "a cheap commit gives the frame its 4 ms back")
         budget.noteRenderPass(nanos: 9_000_000)
-        #expect(frame(4) == 1, "past the whole pass: the first task of a frame still runs")
+        #expect(frame(4) == 0, "past passTarget (scheduledLimitNanos == 0): automation defers")
+        #expect(frame(5) == 8, "a subsequent cheap pass restores automation's budget")
         #expect(budget.stats.renderPasses == 3)
         #expect(budget.stats.maxRenderPassNanos == 9_000_000)
     }
@@ -498,6 +498,24 @@ import Testing
         }
         #expect(ran == 5, "the checks' time was left out of the frame's budget: \(ran) requests ran")
         #expect(budget.stats.maxInputCheckNanos == 250_000)
+    }
+
+    /// A pending-input check whose own cost is longer than the 250 us window it is cached for is
+    /// still cached: the window was timed from when the check began, so an expensive check left its
+    /// answer already expired and every later call in the frame paid for another one. That is the
+    /// gate switching itself off exactly where it is needed (a loaded window server is when the
+    /// check is slow), the same shape as the agent transcript's live-resize latch.
+    @Test func anExpensiveInputCheckIsStillCachedForItsWindow() {
+        let clock = BudgetClock()
+        // 0.4 ms, longer than the 0.25 ms the answer is kept for.
+        let budget = MainFrameBudget(input: CostlyInputPending(clock: clock, ms: 0.4), uptimeNanos: clock.read)
+        budget.beginFrame(timestamp: 1, refreshInterval: 1.0 / 60)
+        #expect(budget.mayRun(.automation))
+        #expect(budget.stats.inputChecks == 1)
+        // A second task of the same frame, 0.05 ms later: inside the window, so it reads the answer.
+        clock.advance(ms: 0.05)
+        #expect(budget.mayRun(.automation))
+        #expect(budget.stats.inputChecks == 1, "the costly check ran again inside its own window")
     }
 
     /// FIFO within a connection: a client that pipelines a focus change and then a key, without

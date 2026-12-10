@@ -214,9 +214,9 @@
     "zutil.o"
   ],
   "pin": {
-    "ghostty_revision": "c370b103a8707897df449ba9ddd3f5586b227313",
-    "sha256": "0669c1040f20e729f507bd3e52da3cb5a4b096c331cf8220b78941bde62811af",
-    "url": "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-c370b103a8707897df449ba9ddd3f5586b227313-apple-v6/GhosttyNextKit.xcframework.zip"
+    "ghostty_revision": "5c01c7171dc2c00d486f231adda7fb5bf6e55c97",
+    "sha256": "ead90aeb4d72cc0ac19226ff8ebaf6b0c70862b274d063d4f263ab10f99c686c",
+    "url": "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-5c01c7171dc2c00d486f231adda7fb5bf6e55c97-apple-v6/GhosttyNextKit.xcframework.zip"
   },
   "schema": 1,
   "slice": "ios-arm64",

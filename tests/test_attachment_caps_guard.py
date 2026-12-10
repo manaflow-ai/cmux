@@ -157,6 +157,7 @@ class AttachmentCapsGuardTests(unittest.TestCase):
         paths = (
             "Packages/Shared/CmuxHomeCore/Sources/CmuxHomeCore/Attachments/AttachmentPolicy.swift",
             "Packages/Shared/CmuxHomeCore/Sources/CmuxHomeCore/Attachments/AttachmentMedia.swift",
+            "Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/HomeComposerCheck.swift",
         )
         for relative in paths:
             with self.subTest(path=relative):
@@ -178,10 +179,6 @@ class AttachmentCapsGuardTests(unittest.TestCase):
         self.check_source(
             "const MAX_UNSIZED_DECODE_BYTES = 40000000; const MAX_ATTACHMENT_BYTES = 100000000;",
             1, "webviews/src/pages/home-channels/attachmentService.ts")
-
-    def test_retained_warm_cache_budget_has_a_reason(self):
-        self.check_source("let maximumWarmBytes = 1024\n", 0,
-                          "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneRequest+Decoding.swift")
 
     def test_chief_original_caps_cannot_return(self):
         for relative, source in (

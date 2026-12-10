@@ -12,11 +12,11 @@ nonisolated public struct AgentCursorTagLayout: Sendable, Equatable {
     public static let margin: CGFloat = 4
     /// The room a flipped tag needs on its resting side before it flips back.
     public static let hysteresis: CGFloat = 24
-    /// The resting tag's top-left corner from the tip: in the hollow behind the
-    /// arrow's notch, so it never covers the tip or the body.
-    public static let restingOffset = CGPoint(x: 7, y: 14)
-    /// The gap between the tag and the caption under or over it.
-    public static let captionGap: CGFloat = 4
+    /// The resting tag's top-left corner from the tip: below and right of the
+    /// pointer, tucked close while staying clear of its body (the shared cursor's `AgentCursorKite.tagOffset`).
+    public static let restingOffset = CGPoint(x: 24, y: 24)
+    /// The gap between the tag and the chip under or over it (`AgentCursorKite.chipGap`).
+    public static let captionGap: CGFloat = 5
     /// The gap between the tip and a tag flipped left of it.
     static let leadingGap: CGFloat = 6
     /// The gap between the tip and a tag flipped above it.

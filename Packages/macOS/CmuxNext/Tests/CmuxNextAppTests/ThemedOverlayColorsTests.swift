@@ -58,8 +58,11 @@ import Testing
 
     @Test func homeSheetNotesDrawInTheTheme() throws {
         let scope = try Self.purpleRoom()
-        let invite = HomeTeamInviteSheet(team: "Acme", prefill: "ada@example.com", requestedByAgent: true)
-        for root in [invite.view] {
+        let invite = HomeInviteSheet(pending: ["ada@example.com"])
+        // New Message is a page now: its To: field's label and its suggestions' note.
+        let to = HomeRecipientField(frame: NSRect(x: 0, y: 0, width: 480, height: 44))
+        to.suggestions.show([], empty: "No teammates yet.")
+        for root in [invite.view, to, to.suggestions] {
             scope.root(root)
             for label in Self.labels(in: root) {
                 #expect(Self.isThemeInk(label.textColor, scope), "\(label.stringValue)")
@@ -75,15 +78,15 @@ import Testing
         // A native card's choice picker (Move Tab's window list); cmux dialogs themselves draw on the overlay page.
         let picker = ThemedPopUpButton(frame: .zero, pullsDown: false)
         picker.addItem(withTitle: "Window A")
-        let invite = HomeTeamInviteSheet(team: "Acme")
+        let invite = HomeInviteSheet(pending: [])
         let views: [NSView] = [settings, restart, placeholder, picker, invite.view]
         for view in views { scope.root(view) }
 
         // The sheets' factory-made buttons keep the system's automatic style, so they are named.
         let found = views.flatMap(Self.pushButtons(in:))
-        // The Chief settings' Harness, Model, Effort and Speed pickers and its Reactions' Can Wake picker
-        // (a416); its other buttons are links and disclosures.
-        #expect(Self.pushButtons(in: settings).count == 5)
+        // The Chief settings' Harness, Model, Effort and Speed pickers, its Reactions' Can Wake picker (a416), the
+        // Computer picker and the Edit Chief… and All Chief Settings… footers; its other buttons are links and disclosures.
+        #expect(Self.pushButtons(in: settings).count == 8)
         #expect(found.count >= 4)
         let buttons = found + [invite.cancelButton]
         let fill = scope.perform { Palette.selectionFill }

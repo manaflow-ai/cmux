@@ -24,6 +24,13 @@ import unittest
 from pathlib import Path
 
 import yaml
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
@@ -195,6 +202,8 @@ class Sandbox:
             "FAKE_SLEEP_LOG": str(self.root / "sleep.log"),
             # Each run is its own job, as on a runner: a fresh RUNNER_TEMP.
             "RUNNER_TEMP": tempfile.mkdtemp(prefix="runner-temp-", dir=self.root),
+            # The publish step writes its outputs (#76940), as every step may on a runner.
+            "GITHUB_OUTPUT": tempfile.mkstemp(prefix="github-output-", dir=self.root)[1],
             **env,
         }
         return subprocess.run(["bash", "-e", "-c", script], cwd=self.repo, env=full, text=True, capture_output=True)
@@ -309,6 +318,36 @@ class RebuildOfAPublishedCommit(unittest.TestCase):
         self.assertIn(f"mux/{self.box.sha}/cmux-mux-checksums.txt", reads)
         self.assertEqual(sorted(reads), sorted(set(reads)), "an object was read twice")
 
+    def adopted_from_a_tree(self) -> str:
+        """A push run of a commit whose tree another commit already published
+        builds nothing: adopt-commit-manifest writes cmux-tui/<sha>/ as the
+        binaries and manifest.json only, with no cmux-tui-checksums.txt. A
+        later include_windows dispatch of that commit then keeps it (run
+        43877937618)."""
+        self.box.build("1")
+        self.assertEqual(self.box.run(self.upload).returncode, 0)
+        key = f"cmux-tui/{self.box.sha}/cmux-tui-checksums.txt"
+        (self.box.r2 / key).unlink()
+        self.box.build("2")
+        return key
+
+    def test_a_dispatch_keeps_an_adopted_publication_without_a_checksums_file(self) -> None:
+        self.adopted_from_a_tree()
+        earlier = self.published()
+        result = self.box.run(self.upload)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.published(), earlier)
+        local = self.box.repo / "assets" / "cmux-tui"
+        served = {k.rsplit("/", 1)[1] for k in earlier if k.startswith(f"cmux-tui/{self.box.sha}/")}
+        self.assertEqual({p.name for p in local.iterdir()}, served)
+
+    def test_a_checksums_read_that_fails_is_not_taken_for_an_absent_file(self) -> None:
+        """Only R2's 404 leaves the checksums file out; a failed read still
+        goes to the CDN and fails the step when that fails too."""
+        key = self.adopted_from_a_tree()
+        result = self.box.run(self.upload, FAKE_DOWNLOAD_FAIL=f"{key}=1")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_a_rebuild_with_other_optional_binaries_keeps_the_published_set(self) -> None:
         # The agent screen detector is optional: either build may lack it.
         detector = "cmux-tui-agent-screen-detection-aarch64-apple-darwin"
@@ -347,7 +386,7 @@ class RebuildOfAPublishedCommit(unittest.TestCase):
         for n in names:
             (tree / n).write_text(f"{n} build 2\n")
         script = step_script("publish-tree", "Publish the complete tree with the trusted helper")
-        result = self.box.run(script, KEY_V2="a" * 40, LEGACY_KEY="")
+        result = self.box.run(script, TREE_KEY="a" * 40, TREE_KEY_VERSION="v2")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         published = self.box.r2 / "cmux-tui" / "tree" / ("a" * 40)
         self.assertTrue((published / "completion.json").is_file())
@@ -376,7 +415,7 @@ class RebuildOfAPublishedCommit(unittest.TestCase):
         }))
         key = "a" * 40
         publish = step_script("publish-tree", "Publish the complete tree with the trusted helper")
-        self.assertEqual(self.box.run(publish, KEY_V2=key, LEGACY_KEY="").returncode, 0)
+        self.assertEqual(self.box.run(publish, TREE_KEY=key, TREE_KEY_VERSION="v2").returncode, 0)
         verify = step_script("publish-tree", "Verify the tree publication")
         result = self.box.run(verify, KEY=key, LEGACY_KEY="", CMUX_TUI_PUBLISH_PASS="unix")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -419,13 +458,13 @@ class RebuildOfAPublishedCommit(unittest.TestCase):
         key = "a" * 40
         for failing in (f"cmux-tui/tree/{key}/source.json", f"cmux-tui/{self.box.sha}/{names[0]}"):
             with self.subTest(failing=failing):
-                result = self.box.run(script, KEY_V2=key, LEGACY_KEY="", FAKE_DOWNLOAD_FAIL=f"{failing}=1")
+                result = self.box.run(script, TREE_KEY=key, TREE_KEY_VERSION="v2", FAKE_DOWNLOAD_FAIL=f"{failing}=1")
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn("Connection reset by peer", result.stderr)
                 self.assertFalse((self.box.r2 / "cmux-tui" / "tree" / key).exists(),
                                  "nothing of the tree is written after a failed read")
         # The same reads, all answered: the tree publishes.
-        result = self.box.run(script, KEY_V2=key, LEGACY_KEY="")
+        result = self.box.run(script, TREE_KEY=key, TREE_KEY_VERSION="v2")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue((self.box.r2 / "cmux-tui" / "tree" / key / "completion.json").is_file())
 
@@ -454,7 +493,7 @@ class RebuildOfAPublishedCommit(unittest.TestCase):
         }))
         script = step_script("publish-tree", "Publish the complete tree with the trusted helper")
         key = "a" * 40
-        result = self.box.run(script, KEY_V2=key, LEGACY_KEY="",
+        result = self.box.run(script, TREE_KEY=key, TREE_KEY_VERSION="v2",
                               FAKE_DOWNLOAD_FAIL=f"cmux-tui/{self.box.sha}/{names[0]}=1")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f"Took cmux-tui/{self.box.sha}/{names[0]} from this run's build", result.stdout)
@@ -467,13 +506,13 @@ class RebuildOfAPublishedCommit(unittest.TestCase):
         # The step leaves the published bytes in assets/tree; a new job starts
         # from its own download again.
         (tree / differs).write_text(f"{differs} build 2\n")
-        failed = self.box.run(script, KEY_V2=key, LEGACY_KEY="",
+        failed = self.box.run(script, TREE_KEY=key, TREE_KEY_VERSION="v2",
                               FAKE_DOWNLOAD_FAIL=f"cmux-tui/{self.box.sha}/{differs}=1")
         self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
         self.assertFalse(published.exists())
 
     def publish_tree_with_acpmux(self) -> tuple[subprocess.CompletedProcess[str], Path, Path, list[str]]:
-        """The commit's earlier publication attests acpmux for the four Unix targets."""
+        """The commit's earlier publication attests acpmux for the four Unix targets and cmux-rd."""
         self.box.build("1")
         self.assertEqual(self.box.run(self.upload).returncode, 0)
         list_names = lambda flag: subprocess.check_output(
@@ -492,14 +531,22 @@ class RebuildOfAPublishedCommit(unittest.TestCase):
         for n in names:
             (tree / n).write_text(f"{n} build 2\n")
         script = step_script("publish-tree", "Publish the complete tree with the trusted helper")
-        result = self.box.run(script, KEY_V2="a" * 40, LEGACY_KEY="")
+        result = self.box.run(script, TREE_KEY="a" * 40, TREE_KEY_VERSION="v2")
         return result, commit, self.box.r2 / "cmux-tui" / "tree" / ("a" * 40), acpmux
 
     def test_a_new_tree_carries_the_commit_acpmux_in_completion_json(self) -> None:
-        # hq-1f: acpmux for x86_64/aarch64 musl and aarch64/x86_64 darwin.
+        # hq-1f: acpmux for x86_64/aarch64 musl and aarch64/x86_64 darwin, and cmux-rd
+        # with its notices for x86_64/aarch64 glibc. The full list (and its order) is
+        # test_publish_cmux_tui_tree.py's ACPMUX_TREE_NAMES; this test needs these in it
+        # and checks every listed one, so a new optional companion needs no count here.
         result, commit, published, acpmux = self.publish_tree_with_acpmux()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(len(acpmux), 4)
+        hq_1f = {f"cmux-tui-acpmux-{t}" for t in (
+            "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl",
+            "aarch64-apple-darwin", "x86_64-apple-darwin")}
+        hq_1f |= {f"cmux-tui-rd-{t}" for t in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")}
+        hq_1f |= {f"cmux-tui-rd-notices-{t}.md" for t in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")}
+        self.assertLessEqual(hq_1f, set(acpmux))
         gate = json.loads((published / "completion.json").read_text())["binaries"]
         for n in acpmux:
             self.assertEqual((published / n).read_bytes(), (commit / n).read_bytes(), n)
@@ -521,7 +568,7 @@ class RebuildOfAPublishedCommit(unittest.TestCase):
         (published / "completion.json").write_text(json.dumps(older, indent=2, sort_keys=True) + "\n")
         before = (published / "completion.json").read_bytes()
         script = step_script("publish-tree", "Publish the complete tree with the trusted helper")
-        again = self.box.run(script, KEY_V2="a" * 40, LEGACY_KEY="", GITHUB_RUN_ID="3")
+        again = self.box.run(script, TREE_KEY="a" * 40, TREE_KEY_VERSION="v2", GITHUB_RUN_ID="3")
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.assertNotIn("immutable-r2-conflict", again.stdout + again.stderr)
         self.assertEqual((published / "completion.json").read_bytes(), before)
@@ -575,6 +622,29 @@ class ParallelUploadsOfAClaimedPrefix(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         order = self.uploads("cmux-relay")
         self.assertEqual(order, sorted(order))
+
+    def test_the_tree_markers_the_download_merges_in_are_not_published(self) -> None:
+        # The download's `cmux-tui-*` also matches the tree markers (cmux-tui-tree-owner-<key>,
+        # -feat-builder-<key>, -deferred-<key>). The checksums never named their files, so every
+        # feat-cmux-next publish sent cmux-tui/<sha>/ one file at a time (33 files in 72 s at
+        # 9fd2f115) and wrote tree-owner.json after manifest.json.
+        assets = self.box.repo / "assets"
+        for prefix in ("cmux-tui", "cmux-relay", "chatmux-relay"):
+            (assets / prefix).mkdir(parents=True)
+            for target in ("aarch64-apple-darwin", "x86_64-apple-darwin",
+                           "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"):
+                (assets / prefix / f"{prefix}-{target}").write_text(f"{prefix} {target}\n")
+        markers = {"tree-owner.json", "feat-builder-key", "deferred-key"}
+        for marker in markers:
+            (assets / "cmux-tui" / marker).write_text("marker\n")
+        result = self.box.run(step_script("publish", "Build manifest and checksums"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self.box.run(self.upload, FAKE_UPLOAD_LOG=str(self.log))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        order = self.uploads("cmux-tui")
+        self.assertFalse(markers & set(order), order)
+        self.assertTrue(order[0].endswith("-checksums.txt"), order)
+        self.assertEqual(order[-1], "manifest.json", order)
 
     def test_a_failed_upload_writes_no_manifest(self) -> None:
         self.box.build("1", real_checksums=True)
@@ -748,7 +818,7 @@ class TwoRunsOfOneCommitAtOnce(unittest.TestCase):
         script = step_script("publish-tree", "Publish the complete tree with the trusted helper")
         key = "a" * 40
         # The other run (the side branch's) publishes the tree first.
-        self.assertEqual(self.box.run(script, KEY_V2=key, LEGACY_KEY="",
+        self.assertEqual(self.box.run(script, TREE_KEY=key, TREE_KEY_VERSION="v2",
                                       GITHUB_REF="refs/heads/lane-branch").returncode, 0)
         prefix = f"cmux-tui/tree/{key}"
         other = {k: v for k, v in self.published().items() if k.startswith(prefix + "/")}
@@ -760,7 +830,7 @@ class TwoRunsOfOneCommitAtOnce(unittest.TestCase):
             dest.write_bytes(body)
         # This feat-cmux-next run read no source.json, then the other run
         # wrote its own just before this run's write.
-        result = self.box.run(script, KEY_V2=key, LEGACY_KEY="", GITHUB_REF="refs/heads/feat-cmux-next",
+        result = self.box.run(script, TREE_KEY=key, TREE_KEY_VERSION="v2", GITHUB_REF="refs/heads/feat-cmux-next",
                               FAKE_RACE_DIR=str(self.other), FAKE_RACE_FINISHES="1",
                               FAKE_RACE_FIRST=f"{prefix}/source.json")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -791,7 +861,7 @@ class TwoRunsOfOneCommitAtOnce(unittest.TestCase):
         damaged.parent.mkdir(parents=True)
         damaged.write_text("other bytes\n")
         script = step_script("publish-tree", "Publish the complete tree with the trusted helper")
-        result = self.box.run(script, KEY_V2=key, LEGACY_KEY="")
+        result = self.box.run(script, TREE_KEY=key, TREE_KEY_VERSION="v2")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("immutable-r2-conflict", result.stdout + result.stderr)
         self.assertFalse((self.box.root / "sleep.log").exists())

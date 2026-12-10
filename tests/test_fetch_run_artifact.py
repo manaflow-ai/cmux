@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import importlib.util
+import sys
 import io
 import json
 import os
@@ -22,11 +23,12 @@ import unittest
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("fetch_run_artifact", ROOT / "scripts/ci/fetch_run_artifact.py")
-fra = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(fra)
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import fetch_run_artifact as fra  # noqa: E402
 
 CLAIMS = {"scp": "Actions.ExampleScope Actions.Results:run-backend:job-backend"}
 TOKEN = "e30." + base64.urlsafe_b64encode(json.dumps(CLAIMS).encode()).decode().rstrip("=") + ".sig"
@@ -110,7 +112,7 @@ class Fake:
                     if hang:
                         self.wfile.write(data[: len(data) // 2])
                         self.wfile.flush()
-                        time.sleep(3)
+                        time.sleep(3)  # sleep-ok: a server stalled mid-body, the stall the fetch must cut
                         self.close_connection = True
                         return
                     self.wfile.write(data)

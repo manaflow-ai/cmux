@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Relaunch restore (cmuxterm-hq#7149 row L5): quit cmux NEXT, open it again, and everything is back.
 
-Leo, 2026-11-05: "It's like a binary. Like, did you hit it? Did you not fucking hit it?" The row passes when,
+Leo, 2026-11-05: "It's like a binary. Like, did you hit it? Did you not hit it?" The row passes when,
 after Quit and Keep Sessions and a relaunch, every workspace, terminal and chat is back: the terminal's own
 process is the same pid and still alive (the cmux-tui daemon kept it), its scrollback hashes the same
 (sha256), the chat is bound to its tab again with the same messages, and the app is usable less than
@@ -37,7 +37,8 @@ Two halves, one file:
   usable a new turn sent to the chat must be answered (live_ms), so the chat is reattached to its agent, not
   only bound to its tab; where the build serves `debug.agent_pane` (a DEV build; a NIGHTLY's release router
   drops `debug.*`), the shown page must also report a live event (`liveEvent`, as bench_relaunch_reconnect.py
-  reads it). `first-run` (the #36274 case) stays out of the default until cmux#36306 (its fix) lands. Each round prints
+  reads it). A `chat` round also records `page_painted_ms`: when the page's own app drew the chat
+  (`agent_pane.page_painted`, ms since the process started), not its inert saved copy; not budgeted. `first-run` (the #36274 case) stays out of the default until cmux#36306 (its fix) lands. Each round prints
   `L5-ROUND {json}` (quit_ms: quit asked to process gone; quit_to_usable_ms: quit asked to the end of the
   poll that found it usable, the budgeted number; ready_ms: to the start of that poll, a lower bound), and the
   run prints `L5 {json}` with the verdict. Exit 0 only when every round restored everything within budget.
@@ -55,6 +56,15 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -62,6 +72,10 @@ sys.path.insert(0, str(HERE))
 SCROLLBACK_LINES = 2000
 POLL_S = 0.05
 HARNESS = "l5fake"
+# The folders under ~/.config a Mac build reads harness profiles from: NEXT's own `cmux-next` (cmux_config::NEXT_DIR
+# since #56195) and `cmux` (builds before it, which a base= bench can be). With only `cmux` every chat round
+# answered "unknown harness l5fake" and the restart-to-chat bench reported no row.
+HARNESS_DIRS = ("cmux-next", "cmux")
 KEYS = ("workspaces", "terminal_pid", "scrollback_sha256", "chat")
 PROMPT = "l5 hello"
 DEFAULT_FAKE_AGENT = HERE.parent.parent / "cmux-tui" / "crates" / "acpmux" / "tests" / "fake_agent.py"
@@ -174,12 +188,13 @@ def wait(probe, seconds: float, every: float = 0.25):
 
 def write_harness(home: str, fake_agent: str) -> None:
     """The acpmux test agent as harness `l5fake`, a profile in the instance's own HOME (cmux reads it live)."""
-    folder = Path(home) / ".config" / "cmux" / "harnesses"
-    folder.mkdir(parents=True, exist_ok=True)
-    profile = folder / f"{HARNESS}.toml"
-    profile.write_text(f'schema = 1\nid = "{HARNESS}"\nname = "L5 test agent"\nprotocol = "acp"\n'
-                       f'command = "/usr/bin/python3"\nargs = [{json.dumps(str(fake_agent))}]\n')
-    profile.chmod(0o600)
+    for name in HARNESS_DIRS:
+        folder = Path(home) / ".config" / name / "harnesses"
+        folder.mkdir(parents=True, exist_ok=True)
+        profile = folder / f"{HARNESS}.toml"
+        profile.write_text(f'schema = 1\nid = "{HARNESS}"\nname = "L5 test agent"\nprotocol = "acp"\n'
+                           f'command = "/usr/bin/python3"\nargs = [{json.dumps(str(fake_agent))}]\n')
+        profile.chmod(0o600)
 
 
 def seed(inst: Instance, fake_agent: str, work: str, front_terminal: bool = True) -> dict:
@@ -341,6 +356,51 @@ def state(inst: Instance, topo: dict | None = None) -> dict:
     return {k: v for k, v in found.items() if v is not None}
 
 
+
+# ---- why a round's daemon did not survive (printed on failure only) -------------------------
+
+DIAG_LOG_LINES = 40
+DIAG_APP_WORDS = ("daemon", "end sessions", "quit", "owner", "ensure", "terminal", "kept layout")
+
+
+def app_processes(app: Path) -> list[str]:
+    """This run's own processes (their command line names the app bundle): pid, ppid, pgid, age and command."""
+    try:
+        done = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,pgid=,etime=,command="], capture_output=True,
+                              text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as error:
+        return [f"ps: {error}"]
+    return [line.strip()[:300] for line in done.stdout.splitlines() if str(app) in line]
+
+
+def tail(path: Path, lines: int, words: tuple[str, ...] = ()) -> list[str]:
+    """The last LINES lines of PATH (with WORDS: only lines naming one of them, any case)."""
+    try:
+        text = path.read_text(errors="replace").splitlines()
+    except OSError as error:
+        return [f"{path.name}: {error}"]
+    if words:
+        text = [line for line in text if any(word in line.lower() for word in words)]
+    return [line[:400] for line in text[-lines:]]
+
+
+def daemon_diagnosis(home: str, out: Path, ps_before: list[str], ps_after: list[str]) -> dict:
+    """What a round that lost its daemon leaves to read: the app's processes either side of the quit, the
+    daemon-related lines of both app logs, and the end of every log under the run's Library (the terminal owner's
+    bounded client log sits at its state root there). A failed CI job uploads no artifact, so this goes to stdout."""
+    logs = {}
+    library = Path(home) / "Library"
+    found = sorted(library.rglob("*.log"), key=lambda p: p.stat().st_mtime if p.exists() else 0)[-8:] if library.exists() else []
+    for path in found:
+        logs[str(path.relative_to(home))] = tail(path, DIAG_LOG_LINES)
+    for name in ("app.log", "app-relaunched.log"):
+        for base in (out, Path(home).parent):
+            if (base / name).exists():
+                logs[name] = tail(base / name, DIAG_LOG_LINES, DIAG_APP_WORDS)
+                break
+    return {"ps_before_quit": ps_before, "ps_after_quit": ps_after, "logs": logs}
+
+
 # ---- the check ------------------------------------------------------------------------------
 
 def launch(app: Path, env: dict, out_log: Path) -> tuple[subprocess.Popen, int, int]:
@@ -356,6 +416,11 @@ def launch(app: Path, env: dict, out_log: Path) -> tuple[subprocess.Popen, int, 
     os.close(marks_write)
     os.set_blocking(marks_read, False)
     return process, marks_read, marks_write
+
+
+# The page's own app drew the shown chat (AgentPaneModel `.painted` without `copy`), in ms since the process started.
+PAGE_PAINTED_MARK = "agent_pane.page_painted"
+PAGE_PAINT_WAIT_S = 10.0
 
 
 def usable(inst: Instance, before: dict, chat: str, shown_before: list[dict], which: str,
@@ -411,6 +476,85 @@ def page_live_event(inst: Instance, seconds: float = 20.0) -> tuple[bool | None,
     return bool(wait(live, seconds, 0.25)), ""
 
 
+SHIFT_PT = 1.0  # a row that moves or resizes more than this between two display frames shifted
+
+
+def layout_film(report: dict | None, launch_ms: float | None = None) -> dict:
+    """The sidebar's launch film (`debug.sidebar_rows {motion: "stop"}` of a relaunch started with
+    CMUX_BENCH_LAUNCH_MOTION=1: every display frame from the window's first, each row's presented rect) as a verdict.
+
+    hq#18554 ask 2, Leo: "the sometimes insanely slow loading speed of the restarts and the layout settling ... 1. sidebar
+    shift 2. agent chat shift". The cached layout should be the final one at frame 0, so after the first frame no row
+    may move, resize, appear or vanish. `shifts`: row steps over SHIFT_PT between consecutive frames, the row shown in
+    both; `added` / `removed`: rows that appear or go after the first frame; `blank_frames`: frames with no row;
+    `settled_ms`: the last frame that changed anything, in ms since the process started (`process_start_media` maps the
+    frames' clock); `first_ms` the first frame's. `events`: the first 20 changes, for reading which row did it.
+    """
+    if not isinstance(report, dict) or not isinstance(report.get("frames"), list):
+        return {"error": f"no film: {str(report)[:200]}"}
+    zero = report.get("process_start_media")
+    frames = [f for f in report["frames"] if isinstance(f, dict) and isinstance(f.get("views"), dict)]
+
+    def ms(frame):
+        return round((frame["t"] - zero) * 1000) if isinstance(zero, (int, float)) and isinstance(frame.get("t"), (int, float)) else None
+
+    def shown(frame):
+        return {k: v for k, v in frame["views"].items() if isinstance(v, list) and len(v) >= 4 and (len(v) < 5 or v[4] > 0.01)}
+
+    out: dict = {"frames": len(frames), "shifts": 0, "added": 0, "removed": 0, "blank_frames": 0, "events": [],
+                 "first_ms": ms(frames[0]) if frames else None, "settled_ms": None}
+    moved_rows: dict[str, float] = {}
+    prev = None
+    for frame in frames:
+        rows = shown(frame)
+        if not rows:
+            out["blank_frames"] += 1
+        if prev is not None:
+            changes = []
+            for key, rect in rows.items():
+                if key not in prev:
+                    out["added"] += 1
+                    changes.append(("added", key, None))
+                    continue
+                delta = max(abs(a - b) for a, b in zip(rect[:4], prev[key][:4]))
+                if delta > SHIFT_PT:
+                    out["shifts"] += 1
+                    moved_rows[key] = max(moved_rows.get(key, 0.0), delta)
+                    changes.append(("shift", key, round(delta, 1)))
+            for key in prev.keys() - rows.keys():
+                out["removed"] += 1
+                changes.append(("removed", key, None))
+            if changes:
+                out["settled_ms"] = ms(frame)
+                for kind, key, delta in changes:
+                    if len(out["events"]) < 20:
+                        out["events"].append({"ms": ms(frame), "kind": kind, "row": key, **({"pt": delta} if delta else {})})
+        prev = rows
+    if out["settled_ms"] is None:
+        out["settled_ms"] = out["first_ms"]
+    out["rows_shifted"] = len(moved_rows)
+    out["max_shift_pt"] = round(max(moved_rows.values()), 1) if moved_rows else 0.0
+    out["final_rows"] = len(prev or {})
+    return out
+
+
+def page_marks(inst: Instance, *, timeout: float = 10.0) -> dict[str, int]:
+    """The shown chat page's own launch marks (perf.ts `launchTimeline`: page origin, handshake asked and answered,
+    connect, first event) in ms since the app process started, beside the app's marks. Without them the ~300 ms from
+    `chat_page.setup_done` to `agent_pane.transport_open_start` could not be split (2026-11-22). Empty when the build
+    serves neither."""
+    stats = call(inst.sock, "debug.agent_pane", {"action": "perf_stats"}, timeout=timeout)
+    launch = stats.get("launch") if isinstance(stats, dict) else None
+    if not isinstance(launch, dict):
+        return {}
+    timings = call(inst.sock, "debug.timings", timeout=timeout)
+    zero = timings.get("process_start_epoch_ms") if isinstance(timings, dict) else None
+    if not isinstance(zero, (int, float)):
+        return {}
+    return {f"page.{name.removesuffix('_epoch_ms')}": round(at - zero) for name, at in launch.items()
+            if name.endswith("_epoch_ms") and isinstance(at, (int, float))}
+
+
 def front(topo: dict | None) -> list[dict]:
     """What each visible window shows: its workspace (name, kind) and every pane's selected tab (kind, page, session).
     Ids are left out: a relaunch keeps them, but the compare is about what a person sees."""
@@ -447,6 +591,21 @@ def fronted(shown: list[dict], which: str, made: dict) -> bool:
     return False
 
 
+def still_running(error) -> bool:
+    """The CLI's own deadline passed while the app was still doing the action ("state": "in_progress", not_run false):
+    the focus is under way, not refused, so the front check after it decides (pure). Nightly 4632039939901 round 10
+    failed here at load 18: `tab focus` past its 1999 ms deadline with the work done and its opens still closing."""
+    text = error if isinstance(error, str) else json.dumps(error, default=str)
+    start = text.find("{")
+    try:
+        answer = json.loads(text[start:]) if start >= 0 else {}
+    except ValueError:
+        return False
+    data = answer.get("data") if isinstance(answer, dict) else None
+    return (isinstance(data, dict) and answer.get("code") == "timeout" and data.get("state") == "in_progress"
+            and data.get("not_run") is False)
+
+
 def put_front(inst: Instance, which: str, made: dict) -> str | None:
     """Puts the round's front in the front window before the quit, as a person leaves it; None, or why it failed."""
     if which == "first-run":
@@ -460,11 +619,76 @@ def put_front(inst: Instance, which: str, made: dict) -> str | None:
         steps = [lambda: inst.cmux("workspace", ws, "focus"), lambda: inst.cmux("tab", tab, "focus")]
     for step in steps:
         answer = step()
-        if isinstance(answer, dict) and answer.get("error"):
+        if isinstance(answer, dict) and answer.get("error") and not still_running(answer["error"]):
             return f"putting {which} in front failed: {answer['error']}"
     if not wait(lambda: fronted(front(inst.topology()), which, made), 0 if which == "first-run" else 10, 0.1):
         return f"{which} never showed in the front window: {json.dumps(front(inst.topology()))[:300]}"
     return None
+
+
+def uptime_ns() -> int:
+    """`CLOCK_UPTIME_RAW` nanoseconds, the clock of the app's stall records (0 off macOS)."""
+    clock = getattr(time, "CLOCK_UPTIME_RAW", None)
+    return time.clock_gettime_ns(clock) if clock is not None else 0
+
+
+# Stalls kept per round, and app frames kept per stall. A `--stall-ms` run (a lower watchdog threshold) keeps more:
+# the stalls under 50 ms that add up to a gap between two launch marks.
+STALLS_KEPT, STALL_FRAMES = 8, 10
+SHORT_STALLS_KEPT = 64
+STALL_IMAGES = ("CmuxNext", "Ghostty", "ghostty", "CEF", "cef_", "Chromium")
+
+
+def symbolize_frames(app: Path, frames: list[str]) -> list[str]:
+    """`CmuxNextApp +0x1234` frames named with `atos` against the bundle's executable (one call for all of
+    them); the rest, and every frame when atos fails, as they came. The watchdog's offsets are from the image's
+    header, which a main executable loads at __TEXT's 0x100000000."""
+    import fresh_home_launch_smoke as smoke
+    try:
+        _, executable = smoke.bundle_info(app)
+    except Exception:
+        return frames
+    picked = [(i, int(f.split("+0x", 1)[1], 16)) for i, f in enumerate(frames)
+              if f.startswith(executable + " +0x") and all(c in "0123456789abcdef" for c in f.split("+0x", 1)[1])]
+    if not picked:
+        return frames
+    try:
+        done = subprocess.run(["xcrun", "atos", "-o", str(app / "Contents" / "MacOS" / executable), "-l", "0x100000000",
+                               *[hex(0x100000000 + off) for _, off in picked]], capture_output=True, text=True, timeout=60)
+    except Exception:
+        return frames
+    names = done.stdout.splitlines()
+    if done.returncode != 0 or len(names) != len(picked):
+        return frames
+    out = list(frames)
+    for (i, _), name in zip(picked, names):
+        out[i] = f"{executable} {name.strip()}"[:160]
+    return out
+
+
+def launch_stalls(inst: "Instance", spawned_ns: int, window_ms: float = 6000, app: Path | None = None,
+                  kept: int = STALLS_KEPT) -> list[dict]:
+    """The relaunched app's main-thread stalls (`debug.hangs`, every one past the watchdog's 50 ms threshold) in its
+    first `window_ms`, by start: `at_ms` from the spawn (the launch marks' clock to within the spawn's few ms), length,
+    CPU (close to `ms`: app work; much lower: a wait), the scheduled task it caught, and the app's own frames of its
+    one stack sample. The launch marks say when each step ran but not what held the main thread between two of them
+    (run 2: ~290-370 ms between `cef.step.create_window` and `cef.step.first_window` with little marked in between)."""
+    if not spawned_ns:
+        return []
+    hangs = call(inst.sock, "debug.hangs", {"limit": max(32, kept * 4)}, timeout=10)
+    out = []
+    for record in hangs.get("records") or []:
+        at_ms = (float(record.get("start_uptime_ns") or 0) - spawned_ns) / 1e6
+        if not 0 <= at_ms <= window_ms:
+            continue
+        frames = [str(f) for f in record.get("frames") or []]
+        if app is not None:
+            frames = symbolize_frames(app, frames)
+        ours = [f[:160] for f in frames if any(k in f for k in STALL_IMAGES)][:STALL_FRAMES]
+        out.append({"at_ms": round(at_ms), "ms": round(float(record.get("duration_ms") or 0)),
+                    "cpu_ms": round(float(record.get("cpu_ms") or 0)), "kind": record.get("kind"),
+                    "task": record.get("task_owner"), "frames": ours or [f[:110] for f in frames[:STALL_FRAMES]]})
+    return sorted(out, key=lambda r: r["at_ms"])[:kept]
 
 
 def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: dict, made: dict, args, out: Path):
@@ -475,8 +699,9 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
     row["front_before"] = front(inst.topology())
     if failed:
         row["failures"] = [failed]
-        print("L5-ROUND " + json.dumps(row, default=str), flush=True)
+        safe_print("L5-ROUND " + json.dumps(row, default=str), flush=True)
         return row, process
+    ps_before = app_processes(app)
     asked = time.monotonic()
     reply = call(inst.sock, "action.run", {"action": "quitKeepSessions"}, timeout=10)
     row["quit_reply"] = reply.get("error") or "ok"
@@ -489,6 +714,7 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
         process.wait(timeout=10)
     gone = time.monotonic()
     row.setdefault("quit_ms", round((gone - asked) * 1000))
+    ps_after = app_processes(app)
     # The daemon must have kept the terminal's process through the quit.
     try:
         os.kill(made["terminal_pid"], 0)
@@ -500,7 +726,12 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
             os.remove(inst.sock)  # the old app's socket file: only the relaunched app's counts
         except OSError:
             pass
-    process, marks_read, _ = launch(app, env, out / "app-relaunched.log")
+    # --layout-film: the relaunched app samples its sidebar per display frame from its first window (bench hooks).
+    spawned_ns = uptime_ns()
+    run_env = {**env, "CMUX_BENCH_LAUNCH_MOTION": "1"} if args.layout_film else env
+    if args.stall_ms:
+        run_env = {**run_env, "CMUX_NEXT_HANG_THRESHOLD_MS": str(args.stall_ms)}
+    process, marks_read, _ = launch(app, run_env, out / "app-relaunched.log")
     row["pid_after"] = process.pid
     launched = time.monotonic()
     row["relaunch_ms"] = round((launched - asked) * 1000)
@@ -542,8 +773,25 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
             break
         time.sleep(POLL_S)
     drain()
+    # The chat drawn live: the page's own app painted it (`agent_pane.page_painted`), not the inert saved copy that
+    # `agent_pane.painted` also counts (a usable round can come ~500 ms before it, bench fc27ac4f, 2026-11-23). Not
+    # budgeted; a build without the mark reads None after PAGE_PAINT_WAIT_S.
+    if ok and which == "chat":
+        until = time.monotonic() + PAGE_PAINT_WAIT_S
+        while PAGE_PAINTED_MARK not in marks and time.monotonic() < until and process.poll() is None:
+            time.sleep(POLL_S)
+            drain()
     os.close(marks_read)
     row["marks"] = marks
+    if process.poll() is None:
+        row["stalls"] = launch_stalls(inst, spawned_ns, app=app, kept=SHORT_STALLS_KEPT if args.stall_ms else STALLS_KEPT)
+    if which == "chat":
+        row["page_painted_ms"] = marks.get(PAGE_PAINTED_MARK)
+        # A round that never got usable still drew its chat: the page's own marks split its paint time (a usable
+        # round reads them after its live turn, below). Every chat round of run 2 failed on "l5 workspaces not
+        # back", so `page.*` never landed and the ~1 s from transport_open to page_painted could not be split.
+        if not ok and process.poll() is None:
+            marks.update(page_marks(inst))
     row["front_after"] = front(inst.topology())
     row["usable"] = ok
     row["quit_to_usable_ms"] = round((done - asked) * 1000) if ok else None
@@ -556,8 +804,24 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
         failures.append(f"not usable within {args.settle:.0f} s of the relaunch: {why}")
     elif row["quit_to_usable_ms"] > args.budget_ms:
         failures.append(f"usable {row['quit_to_usable_ms']} ms after the quit, over the {args.budget_ms} ms budget")
+    if args.layout_film:
+        # Rows that arrive late (Cloud sections, the daemon's tree) still count: the film runs --film-tail s past usable.
+        if ok:
+            time.sleep(args.film_tail)
+        film = layout_film(call(inst.sock, "debug.sidebar_rows", {"motion": "stop"}, timeout=20))
+        row["sidebar_film"] = film
+        if args.fail_on_shift:
+            if "error" in film:
+                failures.append(f"sidebar film: {film['error']}")
+            elif film["shifts"] or film["added"] or film["removed"] or film["blank_frames"]:
+                failures.append(f"sidebar layout changed after its first frame: {film['shifts']} shifts, {film['added']} rows "
+                                f"added, {film['removed']} removed, {film['blank_frames']} blank frames, settled at "
+                                f"{film['settled_ms']} ms")
     if not row["terminal_alive_while_quit"]:
         failures.append(f"the terminal's process {made['terminal_pid']} ended with the app")
+    if not ok or not row["terminal_alive_while_quit"]:
+        diagnosis = daemon_diagnosis(inst.home, out, ps_before, ps_after)
+        safe_print("L5-DAEMON-DIAG " + json.dumps({"round": n, **diagnosis}, default=str), flush=True)
     if ok and which == "chat":
         # After the budgeted time: the chat answers through the relaunched app's reattached session.
         row["live_ms"], why_not = live_turn(inst, made["chat"], n)
@@ -568,11 +832,12 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
             failures.append("the shown chat page reported no live event within 20 s (debug.agent_pane perf_stats)")
         elif detail:
             row["page_live_event_detail"] = detail
+        marks.update(page_marks(inst))
         # The next rounds compare against the chat with its new turn.
         after = state(inst)
         if "chat" in after:
             before["chat"] = after["chat"]
-    print("L5-ROUND " + json.dumps(row, default=str), flush=True)
+    safe_print("L5-ROUND " + json.dumps(row, default=str), flush=True)
     return row, process
 
 
@@ -624,9 +889,12 @@ def check(args) -> int:
 
     smoke.AFTER_RENDER = journey
     def prepare(env):
-        ui.login_keychain(env)
+        smoke.login_keychain(env)  # this smoke's own CannotRun, which its main reports (ui loads its own copy)
         # Before the launch: the app's acpmux reads the harness folder when it starts, and on a NIGHTLY
         # `cmux harness reload` after the launch did not reach it ("unknown harness l5fake", nightly 4191131679101).
+        # A DEV build (dmg=build) reads harnesses from its own acpmux build home unless the run names its config
+        # root (acpmux ProfileSources::current), so the run names ~/.config, the folder write_harness fills.
+        env["XDG_CONFIG_HOME"] = str(Path(env["HOME"]) / ".config")
         write_harness(env["HOME"], args.fake_agent)
 
     smoke.PREPARE_HOME = prepare
@@ -676,10 +944,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fronts", default="terminal,chat",
                         help="what each round leaves in front at the quit, cycled over the rounds: " + ", ".join(FRONTS))
     parser.add_argument("--budget-ms", type=int, default=3000)
+    parser.add_argument("--stall-ms", type=int, default=0,
+                        help="the relaunched app's watchdog threshold (CMUX_NEXT_HANG_THRESHOLD_MS, 4-1000); 0 keeps its 50 ms. "
+                             "Lower names the short main-thread turns that add up to a gap between launch marks")
     parser.add_argument("--settle", type=float, default=30.0, help="seconds a relaunch may take to become usable")
     parser.add_argument("--fake-agent", default=str(DEFAULT_FAKE_AGENT))
     parser.add_argument("--out")
+    parser.add_argument("--layout-film", action="store_true",
+                        help="film the relaunched sidebar per display frame (a bench-hooks build) and report its shifts "
+                             "and settle time per round (sidebar_film); the sampling costs main-thread time, so the "
+                             "round's times are not the clean ones")
+    parser.add_argument("--film-tail", type=float, default=3.0, help="seconds the film runs on past usable")
+    parser.add_argument("--fail-on-shift", action="store_true",
+                        help="with --layout-film: a round fails on any sidebar shift, row added or removed, or blank frame")
     args = parser.parse_args(argv)
+    if args.fail_on_shift and not args.layout_film:
+        parser.error("--fail-on-shift needs --layout-film")
     if args.rounds < 1:
         parser.error("--rounds must be at least 1")
     args.fronts = [f.strip() for f in args.fronts.split(",") if f.strip()]

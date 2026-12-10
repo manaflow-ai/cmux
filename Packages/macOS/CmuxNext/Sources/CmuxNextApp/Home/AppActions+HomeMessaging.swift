@@ -1,4 +1,5 @@
 import CmuxHomeCore
+import CmuxNextHome
 import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextHomeModel
@@ -17,7 +18,7 @@ extension AppActions {
         let suggestions = registry.argumentSuggestions
         registry.argumentSuggestions = { [weak services] source in
             guard let home = services?.home else { return suggestions?(source) ?? [] }
-            return home.messageRouting.suggestions(for: source, members: home.chiefRoster.groupMembers(home.contacts(), rows: home.homeStore.rows, excluding: home.homeStore.me?.id), chiefs: home.directory.chiefSuggestions()) ?? suggestions?(source) ?? []
+            return home.messageRouting.suggestions(for: source, members: home.chiefRoster.groupMembers(home.contacts(), rows: home.homeStore.rows, excluding: home.homeStore.me?.id), chiefs: HomeTunables.multipleChiefs.value ? home.directory.chiefSuggestions() : []) ?? suggestions?(source) ?? []
         }
         registry.bind("home.messageTo", invoke: { invocation in
             let routing = services.home.messageRouting
@@ -37,12 +38,7 @@ extension AppActions {
             guard let mention = mention(of: invocation, services) else { return }
             openToWrite(chief, draft: routing.compose(mention, into: chief), services)
         })
-        registry.bind("home.sendSelectionToChief", invoke: { invocation in
-            let routing = services.home.messageRouting
-            guard let text = selection(invocation, services) else { return }
-            guard let chief = routing.chiefConversation else { return registry.refuse(RefusalStrings.homeNotReady) }
-            openToWrite(chief, draft: routing.compose(HomeMessageRouting.quoted(text), into: chief), services)
-        })
+        // No Send to Chief (Lawrence, 2026-12-01): Send To… reaches Chief like any other chat.
         registry.bind("home.sendSelectionTo", invoke: { invocation in
             let routing = services.home.messageRouting
             guard let text = selection(invocation, services) else { return }
@@ -57,15 +53,11 @@ extension AppActions {
     /// focused). `draft` is already the store's draft of `id`: a new view restores it, the view
     /// that shows `id` now takes it at once.
     private static func openToWrite(_ id: ConversationID, draft: String?, _ services: AppServices) {
-        if !services.home.dock.isClassic, let dock = HomeDockTab.view(services), dock.mode == .messages, let messages = dock.messages {
-            // The docked Messages page opens it and puts the draft in its message box in one call.
-            return withDock(services) { _ in messages.show(HomeDockSelection(conversation: id.rawValue), focus: true, draft: draft) }
-        }
-        guard services.home.dock.isClassic, let page = homePage(services) else {
-            services.registry.perform("home.openConversation", invocation: ActionInvocation(arguments: ["conversation": .string(id.rawValue)], origin: .user))
-            return
-        }
-        page.show(HomeDockSelection(conversation: id.rawValue), focus: true, draft: draft)
+        services.registry.perform("home.openConversation",
+                                  invocation: ActionInvocation(arguments: ["conversation": .string(id.rawValue)], origin: .user))
+        guard let draft, let page = shownPage(services), page.shown == id, let host = page.host,
+              let transcript = HomeNativeTranscriptView.first(in: host) else { return }
+        transcript.showDraft(draft)
     }
 
     /// The text a selection row sends: the menu's `text` (a page, Markdown, a bubble), else the

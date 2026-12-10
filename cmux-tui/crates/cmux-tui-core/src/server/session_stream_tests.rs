@@ -50,7 +50,7 @@ fn returns_after_outbound_close(
 fn session_event_stream_ends_when_its_outbound_closes_alone() {
     let mux = Mux::new_for_test("event-stream-close", crate::SurfaceOptions::default());
     let (writer, _outbound) = tests::captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let request = request("session.events", "stream_22222222222242228222222222222222", json!({}));
     let (_, start) = prepare_session_event_stream(&mux, client, &writer, &request).unwrap();
     let outbound = start.outbound.clone();
@@ -63,7 +63,7 @@ fn session_event_stream_ends_when_its_outbound_closes_alone() {
 fn session_journal_stream_ends_when_its_outbound_closes_alone() {
     let mux = Mux::new_for_test("journal-stream-close", crate::SurfaceOptions::default());
     let (writer, _outbound) = tests::captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let request = request(
         "session.journal.subscribe",
         "stream_33333333333343338333333333333333",

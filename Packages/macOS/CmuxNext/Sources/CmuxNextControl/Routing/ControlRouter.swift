@@ -28,16 +28,20 @@ public final class ControlRouter: Sendable {
         /// (``ControlRouter/debugMethodsAllowed``). A release router drops
         /// every `debug.*` registration, so no release build serves one.
         public var allowsDebugMethods: Bool
+        /// How long a method that acts on a pane waits for the launch layout (``ControlRouter/settledLayout(method:)``).
+        public var layoutSettleDeadline: Duration
 
         public init(requestDeadline: Duration = .seconds(2), terminalStartDeadline: Duration = ControlRouter.terminalStartDeadline,
                     queueLimits: MainActorWorkQueue.Limits = MainActorWorkQueue.Limits(),
                     batchOpLimit: Int = ControlRouter.batchOpLimit,
-                    allowsDebugMethods: Bool = ControlRouter.debugMethodsAllowed) {
+                    allowsDebugMethods: Bool = ControlRouter.debugMethodsAllowed,
+                    layoutSettleDeadline: Duration = ControlRouter.layoutSettleLimit) {
             self.requestDeadline = requestDeadline
             self.terminalStartDeadline = terminalStartDeadline
             self.queueLimits = queueLimits
             self.batchOpLimit = batchOpLimit
             self.allowsDebugMethods = allowsDebugMethods
+            self.layoutSettleDeadline = layoutSettleDeadline
         }
     }
 
@@ -139,16 +143,6 @@ public final class ControlRouter: Sendable {
                 if state.methods.updateValue(method, forKey: method.name) == nil { state.order.append(method.name) }
             }
         }
-    }
-
-    /// Installs the v1 plain-text handler; it returns nil for lines it does not know.
-    public func registerV1(_ handler: @escaping @Sendable (String) async -> String?) {
-        state.withLock { $0.v1Handler = handler }
-    }
-
-    /// Installs the error for unregistered methods; nil keeps `method_not_found`.
-    public func registerUnknownMethod(_ handler: @escaping @Sendable (String) -> ControlError?) {
-        state.withLock { $0.unknownMethod = handler }
     }
 
     var targetResolver: TargetResolver? { state.withLock { $0.targetResolver } }
@@ -278,12 +272,19 @@ public final class ControlRouter: Sendable {
                 // late answer is not the method's time (#32724).
                 (deadline, engineStartMark) = (ContinuousClock.now + limit, MainThreadEngineStart.shared.total)
             }
+            // Launch barrier: a method that acts on a pane waits until no launch step can retire the pane it resolves.
+            if snapshot.topology.isSettling, Self.layoutDependentMethods.contains(request.method) {
+                snapshot = try await settledLayout(method: request.method)
+                (deadline, engineStartMark) = (ContinuousClock.now + limit, MainThreadEngineStart.shared.total)
+            }
             var call = ControlCall(request: request, snapshot: snapshot, connection: connection,
                                    deadline: deadline, startsTerminal: startsTerminal, progress: progress, engineStartMark: engineStartMark)
             call.owner = method.owner
             return .success(try await Self.run(method, call, queue: workQueue))
         } catch let error as ControlError {
             return .failure(error.annotated(progress: progress))
+        } catch is SettingsWriterDisconnected {
+            return .failure(.settingsDisconnected())
         } catch {
             return .failure(ControlError(code: "internal_error", message: String(describing: error)))
         }
@@ -303,7 +304,7 @@ public final class ControlRouter: Sendable {
         return ControlError(
             code: "method_not_found",
             message: ControlStrings.format("control.error.unknownMethodOlderCLI",
-                                           "Unknown method %1$@. A cmux CLI that is older than this app (or from another cmux app) sends methods this app does not have; this app's CLI is %2$@",
+                                           "Unknown method %1$@: this cmux CLI is older than this app. Use %2$@",
                                            method, cli),
             data: ["method": .string(method), "app_cli_path": .string(cli)])
     }

@@ -49,6 +49,9 @@ pub(super) struct SplitParams {
     /// (Split Left with `dir: "right"`, Split Up with `dir: "down"`).
     #[serde(default)]
     before: bool,
+    /// `split-sizing-policy-v1`: atomic split sizing policy (`even` | `halve`).
+    #[serde(default)]
+    sizing: Option<crate::SplitSizingPolicy>,
     #[serde(flatten)]
     content: PaneContentParams,
 }
@@ -202,6 +205,11 @@ pub(super) fn new_pane_right(
 
 pub(super) fn split(mux: &Arc<Mux>, client: u64, mut params: SplitParams) -> anyhow::Result<Value> {
     let dir = parse_split_dir(&params.dir)?;
+    // Opt-in usage patterns: which way people split (a fixed word, never content).
+    if cmux_usage_patterns::enabled() {
+        let way = if params.dir == "right" { "split-right" } else { "split-down" };
+        cmux_usage_patterns::count("layout", way);
+    }
     let size = optional_surface_size(params.cols, params.rows);
     if let Some(split_id) = &params.split_id {
         crate::resource::SplitPublicId::parse(split_id.clone())
@@ -218,6 +226,9 @@ pub(super) fn split(mux: &Arc<Mux>, client: u64, mut params: SplitParams) -> any
         if let Some(around) = params.around {
             fields.insert(crate::mux::AROUND_SPLIT_FIELD.into(), Value::from(around));
         }
+        if let Some(sizing) = params.sizing {
+            sizing.insert_field(&mut fields);
+        }
         let direction = crate::mux::split_direction_field(dir, params.before);
         let surface = mux.split_browser_pane_with_fields_as(
             &origin_gate::connection_actor(mux, client),
@@ -233,6 +244,7 @@ pub(super) fn split(mux: &Arc<Mux>, client: u64, mut params: SplitParams) -> any
     let mut spawn = params.content.spawn(mux, client)?;
     spawn.split_id = params.split_id;
     spawn.around = params.around;
+    spawn.sizing = params.sizing;
     let created = mux.split_placed_with_options_as(
         &origin_gate::connection_actor(mux, client),
         params.pane,

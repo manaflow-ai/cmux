@@ -37,15 +37,23 @@ extension AgentTurnStateStore {
         if let record = sessions[session] {
             record.startedBy = parent
         } else if let parent {
-            let record = Session()
+            let record = record(session)
             record.source = source
             record.startedBy = parent
-            sessions[session] = record
         }
     }
 
     /// Replaces the links of every session of `source`'s watch with its page's, but the `keeping` ones.
-    public func replaceStartedBy(_ links: [String: String], source: String = AgentTurnStateStore.localSource, keeping: Set<String> = []) {
+    public func replaceStartedBy(_ links: [String: String], source: String = AgentTurnStateStore.localSource, keeping: Set<String> = [],
+                                 only: Set<String>? = nil) {
+        // A follow on an open watch (`only`): just the rows it changed, as ``replace(states:only:)``.
+        if let only {
+            for id in only where !keeping.contains(id) {
+                let held = sessions[id].map { $0.source == source && $0.startedBy != nil } ?? false
+                if held || links[id] != nil { setStartedBy(links[id], session: id, source: source) }
+            }
+            return
+        }
         let own = sessions.compactMap { $0.value.source == source && $0.value.startedBy != nil ? $0.key : nil }
         for id in Set(own).union(links.keys) where !keeping.contains(id) { setStartedBy(links[id], session: id, source: source) }
     }

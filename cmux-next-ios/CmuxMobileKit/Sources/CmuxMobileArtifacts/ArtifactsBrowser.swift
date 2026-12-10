@@ -33,6 +33,7 @@ public enum ArtifactFilter: String, CaseIterable, Identifiable, Sendable {
 
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxTelemetryUplink
 import SwiftUI
 
 /// Navigation and view state of one artifacts browser (the demo driver sets it too).
@@ -70,7 +71,9 @@ public struct ArtifactsBrowser: View {
     /// Pauses web snapshots while the grid moves (not observed: no body work per scroll frame).
     @State private var gridMotion = ArtifactGridMotion()
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.files) }
+
+    private var screenBody: some View {
         // Derived once per body: the shown items, the chip counts and which chips appear.
         let shown = artifacts.filter { state.filter.includes($0.kind) }.sorted { $0.order > $1.order }
         let counts = ArtifactFilter.counts(artifacts)
@@ -79,10 +82,11 @@ public struct ArtifactsBrowser: View {
             Group {
                 if state.grid {
                     ScrollView {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        // Two square tiles across a phone; a wider screen (an unfolded foldable) adds columns.
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 160, maximum: 240), spacing: 8)], spacing: 8) {
                             ForEach(shown) { artifact in
                                 NavigationLink(value: artifact) { ArtifactTile(artifact: artifact, source: source) }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.cmuxPressFill)
                             }
                         }
                         .padding(.horizontal, 20)
@@ -106,9 +110,10 @@ public struct ArtifactsBrowser: View {
                     .listStyle(.plain)
                 }
             }
-            // One chip row above both layouts, so it sits at the same y in list and grid.
-            .safeAreaInset(edge: .top, spacing: 0) {
-                chips(filters, counts: counts).padding(.horizontal, 20).background(.bar)
+            // One chip row above both layouts, so it sits at the same y in list and grid: the list's
+            // top bar, so the rows under it take the system's scroll edge (no material strip).
+            .safeAreaBar(edge: .top, spacing: 0) {
+                chips(filters, counts: counts).padding(.horizontal, 20)
             }
             .overlay {
                 if shown.isEmpty {
@@ -146,13 +151,14 @@ public struct ArtifactsBrowser: View {
                         Text(item == .all ? "All \(count)" : item.rawValue)
                             .font(.subheadline.weight(.medium))
                             .padding(.horizontal, 14)
-                            .frame(height: 34)
-                            .background(Color.primary.opacity(state.filter == item ? 0.16 : 0.06), in: .capsule)
+                            .padding(.vertical, 6)
+                            .frame(minHeight: 34)
+                            .cmuxMobilePressBackground(Color.primary.opacity(state.filter == item ? 0.16 : 0.06), in: .capsule)
                             // 44 pt target around the 34 pt capsule.
                             .frame(minHeight: 44)
                             .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cmuxPressFillInLabel)
                     .accessibilityAddTraits(state.filter == item ? .isSelected : [])
                 }
             }
@@ -265,6 +271,18 @@ struct ArtifactTile: View {
             }
         }
         .accessibilityElement(children: .combine)
+        // MEM-CAP: a lazy grid keeps a tile's state after it scrolls away, so each tile held its
+        // decoded picture for as long as the browser was open: 1,000 image tiles scrolled
+        // through held 1,000 pictures past the cache's 32 MB. A tile off screen lets its picture
+        // go (the cache keeps the recent ones, capped) and takes it back from the cache before it
+        // draws again, so the pictures held are the ones on screen plus the cache.
+        .onAppear {
+            if thumbnail == nil, artifact.kind != .link,
+               let cached = ArtifactThumbnail.cache.cached(artifact, scope: source.thumbnailCacheScope) {
+                thumbnail = cached
+            }
+        }
+        .onDisappear { thumbnail = nil }
         // Keyed as the cache is: a new order keeps the thumbnail, an edit makes a new one.
         .task(id: cacheTaskID) {
             guard artifact.kind != .link else { return }

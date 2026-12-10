@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Live code in the app, end to end on a fleet Mac (Packages/macOS/CmuxNext/Sources/CmuxNextLiveCode):
 # builds the bench configuration as a live code build (scripts/live-code/build.sh), launches it with
-# a live folder (it opens on Home), then edits HomeConversationPage.updateLayer: Home's background red (the
-# first patch also insets Home's page in HomeConversationPage.layout, which otherwise covers it), then
+# a live folder (it opens on Home), then edits HomeHostView.updateLayer: Home's background red (the
+# first patch also insets Home's transcript in HomeHostView.layout, which otherwise covers it), then
 # blue, then red again as a bad patch, which a dropped `*.rollback` file undoes (blue again).
 # Each edit is compiled into a patch (scripts/live-code/patch.py) and timed from the edit to the
 # redraw, the rollback from the drop to the redraw; each generation's window snapshot is counted
@@ -11,7 +11,8 @@
 # code build's cost (binary size, launch to a socket answer) lands in OUT/compare.json.
 #   scripts/measure/live-code-app.sh OUT [--compare]   (OUT: the logs, the snapshots and result.json)
 set -euo pipefail
-out="$(mkdir -p "${1:?usage: live-code-app.sh OUT}" && cd "$1" && pwd)"
+source "$(dirname "${BASH_SOURCE[0]}")/out-dir.sh"  # measure_out_dir: never an empty OUT
+out="$(measure_out_dir live-code-app.sh "${1:-}")" || exit 2
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 tag="live-code"
 for sub in ghostty ghostty-next; do

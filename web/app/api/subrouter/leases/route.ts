@@ -1,14 +1,14 @@
-import { readBoundedJsonRecord } from "../../../../services/subrouter/boundedJson";
-import { resolveSubrouterRequestContext } from "../../../../services/subrouter/requestContext";
-import { subrouterErrorResponse } from "../../../../services/subrouter/routeHelpers";
-import type { SubrouterCredentialLeaseInput } from "../../../../services/subrouter/types";
+import { readBoundedJsonRecord } from "../../../../services/modelPool/boundedJson";
+import { resolveModelPoolRequestContext } from "../../../../services/modelPool/requestContext";
+import { modelPoolErrorResponse } from "../../../../services/modelPool/routeHelpers";
+import type { ModelPoolCredentialLeaseInput } from "../../../../services/modelPool/types";
 import { jsonResponse } from "../../../../services/vms/routeHelpers";
 
 
 const MAX_REQUEST_BYTES = 16 * 1024;
 
 export async function POST(request: Request): Promise<Response> {
-  const resolved = await resolveSubrouterRequestContext(request);
+  const resolved = await resolveModelPoolRequestContext(request);
   if (!resolved.ok) return resolved.response;
   const context = resolved.value;
 
@@ -35,14 +35,14 @@ export async function POST(request: Request): Promise<Response> {
       },
     });
   } catch (error) {
-    return subrouterErrorResponse(error);
+    return modelPoolErrorResponse(error);
   }
 }
 
 async function readLeaseInput(
   request: Request,
 ): Promise<
-  | { readonly ok: true; readonly value: SubrouterCredentialLeaseInput }
+  | { readonly ok: true; readonly value: ModelPoolCredentialLeaseInput }
   | { readonly ok: false; readonly status: number }
 > {
   const parsed = await readBoundedJsonRecord(request, MAX_REQUEST_BYTES);

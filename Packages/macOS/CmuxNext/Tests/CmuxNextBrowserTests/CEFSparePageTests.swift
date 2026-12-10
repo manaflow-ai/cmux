@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextBrowser
+import CmuxNextCompat
 import CmuxNextTestSupport
 import Foundation
 import Testing
@@ -152,8 +153,8 @@ extension CEFSparePageSuites {
             host.createDeferred()
 
             #expect(link.browserID == page)
-            #expect(SpareSpy.log == ["thaw \(page)\(suffix)", "move \(page)", "activate \(page)", "load \(page)"],
-                    "thawed, then moved, shown and loaded in the take's turn")
+            #expect(SpareSpy.log == ["thaw \(page)\(suffix)", "load \(page)", "move \(page)", "activate \(page)"],
+                    "thawed and loaded when the pane showed the tab, then moved and shown by the take")
             #expect(host.hostView.layerHosting.browser == page, "shown in the same turn")
         }
 
@@ -304,27 +305,79 @@ extension CEFSparePageSuites {
             #expect(SpareSpy.added.isEmpty && SpareSpy.closed.isEmpty)
         }
 
-        /// Memory pressure (Chrome's Memory Saver drops spare renderers first): a warning closes the waiting
-        /// spare page and no idle moment makes another until the level is normal again; then the spare window
-        /// asks for its page, and the next idle moment makes it.
-        @Test func memoryPressureClosesTheWaitingSparePageAndMakesNoneUntilNormal() throws {
+        /// manaflow-ai/cmuxterm-hq#9264: NIGHTLY eb6aad6 made spare pages whose `tab_add` held the main thread
+        /// 7.1 s, 3.3 s and 2.6 s within 18 minutes (blocked on page-ins in Chromium's new-browser setup). A page
+        /// made ahead saves a new tab about 12 ms; once one stalls past `stallBudget`, no idle moment makes
+        /// another for `stallRest`, and new tabs make their own. The stalled page itself is still taken.
+        @Test func aStalledSparePageMakesNoneAheadUntilTheRestEnds() throws {
+            let (runtime, root) = try Self.runtime()
+            defer { Self.tearDown(runtime, root) }
+            let (host, _, container) = try Self.liveHost(runtime)
+            runtime.spareWindow.now = { SpareSpy.clock }
+            SpareSpy.addCost = .seconds(7)
+            let page = try Self.spareWithPage(runtime)
+            SpareSpy.addCost = .milliseconds(12)
+            let needed = Count()
+            runtime.spareWindow.onNeeded = { needed.value += 1 }
+
+            let link = CEFTab(id: .random(), profile: .default, host: host, runtime: runtime)
+            host.add(link)
+            host.present(link, in: container)
+            host.createDeferred()
+            #expect(link.browserID == page, "the stalled page is still the next tab's")
+            #expect(SpareSpy.added.isEmpty)
+            #expect(needed.value == 1, "a take still asks: the first idle moment after the rest makes the next page")
+
+            runtime.spareWindow.prepare(runtime: runtime)
+            #expect(SpareSpy.added.isEmpty, "after a stalled spare page the next idle moment makes none")
+            SpareSpy.clock = SpareSpy.clock.advanced(by: CEFSpareWindow.stallRest - .seconds(1))
+            runtime.spareWindow.prepare(runtime: runtime)
+            #expect(SpareSpy.added.isEmpty, "nor any idle moment of the rest")
+
+            SpareSpy.clock = SpareSpy.clock.advanced(by: .seconds(1))
+            runtime.spareWindow.prepare(runtime: runtime)
+            #expect(SpareSpy.added.map(\.anchor) == [20], "after the rest the next idle moment makes one again")
+            runtime.spareWindow.closePage(in: try #require(runtime.spareWindow.host))
+            SpareSpy.addCost = .milliseconds(900)
+            SpareSpy.clearRecords()
+            runtime.spareWindow.prepare(runtime: runtime)
+            #expect(SpareSpy.added.count == 1)
+            runtime.spareWindow.closePage(in: try #require(runtime.spareWindow.host))
+            SpareSpy.clearRecords()
+            runtime.spareWindow.prepare(runtime: runtime)
+            #expect(SpareSpy.added.count == 1, "a slow cold page within the budget sets no rest")
+        }
+
+        /// Memory pressure (Chrome's Memory Saver drops spare renderers first): a warning from the app's memory
+        /// pressure events closes the waiting spare page, and no idle moment makes another while the level stays. The
+        /// kernel's normal event can miss the app (2026-12-02: the New Tab spare stayed empty for a whole run), so the
+        /// idle moment asks the events, which read the level again: the first reading back at normal, with no event,
+        /// asks for the page and makes it.
+        @Test func memoryPressureClosesTheWaitingSparePageAndMakesNoneUntilANormalReading() throws {
             let (runtime, root) = try Self.runtime()
             defer { Self.tearDown(runtime, root) }
             let page = try Self.spareWithPage(runtime)
             let needed = Count()
             runtime.spareWindow.onNeeded = { needed.value += 1 }
+            let source = ManualMemoryPressureSource()
+            let events = MemoryPressureEvents(source: source)
+            runtime.spareWindow.follow(events)
             SpareSpy.clearRecords()
 
-            runtime.spareWindow.holdPages(true)
+            source.level = .warning
+            source.send(.warning)
             #expect(SpareSpy.closed == [page], "the waiting spare page closes under pressure")
             #expect(runtime.spareWindow.pageState == "none")
             runtime.spareWindow.prepare(runtime: runtime)
-            #expect(SpareSpy.added.isEmpty, "no spare page is made under pressure")
+            #expect(SpareSpy.added.isEmpty, "no spare page is made while the level is still warning")
+            #expect(needed.value == 0, "a reading still at warning asked for a page")
 
-            runtime.spareWindow.holdPages(false)
-            #expect(needed.value == 1, "back to normal: the spare window asks for its page")
+            source.level = .normal // and no event: the kernel's normal event never comes
             runtime.spareWindow.prepare(runtime: runtime)
-            #expect(SpareSpy.added.count == 1 && runtime.spareWindow.pageState == "waiting", "the next idle moment makes it")
+            #expect(needed.value == 1, "the reading back at normal did not ask for the page")
+            #expect(SpareSpy.added.count == 1 && runtime.spareWindow.pageState == "waiting",
+                    "the idle moment that read normal made no spare page")
+            withExtendedLifetime(events) {}
         }
     }
 }

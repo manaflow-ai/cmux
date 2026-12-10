@@ -13,7 +13,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -56,6 +58,10 @@ class SignatureTests(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_SPARKLE_PQ_")}
+        patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def write(self, name: str, text: str) -> Path:
         path = Path(self.dir.name) / name
@@ -81,11 +87,88 @@ class SignatureTests(unittest.TestCase):
         self.assertEqual(r2.signature([unsigned], dmg, out), 1)
         self.assertFalse(out.exists())
 
+    def test_archive_adds_sha256_and_signed_at_and_rejects_mismatch_or_partial_pq(self) -> None:
+        dmg = "cmux-nightly-next-macos-arm64-200.dmg"
+        payload = b"cmux archive bytes for sha256 check"
+        archive = Path(self.dir.name) / dmg
+        archive.write_bytes(payload)
+        f = self.write("appcast-arm64.xml", feed((200, GH + dmg, len(payload))))
+        out = Path(self.dir.name) / f"{dmg}.signature.json"
+        self.assertEqual(r2.signature([f], dmg, out, archive=archive, signed_at=1_796_500_000), 0)
+        data = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(data["sha256"], hashlib.sha256(payload).hexdigest())
+        self.assertEqual(data["signedAt"], 1_796_500_000)
+        self.assertNotIn("pqSignature", data)
+
+        # Archive length mismatch, invalid name, malformed inline PEM (no secret leak), and partial PQ options fail closed.
+        archive.write_bytes(payload + b"tampered")
+        self.assertEqual(r2.signature([f], dmg, out, archive=archive, signed_at=1_796_500_000), 1)
+        archive.write_bytes(payload)
+        self.assertEqual(r2.signature([f], "../evil.dmg", out, archive=archive, signed_at=1_796_500_000), 1)
+        self.assertEqual(r2.signature([f], dmg, out, archive=archive, pq_key_id="k1"), 1)
+        self.assertEqual(r2.signature([f], dmg, out, archive=archive, pq_key_pem="  ", pq_key_id="k1"), 1)
+        self.assertEqual(r2.signature([f], dmg, out, pq_key_pem="-----BEGIN PRIVATE KEY-----\n", pq_key_id="k1"), 1)
+        with self.assertRaises(RuntimeError) as ctx:
+            r2.sign_mldsa87(b"msg", "SUPER_SECRET_INLINE_KEY_LEAK_TEST\nLINE2")
+        self.assertNotIn("SUPER_SECRET_INLINE_KEY_LEAK_TEST", str(ctx.exception))
+
+    def test_mldsa87_hybrid_signing_roundtrip_when_openssl_supports_mldsa87(self) -> None:
+        import base64
+        import shutil
+        openssl = None
+        for cand in (os.environ.get("CMUX_OPENSSL_BIN", "").strip(),
+                     "/opt/homebrew/opt/openssl@4/bin/openssl",
+                     "/opt/homebrew/opt/openssl@3/bin/openssl",
+                     shutil.which("openssl") or ""):
+            if cand and os.path.isfile(cand):
+                probe = subprocess.run([cand, "list", "-signature-algorithms"], capture_output=True, text=True)
+                if probe.returncode == 0 and "ML-DSA-87" in probe.stdout:
+                    openssl = cand
+                    break
+        if openssl is None:
+            self.skipTest("OpenSSL with ML-DSA-87 not installed")
+        root = Path(self.dir.name)
+        priv, pub = root / "mldsa87.priv.pem", root / "mldsa87.pub.pem"
+        subprocess.run([openssl, "genpkey", "-algorithm", "ML-DSA-87", "-out", str(priv)], check=True)
+        subprocess.run([openssl, "pkey", "-in", str(priv), "-pubout", "-out", str(pub)], check=True)
+        dmg = "cmux-nightly-next-macos-arm64-200.dmg"
+        payload = b"cmux nightly-next hybrid ML-DSA-87 archive payload"
+        archive = root / dmg
+        archive.write_bytes(payload)
+        f = self.write("appcast-arm64.xml", feed((200, GH + dmg, len(payload))))
+        out = root / f"{dmg}.signature.json"
+        for key_arg in (str(priv), priv.read_text(encoding="utf-8")):
+            self.assertEqual(
+                r2.signature([f], dmg, out, archive=archive, pq_key_pem=key_arg,
+                             pq_key_id="sparkle-pq-2026-12", signed_at=1_796_500_123, openssl_bin=openssl),
+                0,
+            )
+            data = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(data["pqAlgorithm"], "ML-DSA-87")
+            self.assertEqual(data["pqKeyId"], "sparkle-pq-2026-12")
+            sig_bytes = base64.b64decode(data["pqSignature"])
+            self.assertEqual(len(sig_bytes), 4627)
+            msg = r2.canonical_pq_message(dmg, len(payload), data["sha256"], 1_796_500_123, "sig")
+            msg_file, sig_file = root / "msg.bin", root / "sig.bin"
+            msg_file.write_bytes(msg)
+            sig_file.write_bytes(sig_bytes)
+            ok = subprocess.run([openssl, "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", str(pub),
+                                 "-in", str(msg_file), "-sigfile", str(sig_file)], capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            msg_file.write_bytes(msg + b"x")
+            bad = subprocess.run([openssl, "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", str(pub),
+                                  "-in", str(msg_file), "-sigfile", str(sig_file)], capture_output=True, text=True)
+            self.assertNotEqual(bad.returncode, 0)
+
 
 class RewriteTests(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_SPARKLE_PQ_")}
+        patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         patcher = mock.patch.dict(os.environ, ENV)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -133,6 +216,10 @@ class FeedWriteCase(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_SPARKLE_PQ_")}
+        patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         patcher = mock.patch.dict(os.environ, ENV)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -162,6 +249,69 @@ class FeedWriteCase(unittest.TestCase):
 
 
 class WriteFeedTests(FeedWriteCase):
+    def test_changed_snapshot_returns_the_winner_without_uploading(self) -> None:
+        original = feed((200, "original", 1), source={200: "a" * 40}).encode()
+        winner = feed((200, "winner", 1), source={200: "b" * 40}).encode()
+        snapshot = Path(self.dir.name) / "snapshot.xml"
+        snapshot.write_bytes(original)
+        with mock.patch.object(r2, "read_live", return_value=winner), mock.patch.object(r2.subprocess, "run") as put:
+            self.assertEqual(r2.main(["write-feed", "--feed", str(self.path), "--same-build",
+                                      "--expected-feed", str(snapshot)]), r2.CONFLICT)
+        put.assert_not_called()
+        self.assertEqual(snapshot.read_bytes(), winner)
+
+    def test_republish_rebuilds_a_lost_cas_from_the_winners_snapshot(self) -> None:
+        root = Path(self.dir.name)
+        tools = root / ".publish-tooling/scripts/ci"
+        tools.mkdir(parents=True)
+        inputs = root / "nightly-deltas"
+        inputs.mkdir()
+        build = 200
+        def fixture(previous: int, url: str, old_url: str) -> str:
+            text = feed((300, "newest", 1), (build, old_url, 1), source={300: "a" * 40, build: "b" * 40})
+            close = text.rindex("</item>")
+            delta = (f'<sparkle:deltas><enclosure url="{url}" sparkle:deltaFrom="{previous}"'
+                     ' length="1"/></sparkle:deltas>')
+            return text[:close] + delta + text[close:]
+
+        (root / "before").write_text(fixture(198, GH + "unserved.delta", "first-full"))
+        (root / "winner").write_text(fixture(199, BASE + "/winner.delta", "winner-full"))
+        (inputs / "appcast-arm64.xml").write_text(fixture(100, BASE + "/generated.delta", "candidate-full"))
+        (inputs / "generated.delta").touch()
+        # Feed reads and object uploads use local files. Run the real shell
+        # step, merge, rewrite, prune and write-feed on every attempt.
+        curl = root / "curl"
+        curl.write_text('#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\ncp before "$2"\n')
+        curl.chmod(0o755)
+        (tools / "nightly-next-guard.py").touch()
+        (tools / "nightly_next_delta_check.py").write_text(
+            "import runpy, sys\nfrom pathlib import Path\n"
+            "if sys.argv[1] == 'check': sys.exit(0)\n"
+            f"runpy.run_path({str(ROOT / 'scripts/ci/nightly_next_delta_check.py')!r}, run_name='__main__')\n")
+        (tools / SCRIPT.name).write_text(
+            "import hashlib, runpy, subprocess, sys\nfrom pathlib import Path\n"
+            f"r2 = runpy.run_path({str(SCRIPT)!r})['main']\ng = r2.__globals__\n"
+            "g.update(guard_key=lambda key: None, public_length=lambda *a, **kw: None, upload=lambda files: 0)\n"
+            "def read(key): return Path('winner' if Path('put1').exists() else 'before').read_bytes()\n"
+            "def put(args):\n"
+            "    first = not Path('put1').exists()\n"
+            "    assert args[args.index('--replace-sha256')+1] == hashlib.sha256(read(None)).hexdigest()\n"
+            "    Path('put1' if first else 'put2').write_bytes(Path(args[args.index('--file')+1]).read_bytes())\n"
+            "    return subprocess.CompletedProcess(args, 3 if first else 0)\n"
+            "g['read_live'] = read\ng['subprocess'].run = put\nsys.exit(r2(sys.argv[1:]))\n")
+        env = {**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
+               "CHANNEL_FEED_BASE": BASE, "NIGHTLY_BUILD": str(build), "DELTAS_ONLY_WHILE_NEWEST": ""}
+        step = ROOT / "scripts/ci/nightly-steps/republish-deltas-upload-next-appcasts.sh"
+        subprocess.run(["bash", str(step)], cwd=root, env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+        for attempt in ("put1", "put2"):
+            payload = (root / attempt).read_bytes()
+            self.assertIn(b'generated.delta', payload)
+            self.assertNotIn(b'unserved.delta', payload)
+            self.assertEqual(r2.item_source(payload, 300), "a" * 40)
+            self.assertEqual(r2.item_source(payload, build), "b" * 40)
+        self.assertIn(b'winner.delta', payload)
+        self.assertIn(b'winner-full', payload)
+
     def test_a_newer_live_feed_is_left_alone(self) -> None:
         live = feed((300, "x", 1)).encode()
         self.assertEqual(self.run_with([live], []), 0)
@@ -208,7 +358,7 @@ class WriteFeedTests(FeedWriteCase):
         env = {**os.environ, "TAG_MOVE_OUTCOME": "success", "CHANNEL_RELEASE_TAG": "nightly-next",
                "NEXT_FEED_CURRENT": "false", "GITHUB_OUTPUT": str(self.output)}
         subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/publish-tag-outcome.sh")],
-                       env=env, check=True, capture_output=True, text=True)
+                       env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertIn("tag_status=unpublished", self.output.read_text())
         self.assertNotIn("tag_status=updated", self.output.read_text())
 
@@ -225,7 +375,7 @@ class WriteFeedTests(FeedWriteCase):
                "NEXT_FEED_CURRENT": "true", "GITHUB_OUTPUT": str(self.output), "HEAD_SHA": source,
                "CHANNEL_FEED_BASE": BASE, "GITHUB_STEP_SUMMARY": str(Path(self.dir.name) / "summary")}
         subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/publish-tag-outcome.sh")],
-                       env=env, check=True, capture_output=True, text=True)
+                       env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertIn("tag_status=updated", self.output.read_text())
 
     def test_failed_handoff_retry_reaches_checked_live_bytes_then_recreates_handoff(self) -> None:
@@ -248,6 +398,8 @@ class WriteFeedTests(FeedWriteCase):
 
         def runs(name):
             condition = next(s for s in job["steps"] if s.get("name") == name)["if"]
+            # Shared with nightly-next-one, whose steps also skip once its run left the push slot (LEFT_SLOT).
+            condition = condition.replace(" && !env.LEFT_SLOT", "")
             for key, value in values.items():
                 condition = condition.replace(key, repr(value))
             return eval(condition.replace("&&", "and"), {"__builtins__": {}}, {})
@@ -266,7 +418,7 @@ class WriteFeedTests(FeedWriteCase):
         (work / "nightly-out" / self.path.name).write_bytes(self.path.read_bytes())
         env = {**os.environ, "NIGHTLY_FEEDS": self.path.name, "RUNNER_TEMP": str(work)}
         subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/publish-next-hand-feed.sh")],
-                       cwd=work, env=env, check=True, capture_output=True, text=True)
+                       cwd=work, env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual((work / "next-github" / self.path.name).read_bytes(), accepted)
 
     def test_handoff_retry_rechecks_source_and_a_race_after_the_early_check(self) -> None:
@@ -351,8 +503,39 @@ class WriteFeedTests(FeedWriteCase):
         self.assertEqual(self.run_with([feed((300, "x", 1)).encode()], [], same_build=True), 0)
         self.assertEqual(self.run_with([feed((100, "x", 1)).encode()], [], same_build=True), 0)
         self.assertEqual(self.calls, [])
-        self.assertEqual(self.run_with([feed((200, "x", 1)).encode()], [0], same_build=True), 0)
+        live = feed((200, "x", 1), source={200: "a" * 40}).encode()
+        self.assertEqual(self.run_with([live], [0], same_build=True), 0)
         self.assertIn("--replace-sha256", self.calls[0])
+
+    # Detector require_newest_source: every write keeps or carries the newest item's
+    # cmux:sourceCommit (install-static.sh nightly_commit, hot-verify, bench, the bisect
+    # and the release notes read the commit off it).
+    def test_require_newest_source_refuses_a_revision_that_would_drop_the_source(self) -> None:
+        markerless = feed((200, "x", 1)).encode()
+        with self.assertRaisesRegex(RuntimeError, "without a full cmux:sourceCommit"):
+            self.run_with([markerless], [0], same_build=True)
+        self.assertEqual(self.calls, [])
+
+    def test_require_newest_source_passes_a_carried_and_a_stamped_source(self) -> None:
+        live = feed((200, "x", 1), (100, "y", 1), source={200: "c" * 40, 100: "b" * 40}).encode()
+        self.assertEqual(self.run_with([live], [0], same_build=True), 0)
+        r2.require_newest_source(self.path.read_bytes(), "carried")
+        self.assertEqual(r2.item_source(self.path.read_bytes(), 200), "c" * 40)
+        r2.require_newest_source(r2.add_source(feed((300, "x", 1)).encode(), "d" * 40), "stamped")
+        for bad in (feed((300, "x", 1)), feed((300, "x", 1), source={300: "abcdef1"}),
+                    feed((300, "x", 1), (200, "y", 1), source={200: "c" * 40})):
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                r2.require_newest_source(bad.encode(), "bad")
+
+    def test_require_newest_source_matches_the_inline_namespace_form(self) -> None:
+        stamped = r2.add_source(feed((300, "x", 1)).encode(), "e" * 40)
+        self.assertIn(b'<cmux:sourceCommit xmlns:cmux="https://cmux.com/xml-namespaces/cmux">', stamped)
+        r2.require_newest_source(stamped, "inline")
+
+    def test_the_cli_refuses_a_write_with_neither_source_nor_same_build(self) -> None:
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+            r2.main(["write-feed", "--feed", str(self.path)])
+        self.assertEqual(self.calls, [])
 
     def test_same_build_delta_preserves_live_source_metadata_on_each_cas_read(self) -> None:
         first, second = "a" * 40, "b" * 40
@@ -546,7 +729,7 @@ class PublicationBoundaryTests(unittest.TestCase):
                     output.write_text("")
                     env["NIGHTLY_FEEDS"] = feeds
                     subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/publish-upload-next-appcasts.sh")],
-                                   env=env, check=True, capture_output=True, text=True)
+                                   env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                     self.assertEqual(dict(line.split("=", 1) for line in output.read_text().splitlines()),
                                      {"feed_written": "true", "feed_current": "false", "publication_refused": "true"})
 
@@ -561,16 +744,106 @@ class PublicationBoundaryTests(unittest.TestCase):
                    "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": temp, "NIGHTLY_BUILD": "300",
                    "NIGHTLY_NEXT_FEED_BASE": BASE, "GITHUB_RUN_ID": "test"}
             step_dir = ROOT / "scripts/ci/nightly-steps"
-            subprocess.run(["bash", str(step_dir / "github-names-install-still-newest.sh")], env=env, check=True)
+            subprocess.run(["bash", str(step_dir / "github-names-install-still-newest.sh")], env=env, check=True, stdin=subprocess.DEVNULL)
             for live_build in (200, 300, 400):
                 with self.subTest(live_build=live_build):
                     env["LIVE_FEED"] = feed((live_build, "x", 1))
                     output.write_text("")
                     subprocess.run(["bash", str(step_dir / "github-publish-still-newest.sh")], env=env, check=True,
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True, stdin=subprocess.DEVNULL)
                     self.assertEqual(output.read_text().strip(), "newest=" + str(live_build == 300).lower())
                     mutable = subprocess.run([str(directory / "still-newest")], env=env, capture_output=True, text=True)
                     self.assertEqual(mutable.returncode, 0 if live_build == 300 else 1)
+
+
+class PublicationHistoryTests(FeedWriteCase):
+    DATE = "Fri, 27 Nov 2026 15:00:00 +0000"
+
+    def published(self, *builds: int, source: str = "a" * 40) -> bytes:
+        xml = feed(*[(build, f"{BASE}/{build}.dmg", 1) for build in builds],
+                   source={build: source for build in builds})
+        return xml.replace("</item>", f"<pubDate>{self.DATE}</pubDate></item>").encode()
+
+    def receipts(self, xml: bytes | None = None) -> list[dict]:
+        root = ET.fromstring(xml if xml is not None else self.path.read_bytes())
+        return [dict(entry.attrib) for entry in
+                root.findall(f"channel/{{{r2.CMUX_NS}}}publicationHistory/{{{r2.CMUX_NS}}}publication")]
+
+    def test_two_live_items_bootstrap_three_receipts_without_expanding_feed(self) -> None:
+        self.path.write_bytes(self.published(200))
+        live = self.published(150, 100)
+        with mock.patch.object(r2, "source_order", return_value=True):
+            self.assertEqual(self.run_with([live], [0], source_sha="a" * 40), 0)
+        self.assertEqual([entry["build"] for entry in self.receipts()], ["200", "150", "100"])
+        self.assertEqual([build for _, build in r2.item_builds(self.path.read_bytes())], [200, 150])
+        self.assertEqual(self.receipts()[2], {"build": "100", "sourceCommit": "a" * 40,
+                                            "pubDate": self.DATE, "enclosure": f"{BASE}/100.dmg"})
+        self.assertEqual(r2.newest_build(self.path.read_bytes()), 200)
+
+    def test_repeated_source_releases_remain_distinct_and_window_is_bounded(self) -> None:
+        live = r2.add_publication_history(self.published(200), self.published(150, 100), False)
+        self.path.write_bytes(self.published(250))
+        with mock.patch.object(r2, "source_order", return_value=True):
+            self.assertEqual(self.run_with([live], [0], source_sha="a" * 40), 0)
+        self.assertEqual([entry["build"] for entry in self.receipts()], ["250", "200", "150"])
+        self.assertEqual({entry["sourceCommit"] for entry in self.receipts()}, {"a" * 40})
+
+    def test_same_build_revision_preserves_original_receipts(self) -> None:
+        live = r2.add_publication_history(self.published(200), self.published(150, 100), False)
+        candidate = live.replace(self.DATE.encode(), b"Sat, 28 Nov 2026 15:00:00 +0000")
+        candidate = candidate.replace(b"200.dmg", b"200-revised.dmg")
+        self.path.write_bytes(candidate)
+        self.assertEqual(self.run_with([live], [0], same_build=True), 0)
+        self.assertEqual(self.receipts(), self.receipts(live))
+
+    def test_lost_cas_uses_winners_history_and_never_candidate_predecessors(self) -> None:
+        first = self.published(150, 100)
+        winner = r2.add_publication_history(self.published(180), first, False)
+        # The producer's local feed claims 190, but that build never published.
+        self.path.write_bytes(r2.add_publication_history(self.published(200, 190), self.published(190, 170), False))
+        with mock.patch.object(r2, "source_order", return_value=True):
+            self.assertEqual(self.run_with([first, winner], [r2.CONFLICT, 0], source_sha="a" * 40), 0)
+        self.assertEqual([entry["build"] for entry in self.receipts()], ["200", "180", "150"])
+        digest = self.calls[-1][self.calls[-1].index("--replace-sha256") + 1]
+        self.assertEqual(digest, hashlib.sha256(winner).hexdigest())
+
+    def test_missing_or_invalid_provenance_stops_the_window(self) -> None:
+        for field, invalid in [(b"<cmux:sourceCommit>" + b"a" * 40 + b"</cmux:sourceCommit>", b""),
+                               (self.DATE.encode(), b"not a date"),
+                               (f"{BASE}/150.dmg".encode(), b"missing")]:
+            with self.subTest(field=field):
+                broken = self.published(150).replace(field, invalid)
+                older_item = r2.ITEM.search(self.published(100)).group(0)
+                live = broken.replace(b"</channel>", older_item + b"</channel>")
+                result = r2.add_publication_history(self.published(200), live, False)
+                self.assertEqual([entry["build"] for entry in self.receipts(result)], ["200"])
+
+    def test_short_same_build_feed_remains_short(self) -> None:
+        live = self.published(200, 150)
+        self.path.write_bytes(self.published(200, 150, 100))
+        self.assertEqual(self.run_with([live], [0], same_build=True), 0)
+        self.assertEqual([entry["build"] for entry in self.receipts()], ["200", "150"])
+
+    def test_first_publication_ignores_local_older_items_and_history(self) -> None:
+        self.path.write_bytes(r2.add_publication_history(self.published(200), self.published(150, 100), False))
+        self.assertEqual(self.run_with([None], [0], source_sha="a" * 40), 0)
+        self.assertEqual([entry["build"] for entry in self.receipts()], ["200"])
+
+    def test_new_dev_publication_preserves_live_nightly_history(self) -> None:
+        live = r2.add_publication_history(self.published(150), self.published(100, 50), False)
+        dev = self.published(200).replace(b"</item>", b"<sparkle:channel>cmux-next-dev</sparkle:channel></item>")
+        self.path.write_bytes(dev)
+        with mock.patch.object(r2, "source_order", return_value=True):
+            self.assertEqual(self.run_with([live], [0], source_sha="a" * 40), 0)
+        self.assertEqual(self.receipts(), self.receipts(live))
+
+    def test_same_build_promotion_records_the_actual_live_dev_item(self) -> None:
+        dev = self.published(200).replace(b"</item>", b"<sparkle:channel>cmux-next-dev</sparkle:channel></item>")
+        live = r2.add_publication_history(dev, self.published(150, 100), False)
+        self.path.write_bytes(self.published(200).replace(self.DATE.encode(), b"Sat, 28 Nov 2026 15:00:00 +0000"))
+        self.assertEqual(self.run_with([live], [0], same_build=True), 0)
+        self.assertEqual([entry["build"] for entry in self.receipts()], ["200", "150", "100"])
+        self.assertEqual(self.receipts()[0]["pubDate"], self.DATE)
 
 
 class KeepEarlierBuildsTests(FeedWriteCase):
@@ -610,7 +883,8 @@ class KeepEarlierBuildsTests(FeedWriteCase):
         # 190 to Nightly apps, so a rollback of 200 has a build to serve.
         self.path.write_text(feed((200, "a", 5), (190, "b", 5), channel={200: "cmux-next", 190: "cmux-next-dev"}),
                              encoding="utf-8")
-        live = feed((200, "a", 5), (190, "b", 5), channel={200: "cmux-next", 190: "cmux-next"}).encode()
+        live = feed((200, "a", 5), (190, "b", 5), channel={200: "cmux-next", 190: "cmux-next"},
+                    source={200: "a" * 40}).encode()
         self.assertEqual(self.run_with([live], [0], same_build=True), 0)
         text = self.path.read_bytes()
         self.assertEqual(self.builds(), [200, 190])
@@ -634,7 +908,8 @@ class KeepEarlierBuildsTests(FeedWriteCase):
         self.assertEqual(self.builds(), [200])
 
     def test_the_delta_republish_keeps_the_earlier_build_too(self) -> None:
-        live = feed((200, "x", 1), (150, f"{BASE}/cmux-nightly-next-macos-arm64-150.dmg", 4)).encode()
+        live = feed((200, "x", 1), (150, f"{BASE}/cmux-nightly-next-macos-arm64-150.dmg", 4),
+                    source={200: "a" * 40}).encode()
         self.assertEqual(self.run_with([live], [0], same_build=True), 0)
         self.assertEqual(self.builds(), [200, 150])
 
@@ -676,6 +951,10 @@ class ReadbackTests(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_SPARKLE_PQ_")}
+        patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         for patcher in (mock.patch.dict(os.environ, ENV), mock.patch.object(r2, "guard_key", lambda key: None),
                         mock.patch.object(r2, "_sleep", lambda seconds: None)):
             patcher.start()
@@ -716,6 +995,38 @@ class ReadbackTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "serves"):
             self.upload_storing(b"the built dmg", public=3)
 
+    def test_a_transient_public_length_mismatch_does_not_repeat_readback(self) -> None:
+        size = self.path.stat().st_size
+        digest = r2.file_sha256(self.path)
+        key = ENV["NIGHTLY_NEXT_R2_PREFIX"] + self.path.name
+        with mock.patch.object(r2.subprocess, "run") as write, \
+                mock.patch.object(r2, "stored_digest", return_value=(size, digest)) as readback, \
+                mock.patch.object(r2, "public_length", side_effect=[size - 1, size]) as public:
+            self.assertIn(self.path.name, r2.upload_one(self.path))
+        write.assert_called_once()
+        self.assertIn("--write-once", write.call_args.args[0])
+        readback.assert_called_once_with(key)
+        url = BASE + "/" + self.path.name
+        self.assertEqual(public.call_args_list, [mock.call(url), mock.call(url)])
+
+    def test_a_transient_readback_failure_is_retried(self) -> None:
+        calls = 0
+
+        def fake_run(args, *rest, **kwargs):
+            nonlocal calls
+            if "--download-to" in args:
+                calls += 1
+                if calls == 1:
+                    raise subprocess.CalledProcessError(1, args)
+                Path(args[args.index("--download-to") + 1]).write_bytes(b"the built dmg")
+            return subprocess.CompletedProcess(args, 0)
+
+        with mock.patch.object(r2.subprocess, "run", fake_run), \
+                mock.patch.object(r2, "public_length", lambda url, attempts=5: len(b"the built dmg")), \
+                mock.patch.dict(os.environ, {"CMUX_R2_VERIFICATION_RETRY_DELAY": "0"}):
+            self.assertIn("SHA-256", r2.upload_one(self.path))
+        self.assertEqual(calls, 2)
+
     def test_a_failed_readback_fails(self) -> None:
         def fake_run(args, *rest, **kwargs):
             if "--download-to" in args:
@@ -724,6 +1035,167 @@ class ReadbackTests(unittest.TestCase):
 
         with mock.patch.object(r2.subprocess, "run", fake_run), self.assertRaises(subprocess.CalledProcessError):
             r2.upload_one(self.path)
+
+
+
+class DownloadBatchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.root = Path(root.name)
+        self.dmg = self.root / "cmux-nightly-next-macos-arm64-200.dmg"
+        self.signature = self.root / f"{self.dmg.name}.signature.json"
+        self.good = self.root / f"{self.dmg.stem}-190.delta"
+        self.bad = self.root / f"{self.dmg.stem}-180.delta"
+        self.missing = self.root / f"{self.dmg.stem}-170.delta"
+        self.carried = "cmux-nightly-next-macos-arm64-199-189.delta"
+        self.feeds = [self.root / name for name in ("arm.xml", "legacy.xml")]
+        self.files = [self.dmg, self.signature, self.good, self.bad]
+        for path in self.files:
+            path.write_bytes(b"good")
+        for index, path in enumerate(self.feeds):
+            bad_base = GH if index == 0 else BASE + "/"
+            deltas = [(GH + self.good.name), bad_base + self.bad.name, GH + self.missing.name,
+                      BASE + "/" + self.carried]
+            block = '<sparkle:deltas>' + ''.join(
+                f'<enclosure url="{url}" length="4"/>' for url in deltas
+            ) + '</sparkle:deltas>'
+            path.write_text(feed((200, GH + self.dmg.name, 4)).replace('</item>', block + '</item>'))
+        patcher = mock.patch.dict(os.environ, ENV)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def batch(self) -> int:
+        args = ["download-batch", "--dmg", str(self.dmg), "--signature", str(self.signature),
+                "--delta", str(self.good), "--delta", str(self.bad)]
+        for path in self.feeds:
+            args.extend(["--feed", str(path)])
+        with mock.patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
+            return r2.main(args)
+
+    def test_uploads_overlap_after_required_write_and_keep_only_verified_current_deltas(self) -> None:
+        dmg_written = threading.Event()
+        signature_verified = threading.Event()
+        delta_started = threading.Event()
+
+        def write(args, *, check):
+            name = Path(args[args.index("--file") + 1]).name
+            if name == self.dmg.name:
+                dmg_written.set()
+            elif name == self.good.name:
+                self.assertTrue(dmg_written.is_set())
+                self.assertTrue(signature_verified.is_set())
+                delta_started.set()
+
+        def readback(key):
+            name = key.rsplit("/", 1)[-1]
+            if name == self.dmg.name:
+                self.assertTrue(delta_started.wait(5), "delta uploads should overlap DMG readback")
+            return 4, hashlib.sha256(b"evil" if name == self.bad.name else b"good").hexdigest()
+
+        def served(url, attempts=5):
+            if url.endswith(self.signature.name):
+                signature_verified.set()
+            return 4
+
+        with mock.patch.object(r2, "guard_key"), mock.patch.object(r2.subprocess, "run", side_effect=write), \
+                mock.patch.object(r2, "stored_digest", side_effect=readback), \
+                mock.patch.object(r2, "public_length", side_effect=served) as public_length:
+            self.assertEqual(self.batch(), 0)
+        self.assertNotIn(BASE + "/" + self.bad.name, [call.args[0] for call in public_length.call_args_list])
+        for path in self.feeds:
+            urls = [el.attrib["url"] for el in ET.parse(path).iter("enclosure")]
+            self.assertEqual(urls, [BASE + "/" + name for name in (self.dmg.name, self.good.name, self.carried)])
+
+    def test_required_write_and_readback_failures_leave_feeds_unchanged(self) -> None:
+        original = [path.read_bytes() for path in self.feeds]
+        for asset in (self.dmg, self.signature):
+            for stage in ("write", "readback"):
+                with self.subTest(asset=asset.name, stage=stage):
+                    def write(args, *, check):
+                        path = Path(args[args.index("--file") + 1])
+                        if stage == "write" and path == asset:
+                            raise subprocess.CalledProcessError(9, args)
+
+                    def readback(key):
+                        wrong = stage == "readback" and key.endswith("/" + asset.name)
+                        return 4, hashlib.sha256(b"evil" if wrong else b"good").hexdigest()
+
+                    with mock.patch.object(r2, "guard_key"), \
+                            mock.patch.object(r2.subprocess, "run", side_effect=write) as writes, \
+                            mock.patch.object(r2, "stored_digest", side_effect=readback), \
+                            mock.patch.object(r2, "public_length", return_value=4):
+                        self.assertEqual(self.batch(), 1)
+                    if stage == "write" or asset == self.signature:
+                        self.assertEqual(writes.call_count, 2)
+                    self.assertEqual([path.read_bytes() for path in self.feeds], original)
+
+
+class GitHubBlockedSourceOrderTests(unittest.TestCase):
+    """RFD 0265 (GitHub Zero): the feed CAS orders sources from the host's git mirror.
+
+    GitHub is blocked here: a fake gh that records each call and fails, no token and a
+    dead proxy, so any fall-through to api.github.com fails the test.
+    """
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.mirror = root / "cmux.git"
+        work = root / "work"
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+        def git(*args: str, cwd: Path = work) -> str:
+            return subprocess.run(["git", *args], cwd=cwd, env=env, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        work.mkdir()
+        git("init", "-q", "-b", "main")
+        git("commit", "-q", "--allow-empty", "-m", "a")
+        self.a = git("rev-parse", "HEAD")
+        git("commit", "-q", "--allow-empty", "-m", "b")
+        self.b = git("rev-parse", "HEAD")
+        git("checkout", "-q", "-b", "side", self.a)
+        git("commit", "-q", "--allow-empty", "-m", "c")
+        self.c = git("rev-parse", "HEAD")
+        git("clone", "-q", "--bare", str(work), str(self.mirror), cwd=root)
+        (self.mirror / "glaeda-verified").touch()
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        self.gh_log = root / "gh-calls"
+        (bin_dir / "gh").write_text(f'#!/bin/sh\necho "$@" >> {self.gh_log}\nexit 1\n')
+        (bin_dir / "gh").chmod(0o755)
+        blocked = {k: v for k, v in os.environ.items() if k not in {"GH_TOKEN", "GITHUB_TOKEN"}}
+        blocked.update({"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                        "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+                        "NIGHTLY_NEXT_SOURCE_MIRRORS": str(self.mirror),
+                        "https_proxy": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9"})
+        patcher = mock.patch.dict(os.environ, blocked, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_order_comes_from_the_mirror_with_github_blocked(self) -> None:
+        self.assertTrue(r2.source_order(self.a, self.b))   # ahead
+        self.assertTrue(r2.source_order(self.b, self.b))   # identical
+        self.assertFalse(r2.source_order(self.b, self.a))  # behind
+        self.assertFalse(r2.source_order(self.b, self.c))  # diverged
+        self.assertFalse(self.gh_log.exists(), "source_order called GitHub")
+
+    def test_an_unready_mirror_is_not_trusted(self) -> None:
+        (self.mirror / "glaeda-repair-pending").touch()
+        with self.assertRaises(RuntimeError):
+            r2.source_order(self.a, self.b)
+
+    def test_a_commit_the_mirror_lacks_falls_back_to_github(self) -> None:
+        os.environ["GH_TOKEN"] = "placeholder"  # reaches the (blocked) fake gh
+        with self.assertRaises(RuntimeError):
+            r2.source_order(self.a, "d" * 40)
+        self.assertTrue(self.gh_log.exists(), "the fallback is GitHub's compare")
+
+    def test_a_non_sha_never_reaches_git(self) -> None:
+        self.assertIsNone(r2.mirror_source_order("--output=/tmp/x", self.b))
 
 
 if __name__ == "__main__":

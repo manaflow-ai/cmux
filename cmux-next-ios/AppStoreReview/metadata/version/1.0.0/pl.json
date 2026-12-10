@@ -1,0 +1,7 @@
+{
+  "description": "cmux na iPhone działa razem z cmux na Twoim Macu. Zaloguj się na to samo konto, a Twój Mac pojawi się sam.\n\n• Otwieraj przestrzenie robocze swojego Maca i korzystaj z ich terminali oraz kart przeglądarki.\n• Śledź czaty swoich agentów programistycznych i odpowiadaj im z iPhone'a.\n• Pisz do Chiefa, agenta na Twoim Macu, który kieruje pozostałymi agentami.\n• Dostawaj powiadomienie, gdy agent zada pytanie, potrzebuje zgody lub skończy zadanie.\n\nWymagaj Face ID do otwarcia cmux i usuń konto w dowolnej chwili w Ustawieniach.\n\nAplikacja jest w języku angielskim. Do korzystania z cmux na iPhonie potrzebne jest konto cmux i cmux na Macu.\n\nWarunki korzystania: https://cmux.com/terms-of-service\nPolityka prywatności: https://cmux.com/privacy-policy",
+  "keywords": "terminal,programowanie,kod,programista,przestrzeń robocza,zdalnie,shell,Mac",
+  "promotionalText": "Terminale, karty przeglądarki i agenci programistyczni z Twojego Maca na iPhonie.",
+  "marketingUrl": "https://cmux.com",
+  "supportUrl": "https://cmux.com/support"
+}

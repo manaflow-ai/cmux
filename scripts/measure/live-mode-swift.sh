@@ -3,11 +3,12 @@
 # tagged DEV app the normal way (scripts/reload.sh --tag), opens it with three workspaces, then runs
 # its driver (scripts/measure/live-mode-swift.py, from the step's checkout): `live-mode.py start`
 # builds the live code build of the same commit and restarts into it, a Swift body
-# (HomeConversationPage.updateLayer) is patched in, and `live-mode.py stop` restarts into the normal build.
+# (HomeHostView.updateLayer) is patched in, and `live-mode.py stop` restarts into the normal build.
 # result.json has both restart times and whether every workspace, tab and running terminal was kept.
 #   scripts/measure/live-mode-swift.sh OUT     (OUT: result.json, the live code log, a snapshot)
 set -euo pipefail
-out="$(mkdir -p "${1:?usage: live-mode-swift.sh OUT}" && cd "$1" && pwd)"
+source "$(dirname "${BASH_SOURCE[0]}")/out-dir.sh"  # measure_out_dir: never an empty OUT
+out="$(measure_out_dir live-mode-swift.sh "${1:-}")" || exit 2
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 tag="live-mode-e2e"
 for sub in ghostty ghostty-next; do

@@ -3,6 +3,8 @@ import Foundation
 import os
 
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "browser-stream")
+/// The `site-data` hand-off: refusal codes only, never a value.
+private let siteDataLog = Logger(subsystem: "dev.cmux.mobile", category: "site-data")
 
 /// Streamed browser tabs while the app is linked to a Mac: one model per tab
 /// key, kept while the tab exists so the page and its history stay on the
@@ -15,12 +17,12 @@ public final class StreamedBrowserDirectory {
 
     /// The current link when it can stream browser tabs, else nil.
     public var opener: (@Sendable () async -> (any BrowserStreamOpening)?)? {
-        didSet { if opener == nil, macOpener == nil { reset() } else if appActive { localhost.resume() } }
+        didSet { if opener == nil, macOpener == nil { reset() } else { if appActive { localhost.resume() }; linkCameUp() } }
     }
     /// The link of a given Mac (the phone links several at once): a tab named
     /// with its Mac streams over that Mac's link only, never the focused one.
     public var macOpener: (@Sendable (_ macID: String) async -> (any BrowserStreamOpening)?)? {
-        didSet { if opener == nil, macOpener == nil { reset() } else if appActive { localhost.resume() } }
+        didSet { if opener == nil, macOpener == nil { reset() } else { if appActive { localhost.resume() }; linkCameUp() } }
     }
 
     /// A tab's model key: tab ids (`s<surface>`) repeat across Macs.
@@ -36,7 +38,16 @@ public final class StreamedBrowserDirectory {
     }
 
     private var models: [String: StreamedBrowserModel] = [:]
+    /// The last frame of each tab whose model went with its link (``reset()``):
+    /// the tab's next model starts with it, so its card and the opening page
+    /// show that frame, not a blank, until the stream draws again.
+    private var stills: [String: CGImageBox] = [:]
     private var lastWarm: ContinuousClock.Instant?
+    /// How long a tab may stay missing from the Macs' lists before its model closes.
+    public var missingGrace: Duration = .seconds(10)
+    private var missingSince: [String: ContinuousClock.Instant] = [:]
+    private var lastRetained: Set<String> = []
+    private var recheck: Task<Void, Never>?
     private var appActive = true
 
     public init() {}
@@ -44,11 +55,76 @@ public final class StreamedBrowserDirectory {
     public var isLive: Bool { opener != nil || macOpener != nil }
 
     /// Native browser tabs' `localhost:<port>` pages, forwarded to their Mac's loopback.
+    /// A page that asks while the Mac's link is not up yet (a tab restored at launch, a
+    /// redial) waits for it, up to ``localhostLinkWait``, instead of failing at once with
+    /// nothing to retry it.
     public private(set) lazy var localhost = LocalhostForwarder { [weak self] macID, port in
-        guard let link = await self?.link(macID: macID) else {
+        guard let link = await self?.linkWhenUp(macID: macID) else {
             throw LinkError(code: "no-link", message: "Not connected to the Mac")
         }
         return try await link.openLocalhost(port: port)
+    }
+
+    /// How long a `localhost` connection waits for its Mac's link.
+    public var localhostLinkWait: Duration = .seconds(15)
+    private var linkWaiters: [Int: CheckedContinuation<Void, Never>] = [:]
+    private var linkWaiterCount = 0
+    /// Counts links that came up: a wait that began before the last one does not sleep.
+    private var linksCameUp = 0
+
+    /// The Mac's link now, else once it comes up within ``localhostLinkWait``.
+    func linkWhenUp(macID: String?) async -> (any BrowserStreamOpening)? {
+        var seen = linksCameUp
+        if let link = await link(macID: macID) { return link }
+        let deadline = ContinuousClock.now.advanced(by: localhostLinkWait)
+        while ContinuousClock.now < deadline, !Task.isCancelled {
+            // A link that came up while the last look was in flight: look again at once.
+            if seen == linksCameUp { await nextLink(until: deadline) }
+            seen = linksCameUp
+            if let link = await link(macID: macID) { return link }
+        }
+        return nil
+    }
+
+    /// Returns at the next new link (``linkChanged(macID:)``, a new opener) or at `deadline`.
+    private func nextLink(until deadline: ContinuousClock.Instant) async {
+        linkWaiterCount += 1
+        let id = linkWaiterCount
+        // task-owner: this wait's deadline; the wait ends either way, once
+        let timer = Task { @MainActor [weak self] in
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            self?.linkWaiters.removeValue(forKey: id)?.resume()
+        }
+        defer { timer.cancel() }
+        await withCheckedContinuation { linkWaiters[id] = $0 }
+    }
+
+    /// A link came up: every `localhost` connection waiting for one looks again.
+    private func linkCameUp() {
+        linksCameUp &+= 1
+        let waiting = linkWaiters
+        linkWaiters = [:]
+        for waiter in waiting.values { waiter.resume() }
+    }
+
+    /// The Mac's one-shot hand-off of browser tab `tab`'s cookies and local storage for `url`'s
+    /// site (`site-data`, PROTOCOL.md): its one frame, or nil (not linked, refused, or nothing
+    /// sent). Called only after the person allowed it on this iPhone; the frame is never logged.
+    public func siteData(macID: String, tab: String, url: String, trigger: String) async -> Data? {
+        guard let link = await link(macID: macID) else { return nil }
+        let channel: any LinkChannel
+        do {
+            channel = try await link.openSiteData(tab: tab, url: url, trigger: trigger)
+        } catch {
+            siteDataLog.info("site-data refused: \((error as? LinkError)?.code ?? "error", privacy: .public)")
+            return nil
+        }
+        let frame = try? await channel.receive()
+        if frame == nil, let closed = channel.closedBy {
+            siteDataLog.info("site-data closed: \(closed.code, privacy: .public)")
+        }
+        await channel.close(code: "eof", reason: "")
+        return frame
     }
 
     /// A Mac's link (`macID`: its own; nil: the focused Mac's), or nil when not linked.
@@ -61,6 +137,15 @@ public final class StreamedBrowserDirectory {
     /// became real (``rename(tab:to:)``): pages opened on the iPhone follow them.
     public var tabsRetained: (@MainActor (Set<String>) -> Void)?
     public var tabRenamed: (@MainActor (_ old: String, _ new: String) -> Void)?
+    /// Hears one Mac's browser tabs each time it lists its workspaces: a tab new since
+    /// the last list opens where Settings → Browser → Open New Pages says.
+    /// `resources`: each tab's `tab_` resource id (it outlives the Mac's restarts; tab ids don't).
+    public var browserTabsListed: (@MainActor (_ macID: String, _ tabs: [(id: String, url: URL?)], _ resources: [String: String]) -> Void)?
+
+    /// One Mac listed its workspaces (`tabs`: its browser tabs, in list order).
+    public func listed(macID: String, browserTabs tabs: [(id: String, url: URL?)], resources: [String: String] = [:]) {
+        browserTabsListed?(macID, tabs, resources)
+    }
 
     /// The streamed model of a tab (`tab`: its key on the Mac, `url`: its
     /// first page), or nil when not linked.
@@ -87,6 +172,7 @@ public final class StreamedBrowserDirectory {
             guard let self else { return }
             for shown in models.values where shown.isShown { shown.reassertShown() }
         }
+        model.seed(snapshot: stills.removeValue(forKey: key))
         models[key] = model
         if !appActive { model.setAppActive(false) }
         warmMedia()
@@ -112,10 +198,12 @@ public final class StreamedBrowserDirectory {
             guard let link else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
             return try await link.openSurface(tab: tab, sink: sink)
         }
+        model.streamKind = .simulator
         model.openedHidden = { [weak self] in
             guard let self else { return }
             for shown in models.values where shown.isShown { shown.reassertShown() }
         }
+        model.seed(snapshot: stills.removeValue(forKey: key))
         models[key] = model
         if !appActive { model.setAppActive(false) }
         warmMedia()
@@ -160,6 +248,7 @@ public final class StreamedBrowserDirectory {
             log.notice("browser drop \(tab, privacy: .public)")
             models.removeValue(forKey: key)?.close()
         }
+        for key in stills.keys where Self.parts(key).tab == tab { stills.removeValue(forKey: key) }
     }
 
     /// The tabs the Macs list now (every workspace's, and this phone's
@@ -167,10 +256,38 @@ public final class StreamedBrowserDirectory {
     /// a redial never opens it again (transport-verify-20261019.md defect 7).
     public func retain(tabs: Set<String>) {
         tabsRetained?(tabs)
-        for key in models.keys where !tabs.contains(Self.parts(key).tab) {
-            log.notice("browser drop \(key, privacy: .public)")
-            models.removeValue(forKey: key)?.close()
+        lastRetained = tabs
+        // A reconnect can publish a workspace with tabs missing for a few seconds (the Mac's
+        // list comes back in pieces): closing the model then drops its select-menu sheet and JS
+        // alert. A tab goes only once it stays missing for ``missingGrace``.
+        let now = ContinuousClock.now
+        var held = false
+        for key in models.keys {
+            if tabs.contains(Self.parts(key).tab) {
+                missingSince[key] = nil
+                continue
+            }
+            let since = missingSince[key] ?? now
+            missingSince[key] = since
+            if now - since >= missingGrace {
+                log.notice("browser drop \(key, privacy: .public)")
+                missingSince[key] = nil
+                models.removeValue(forKey: key)?.close()
+            } else {
+                held = true
+            }
         }
+        missingSince = missingSince.filter { models[$0.key] != nil }
+        recheck?.cancel()
+        recheck = nil
+        // Nothing else publishes when the tab really closed: look again when the grace ends.
+        guard held else { return }
+        recheck = Task { [weak self] in
+            try? await Task.sleep(for: self?.missingGrace ?? .seconds(10))
+            guard !Task.isCancelled, let self else { return }
+            retain(tabs: lastRetained)
+        }
+        for key in stills.keys where !tabs.contains(Self.parts(key).tab) { stills.removeValue(forKey: key) }
     }
 
     /// A new link (`macID`: that Mac's; nil: any): the shown tab's stream
@@ -186,6 +303,7 @@ public final class StreamedBrowserDirectory {
         lastWarm = nil
         if !models.isEmpty { warmMedia() }
         if appActive { localhost.resume() }
+        linkCameUp()
     }
 
     /// The app went to the background (or came back): hidden pages let the
@@ -198,9 +316,16 @@ public final class StreamedBrowserDirectory {
     }
 
     public func reset() {
-        for model in models.values { model.close() }
+        for (key, model) in models {
+            if let still = model.snapshot { stills[key] = still }
+            model.close()
+        }
         models = [:]
+        missingSince = [:]
+        recheck?.cancel()
+        recheck = nil
         // No link: nothing to forward `localhost` pages to until it comes back.
         localhost.suspend()
+        linkCameUp()
     }
 }

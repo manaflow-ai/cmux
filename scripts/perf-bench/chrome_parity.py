@@ -3,9 +3,9 @@
 display at 120 Hz, light and under load, for every interaction the person feels. Lawrence: "i want us to match
 chrome's smoothness, throughout the entire app, don't stop until it's to chrome's quality".
 
-This is a bench tool, never a CI gate, job, step or perf-gate row (CLAUDE.md). The fleet entry is
-scripts/measure/perf-bench.sh suite=parity (README "Chrome parity"). Run it only on a quiet fleet mini, never on a
-person's Mac.
+This is a bench tool, not a CI gate, job, step or perf-gate row (kept off CI under the 2026-10-23 no-new-CI rule,
+since lifted). The fleet entry is scripts/measure/perf-bench.sh suite=parity (README "Chrome parity"). Run it only
+on a quiet fleet mini, never on a person's Mac.
 
   chrome_parity.py run --cmux CMUX.app --out DIR [--chrome "/Applications/Google Chrome.app"] [--rounds 2]
                        [--rows key-field,...] [--loads light,load] [--vdisplay 120x1] [--max-load 2]
@@ -56,6 +56,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -64,6 +65,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "cmux-next"))
 
 import procs  # noqa: E402
 import xbench  # noqa: E402
+from made_workspace import made_workspace  # noqa: E402
 
 CHROME_DEFAULT = "/Applications/Google Chrome.app"
 XTERM_DIR = os.path.join(REPO, "cmux-tui/frontends/web/node_modules/@xterm/xterm")
@@ -601,7 +603,7 @@ class CmuxArm(Arm):
         config = os.path.join(profile, "cmux.json")
         if not os.path.exists(config):
             with open(config, "w") as f:
-                json.dump({"updates": {"checkAutomatically": False, "downloadAutomatically": False}}, f)
+                json.dump({"updates": {"automatic": "off"}}, f)
         env = {"HOME": home, "CFFIXED_USER_HOME": home, "USER": os.environ.get("USER", ""), "TMPDIR": tmp + "/",
                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_SOCKET_MODE": "automation",
                "CMUX_NEXT_CONFIG_FILE": config, "CMUX_MOCK_KEYCHAIN": "1"}
@@ -624,11 +626,11 @@ class CmuxArm(Arm):
 
     def workspace(self):
         reply = self.act("workspace.newAtBottom")
-        made = [i for i in reply.get("created", []) if str(i).startswith("ws_")]
+        made = made_workspace(reply, lambda: self.b.app.call("snapshot.get", timeout=30).get("topology"))
         if not made:
             raise NotRun(f"cmux: workspace.newAtBottom made no workspace ({str(reply)[:200]})")
-        self.act("goToWorkspace", workspace=made[0])
-        return made[0]
+        self.act("goToWorkspace", workspace=made)
+        return made
 
     def open(self, url):
         self.act("openBrowser.chromium", url=url)
@@ -1161,12 +1163,13 @@ def run(args):
 
 def cell_of(runs):
     """One arm's cell of a table row from its measured runs: the samples' distribution, the missed refreshes, the
-    inputs sent and the inputs that got no frame (`lost`)."""
+    inputs sent, the inputs that got no frame (`lost`) and the inputs the capture could not see (`blind`: the
+    app-clock method's honesty rule 5; they are no sample and not lost)."""
     samples = [s for e in runs for s in e.get("samples", [])]
     p95s = [stats(e.get("samples", [])).get("p95") for e in runs if e.get("samples")]
     return {**stats(samples), "missed": sum(e.get("missed", 0) for e in runs),
-            "lost": sum(e.get("lost", 0) for e in runs), "inputs": sum(e.get("inputs", 0) for e in runs),
-            "runs": len(runs), "p95_spread": [min(p95s), max(p95s)] if p95s else None}
+            "lost": sum(e.get("lost", 0) for e in runs), "blind": sum(e.get("blind", 0) for e in runs),
+            "inputs": sum(e.get("inputs", 0) for e in runs), "runs": len(runs), "p95_spread": [min(p95s), max(p95s)] if p95s else None}
 
 
 def verdict_of(c, g):
@@ -1268,7 +1271,9 @@ def report(args):
                 reasons.append(why)
             slower = c["p95"] > g["p95"] if c.get("n") and g.get("n") else None
             table.append({"row": row, "metric": metric, "kind": kind, "load": load, "cmux": c, "chrome": g,
-                          "verdict": verdict + (f", {note}" if note and verdict != "not run" else ""),
+                          "verdict": verdict + (f", {note}" if note and verdict != "not run" else "")
+                          + (f", {c['blind']} of {c['inputs']} cmux inputs blind (not measured)"
+                             if c.get("blind") and verdict != "not run" else ""),  # a "not run" row keeps its plain name
                           "cmux_p95_over_chrome": slower,
                           "load1": [min(arm_loads), max(arm_loads)] if arm_loads else None,
                           "not_run": reasons, "cmux_surface": cmux_what, "chrome_surface": chrome_what})

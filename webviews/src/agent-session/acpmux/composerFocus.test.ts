@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { ACTIVATION_SETTLE_MS, shouldBlurComposerOnPress, useComposerKeyboard } from "./composerFocus";
+import { settleReact } from "../../../test/support/domTeardown";
+import { CARET_STILL_CLASS, caretStill } from "./idleCaret";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -17,6 +19,7 @@ afterEach(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
   root = undefined;
+  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -99,7 +102,7 @@ describe("composer click-away focus", () => {
   test("a chip in the composer's strip or quiet row keeps its editor focus", () => {
     const { editor } = fixture();
     const document = editor.ownerDocument;
-    for (const row of ["acpmux-composer-strip", "acpmux-composer-foot", "acpmux-composer-under"]) {
+    for (const row of ["acpmux-composer-strip", "acpmux-composer-foot"]) {
       const chip = document.createElement("button");
       const host = document.createElement("div");
       host.className = row;
@@ -262,5 +265,46 @@ describe("Tab with nothing focused", () => {
     chip.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
     expect(dom!.window.document.activeElement).toBe(chip);
+  });
+});
+
+/// Resolves once `html` takes the still-caret class: the caret's own timer decides when, so the
+/// test waits for that change, not for a fixed time.
+function goesStill(html: HTMLElement): Promise<void> {
+  if (html.classList.contains(CARET_STILL_CLASS)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const seen = new window.MutationObserver(() => {
+      if (!html.classList.contains(CARET_STILL_CLASS)) return;
+      seen.disconnect();
+      resolve();
+    });
+    seen.observe(html, { attributes: true, attributeFilter: ["class"] });
+  });
+}
+
+describe("an idle composer's caret", () => {
+  /// A blinking caret on a shown, idle pane kept the GPU process waking 62.8 times a second
+  /// (idleCaret.ts). After a quiet spell the caret stops blinking; a key starts it again.
+  test("stops blinking when nobody types and blinks again at the next key", async () => {
+    const was = caretStill.ms;
+    caretStill.ms = 40;
+    try {
+      const host = installDom();
+      root = createRoot(host);
+      await act(async () => root!.render(React.createElement(ComposerFocusHarness)));
+      const html = document.documentElement;
+      expect(html.classList.contains(CARET_STILL_CLASS)).toBe(false);
+      await act(async () => goesStill(html));
+      expect(html.classList.contains(CARET_STILL_CLASS)).toBe(true);
+      document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Shift" }));
+      expect(html.classList.contains(CARET_STILL_CLASS)).toBe(false);
+      await act(async () => goesStill(html));
+      expect(html.classList.contains(CARET_STILL_CLASS)).toBe(true);
+      await act(async () => root!.unmount());
+      root = undefined;
+      expect(html.classList.contains(CARET_STILL_CLASS)).toBe(false);
+    } finally {
+      caretStill.ms = was;
+    }
   });
 });

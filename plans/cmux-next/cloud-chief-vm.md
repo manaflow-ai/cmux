@@ -130,7 +130,7 @@ own).
 ## 6. Model plane
 
 On the Mac and on Lawrence's server the Chief's turns and compactor run through
-acpmux harnesses (`claude-sr` through the team subrouter). A cmux Cloud VM is not
+acpmux harnesses (`claude-sr` through the team account gateway). A cmux Cloud VM is not
 on the tailnet. Options for the decision:
 
 - the cmux Cloud model route the VM gets at create (the coderouter environment

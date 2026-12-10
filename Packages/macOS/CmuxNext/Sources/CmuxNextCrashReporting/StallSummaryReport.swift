@@ -18,6 +18,13 @@ public nonisolated struct StallSummaryReport: Sendable, Equatable {
     public let hangsDropped: Int
     /// Lag spikes sent with their stack.
     public let spikesSent: Int
+    /// Lag spikes not sent: no stack and an idle main thread (``LagSpikeEvent/isUnattributed``). A
+    /// count that climbs says the system throttled the app (App Nap) or the Mac starved it.
+    public let spikesUnattributed: Int
+    /// The app's open descriptors and pipes when the window closed (nil when not counted): a leak shows as
+    /// a count that climbs window after window, long before it freezes anything (cmuxterm-hq#8747).
+    public var openDescriptors: Int?
+    public var openPipes: Int?
 
     /// - Parameters:
     ///   - windowMinutes: The window's length in minutes.
@@ -25,12 +32,15 @@ public nonisolated struct StallSummaryReport: Sendable, Equatable {
     ///   - hangsSent: Hangs sent.
     ///   - hangsDropped: Hangs dropped by the budget.
     ///   - spikesSent: Lag spikes sent.
-    public init(windowMinutes: Int, stalls: [String: Int], hangsSent: Int, hangsDropped: Int, spikesSent: Int) {
+    ///   - spikesUnattributed: Lag spikes not sent because they named nothing to fix.
+    public init(windowMinutes: Int, stalls: [String: Int], hangsSent: Int, hangsDropped: Int, spikesSent: Int,
+                spikesUnattributed: Int = 0) {
         self.windowMinutes = windowMinutes
         self.stalls = stalls
         self.hangsSent = hangsSent
         self.hangsDropped = hangsDropped
         self.spikesSent = spikesSent
+        self.spikesUnattributed = spikesUnattributed
     }
 
     /// Every finished stall of 50 ms and up in the window.
@@ -45,7 +55,16 @@ public nonisolated struct StallSummaryReport: Sendable, Equatable {
         var tags = ["hang_source": "stall_summary", "summary_window_min": String(windowMinutes),
                     "stalls_total": String(totalStalls), "hangs_total": String(hangsSent + hangsDropped)]
         var extra: [String: Any] = ["window_minutes": windowMinutes, "stalls_total": totalStalls,
-                                    "hangs_sent": hangsSent, "hangs_dropped": hangsDropped, "spikes_sent": spikesSent]
+                                    "hangs_sent": hangsSent, "hangs_dropped": hangsDropped, "spikes_sent": spikesSent,
+                                    "spikes_unattributed": spikesUnattributed]
+        if let openDescriptors {
+            extra["open_fds"] = openDescriptors
+            tags["open_fds_bucket"] = MainThreadHangEvent.bucket(openDescriptors)
+        }
+        if let openPipes {
+            extra["open_pipes"] = openPipes
+            tags["open_pipes_bucket"] = MainThreadHangEvent.bucket(openPipes)
+        }
         for name in StallSummary.bucketNames {
             let count = stalls[name] ?? 0
             tags["stalls_\(name)"] = String(count)

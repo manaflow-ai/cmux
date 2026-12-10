@@ -78,7 +78,10 @@ impl Grant {
 /// (a newer app's grant), so one new word never voids the whole trust list.
 pub fn known_grants<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Grant>, D::Error> {
     let words = Vec::<String>::deserialize(deserializer)?;
-    Ok(words.iter().filter_map(|word| serde_json::from_value(serde_json::Value::from(word.as_str())).ok()).collect())
+    Ok(words
+        .iter()
+        .filter_map(|word| serde_json::from_value(serde_json::Value::from(word.as_str())).ok())
+        .collect())
 }
 
 /// What a machine peer needs to open a service.
@@ -98,8 +101,12 @@ pub enum Need {
 pub fn need_for(service: &str) -> Option<Need> {
     Some(match service {
         "echo" | "version" | "machine" => Need::Paired,
-        "file" | "file-preview" | "needs-you" => Need::Grant(Grant::View),
-        "daemon" | "acpmux" | "chief" | "upload" | "browser" | "surface" | "localhost" => Need::Grant(Grant::Control),
+        "file" | "file-preview" | "needs-you" | "appearance" | "appearance-wallpaper" => {
+            Need::Grant(Grant::View)
+        }
+        "daemon" | "acpmux" | "chief" | "upload" | "browser" | "surface" | "localhost" => {
+            Need::Grant(Grant::Control)
+        }
         // Cloud chats ride the Mac's own Cloud session: a phone's lane only.
         _ => return None,
     })
@@ -137,6 +144,8 @@ mod tests {
         assert_eq!(allows(&[], "file"), Err("not_granted"));
         assert_eq!(allows(&[], "file-preview"), Err("not_granted"));
         assert_eq!(allows(&[], "needs-you"), Err("not_granted"));
+        assert_eq!(allows(&[], "appearance"), Err("not_granted"));
+        assert_eq!(allows(&[], "appearance-wallpaper"), Err("not_granted"));
         let view = [Grant::View];
         assert!(allows(&view, "file-preview").is_ok());
         assert_eq!(allows(&view, "daemon"), Err("not_granted"));
@@ -148,6 +157,11 @@ mod tests {
         assert_eq!(allows(&[Grant::View, Grant::Control], "cloud-acpmux"), Err("not_offered"));
         assert_eq!(allows(&[Grant::View, Grant::Control], "cloud-directory"), Err("not_offered"));
         assert_eq!(allows(&[Grant::View, Grant::Control], "auth2"), Err("not_offered"));
+        // A person's site data goes to their own phone only, never a machine or a Cloud VM
+        // (hq RFD 0125 D7.6), whatever it was granted.
+        assert_eq!(need_for("site-data"), None);
+        let all = [Grant::View, Grant::Control, Grant::Run, Grant::Install, Grant::Move];
+        assert_eq!(allows(&all, "site-data"), Err("not_offered"));
     }
 
     #[test]

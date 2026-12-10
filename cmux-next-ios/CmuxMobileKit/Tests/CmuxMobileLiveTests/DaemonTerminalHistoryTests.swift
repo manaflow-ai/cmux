@@ -12,10 +12,8 @@ import Testing
 @MainActor @Suite struct DaemonTerminalHistoryTests {
     private func session(_ daemon: FakeTerminalDaemon, _ channels: ChannelLog) -> DaemonTerminalSession {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        return DaemonTerminalSession(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+        return DaemonTerminalSession.patient(surface: 7) {
+            DaemonClient(channel: try await channels.open(on: link))
         }
     }
 
@@ -56,7 +54,7 @@ import Testing
         #expect(attaches(daemon).first?["replay_history_rows"] == nil)
         #expect(session.historyRowsOmitted == 0)
         session.loadOlderHistory()
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(100)) // test: a window for a request that must not come; load only shortens it
         #expect(attaches(daemon).count == 1, "nothing to fetch: the mirror has the whole history")
     }
 
@@ -108,7 +106,7 @@ import Testing
         #expect(attaches(daemon).count == 3)
         #expect(attaches(daemon).last?["replay_history_rows"] == nil)
         session.loadOlderHistory()
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(100)) // test: a window for a request that must not come; load only shortens it
         #expect(attaches(daemon).count == 3, "the mirror has the whole history now")
         #expect(session.isAttached)
     }
@@ -141,17 +139,28 @@ import Testing
         try await waitUntil { session.isAttached }
         session.loadOlderHistory()
         try await waitUntil { session.historyRowsOmitted == 7_000 }
-        await channels.last?.close(code: "eof", reason: "remote closed")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "remote closed")
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached && attaches(daemon).count == 3 }
         #expect(attaches(daemon).last?["replay_history_rows"] as? Int == DaemonTerminalSession.historyChunkRows)
     }
 
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
+    /// A tab back from the warm set (a new host, Leo 2026-11-14) puts its
+    /// reader back 2,500 rows above the end: its first attach asks for those
+    /// rows at once, in whole chunks, not the screen alone and then a refetch.
+    @Test func aTabBackFromTheWarmSetAsksForItsReadersRowsInTheFirstAttach() async throws {
+        let daemon = FakeTerminalDaemon()
+        daemon.tailReplay = true
+        daemon.historyRows = 9_000
+        daemon.afterAttach = nil
+        let session = session(daemon, ChannelLog())
+        defer { session.stop() }
+        session.requestHistoryRows(2_500)
+        session.start { _ in }
+        try await waitUntil { session.isAttached }
+        #expect(attaches(daemon).count == 1)
+        #expect(attaches(daemon).first?["replay_history_rows"] as? Int == 2 * DaemonTerminalSession.historyChunkRows)
+        #expect(session.historyRowsOmitted == 5_000)
     }
 }

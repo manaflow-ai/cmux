@@ -1,6 +1,9 @@
 #if DEBUG && os(iOS)
+import CmuxMobileChief
 import CmuxMobileDesign
+import CmuxMobileModel
 import CmuxMobileTerminal
+import CmuxMobileWorkspaces
 import CmuxSpinner
 import SwiftUI
 
@@ -17,24 +20,33 @@ import SwiftUI
 ///   whose read takes about a second (a real network answer);
 /// - `cloud`: a Cloud machine's connect wait (A, the screen's, with the two
 ///   variants it was picked from), its failure with the cause, and Cloud chats
-///   with no Mac to reach them through.
+///   with no Mac to reach them through;
+/// - `cloudmachines`: Settings → Cloud → Cloud Machines with fixed machines, plan and snapshots.
+/// - `theme-mocha`, `theme-solarized`, `theme-wallpaper`: the chrome under a Mac's theme (`MacThemeGallery`).
+/// - `reconnect`: a list riding out a dropped or quiet connection to the Mac with its rows kept
+///   (Leo 2026-11-21: no "didn't answer in time"): A, the line the Chats list shows
+///   (`ListStatusRow`), in its three states, then the variants it was picked from, B and C.
 public struct RecoveryGalleryRoot: View {
     public static var isRequested: Bool {
         ProcessInfo.processInfo.arguments.contains("-cmux-mobile-recovery-gallery")
     }
 
     let scene: String
+    /// `-cmux-mobile-gallery-appearance light|dark`: the scheme the shots use (else the system's).
+    let scheme: ColorScheme?
 
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         let index = arguments.firstIndex(of: "-cmux-mobile-recovery-gallery")
         scene = index.flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil } ?? "states"
+        let look = arguments.firstIndex(of: "-cmux-mobile-gallery-appearance").flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil }
+        scheme = look == "dark" ? .dark : look == "light" ? .light : nil
     }
 
     public var body: some View {
         Group {
             switch scene {
             case "terminal":
-                TerminalConnectingView(state: .offline(mac: "Aziz's Mac Studio"), topInset: 60) {}
+                TerminalConnectingView(topInset: 60)
                     .background(Color.black)
             case "card":
                 cards
@@ -44,12 +56,19 @@ public struct RecoveryGalleryRoot: View {
                 home
             case "signedout":
                 signedOut
+            case "cloudmachines":
+                NavigationStack { CloudMachinesScreen(model: .gallery(), openChats: {}) }
+            case "reconnect":
+                reconnect
+            case "theme-mocha", "theme-solarized", "theme-wallpaper":
+                MacThemeGallery(variant: scene)
             default:
                 states
             }
         }
         .ignoresSafeArea(edges: scene == "terminal" ? .all : [])
         .accessibilityIdentifier("recoveryGallery.\(scene)")
+        .preferredColorScheme(scheme)
     }
 
     private var states: some View {
@@ -60,7 +79,7 @@ public struct RecoveryGalleryRoot: View {
             ContentUnavailableView {
                 Label("Couldn't load chats", systemImage: "exclamationmark.triangle")
             } description: {
-                Text("The Mac didn't answer in time.")
+                Text(ConnectionInterrupted.message)
             } actions: {
                 RetryButton {}
             }
@@ -77,7 +96,7 @@ public struct RecoveryGalleryRoot: View {
         .background(CmuxMobileTheme.standard.colors.bg.color)
     }
 
-    /// The Home list's problem row as ConversationsHome draws it.
+    /// The problem row the Home list drew (the Chief tab replaced the list, 2026-12-06).
     private func homeNote(id: String, read: @escaping @MainActor () async -> Void) -> some View {
         VStack(spacing: 6) {
             Text(RecoveryMessage.home.text)
@@ -104,7 +123,7 @@ public struct RecoveryGalleryRoot: View {
                 }
                 galleryLabel("C")
                 HStack(spacing: 10) {
-                    CmuxSpinner().controlSize(.small)
+                    CmuxSpinner(role: .connecting).controlSize(.small)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("atlas-dev via Aziz's Mac Studio").font(.subheadline)
                         ProgressView(value: 12, total: 40)
@@ -120,6 +139,58 @@ public struct RecoveryGalleryRoot: View {
             }
             .padding(.vertical, 60)
         }
+        .background(CmuxMobileTheme.standard.colors.bg.color)
+    }
+
+    /// A (picked): a quiet line at the top of the list, the same place and type as "Updating…",
+    /// so a blip reads as the list refreshing, not as a problem; rows stay tappable.
+    /// B: a floating glass pill over the bottom of the list (motion over content; covers the
+    /// last row and competes with the tab bar).
+    /// C: a thin indeterminate bar under the title with the rows dimmed (reads as blocked, and
+    /// dimming invites a tap that does nothing different).
+    private var reconnect: some View {
+        let rows = ["Fix the login redirect", "Bump the parser to 2.4", "Why is CI slow on arm64?"]
+        func list(_ status: ListStatusRow.State?, dimmed: Bool = false) -> some View {
+            List {
+                Section {
+                    // visible-only: a fixed gallery of three rows.
+                    ForEach(rows, id: \.self) { Text($0).opacity(dimmed ? 0.45 : 1) }
+                } header: {
+                    if let status { ListStatusRow(status) }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollDisabled(true)
+            .frame(height: 230)
+        }
+        return ScrollView {
+            VStack(spacing: 12) {
+                galleryLabel("A · picked · reconnecting")
+                list(.reconnecting)
+                galleryLabel("A · past the bound, rows kept")
+                list(.stale)
+                galleryLabel("A · empty list, connecting")
+                CmuxSpinner(label: Text("Connecting to your Mac…"), role: .connecting).frame(height: 120)
+                galleryLabel("B · floating pill")
+                list(nil)
+                    .overlay(alignment: .bottom) {
+                        HStack(spacing: 8) {
+                            CmuxSpinner(role: .connecting).controlSize(.small)
+                            Text("Reconnecting…").font(.footnote.weight(.medium))
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .glassEffect(.regular, in: .capsule)
+                        .padding(.bottom, 12)
+                    }
+                galleryLabel("C · top bar, rows dimmed")
+                list(nil, dimmed: true)
+                    .overlay(alignment: .top) {
+                        ProgressView().progressViewStyle(.linear).padding(.horizontal, 20)
+                    }
+            }
+            .padding(.vertical, 60)
+        }
+        .accessibilityIdentifier("recoveryGallery.reconnect.variants")
         .background(CmuxMobileTheme.standard.colors.bg.color)
     }
 

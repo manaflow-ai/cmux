@@ -14,6 +14,8 @@ import tempfile
 import threading
 import time
 import unittest
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 
 UPLOADER = Path(__file__).resolve().parents[1] / "scripts/ci/upload-r2-object.py"
@@ -282,8 +284,10 @@ class R2UploadRequestsTests(unittest.TestCase):
 
     def test_a_download_that_trickles_is_cut_at_its_deadline(self):
         # Never idle long enough for the socket timeout, never done.
+        # The floor rate is set so high that the object's size never stretches the 1 s deadline
+        # (_size_deadline: 1 GiB at the default 256 KiB/s would allow 4,096 s, past this test's 10 s bound).
         self.env.update(CMUX_R2_UPLOAD_RETRY_DELAY="0", CMUX_R2_UPLOAD_ATTEMPTS="2",
-                        CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="1")
+                        CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="1", CMUX_R2_DOWNLOAD_MIN_BYTES_PER_SECOND=str(1 << 40))
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -322,7 +326,7 @@ class R2UploadRequestsTests(unittest.TestCase):
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                time.sleep(5)
+                time.sleep(5)  # sleep-ok: a server whose answer never starts within the 1 s attempt deadline
 
             def log_message(self, *_args):
                 pass

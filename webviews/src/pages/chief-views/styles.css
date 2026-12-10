@@ -34,7 +34,7 @@
   display: flex;
   gap: 0;
   padding: var(--grid-half-step);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--page-hover);
 }
 
@@ -44,7 +44,7 @@
   inline-size: var(--ds-control-row);
   block-size: var(--ds-control-compact);
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: transparent;
   color: var(--page-text-3);
 }
@@ -360,7 +360,7 @@
   gap: var(--ds-space-1);
   height: var(--ds-control-icon);
   padding: 0 var(--ds-space-2);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--cv-card);
   font-size: var(--text-caption);
   line-height: var(--text-caption--line-height);
@@ -408,7 +408,7 @@
 
 .cv-machine-attention {
   padding: 0 var(--ds-space-1);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: color-mix(in srgb, var(--cv-warning) 18%, transparent);
   color: var(--cv-warning);
   font-variant-numeric: tabular-nums;
@@ -428,7 +428,7 @@
   inline-size: 100%;
   padding: var(--ds-space-1) var(--ds-space-2);
   border: 0;
-  border-radius: var(--ds-radius-md);
+  border-radius: var(--ds-radius-control);
   background: transparent;
   color: inherit;
   text-align: start;
@@ -798,7 +798,7 @@
   inline-size: 100%;
   padding: var(--ds-space-1) var(--ds-space-2);
   border: 0;
-  border-radius: var(--ds-radius-md);
+  border-radius: var(--ds-radius-control);
   background: transparent;
   color: inherit;
   text-align: start;

@@ -2,7 +2,7 @@
 //
 // Leo, 2026-11-05: "it takes EGREGIOUSLY long for me to open up a link/the pane on the right
 // opens... there's probably some stupid flow that bottlenecks itself" and "things just don't
-// f***ing open up fast enough on the right. / links. subagents. all". A subagent's pane opened
+// open up fast enough on the right. / links. subagents. all". A subagent's pane opened
 // cold: a new page loaded, mounted, shook hands, connected, then asked the host for the chat's tail
 // in a round trip raced against 250 ms, and drew nothing until then (2-3 s under load). Now it
 // adopts the prewarmed page, and the adopt event carries the tail the chat handed the host as it
@@ -15,15 +15,16 @@
 //     the chat, which it does not show (`adoptionPlan`).
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import {
-  adoptionPlan,
-  carriedAnchor,
-  keepAdoptedTail,
-  sessionAdoption,
-} from "../src/agent-session/acpmux/newtab/adoption";
-import { keptTail, resetKeptTailsForTests } from "../src/agent-session/acpmux/tailCache";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
+const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
+const { adoptionPlan, carriedAnchor, keepAdoptedTail, sessionAdoption } = await importWithDom(
+  () => import("../src/agent-session/acpmux/newtab/adoption"),
+);
+const { keptTail, resetKeptTailsForTests } = await importWithDom(() => import("../src/agent-session/acpmux/tailCache"));
 
 const START = Date.UTC(2026, 10, 5, 9, 0, 0);
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -35,7 +36,8 @@ beforeAll(() => {
   scope.document = dom.window.document;
 });
 
-afterAll(() => {
+afterAll(async () => {
+  await settleReact();
   if (saved.had) Object.assign(scope, { window: saved.window, document: saved.document });
   else {
     delete scope.window;

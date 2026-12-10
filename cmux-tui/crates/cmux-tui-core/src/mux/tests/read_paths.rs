@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 use super::*;
 
-fn resource(mux: &Arc<Mux>, operation: &str, fields: Value) -> Value {
+pub(super) fn resource(mux: &Arc<Mux>, operation: &str, fields: Value) -> Value {
     let mut params = fields;
     params["machine"] = json!("current");
     params["session"] = json!("current");
@@ -24,16 +24,16 @@ fn resource(mux: &Arc<Mux>, operation: &str, fields: Value) -> Value {
 }
 
 #[derive(Debug, Default)]
-struct Touched {
-    read: BTreeSet<String>,
-    written: BTreeSet<String>,
+pub(super) struct Touched {
+    pub(super) read: BTreeSet<String>,
+    pub(super) written: BTreeSet<String>,
 }
 
 /// Runs `request` with an authorizer on the registry connection that
 /// records the tables its statements read and write. Setting an authorizer
 /// expires every prepared statement, so cached ones are prepared again and
 /// seen too.
-fn touched(mux: &Arc<Mux>, request: impl FnOnce()) -> Touched {
+pub(super) fn touched(mux: &Arc<Mux>, request: impl FnOnce()) -> Touched {
     let log = Arc::new(Mutex::new(Touched::default()));
     let sink = log.clone();
     mux.registry_connection
@@ -109,13 +109,11 @@ fn opening_the_registry_drops_read_marks_outside_the_retained_window() {
     mux.new_workspace(None, Some((80, 24))).unwrap();
     insert_stale_read_mark(&mux);
     assert_eq!(read_mark_count(&mux), 1);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let reopened = open_persistent_test_mux(session, &root);
     assert_eq!(read_mark_count(&reopened), 0, "the open keeps a stale read mark");
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&root);
 }
 

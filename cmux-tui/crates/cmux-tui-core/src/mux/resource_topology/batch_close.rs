@@ -14,6 +14,7 @@
 //! for a kept one), exactly as a plain close leaves it.
 
 use super::*;
+use crate::mux::resource_content::WorkspaceRows;
 use crate::workspace_registry::TopologyCloseCommit;
 use cmux_json::JsonSet as _;
 
@@ -61,6 +62,9 @@ pub(crate) struct BatchCloseRequest<'a> {
     /// Workspaces with no tab that close in the same plan (`layout.bulk`'s chosen
     /// empty workspaces); a space delete passes its own in `room`.
     pub bare: Vec<WorkspaceId>,
+    /// `close-sizing-policy-v1`: post-close equalization applied atomically in
+    /// the close commit.
+    pub close_sizing: Option<crate::CloseSizingPolicy>,
 }
 
 /// The space delete a batch close is part of (SPACE-DELETE-CLOSES-ITS-
@@ -186,12 +190,22 @@ impl Mux {
         }
         let lifecycle = workspace.map(|workspace| self.workspace_lifecycle(workspace));
         let workspace_lifecycle = lifecycle.as_ref().map(|lifecycle| lifecycle.lock().unwrap());
-        let notifications = self.tree_decorations();
+        // A workspace close serializes that workspace only.
+        let notifications = match &request.target {
+            BatchCloseTarget::Workspace(workspace) => {
+                self.tree_decorations_of_workspace(*workspace)
+            }
+            _ => self.tree_decorations(),
+        };
         let mut registry = self.workspace_registry.lock().unwrap();
         let mut state = self.lock_state_pinned(&registry).unwrap();
+        // The closed workspace's public id and its position before the close.
+        let mut closed_workspace = None;
         if let BatchCloseTarget::Workspace(workspace) = &request.target {
             let index = state.workspace_index(*workspace).context("close target disappeared")?;
             Self::require_empty_workspace_for_close(&state, index, request.if_empty)?;
+            let closed = state.workspaces.get(index).context("close target disappeared")?;
+            closed_workspace = Some((closed.public_id.clone(), index));
         }
 
         let mut tab_groups = None;
@@ -219,6 +233,7 @@ impl Mux {
                     &state,
                     &registry,
                     &notifications,
+                    request.close_sizing,
                 )?
             }
             BatchCloseTarget::TabGroup(group) => {
@@ -232,6 +247,7 @@ impl Mux {
                     &state,
                     &registry,
                     &notifications,
+                    request.close_sizing,
                 )?
             }
             BatchCloseTarget::Pane(pane) => self.resource_close_plan_locked(
@@ -241,6 +257,7 @@ impl Mux {
                 &state,
                 &notifications,
                 true,
+                request.close_sizing,
             )?,
             BatchCloseTarget::Screen(screen) => self.resource_close_plan_locked(
                 ResourceOperation::ScreenClose,
@@ -249,6 +266,7 @@ impl Mux {
                 &state,
                 &notifications,
                 true,
+                None,
             )?,
             BatchCloseTarget::Workspace(_) => self.resource_close_plan_locked(
                 ResourceOperation::WorkspaceClose,
@@ -257,6 +275,7 @@ impl Mux {
                 &state,
                 &notifications,
                 true,
+                None,
             )?,
         };
         let closed = plan.removed.iter().map(|surface| surface.id).collect::<Vec<_>>();
@@ -287,8 +306,25 @@ impl Mux {
                 result[key] = value.clone();
             }
         }
-        let projection =
-            self.resource_effect_projection_locked(&registry, &mut plan.state, json!({}))?;
+        // A workspace close changes the closed workspace (its rows go) and the workspaces after it
+        // (their position): project the closed workspace's subtree alone, with the existing scoped
+        // walk, and state again only the workspaces after it. The full projection read the whole
+        // stored topology and checked one row and one public value for every workspace, under both
+        // locks, so one close cost 132 ms at 826 workspaces against 14 ms in an empty session. A
+        // walk that meets a change outside its scope falls back to the full projection, as for a
+        // tab close; the other closes of this path keep the full projection.
+        let projection = match closed_workspace {
+            Some((workspace, index)) => self.resource_effect_projection_scoped_rows_locked(
+                &registry,
+                &mut plan.state,
+                &[workspace],
+                WorkspaceRows::From(index),
+                json!({}),
+            )?,
+            None => {
+                self.resource_effect_projection_locked(&registry, &mut plan.state, json!({}))?
+            }
+        };
         let committed: TopologyCloseCommit = registry.commit_topology_close(
             request.mutation,
             request.operation,
@@ -303,6 +339,7 @@ impl Mux {
             tab_groups.as_ref(),
             request.record_closed,
             request.room.as_ref().map(|room| room.before_patch),
+            projection.restates_all,
         )?;
         if committed.resource.replayed {
             state.resource_revision = state.resource_revision.max(committed.resource.revision);
@@ -313,6 +350,7 @@ impl Mux {
                 replayed: true,
             });
         }
+        registry.mark_workspaces_whole(committed.resource.revision, &projection.restated);
         let mut effects =
             plan.install(&mut state, committed.resource.revision, committed.workspace_revision);
         drop(state);
@@ -352,6 +390,7 @@ impl Mux {
     /// plan keeps the permanent and pinned columns as the single close
     /// `rule` does (`dock_columns::close_keeping_permanent`), refused under
     /// the operation name `rule` carries.
+    #[allow(clippy::too_many_arguments)]
     fn tabs_close_plan_locked(
         &self,
         surfaces: &[SurfaceId],
@@ -360,6 +399,7 @@ impl Mux {
         state: &State,
         registry: &WorkspaceRegistry,
         notifications: &TreeDecorations,
+        close_sizing: Option<crate::CloseSizingPolicy>,
     ) -> anyhow::Result<ResourceClosePlan> {
         let mut unique = HashSet::with_capacity(surfaces.len());
         let surfaces =
@@ -391,6 +431,14 @@ impl Mux {
                 "close target surface {surface} remained attached"
             );
             split_index_changed |= changed;
+        }
+        if let Some(policy) = close_sizing {
+            crate::state::layout_sizing::apply_close_sizing(
+                state,
+                &mut projected,
+                &changed_screens,
+                policy,
+            );
         }
         if split_index_changed {
             Self::rebuild_split_screen_index(&mut projected);
@@ -499,6 +547,18 @@ impl Mux {
         reason: Option<CloseReason>,
         mutation: &WorkspaceMutation,
     ) -> anyhow::Result<BatchCloseOutcome> {
+        self.close_tabs_for_with_sizing(surfaces, end_terminals, reason, None, mutation)
+    }
+
+    /// [`Self::close_tabs_for`] with an optional atomic [`CloseSizingPolicy`].
+    pub(crate) fn close_tabs_for_with_sizing(
+        &self,
+        surfaces: Vec<SurfaceId>,
+        end_terminals: bool,
+        reason: Option<CloseReason>,
+        close_sizing: Option<crate::CloseSizingPolicy>,
+        mutation: &WorkspaceMutation,
+    ) -> anyhow::Result<BatchCloseOutcome> {
         let mut fingerprint = json!({
             "op": "close-tabs",
             "surfaces": surfaces,
@@ -506,6 +566,9 @@ impl Mux {
         });
         if let Some(reason) = reason {
             fingerprint.set("reason", json!(reason.as_str()));
+        }
+        if let Some(policy) = close_sizing.filter(|policy| policy.is_active()) {
+            fingerprint.set("close_sizing", json!(policy));
         }
         self.commit_batch_close(BatchCloseRequest {
             target: BatchCloseTarget::Tabs(surfaces),
@@ -523,6 +586,7 @@ impl Mux {
             if_empty: false,
             skip_gone: false,
             bare: Vec::new(),
+            close_sizing,
         })
     }
 
@@ -557,6 +621,7 @@ impl Mux {
             if_empty: false,
             skip_gone: false,
             bare: Vec::new(),
+            close_sizing: None,
         })
     }
 
@@ -623,6 +688,7 @@ impl Mux {
             if_empty: false,
             skip_gone: true,
             bare,
+            close_sizing: None,
         })
     }
 
@@ -632,6 +698,17 @@ impl Mux {
         &self,
         actor: &Actor,
         target: BatchCloseTarget,
+    ) -> anyhow::Result<BatchCloseOutcome> {
+        self.close_container_ending_terminals_with_sizing_as(actor, target, None)
+    }
+
+    /// [`Self::close_container_ending_terminals_as`] with an optional atomic
+    /// [`CloseSizingPolicy`].
+    pub(crate) fn close_container_ending_terminals_with_sizing_as(
+        &self,
+        actor: &Actor,
+        target: BatchCloseTarget,
+        close_sizing: Option<crate::CloseSizingPolicy>,
     ) -> anyhow::Result<BatchCloseOutcome> {
         let (operation, rule, fingerprint) = match &target {
             BatchCloseTarget::Pane(pane) => {
@@ -651,7 +728,10 @@ impl Mux {
                 anyhow::bail!("not a container close target")
             }
         };
-        let fingerprint = json!({"target": fingerprint, "end_terminals": true});
+        let mut fingerprint = json!({"target": fingerprint, "end_terminals": true});
+        if let Some(policy) = close_sizing.filter(|policy| policy.is_active()) {
+            fingerprint.set("close_sizing", json!(policy));
+        }
         let mutation = WorkspaceMutation::local("cmux-tui", actor.clone());
         self.commit_batch_close(BatchCloseRequest {
             target,
@@ -669,6 +749,7 @@ impl Mux {
             if_empty: false,
             skip_gone: false,
             bare: Vec::new(),
+            close_sizing,
         })
     }
 
@@ -758,6 +839,7 @@ impl Mux {
             if_empty,
             skip_gone: false,
             bare: Vec::new(),
+            close_sizing: None,
         })?;
         let revision = match outcome.workspace_revision {
             Some(revision) => revision,

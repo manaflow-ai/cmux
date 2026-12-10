@@ -1,10 +1,10 @@
 // l10n-allow-file: test fixture names, not shipped UI.
 // Session Info's sections move by drag and stay where they were put (Leo, 2026-10-29: "LITERALLY BE
-// THE EXACT SAME FUCKING SITUTAION AS BEFORE BUT NOW YOU CAN FUCKING FCLICK AND DRAG TO REARRANGE").
+// the exact same situtaion as before but now you can fclick and drag to rearrange").
 // - Its default layout does not change by accident: the three blocks and their sections, in order,
 //   are pinned here (the gallery's full chat, every section shown). A change to them changes this test.
 // - Dragging a section's six-dot handle past a neighbour's middle moves it there, anywhere in the
-//   panel, across blocks too (Leo, 2026-10-31: "THE CLICK DRAG" ... "WHERE IS MY FUCKING PARITY");
+//   panel, across blocks too (Leo, 2026-10-31: "The click drag" ... "Where is my parity");
 //   the order is saved on release and Escape puts it back. Up and Down Arrow on the handle move it
 //   one place, across a block's edge too, and the handle keeps focus.
 // - A hairline (a block's start) sits wherever two adjacent sections come from different blocks.
@@ -13,6 +13,7 @@
 // session-info-section-order-browser.test.tsx checks in Chromium that the handles draw nothing until hover.
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
+import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", {
   url: "http://localhost/",
@@ -62,13 +63,9 @@ const { ORDER_KEY, parseOrder, resetSectionOrderForTests } =
 const gallery = (await import("../src/agent-session/acpmux/session-info/SessionInfo.gallery")).default;
 type SessionInfoProps = import("react").ComponentProps<typeof SessionInfo>;
 
-afterAll(() => {
+afterAll(async () => {
   setPaneLanguage("en");
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+  await teardownDom(saved, { window: dom.window, scope });
 });
 setPaneLanguage("en");
 
@@ -124,8 +121,9 @@ function stack(container: HTMLElement, heights: Record<string, number>) {
     });
 }
 
-const pointer = (type: string, clientY: number) =>
-  new dom.window.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientY });
+// The button is down from the press until its release, as a real mouse sends it.
+const pointer = (type: string, clientY: number, buttons = type === "pointerup" ? 0 : 1) =>
+  new dom.window.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons, clientY });
 
 // Leo, 2026-11-03: "1. Machines showing up so I know if it's cloud or not 2. context 3.
 // Subagents/background tasks running 4. Sources". Then Outputs, the Show more line, and under it the
@@ -205,13 +203,8 @@ test("a section drags anywhere, lifted while held, and the order stays", async (
   expect(container.querySelector("[data-lifted]")).toBeNull();
   expect(container.querySelector("[data-dragging]")).toBeNull();
   expect(slotOf(container, "outputs").style.transform).toBe("");
-  // The saved order is the drawn one, the line included, with Progress (no plan here) and Also working
-  // here (no other chat here) in their slots, neither drawn.
-  expect(
-    (JSON.parse(dom.window.localStorage.getItem(ORDER_KEY)!) as string[]).filter(
-      (id) => id !== "progress" && id !== "alsoHere",
-    ),
-  ).toEqual(order(container));
+  // The saved order is the drawn one, the line included.
+  expect(JSON.parse(dom.window.localStorage.getItem(ORDER_KEY)!) as string[]).toEqual(order(container));
   await act(async () => root.unmount());
 
   // A fresh page reads the saved order.
@@ -235,6 +228,35 @@ test("a section dragged under a closed Show more line folds away on the drop", a
   expect(saved.indexOf("outputs")).toBeGreaterThan(saved.indexOf("more"));
   await act(async () => root.unmount());
 });
+
+// A drag ends where the press does, also where the page never hears its pointerup (released over
+// another window): on the window's own blur, and on a move with no button down. It drops the section
+// where it is drawn, as a pointerup does; a later move moves nothing.
+for (const ending of ["the window's blur", "a move with no button down"] as const)
+  test(`a section's drag ends on ${ending}: dropped where it is drawn, and a later move moves nothing`, async () => {
+    const { container, root } = await mount();
+    stack(container, HEIGHTS);
+    await act(async () => handle(container, "outputs").dispatchEvent(pointer("pointerdown", 380)));
+    await act(async () => dom.window.dispatchEvent(pointer("pointermove", 152)));
+    const carried = order(container);
+    expect(carried.slice(0, 4)).toEqual(["environment", "context", "outputs", "subagents"]);
+    // An element's blur does not end it.
+    await act(async () => {
+      dom.window.document.body.dispatchEvent(new dom.window.FocusEvent("blur"));
+    });
+    expect(slotOf(container, "outputs").hasAttribute("data-lifted")).toBe(true);
+    await act(async () => {
+      if (ending === "the window's blur") dom.window.dispatchEvent(new dom.window.FocusEvent("blur"));
+      else dom.window.dispatchEvent(pointer("pointermove", 152, 0));
+    });
+    expect(container.querySelector("[data-lifted]")).toBeNull();
+    expect(container.querySelector("[data-dragging]")).toBeNull();
+    expect(dom.window.localStorage.getItem(ORDER_KEY)).not.toBeNull();
+    // Over: a move, even one that claims a button, carries nothing.
+    await act(async () => dom.window.dispatchEvent(pointer("pointermove", 10)));
+    expect(order(container)).toEqual(carried);
+    await act(async () => root.unmount());
+  });
 
 test("Escape during a drag puts the section back and saves nothing", async () => {
   const { container, root } = await mount();
@@ -345,10 +367,8 @@ test("the per-block order #27291 saved is read as one order, nothing lost", asyn
     "context",
     "outputs",
     "sources",
-    "progress",
     "tasks",
     "subagents",
-    "alsoHere",
     "more",
     "usage",
     "connectors",
@@ -369,12 +389,18 @@ test("parseOrder keeps known sections once and reads both shapes", () => {
     "changes",
     "sources",
     "outputs",
-    "progress",
     "tasks",
-    "alsoHere",
     "subagents",
   ]);
   expect(parseOrder(JSON.stringify({ about: 3 }))).toEqual([]);
+  // An order saved while Also working here was a section (removed 2026-11-25) drops it and keeps the rest.
+  expect(parseOrder(JSON.stringify(["environment", "outputs", "alsoHere", "context", "more", "usage"]))).toEqual([
+    "environment",
+    "outputs",
+    "context",
+    "more",
+    "usage",
+  ]);
 });
 
 test("another pane's drag reaches this one", async () => {
@@ -385,7 +411,7 @@ test("another pane's drag reaches this one", async () => {
     dom.window.dispatchEvent(new dom.window.StorageEvent("storage", { key: ORDER_KEY, newValue: value }));
   });
   // A section the saved order lacks takes the place after the one it follows by default: Context after
-  // Environment, Subagents after Context (Progress, not drawn, between), the line's sections after it.
+  // Environment, Subagents after Context, the line's sections after it.
   // Environment is pinned first, so Outputs lands right under it.
   expect(order(container)).toEqual([
     "environment",
@@ -466,12 +492,10 @@ test("a hidden section keeps its slot when the shown ones move", async () => {
   expect(JSON.parse(dom.window.localStorage.getItem(ORDER_KEY)!)).toEqual([
     "environment",
     "subagents",
-    "progress",
     "context",
     "tasks",
     "sources",
     "outputs",
-    "alsoHere",
     "more",
     "changes",
     "usage",
