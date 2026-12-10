@@ -343,7 +343,11 @@ extension SimulatorSurfaceServer {
             case "ended": phase = .ended
             default: return
             }
-            try? live.touchNow(phase, x: min(max(x, 0), 1), y: min(max(y, 0), 1), udid: udid)
+            let point = CGPoint(x: min(max(x, 0), 1), y: min(max(y, 0), 1))
+            // A finger that lands on the phone's bottom strip starts on the edge, as the Mac's tab does, so a
+            // swipe up from the paired phone goes home too.
+            let start = phase == .began ? PhoneScreenMapping.edgeSnapped(point) : point
+            try? live.touchNow(phase, x: start.x, y: start.y, udid: udid)
         }
 
         private func key(_ line: [String: SurfaceSourceValue]) {

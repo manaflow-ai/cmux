@@ -95,6 +95,17 @@ import Testing
         #expect(SimulatorSurfaceServer.Session.modifierUsages(-1) == [0xE1, 0xE0, 0xE2, 0xE3])
     }
 
+    /// A swipe up from the bottom over an app scrolled the app (2026-12-09): the touch carried no edge.
+    /// SimulatorKit's `IndigoHIDMessageForMouseNSEvent` (Xcode 27.2) maps edge 3 to "swipe up from the edge"
+    /// (`0x1040000`), 1, 2 and 4 to down, right and left; a finger snapped onto the bottom row is edge 3.
+    @Test func aTouchThatStartsOnTheBottomRowCarriesTheBottomEdge() {
+        #expect(SimulatorHIDTransport.Edge.bottom.rawValue == 3)
+        #expect(SimulatorHIDTransport.Edge.at(x: 0.5, y: 1) == .bottom)
+        #expect(SimulatorHIDTransport.Edge.at(x: 0.5, y: PhoneScreenMapping.edgeSnapped(CGPoint(x: 0.5, y: 0.98)).y) == .bottom)
+        #expect(SimulatorHIDTransport.Edge.at(x: 0.5, y: 0.5) == .none)
+        #expect(SimulatorHIDTransport.Edge.at(x: 0, y: 0) == .none)
+    }
+
     @Test func aRetinaScreenIsScaledToFitAndKeptEven() {
         let portrait = SurfaceFrameEncoder.encodedSize(width: 1206, height: 2622)
         #expect(portrait.width == 882 && portrait.height == 1920)
