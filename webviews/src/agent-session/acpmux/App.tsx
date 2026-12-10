@@ -12832,6 +12832,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         {...(harnessFolder ? { cwd: harnessFolder } : {})}
         callNative={harnessesNative}
         checking={harnessesChecking}
+        initialHealthRows={healthRows}
         refreshCatalog={pickerState.refresh}
         onDismiss={() => setPostOnboardingAgentsOpen(false)}
       />

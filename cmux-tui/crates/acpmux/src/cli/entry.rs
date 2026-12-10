@@ -5,23 +5,17 @@
 
 use crate::cli::command::{Cli, Command, aliases, flatten};
 use crate::cli::command_daemon::DaemonRunArgs;
-use crate::cli::errors;
 #[cfg(test)]
 use crate::cli::one_shot::ONE_SHOT_WORKERS;
 use crate::cli::one_shot::{one_shot_kind, workers_for};
 use crate::cli::run::run_client;
 use crate::daemon::{DaemonOptions, connect};
+use crate::errors;
 use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches, Subcommand};
 use std::ffi::OsString;
 
 static ORIGINAL_ARGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-static PROGRAM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-/// The command the caller used, for follow-up commands printed by the CLI.
-pub(crate) fn program() -> &'static str {
-    PROGRAM.get().map_or("acpmux", String::as_str)
-}
 
 /// The engine arguments, with the executable or cmux scope removed.
 pub(crate) fn original_args() -> Option<&'static [String]> {
@@ -388,7 +382,7 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
         .filter(|a| aliases::TAIL.contains(a))
         .map(str::to_owned);
     // clap keeps command names as `&'static str`; one per process.
-    let name = PROGRAM.get_or_init(|| invocation.display_name.clone()).as_str();
+    let name = crate::program_name::set(&invocation.display_name);
     let build_grammar = |front_door| {
         crate::cli::help_examples::attach(Cli::command(), front_door).name(name).bin_name(name)
     };
@@ -487,7 +481,7 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         Some(Command::DaemonEnroll { person_key_fd }) => {
             let status = crate::daemon::provision::enroll_running(person_key_fd).await?;
             if json_out {
-                crate::cli::output::print_json(&status);
+                crate::output::print_json(&status);
             } else {
                 println!(
                     "enrolled: personKey {} personInstance {}",
@@ -619,14 +613,14 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 // A supervised owner (`--take-over`) exits 1 instead: the unit restarts it
                 // (`Restart=always`) until the home is its own, never leaving the unit failed.
                 if !take_over && error.to_string().starts_with("another acpmux daemon holds ") {
-                    let error: anyhow::Error = crate::cli::errors::AppError::new(
-                        crate::cli::errors::Code::Runtime,
+                    let error: anyhow::Error = crate::errors::AppError::new(
+                        crate::errors::Code::Runtime,
                         "daemon_lock_held",
                         error.to_string(),
                     )
                     .with_exit(75)
                     .into();
-                    crate::cli::errors::exit_with(&error, false);
+                    crate::errors::exit_with(&error, false);
                 }
                 return Err(error);
             }
@@ -730,7 +724,7 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         }
         Some(Command::Resolve { query }) => {
             let json_out = cli.json;
-            match crate::cli::resolve::run(query, json_out).await {
+            match crate::resolve::run(query, json_out).await {
                 Ok(()) => Ok(()),
                 Err(e) => errors::exit_with(&e, json_out),
             }
