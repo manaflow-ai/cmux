@@ -355,8 +355,8 @@ const CAPABILITIES: &[Capability] = &[
         id: "move",
         server: None,
         places: &[],
-        line: "This chat can move itself between Local and Cloud (`cmux chat move --on local|cloud`, or move_chat); its work comes along.",
-        detail: "`cmux chat move --on PLACE` moves this chat (its own, with no SESSION): local is this Mac, cloud stays in cmux Cloud; the conversation and the folder follow. `cmux vm move NAME` moves it to one named Cloud machine instead.",
+        line: "This chat can move itself between Local, Cloud and AutoCloud (`cmux chat move --on local|cloud|auto`, or move_chat); its work comes along.",
+        detail: "`cmux chat move --on PLACE` moves this chat (its own, with no SESSION): local is this Mac, cloud stays in cmux Cloud, and auto follows the Mac's availability; the conversation and the folder follow. `cmux vm move NAME` moves it to one named Cloud machine instead.",
     },
     Capability {
         id: "grow",

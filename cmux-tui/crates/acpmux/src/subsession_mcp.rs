@@ -71,11 +71,11 @@ pub(crate) fn tools() -> Value {
         // cloud and auto when the daemon has Cloud placement available.
         {
             "name": "move_chat",
-            "description": "Move this chat between Local (this Mac) and Cloud (your cmux Cloud machine): the app's Move to Cloud or Bring Back Local, as `cmux chat move --on local|cloud`. Answers once the chat has landed (up to 20 minutes).",
+            "description": "Move this chat between Local (this Mac), Cloud (your cmux Cloud machine), and AutoCloud, as `cmux chat move --on local|cloud|auto`. Answers once the chat has landed (up to 20 minutes).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "on": {"type": "string", "enum": ["local", "cloud"], "description": "Where the chat should run."},
+                    "on": {"type": "string", "enum": ["local", "cloud", "auto"], "description": "Where the chat should run."},
                     "reason": {"type": "string", "description": "One line on why, logged with the move."}
                 },
                 "required": ["on"]
@@ -375,7 +375,7 @@ async fn call(daemon: &Client, session: &str, params: &Value) -> Value {
         },
         "move_chat" => {
             let Some(to) = args["on"].as_str().and_then(crate::chat_place::Place::parse) else {
-                return error_result("on takes local or cloud".to_owned());
+                return error_result("on takes local, cloud or auto".to_owned());
             };
             let r = crate::chat_place::move_now(session, to).await;
             if r["status"] == "moved" {
