@@ -18,3 +18,49 @@ cmux-ci test (fleet): still waiting on `cmux-ci wait` after 421 s (bound 4680 s;
 cmux-ci test (fleet): still waiting on `cmux-ci wait` after 481 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
 cmux-ci test (fleet): still waiting on `cmux-ci wait` after 541 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
 cmux-ci test (fleet): still waiting on `cmux-ci wait` after 601 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 661 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 721 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 781 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 841 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+flow-shift webkit compaction-steer next thinking: stray 0px composer 0px cls 0 
+flow-shift webkit compaction-steer next answer: stray 0px composer 0px cls 0 
+flow-shift webkit compaction-steer turn ends: stray 0px composer 0px cls 0 
+(pass) webkit > compaction-steer: the transcript and the composer stay inside the flow's shift budget [8658.01ms]
+flow-shift webkit background send: stray 0px composer 0px cls 0 
+flow-shift webkit background background starts: stray 0px composer 0px cls 0 
+flow-shift webkit background reply: stray 0px composer 0px cls 0 
+flow-shift webkit background turn ends: stray 0px composer 0px cls 0 
+flow-shift webkit background background ends: stray 0px composer 0px cls 0 
+(pass) webkit > background: the transcript and the composer stay inside the flow's shift budget [6639.23ms]
+flow-shift webkit typing send: stray 0px composer 0px cls 0 
+flow-shift webkit typing type while streaming: stray 0.7px composer 0px cls 0 follow reversed 0.5px; follow reversed 0.7px
+flow-shift webkit typing new lines while streaming: stray 1.9px composer 0px cls 0 follow reversed 1.9px; follow reversed 1.4px
+flow-shift webkit typing clear draft: stray 88.6px composer 0px cls 0 follow reversed -88.6px
+flow-shift webkit typing turn ends: stray 0px composer 0px cls 0 
+718 |   for (const [engine] of engines)
+719 |     describe(engine, () => {
+720 |       for (const flow of FLOWS) {
+721 |         test(`${flow}: the transcript and the composer stay inside the flow's shift budget`, async () => {
+722 |           const budget = { ...BUDGET[flow], ...KNOWN[`${engine} ${flow}`] };
+723 |           expect(overBudget(await runFlow(engine, flow, false), budget)).toEqual([]);
+                                                                               ^
+error: expect(received).toEqual(expected)
+- []
++ [
++   "clear draft: stray 88.6px > 20px (follow reversed)",
++ ]
+- Expected  - 1
++ Received  + 3
+      at <anonymous> (/srv/cmux-ci/work/jobs/24cb3c37c82ef1018832aa5c/src/webviews/test/chat-flow-shift-budget-browser.test.ts:723:74)
+(fail) webkit > typing: the transcript and the composer stay inside the flow's shift budget [18258.13ms]
+flow-shift webkit reload reload: stray 0px composer 0px cls 0 
+(pass) webkit > reload: the transcript and the composer stay inside the flow's shift budget [6439.09ms]
+ 17 pass
+ 4 fail
+ 82 expect() calls
+Ran 21 tests across 1 file. [224.30s]
+CMUX_CI_FLEET_RECEIPT={"source_sha": "1b79d82a16ff7b004e0214578a55d290ff18adb9", "head_after": "1b79d82a16ff7b004e0214578a55d290ff18adb9", "exit_code": 1, "timed_out": false, "command_sha256": "ef1efbb6baedaa5e19a6b6c7322192e49f0f2a54c479b82140c56edda4fa307c", "tree_sha": "db568866e8f3d2500fbcfb752a77d44ee190be9a"}
+command failed: exit status 1
+job 24cb3c37c82ef1018832aa5c failed: exit status 1
+Full log: /Users/cmux/.cache/cmux-ci-fleet/24cb3c37c82ef1018832aa5c.log (3706 lines)
+cmux-ci test: FAILURE route=fleet-linux-pool source=1b79d82a16ff7b004e0214578a55d290ff18adb9 job=24cb3c37c82ef1018832aa5c exit=1: the command exited 1
