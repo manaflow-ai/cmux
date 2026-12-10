@@ -221,15 +221,23 @@ final class WorkspacesPagingMatrixRig {
         // Every row drawn, top to bottom: its title and Needs You state against the Mac's.
         var drawn: [String: Workspace] = [:]
         if let list {
+            // Self-sizing rows: the content height is an estimate that changes as rows are measured,
+            // so the end is read again at every step, and the sweep stops only at the real bottom.
             var offset = -list.adjustedContentInset.top
-            let bottom = list.contentSize.height
-            while offset < bottom {
-                list.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+            for _ in 0..<20_000 {
+                let maxOffset = max(-list.adjustedContentInset.top,
+                                    list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
+                let at = min(offset, maxOffset)
+                list.setContentOffset(CGPoint(x: 0, y: at), animated: false)
                 list.layoutIfNeeded()
                 for row in ListApplyProbe.shared.shownRows["workspaces"]?() ?? [] where row.id.hasPrefix(Self.prefix) {
                     if let workspace = row.value?.base as? Workspace { drawn[row.id] = workspace }
                 }
-                offset += max(200, list.bounds.height - 100)
+                // At the bottom once the end no longer moves after this step's layout.
+                let after = max(-list.adjustedContentInset.top,
+                                list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
+                if at >= after - 0.5 { break }
+                offset = at + max(200, list.bounds.height - 100)
             }
             list.setContentOffset(CGPoint(x: 0, y: -list.adjustedContentInset.top), animated: false)
         }
