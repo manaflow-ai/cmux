@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Darwin
 import Foundation
 import os
@@ -97,17 +98,14 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
 
     public init() {}
 
-    /// Where helpers' exits are reaped (never the main queue).
-    private static let exits = DispatchQueue(label: "cmux.remote-layer.exits")
-
     /// The executable of `path`: itself, or a bundle's `CFBundleExecutable`.
     public static func executable(for path: String) -> String? {
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return nil }
+        guard FileManager.checked.fileExists(atPath: path, isDirectory: &isDirectory) else { return nil }
         if isDirectory.boolValue {
             return Bundle(path: path)?.executablePath
         }
-        return FileManager.default.isExecutableFile(atPath: path) ? path : nil
+        return FileManager.checked.isExecutableFile(atPath: path) ? path : nil
     }
 
     @concurrent
@@ -147,6 +145,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             argv.forEach { free($0) }
         }
         var pid: pid_t = 0
+        // blocking-allow: runs in `start`, which is @concurrent (never the main thread); no seam spawns with a socket on fd 3
         let result = posix_spawn(&pid, executable, &actions, &attributes, argv, envp)
         Darwin.close(pair[1])
         guard result == 0 else {
@@ -208,12 +207,13 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             guard result == pid, once.withLock({ fired in defer { fired = true }; return !fired }) else { return }
             ended((status & 0x7F) == 0 ? .exited((status >> 8) & 0xFF) : .signaled(status & 0x7F))
         }
-        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: Self.exits)
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
         source.setEventHandler {
             source.cancel()
             reap(0)
         }
         source.activate()
-        Self.exits.async { reap(WNOHANG) }
+        // Reaped off the main queue: a helper that ended before the source was armed reports here.
+        DispatchQueue.global(qos: .utility).async { reap(WNOHANG) }
     }
 }

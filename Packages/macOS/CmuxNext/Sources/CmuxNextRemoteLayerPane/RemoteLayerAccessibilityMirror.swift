@@ -38,6 +38,14 @@ final class RemoteLayerAccessibilityMirror {
     }
 
     func element(_ id: Int) -> RemoteLayerAccessibilityElement? { elements[id] }
+
+    #if DEBUG
+    /// The mirrored nodes (`debug.remote_layer {op: "ax"}`): checks find the helper's controls by label, as VoiceOver does.
+    var debugNodes: [[String: Any]] {
+        nodes.map { ["id": $0.id, "parent": $0.parent, "role": $0.role, "label": $0.label, "value": $0.value,
+                     "x": $0.x, "y": $0.y, "width": $0.width, "height": $0.height, "focused": $0.focused] }
+    }
+    #endif
 }
 
 /// One of the helper's accessible elements, in cmux's tree.

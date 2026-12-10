@@ -65,7 +65,6 @@ public final class RemoteLayerHelper {
         window.contentView = container
         window.initialFirstResponder = view
         container.onChange = { [weak self] in self?.contentChanged() }
-        RemoteLayerCursorCapture.install()
         input.hover.onCursor = { [weak self] in self?.send(.cursor($0)) }
     }
 

@@ -4,7 +4,7 @@ import CmuxRemoteLayerKit
 // The sample any-content pane: every kind of input a pane forwards lands on a control here and is listed in the event
 // log, so a screenshot shows what arrived. It also misbehaves on request, for the pane's crash and hang states:
 //   --start-delay SECONDS   wait before connecting (the pane's loading state)
-//   Crash / Hang buttons    end the process with a signal / block its main thread
+//   Crash / Hang / Quit     end the process with a signal / block its main thread / exit cleanly
 
 @main
 enum SampleMain {
@@ -42,6 +42,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
     private let hoverZone = HoverZone()
     private let crash = NSButton(title: "Crash Helper", target: nil, action: nil)
     private let hang = NSButton(title: "Hang Helper", target: nil, action: nil)
+    private let quit = NSButton(title: "Quit Helper", target: nil, action: nil)
     private let logView = NSTextView()
     private let logScroll = NSScrollView()
     private let textScroll = NSScrollView()
@@ -73,6 +74,8 @@ final class SampleView: NSView, NSTextFieldDelegate {
         crash.contentTintColor = .systemRed
         hang.target = self
         hang.action = #selector(hangNow)
+        quit.target = self
+        quit.action = #selector(quitNow)
         canvas.log = { [weak self] in self?.log($0) }
         dropZone.log = { [weak self] in self?.log($0) }
         hoverZone.log = { [weak self] in self?.log($0) }
@@ -92,7 +95,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
         logScroll.documentView = logView
         logScroll.hasVerticalScroller = true
         logScroll.borderType = .lineBorder
-        for view in [header, subtitle, field, button, checkbox, slider, popup, canvas, dropZone, hoverZone, crash, hang, textScroll, logScroll] as [NSView] {
+        for view in [header, subtitle, field, button, checkbox, slider, popup, canvas, dropZone, hoverZone, crash, hang, quit, textScroll, logScroll] as [NSView] {
             addSubview(view)
         }
         log("sample helper pid \(getpid())")
@@ -117,6 +120,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
         popup.frame = NSRect(x: pad * 2 + column, y: 96, width: 120, height: 28)
         crash.frame = NSRect(x: pad * 2 + column + 130, y: 96, width: 110, height: 28)
         hang.frame = NSRect(x: pad * 2 + column + 245, y: 96, width: 110, height: 28)
+        quit.frame = NSRect(x: pad * 2 + column + 360, y: 96, width: 110, height: 28)
         let row = (bounds.height - 140) * 0.42
         canvas.frame = NSRect(x: pad, y: 134, width: column, height: max(row, 60))
         let half = (max(row, 60) - 8) / 2
@@ -160,6 +164,12 @@ final class SampleView: NSView, NSTextFieldDelegate {
         raise(SIGSEGV)
     }
 
+    @objc private func quitNow() {
+        log("quit: exit status 0")
+        // A clean quit: the pane says the helper quit, not that it crashed.
+        exit(0)
+    }
+
     @objc private func hangNow() {
         log("hang: main thread blocked")
         // Never returns: cmux sees its input go unacknowledged and shows the not-responding state.
@@ -182,6 +192,9 @@ final class GestureCanvas: NSView {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Gesture canvas" }
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.quaternaryLabelColor.setFill()
@@ -286,6 +299,7 @@ final class DropZone: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         registerForDraggedTypes([.string, .fileURL, .URL, .png, .tiff])
+        setAccessibilityElement(true)
         setAccessibilityLabel("Drop zone")
         setAccessibilityRole(.group)
     }
@@ -334,6 +348,10 @@ final class DropZone: NSView {
 final class HoverZone: NSView {
     var log: ((String) -> Void)?
     private var hovering = false { didSet { needsDisplay = true } }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Hover zone" }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

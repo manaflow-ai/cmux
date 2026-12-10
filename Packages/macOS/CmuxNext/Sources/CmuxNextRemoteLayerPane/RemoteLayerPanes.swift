@@ -80,7 +80,7 @@ public final class RemoteLayerPanes {
     }
 
     #if DEBUG
-    /// `debug.remote_layer {tab?, op}`: `kill`, `stop`, `cont`, `start`, `input {event, ...}`.
+    /// `debug.remote_layer {tab?, op}`: `kill`, `stop`, `cont`, `start`, `ax`, `press {id}`, `input {event, ...}`.
     public func debug(_ params: [String: Any]) -> [String: Any] {
         guard let session = (params["tab"] as? String).flatMap({ sessions[$0] }) ?? (sessions.count == 1 ? sessions.first?.value : nil) else {
             return ["error": "pass tab (one of \(sessions.keys.sorted()))"]
@@ -90,6 +90,11 @@ public final class RemoteLayerPanes {
         case "stop": session.suspendForTesting(true)
         case "cont": session.suspendForTesting(false)
         case "start": session.start()
+        case "ax": return ["nodes": session.view.accessibility.debugNodes]
+        case "press":
+            // The accessibility route: VoiceOver's press on the mirrored element of `id`.
+            guard let id = params["id"] as? Int, let element = session.view.accessibility.element(id) else { return ["error": "no element"] }
+            return ["pressed": element.accessibilityPerformPress()]
         case "input":
             if let error = session.view.debugInput(params) { return ["error": error] }
         default: break

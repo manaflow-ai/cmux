@@ -12,6 +12,8 @@ final class RemoteLayerHover {
     private var lastPoint: NSPoint?
     /// The cursor the pane shows now; set by the views (`NSCursor.set()` is caught in ``RemoteLayerCursorCapture``).
     var onCursor: ((RemoteLayerMessage.Cursor) -> Void)?
+    /// The cursor the helper's views set last.
+    private let cursors = RemoteLayerCursorCapture()
 
     init(window: NSWindow) {
         self.window = window
@@ -19,7 +21,7 @@ final class RemoteLayerHover {
 
     func moved(to point: NSPoint, flags: NSEvent.ModifierFlags, timestamp: TimeInterval) {
         lastPoint = point
-        let cursorBefore = RemoteLayerCursorCapture.serial
+        let cursorBefore = cursors.serial
         guard let content = window.contentView else { return }
         var now: [ObjectIdentifier: (area: NSTrackingArea, view: NSView)] = [:]
         Self.collect(in: content, at: point, into: &now)
@@ -38,7 +40,7 @@ final class RemoteLayerHover {
                 target.mouseMoved(with: event)
             }
         }
-        updateCursor(at: point, setSince: RemoteLayerCursorCapture.serial != cursorBefore)
+        updateCursor(at: point, setSince: cursors.serial != cursorBefore)
     }
 
     func exited(flags: NSEvent.ModifierFlags, timestamp: TimeInterval) {
@@ -57,7 +59,7 @@ final class RemoteLayerHover {
         var cursor: NSCursor?
         if let view {
             // A view that tracks cursor updates sets its own (above). Text views set the I-beam that way too.
-            if setSince { cursor = RemoteLayerCursorCapture.last }
+            if setSince { cursor = cursors.last }
             if cursor == nil, view is NSTextView || (view as? NSTextField)?.isEditable == true { cursor = .iBeam }
             if cursor == nil, let control = view as? NSControl, control.isEnabled, view is NSButton { cursor = .arrow }
         }
@@ -128,29 +130,26 @@ private final class TrackingEvent: NSEvent {
     override var timestamp: TimeInterval { base.timestamp }
 }
 
-/// Which cursor the helper's views set last: `NSCursor.set()` is swizzled once to record it, since the helper's window
-/// is never under the real pointer and a set cursor would otherwise change nothing anyone sees.
+/// Which cursor the helper's views set last: `NSCursor.set()` is swizzled to record it, since the helper's window is
+/// never under the real pointer and a set cursor would otherwise change nothing anyone sees. A helper process has one
+/// window and so one capture; a second capture would chain onto the first and both would record.
 @MainActor
-enum RemoteLayerCursorCapture {
-    static weak var last: NSCursor?
+final class RemoteLayerCursorCapture {
+    weak var last: NSCursor?
     /// Counts `set()` calls, so a hover can tell whether its events set a cursor.
-    static var serial = 0
-    static var onSet: ((NSCursor) -> Void)?
-    private static var installed = false
+    private(set) var serial = 0
 
-    static func install() {
-        guard !installed, let original = class_getInstanceMethod(NSCursor.self, #selector(NSCursor.set)) else { return }
-        installed = true
+    init() {
+        guard let original = class_getInstanceMethod(NSCursor.self, #selector(NSCursor.set)) else { return }
         typealias SetFunction = @convention(c) (NSCursor, Selector) -> Void
         let originalImplementation = unsafeBitCast(method_getImplementation(original), to: SetFunction.self)
-        let block: @convention(block) (NSCursor) -> Void = { cursor in
+        let block: @convention(block) (NSCursor) -> Void = { [weak self] cursor in
             originalImplementation(cursor, #selector(NSCursor.set))
             guard Thread.isMainThread else { return }
             // main-proof: checked on the line above (AppKit sets cursors on the main thread; another thread is ignored)
             MainActor.assumeIsolated {
-                last = cursor
-                serial &+= 1
-                onSet?(cursor)
+                self?.last = cursor
+                self?.serial &+= 1
             }
         }
         method_setImplementation(original, imp_implementationWithBlock(block))

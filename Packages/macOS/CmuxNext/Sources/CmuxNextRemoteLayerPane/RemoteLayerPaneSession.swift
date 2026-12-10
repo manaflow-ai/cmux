@@ -3,6 +3,7 @@ import CmuxNextWakeups
 import CmuxRemoteLayerWire
 import Darwin
 import Observation
+import Synchronization
 
 /// One any-content pane's helper: it starts (or reaches) the helper, keeps the socket to it, and turns what happens to
 /// the helper into the pane's states. A helper is another process, so nothing it does reaches cmux's own: a crash is an
@@ -56,11 +57,11 @@ public final class RemoteLayerPaneSession {
     private let clock: any Clock<Duration>
     private let hangTimer: DemandTimer
     /// The input sequence the armed hang check waits for (nil: none armed).
-    private var hangWaitsFor: UInt64?
-    /// Helpers sent `quit`, each killed when its grace ends unless it exited first.
-    private var quitting: [pid_t: DemandTimer] = [:]
+    @ObservationIgnored private var hangWaitsFor: UInt64?
+    /// The running helper's end, which its exit watcher marks (pid 0: none).
+    @ObservationIgnored private var ending: RemoteLayerHelperEnding?
     private var helloSent = false
-    private var launching: Task<Void, Never>?
+    @ObservationIgnored private var launching: Task<Void, Never>?
 
     public init(source: RemoteLayerHelperSource?, restored: Bool = false,
                 launcher: any RemoteLayerHelperLaunching = RemoteLayerHelperLauncher(),
@@ -130,12 +131,12 @@ public final class RemoteLayerPaneSession {
             guard let self, self.generation == generation else { return }
             self.channelClosed(reason)
         })
-        let exited = handle.pid
+        let ending = RemoteLayerHelperEnding(pid: handle.pid)
+        self.ending = ending
         launcher.watchExit(of: handle.pid) { exit in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.quitting.removeValue(forKey: exited)?.cancel()
-                guard self.generation == generation else { return }
+            ending.markEnded()
+            MainDelivery().run { [weak self] in
+                guard let self, self.generation == generation else { return }
                 self.helperEnded(exit)
             }
         }
@@ -171,16 +172,16 @@ public final class RemoteLayerPaneSession {
             channel.close()
         }
         channel = nil
-        if pid > 0 {
-            // The helper got `quit`; one that ignores it has a moment, then is killed. Its exit is reaped by the watcher.
-            let ending = pid
+        if pid > 0, let ending {
+            // The helper got `quit`; one that ignores it has a moment, then is killed, even when the pane is gone by
+            // then (the timer keeps itself until it fires). One that exited is reaped and never signalled.
             let grace = DemandTimer(owner: "remote-layer.quit-grace", clock: clock)
-            quitting[ending] = grace
-            grace.schedule(after: Self.quitGrace) { @MainActor [weak self] in
-                guard self?.quitting.removeValue(forKey: ending) != nil else { return }
-                Darwin.kill(ending, SIGKILL)
+            grace.schedule(after: Self.quitGrace) { [grace] in
+                _ = grace
+                ending.killUnlessEnded()
             }
         }
+        ending = nil
         pid = 0
         helloSent = false
         sentSeq = 0
@@ -353,5 +354,27 @@ public final class RemoteLayerPaneSession {
                 "cursor": view.cursorName, "ax_nodes": view.accessibility.count, "focused": view.window?.firstResponder === view,
                 "size": [view.bounds.width, view.bounds.height], "scale": view.window?.backingScaleFactor ?? 0,
                 "dark": view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua]
+    }
+}
+
+/// One started helper's end: its exit watcher marks it, so a late kill never signals a pid the system reused.
+final class RemoteLayerHelperEnding: Sendable {
+    let pid: pid_t
+    private let ended = Mutex(false)
+
+    init(pid: pid_t) {
+        self.pid = pid
+    }
+
+    func markEnded() {
+        ended.withLock { $0 = true }
+    }
+
+    /// SIGKILL, unless the helper already exited. The watcher marks the end right after it reaps the pid, so the
+    /// only gap is those few instructions; macOS hands out pids in increasing order, so the pid is not reused in it.
+    func killUnlessEnded() {
+        ended.withLock { ended in
+            if !ended, pid > 0 { Darwin.kill(pid, SIGKILL) }
+        }
     }
 }
