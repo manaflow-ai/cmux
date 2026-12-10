@@ -302,7 +302,8 @@ class PythonAndShellSiteTests(Scratch):
         self.assertIn("CalledProcessError", broken.stderr)
         self.assertNotIn("stale Cargo.lock", broken.stderr)
 
-    # Site 2: "FAST-TIER FAIL build:crate: the tests do not build".
+    # Site 2: "FAST-TIER FAIL build:crate core: the tests do not build" (one build per cargo package since #49898,
+    # named "{path} {package}").
     def test_fast_tier(self) -> None:
         root = self.tmp / "root"
         (root / "crate").mkdir(parents=True)
@@ -319,12 +320,12 @@ class PythonAndShellSiteTests(Scratch):
                 out = stale.stdout + stale.stderr
                 self.assertEqual(stale.returncode, 1, out)
                 self.assert_stale_block(out, "crate/Cargo.lock")
-                self.assertIn("FAST-TIER FAIL build:crate: a stale Cargo.lock", out)
+                self.assertIn("FAST-TIER FAIL build:crate core: a stale Cargo.lock", out)
                 self.assertNotIn("the tests do not build", out)
         broken = self.run_site(argv, self.tmp, FAKE_CARGO="broken")
         out = broken.stdout + broken.stderr
         self.assertEqual(broken.returncode, 1)
-        self.assertIn("FAST-TIER FAIL build:crate: the tests do not build", out)
+        self.assertIn("FAST-TIER FAIL build:crate core: the tests do not build", out)
         self.assertNotIn("stale Cargo.lock", out)
 
     # Site 3: "left: cargo clippy --fix could not build a (see the job log)".
