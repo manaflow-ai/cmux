@@ -183,6 +183,23 @@ async fn work_outside_an_acpmux_turn_is_refused_as_busy() {
     assert!(closed(&s));
 }
 
+/// A hand-off to a terminal with the person's word that background work may end
+/// (`release_to_watch.rs`, `stopsBackground`) is held by everything but that work: a process the
+/// harness runs in the background alone does not hold it, a turn still does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn background_work_alone_does_not_hold_a_hand_off_that_may_end_it() {
+    let (hub, s) = chat().await;
+    assert_eq!(hub.busy_with(&s), None);
+    // A shell the harness runs in the background (`processes.rs`).
+    let update = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "own", "update": {"sessionUpdate": "background_task_update", "toolCallId": "bg", "taskId": "bg", "state": "running", "command": "serve"}}});
+    let rec = hub.append(&s, "in", "background_task_update", update);
+    hub.note_process(&s, &rec, None);
+    assert_eq!(hub.busy_with(&s), Some("process"));
+    assert_eq!(hub.busy_beyond_background(&s), None);
+    s.harness_turn.store(true, Ordering::SeqCst);
+    assert_eq!(hub.busy_beyond_background(&s), Some("turn"));
+}
+
 /// A chat flagged unstored whose conversation Claude did store after all stops: the conditional
 /// stop confirms the store itself. Red on the base: only the idle pass cleared the flags, and only
 /// for a session with a live child, so an unloaded chat refused every `--if-idle` stop as

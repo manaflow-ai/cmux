@@ -9,7 +9,7 @@ import Testing
 @Suite struct ReviewDemoContentTests {
     private func signedOutStore() -> AppStore {
         let defaults = UserDefaults(suiteName: "review-demo-\(UUID())") ?? .standard
-        let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: TabMemory(defaults: defaults))
+        let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
         store.resetForSignOut(defaults: defaults)
         return store
     }
@@ -24,6 +24,18 @@ import Testing
         let macs = store.teams.flatMap(\.macs)
         #expect(macs.map(\.id) == [AppStore.reviewDemoMacID])
         #expect(macs.allSatisfy { $0.isOnline })
+    }
+
+    /// Home waits for no Mac list in the demo space (it would say "Loading conversations…"
+    /// forever), and only the demo space says so: a live account's own space does not.
+    @Test func onlyTheDemoSpaceSaysNoMacListIsComing() {
+        let store = signedOutStore()
+        #expect(!store.showsReviewDemo)
+        store.loadReviewDemo()
+        #expect(store.showsReviewDemo)
+        store.teams = [Team(id: "personal-live", name: "Personal", macs: [MacDevice(id: "mac-1", name: "Mac", isOnline: true)])]
+        store.activeTeamID = "personal-live"
+        #expect(!store.showsReviewDemo)
     }
 
     @Test func everyWorkspaceIsOnTheDemoMacWithTerminalsAndPages() {

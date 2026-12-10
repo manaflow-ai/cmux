@@ -2,6 +2,7 @@
 //! no read answers the turn before the send. A child of `tests`, so its fakes and helpers are in scope.
 
 use super::*;
+use crate::cli::cloud_start_chat::wait_script::SENT_START_SECONDS;
 
 /// `cmux chat send` to `sess-1` on `vm-1`, as `send_existing` asks it.
 fn existing(wait: bool) -> Request {
@@ -70,7 +71,7 @@ fn a_send_that_waits_answers_its_turn_from_the_send_s_own_exec() {
     let at = |needle: &str| sent.find(needle).unwrap_or_else(|| panic!("{needle} in {sent}"));
     assert!(at("echo @@before") < at("acp send --no-wait sess-1 -"));
     assert!(at("acp send --no-wait sess-1 -") < at("acp ls --live"));
-    assert!(at("acp ls --live") < at("acp wait sess-1 --timeout \"$s\" --until running"));
+    assert!(at("acp ls --live") < at("acp wait sess-1 --timeout \"$f\" --until running"));
     assert!(at("--until running") < at("acp wait sess-1 --timeout \"$s\" >/dev/null"));
     assert!(
         sent.contains("if [ \"$x\" = 0 ] && [ \"$s\" -ge 1 ]; then"),
@@ -136,7 +137,8 @@ fn a_slow_send_leaves_its_exec_s_wait_only_what_is_left_of_the_slice() {
     let sent = script(&fake.ran[0]).to_owned();
 
     let (log, stdout) = run_send_exec(&sent, 4);
-    assert!(log.contains("acp wait sess-1 --timeout 16 --until running"), "{log}{stdout}");
+    // Its start wait is bounded ([`SENT_START_SECONDS`]), its end wait gets the rest.
+    assert!(log.contains("acp wait sess-1 --timeout 3 --until running"), "{log}{stdout}");
     assert!(log.contains("acp wait sess-1 --timeout 16\n"), "{log}");
     assert!(stdout.contains("@@wait 0"), "{stdout}");
 
@@ -144,6 +146,85 @@ fn a_slow_send_leaves_its_exec_s_wait_only_what_is_left_of_the_slice() {
     assert!(log.contains("acp send --no-wait sess-1 -"), "{log}");
     assert!(!log.contains("acp wait"), "no wait once the slice is spent: {log}");
     assert!(stdout.contains("@@exit 0") && !stdout.contains("@@wait"), "{stdout}");
+}
+
+/// Runs a send's exec `script` in `sh` against a stand-in machine whose sent turn is refused before its agent starts
+/// (`turn_error` -32000, then a failed `turn_result`, as `fail_unstarted_turn` records them): its history shows the
+/// failed turn from its `failed_from`th read on (the first is the one before the send), and its
+/// `acp wait --until running` blocks its whole `--timeout`, as the machine's does for a chat that reads
+/// `disconnected` with no turn. Answers the stdout and the wall time.
+#[cfg(unix)]
+fn run_refused_send_exec(script: &str, failed_from: u32) -> (String, Duration) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().display().to_string();
+    let bin = dir.path().join("bin");
+    let guest_bin = dir.path().join("home/.cmux/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&guest_bin).unwrap();
+    std::fs::write(dir.path().join("reads"), "0\n").unwrap();
+    let cmux_tui = format!(
+        "#!/bin/sh\n\
+         case \"$2\" in\n\
+         send) cat >/dev/null; echo d-2 ;;\n\
+         history) n=$(( $(cat '{root}/reads') + 1 )); echo $n > '{root}/reads'\n\
+           if [ $n -ge {failed_from} ]; then\n\
+             echo '{{\"turns\":[{{\"seq\":5,\"status\":\"failed\",\"endedAt\":12,\"errorText\":\"the agent could not start: its sandbox refused the folder (-32000)\"}}]}}'\n\
+           else echo '{{\"turns\":[{{\"seq\":3,\"status\":\"completed\",\"endedAt\":9}}]}}'; fi ;;\n\
+         wait) case \"$*\" in *--until*) sleep \"$5\"; exit 3 ;; esac ;;\n\
+         last) echo '{{\"sessionId\":\"sess-1\",\"replies\":[\"old\"]}}' ;;\n\
+         ls) echo '[]' ;;\n\
+         esac\n"
+    );
+    let tools = [
+        (guest_bin.join("cmux-tui"), cmux_tui),
+        (bin.join("timeout"), "#!/bin/sh\nshift\nexec \"$@\"\n".to_owned()),
+    ];
+    for (path, body) in tools {
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let began = std::time::Instant::now();
+    let ran = cmux_process::Command::new("sh")
+        .arg("-c")
+        .arg(script)
+        .env("HOME", dir.path().join("home"))
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    (String::from_utf8_lossy(&ran.stdout).into_owned(), began.elapsed())
+}
+
+/// A turn refused before its agent starts (2026-12-04: a chat just moved to Cloud whose keeper refused its
+/// sandbox) ends 0 to 0.1 s after the send, before the send's own start wait subscribes, and that wait blocked its
+/// whole slice (23.4 s) on a turn that had already failed. The send's exec now answers the failure at once when its
+/// history read shows it, and within [`SENT_START_SECONDS`] when it fails between that read and the wait; either
+/// way `cmux chat send --wait` ends with the turn's own error and exit 1.
+#[cfg(unix)]
+#[test]
+fn a_turn_refused_before_its_agent_starts_ends_the_send_s_wait_with_its_error() {
+    let mut fake = Fake::new(vec![exec_out(&format!("{SENT}{STARTED}{ENDED}"))]);
+    let Outcome::Done(_) = send_to(&mut fake, &existing(true), "vm-1", "sess-1") else {
+        panic!("{:?}", fake.ran)
+    };
+    let sent = script(&fake.ran[0]).to_owned();
+    // Read 1 is before the send, 2 the start wait's history check, 3 the end wait's `@@history`.
+    let bounded = [(2, Duration::from_secs(2)), (3, Duration::from_secs(SENT_START_SECONDS + 2))];
+    for (failed_from, bound) in bounded {
+        let (stdout, took) = run_refused_send_exec(&sent, failed_from);
+        assert!(took < bound, "failed from read {failed_from}: answered in {took:?}: {stdout}");
+        let mut fake = Fake::new(vec![exec_out(&stdout)]);
+        let Outcome::Failed { error, exit } = send_to(&mut fake, &existing(true), "vm-1", "sess-1")
+        else {
+            panic!("failed from read {failed_from}: {stdout}")
+        };
+        assert_eq!(exit, 1, "{error}");
+        assert_eq!(error["code"], "chat.turn_failed", "{error}");
+        let message = error["message"].as_str().unwrap_or_default();
+        assert!(message.contains("(-32000)"), "the turn's own error: {error}");
+        assert_eq!(fake.ran.len(), 1, "one Cloud round trip: {:?}", fake.ran);
+    }
 }
 
 /// A send's exec that skipped its wait (no time left of its slice) answers no wait sections: the turn is read by the

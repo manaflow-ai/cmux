@@ -82,7 +82,7 @@ const ROUTE_SIGNED_OUT: &str = "unexpected status 503 Service Unavailable: refre
 
 #[test]
 fn a_route_whose_account_is_signed_out_never_reads_as_capacity() {
-    // Leo, 2026-11-30: "you are \"waiting for capacity\" FOR FUCKING NOTHING".
+    // Leo, 2026-11-30: "you are \"waiting for capacity\" FOR NOTHING".
     let waiting = json!({"retry": {"attempt": 3, "of": 4, "reason": "transport", "nextAt": 1_795_560_060_000_u64,
         "promptId": "p", "turnId": "t"}, "lastTurn": {"status": "failed", "errorText": ROUTE_SIGNED_OUT}});
     assert_eq!(

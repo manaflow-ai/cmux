@@ -4,23 +4,18 @@
 //! daemon is started with (`<current exe> <prefix…> daemon run`).
 
 use crate::cli::command::{Cli, Command, aliases, flatten};
-use crate::cli::errors;
+use crate::cli::command_daemon::DaemonRunArgs;
 #[cfg(test)]
 use crate::cli::one_shot::ONE_SHOT_WORKERS;
 use crate::cli::one_shot::{one_shot_kind, workers_for};
 use crate::cli::run::run_client;
 use crate::daemon::{DaemonOptions, connect};
+use crate::errors;
 use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches, Subcommand};
 use std::ffi::OsString;
 
 static ORIGINAL_ARGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-static PROGRAM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-/// The command the caller used, for follow-up commands printed by the CLI.
-pub(crate) fn program() -> &'static str {
-    PROGRAM.get().map_or("acpmux", String::as_str)
-}
 
 /// The engine arguments, with the executable or cmux scope removed.
 pub(crate) fn original_args() -> Option<&'static [String]> {
@@ -151,6 +146,10 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if let Some(run) = crate::mcp_pool::subcommand(&args) {
         return run;
     }
+    // A Codex chat's relay to its shared app-server, and that server's keeper (`codex_pool.rs`).
+    if let Some(run) = crate::codex_pool::subcommand(&args) {
+        return run;
+    }
     // `acpmux collate stats|install` (`collate.rs`): no daemon, no runtime. A collate shim's own
     // call comes in as `run-vm --shim collate-PROGRAM` (below), whose exit the shell reads.
     if args.first().is_some_and(|a| a == crate::collate::SUBCOMMAND) {
@@ -161,6 +160,12 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     // Claude Code's PreToolUse hook for background shells (`bg_hook.rs`).
     if args.first().is_some_and(|a| a == crate::bg_hook::HOOK_ARG) {
         return crate::bg_hook::main(args.get(1).map(std::path::PathBuf::from));
+    }
+    // The census of subagent stops misread as the person's (`stop_note.rs`).
+    if args.first().is_some_and(|a| a == crate::stop_note::CENSUS_ARG) {
+        let rest: Vec<String> =
+            args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        return crate::stop_note::census_main(&rest);
     }
     // A parked wait (`parked_wait.rs`): one `sleep` handed to the platform, no CLI.
     if args.first().is_some_and(|a| a == crate::parked_wait::ARG) {
@@ -377,7 +382,7 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
         .filter(|a| aliases::TAIL.contains(a))
         .map(str::to_owned);
     // clap keeps command names as `&'static str`; one per process.
-    let name = PROGRAM.get_or_init(|| invocation.display_name.clone()).as_str();
+    let name = crate::program_name::set(&invocation.display_name);
     let build_grammar = |front_door| {
         crate::cli::help_examples::attach(Cli::command(), front_door).name(name).bin_name(name)
     };
@@ -476,7 +481,7 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         Some(Command::DaemonEnroll { person_key_fd }) => {
             let status = crate::daemon::provision::enroll_running(person_key_fd).await?;
             if json_out {
-                crate::cli::output::print_json(&status);
+                crate::output::print_json(&status);
             } else {
                 println!(
                     "enrolled: personKey {} personInstance {}",
@@ -495,20 +500,23 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             crate::tui_entry::run(client, None).await
         }
         Some(Command::DaemonRun {
-            listen,
-            token,
-            insecure_network_listen,
-            memory,
-            log,
-            ready_fd,
-            person_key_fd,
-            allow_dev_origin,
-            dev,
-            take_over,
-            handoff_lock_fd,
-            handoff_unix_fd,
-            handoff_ws_fd,
-            handoff_count,
+            args:
+                DaemonRunArgs {
+                    listen,
+                    token,
+                    insecure_network_listen,
+                    memory,
+                    log,
+                    ready_fd,
+                    person_key_fd,
+                    allow_dev_origin,
+                    dev,
+                    take_over,
+                    handoff_lock_fd,
+                    handoff_unix_fd,
+                    handoff_ws_fd,
+                    handoff_count,
+                },
         }) => {
             // Any of them: this start is a restart's exec in place (`daemon/handoff.rs`).
             let handoff = (handoff_lock_fd.is_some()
@@ -605,14 +613,14 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 // A supervised owner (`--take-over`) exits 1 instead: the unit restarts it
                 // (`Restart=always`) until the home is its own, never leaving the unit failed.
                 if !take_over && error.to_string().starts_with("another acpmux daemon holds ") {
-                    let error: anyhow::Error = crate::cli::errors::AppError::new(
-                        crate::cli::errors::Code::Runtime,
+                    let error: anyhow::Error = crate::errors::AppError::new(
+                        crate::errors::Code::Runtime,
                         "daemon_lock_held",
                         error.to_string(),
                     )
                     .with_exit(75)
                     .into();
-                    crate::cli::errors::exit_with(&error, false);
+                    crate::errors::exit_with(&error, false);
                 }
                 return Err(error);
             }
@@ -692,6 +700,14 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Err(e) => errors::exit_with(&e, json_out),
             }
         }
+        // This Mac's read grants, read and narrowed in place; no daemon.
+        Some(Command::Mac(cmd)) => {
+            let json_out = cli.json;
+            match crate::cli::mac_read_grants::run(cmd, json_out) {
+                Ok(()) => Ok(()),
+                Err(e) => errors::exit_with(&e, json_out),
+            }
+        }
         Some(Command::ForkRun(cmd)) => {
             let json_out = cli.json;
             match crate::cli::fork_run::run(cmd, json_out).await {
@@ -708,7 +724,7 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         }
         Some(Command::Resolve { query }) => {
             let json_out = cli.json;
-            match crate::cli::resolve::run(query, json_out).await {
+            match crate::resolve::run(query, json_out).await {
                 Ok(()) => Ok(()),
                 Err(e) => errors::exit_with(&e, json_out),
             }

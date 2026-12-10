@@ -41,7 +41,7 @@ struct WorkspaceTabAccessory: View {
                 // bottom, where an agent tab has its composer (Aziz, 2026-11-24), in the old
                 // bottom bar's row: ‹ › and the Keyboard toggle beside it (I30).
                 BrowserBottomRow(tab: source.kitTab(tab, in: workspace),
-                                 streamed: source.browser(tab) as? StreamedBrowserModel,
+                                 streamed: source.streamedPage(tab),
                                  onBack: { source.goBackInPage(tabID) }, onForward: { source.goForward(tabID) },
                                  onAddress: { context.beginAddressEditing() },
                                  onMenu: { context.openPageMenu(from: $0) }, onReload: { source.reloadOrStop(tabID) },

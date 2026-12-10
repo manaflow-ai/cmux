@@ -30,6 +30,22 @@ pub struct Proc {
     pub command: String,
 }
 
+/// Whether `pid` is `ancestor` or runs below it in process table `procs`.
+fn descends(pid: u32, ancestor: u32, procs: &[Proc]) -> bool {
+    let mut at = pid;
+    // A process table has no loop; the bound keeps a torn read of one from spinning.
+    for _ in 0..64 {
+        if at == ancestor {
+            return true;
+        }
+        match procs.iter().find(|p| p.pid == at) {
+            Some(p) if p.ppid > 1 => at = p.ppid,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// How a session is open elsewhere.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LiveUse {
@@ -42,6 +58,16 @@ pub enum LiveUse {
 }
 
 impl LiveUse {
+    /// Whether this use is surely another process than `pid`: it names a process that is not
+    /// `pid`, its wrapper or its child. A use that names no process (a writer lock) may be
+    /// `pid`'s own, so it is not.
+    pub fn is_other_than(&self, pid: u32, procs: &[Proc]) -> bool {
+        let (Self::Process { pid: holder, .. } | Self::Registered { pid: holder }) = self else {
+            return false;
+        };
+        !(descends(*holder, pid, procs) || descends(pid, *holder, procs))
+    }
+
     /// The refusal's message: what holds the chat, and the ways on.
     pub fn refusal(&self, family: &str, id: &str) -> String {
         let ways = if family == "claude" {
@@ -116,19 +142,31 @@ pub(crate) fn registered_runs(pid: u32, started_at_ms: Option<u64>) -> bool {
 }
 
 #[cfg(unix)]
-fn pid_exists(pid: u32) -> bool {
+pub(crate) fn pid_exists(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
     if pid <= 1 {
         return false;
     }
-    // SAFETY: signal 0 only checks that the pid exists; nothing is sent.
-    let sent = unsafe { libc::kill(pid, 0) } == 0;
-    sent || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    cmux_process::pid::alive(pid)
 }
 
 #[cfg(not(unix))]
-fn pid_exists(_pid: u32) -> bool {
+pub(crate) fn pid_exists(_pid: u32) -> bool {
     false
+}
+
+/// The session of `pid` (the processes of one terminal, or of one detached command); None when
+/// it cannot be read (no such process).
+#[cfg(unix)]
+pub(crate) fn process_session(pid: u32) -> Option<u32> {
+    let pid = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 1)?;
+    // SAFETY: getsid only reads the process table.
+    u32::try_from(unsafe { libc::getsid(pid) }).ok()
+}
+
+#[cfg(not(unix))]
+pub(crate) fn process_session(_pid: u32) -> Option<u32> {
+    None
 }
 
 /// When `pid` started, in milliseconds since the epoch (macOS).
@@ -264,6 +302,16 @@ pub fn named_use(id: &str, procs: &[Proc]) -> Option<LiveUse> {
     Some(LiveUse::Process { pid: p.pid, command })
 }
 
+/// How `family` conversation `id` is open outside acpmux, if it is: by the holder its harness
+/// records in store `root` ([`holder`]), or for a family that records none (OpenCode,
+/// Antigravity) by a process that names the conversation ([`named_use`]).
+pub fn live_use(family: &str, id: &str, root: &Path) -> Option<LiveUse> {
+    match family {
+        "opencode" | "antigravity" => named_use(id, &processes()),
+        _ => holder(family, id, root),
+    }
+}
+
 /// An agent host of this acpmux home (`agent_host::HostRecord`): the acpmux
 /// session it runs, its pid and its harness's pid.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -310,7 +358,7 @@ fn is_wrapper_shell(command: &str) -> bool {
 }
 
 /// Every pid in the subtree of a process whose executable is `acpmux`.
-fn acpmux_tree(procs: &[Proc]) -> HashSet<u32> {
+pub(crate) fn acpmux_tree(procs: &[Proc]) -> HashSet<u32> {
     let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
     for p in procs {
         children.entry(p.ppid).or_default().push(p.pid);

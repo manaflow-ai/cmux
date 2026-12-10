@@ -3,7 +3,7 @@ import CmuxNextDesign
 
 /// A toast at the bottom of the page that offers to bring the person's cookies over from another
 /// browser: the browser's icon and one line, then Never for Chrome, Not now and Import (Leo 2026-11-08:
-/// "i dont like this. 1. looks bad. 2. not glass. 3. talks about too much irrelevant shit"). The line is in
+/// "i dont like this. 1. looks bad. 2. not glass. 3. talks about too much irrelevant stuff"). The line is in
 /// the title's weight (Lawrence 2026-11-09); the answers are the window toasts' own buttons: Never for Chrome
 /// quiet text, Not now on a faint fill and Import filled with the accent. They take the first click (the card's
 /// window is never key) and light under the pointer, as every toast's do.

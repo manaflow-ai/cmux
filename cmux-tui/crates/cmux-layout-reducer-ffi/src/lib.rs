@@ -413,12 +413,6 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&cmux_bookmarks_core::preview::respond(request))
                     .map_err(|_| ERR_INVALID)?
             }
-            b"cloud_agent_check" => {
-                use cmux_cloud_start_core::agent_check;
-                let request: agent_check::Request =
-                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&agent_check::check(&request)).map_err(|_| ERR_INVALID)?
-            }
             b"cloud_capability_header" => {
                 use cmux_cloud_start_core::capability;
                 let request: capability::HeaderRequest =
@@ -440,24 +434,9 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&approval_answer::next_remembered(&request))
                     .map_err(|_| ERR_INVALID)?
             }
-            // Settings → Cloud → Spending's overage save: the next session call to make, or the outcome
-            // (cmux-cloud-start-core spending_write; cmux-api `usage.cap.set {overage_usd}`).
-            b"cloud_spending_set_next" => {
-                use cmux_cloud_start_core::spending_write;
-                let request: spending_write::Request =
-                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&spending_write::next(&request)).map_err(|_| ERR_INVALID)?
-            }
             b"cloud_capability_drop" => {
                 cmux_cloud_start_core::capability::forget();
                 b"{}".to_vec()
-            }
-            b"cloud_one_pane" => {
-                use cmux_cloud_start_core::one_pane;
-                let request: one_pane::Request =
-                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&serde_json::json!({ "shown": one_pane::shown(&request) }))
-                    .map_err(|_| ERR_INVALID)?
             }
             b"cloud_start_refusal" => {
                 #[derive(serde::Deserialize)]
@@ -483,37 +462,6 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 });
                 serde_json::to_vec(&serde_json::json!({ "refusal": refusal }))
                     .map_err(|_| ERR_INVALID)?
-            }
-            b"cloud_ask_answer" => {
-                use cmux_cloud_start_core::ask;
-                #[derive(serde::Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct Request {
-                    #[serde(default)]
-                    origin: Option<String>,
-                    #[serde(default)]
-                    agent_session: Option<String>,
-                    delegated: bool,
-                    selection: String,
-                }
-                let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                let caller =
-                    ask::caller(request.origin.as_deref(), request.agent_session.as_deref());
-                let choice = ask::choice(&request.selection);
-                let verdict = choice.map(|choice| ask::answer(caller, request.delegated, choice));
-                serde_json::to_vec(&serde_json::json!({
-                    "caller": caller, "choice": choice, "verdict": verdict,
-                }))
-                .map_err(|_| ERR_INVALID)?
-            }
-            b"cloud_ask_first" => {
-                #[derive(serde::Deserialize)]
-                struct Request {
-                    delegated: bool,
-                }
-                let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                let asks = cmux_cloud_start_core::ask::agent_asks_first(request.delegated);
-                serde_json::to_vec(&serde_json::json!({ "asks": asks })).map_err(|_| ERR_INVALID)?
             }
             b"cloud_start_account_text" => {
                 #[derive(serde::Deserialize)]
@@ -546,21 +494,6 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 serde_json::to_vec(&cmux_cloud_start_core::recover::pane_step(&failure))
                     .map_err(|_| ERR_INVALID)?
-            }
-            b"cloud_start_pane_surface" => {
-                #[derive(serde::Deserialize)]
-                struct Request {
-                    #[serde(default)]
-                    code: String,
-                    #[serde(default)]
-                    message: String,
-                }
-                let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_cloud_start_core::surface::surface(
-                    &request.code,
-                    &request.message,
-                ))
-                .map_err(|_| ERR_INVALID)?
             }
             b"cloud_start_list_wait" => {
                 #[derive(serde::Deserialize)]

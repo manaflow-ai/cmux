@@ -117,7 +117,7 @@ public final class CmuxToastView: NSView {
         // undo) draws the shared hover surface (``HoverSurfaceLook``), solid by default, and fits its text to it.
         let hover = Self.hoverLook(for: look)
         hoverLook = hover
-        // glass-opaque-allow: the Solid style is a look the person picks in the Toast Playground on purpose, and the hover surface's solid looks are the default Leo named (2026-11-24 "wack ass glass").
+        // glass-opaque-allow: the Solid style is a look the person picks in the Toast Playground on purpose, and the hover surface's solid looks are the default Leo named (2026-11-24 "wack bad glass").
         self.reduceTransparency = style.look.solid || hover != nil ? .alwaysOpaque : reduceTransparency
         self.tuning = tuning
         geometry = Self.geometry(look: look, tuning: tuning)

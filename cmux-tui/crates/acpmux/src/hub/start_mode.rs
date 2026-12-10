@@ -1122,6 +1122,22 @@ impl Hub {
             })
     }
 
+    /// Every chat in this daemon by its harness, newest first: one walk of the chats for a whole
+    /// `_acpmux/harnesses` reply. `reported_options` walked, locked and sorted all of them once per
+    /// harness (29 harnesses: 80-107 ms per reply on the nightly 4776397360201).
+    pub(super) fn sessions_by_harness(&self) -> HashMap<String, Vec<Arc<Session>>> {
+        #[cfg(test)]
+        super::harness_view::SESSION_WALKS.with(|w| w.set(w.get() + 1));
+        let all: Vec<Arc<Session>> =
+            self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+        let mut by: HashMap<String, Vec<Arc<Session>>> = HashMap::new();
+        for s in newest_first(all) {
+            let harness = s.meta.lock().unwrap_or_else(|e| e.into_inner()).harness.clone();
+            by.entry(harness).or_default().push(s);
+        }
+        by
+    }
+
     /// What harness profile `agent`'s chats report about the choices a new chat has, for a
     /// `_acpmux/harnesses` row's `reported`: its modes (`id`, `name`, `description`) and its
     /// config options (`session/set_config_option`: effort, fast mode, the agent's own), from
@@ -1129,14 +1145,13 @@ impl Hub {
     /// `session/new` answered (`probed_choices`), else acpmux's own Claude backend's modes. A client draws a new chat's Mode and option pickers from it before any chat of
     /// that agent is open (the phone's New Task). Definitions only: a chat's current values
     /// stay with that chat. None when nothing is known.
-    pub(super) fn reported_options(&self, agent: &str, profile: &HarnessProfile) -> Option<Value> {
-        let all: Vec<Arc<Session>> =
-            self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
-        let of_agent: Vec<Arc<Session>> = all
-            .into_iter()
-            .filter(|s| s.meta.lock().unwrap_or_else(|e| e.into_inner()).harness == agent)
-            .collect();
-        let newest = newest_first(of_agent);
+    /// `newest`: `agent`'s chats newest first (`sessions_by_harness`, one walk for a whole reply).
+    pub(super) fn reported_options(
+        &self,
+        newest: &[Arc<Session>],
+        agent: &str,
+        profile: &HarnessProfile,
+    ) -> Option<Value> {
         let mode_row = |m: &Value| -> Option<Value> {
             let id = m.get("id").and_then(Value::as_str)?;
             let mut row = json!({"id": id});

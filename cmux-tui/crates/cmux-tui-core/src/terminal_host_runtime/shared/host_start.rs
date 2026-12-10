@@ -365,8 +365,16 @@ fn publish_pty_frame(host: &HostShared, bytes: &[u8]) -> bool {
     // The daemon's mirror sets the drain's pace (it parses slower than a
     // flood drains): wait for room in its queue before taking any lock, so a
     // resize or a new client never waits behind the mirror.
+    host.smart.successor_hold.wait();
     host.smart.wait_for_owner_room(crate::terminal_host_protocol::HEADER_LEN.saturating_add(count));
-    let _source_order = host.source_order_lock.lock().recover_poison();
+    let mut _source_order = host.source_order_lock.lock().recover_poison();
+    // A successor fence can land between the wait above and this lock: wait
+    // again without the lock so these bytes go to the next owner too.
+    while host.smart.successor_hold.is_held() {
+        drop(_source_order);
+        host.smart.successor_hold.wait();
+        _source_order = host.source_order_lock.lock().recover_poison();
+    }
     host.parser_budget.reserve(count);
     // Publication deliberately precedes parser enqueue. The bounded queue
     // limits memory while letting a fast renderer consume source bytes

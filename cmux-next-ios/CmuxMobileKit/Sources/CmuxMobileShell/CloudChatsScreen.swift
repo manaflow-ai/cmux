@@ -129,8 +129,7 @@ struct CloudChatsScreen: View {
     /// The existing place to pair a Mac: Settings → Devices (its Macs and Scan QR on your Mac).
     private func openDevices() {
         shell.cloudChats = nil
-        shell.tab = .settings
-        shell.settingsPath = [.devices]
+        shell.navigate([.tab(.settings), .settings([.devices])])
     }
 }
 
@@ -166,7 +165,7 @@ struct CloudChatsConnecting: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            CmuxSpinner(label: Text("Connecting to \(machine) through \(mac)…"))
+            CmuxSpinner(label: Text("Connecting to \(machine) through \(mac)…"), role: .connecting)
             // The text is "Up to 40 s" for the first 5 s: no redraw until it counts.
             TimelineView(ElapsedTextSchedule(since: since, quietSeconds: 5)) { context in
                 let elapsed = Int(context.date.timeIntervalSince(since))
@@ -222,14 +221,13 @@ private struct CloudMachineChatsScreen: View {
     var body: some View {
         Group {
             if relay?.isRetired == true {
-                ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
-            } else if let relay, relay.hub.isReady,
-                      CloudChatList.preferredUnavailable(preferredSession, sessions: relay.hub.sessions,
-                                                         listWhole: relay.hub.listWhole, opened: openedPreferred) {
-                // Until the whole list is read (it comes in pages, CMUX-563) an older chat may still be on its way.
-                ContentUnavailableView("Chat unavailable", systemImage: "bubble.left",
-                                       description: Text("This chat is no longer listed on this Cloud machine."))
+                // The account's chats were torn down (sign-out, team change): this screen is
+                // leaving; nothing to draw over the way out.
+                Color.clear
             } else if let relay, relay.hub.isReady {
+                // A chat asked for (a notification, a link) that is not on the machine's list is
+                // not drawn as an "unavailable" card: the list shows, as on the Mac (Aziz,
+                // 2026-12-03: no card like the shell-ended one). It opens if a later page lists it.
                 let listed = CloudChatList.newest(relay.hub.sessions.values, shown: shown)
                 CloudMachineChatsList(
                     rows: listed.rows.map { chat in
@@ -264,7 +262,9 @@ private struct CloudMachineChatsScreen: View {
             if let store = relay?.store(sessionID: sessionID) {
                 AgentChatScreen(store: store)
             } else {
-                ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
+                // The chat left the machine's list: it goes back to the list, as a closed tab
+                // goes on the Mac. No "unavailable" card in its place (Aziz, 2026-12-03).
+                Color.clear.onAppear { selectedSession = nil }
             }
         }
         .task(id: refresh) {

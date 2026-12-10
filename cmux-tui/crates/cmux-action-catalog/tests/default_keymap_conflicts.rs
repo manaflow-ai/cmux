@@ -233,8 +233,8 @@ const TAKEN_ON_PURPOSE: &[(&[&str], &str)] = &[
     ),
     (
         &["cmd+[", "cmd+]"],
-        "a web page's and the Markdown viewer's own Back / Forward; elsewhere cmux consumes them \
-         (ghostty-reserved-keys.json approvedDeviations; Go Back / Forward are Opt-Cmd-, / .)",
+        "a web page's and the Markdown viewer's own Back / Forward; elsewhere cmux unbinds Ghostty's \
+         goto_split there (ghostty-reserved-keys.json approvedDeviations; Go Back / Forward are Opt-Cmd-, / .)",
     ),
     (
         &["ctrl+cmd+[", "ctrl+cmd+]", "shift+cmd+f", "shift+cmd+g", "shift+cmd+t"],
@@ -264,7 +264,8 @@ const TAKEN_ON_PURPOSE: &[(&[&str], &str)] = &[
 
 /// Ghostty's macOS default keybinds that hold Cmd (`Keybinds.init` in `src/config/Config.zig` of
 /// the pinned `ghostty` submodule, cb1ef7091cd), in keybindings.json syntax. A terminal gets these
-/// when cmux's defaults leave the key alone.
+/// when cmux's defaults leave the key alone and cmux does not unbind it (`cmd+[` / `cmd+]` are
+/// unbound in `GhosttyRuntime.cmuxDefaultKeybindLines`).
 #[rustfmt::skip]
 const GHOSTTY_MACOS_DEFAULTS: &[(&str, &str)] = &[
     ("cmd+c", "copy_to_clipboard"), ("cmd+v", "paste_from_clipboard"),
@@ -742,4 +743,22 @@ fn open_in_editor_chord_is_command_j_i() {
         action.surfaces & cmux_action_catalog::KEYBOARD != 0,
         "the chord is not on the keyboard surface"
     );
+}
+
+/// Toggle Right Dock defaults to Option-Command-B (classic's Toggle Right Sidebar key) in the View
+/// menu, with no conflict in the default keymap (cmux#74660).
+#[test]
+fn toggle_right_dock_default_shortcut_is_opt_cmd_b() {
+    let action = cmux_action_catalog::find("window.toggleDockRight").expect("Toggle Right Dock");
+    let shortcut = action.default_shortcut.as_ref().expect("Toggle Right Dock has a default shortcut");
+    assert_eq!(of(shortcut), parse("opt+cmd+b"));
+    assert!(
+        action.surfaces & cmux_action_catalog::KEYBOARD != 0,
+        "Toggle Right Dock is not on the keyboard surface"
+    );
+    assert!(
+        action.surfaces & cmux_action_catalog::MENU != 0,
+        "Toggle Right Dock is not on the menu surface"
+    );
+    assert_eq!(action.main_menu, Some("view"));
 }

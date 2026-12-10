@@ -21,6 +21,28 @@ import Testing
         #expect(summary["meters"] == JSONValue.array([.object(["id": .string("machine_hours"), "limit": .number(7)])]))
     }
 
+    /// `account_usage` is the control plane's answer as it is, fields the app does not know included.
+    @Test func accountUsageRidesAlongUntouched() async throws {
+        let usage: JSONValue = ["version": "v9", "bars": [["kind": "inference_zdr", "used": 1.5, "limit": 8]], "later_field": ["x": 1]]
+        let billing = SettingsBillingUsage(cli: { URL(fileURLWithPath: "/bin/true") }, accountUsage: { usage },
+                                           runCLI: { _, _ in (0, Data((Self.answer + "\n").utf8), Data()) })
+        let summary = try await billing.call(SettingsBillingUsage.summaryOp, params: .null, context: PageCallContext(page: "cmux.settings"))
+        #expect(summary["account_usage"] == usage)
+        #expect(summary["plan_id"]?.stringValue == "next_pro")
+    }
+
+    /// A read that gave nothing (signed out, an older backend, a failure) leaves the field out; the card still shows.
+    @Test func aMissingAccountUsageLeavesTheFieldOut() async throws {
+        let summary = try await provider { _ in nil }
+            .call(SettingsBillingUsage.summaryOp, params: .null, context: PageCallContext(page: "cmux.settings"))
+        #expect(summary["plan_id"]?.stringValue == "next_pro")
+        #expect(summary.objectValue?.keys.contains("account_usage") == false)
+        let plain = JSONValue.object(["plan_id": "next_pro"])
+        #expect(SettingsBillingUsage.with(accountUsage: nil, in: plain) == plain)
+        #expect(SettingsBillingUsage.with(accountUsage: .null, in: plain) == plain)
+        #expect(SettingsBillingUsage.with(accountUsage: "unavailable", in: plain) == plain)
+    }
+
     @Test func noPlanKeepsTheCLIsAnswer() {
         let none = JSONValue.object(["plan_id": .string("free"), "plan_name": .string("free"), "has_plan": .bool(false)])
         #expect(SettingsBillingUsage.named(none) { _ in "cmux NEXT Pro" } == none)

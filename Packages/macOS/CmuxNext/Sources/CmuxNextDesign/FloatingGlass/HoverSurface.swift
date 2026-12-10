@@ -6,7 +6,7 @@ public import CmuxNextDesignTokens
 /// the terminal's selection hint, the closed-tab undo toast).
 ///
 /// Leo 2026-11-24, of the closed-tab toast and the selection hint: "this ui is also there for the closed
-/// recent tab thing and has the same pitfalls (wack ass glass, affected by layout shifts when it shouldnt
+/// recent tab thing and has the same pitfalls (wack bad glass, affected by layout shifts when it shouldnt
 /// be, etc." So these surfaces draw solid by default: the theme's popup surface (``Palette/popupSurface``,
 /// the opaque overlay fill), an edge and a shadow from the elevation tokens, so their text keeps its full
 /// contrast over any terminal. Each surface keeps its own content and motion. The glass they drew before

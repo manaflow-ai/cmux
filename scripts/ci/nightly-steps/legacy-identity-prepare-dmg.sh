@@ -22,6 +22,8 @@ feed_url="${NEXT_FEED_BASE}/appcast-arm64.xml"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName ${NEXT_APP_NAME}" "$info"
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ${NEXT_APP_NAME}" "$info"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${NEXT_BUNDLE_ID}" "$info"
+/usr/libexec/PlistBuddy -c "Set :CrProductDirName ${NEXT_BUNDLE_ID}/Chromium" "$info" >/dev/null 2>&1 \
+  || /usr/libexec/PlistBuddy -c "Add :CrProductDirName string ${NEXT_BUNDLE_ID}/Chromium" "$info"
 url_type_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:1:CFBundleURLName' "$info")"
 [[ "$url_type_name" == *.auth ]] || { echo "expected auth URL type, found $url_type_name" >&2; exit 1; }
 /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:1:CFBundleURLSchemes:0 ${NEXT_URL_SCHEME}" "$info"
@@ -51,7 +53,7 @@ created="$(find next-in -maxdepth 1 -name '*.dmg' -print -quit)"
 hdiutil convert "$created" -quiet -format ULMO -ov -o "next-in/${CHANNEL_DMG_PREFIX}-arm64-${NIGHTLY_BUILD}.dmg"
 rm -f "$created"
 ./scripts/ci/signing-keychain.sh unlock
-./scripts/codesign-retry.sh --force --timestamp --keychain build.keychain \
+./scripts/codesign-retry.sh --force --timestamp --keychain "$(./scripts/ci/signing-keychain.sh name)" \
   --sign "$APPLE_SIGNING_IDENTITY" \
   "next-in/${CHANNEL_DMG_PREFIX}-arm64-${NIGHTLY_BUILD}.dmg"
 /usr/bin/codesign --verify --verbose=2 \

@@ -323,6 +323,26 @@ test("a peer's row is held by its qualified id: the same session id on two machi
   });
 });
 
+test("a field a patch removes is null in the row the page reads, as a whole row says it", () => {
+  // The page lays each change over the summary it holds ({...summary, ...session}): a field only left out of the
+  // row kept its old value there, so a chat that took its conversation back still read as one that views it.
+  const deltas = new ChatDeltas();
+  const whole = { sessionId: SESSION, status: "idle", watching: "antigravity", tags: { held: "terminal" } };
+  deltas.decode({ method: "_acpmux/session_changed", params: { sessionId: SESSION, session: whole, rowSeq: 1 } });
+  const taken = deltas.decode({
+    method: "_acpmux/session_patch",
+    params: { sessionId: SESSION, patch: { watching: null, tags: { held: null } }, rowSeq: 2, baseRowSeq: 1 },
+  }) as Frame;
+  expect(taken.params.session).toEqual({ sessionId: SESSION, status: "idle", watching: null, tags: {} });
+  expect({ ...whole, ...taken.params.session }.watching).toBeNull();
+  // The row held for the next patch has no such field, and a later change does not name it again.
+  const later = deltas.decode({
+    method: "_acpmux/session_patch",
+    params: { sessionId: SESSION, patch: { status: "ready" }, rowSeq: 3, baseRowSeq: 2 },
+  }) as Frame;
+  expect(later.params.session).toEqual({ sessionId: SESSION, status: "ready", tags: {} });
+});
+
 test("applyRowPatch merges, removes on null, splices, and leaves the held row as it was", () => {
   const held = { a: 1, b: { c: 2, d: 3 }, list: [1, 2, 3, 4, 5], same: { x: 1 } };
   const copy = structuredClone(held);

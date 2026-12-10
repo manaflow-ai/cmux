@@ -71,3 +71,35 @@ async fn vm_boundary_is_a_boolean_on_a_peer_guard_only_and_is_stored() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The move probe of 2026-12-04 09:23Z (VM on 7aa2720, #73972 in): the receive's guard said
+/// `vmBoundary` and `guard_session` wrote it, but the import cleared it again, so the chat ran in
+/// bwrap and its first turn failed on the projected folder. The import keeps what its own guard
+/// set, and nothing else.
+#[tokio::test]
+async fn the_import_keeps_the_boundary_its_own_guard_set() {
+    let work = std::env::temp_dir();
+    let guard = |owner: bool, vm_boundary: bool| Guard {
+        control: Control::Peer,
+        roots: vec![work.clone()],
+        owner,
+        vm_boundary,
+    };
+    let at = guard(false, true);
+    assert!(
+        super::super::transfer::kept_vm_boundary(true, Some(&at)),
+        "the guard's boundary stays"
+    );
+    assert!(
+        !super::super::transfer::kept_vm_boundary(false, Some(&at)),
+        "not where guard_session left it off"
+    );
+    let plain = guard(false, false);
+    assert!(
+        !super::super::transfer::kept_vm_boundary(true, Some(&plain)),
+        "a bundle's own flag never counts"
+    );
+    let hub_move = guard(true, true);
+    assert!(!super::super::transfer::kept_vm_boundary(true, Some(&hub_move)));
+    assert!(!super::super::transfer::kept_vm_boundary(true, None), "an unguarded import never");
+}

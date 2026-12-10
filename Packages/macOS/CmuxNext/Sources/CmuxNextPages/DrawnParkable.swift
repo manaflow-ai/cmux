@@ -20,10 +20,18 @@ public protocol DrawnParkable: NSView {
     func shownAfterDrawnPark()
     /// A picture of its last frame, for the switch back once the keeper let it go hidden; nil when none can stand in.
     func drawnPicture() async -> NSImage?
+    /// Where that picture's pixels go in this view (points, origin top-left, y down) when it is a picture of a part
+    /// of the view: a page under the view's own bar. Nil for a picture that starts at the view's top-left.
+    var drawnPictureArea: CGRect? { get }
     /// The picture stands under it until it draws again; the page is clear over it.
     func standOverDrawnPicture()
     /// The picture left.
     func drawnPictureWent()
     /// Runs `run` once the page drew its next frame.
     func afterDrawnFrame(_ run: @escaping @MainActor () -> Void)
+}
+
+extension DrawnParkable {
+    /// A picture from the view's top-left.
+    public var drawnPictureArea: CGRect? { nil }
 }

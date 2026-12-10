@@ -39,8 +39,10 @@ elif name == "unzip":
     target.write_text("#!/usr/bin/env bash\nfixture_tool xcodegen \"$@\"\n")
     target.chmod(0o755)
 elif name == "git":
-    assert args == ["rev-parse", "HEAD"], args
-    print("a" * 40)
+    if args[:1] == ["diff"]:
+        sys.exit(1)  # pair-e2e keeps the Mac app's DerivedData only for a clean tree: the fixture keeps none
+    assert args in (["rev-parse", "HEAD"], ["rev-parse", "--short=8", "HEAD"]), args
+    print("a" * (8 if "--short=8" in args else 40))  # --short=8: pair-e2e's Mac app tag
 elif name == "hostname":
     print("fixture")
 elif name == "sysctl":
@@ -57,6 +59,8 @@ elif name == "ffi":
 elif name == "xcodebuild":
     if args == ["-version"]:
         print("Xcode fixture")
+    elif "-resolvePackageDependencies" in args:
+        print("Resolved source packages")  # swiftpm-binary-module-guard.sh resolves before the build
     else:
         failure = int(os.environ.get("FIXTURE_BUILD_FAILURE", "0"))
         if failure:
@@ -85,6 +89,12 @@ elif name == "xcrun":
     # simctl invocation is a test failure, especially in compile-only mode.
     if args == ["simctl", "list", "-j", "runtimes", "devicetypes"]:
         print("{}")
+    elif args[:2] == ["simctl", "--set"] and args[3:5] == ["create", "cmux-next-ios-sim"]:
+        # The step's iPhone is made in its own set before the build (sim_create), so a creation that cannot
+        # succeed fails in seconds; the cleanup trap then empties that set.
+        print("F1C70000-0000-4000-8000-000000000001")
+    elif args[:2] == ["simctl", "--set"] and args[3:] in (["shutdown", "all"], ["delete", "all"]):
+        pass
     else:
         raise SystemExit("unexpected simulator operation: " + repr(args))
 else:
@@ -112,9 +122,41 @@ elif name == "probe":
     pathlib.Path(args[1]).write_text("{}\n")
 elif name == "store":
     pass
+elif name == "build":
+    # build ROOT RC CMD...: runs the FFI build (on a miss) and writes its exit code to RC.
+    import subprocess
+    rc = subprocess.call(args[2:], cwd=args[0])
+    pathlib.Path(args[1]).write_text(str(rc) + "\n")
 else:
     raise SystemExit("unexpected cache operation: " + name)
 '''
+
+
+# What the entrypoint loads from the repo: `source "$(dirname "${BASH_SOURCE[0]}")/X"` and other script-relative
+# paths, and repo-relative `scripts/...` .sh/.py files it sources or runs. Followed through every sourced .sh file,
+# so a helper a sourced file loads (swiftpm-binary-module-guard.sh -> github-egress-direct.sh) counts too.
+SCRIPT_RELATIVE = re.compile(r'\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)/([\w./-]+\.(?:sh|py))')
+REPO_RELATIVE = re.compile(r'(?<![\w./-])(scripts/[\w./-]+\.(?:sh|py))')
+
+
+def repo_references(start="scripts/ci/cmux-next-ios-sim.sh", source=None):
+    """Repo-relative paths of every file `start` (and what it sources) loads, that exist in this checkout."""
+    found, todo = set(), [(start, source)]
+    while todo:
+        rel, path = todo.pop()
+        text = (path or ROOT / rel).read_text()
+        here = Path(rel).parent
+        for line in text.splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            names = [os.path.normpath(here / m) for m in SCRIPT_RELATIVE.findall(line)]
+            names += REPO_RELATIVE.findall(line)
+            for name in names:
+                if name not in found and (ROOT / name).is_file():
+                    found.add(name)
+                    if name.endswith(".sh"):
+                        todo.append((name, None))
+    return sorted(found)
 
 
 class ReleaseBuildTests(unittest.TestCase):
@@ -135,7 +177,7 @@ class ReleaseBuildTests(unittest.TestCase):
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(CACHE_TOOL)
         (self.script.parent / "lib").mkdir()
-        for lib in ("ios-sim-reduce-motion.sh", "ios-sim-appearance.sh"):
+        for lib in ("ios-sim-reduce-motion.sh", "ios-sim-appearance.sh", "ios-sim-keyboard.sh"):
             shutil.copyfile(SCRIPT.parent / "lib" / lib, self.script.parent / "lib" / lib)
         # The pinned XcodeGen fetch (fetch-xcodegen.sh, #58050) as a double: the fixture's xcodegen, no download.
         (self.script.parent / "fetch-xcodegen.sh").write_text(
@@ -147,6 +189,11 @@ class ReleaseBuildTests(unittest.TestCase):
         (self.script.parent / "ios_sim_runtime.py").write_text(
             "import json, sys\njson.load(sys.stdin)\nprint('fixture-runtime fixture-device')\n"
         )
+        # Every other file the entrypoint loads, as it is in the repo (the doubles above stay doubles).
+        for rel in repo_references(source=SCRIPT):
+            if not (self.root / rel).exists():
+                (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / rel, self.root / rel)
         self.developer = self.root / "developer"
         self.developer.mkdir()
         self.tool = self.root / "tool.py"
@@ -191,7 +238,9 @@ class ReleaseBuildTests(unittest.TestCase):
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def build_call(self):
-        builds = [c for c in self.calls() if c[0] == "xcodebuild" and c[1:] != ["-version"]]
+        # -version and the SwiftPM guard's -resolvePackageDependencies (swiftpm-binary-module-guard.sh) are not builds.
+        builds = [c for c in self.calls() if c[0] == "xcodebuild" and c[1:] != ["-version"]
+                  and "-resolvePackageDependencies" not in c]
         self.assertEqual(len(builds), 1, self.calls())
         return builds[0]
 
@@ -203,6 +252,16 @@ class ReleaseBuildTests(unittest.TestCase):
             for log in logs:
                 self.assertIn(log, archive.namelist())
                 self.assertTrue(archive.read(log))
+
+    def test_the_fixture_holds_every_file_the_script_loads(self):
+        # A helper the entrypoint sources or runs but the fixture lacks fails every route at that line (#3414's
+        # swiftpm-binary-module-guard.sh and ios_sim_enospc.py went missing this way): copy or double them all.
+        refs = repo_references(source=SCRIPT)
+        self.assertIn("scripts/ci/swiftpm-binary-module-guard.sh", refs)
+        self.assertIn("scripts/ci/github-egress-direct.sh", refs)
+        self.assertIn("scripts/ci/ios_sim_enospc.py", refs)
+        missing = [r for r in refs if not (self.root / r).is_file()]
+        self.assertEqual(missing, [])
 
     def test_release_build_is_unsigned_compile_only_with_evidence(self):
         result = self.run_script("release-build")
@@ -239,7 +298,51 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assert_evidence(result, 0, ["ffi.log", "xcodegen.log", "build.log"])
         self.assertTrue(any(c[0] == "ffi" for c in self.calls()))
         cache_ops = [c[1] for c in self.calls() if c[0] == "cache"]
-        self.assertEqual(cache_ops[:4], ["key", "restore", "probe", "store"])
+        self.assertEqual(cache_ops[:5], ["key", "restore", "probe", "build", "store"])
+
+    def test_release_build_sign_adhoc_keeps_the_simulator_entitlements(self):
+        # An unsigned simulator app has no keychain entitlement (-34018): a rig's phone keeps no sign-in or
+        # pairing identity. sign=adhoc signs it with CODE_SIGN_IDENTITY=-, so project.yml's simulator
+        # entitlements are linked in; everything else is the release build's.
+        result = self.run_script("release-build", "sign=adhoc")
+        self.assert_evidence(result, 0, ["ffi.log", "xcodegen.log", "build.log"])
+        command = self.build_call()
+        self.assertEqual(command[command.index("-configuration") + 1], "Release")
+        self.assertIn("CODE_SIGN_IDENTITY=-", command)
+        self.assertNotIn("CODE_SIGNING_ALLOWED=NO", command)
+        self.assertNotIn("CODE_SIGNING_REQUIRED=NO", command)
+        self.assertFalse(any("DEBUG" in arg or "DEMO" in arg for arg in command))
+        self.assertIn("signing: adhoc", (self.out / "SUMMARY.md").read_text())
+        with zipfile.ZipFile(self.out / "evidence.zip") as archive:
+            self.assertIn("CmuxMobileApp-Release-simulator.app.zip", archive.namelist())
+
+    def test_release_refuses_another_signing(self):
+        result = self.run_script("release-build", "sign=apple")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("takes no further arguments but sign=adhoc", result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_release_build_sign_adhoc_keeps_the_simulator_entitlements(self):
+        # An unsigned simulator app has no keychain entitlement (-34018): a rig's phone keeps no sign-in or
+        # pairing identity. sign=adhoc signs it with CODE_SIGN_IDENTITY=-, so project.yml's simulator
+        # entitlements are linked in; everything else is the release build's.
+        result = self.run_script("release-build", "sign=adhoc")
+        self.assert_evidence(result, 0, ["ffi.log", "xcodegen.log", "build.log"])
+        command = self.build_call()
+        self.assertEqual(command[command.index("-configuration") + 1], "Release")
+        self.assertIn("CODE_SIGN_IDENTITY=-", command)
+        self.assertNotIn("CODE_SIGNING_ALLOWED=NO", command)
+        self.assertNotIn("CODE_SIGNING_REQUIRED=NO", command)
+        self.assertFalse(any("DEBUG" in arg or "DEMO" in arg for arg in command))
+        self.assertIn("signing: adhoc", (self.out / "SUMMARY.md").read_text())
+        with zipfile.ZipFile(self.out / "evidence.zip") as archive:
+            self.assertIn("CmuxMobileApp-Release-simulator.app.zip", archive.namelist())
+
+    def test_release_refuses_another_signing(self):
+        result = self.run_script("release-build", "sign=apple")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("takes no further arguments but sign=adhoc", result.stderr)
+        self.assertEqual(self.calls(), [])
 
     def test_release_rejects_extra_arguments_before_any_work(self):
         result = self.run_script("release-build", "ui=SomeSuite")
@@ -392,7 +495,7 @@ class ReduceMotionTests(unittest.TestCase):
         return [c for c in self.calls.read_text().splitlines() if c.endswith(suffix)]
 
     def test_write_then_read_back_inside_the_simulator(self):
-        # A first read of 1: one write, one read, no pause, nothing on stderr (as before the retry).
+        # A first read of 1 that still reads 1 after the settle: one write, two reads, nothing on stderr.
         p = self.bash('v="$(sim_reduce_motion UDID1 /sims)"; echo "value=$v"')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("value=1", p.stdout)
@@ -402,7 +505,26 @@ class ReduceMotionTests(unittest.TestCase):
             "simctl --set /sims " + self.WRITE,
             "simctl --set /sims spawn UDID1 notifyutil -p com.apple.accessibility.reduce.motion.status",
             "simctl --set /sims " + self.READ,
+            "sleep 5",
+            "simctl --set /sims " + self.READ,
         ])
+
+    def test_a_1_the_simulator_resets_after_boot_is_written_again(self):
+        # iOS 27.2 read back 1 at once, then reset the domain a few seconds after boot: the app launched
+        # with isReduceMotionEnabled=false. A 1 that is gone after the settle is a miss; the next write sticks.
+        p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }; echo "value=$v"',
+                      "1\n0\n1\n1")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("value=1", p.stdout)
+        self.assertEqual((len(self.calls_of(self.WRITE)), len(self.calls_of(self.READ))), (2, 4))
+        self.assertEqual(self.calls_of("sleep 5"), ["sleep 5", "sleep 5"])
+        self.assertIn("attempt 1 of 15: ReduceMotionEnabled read back '1, then 0 after 5 s'", p.stderr)
+        self.assertIn("read back 1 on attempt 2 of 15", p.stderr)
+        # A 1 that never stays fails, and says so.
+        self.calls.unlink()
+        p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }', "1\n0\n" * 15)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertIn("last value: '1, then 0 after 5 s'", p.stderr)
 
     def test_a_late_1_passes_after_writing_again(self):
         # A just-made iPhone once read back 0 right after the write. Each attempt writes again,
@@ -412,17 +534,18 @@ class ReduceMotionTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("value=1", p.stdout)
         self.assertEqual(len(self.calls_of(self.WRITE)), 3)
-        self.assertEqual(len(self.calls_of(self.READ)), 3)
+        self.assertEqual(len(self.calls_of(self.READ)), 4)
         self.assertEqual(self.calls_of("sleep 2"), ["sleep 2", "sleep 2"])
+        self.assertEqual(self.calls_of("sleep 5"), ["sleep 5"])
         self.assertIn("read back 1 on attempt 3 of 15", p.stderr)
         # Each attempt that misses says what it read.
         self.assertIn("attempt 1 of 15: ReduceMotionEnabled read back '0'", p.stderr)
         self.assertIn("attempt 2 of 15: ReduceMotionEnabled read back '0'", p.stderr)
         self.assertNotIn("attempt 3 of 15: ReduceMotionEnabled read back", p.stderr)
-        # Each pause is followed by a fresh write, never by a bare re-read.
+        # Each pause between attempts is followed by a fresh write, never by a bare re-read.
         calls = self.calls.read_text().splitlines()
         for i, call in enumerate(calls):
-            if call.startswith("sleep "):
+            if call == "sleep 2":
                 self.assertTrue(calls[i + 1].endswith(self.WRITE), calls)
 
     def test_a_failed_write_is_tried_again_and_named_when_it_never_works(self):
@@ -431,7 +554,7 @@ class ReduceMotionTests(unittest.TestCase):
         p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }; echo "value=$v"',
                       write_fails=2)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual((len(self.calls_of(self.WRITE)), len(self.calls_of(self.READ))), (3, 1))
+        self.assertEqual((len(self.calls_of(self.WRITE)), len(self.calls_of(self.READ))), (3, 2))
         self.assertIn("read back 1 on attempt 3 of 15", p.stderr)
         self.calls.unlink()
         p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }', write_fails=99)

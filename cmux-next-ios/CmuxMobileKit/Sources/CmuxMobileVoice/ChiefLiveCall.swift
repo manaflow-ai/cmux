@@ -85,6 +85,7 @@ public final class ChiefLiveCall {
     ///   caller opens Settings → Chief Calls).
     @discardableResult
     public func start(chief requested: ChiefSession? = nil) -> Bool {
+        #if DEBUG
         if let session, !session.hasEnded {
             if requested.map(isCalling) ?? true {
                 isMinimized = false
@@ -125,6 +126,10 @@ public final class ChiefLiveCall {
             self?.watchChief(for: session, toolbox: toolbox)
         }
         return true
+        #else
+        // Release has no microphone (``VoiceBuild``): no call, no microphone prompt, no Settings page.
+        return true
+        #endif
     }
 
     /// The account signed out: hang up, close the screen, forget the account's key.
@@ -161,18 +166,19 @@ public final class ChiefLiveCall {
         start(chief: again)
     }
 
+    #if DEBUG
     private func makeLink(apiKey: String) -> any VoiceCallLink {
-        #if DEBUG
         if let script = ScriptedVoiceCallLink.requested() { return script }
-        #endif
         return WebRTCVoiceCallLink(apiKey: apiKey, safetyIdentifier: accountID.map(Self.safetyIdentifier))
     }
+    #endif
 
     /// OpenAI's safety identifier: a hash of the cmux account, never the id.
     static func safetyIdentifier(_ accountID: String) -> String {
         SHA256.hash(data: Data("cmux-chief-call:\(accountID)".utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    #if DEBUG
     private static func microphoneAllowed() async -> Bool {
         switch AVAudioApplication.shared.recordPermission {
         case .granted: true
@@ -180,6 +186,7 @@ public final class ChiefLiveCall {
         default: await AVAudioApplication.requestRecordPermission()
         }
     }
+    #endif
 
     /// Passes each new message of the called Chief to the call while it is
     /// live. Event driven: re-armed on every change of that Chief's last message.
