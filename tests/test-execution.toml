@@ -1109,6 +1109,10 @@ path = "tests/test_cloud_upgrade_rollout_retirement.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_main_twin_passes_pq_signing_key.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_lint_feature_flags_scope.py"
 lane = "linux-guard"
 
