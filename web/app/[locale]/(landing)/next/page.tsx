@@ -85,7 +85,7 @@ const FAQ = [
 ] as const;
 
 // The FAQ shows its first questions; the rest open under "More questions".
-const FAQ_SHOWN = 6;
+const FAQ_SHOWN = 10;
 
 const linkClass =
   "underline underline-offset-2 decoration-link-underline hover:decoration-foreground transition-colors";
@@ -311,7 +311,7 @@ export default function NextLandingPage() {
           </div>
         </div>
 
-        <section id="faq" className="mb-10 mt-6 max-w-2xl sm:mt-8">
+        <section id="faq" className="mb-10 mt-6 sm:mt-8">
           <h2 className="mb-3 text-xs font-medium tracking-tight text-muted">
             {t("landing.faqTitle")}
           </h2>
@@ -330,8 +330,8 @@ export default function NextLandingPage() {
         </section>
 
         <CommunitySection
-          className="mb-10 max-w-2xl pt-8"
-          fold={{ shown: 6, label: t("landing.communityMore") }}
+          className="mb-10 pt-8"
+          fold={{ shown: 12, label: t("landing.communityMore") }}
         />
 
         {/* Bottom CTA, as on the home page. */}

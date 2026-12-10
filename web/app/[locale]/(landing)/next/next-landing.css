@@ -467,6 +467,12 @@
   margin: 0 auto;
 }
 
+/* On /next the FAQ, community and site footer share the hero text's
+   column (max-w-4xl); only the tour runs wider. */
+body:has(.next-page) footer > div {
+  max-width: 56rem;
+}
+
 .next-hero-stage .cm-tour-hint {
   color: var(--muted);
   text-shadow: none;
