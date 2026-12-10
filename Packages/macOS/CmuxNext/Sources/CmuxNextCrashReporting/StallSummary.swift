@@ -15,6 +15,9 @@ public nonisolated struct StallSummary: Sendable, Equatable {
         case hang(sent: Bool)
         /// A lag spike sent on its own (``LagSpikeReporter``).
         case spikeSent
+        /// A lag spike not sent because it named nothing to fix (``LagSpikeEvent/isUnattributed``):
+        /// no stack and an idle main thread, so the process was off the CPU.
+        case spikeUnattributed
     }
 
     /// The bucket bounds in milliseconds: a stall of `bounds[i]` up to `bounds[i + 1]`.
@@ -29,6 +32,7 @@ public nonisolated struct StallSummary: Sendable, Equatable {
     private var hangsSent = 0
     private var hangsDropped = 0
     private var spikesSent = 0
+    private var spikesUnattributed = 0
 
     /// - Parameter windowNanos: The window length; at least one second.
     public init(windowNanos: UInt64 = 3_600_000_000_000) {
@@ -37,7 +41,8 @@ public nonisolated struct StallSummary: Sendable, Equatable {
     }
 
     /// Whether the window holds nothing yet.
-    public var isEmpty: Bool { counts.allSatisfy { $0 == 0 } && hangsSent == 0 && hangsDropped == 0 && spikesSent == 0 }
+    public var isEmpty: Bool { counts.allSatisfy { $0 == 0 } && hangsSent == 0 && hangsDropped == 0 && spikesSent == 0
+        && spikesUnattributed == 0 }
 
     /// Counts `kind` at `nowNanos`.
     /// - Returns: The previous window's report when this record is the first
@@ -58,6 +63,8 @@ public nonisolated struct StallSummary: Sendable, Equatable {
             if sent { hangsSent += 1 } else { hangsDropped += 1 }
         case .spikeSent:
             spikesSent += 1
+        case .spikeUnattributed:
+            spikesUnattributed += 1
         }
         return closed
     }
@@ -75,7 +82,8 @@ public nonisolated struct StallSummary: Sendable, Equatable {
         let minutes = Int((endNanos &- start) / 60_000_000_000)
         return StallSummaryReport(windowMinutes: max(minutes, 0),
                                   stalls: Dictionary(uniqueKeysWithValues: zip(Self.bucketNames, counts)),
-                                  hangsSent: hangsSent, hangsDropped: hangsDropped, spikesSent: spikesSent)
+                                  hangsSent: hangsSent, hangsDropped: hangsDropped, spikesSent: spikesSent,
+                                  spikesUnattributed: spikesUnattributed)
     }
 
     private mutating func reset(startNanos: UInt64) {
@@ -84,5 +92,6 @@ public nonisolated struct StallSummary: Sendable, Equatable {
         hangsSent = 0
         hangsDropped = 0
         spikesSent = 0
+        spikesUnattributed = 0
     }
 }

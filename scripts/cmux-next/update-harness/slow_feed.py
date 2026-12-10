@@ -14,6 +14,7 @@ import json
 import sys
 import threading
 import time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 port, directory, latency_ms, reads_path = int(sys.argv[1]), sys.argv[2], int(sys.argv[3]), sys.argv[4]
 lock = threading.Lock()
@@ -24,7 +25,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not self.path.split("?")[0].endswith(".xml"):
             return super().do_GET()
         start = time.time() * 1000
-        time.sleep(latency_ms / 1000)
+        time.sleep(latency_ms / 1000)  # sleep-ok: the simulated slow feed itself (its latency is the test input)
         super().do_GET()
         with lock, open(reads_path, "a") as f:
             f.write(json.dumps({"path": self.path, "start_ms": start, "end_ms": time.time() * 1000}) + "\n")

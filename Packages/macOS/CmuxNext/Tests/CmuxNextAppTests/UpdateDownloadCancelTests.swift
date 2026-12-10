@@ -7,9 +7,9 @@ import CmuxUpdater
 import Foundation
 import Testing
 
-/// Leo 2026-10-31: "AND WHY CAN'T I CANCEL THE DOWNLOAD OPTIONALLY AND WHY IS THE SYMBOL SO
-/// FUCKING SMALL THIS IS SHIT ASS SPACING WHY NOT JUST LEFT ALIGN THE TEXT PUT A BIGGER SYMBOL ON
-/// THE RIGHT" / "ALSO CENTER THE FUCKING BUTTON ON THE RIGHT VERTICALLY". The downloading card's
+/// Leo 2026-10-31: "And why can't I cancel the download optionally and why is the symbol so
+/// small this is bad bad spacing why not just left align the text put a bigger symbol on
+/// THE RIGHT" / "Also center the button on the right vertically". The downloading card's
 /// text starts at the card's padding, a bigger cancel sits on the right, vertically centred, and
 /// the cancel stops the download and puts the found update back on the card. Lawrence 2026-11-07
 /// moved the cancel to a quiet "Cancel" on the title's row, so the bar spans the card
@@ -38,7 +38,7 @@ import Testing
         card.frame = NSRect(x: 0, y: 0, width: 240, height: SidebarNoticeCardView.height(for: notice, width: 240))
         card.configure(notice)
         card.layoutSubtreeIfNeeded()
-        let pad = Metrics.space3
+        let pad = Metrics.cardPadding
         #expect(card.titleLabel.frame.minX == pad, "the title is indented: \(card.titleLabel.frame)")
         let button = card.trailingButton
         #expect(!button.isHidden)
@@ -60,7 +60,7 @@ import Testing
             return true
         }
         var downloads = 0
-        updater.acceptAvailable = { downloads += 1 }
+        updater.acceptAvailable = { _ in downloads += 1; return false }
         updater.send(.attemptRequested)
         for phase: UpdateIndicatorPhase in [.checking, .downloading(.starting), Self.downloading] {
             updater.debugIndicatorPhase = phase
@@ -89,6 +89,48 @@ import Testing
         #expect(downloads == 1, "Update after a cancel did not download the found update")
     }
 
+    @Test(arguments: [
+        UpdateIndicatorPhase.downloading(.starting),
+        UpdateIndicatorPhase.downloading(.downloading(received: 250, expected: 250)),
+    ])
+    func quitCancelsEveryActiveNetworkDownload(phase: UpdateIndicatorPhase) {
+        let updater = UpdateLoadingIndicatorTests.updater()
+        var cancels = 0
+        updater.cancelDownloadNow = {
+            cancels += 1
+            updater.debugIndicatorPhase = .hidden
+            return true
+        }
+        updater.send(.attemptRequested)
+        updater.debugIndicatorPhase = phase
+        updater.syncFlowPhase()
+
+        #expect(updater.prepareForQuit() == .proceed)
+        #expect(cancels == 1, "quit left the active network download running")
+    }
+
+    @Test func quitLeavesVerificationAndInstallStatesAlone() {
+        let updater = UpdateLoadingIndicatorTests.updater()
+        var cancels = 0
+        updater.cancelDownloadNow = {
+            cancels += 1
+            return true
+        }
+
+        for phase in [
+            UpdateIndicatorPhase.downloading(.preparing(0.5)),
+            .installing,
+            .ready(version: "1.0.1"),
+            .hidden,
+        ] {
+            updater.debugIndicatorPhase = phase
+            updater.syncFlowPhase()
+            _ = updater.prepareForQuit()
+        }
+
+        #expect(cancels == 0, "quit attempted to cancel verification, install, staged, or idle state")
+    }
+
     @Test func anUpdateClickWhoseCheckEndsEmptyDoesNotDownloadALaterUpdate() {
         let updater = UpdateLoadingIndicatorTests.updater()
         updater.cancelDownloadNow = {
@@ -96,7 +138,7 @@ import Testing
             return true
         }
         var downloads = 0
-        updater.acceptAvailable = { downloads += 1 }
+        updater.acceptAvailable = { _ in downloads += 1; return false }
         updater.send(.attemptRequested)
         updater.debugIndicatorPhase = Self.downloading
         updater.syncFlowPhase()

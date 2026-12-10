@@ -1,6 +1,7 @@
 // cmux NEXT action catalog data. Edit by hand: this is the source of truth.
 //! The `BrowserChromeActionCatalog` actions.
 
+use super::args;
 use crate::model::*;
 use crate::text::t;
 
@@ -94,6 +95,21 @@ pub static ACTIONS: &[Action] = &[
         requires: &["browserFocused"],
         targets: &["tab"],
         cli_name: "action browser-open-on-machine",
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "browser.cloudEgress",
+        group: GROUP,
+        title: t("ActionCatalog", "action.browser.cloudEgress", "Load Sites From…"),
+        description: Some("Where a Cloud browser tab's sites load from, for every tab of its machine. The choice is automatic (localhost from the machine, every other site from this Mac), cloud (every site from the machine) or local (every site from this Mac, localhost too). Only in the app: the omnibar's egress switch and its menu run it."),
+        keywords: &["browser", "cloud", "machine", "egress", "proxy", "localhost", "network", "route"],
+        category: "browser",
+        symbol: "cloud",
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noTargetSurface"), ..SurfacePlan::DEFAULT },
+        requires: &["browserFocused"],
+        arguments: &[args::CLOUD_EGRESS],
+        targets: &["tab"],
+        cli_name: "action browser-cloud-egress",
         ..Action::DEFAULT
     },
     Action {

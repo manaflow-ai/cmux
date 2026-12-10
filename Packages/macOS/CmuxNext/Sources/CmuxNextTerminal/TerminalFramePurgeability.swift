@@ -9,6 +9,14 @@ extension IOSurface {
     static let purgeableNonVolatile: UInt32 = 0
     static let purgeableVolatile: UInt32 = 1
     static let purgeableEmpty: UInt32 = 2
+    static let purgeableKeepCurrent: UInt32 = 3
+
+    /// Non-mutating check for whether the system purged these volatile pages (`kIOSurfacePurgeableKeepCurrent`).
+    var isPurged: Bool {
+        var old: UInt32 = 0
+        IOSurfaceSetPurgeable(self, Self.purgeableKeepCurrent, &old)
+        return old == Self.purgeableEmpty
+    }
 
     /// Marks the pages volatile (nothing shows them).
     func makeVolatile() {

@@ -1,6 +1,6 @@
 //! The socket reader's bounds and the writer's end (`stream.rs`, manaflow-ai/cmuxterm-hq#2888).
 
-use super::{Limits, read_lines, v2_upgrade, write_lines};
+use super::{Limits, Taken, read_lines, v2_upgrade, write_lines};
 use acpmux_book::index::SummaryIndex;
 use acpmux_client::{Change, Client};
 use acpmux_core::life::V2;
@@ -12,6 +12,8 @@ use tokio::sync::{mpsc, oneshot};
 const MAX: usize = 1024;
 const LIMITS: Limits = Limits { line: MAX, small: 64 };
 const WAIT: Duration = Duration::from_secs(10);
+/// No v2 test asks for a pipe.
+static NOT_PIPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The client's end, what the server reads, the line that ends the connection, and the reader.
 fn reader(
@@ -26,7 +28,7 @@ fn reader(
     let (in_tx, in_rx) = mpsc::channel(lines);
     let (last_tx, last_rx) = oneshot::channel();
     let task = tokio::spawn(async move {
-        read_lines(server, in_tx, last_tx, LIMITS, None).await;
+        read_lines(server, in_tx, last_tx, LIMITS, None, &NOT_PIPED).await;
     });
     (client, in_rx, last_rx, task)
 }
@@ -229,7 +231,8 @@ async fn an_http_upgrade_with_the_carrier_header_ends_the_connection() {
 fn v2_upgrade_grants_the_named_surfaces_that_are_on() {
     let (hub, writer) = acpmux_core::hub::Hub::new(SummaryIndex::new());
     let v2 = V2::with_surfaces(hub, writer, ["list".to_owned()].into_iter().collect());
-    let granted = |surfaces| v2_upgrade(&upgrade_line(surfaces), &v2).map(|(_, granted)| granted);
+    let granted =
+        |surfaces| v2_upgrade(&upgrade_line(surfaces), &v2).map(|(_, granted, _)| granted);
     assert_eq!(granted(json!(["list"])), Some(vec!["list".to_owned()]));
     // `chat` is off: the upgrade is granted for `list` alone, not answered as v1.
     assert_eq!(granted(json!(["list", "chat"])), Some(vec!["list".to_owned()]));
@@ -238,6 +241,23 @@ fn v2_upgrade_grants_the_named_surfaces_that_are_on() {
     // Nothing granted: the v1 answer.
     assert_eq!(granted(json!(["chat"])), None);
     assert_eq!(granted(json!(["act"])), None);
+}
+
+#[test]
+fn v2_upgrade_picks_the_newest_protocol_both_ranges_hold() {
+    let (hub, writer) = acpmux_core::hub::Hub::new(SummaryIndex::new());
+    let v2 = V2::with_surfaces(hub, writer, ["list".to_owned()].into_iter().collect());
+    let line =
+        |params: serde_json::Value| crate::rpc::Message::request(1, "_acpmux/v2", params).to_line();
+    let picked = |params| v2_upgrade(&line(params), &v2).map(|(_, _, protocol)| protocol);
+    // A client from before ranges, and one that speaks only this build's protocol.
+    assert_eq!(picked(json!({"protocol": 2, "surfaces": ["list"]})), Some(2));
+    // A client a release ahead whose range still holds 2: it is served, at 2.
+    assert_eq!(picked(json!({"protocol": 3, "minProtocol": 2, "surfaces": ["list"]})), Some(2));
+    // Ranges that do not meet stay on v1.
+    assert_eq!(picked(json!({"protocol": 3, "surfaces": ["list"]})), None);
+    assert_eq!(picked(json!({"protocol": 1, "surfaces": ["list"]})), None);
+    assert_eq!(picked(json!({"protocol": 70000, "minProtocol": 2, "surfaces": ["list"]})), None);
 }
 
 fn upgrade_line(surfaces: serde_json::Value) -> String {
@@ -267,12 +287,13 @@ async fn upgrade_is_only_the_first_line_and_preserves_v1_eof() {
     tokio::time::timeout(WAIT, async {
         // The later upgrade exceeds `small`: the reader waits for the first
         // line to be consumed before admitting it, just as on a v1 connection.
-        let (handoff, ()) = tokio::join!(read_lines(server, tx, last, LIMITS, Some(&v2)), async {
-            assert_eq!(rx.recv().await.as_deref(), Some("{}"));
-            assert_eq!(rx.recv().await.as_deref(), Some(upgrade.trim_end()));
-            assert_eq!(rx.recv().await.as_deref(), Some("tail"));
-            assert!(rx.recv().await.is_none());
-        });
+        let (handoff, ()) =
+            tokio::join!(read_lines(server, tx, last, LIMITS, Some(&v2), &NOT_PIPED), async {
+                assert_eq!(rx.recv().await.as_deref(), Some("{}"));
+                assert_eq!(rx.recv().await.as_deref(), Some(upgrade.trim_end()));
+                assert_eq!(rx.recv().await.as_deref(), Some("tail"));
+                assert!(rx.recv().await.is_none());
+            });
         assert!(handoff.is_none());
     })
     .await
@@ -291,7 +312,7 @@ async fn enabled_upgrade_keeps_http_and_oversize_first_line_errors() {
         let (tx, mut rx) = mpsc::channel(16);
         let (last, last_rx) = oneshot::channel();
         client.write_all(line.as_bytes()).await.unwrap();
-        assert!(read_lines(server, tx, last, LIMITS, Some(&v2)).await.is_none());
+        assert!(read_lines(server, tx, last, LIMITS, Some(&v2), &NOT_PIPED).await.is_none());
         assert!(rx.recv().await.is_none());
         let reply: serde_json::Value = serde_json::from_str(&last_rx.await.unwrap()).unwrap();
         assert_eq!(
@@ -323,7 +344,11 @@ async fn upgrade_read_ahead_reaches_hello_then_list_window() {
         let (tx, _rx) = mpsc::channel(16);
         let (last, _last_rx) = oneshot::channel();
         let task = tokio::spawn(async move {
-            let upgrade = read_lines(rd, tx, last, LIMITS, Some(&v2)).await.unwrap();
+            let Some(Taken::V2(upgrade)) =
+                read_lines(rd, tx, last, LIMITS, Some(&v2), &NOT_PIPED).await
+            else {
+                panic!("the first line did not upgrade")
+            };
             upgrade.serve(wr, &v1, &v2, "test".into()).await.unwrap();
         });
         let hello = Frame::json(
@@ -380,7 +405,11 @@ async fn an_upgrade_naming_a_surface_that_is_off_keeps_the_rest() {
         let (tx, _rx) = mpsc::channel(16);
         let (last, _last_rx) = oneshot::channel();
         let task = tokio::spawn(async move {
-            let upgrade = read_lines(rd, tx, last, LIMITS, Some(&v2)).await.unwrap();
+            let Some(Taken::V2(upgrade)) =
+                read_lines(rd, tx, last, LIMITS, Some(&v2), &NOT_PIPED).await
+            else {
+                panic!("the first line did not upgrade")
+            };
             upgrade.serve(wr, &v1, &v2, "test".into()).await.unwrap();
         });
         let request =
@@ -437,11 +466,12 @@ async fn trigger_admission_cannot_be_followed_by_an_upgrade() {
     client.write_all(format!("{trigger}{upgrade}").as_bytes()).await.unwrap();
     client.shutdown().await.unwrap();
     tokio::time::timeout(WAIT, async {
-        let (handoff, ()) = tokio::join!(read_lines(server, tx, last, LIMITS, Some(&v2)), async {
-            assert_eq!(rx.recv().await.as_deref(), Some(trigger.trim_end()));
-            assert_eq!(rx.recv().await.as_deref(), Some(upgrade.trim_end()));
-            assert!(rx.recv().await.is_none());
-        });
+        let (handoff, ()) =
+            tokio::join!(read_lines(server, tx, last, LIMITS, Some(&v2), &NOT_PIPED), async {
+                assert_eq!(rx.recv().await.as_deref(), Some(trigger.trim_end()));
+                assert_eq!(rx.recv().await.as_deref(), Some(upgrade.trim_end()));
+                assert!(rx.recv().await.is_none());
+            });
         assert!(handoff.is_none());
     })
     .await
@@ -452,7 +482,7 @@ async fn trigger_admission_cannot_be_followed_by_an_upgrade() {
 fn upgrade_canonicalizes_repeated_surfaces() {
     let (hub, writer) = acpmux_core::hub::Hub::new(acpmux_book::index::SummaryIndex::new());
     let v2 = V2::with_surfaces(hub, writer, ["list".into(), "chat".into()].into_iter().collect());
-    let (_, surfaces) =
+    let (_, surfaces, _) =
         v2_upgrade(&upgrade_line(json!(["chat", "list", "chat", "list"])), &v2).unwrap();
     assert_eq!(surfaces, ["list", "chat"]);
 }
@@ -645,7 +675,11 @@ async fn an_upgraded_connection_granted_chat_gets_a_v1_chat_s_window_and_no_othe
         let (tx, _rx) = mpsc::channel(16);
         let (last, _last_rx) = oneshot::channel();
         let task = tokio::spawn(async move {
-            let upgrade = read_lines(rd, tx, last, LIMITS, Some(&v2)).await.unwrap();
+            let Some(Taken::V2(upgrade)) =
+                read_lines(rd, tx, last, LIMITS, Some(&v2), &NOT_PIPED).await
+            else {
+                panic!("the first line did not upgrade")
+            };
             upgrade.serve(wr, &v1, &v2, "test".into()).await.unwrap();
         });
         client.write_all(upgrade_line(json!(["list", "chat"])).as_bytes()).await.unwrap();
@@ -685,4 +719,76 @@ async fn an_upgraded_connection_granted_chat_gets_a_v1_chat_s_window_and_no_othe
     })
     .await
     .unwrap();
+}
+
+/// `_acpmux/remote.pipe` as the first line takes the connection, with the bytes after its line;
+/// the same request later on is an ordinary request (`cmux_tui_service.rs`).
+#[tokio::test]
+async fn a_pipe_is_asked_for_on_the_first_line_only() {
+    let piped = std::sync::atomic::AtomicBool::new(false);
+    let (mut client, server) = tokio::io::duplex(4096);
+    let (tx, _rx) = mpsc::channel(8);
+    let (last, _last_rx) = oneshot::channel();
+    let pipe = r#"{"jsonrpc":"2.0","id":7,"method":"_acpmux/remote.pipe","params":{"machine":"mac","port":7781}}"#;
+    client.write_all(format!("{pipe}\nGET / HTTP/1.1\r\n").as_bytes()).await.unwrap();
+    let Some(Taken::Pipe(taken)) =
+        tokio::time::timeout(WAIT, read_lines(server, tx, last, LIMITS, None, &piped))
+            .await
+            .unwrap()
+    else {
+        panic!("the first line did not take the connection")
+    };
+    assert!(piped.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(taken.id, json!(7));
+    assert_eq!(taken.params, json!({"machine": "mac", "port": 7781}));
+    let mut rest = vec![0u8; 16];
+    let mut reader = taken.reader;
+    reader.read_exact(&mut rest).await.unwrap();
+    assert_eq!(&rest, b"GET / HTTP/1.1\r\n", "the bytes after the line stay the pipe's");
+
+    let piped = std::sync::atomic::AtomicBool::new(false);
+    let (mut client, server) = tokio::io::duplex(4096);
+    let (tx, mut rx) = mpsc::channel(8);
+    let (last, _last_rx) = oneshot::channel();
+    client.write_all(format!("{{}}\n{pipe}\n").as_bytes()).await.unwrap();
+    drop(client);
+    let (taken, ()) = tokio::join!(read_lines(server, tx, last, LIMITS, None, &piped), async {
+        assert_eq!(rx.recv().await.as_deref(), Some("{}"));
+        assert_eq!(rx.recv().await.as_deref(), Some(pipe));
+    });
+    assert!(taken.is_none() && !piped.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+/// A legacy caller may try a pipe on a fresh socket without checking capabilities.
+#[cfg(unix)]
+#[tokio::test]
+async fn remote_pipe_on_a_fresh_socket_reports_carrier_or_param_errors() {
+    use crate::rpc::{Message, method};
+    use tokio::io::AsyncBufReadExt;
+
+    let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+    let task = tokio::spawn(super::serve_stream(
+        memory_v1(),
+        server,
+        None,
+        false,
+        crate::sender_harness::SocketPeer::Unknown,
+        None,
+    ));
+    let request = Message::request(42, method::MUX_REMOTE_PIPE, json!({}));
+    client.write_all(request.to_line().as_bytes()).await.unwrap();
+    let mut line = String::new();
+    tokio::time::timeout(WAIT, tokio::io::BufReader::new(client).read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(reply["id"], 42);
+    if cfg!(feature = "hub-carrier") {
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    } else {
+        assert_eq!(reply["error"]["code"], -32000, "{reply}");
+        assert_eq!(reply["error"]["data"]["reason"], "carrier.off", "{reply}");
+    }
+    task.await.unwrap();
 }

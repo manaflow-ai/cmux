@@ -1,3 +1,4 @@
+import CmuxNextDaemon
 import Foundation
 
 /// A saved workspace layout under a name (Save Layout as Template…): the screens, columns, splits

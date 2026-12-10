@@ -8,8 +8,6 @@ import { afterAll, beforeEach, afterEach, expect, test } from "bun:test";
 import { settleReact } from "./support/domTeardown";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { keepIdle, loadIdle } from "../src/agent-session/acpmux/jumpUp";
 import { installJsdomScroller, scrollerEnd } from "./support/jsdomScroller";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -53,6 +51,9 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { keepIdle, loadIdle } = await import("../src/agent-session/acpmux/jumpUp");
+const { JUMP_LATEST } = await import("../src/agent-session/acpmux/transcriptSelectors");
 
 const VIEWPORT = 600;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
@@ -96,7 +97,8 @@ async function frames(scroller: HTMLElement): Promise<number[]> {
 }
 
 beforeEach(() => {
-  globalThis.cmuxExperiments = { "jump-up": "on" };
+  // The pair look: `single`, the default, draws no Jump up even with it on.
+  globalThis.cmuxExperiments = { "jump-up": "on", "jump-pair-look": "frosted" };
 });
 afterEach(() => {
   globalThis.cmuxExperiments = undefined;
@@ -126,7 +128,7 @@ async function open(kept: Parameters<typeof keepIdle>[2]) {
     root,
     scroller: doc.querySelector<HTMLElement>(".acpmux-scroll")!,
     up: doc.querySelector<HTMLButtonElement>(".acpmux-jump-up")!,
-    latest: doc.querySelector<HTMLButtonElement>(".acpmux-jump-latest:not(.acpmux-jump-up)")!,
+    latest: doc.querySelector<HTMLButtonElement>(JUMP_LATEST)!,
   };
 }
 

@@ -1,5 +1,19 @@
 import Foundation
 
+/// What became of a creation's stand-in tab that its pane no longer lists, by the store's record of the creation.
+public enum StandInFate: Equatable, Sendable {
+    /// The daemon's tab that the creation made, by its id: the creation's reply or its echo named it for the
+    /// creation's transaction, and the pane's records hold it.
+    case became(String)
+    /// Not answered and not closed by the person: its tab can still arrive.
+    case underway
+    /// Closed by the person, refused or failed, or its tab left the pane: no tab of the pane takes its place.
+    case ended
+
+    /// The tab that the stand-in became, if it became one.
+    public var tab: String? { if case .became(let tab) = self { tab } else { nil } }
+}
+
 /// The store's pending creations as a close sees them (``CancelledCreation``): a close of a
 /// provisional tab or pane cancels its creation, the creator asks whether it was cancelled, and
 /// a split's reply names the daemon's surface for that close.
@@ -63,6 +77,20 @@ import Foundation
         return pane.tabs.first { $0.surface == surface }
     }
 
+    /// The stand-in tab id that daemon tab `surface` took the place of (a reply or echo named it), nil for any
+    /// other surface: the daemon's tab takes over what the app made for its stand-in (a split's page) instead of
+    /// making it again.
+    public func standIn(replacedBy surface: SurfaceID) -> String? { store.intentLog.standIn(replacedBy: surface) }
+
+    /// What became of stand-in tab `id`, which `pane` no longer lists (``StandInFate``): the tab of `pane` that the daemon named
+    /// for its creation and the person did not close (``became(standIn:tab:in:)``), else whether its creation is still under way.
+    /// A stand-in that the person closed, one whose creation was refused or failed (its intent left the log with no tab), and
+    /// one whose tab is in no record of `pane` (closed, hidden, or moved away) ended.
+    public func fate(ofStandIn id: String, in pane: PaneModel) -> StandInFate {
+        if let tab = replacement(ofStandIn: id, in: pane), became(standIn: id, tab: tab.id, in: pane) { return .became(tab.id) }
+        return isUnderway(standIn: id) ? .underway : .ended
+    }
+
     /// Whether stand-in tab `id` stands for a creation still under way: neither closed by the person (cancelled) nor answered
     /// (a confirmed reply or echo named its tab). A new tab placed right after it keeps it as its anchor while it is out of the
     /// records (`NewTabSuccession`). Any creation's stand-in: a new tab's, a new workspace's first tab, a conversation split's
@@ -106,6 +134,26 @@ import Foundation
         return !closed && !tookAStandInsPlace(tab: id, in: pane)
     }
 
+    /// The stand-ins of `left` (each leaves `pane`'s strip in one apply) with the tab of `arrived` that takes its cell and its
+    /// surface: the tab the records say it became (``became(standIn:tab:in:)``), for every pair of the apply. Two New Tab keys
+    /// answered in one apply, or one answered beside the next key's stand-in, paired none while the rule was one stand-in for
+    /// one tab: each stand-in closed beside its own tab opening, tabs over each other and an icon alone crossing the strip
+    /// (2026-12-07). A lone pair the records have not named yet hands over as before (``handsOver(standIn:to:in:)``); a new
+    /// key's stand-in among `arrived` is nobody's tab.
+    public func handOvers(of left: [String], to arrived: [String], in pane: PaneModel) -> [(standIn: String, tab: String, surface: SurfaceID?)] {
+        func pair(_ standIn: String, _ tab: String) -> (standIn: String, tab: String, surface: SurfaceID?) {
+            (standIn, tab, pane.tabs.first { $0.id == tab }?.surface)
+        }
+        let named = left.compactMap { standIn in arrived.first { became(standIn: standIn, tab: $0, in: pane) }.map { pair(standIn, $0) } }
+        if !named.isEmpty { return named }
+        let tabs = arrived.filter { !ProvisionalTab.isProvisional($0) }
+        guard left.count == 1, tabs.count == 1, handsOver(standIn: left[0], to: tabs[0], in: pane) else { return [] }
+        return [pair(left[0], tabs[0])]
+    }
+
+    /// Whether tab `id` is a stand-in whose creation is still under way (``isUnderway(standIn:)``); never a daemon's tab.
+    public func awaitsItsTab(standIn id: String) -> Bool { ProvisionalTab.isProvisional(id) && isUnderway(standIn: id) }
+
     /// Whether tab `id` is still a pending creation's provisional tab (a close cancels it).
     public func isPending(tab id: String) -> Bool { CancelledCreation.transaction(showingTab: id, in: store) != nil }
 
@@ -148,6 +196,7 @@ extension CancelledCreation {
     /// pane, and the restore shows the cancelled overlay (nothing, or the daemon's object hidden).
     static func cancel(_ transaction: ClientTransactionID, in store: DaemonStore) {
         guard !store.intentLog.wasCancelled(transaction), store.intentLog.markCloseWhenCreated(transaction) else { return }
+        store.index.noteTabOrderChanged()
         store.withOverlayLifted(writer: "creation cancelled") {}
         requestCloses(in: store)
     }

@@ -150,7 +150,10 @@ start_daemon() {
   mkdir -p "$daemon_home"
   token="$(openssl rand -hex 32 2>/dev/null || python3 -c 'import secrets; print(secrets.token_hex(32))')"
   rm -f "$ready_file"
-  exec {ready_fd}>"$ready_file"
+  # A fixed descriptor, not exec {ready_fd}>: preview.sh runs this on a developer's Mac, whose /bin/bash 3.2 has no
+  # {fd} redirections ("exec: {ready_fd}: not found", exit 127). Nothing else here opens 9.
+  local ready_fd=9
+  exec 9>"$ready_file"
   local started
   started="$(now_ms)"
   local -a origin_args=(
@@ -164,7 +167,7 @@ start_daemon() {
     --ready-fd "$ready_fd" --dev "${origin_args[@]}" \
     >"$work_dir/acpmux.log" 2>&1 &
   daemon_pid="$!"
-  exec {ready_fd}>&-
+  exec 9>&-
   for _ in $(seq 1 300); do
     if [[ -s "$ready_file" ]]; then break; fi
     if ! kill -0 "$daemon_pid" 2>/dev/null; then

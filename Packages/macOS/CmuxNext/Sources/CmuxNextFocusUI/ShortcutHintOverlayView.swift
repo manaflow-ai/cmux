@@ -4,19 +4,19 @@ import CmuxNextDesign
 /// Click-through shortcut badges shown while Cmd, Ctrl or Option is held:
 /// one Liquid Glass chip per hint (`ShortcutHintChipView`; the theme's opaque
 /// capsule under Reduce Transparency), right-aligned in its target rect
-/// (``Hint/trailingInset`` inside its right edge) and centered on it, or in
-/// the titlebar row clear of the traffic lights (their own gap apart, twice
-/// it after them). Text contains only
+/// (``Hint/trailingInset`` inside its right edge) and centered on it, or
+/// under a titlebar button as classic draws it (its smaller pill centered on
+/// the button, its top edge 2 pt below the button's center). Text contains only
 /// shortcut symbols. No hints, no chips: a hold with no matching binding
 /// shows nothing. Chips fade in when they appear and fade out when they go
 /// (``ShortcutHintChipFading``); a refresh while held moves kept chips without
 /// fading them again.
 public final class ShortcutHintOverlayView: NSView {
     public struct Hint: Equatable {
-        /// Where a chip goes: right-aligned in its target, or in the
-        /// titlebar row (centered on its control, kept right of the
-        /// traffic lights and of the chip before it, on the traffic
-        /// lights' center line).
+        /// Where a chip goes: right-aligned in its target, or under a
+        /// titlebar button (classic's titlebar pill: centered on the
+        /// button, hanging from 2 pt below its center; in a row too tight
+        /// for that, tighter chips 3 pt apart, grouped on their buttons).
         public enum Row: Equatable {
             case target
             case titlebar
@@ -52,8 +52,13 @@ public final class ShortcutHintOverlayView: NSView {
         didSet { if hints != oldValue { applyHints() } }
     }
 
-    /// Space between titlebar chips when the window shows no traffic lights to measure.
-    private static let fallbackTitlebarGap: CGFloat = 6
+    /// How far a titlebar chip's top edge sits below its button's center: classic's pill top is
+    /// `buttonSize - 3 - 5` below a 20 pt button's top (`titlebarShortcutHintVerticalOffset` plus the default
+    /// `titlebarShortcutHintYOffset`), 2 pt under its center.
+    static let titlebarChipDrop: CGFloat = 2
+    /// The space between tight titlebar chips, and between the traffic lights and the first one. Touching chips'
+    /// glass edges run together (Lucas 2026-12-03, ultra compact).
+    static let titlebarTightGap: CGFloat = 3
     /// A target narrower than its chip plus this much gets the chip centered, not trailing.
     private static let narrowTargetSlack: CGFloat = 16
 
@@ -71,14 +76,6 @@ public final class ShortcutHintOverlayView: NSView {
 
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    /// The space between the close and minimize buttons, or nil when they do not show.
-    private static func trafficLightGap(in window: NSWindow) -> CGFloat? {
-        guard let close = window.standardWindowButton(.closeButton), let mini = window.standardWindowButton(.miniaturizeButton),
-              !close.isHidden, !mini.isHidden else { return nil }
-        let gap = mini.convert(mini.bounds, to: nil).minX - close.convert(close.bounds, to: nil).maxX
-        return gap > 0 ? gap : nil
-    }
 
     public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -102,35 +99,77 @@ public final class ShortcutHintOverlayView: NSView {
             arriving.append(badge)
         }
         defer { if !arriving.isEmpty { fader.fadeIn(arriving, in: self) } }
-        // Titlebar chips are wider than their controls: lay them out left to right.
-        var titlebarMaxX = -CGFloat.infinity
         let lights = window.flatMap(WindowTitlebar.trafficLightsFrame(in:)).map { convert($0, from: nil) }
-        // Titlebar chips keep the lights' own gap between each other and twice it after the lights: at 4 pt their glass
-        // edges ran together and crowded the zoom button (Lawrence 2026-10-29: "alignmnet here is generally pretty bad").
-        let gap = window.flatMap(Self.trafficLightGap(in:)) ?? Self.fallbackTitlebarGap
         let scale = max(window?.backingScaleFactor ?? 2, 1)
         let ordered = zip(badges, hints).sorted { $0.1.rect.midX < $1.1.rect.midX }
         for (badge, hint) in ordered {
+            badge.size = hint.row == .titlebar ? .titlebar : .standard
             badge.text = hint.text
             badge.refresh()
+        }
+        // Titlebar chips center on their buttons. A row too tight for that (chips would overlap, or start before the
+        // traffic lights end) takes tight chips `titlebarTightGap` apart, grouped and centered on their buttons.
+        let titlebar = ordered.filter { $0.1.row == .titlebar }
+        let titlebarCenters = titlebar.map(\.1.rect.midX), lightsMaxX = lights?.maxX ?? -.infinity
+        let widths = titlebar.map { $0.0.fittingSize.width }
+        var titlebarMinX = zip(titlebarCenters, widths).map { $0 - $1 / 2 }
+        let fits = (titlebarMinX.first ?? .infinity) >= lightsMaxX
+            && titlebarMinX.indices.dropLast().allSatisfy { titlebarMinX[$0] + widths[$0] <= titlebarMinX[$0 + 1] }
+        if !fits {
+            titlebar.forEach { $0.0.size = .titlebarTight }
+            titlebarMinX = Self.titlebarChipMinXs(centers: titlebarCenters, widths: titlebar.map { $0.0.fittingSize.width },
+                                                  gap: Self.titlebarTightGap, floor: lightsMaxX + Self.titlebarTightGap)
+        }
+        let titlebarX = Dictionary(uniqueKeysWithValues: zip(titlebar.map { ObjectIdentifier($0.0) }, titlebarMinX))
+        for (badge, hint) in ordered {
             let size = badge.fittingSize
             var origin = CGPoint(x: hint.rect.maxX - size.width - hint.trailingInset, y: hint.rect.midY - size.height / 2)
             if hint.row == .target, hint.rect.width < size.width + Self.narrowTargetSlack {
                 // An icon tile (Home, the App Store in a tile band) is narrower than a trailing chip: center on it.
                 origin.x = hint.rect.midX - size.width / 2
             }
-            if hint.row == .titlebar {
-                let floor = max(titlebarMaxX, lights.map { $0.maxX + gap * 2 } ?? -.infinity)
-                origin = CGPoint(x: max(hint.rect.midX - size.width / 2, floor),
-                                 y: (lights?.midY ?? hint.rect.midY) - size.height / 2)
-                // Snap up, so rounding never takes back part of the gap.
-                origin.x = (origin.x * scale).rounded(.up) / scale
-                titlebarMaxX = origin.x + size.width + gap
+            if hint.row == .titlebar, let x = titlebarX[ObjectIdentifier(badge)] {
+                // Classic's titlebar pill: its top edge `titlebarChipDrop` under the button's center.
+                origin = CGPoint(x: x, y: hint.rect.midY - Self.titlebarChipDrop - size.height)
             }
             // The origin on the nearest backing pixel, the size kept: `integral` grew a chip on a half point by a
             // point and moved its center off its row's (or the lights') line by half a point.
             badge.frame = CGRect(x: (origin.x * scale).rounded() / scale, y: (origin.y * scale).rounded() / scale,
                                  width: size.width, height: size.height)
         }
+    }
+
+    /// The left edge of each titlebar chip in a tight row, for chips sorted by their buttons' center x.
+    ///
+    /// Each chip centers on its button. Chips closer than `gap` join one group that keeps that gap inside and
+    /// centers on its buttons (the mean of where each member wants its left edge), so no chip drifts further than
+    /// the group needs. No group starts before `floor`.
+    static func titlebarChipMinXs(centers: [CGFloat], widths: [CGFloat], gap: CGFloat, floor: CGFloat) -> [CGFloat] {
+        struct Group { var first: Int; var count: Int; var minX: CGFloat; var width: CGFloat }
+        var groups: [Group] = []
+        for index in centers.indices {
+            var group = Group(first: index, count: 1, minX: max(centers[index] - widths[index] / 2, floor), width: widths[index])
+            while let last = groups.last, last.minX + last.width + gap > group.minX {
+                groups.removeLast()
+                let members = last.first..<(group.first + group.count)
+                var offset: CGFloat = 0, wanted: CGFloat = 0
+                for member in members {
+                    wanted += centers[member] - widths[member] / 2 - offset
+                    offset += widths[member] + gap
+                }
+                group = Group(first: last.first, count: members.count, minX: max(wanted / CGFloat(members.count), floor),
+                              width: offset - gap)
+            }
+            groups.append(group)
+        }
+        var result: [CGFloat] = []
+        for group in groups {
+            var x = group.minX
+            for member in group.first..<(group.first + group.count) {
+                result.append(x)
+                x += widths[member] + gap
+            }
+        }
+        return result
     }
 }

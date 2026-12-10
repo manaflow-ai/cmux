@@ -181,15 +181,15 @@ fn settle_stores_values_and_the_state_file_is_private_and_holds_no_value() {
     assert_eq!(saved["lastResult"], "ok");
     assert_eq!(saved["env"]["OPENAI_API_KEY"]["revision"], 2);
 
-    let json = crate::cli::host_vault::outcome_json(&outcome).to_string();
+    let json = crate::host_vault::outcome_json(&outcome).to_string();
     assert_no_value(&json);
     let state = pull::read_state(home.path());
-    let status = crate::cli::host_vault::status_json(
+    let status = crate::host_vault::status_json(
         true,
         &state,
         "memory",
-        crate::cli::host_vault::SignedIn::No,
-        crate::cli::host_vault::SignedIn::Yes,
+        crate::host_vault::SignedIn::No,
+        crate::host_vault::SignedIn::Yes,
     );
     assert_no_value(&status.to_string());
     assert_eq!(status["harnesses"][0]["signedIn"], "no");
@@ -231,7 +231,7 @@ fn no_secret_store_refuses_env_storage_and_writes_no_file_value() {
     let text = std::fs::read_to_string(pull::state_path(home.path())).unwrap();
     assert_no_value(&text);
     assert!(pull::read_state(home.path()).env.is_empty());
-    let shown = format!("{:#}", crate::cli::host_vault::failure_for_test(error));
+    let shown = format!("{:#}", crate::host_vault::failure_for_test(error));
     assert_no_value(&shown);
 }
 
@@ -479,7 +479,7 @@ fn a_failed_write_fails_the_pull_and_keeps_the_rest() {
     assert_eq!(outcome.stored, ["GOOD"]);
     assert_eq!(outcome.env, ["GOOD"]);
     assert_eq!(outcome.failed, [("BROKEN".to_owned(), "vault.secret_store_write_failed")]);
-    let json = crate::cli::host_vault::outcome_json(&outcome);
+    let json = crate::host_vault::outcome_json(&outcome);
     assert_eq!(json["state"], "partial");
     assert_eq!(json["failed"][0]["name"], "BROKEN");
     assert_no_value(&json.to_string());
@@ -1258,7 +1258,7 @@ fn a_store_command_that_exits_gives_its_whole_output() {
 
 #[test]
 fn an_older_daemon_is_told_apart_and_the_refusal_says_to_restart_it() {
-    use crate::cli::host_vault::{DAEMON_OUTDATED, method_not_found};
+    use crate::host_vault::{DAEMON_OUTDATED, method_not_found};
     let old: anyhow::Error =
         crate::client::DaemonError(crate::rpc::RpcError::method_not_found("_acpmux/vault_pull"))
             .into();
@@ -1269,7 +1269,7 @@ fn an_older_daemon_is_told_apart_and_the_refusal_says_to_restart_it() {
     assert!(!method_not_found(&anyhow::anyhow!("connection closed")));
     let shown = format!(
         "{:#}",
-        crate::cli::host_vault::failure_for_test(pull::Failure {
+        crate::host_vault::failure_for_test(pull::Failure {
             code: DAEMON_OUTDATED.into(),
             deleted: Vec::new(),
             outcome: None,
@@ -1395,4 +1395,31 @@ fn a_base_url_in_a_state_saved_before_is_never_delivered_and_is_removed_at_load(
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("ANTHROPIC_BASE_URL"), "{text}");
     assert!(!super::loaded_names().iter().any(|n| n == "ANTHROPIC_BASE_URL"));
+}
+
+/// A refusal that stays until someone acts (a join in a shared team, no grant, a lapsed grant)
+/// names its cause and next step; a passing failure names none, so it keeps warning each time.
+#[test]
+fn a_standing_vault_refusal_names_its_cause_and_next_step() {
+    let forbidden = super::standing_refusal("vault.forbidden").unwrap();
+    assert!(
+        forbidden.contains("personal team") && forbidden.contains("doctor --here"),
+        "{forbidden}"
+    );
+    assert!(super::standing_refusal("vault.not_granted").unwrap().contains("grant"));
+    assert!(super::standing_refusal("vault.grant_expired").unwrap().contains("renews"));
+    assert_eq!(super::standing_refusal("vault.unavailable"), None);
+    assert_eq!(super::standing_refusal("vault.revoked"), None);
+}
+
+/// Said once while it stays, again once something else failed or a pull went through.
+#[test]
+fn a_standing_refusal_is_explained_once_per_streak() {
+    let mut said = None;
+    super::log_pull_failure("vault.forbidden", 1, &mut said);
+    assert_eq!(said.as_deref(), Some("vault.forbidden"));
+    super::log_pull_failure("vault.forbidden", 2, &mut said);
+    assert_eq!(said.as_deref(), Some("vault.forbidden"));
+    super::log_pull_failure("vault.unavailable", 3, &mut said);
+    assert_eq!(said, None);
 }

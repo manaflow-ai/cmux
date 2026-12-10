@@ -181,6 +181,43 @@ fn next_records_carry_creator_and_team() {
 }
 
 #[test]
+fn a_next_record_carries_its_size() {
+    let machine = next(json!({
+        "id": "vm_s", "status": "running", "size": {"cpu": 4, "memory_mb": 16384, "disk_mb": 65536}
+    }));
+    let size = machine.size.clone().unwrap();
+    assert_eq!((size.cpu, size.memory_mb, size.storage_mb), (Some(4), Some(16384), Some(65536)));
+    assert_eq!(size.name, None);
+    // The app's JSON (CloudMachine.swift `Size`) names them as the classic record does.
+    let text = serde_json::to_value(&machine).unwrap();
+    assert_eq!(text["size"]["memoryMb"], 16384);
+    assert_eq!(text["size"]["storageMb"], 65536);
+    // A malformed field drops only itself; no readable field, or no size, is no size.
+    let partial = next(
+        json!({"id": "vm_s", "status": "running", "size": {"cpu": "four", "memory_mb": 4096}}),
+    );
+    assert_eq!(partial.size.unwrap().memory_mb, Some(4096));
+    assert_eq!(next(json!({"id": "vm_s", "size": {"cpu": "four"}})).size, None);
+    assert_eq!(next(json!({"id": "vm_s", "size": null})).size, None);
+    assert_eq!(next(json!({"id": "vm_s"})).size, None);
+}
+
+#[test]
+fn a_next_record_carries_the_guests_disk_report() {
+    let record = next(json!({"id": "vm_d", "status": "running", "disk_health": {"total_mb": 20480,
+        "used_mb": 10240, "free_mb": 10240, "system_mb": 4096, "project_mb": 5120, "caches_mb": 1024}}));
+    let disk = record.disk.unwrap();
+    assert_eq!(disk.used_bytes, Some(10 << 30));
+    assert_eq!(disk.caches_bytes, Some(1 << 30));
+    // The app decodes it from the record's JSON as the report's own names.
+    let encoded = serde_json::to_value(&record).unwrap();
+    assert_eq!(encoded["disk"]["project_bytes"], json!(5u64 << 30));
+    // No sample yet, or one it cannot read: no disk, nothing else dropped.
+    assert_eq!(next(json!({"id": "vm_d"})).disk, None);
+    assert_eq!(next(json!({"id": "vm_d", "disk_health": "soon"})).disk, None);
+}
+
+#[test]
 fn a_next_record_carries_when_a_paused_machine_is_deleted() {
     let paused = next(json!({"id": "vm_p", "status": "paused", "evict_at": 1_800_000_000_000_i64}));
     assert_eq!(paused.evict_at, Some(1_800_000_000_000.0));
@@ -400,6 +437,40 @@ fn the_shown_name_decides_agent_infrastructure() {
 }
 
 #[test]
+fn a_start_chat_name_is_generated_and_a_persons_name_is_not() {
+    let name = chat_machine_name("800dd580cab0487c9f1e2d3c4b5a6978");
+    assert_eq!(name, "chat-800dd580cab0487c");
+    for generated in [name.as_str(), "CHAT-800DD580CAB0487C", " chat-0123456789abcdef "] {
+        assert!(is_generated_name(generated), "{generated}");
+    }
+    for person in [
+        "chat-room",
+        "chat-800dd580",
+        "chat-800dd580cab0487c1",
+        "chat-zzzzzzzzzzzzzzzz",
+        "Build box",
+        "",
+    ] {
+        assert!(!is_generated_name(person), "{person}");
+    }
+}
+
+#[test]
+fn the_human_name_skips_a_generated_name_and_the_id() {
+    let named = |display: Option<&str>, slug: Option<&str>| {
+        let mut machine = Machine::new("vm_8f2c1a", Status::Running);
+        machine.display_name = display.map(Into::into);
+        machine.slug = slug.map(Into::into);
+        facts(&machine, None).human_name
+    };
+    assert_eq!(named(Some("Build box"), None), Some("Build box".into()));
+    assert_eq!(named(None, Some("kind-aqua-sandpiper")), Some("kind-aqua-sandpiper".into()));
+    assert_eq!(named(Some("chat-800dd580cab0487c"), None), None);
+    assert_eq!(named(Some("chat-800dd580cab0487c"), Some("kind-aqua-sandpiper")), None);
+    assert_eq!(named(None, None), None, "the id is never a human name");
+}
+
+#[test]
 fn a_machine_has_run_once_it_ran_or_is_between_runs() {
     for status in [Status::Running, Status::Pausing, Status::Paused, Status::Starting] {
         assert!(facts(&Machine::new("vm", status), None).has_run, "{status:?}");
@@ -477,4 +548,30 @@ fn a_record_in_the_swift_shape_round_trips() {
         assert!(written.get(key).is_some_and(|value| !value.is_null()), "{key} was not written");
     }
     assert_eq!(serde_json::from_value::<Machine>(written).unwrap(), machine);
+}
+
+#[test]
+fn the_records_pending_error_names_the_retrying_create() {
+    let retrying = next(json!({"id": "vm_1", "status": "provisioning", "pending_error": {
+        "code": "cloud.provider.unavailable", "message": "VM API: vm-provider.create_queue_full",
+        "attempts": 2, "retry_after_ms": 3_500, "at": 1_700_000_000_000_i64}}));
+    let pending = retrying.pending_error.clone().unwrap();
+    assert_eq!(pending.code, "cloud.provider.unavailable");
+    assert_eq!(pending.message, "VM API: vm-provider.create_queue_full");
+    assert_eq!(
+        pending.text,
+        "the provider's create is retrying (2 failed tries, next in 4 s): VM API: vm-provider.create_queue_full"
+    );
+    assert!(retrying.last_change_failure.is_none());
+    let one =
+        next(json!({"id": "vm_1", "pending_error": {"code": "x", "message": "m", "attempts": 1}}));
+    assert_eq!(
+        one.pending_error.unwrap().text,
+        "the provider's create is retrying (1 failed try): m"
+    );
+    assert!(next(json!({"id": "vm_1"})).pending_error.is_none());
+    assert!(next(json!({"id": "vm_1", "pending_error": {"code": ""}})).pending_error.is_none());
+    // The app's own record keeps it (camelCase, as the Swift CloudMachine decodes it).
+    let encoded = serde_json::to_value(&retrying).unwrap();
+    assert_eq!(encoded["pendingError"]["code"], "cloud.provider.unavailable");
 }

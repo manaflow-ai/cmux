@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import SwiftUI
 
 /// Find in Chat's bar over the top of the transcript: the query, "N of M", previous and
@@ -50,7 +51,7 @@ struct AgentChatFindBar: View {
                 .fontWeight(.semibold)
                 .accessibilityIdentifier("agentChat.find.done")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressFill)
         .padding(.leading, 14)
         .padding(.trailing, 16)
         .frame(minHeight: 44)
@@ -59,11 +60,11 @@ struct AgentChatFindBar: View {
         .onAppear { focused = surface.findFieldFocused }
         .onChange(of: surface.findFieldFocused) { _, wanted in if wanted != focused { focused = wanted } }
         .onChange(of: focused) { _, now in surface.findFieldFocused = now }
-        .onChange(of: find.query) { find.search(store.turns) }
+        .onChange(of: find.query) { find.search(Array(store.shownTurns)) }
         .onChange(of: find.step) { surface.revealFindMatch() }
         // Output that arrives while the bar is up is searched too, streamed text included (a
         // chunk grows the last message in place); the current match stays.
-        .onChange(of: AgentChatFind.revision(of: store.turns)) { if !find.query.isEmpty { find.refresh(store.turns) } }
+        .onChange(of: AgentChatFind.revision(of: Array(store.shownTurns))) { if !find.query.isEmpty { find.refresh(Array(store.shownTurns)) } }
     }
 }
 

@@ -51,10 +51,12 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
   });
   const output = (lines: number) =>
     Array.from({ length: lines }, (_, index) => `line ${index + 1}: the keeper trimmed the wick`).join("\n");
+  // A call that opens to its output: a search (a read is a plain row that does not open since
+  // 2026-11-17, readPath.ts). Two of them group, as reads did.
   const read = (id: string, lines = 30) => ({
     kind: "tool",
     text: "",
-    tool: { id, title: `Read src/${id}.ts`, kind: "read", status: "completed", output: output(lines) },
+    tool: { id, title: `Search src/${id}.ts`, kind: "search", status: "completed", output: output(lines) },
   });
   const paragraphs = (count: number) =>
     Array.from(
@@ -713,7 +715,11 @@ await requireBrowserLane("transcript-fold-anchor-browser.test.ts", async () => {
         await probe(page, opening && one.held ? one.held : "[data-toggle]");
         const watched = await clickAndWatch(page, 450, at);
         expect({ opening, held: watched.moved <= 1 }).toEqual({ opening, held: true });
-        expect({ opening, stacked: Math.min(watched.stacked, 2) }).toEqual({ opening, stacked: 1 });
+        // Show more and Show less play nothing: no collapsible animates height, so the bubble takes its
+        // height in one frame both ways (#60630, transcript-motion-model step 5); a fold's open and close
+        // play its one ink fade per element.
+        const plays = one.held ? 0 : 1;
+        expect({ opening, stacked: Math.min(watched.stacked, 2) }).toEqual({ opening, stacked: plays });
         await settle(page);
         await mark();
         expect(await page.locator("[data-toggle]").getAttribute("aria-expanded")).toBe(String(opening));

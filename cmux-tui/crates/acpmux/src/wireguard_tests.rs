@@ -17,6 +17,7 @@ fn peer(key: String, endpoint: SocketAddr, address: SocketAddr) -> PeerConfig {
         peer_token: None,
         vm_boundary: false,
         github_broker: false,
+        group: None,
     }
 }
 
@@ -109,8 +110,8 @@ async fn pair_on(
     wrong_key: bool,
 ) -> (Arc<Transport>, Arc<Transport>, Vec<tempfile::TempDir>) {
     let homes = vec![tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-    let a_key = crate::cli::mesh_node_key::load_or_create_at(homes[0].path()).unwrap();
-    let b_key = crate::cli::mesh_node_key::load_or_create_at(homes[1].path()).unwrap();
+    let a_key = crate::mesh_node_key::load_or_create_at(homes[0].path()).unwrap();
+    let b_key = crate::mesh_node_key::load_or_create_at(homes[1].path()).unwrap();
     let b_socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let a = StaticConfig {
         listen: a_socket.local_addr().unwrap(),
@@ -206,7 +207,7 @@ fn a_held_key_lock_steps_the_transport_down_without_binding() {
         });
         // A link that serves this node's own key (one key on the machine) holds its lock.
         let link_dir = tempfile::tempdir().unwrap();
-        crate::cli::mesh_node_key::load_or_create_at(dir.path()).unwrap();
+        crate::mesh_node_key::load_or_create_at(dir.path()).unwrap();
         let node = std::fs::read(cmux_link::key_holder::KeyFile::Node.path_in(dir.path())).unwrap();
         std::fs::write(
             cmux_link::key_holder::KeyFile::Link.path_in(link_dir.path()),
@@ -259,7 +260,7 @@ fn the_transport_steps_down_only_for_a_link_that_serves_the_node_key() {
             )
         };
         assert!(start().await.is_err(), "a link keeping its own key turned the transport off");
-        crate::cli::mesh_node_key::record_link_home(link_dir.path(), Some(dir.path())).unwrap();
+        crate::mesh_node_key::record_link_home(link_dir.path(), Some(dir.path())).unwrap();
         assert!(start().await.unwrap().is_none(), "the link serving the node key holds it");
     });
 }
@@ -295,7 +296,7 @@ fn wrong_key_cannot_open_a_stream() {
 
 async fn websocket_server() -> (SocketAddr, String, JoinHandle<()>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let auth = crate::server::peer_auth::PeerAuth::create(dir.path()).unwrap();
+    let auth = crate::peer_auth::PeerAuth::create(dir.path()).unwrap();
     let peer_token = std::fs::read_to_string(auth.path()).unwrap();
     let mut config = Config::default();
     config.store.mode = StoreMode::Memory;
@@ -325,7 +326,7 @@ async fn connect_ws(
     let mut request = "ws://localhost:4100/".into_client_request()?;
     request.headers_mut().insert("authorization", format!("Bearer {token}").parse()?);
     if let Some(peer_token) = peer_token {
-        request.headers_mut().insert(crate::server::peer_auth::HEADER, peer_token.trim().parse()?);
+        request.headers_mut().insert(crate::peer_auth::HEADER, peer_token.trim().parse()?);
     }
     Ok(tokio_tungstenite::client_async_with_config(
         request,
@@ -440,9 +441,7 @@ where
 {
     let mut request = "ws://localhost:4100/".into_client_request().unwrap();
     request.headers_mut().insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
-    request
-        .headers_mut()
-        .insert(crate::server::peer_auth::HEADER, "benchmark-peer-token".parse().unwrap());
+    request.headers_mut().insert(crate::peer_auth::HEADER, "benchmark-peer-token".parse().unwrap());
     let (mut ws, _) = tokio_tungstenite::client_async_with_config(
         request,
         stream,
@@ -478,7 +477,7 @@ fn loopback_throughput_and_shutdown() {
                         response: tokio_tungstenite::tungstenite::handshake::server::Response| {
                         let listener = request.headers().get("authorization").and_then(|v| v.to_str().ok())
                             .and_then(cmux_local_auth::bearer_token);
-                        let peer = request.headers().get(crate::server::peer_auth::HEADER).and_then(|v| v.to_str().ok());
+                        let peer = request.headers().get(crate::peer_auth::HEADER).and_then(|v| v.to_str().ok());
                         if cmux_local_auth::check_token(listener, TOKEN).is_ok()
                             && peer.is_some_and(|p| cmux_local_auth::tokens_match(p, "benchmark-peer-token")) {
                             Ok(response)
@@ -566,8 +565,8 @@ fn a_restart_runs_the_mesh_with_the_new_key_on_the_same_port() {
     runtime().block_on(async {
         let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let homes = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-        let b_key = crate::cli::mesh_node_key::load_or_create_at(homes[1].path()).unwrap();
-        crate::cli::mesh_node_key::load_or_create_at(homes[0].path()).unwrap();
+        let b_key = crate::mesh_node_key::load_or_create_at(homes[1].path()).unwrap();
+        crate::mesh_node_key::load_or_create_at(homes[0].path()).unwrap();
         let fresh = Zeroizing::new([42u8; 32]);
         let fresh_public = base64::engine::general_purpose::STANDARD.encode(
             x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(*fresh)).to_bytes(),

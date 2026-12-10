@@ -49,7 +49,12 @@ struct AgentPaneMenuLookTests {
         #expect(header.action == nil)
         #expect(!header.isEnabled)
         #expect(header.image == nil)
-        #expect(header.view == nil)
+        // A view row, so AppKit does not dim it as it dims a disabled row's title: the time draws in
+        // the rows' label color (Leo, 2026-11-16: "why is the time still gray").
+        let view = try #require(header.view as? AgentPaneMenuTimeHeader.View)
+        #expect(view.label.stringValue == "Today, 5:29 PM")
+        #expect(view.label.textColor == .labelColor)
+        #expect(view.label.font == NSFont.menuFont(ofSize: 0))
         #expect(menu.items[1].isSeparatorItem)
         #expect(menu.items.contains { $0.title == AgentPaneMenuStrings.copyMessage })
     }
@@ -125,7 +130,6 @@ struct AgentPaneMenuLookTests {
             "-",
             AgentPaneMenuStrings.pinAsChapter,
             AgentPaneMenuStrings.forkFromHere,
-            AgentForkMenu.title,
             "-",
             AgentPaneMenuStrings.searchTheWeb,
             AgentPaneMenuStrings.askAboutThis,
@@ -245,6 +249,25 @@ struct AgentPaneMenuLookTests {
         let copyLink = try #require(titles.firstIndex(of: AgentPaneMenuStrings.copyLink))
         #expect(open < read && read < copyLink, "Open on Right, then the row's rows, then the link's: \(titles)")
         #expect(titles[read - 1] == "-", "the row's rows are their own group: \(titles)")
+    }
+
+    /// Empty-space chat menus never duplicate Point at Element… when both the catalog chatMenu and
+    /// `actions.inspectElement` provide it (dogfood regression).
+    @Test func emptyChatMenuNeverDuplicatesPointAtElement() {
+        let menu = NSMenu()
+        let find = NSMenuItem(title: "Find in Chat…", action: nil, keyEquivalent: "")
+        let catalogPoint = NSMenuItem(title: AgentPaneMenuStrings.pointAtElement, action: nil, keyEquivalent: "")
+        catalogPoint.identifier = NSUserInterfaceItemIdentifier("cmux.action.agentPane.togglePointerInspector")
+        AgentPaneContextMenu.rebuild(
+            menu,
+            target: nil,
+            selection: nil,
+            devTools: false,
+            chatMenu: [find, .separator(), catalogPoint],
+            actions: .init(copy: { _ in }, fork: { _ in }, retry: { _ in }, edit: { _ in }, open: { _ in }, inspectElement: {}),
+        )
+        let titles = menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
+        #expect(titles == ["Find in Chat…", "-", AgentPaneMenuStrings.pointAtElement])
     }
 
     // MARK: Helpers

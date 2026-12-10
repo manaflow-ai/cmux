@@ -74,12 +74,23 @@ class PublishRetries(unittest.TestCase):
                 self.assertRegex(str(backoff.get("run", "")), rf'gh_budget_wait\.sh --backoff-probe {index} "\$ATTEST_PROBE"')
                 env = backoff.get("env", {})
                 # Without a token the backoff cannot read the reset and the next try hits the same limit.
-                self.assertEqual(env.get("GH_TOKEN"), "${{ github.token }}", f"{job_name}: the backoff reads the budget with the job's token")
+                # It reads the budget of the token the next try writes with (the job's, or the release App's when
+                # minted: runs 48113865697 and 48118686758, 2026-12-08, waited 12 min on a GITHUB_TOKEN budget).
+                self.assertEqual(env.get("GH_TOKEN"), later["with"].get("github-token", "${{ github.token }}"),
+                                 f"{job_name}: the backoff reads the budget of the token the next try uses")
+                self.assertTrue(env["GH_TOKEN"].endswith("github.token }}"), f"{job_name}: with no other token, the job's")
                 self.assertRegex(env.get("ATTEST_PROBE", ""), r"^repos/\$\{\{ github\.repository \}\}/attestations/sha256:[0-9a-f]{64}$",
                                  f"{job_name}: the probe reads the attestations API, the refused write's own API")
                 cap = int(env.get("GH_BUDGET_WAIT_MAX_SECONDS", "3600"))
                 self.assertGreaterEqual(cap, 30 * 60, f"{job_name}: the backoffs outlast a limit that holds past 15 minutes")
             self.assertFalse(last.get("continue-on-error"), f"{job_name}: the last try must pass; nothing ships without provenance")
+            token = first["with"].get("github-token")
+            if token and "steps." in token:
+                minted = token.split("steps.", 1)[1].split(".", 1)[0]
+                mint = next(s for s in steps[: attests[0]] if s.get("id") == minted)
+                self.assertTrue(mint.get("continue-on-error"), f"{job_name}: a failed mint falls back to the job's token")
+                self.assertEqual(mint["with"].get("permission-attestations"), "write", f"{job_name}: the mint asks only for attestations")
+                self.assertEqual([k for k in mint["with"] if k.startswith("permission-")], ["permission-attestations"])
             self.assertGreaterEqual(
                 int(self.jobs[job_name]["timeout-minutes"]) * 60, 15 * 60 + cap + 5 * 60,
                 f"{job_name}: the timeout must leave room for the work plus every second the backoffs may wait",
@@ -166,7 +177,7 @@ sys.exit(status)
                 ["bash", "-c", f'set -euo pipefail\n{get.group(0)}\nstatus=0\nget https://files.example/x "{out}" || status=$?\nexit "$status"'],
                 env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "FAKE_LOG": str(log),
                      "FAKE_PLAN": json.dumps(plan), "GITHUB_RUN_ID": "7"},
-                capture_output=True, text=True,
+                capture_output=True, text=True, stdin=subprocess.DEVNULL
             )
             reads = [(line.rsplit(" ", 1)[0], int(line.rsplit(" ", 1)[1])) for line in log.read_text().splitlines()]
             self.assertEqual(len({url for url, _ in reads}), len(reads), "every read again goes to a fresh URL")
@@ -218,6 +229,74 @@ sys.exit(status)
         script = self.step("Verify the tree publication")
         code = [line for line in script.splitlines() if not line.lstrip().startswith("#")]
         self.assertEqual(sum(bool(re.search(r"\bcurl -", line)) for line in code), 1, "every read goes through get()")
+
+
+
+# Jobs whose GitHub calls ask for the next step of a published tree. On 2026-11-16 run 43797999732's
+# image roll dispatch was refused "HTTP 403: API rate limit exceeded for installation" in publish and
+# again in request-image-roll: every workflow's github.token shares one hourly budget, so no Cloud
+# image rolled. Each of these jobs mints the cmux-bot App's token (its own limit) and its gh calls go
+# through scripts/ci/gh_budget_wait.sh, which moves a refused call to GH_TOKEN_SPARE at once.
+SPARE_DISPATCHERS = ("request-image-roll", "request-nightly-next", "request-team-signed-tree")
+# Bare dispatches on github.token alone, each with a backup above: publish's roll asks before
+# verify-publish (request-image-roll asks when it did not), and the tick ask is an early one
+# (request-nightly-next asks, and the tick's workflow_run trigger fires at the run's end).
+BARE_DISPATCH_OK = {
+    ("publish", "Request the Cloud VM image roll"),
+    ("publish-windows", "Request the Cloud VM image roll"),
+    ("publish-tree", "Ask the nightly-next tick to promote this commit"),
+    ("publish-tree-windows", "Ask the nightly-next tick to promote this commit"),
+}
+MINT = "actions/create-github-app-token@"
+
+
+class DispatchesHaveASpareToken(unittest.TestCase):
+    def setUp(self) -> None:
+        self.jobs = load()["jobs"]
+
+    def test_each_request_job_moves_a_refused_call_to_the_bot_token(self) -> None:
+        for name in SPARE_DISPATCHERS:
+            job = self.jobs[name]
+            self.assertEqual(job.get("environment", {}).get("name"), "ci-routing-agent", name)
+            steps = job["steps"]
+            mints = [s for s in steps if str(s.get("uses", "")).startswith(MINT)]
+            self.assertEqual(len(mints), 1, name)
+            self.assertEqual(mints[0].get("id"), "cmux-bot-token", name)
+            self.assertEqual(mints[0]["with"].get("permission-actions"), "write", name)
+            self.assertIs(mints[0].get("continue-on-error"), True, name)
+            callers = [s for s in steps if "GH_TOKEN" in (s.get("env") or {})]
+            self.assertTrue(callers, name)
+            installed = any("gh_budget_wait.sh --install" in str(s.get("run", "")) for s in steps)
+            for step in callers:
+                env = step["env"]
+                self.assertEqual(env.get("GH_TOKEN_SPARE"), "${{ steps.cmux-bot-token.outputs.token }}", (name, step.get("name")))
+                self.assertTrue(installed or "gh_budget_wait.sh workflow run" in str(step.get("run", "")), (name, step.get("name")))
+                # A wait (only when the spare is refused too) ends inside the job's own limit.
+                self.assertLess(int(env["GH_BUDGET_WAIT_MAX_SECONDS"]), int(job["timeout-minutes"]) * 60 - 60, name)
+
+    def test_no_other_dispatch_rides_on_the_shared_token_alone(self) -> None:
+        bare = set()
+        for name, job in self.jobs.items():
+            for step in job.get("steps", []):
+                run = str(step.get("run", ""))
+                if "gh workflow run" in run and "GH_TOKEN_SPARE" not in (step.get("env") or {}):
+                    bare.add((name, step.get("name")))
+        self.assertEqual(bare - BARE_DISPATCH_OK, set(),
+                         "mint the cmux-bot App token and pass GH_TOKEN_SPARE, as request-image-roll does")
+
+class ReusedTreeAsksForTheImageRoll(unittest.TestCase):
+    """2026-11-28 10:21-11:20Z: every feat-cmux-next window run reused a tree its PR run had published, so
+    publish (and with it both roll asks) skipped and production's Cloud image fell 39 commits behind."""
+
+    def test_a_push_whose_tree_is_already_published_asks_for_the_roll(self) -> None:
+        job = load()["jobs"]["request-image-roll"]
+        self.assertIn("adopt-commit-manifest", job["needs"])
+        cond = job["if"]
+        self.assertIn("needs.publish.result == 'skipped'", cond)
+        self.assertIn("needs.adopt-commit-manifest.result == 'success'", cond)
+        self.assertIn('["present","adopted"]', cond)
+        # publish's own ask still has its fallback.
+        self.assertIn("needs.verify-publish.result == 'success' && needs.publish.outputs.image_roll_requested != 'true'", cond)
 
 
 if __name__ == "__main__":

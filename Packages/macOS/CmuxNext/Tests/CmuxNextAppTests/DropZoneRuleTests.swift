@@ -5,8 +5,18 @@ import Testing
 /// The tab drop zone rule (plans/cmux-next/drop-zones/DESIGN.md): each edge owns a quarter of the
 /// pane body (at least 48 pt, never more than a third), the edge the pointer is relatively nearest
 /// wins a corner, and the middle joins the pane. The preview and the commit both read this rule.
+/// These tests pin the rule's numbers (a quarter, 48 pt, 12 pt hysteresis, 24 pt docks) so they test how the rule
+/// works, not the shipped defaults; ``defaultsSplitPastTheMiddleThird`` covers the defaults.
 struct DropZoneRuleTests {
-    let style = LayoutStyle()
+    let style: LayoutStyle = {
+        var style = LayoutStyle()
+        style.dropEdgeFraction = 0.25
+        style.dropEdgeRange = 48...CGFloat.greatestFiniteMagnitude
+        style.dropZoneHysteresis = 12
+        style.dockDropBand = 24
+        style.dockTopDropBand = 32
+        return style
+    }()
 
     func zone(_ x: CGFloat, _ y: CGFloat, in size: CGSize, previous: PaneDropZone? = nil) -> PaneDropZone {
         DropZoneGeometry.zone(at: CGPoint(x: x, y: y), in: CGRect(origin: .zero, size: size), style: style, previous: previous)
@@ -31,6 +41,23 @@ struct DropZoneRuleTests {
         #expect(zone(size.width / 2, size.height / 2, in: size) == .center)
         #expect(zone(size.width * 0.3, size.height / 2, in: size) == .center)
         #expect(zone(size.width * 0.7, size.height / 2, in: size) == .center)
+    }
+
+    /// The shipped defaults: each edge takes a third of the pane, so a drop past the middle third splits it, and only
+    /// the middle third joins (a tall pane's lower half read as "Move Here", 2026-12-08).
+    @Test func defaultsSplitPastTheMiddleThird() {
+        let style = LayoutStyle()
+        let size = CGSize(width: 1200, height: 800)
+        func zone(_ x: CGFloat, _ y: CGFloat) -> PaneDropZone {
+            DropZoneGeometry.zone(at: CGPoint(x: x, y: y), in: CGRect(origin: .zero, size: size), style: style, previous: nil)
+        }
+        #expect(zone(360, 400) == .left)
+        #expect(zone(840, 400) == .right)
+        #expect(zone(600, 250) == .top)
+        #expect(zone(600, 550) == .bottom)
+        #expect(zone(600, 400) == .center)
+        #expect(zone(432, 400) == .center)
+        #expect(zone(600, 300) == .center)
     }
 
     /// A small pane keeps all five targets: the edges are at least 48 pt (or a third), the

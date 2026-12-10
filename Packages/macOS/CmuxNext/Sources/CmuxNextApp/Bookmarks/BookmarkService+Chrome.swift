@@ -15,13 +15,13 @@ extension BookmarkService {
     /// Wires a new browser page's chrome (`TabContentCache.onBrowserEntryCreated`): its native bar
     /// reads the tab's profile through the app (``BookmarksBarHostSource``).
     func attach(_ entry: BrowserEntry) {
-        let key = entry.tab.id.rawValue
+        let key = entry.key
         let bar = BookmarksBarView()
         bar.source = BookmarksBarHostSource(host: services, tabKey: key)
         chromes[key] = WeakChrome(entry: entry, bar: bar)
         entry.state.onPageURLChange = { [weak self, weak entry] url in if let self, let entry { updateStar(entry, url: url) } }
         entry.state.onBookmarkStar = { [weak self] anchor in self?.starPressed(tab: key, anchor: anchor) }
-        updateStar(entry, url: entry.tab.state.url)
+        updateStar(entry, url: entry.effectiveURL)
         chromes = chromes.filter { $0.value.entry != nil }
         updateBar(bar, entry: entry)
     }
@@ -30,7 +30,7 @@ extension BookmarkService {
         for (key, chrome) in chromes {
             guard let entry = chrome.entry else { chromes[key] = nil; continue }
             guard profiles.contains(profile(of: entry.tab.profileID)) else { continue }
-            updateStar(entry, url: entry.tab.state.url)
+            updateStar(entry, url: entry.effectiveURL)
             updateBar(chrome.bar, entry: entry)
         }
     }
@@ -73,7 +73,7 @@ extension BookmarkService {
     /// folder if it is not yet bookmarked, then opens the edit bubble.
     func starPressed(tab key: String, anchor: NSView?) {
         if let open = BookmarkEditBubble.current, open.isShown { return open.close() }
-        guard let entry = services.cache.existingBrowser(key), let url = entry.tab.state.url, Self.canBookmark(url) else {
+        guard let entry = services.cache.existingBrowser(key), let url = entry.effectiveURL, Self.canBookmark(url) else {
             return services.registry.refuse(BookmarkAppStrings.cannotBookmark)
         }
         let profile = profile(of: entry.tab.profileID)

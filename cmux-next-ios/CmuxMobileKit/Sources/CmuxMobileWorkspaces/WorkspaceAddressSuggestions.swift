@@ -22,6 +22,9 @@ public struct WorkspaceAddressSuggestions: View {
                 TabsKitAddressSuggestions(below(editing))
             }
             .padding(.top, editing.safeTop + 8)
+            // Rows between the screen's side insets; the background still fills the screen.
+            .padding(.leading, editing.safeLeading)
+            .padding(.trailing, editing.safeTrailing)
             .background(theme.colors.pageBackground)
         } else {
             TabsKitAddressSuggestions(editing)
@@ -65,7 +68,7 @@ public struct WorkspaceAddressSuggestions: View {
                     .frame(minHeight: 57)
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.cmuxPressFill)
                 .padding(.horizontal, 16)
                 .accessibilityIdentifier("address.otherWorkspace.\(hit.id)")
             }
@@ -113,7 +116,7 @@ public struct WorkspaceAddressSuggestions: View {
                 .frame(minHeight: 52)
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressFill)
             .padding(.horizontal, 16)
             .disabled(source.pendingTabTitle != nil)
             .accessibilityLabel(Text("\(WorkspaceTabsSource.openAddressTitle): \(text)"))
@@ -121,10 +124,13 @@ public struct WorkspaceAddressSuggestions: View {
         }
     }
 
-    /// The kit's suggestions start right under the row, not under the status bar.
+    /// The kit's suggestions start right under the row, not under the status bar, and inside the
+    /// side insets this view already keeps.
     private func below(_ editing: TabsKitAddressEditing) -> TabsKitAddressEditing {
         var editing = editing
         editing.safeTop = 0
+        editing.safeLeading = 0
+        editing.safeTrailing = 0
         return editing
     }
 }

@@ -31,6 +31,11 @@ final class SidebarRows {
     /// The band groups this window leaves out (`SidebarDocProjection.bandGroupsNotListedHere`) as last shown:
     /// a move of a workspace to another window changes them with no row of this one (#25776), a space switch too.
     private var elsewhere: Set<String>?
+    /// The chats moving to another machine (``ChatMoves``): their rows go to that machine's section, over everything
+    /// else here, until the move ends.
+    var chatMoves: [SidebarChatMove] = [] {
+        didSet { if chatMoves != oldValue { show() } }
+    }
 
     #if DEBUG
     /// The rows `debug.sidebar_nested_fixture` shows instead of the live ones (nested-groups prototype captures).
@@ -68,8 +73,9 @@ final class SidebarRows {
         let refs = WorkspaceLayoutRefs(machines: machines)
         let membership = profile == nil ? nil : WindowProfiles.membership(machines)
         return { value in
-            if refs.ownedElsewhere(value, window: windowID, registry: registry) { return true }
-            guard let profile, let membership, let id = refs.workspaceID(for: .workspace(value)) else { return false }
+            guard let id = refs.workspaceID(for: .workspace(value)) else { return false }
+            if let owner = registry.owner(of: id), owner != windowID, !registry.isGuest(id, in: windowID) { return true }
+            guard let profile, let membership else { return false }
             return !WindowProfiles.shows(id, profile: profile, machines: machines, membership: membership)
         }
     }
@@ -108,6 +114,8 @@ final class SidebarRows {
         #if DEBUG
         if fixture != nil { return }
         #endif
+        // A moving chat's row says the move, not its live content: its patch shows the rows again, moves applied.
+        if !chatMoves.isEmpty, changed.contains(where: { row in chatMoves.contains { $0.workspace == row.id } }) { return show() }
         if !model.patchWorkspaces(changed) { show() }
     }
 
@@ -123,11 +131,12 @@ final class SidebarRows {
 
     /// Writes `group`'s fold into the live rows kept here (one group, no redraw).
     private func setLive(_ group: GroupID, collapsed: Bool) {
-        guard let (s, n) = SidebarEdits.locateGroup(group, in: live), case var .group(shown) = live[s].nodes[n],
-              shown.isCollapsed != collapsed else { return }
-        shown.isCollapsed = collapsed
-        live[s].nodes[n] = .group(shown)
+        guard let (s, n) = SidebarEdits.locateGroup(group, in: live), case var .group(shown) = live[s].nodes[n], shown.isCollapsed != collapsed else { return }
+        shown.isCollapsed = collapsed; live[s].nodes[n] = .group(shown)
     }
+
+    /// Applies an accepted document-backed group field edit in this turn so inline rename never flashes the previous value.
+    func applyDocumentGroupEdit(_ intent: SidebarIntent) { if SidebarEdits.applyDocumentGroupEdit(intent, groupID: model.groupID(personal:), to: &live) { show() } }
 
     /// Sends `commands` for `edit`, each to its own daemon and each on its own (a slow or failed one never holds
     /// back the others, which were already told their workspaces close): the edit settles once every one replied and

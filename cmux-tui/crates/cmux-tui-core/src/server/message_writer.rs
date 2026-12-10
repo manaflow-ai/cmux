@@ -3,6 +3,7 @@
 //! a writer bound to one backpressured stream.
 
 use super::AttachWireShape;
+use super::BudgetedFrame;
 use super::BudgetedText;
 use super::RenderService;
 use super::VtStateMessage;
@@ -117,6 +118,18 @@ pub(super) trait MessageSink: Send + Sync {
     ) -> std::io::Result<()> {
         self.send_stream(text, stream)
     }
+    /// An `attach-frames-v1` frame in the stream's FIFO, waiting for room like
+    /// [`Self::send_stream_backpressured`]. A sink that writes only text has none.
+    fn send_frame_backpressured(
+        &self,
+        _frame: Arc<BudgetedFrame>,
+        _stream: &OutboundStream,
+    ) -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "this connection carries no binary frames",
+        ))
+    }
     fn send_control(&self, text: Arc<BudgetedText>) -> std::io::Result<()>;
     /// [`Self::send_control`] for a sender that may wait until `deadline`
     /// for room in a control queue that is full. A sink with no such queue
@@ -181,9 +194,30 @@ pub(super) struct MessageWriter {
     /// The connection's way out of the terminals' short lane when it starts a stream, a wait or
     /// a follow (server/message_writer/long_connection.rs).
     pub(super) long: Arc<long_connection::LongGate>,
+    /// The `list-workspaces` row shape this connection declared (server/list_workspaces_page.rs):
+    /// 0 whole, 1 without empty fields, 2 slim.
+    pub(super) row_shape: Arc<std::sync::atomic::AtomicU8>,
 }
 
 impl MessageWriter {
+    /// The shape of this connection's `list-workspaces` rows (server/list_workspaces_page.rs).
+    pub(super) fn row_shape(&self) -> super::tree_json::RowShape {
+        match self.row_shape.load(Ordering::Acquire) {
+            2 => super::tree_json::RowShape::Slim,
+            1 => super::tree_json::RowShape::OmitEmpty,
+            _ => super::tree_json::RowShape::Full,
+        }
+    }
+
+    pub(super) fn set_row_shape(&self, shape: super::tree_json::RowShape) {
+        let value = match shape {
+            super::tree_json::RowShape::Full => 0,
+            super::tree_json::RowShape::OmitEmpty => 1,
+            super::tree_json::RowShape::Slim => 2,
+        };
+        self.row_shape.store(value, Ordering::Release);
+    }
+
     #[cfg(test)]
     pub(super) fn new(sink: impl MessageSink + 'static) -> Self {
         Self::new_with_render_service(sink, Arc::new(RenderService::new()))
@@ -205,6 +239,7 @@ impl MessageWriter {
             input_lane: Arc::default(),
             kind: Arc::default(),
             long: Arc::default(),
+            row_shape: Arc::default(),
         }
     }
 
@@ -357,6 +392,37 @@ impl MessageWriter {
         result
     }
 
+    /// `output` of an `attach-frames-v1` viewer: OUTPUT frames of the raw bytes, the first at
+    /// stream `offset` (the offset of `output`'s first byte), each at most
+    /// `ATTACH_FRAME_PAYLOAD_MAX` bytes. Stream id 0: the connection's only attach, until
+    /// `attach-streams-v1` names streams (app-daemon-connection-DESIGN.md 3.2).
+    pub(super) fn send_output_frames_backpressured(
+        &self,
+        output: &[u8],
+        offset: u64,
+        stream: &OutboundStream,
+    ) -> std::io::Result<()> {
+        if !self.is_open() {
+            return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "connection closed"));
+        }
+        let mut result = Ok(());
+        let mut at = offset;
+        for chunk in output.chunks(super::render_service::ATTACH_FRAME_PAYLOAD_MAX) {
+            result = self
+                .render_service
+                .output_frame(0, at, chunk)
+                .and_then(|frame| self.sink.send_frame_backpressured(frame, stream));
+            if result.is_err() {
+                break;
+            }
+            at += chunk.len() as u64;
+        }
+        if result.as_ref().is_err_and(|error| error.kind() != std::io::ErrorKind::WouldBlock) {
+            stream.close();
+        }
+        result
+    }
+
     pub(super) fn send_terminal<T: Serialize + ?Sized>(
         &self,
         value: &T,
@@ -414,7 +480,19 @@ impl MessageWriter {
         value: &T,
         deadline: Option<Instant>,
     ) -> std::io::Result<()> {
-        self.send_rendered_control(deadline, |render| render.serialize_control(value))
+        self.send_rendered_control(deadline, false, |render| render.serialize_control(value))
+    }
+
+    /// [`Self::send_control`] of a message that this call owns (a v2 response). A connection
+    /// that did not negotiate each tab capability gets its projection on the value, before the
+    /// message's one text. The text path (`project_conversation_tabs`) parses the whole message
+    /// and writes it a second time, which for a `session.snapshot` is the whole session.
+    pub(super) fn send_control_value(&self, mut value: Value) -> std::io::Result<()> {
+        let projection = self.tab_projection();
+        if !projection.is_canonical() {
+            projection.project(&mut value);
+        }
+        self.send_rendered_control(None, true, |render| render.serialize_control(&value))
     }
 
     /// A `list-workspaces` reply written from its build's shared tree text:
@@ -425,7 +503,12 @@ impl MessageWriter {
         tree: &TreeReply,
         id: Option<&Value>,
     ) -> std::io::Result<()> {
-        self.send_rendered_control(None, |render| {
+        // The tree's text has this connection's tab projection (`TreeReply`). An `id` that is
+        // an array or an object is the one part of the reply that the tree's text does not
+        // hold and that the projection reads: such a reply takes the text path, which changes
+        // nothing more in a tree that is projected.
+        let tabs_projected = !id.is_some_and(|id| id.is_array() || id.is_object());
+        self.send_rendered_control(None, tabs_projected, |render| {
             render.write_control(tree.text.reply_bytes(), |out| {
                 tree.text.write_reply(out, id, tree.lines_written_before_read)
             })
@@ -433,16 +516,20 @@ impl MessageWriter {
     }
 
     /// Sends the control message that `render` makes, as [`Self::send_control`] does.
+    /// `tabs_projected`: the message already is what this connection reads of the tab kinds, so
+    /// its text is not parsed for them.
     fn send_rendered_control(
         &self,
         deadline: Option<Instant>,
+        tabs_projected: bool,
         render: impl FnOnce(&RenderService) -> std::io::Result<Arc<BudgetedText>>,
     ) -> std::io::Result<()> {
         if !self.is_open() {
             return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "connection closed"));
         }
         let result = render(&self.render_service).and_then(|text| {
-            let text = self.project_api_revision(self.project_conversation_tabs(text)?)?;
+            let text = if tabs_projected { text } else { self.project_conversation_tabs(text)? };
+            let text = self.project_api_revision(text)?;
             let text = self.mark_reply(text);
             match deadline {
                 Some(deadline) => self.sink.send_control_backpressured(text, deadline),

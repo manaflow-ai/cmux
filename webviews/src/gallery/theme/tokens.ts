@@ -72,6 +72,8 @@ export type ThemeInput = {
   accent?: AppAccent;
   /** The theme's own accent (ThemeInput.accentColor); wins over `accent`. */
   accentColor?: ThemeRGB | null;
+  /** `appearance.selection` (ThemeInput.selection): `neutral` keeps the neutral selection fill; accent when absent. */
+  selection?: "accent" | "neutral";
 };
 
 export const GHOSTTY_DEFAULT: ThemeInput = {
@@ -218,7 +220,11 @@ export function deriveTokens(input: ThemeInput): ThemeTokens {
       : null;
   const accent = app ? parseHex(app.tokens.accent) : null;
   const hover = withAlpha(fg, isDark ? 0.05 : 0.04);
-  const selection = accent ? withAlpha(accent, isDark ? 0.26 : 0.16) : withAlpha(fg, isDark ? 0.08 : 0.06);
+  // `appearance.selection: neutral` keeps the neutral fill whatever the accent (tokens.rs).
+  const selectionAccent = input.selection === "neutral" ? null : accent;
+  const selection = selectionAccent
+    ? withAlpha(selectionAccent, isDark ? 0.26 : 0.16)
+    : withAlpha(fg, isDark ? 0.08 : 0.06);
   const pressed = withAlpha(fg, isDark ? 0.12 : 0.1);
   // Swift's `min` keeps the first of equal elements; so does this reduce.
   const worstSurface = [composited(pressed, bg), composited(selection, bg)].reduce((worst, next) =>
@@ -253,7 +259,9 @@ export function deriveTokens(input: ThemeInput): ThemeTokens {
     textTertiary: tertiary,
     hoverFill: hover,
     selectionFill: selection,
-    secondarySelectionFill: accent ? withAlpha(accent, isDark ? 0.18 : 0.11) : withAlpha(fg, isDark ? 0.056 : 0.042),
+    secondarySelectionFill: selectionAccent
+      ? withAlpha(selectionAccent, isDark ? 0.18 : 0.11)
+      : withAlpha(fg, isDark ? 0.056 : 0.042),
     pressedFill: pressed,
     badgeFill: withAlpha(fg, isDark ? 0.14 : 0.1),
     separator: withAlpha(fg, isDark ? 0.08 : 0.07),
@@ -332,6 +340,27 @@ export function litGlyph(tokens: ThemeTokens): ThemeRGB {
     else low = mid;
   }
   return mixed(lit, primary, high);
+}
+
+/**
+ * ThemeTokens.toolRowInkFloor: the least share of the primary text at which a tool row's ink (the
+ * text color at a share, over the opaque window) reads at text contrast; 1 when even the text falls short.
+ */
+/** A little over the text line: the page mixes the ink in 8-bit channels and antialiases it (ThemeTokens.toolRowInkContrast). */
+export const TOOL_ROW_INK_CONTRAST = 4.6;
+
+export function toolRowInkFloor(tokens: ThemeTokens): number {
+  const surface = withAlpha(tokens.windowBackground, 1);
+  const primary = composited(tokens.textPrimary, surface);
+  if (contrast(primary, surface) < TOOL_ROW_INK_CONTRAST) return 1;
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 12; step += 1) {
+    const mid = (low + high) / 2;
+    if (contrast(mixed(surface, primary, mid), surface) >= TOOL_ROW_INK_CONTRAST) high = mid;
+    else low = mid;
+  }
+  return high;
 }
 
 /** `rgba(r, g, b, a)` with 0-255 channels, as WebTheme.css and AgentPaneTheme.css write it. */

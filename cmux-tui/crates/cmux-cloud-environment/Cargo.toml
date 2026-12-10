@@ -11,11 +11,14 @@ description = "Runtime NEXT Cloud backend allowlist, client-config cache and per
 workspace = true
 
 [features]
-default = ["http"]
-# The app reads the same validated cache in process, without an HTTP runtime.
-http = ["dep:reqwest", "dep:rustls"]
+default = ["fetch"]
+# The backend's client-config over HTTP (`Resolver::client_config`). The macOS app's launch read
+# (`Resolver::launch_read`, through cmux-daemon-launch-core's FFI) needs none of it: off there.
+fetch = ["dep:reqwest", "dep:rustls"]
 
 [dependencies]
+cmux-egress.workspace = true
+cmux-build-space.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 reqwest = { workspace = true, optional = true }
@@ -24,3 +27,5 @@ url.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
+# Seeded-secret tests: gated clients send to a local capture server.
+cmux-egress = { workspace = true, features = ["capture"] }

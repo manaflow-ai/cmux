@@ -133,6 +133,41 @@ fn too_many_workspaces_a_deep_layout_oversized_scrollback_or_a_huge_key_are_refu
 }
 
 #[test]
+fn browser_interaction_state_past_metadata_limit_still_decodes() {
+    let interaction_state = "A".repeat(128 * 1024);
+    let snapshot = decode_one(json!({
+        "stableId": "w-browser",
+        "currentDirectory": "/proj",
+        "panels": [
+            {
+                "id": "b1",
+                "type": "browser",
+                "browser": {
+                    "urlString": "https://cmux.com/",
+                    "interactionState": interaction_state,
+                },
+            },
+        ],
+    }));
+    let tabs = snapshot.windows[0].workspaces[0].layout.tabs();
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].url.as_deref(), Some("https://cmux.com/"));
+
+    let huge = session(json!([{
+        "stableId": "w-huge",
+        "panels": [{
+            "id": "b2",
+            "type": "browser",
+            "browser": {
+                "urlString": "https://cmux.com/",
+                "interactionState": "A".repeat(16 * 1024 * 1024 + 1),
+            },
+        }],
+    }]));
+    assert_eq!(decode::decode(&huge, None, "/h"), Err(Error::TooComplex));
+}
+
+#[test]
 fn a_thousand_workspaces_still_decode() {
     let workspaces: Vec<Value> =
         (0..1_000).map(|index| json!({"stableId": format!("w-{index}"), "currentDirectory": format!("/tmp/{index}"), "panels": []})).collect();
@@ -234,6 +269,59 @@ fn the_newest_snapshot_is_any_classic_channels_never_another_apps() {
         decode::newest_snapshot(empty.path()),
         empty.path().join("cmux/session-com.cmuxterm.app.json")
     );
+}
+
+/// A panel the layout names again (256 times in each of 16 panes) is placed
+/// once, where it is first named: its scrollback is copied once, not once
+/// per reference past every input budget.
+#[test]
+fn a_panel_named_again_in_the_layout_is_placed_once() {
+    let scrollback = "x".repeat(2 * 1024 * 1024);
+    let pane = json!({"type": "pane", "pane": {"panelIds": vec![PANEL_A; 256]}});
+    let mut layout = pane.clone();
+    for _ in 0..15 {
+        layout = json!({"type": "split", "split": {"first": layout, "second": pane}});
+    }
+    let snapshot = decode_one(json!({
+        "stableId": "w", "currentDirectory": "/tmp",
+        "panels": [terminal(PANEL_A, json!({"scrollback": scrollback})), terminal(PANEL_B, json!({}))],
+        "layout": {"type": "split", "split": {"first": layout,
+            "second": {"type": "pane", "pane": {"panelIds": [PANEL_A, PANEL_B], "selectedPanelId": PANEL_B}}}},
+    }));
+    let tabs = snapshot.windows[0].workspaces[0].layout.tabs();
+    assert_eq!(tabs.len(), 2);
+    assert_eq!(tabs[0].scrollback.as_deref().map(str::len), Some(2 * 1024 * 1024));
+    assert_eq!(tabs[1].scrollback, None);
+    let Layout::Split { second, .. } = &snapshot.windows[0].workspaces[0].layout else { panic!() };
+    let Layout::Pane(last) = second.as_ref() else { panic!("{second:?}") };
+    assert_eq!(last.tabs.len(), 1);
+    assert_eq!(last.selected_tab, 0);
+}
+
+/// Ids longer than a ledger step takes (256 bytes) never name a workspace or
+/// a group: the workspace takes its derived key and comes over ungrouped.
+#[test]
+fn ids_too_long_for_the_ledger_are_not_keys() {
+    let long = "k".repeat(257);
+    let session = serde_json::to_vec(&json!({"version": 1, "windows": [{"tabManager": {
+        "workspaces": [
+            {"stableId": long, "workspaceId": "short", "currentDirectory": "/tmp", "panels": []},
+            {"stableId": long, "currentDirectory": "/tmp", "groupId": long, "panels": []},
+            {"stableId": "k".repeat(256), "currentDirectory": "/tmp", "panels": []},
+        ],
+        "workspaceGroups": [{"id": long, "name": "g"}, {"id": "g", "name": "g"}],
+    }}]}))
+    .unwrap();
+    let snapshot = decode::decode(&session, None, "/h").unwrap();
+    let window = &snapshot.windows[0];
+    let keys: Vec<&str> =
+        window.workspaces.iter().map(|workspace| workspace.key.as_str()).collect();
+    assert_eq!(keys[0], "short");
+    assert!(keys[1].starts_with("derived:"), "{}", keys[1]);
+    assert_eq!(keys[2].len(), 256);
+    assert_eq!(window.workspaces[1].group_id, None);
+    let groups: Vec<&str> = window.groups.iter().map(|group| group.id.as_str()).collect();
+    assert_eq!(groups, ["g"]);
 }
 
 /// A read save's scrollback is already the read-only text the new shell

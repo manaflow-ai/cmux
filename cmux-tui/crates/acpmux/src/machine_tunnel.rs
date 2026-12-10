@@ -132,8 +132,28 @@ pub(crate) async fn attach(
     } else {
         format!("/v1/mesh/nodes/{}/attach", machine.id)
     };
-    post(machine, &path, token, None).await
+    // Attaching (or detaching) twice is as once: a platform that did not answer, or a busy
+    // mesh hub (503), is asked again for a few seconds instead of the person.
+    cmux_tui_util::retry::Patience::new("the cmux platform", PLATFORM_PATIENCE)
+        .quiet()
+        .run_async(platform_unreachable, {
+            let path = path.as_str();
+            move || async move {
+                post(machine, path, token, None).await.map_err(|e| {
+                    if e.data.as_ref().and_then(|d| d.get("retryable")) == Some(&Value::Bool(true))
+                    {
+                        cmux_tui_util::retry::Attempt::Retry(e)
+                    } else {
+                        cmux_tui_util::retry::Attempt::Fail(e)
+                    }
+                })
+            }
+        })
+        .await
 }
+
+/// How long an idempotent platform call is asked again while the platform does not answer.
+const PLATFORM_PATIENCE: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// Who holds this machine's WireGuard key for a rekey.
 pub(crate) enum Holder {
@@ -241,13 +261,13 @@ pub(crate) async fn rekey(
     // Before a candidate is written or sent: the lock is held from here to the rename, so no
     // adoption begins in between (`promote_pending_held` asks again under it).
     let depends = holder
-        .with_lock(|lock| Ok(crate::cli::mesh_node_key::adoption_depends_held(state_dir, lock)))
+        .with_lock(|lock| Ok(crate::mesh_node_key::adoption_depends_held(state_dir, lock)))
         .map_err(|_| unwritten())?;
     if depends {
         return Err(adopted());
     }
     let private = match holder
-        .with_lock(|lock| crate::cli::mesh_node_key::read_pending_held(state_dir, lock))
+        .with_lock(|lock| crate::mesh_node_key::read_pending_held(state_dir, lock))
         .map_err(|_| unwritten())?
     {
         Some(pending) => pending,
@@ -257,7 +277,7 @@ pub(crate) async fn rekey(
                 .map_err(|_| RpcError::internal("no randomness for a new WireGuard key"))?;
             holder
                 .with_lock(|lock| {
-                    crate::cli::mesh_node_key::write_pending_held(state_dir, lock, &private)
+                    crate::mesh_node_key::write_pending_held(state_dir, lock, &private)
                 })
                 .map_err(|_| unwritten())?;
             private
@@ -266,8 +286,7 @@ pub(crate) async fn rekey(
     let public = base64::engine::general_purpose::STANDARD
         .encode(PublicKey::from(&StaticSecret::from(*private)).to_bytes());
     let drop_pending = || {
-        let _ =
-            holder.with_lock(|lock| crate::cli::mesh_node_key::drop_pending_held(state_dir, lock));
+        let _ = holder.with_lock(|lock| crate::mesh_node_key::drop_pending_held(state_dir, lock));
     };
     let path = format!("/v1/machines/credentials/{}/wg-key", machine.id);
     let indeterminate = |message: &str| {
@@ -311,9 +330,8 @@ pub(crate) async fn rekey(
     }
     // The pending key over the key file; with this daemon's transport, every other user of the
     // node key (the hub carrier) takes it in the same step (`Transport::put_key`).
-    let mut write = || {
-        holder.with_lock(|lock| crate::cli::mesh_node_key::promote_pending_held(state_dir, lock))
-    };
+    let mut write =
+        || holder.with_lock(|lock| crate::mesh_node_key::promote_pending_held(state_dir, lock));
     let promoted = match &holder {
         Holder::Transport(transport) => transport.put_key(&private, &mut write),
         Holder::Lock(_) => write(),
@@ -365,7 +383,7 @@ fn refuse_stranding(state_dir: &Path, stranded: &[String]) -> Result<(), RpcErro
 
 /// The refusal of a rekey while the cmux link's adoption depends on this machine's node key.
 fn adopted() -> RpcError {
-    let code = crate::cli::mesh_node_key::ADOPTED;
+    let code = crate::mesh_node_key::ADOPTED;
     RpcError::new(
         -32000,
         "the cmux link serves this Mac's WireGuard key, and the Macs paired with it know it by \
@@ -423,13 +441,9 @@ async fn post(
     if let Some(body) = body {
         request = request.json(&body);
     }
-    let unreachable = || {
-        refusal("platform_unreachable", "the cmux platform did not answer; try again")
-            .with_data(json!({"reason": "platform_unreachable", "retryable": true}))
-    };
-    let response = request.send().await.map_err(|_| unreachable())?;
+    let response = request.send().await.map_err(|_| platform_unreachable())?;
     let status = response.status().as_u16();
-    let bytes = response.bytes().await.map_err(|_| unreachable())?;
+    let bytes = response.bytes().await.map_err(|_| platform_unreachable())?;
     // The whole answer is read: a long one that names the key still settles the rekey.
     let answer: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if (200..300).contains(&status) {
@@ -451,6 +465,11 @@ async fn post(
     })))
 }
 
+fn platform_unreachable() -> RpcError {
+    refusal("platform_unreachable", "the cmux platform did not answer")
+        .with_data(json!({"reason": "platform_unreachable", "retryable": true}))
+}
+
 fn refused_words(status: u16, code: &str) -> String {
     match code {
         "machine.wg_key_in_use" => {
@@ -465,7 +484,7 @@ fn refused_words(status: u16, code: &str) -> String {
                 .into()
         }
         _ if status == 401 => "sign in to cmux again".into(),
-        _ if status == 503 => "the cmux mesh hub is busy or unreachable; try again".into(),
+        _ if status == 503 => "the cmux mesh hub is busy or unreachable".into(),
         "" => format!("the cmux platform refused (HTTP {status})"),
         code => format!("the cmux platform refused: {code} (HTTP {status})"),
     }
@@ -475,6 +494,6 @@ fn refusal(reason: &'static str, message: &str) -> RpcError {
     RpcError::new(-32000, message).with_data(json!({"reason": reason}))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "machine_tunnel_tests.rs"]
 mod tests;

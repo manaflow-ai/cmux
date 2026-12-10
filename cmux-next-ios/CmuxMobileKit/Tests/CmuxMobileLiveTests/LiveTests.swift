@@ -32,6 +32,31 @@ import Testing
         #expect(machine.handle(.target(mac)) == [.dial(generation: 2, macID: "m1", transport: .webRTC)])
     }
 
+    /// Leo: "it just says like, you know, cosmic gray is offline or something. But like
+    /// clearly it wasn't". A surface opening on a Mac presence calls offline dials anyway.
+    @Test func openingASurfaceDialsAMacPresenceCallsOffline() {
+        var machine = LinkMachine(transport: .webRTC)
+        var offline = mac
+        offline.isOnline = false
+        #expect(machine.handle(.target(offline)) == [])
+        #expect(machine.phase == .macOffline)
+        #expect(machine.handle(.open) == [.dial(generation: 2, macID: "m1", transport: .webRTC)])
+        #expect(machine.phase == .connecting(.webRTC, attempt: 1))
+        // A repeated presence "offline" does not cancel the dial the surface asked for.
+        #expect(machine.handle(.target(offline)) == [])
+        #expect(machine.phase == .connecting(.webRTC, attempt: 1))
+        // The dial really failed while presence says offline: offline, no retry loop.
+        #expect(machine.handle(.dialFailed(generation: 2, reason: "offline")) == [])
+        #expect(machine.phase == .macOffline)
+    }
+
+    @Test func openingASurfaceOnALiveLinkDoesNothing() {
+        var machine = LinkMachine(transport: .webRTC)
+        _ = machine.handle(.target(mac))
+        #expect(machine.handle(.open) == [])
+        #expect(machine.phase == .connecting(.webRTC, attempt: 1))
+    }
+
     @Test func failuresBackOffAndRetry() {
         var machine = LinkMachine(transport: .webRTC)
         _ = machine.handle(.target(mac))
@@ -95,8 +120,8 @@ import Testing
         _ = machine.handle(.target(mac))
         _ = machine.handle(.dialSucceeded(generation: 1, path: .turn))
         #expect(machine.handle(.foreground) == [.probe(generation: 1)])
-        // A dead link redials at once.
-        #expect(machine.handle(.probeFailed(generation: 1, reason: "closed")) == [.close, .dial(generation: 2, macID: "m1", transport: .wireGuard)])
+        // A silent link redials at once, and is kept beside the redial.
+        #expect(machine.handle(.probeFailed(generation: 1, reason: "closed")) == [.keepStandby, .dial(generation: 2, macID: "m1", transport: .wireGuard)])
         _ = machine.handle(.dialFailed(generation: 2, reason: "x"))
         _ = machine.handle(.dialFailed(generation: 3, reason: "x"))
         // Foreground while waiting dials now instead of waiting out the timer.
@@ -130,7 +155,7 @@ import Testing
         _ = machine.handle(.target(mac))
         _ = machine.handle(.dialSucceeded(generation: 1, path: .direct))
         #expect(machine.handle(.macSignaled) == [.quickProbe(generation: 1)])
-        #expect(machine.handle(.probeFailed(generation: 1, reason: "timeout")) == [.close, .dial(generation: 2, macID: "m1", transport: .webRTC)])
+        #expect(machine.handle(.probeFailed(generation: 1, reason: "timeout")) == [.keepStandby, .dial(generation: 2, macID: "m1", transport: .webRTC)])
         // A dial in flight when the host's socket connects again is restarted
         // (its offer may have gone to the old socket): D2b.
         #expect(machine.handle(.macSignaled) == [.dial(generation: 3, macID: "m1", transport: .webRTC)])
@@ -157,6 +182,53 @@ import Testing
         guard case .waiting(_, let attempt, _, _) = machine.phase else { Issue.record("expected waiting"); return }
         #expect(machine.handle(.networkChanged) == [.dial(generation: 6, macID: "m1", transport: .wireGuard)])
         #expect(machine.phase == .connecting(.wireGuard, attempt: attempt + 1))
+    }
+
+    /// An unanswered probe keeps the link beside the redial (make before
+    /// break): a blackout that ends first resumes on the old link, with no
+    /// channel closed or re-attached; a redial that lands first closes it.
+    @Test func probeFailureKeepsTheLinkBesideTheRedial() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .direct))
+        #expect(machine.handle(.probeFailed(generation: 1, reason: "timeout")) == [.keepStandby, .dial(generation: 2, macID: "m1", transport: .wireGuard)])
+        #expect(machine.standby == 1)
+        #expect(machine.phase == .connecting(.wireGuard, attempt: 1))
+        // The redial on the dark path fails; the silent retry goes out.
+        #expect(machine.handle(.dialFailed(generation: 2, reason: "timeout")) == [.dial(generation: 3, macID: "m1", transport: .wireGuard)])
+        // The old link answers first: it is the link again, the redial is dropped.
+        #expect(machine.handle(.standbyAlive(generation: 1, path: .direct, rttMillis: 40)) == [.promoteStandby(generation: 4)])
+        #expect(machine.phase == .connected(.wireGuard, .direct, rttMillis: 40))
+        #expect(machine.standby == nil)
+        #expect(machine.handle(.dialSucceeded(generation: 3, path: .direct)) == [], "the dropped redial's late success is ignored")
+        #expect(machine.handle(.standbyAlive(generation: 1, path: .direct, rttMillis: 40)) == [])
+        // Silent again; this time the redial lands first and the old link closes.
+        #expect(machine.handle(.probeFailed(generation: 4, reason: "timeout")) == [.keepStandby, .dial(generation: 5, macID: "m1", transport: .wireGuard)])
+        #expect(machine.handle(.dialSucceeded(generation: 5, path: .turn)) == [.closeStandby])
+        #expect(machine.standby == nil)
+        #expect(machine.handle(.standbyAlive(generation: 4, path: .direct, rttMillis: 40)) == [])
+        // A standby that closes or stays silent is dropped; the redial goes on.
+        _ = machine.handle(.probeFailed(generation: 5, reason: "timeout"))
+        #expect(machine.handle(.standbyLost(generation: 5)) == [.closeStandby])
+        #expect(machine.phase == .connecting(.wireGuard, attempt: 1))
+        // A link that closed itself is not kept; neither is one in the background.
+        _ = machine.handle(.dialSucceeded(generation: 6, path: .direct))
+        #expect(machine.handle(.linkDropped(generation: 6, reason: "closed")) == [.close, .dial(generation: 7, macID: "m1", transport: .wireGuard)])
+        _ = machine.handle(.dialSucceeded(generation: 7, path: .direct))
+        _ = machine.handle(.background)
+        #expect(machine.handle(.probeFailed(generation: 7, reason: "timeout")) == [.close, .dial(generation: 8, macID: "m1", transport: .wireGuard)])
+        #expect(machine.standby == nil)
+    }
+
+    /// A retarget or a reset while a standby is kept drops it with the link.
+    @Test func aRetargetDropsTheStandby() {
+        var machine = LinkMachine(transport: .wireGuard)
+        _ = machine.handle(.target(mac))
+        _ = machine.handle(.dialSucceeded(generation: 1, path: .direct))
+        _ = machine.handle(.probeFailed(generation: 1, reason: "timeout"))
+        #expect(machine.handle(.target(nil)) == [.close])
+        #expect(machine.standby == nil)
+        #expect(machine.handle(.standbyAlive(generation: 1, path: .direct, rttMillis: 1)) == [])
     }
 
     /// The link really died while presence says the Mac is offline: no dial
@@ -340,9 +412,8 @@ struct MockDialer: MacLinkDialer {
         let url = URL(string: "https://x")!
         controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
         controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
-        let deadline = ContinuousClock.now + .seconds(5)
-        while roams.values.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitUntil("the roam") { !roams.values.isEmpty }
+        try await Task.sleep(for: .milliseconds(300)) // test: a window for a second roam or a redial, which must not come; load only shortens it
         #expect(roams.values.count == 1)
         #expect(dials.values.count == 1)
         #expect(controller.phase.isConnected)
@@ -357,7 +428,7 @@ struct MockDialer: MacLinkDialer {
             Issue.record("expected waiting, got \(controller.phase)")
             return
         }
-        #expect(reason == "the Mac didn't answer in time")
+        #expect(reason == LinkError.timeoutReason)
     }
 }
 
@@ -559,7 +630,7 @@ struct MockDialer: MacLinkDialer {
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         var titles: [String] = []
         sync.onTree = { titles.append($0.workspaces.first?.title ?? "") }
-        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac")
+        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac", owner: MockMacLink())
         for _ in 0..<500 where titles.last != "second" { await Task.yield() }
         #expect(titles.first == "first")
         #expect(titles.last == "second")
@@ -591,7 +662,7 @@ struct MockDialer: MacLinkDialer {
         let seen = Date(timeIntervalSince1970: 1_700_000_000)
         let cached = [Workspace(id: "k2", macID: "mac", title: "two", directory: "~", tabs: [], lastActivityAt: seen, hasActivityTime: true)]
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
-        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac", cached: cached)
+        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac", cached: cached, owner: MockMacLink())
         let tree = try #require(sync.tree)
         let two = try #require(tree.workspaces.first { $0.id == "k2" })
         #expect(two.hasActivityTime)
@@ -608,7 +679,8 @@ private func setupDaemon(_ log: CommandLog? = nil) -> MockMacLink {
         data.split(separator: 0x0A).map { request -> Data in
             let object = try! JSONSerialization.jsonObject(with: Data(request)) as! [String: Any]
             let id = object["id"] as! String
-            let cmd = (object["cmd"] as? String ?? "")
+            // A resource request (`sidebar.get`) names its operation, not a command.
+            let cmd = (object["cmd"] as? String ?? object["operation"] as? String ?? "")
             log?.append("\(service):\(cmd)", nil)
             let line: String
             switch cmd {
@@ -632,7 +704,7 @@ private struct LinkOf: MacLinkDialer {
 @MainActor
 @Suite struct PreparedLinkTests {
     /// The setup batch goes out in the dial step; binding it later publishes the
-    /// list without sending anything more.
+    /// list without sending anything more when the phone has this Mac's rows to draw from.
     @Test func preparedDaemonBindsWithoutAnotherRequest() async throws {
         let log = CommandLog()
         let link = setupDaemon(log)
@@ -642,11 +714,29 @@ private struct LinkOf: MacLinkDialer {
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         var trees: [DaemonTree] = []
         sync.onTree = { trees.append($0) }
-        await sync.bind(prepared, macID: "mac")
+        let cached = [Workspace(id: "k1", macID: "mac", title: "one", directory: "~", tabs: [],
+                                lastActivityAt: Date(timeIntervalSince1970: 1_700_000_000))]
+        await sync.bind(prepared, macID: "mac", cached: cached, owner: MockMacLink())
         #expect(trees.count == 1)
         #expect(sync.tree?.workspaces.map(\.id) == ["k1"])
         #expect(sync.daemon != nil)
         #expect(log.count == 5)
+    }
+
+    /// A Mac seen for the first time (no cache, no list before) has nothing to draw its order from:
+    /// its first list waits for one more read, the Mac's sidebar document (#74233), and nothing else.
+    @Test func aFirstEverBindReadsOnlyTheSidebarDocumentMore() async throws {
+        let log = CommandLog()
+        let link = setupDaemon(log)
+        let prepared = await WorkspaceSync.prepare(try await link.openChannel(service: "daemon", args: [:]), deviceID: "d", deviceName: "iPhone")
+        _ = await prepared.replies.value
+        #expect(log.count == 5)
+        #expect(!log.contains("daemon:sidebar.get"))
+        let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
+        await sync.bind(prepared, macID: "mac", owner: MockMacLink())
+        #expect(sync.tree?.workspaces.map(\.id) == ["k1"])
+        #expect(log.count == 6)
+        #expect(log.contains("daemon:sidebar.get"))
     }
 
     /// `prepare` runs once per dial, before the link is handed over, and its
@@ -731,7 +821,7 @@ private struct LinkOf: MacLinkDialer {
         for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         sync.onTree = { store.replaceWorkspaces(macID: "m", with: $0.workspaces) }
-        await sync.bind(try await Self.daemon(refuse: refuse, seen: log).openChannel(service: "daemon", args: [:]), macID: "m")
+        await sync.bind(try await Self.daemon(refuse: refuse, seen: log).openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
         let defaults = try #require(UserDefaults(suiteName: "cmuxMobile.tests.live.\(UUID().uuidString)"))
         let creator = WorkspaceCreator(store: store, backend: LiveWorkspaceCreationBackend(sync: sync, link: controller), defaults: defaults)
         return (store, creator, sync)
@@ -765,8 +855,9 @@ private struct LinkOf: MacLinkDialer {
         #expect(store.openingTab(for: real)?.id == "s11")
     }
 
-    /// A web link tapped in a terminal opens a cmux browser tab at that page beside it, in
-    /// the same workspace (the Mac's Cmd-click): `new-browser-tab {url, pane}`. Only web links.
+    /// A link tapped in a terminal opens a cmux browser tab at that page beside it, in the same
+    /// workspace (the Mac's Cmd-click): `new-browser-tab {url, pane}`. T45: any scheme goes to
+    /// the Mac, a file link too; the Mac decides.
     @Test func aTappedLinkOpensABrowserTabBesideTheTerminal() async throws {
         let log = CommandLog()
         let (store, creator, _) = try await connected(false, log)
@@ -779,10 +870,13 @@ private struct LinkOf: MacLinkDialer {
         #expect(log.names["new-browser-tab"] == "https://cmux.com/docs")
         #expect(opened.id == "s11")
         #expect(opened.kind == .browser)
-        let file = try #require(URL(string: "file:///etc/passwd"))
-        await #expect(throws: WorkspaceCreationError.self) {
-            _ = try await creator.backend.openLink(file, besides: terminal, in: workspace)
-        }
+        let file = try #require(URL(string: "file:///etc/hosts"))
+        _ = try await creator.backend.openLink(file, besides: terminal, in: workspace)
+        #expect(log.names["new-browser-tab"] == "file:///etc/hosts")
+        // A page's new tab (View Page Source) goes to the Mac too.
+        let source = try #require(URL(string: "view-source:https://cmux.com/docs"))
+        _ = try await creator.backend.openBrowserTab(source, besides: terminal, in: workspace)
+        #expect(log.names["new-browser-tab"] == "view-source:https://cmux.com/docs")
     }
 
     @Test func refusalRemovesThePlaceholder() async throws {
@@ -833,7 +927,7 @@ final class Counter: @unchecked Sendable {
         guard case .userMessage(let text, "p", "t", _, _)? = records.map(user).first else { Issue.record("no user message"); return }
         #expect(text == "go")
         let result = json(#"{"seq":9,"dir":"mux","kind":"turn_result","msg":{"status":"failed","turnId":"t","errorText":"boom"}}"#)
-        guard case .turnResult("t", .failed, "boom", _)? = records.map(result).first else { Issue.record("no result"); return }
+        guard case .turnResult("t", .failed, "boom", _, _)? = records.map(result).first else { Issue.record("no result"); return }
         let decision = json(#"{"seq":10,"dir":"mux","kind":"permission_decision","msg":{"permissionId":"perm","outcome":{"outcome":"cancelled"}}}"#)
         #expect(records.map(decision) == [.permissionDecision(permissionId: "perm", optionId: nil)])
     }
@@ -1256,6 +1350,7 @@ final class Seen: @unchecked Sendable {
         let hub = AcpmuxHub()
         let feedStore = FeedStore(items: [])
         let feed = LiveFeed(store: feedStore, hub: hub, place: { _ in nil })
+        feed.cardsOverride = true // turn cards are this test's subject; FeedGate hides them by default (#73886)
         hub.onWatchEvent = { feed.handle($0, sessions: hub.sessions) }
         await hub.bind(try await Self.macWithHistory().openChannel(service: "acpmux", args: [:]))
         #expect(feedStore.items.map(\.id) == ["turn-s1-t9"])

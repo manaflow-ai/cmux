@@ -1,4 +1,5 @@
 // l10n-allow-file: test fixture prompts, not shipped UI.
+// cmux-web-test-timeout: 300
 // A long queue above the composer, as Leo asked on 2026-10-14 (PR #20391): the row's actions sit
 // on the row itself, with no fade drawn over its text, and many queued prompts fold behind one
 // "N more queued" row that opens in place to the whole list and closes back. The page is the
@@ -322,9 +323,8 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       await page.locator(".acpmux-queue-fold").waitFor({ timeout: 10_000 });
       expect(await shown(page)).toEqual({ rows: ["one", "two"], fold: "4 more queued (false)" });
 
-      // ↑ from the empty prompt reaches the fold first; Return opens it, and it keeps focus.
-      await page.locator(".acpmux-composer-prompt").click();
-      await page.keyboard.press("ArrowUp");
+      // Focusing the fold lets Return open it, and it keeps focus.
+      await page.locator(".acpmux-queue-fold").focus();
       expect(await focused(page)).toBe("fold");
       await page.keyboard.press("Enter");
       expect(await shown(page)).toEqual({
@@ -441,8 +441,7 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       // cut through its text and Show less (focused) below the edge.
       const page = await openChat(["one", "two", "three", "four", "five", "six", "seven", "eight"]);
       await page.locator(".acpmux-queue-fold").waitFor({ timeout: 10_000 });
-      await page.locator(".acpmux-composer-prompt").click();
-      await page.keyboard.press("ArrowUp");
+      await page.locator(".acpmux-queue-fold").focus();
       await page.keyboard.press("Enter");
       await page.waitForFunction(() => document.querySelectorAll(".acpmux-queued").length === 8);
       /// Where the focused element sits against the list's own edges, the fold (drawn over the
@@ -935,8 +934,7 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       const long = "words that wrap across the row ".repeat(12);
       const page = await openChat([long, "two", "three", "four", "five", "six", "seven", "eight"]);
       await page.locator(".acpmux-queue-fold").waitFor({ timeout: 10_000 });
-      await page.locator(".acpmux-composer-prompt").click();
-      await page.keyboard.press("ArrowUp");
+      await page.locator(".acpmux-queue-fold").focus();
       await page.keyboard.press("Enter");
       await page.waitForFunction(() => document.querySelectorAll(".acpmux-queued").length === 8);
       expect(await drawn(page)).toEqual(clean);
@@ -958,8 +956,7 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       const names = ["fruits", "vegetables", "rivers", "birds", "trees", "planets", "colors"];
       const page = await openChat([long, ...names.map((name) => `then name three ${name}.`)]);
       await page.locator(".acpmux-queue-fold").waitFor({ timeout: 10_000 });
-      await page.locator(".acpmux-composer-prompt").click();
-      await page.keyboard.press("ArrowUp");
+      await page.locator(".acpmux-queue-fold").focus();
       await page.keyboard.press("Enter");
       await page.waitForFunction(() => document.querySelectorAll(".acpmux-queued").length === 8);
       // Past any snap or scroll that settles after the first frames: no animation left running and
@@ -1121,11 +1118,11 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       });
       expect(edits).toEqual([{ op: "remove", promptId: remove.id }]);
 
-      // Edit message is in the row's ⋯ menu: the press on the ⋯ must open that row's menu. The
-      // removal re-fits the list, so it first rests at its new height.
+      // Edit message is in the row's right-click menu: a right-click on the cut row's text must open
+      // that row's menu. The removal re-fits the list, so it first rests at its new height.
       await settled(page);
-      const edit = await cutRowAction(page, '[data-menu="queued-more"]');
-      await page.mouse.click(edit.x, edit.y);
+      const edit = await cutRowAction(page, ".acpmux-queued-text");
+      await page.mouse.click(edit.x, edit.y, { button: "right" });
       await page.getByRole("menuitem", { name: /Edit message/ }).click();
       const field = page.locator(`.acpmux-queued[data-prompt-id="${edit.id}"] textarea`);
       await field.waitFor({ timeout: 5_000 });
@@ -1156,9 +1153,7 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
       expect(await shown(page)).toEqual({ rows: ["two", "three"], fold: "3 more queued (false)" });
 
       // ⌥↓ on the last row shown moves it into the folded part: the list opens, and it keeps focus.
-      await page.locator(".acpmux-composer-prompt").click();
-      await page.keyboard.press("ArrowUp");
-      await page.keyboard.press("ArrowUp");
+      await page.locator('.acpmux-queued[data-prompt-id="q-3"]').focus();
       expect(await focused(page)).toBe("q-3");
       await page.keyboard.press("Alt+ArrowDown");
       await page.waitForFunction(

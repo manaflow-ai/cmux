@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bearer } from "../support/endpoints.ts";
 import { makeHarness } from "../support/harness.ts";
+import { AGENT_WORK_GRACE_MS } from "../../src/agents/reaper.ts";
 
 type Harness = Awaited<ReturnType<typeof makeHarness>>;
 
@@ -199,6 +200,42 @@ describe("an agent's sandboxes", () => {
     expect((await keyed("agent-create-c")).status).toBe(429);
   });
 
+  it("gives the slot back when the create queue refuses an agent's create before any send (createQueueFull)", async () => {
+    // Production 2026-11-27 22:49Z: two smoke creates refused 503 vm-provider.createQueueFull were held as "may exist"
+    // for 25 h, and the smoke key (maxVms 2) answered 429 agent_vms with no VM at all; every deploy after went red.
+    let refuse = true;
+    const queue = {
+      admit: async () => refuse
+        ? { admitted: false as const, reason: "queue_full" as const, waitedMs: 0, inFlight: 3, queued: 0, retryAfterMs: 1_000 }
+        : { admitted: true as const, waitedMs: 0, inFlight: 0, queued: 0 },
+      release: async () => {},
+    };
+    const t = await makeHarness({ createAdmission: queue });
+    try {
+      const issuer = await t.addKey(TENANT_A, ["vm:read", "vm:write"]);
+      const response = await t.request("/v1/agent-keys", bearer(issuer), { method: "POST", body: { name: "a426", maxVms: 2 } });
+      const agent = await response.json<AgentKeyBody>();
+      const keyed = (idempotency: string) =>
+        t.request("/v1/vms", { ...bearer(agent.key), "idempotency-key": idempotency }, { method: "POST", body: {} });
+      for (const name of ["queued-a", "queued-b", "queued-c"]) {
+        const refused = await keyed(name);
+        expect(refused.status).toBe(503);
+        expect(await refused.json()).toMatchObject({ message: "The cmux VM service is temporarily unavailable (vm-provider.createQueueFull)" });
+      }
+      expect(t.upstream.callsTo("POST", /^\/v5\/vms$/)).toHaveLength(0);
+      refuse = false;
+      // Nothing was sent, so nothing counts: both of the budget's VMs fit, and a refused key's retry is admitted again.
+      expect((await keyed("after-a")).status).toBe(201);
+      expect((await keyed("queued-a")).status).toBe(201);
+      const over = await keyed("queued-b");
+      expect(over.status).toBe(429);
+      expect(await over.json()).toMatchObject({ budget: "agent_vms" });
+      expect(t.upstream.vms.size).toBe(2);
+    } finally {
+      await t.dispose();
+    }
+  });
+
   it.each([429, 400])("gives the slot back when the provider definitely rejects an agent's create (%i)", async (status) => {
     const issuer = await h.addKey(TENANT_A, ["vm:read", "vm:write"]);
     const agent = await issue(issuer, { maxVms: 1 });
@@ -384,8 +421,13 @@ describe("the reaper", () => {
     const session = await (await h.request(`/v1/vms/${a.id}/client-session`, bearer(doomed.key), { method: "POST", body: {} })).json<{ token: string }>();
 
     h.expireKey(doomed.id);
+    // `a` still holds a client session: kept inside the grace, `b` goes at once.
+    expect(await h.reap()).toMatchObject({ agentKeys: 1, vmsDeleted: 1, vmsHeld: 1, identitiesRevoked: 0 });
+    expect(h.isDeleted(a.id)).toBe(false);
+    expect(h.isDeleted(b.id)).toBe(true);
+    h.ageKey(doomed.id, AGENT_WORK_GRACE_MS);
     const report = await h.reap();
-    expect(report).toMatchObject({ agentKeys: 1, vmsDeleted: 2, identitiesRevoked: 1 });
+    expect(report).toMatchObject({ agentKeys: 1, vmsDeleted: 1, vmsHeld: 0, identitiesRevoked: 1 });
 
     expect(h.isDeleted(a.id)).toBe(true);
     expect(h.isDeleted(b.id)).toBe(true);
@@ -406,6 +448,40 @@ describe("the reaper", () => {
     expect((await h.request(`/v1/agent-keys/${agent.id}`, bearer(issuer), { method: "DELETE" })).status).toBe(204);
     expect(h.isDeleted(vm.id)).toBe(false);
     expect(await h.reap()).toMatchObject({ agentKeys: 1, vmsDeleted: 1 });
+    expect(h.isDeleted(vm.id)).toBe(true);
+  });
+
+  it("never deletes a VM a client still drives on a revoke, until the grace runs out", async () => {
+    const issuer = await h.addKey(TENANT_A, ["vm:read", "vm:write", "vm:exec"]);
+    const agent = await issue(issuer);
+    const busy = await created(agent.key);
+    const idle = await created(agent.key);
+    const session = await (await h.request(`/v1/vms/${busy.id}/client-session`, bearer(agent.key), { method: "POST", body: {} })).json<{ token: string }>();
+    expect((await h.request(`/v1/agent-keys/${agent.id}`, bearer(issuer), { method: "DELETE" })).status).toBe(204);
+    // Before: the revoke deleted both at once, the session's work with them. Now only the idle one goes.
+    expect(h.isDeleted(idle.id)).toBe(true);
+    expect(h.isDeleted(busy.id)).toBe(false);
+    expect(h.upstream.tokenValid(session.token)).toBe(true);
+    expect(await h.reap()).toMatchObject({ agentKeys: 1, vmsDeleted: 0, vmsHeld: 1 });
+    h.ageKey(agent.id, AGENT_WORK_GRACE_MS - 60_000);
+    expect(await h.reap()).toMatchObject({ vmsDeleted: 0, vmsHeld: 1 });
+    expect(h.isDeleted(busy.id)).toBe(false);
+    h.ageKey(agent.id, 60_000);
+    expect(await h.reap()).toMatchObject({ agentKeys: 1, vmsDeleted: 1, vmsHeld: 0, identitiesRevoked: 1 });
+    expect(h.isDeleted(busy.id)).toBe(true);
+    expect(h.upstream.tokenValid(session.token)).toBe(false);
+    expect(await h.reap()).toMatchObject({ agentKeys: 0 });
+  });
+
+  it("frees a held VM as soon as its client session is revoked", async () => {
+    const issuer = await h.addKey(TENANT_A, ["vm:read", "vm:write", "vm:exec"]);
+    const agent = await issue(issuer);
+    const vm = await created(agent.key);
+    const session = await (await h.request(`/v1/vms/${vm.id}/client-session`, bearer(agent.key), { method: "POST", body: {} })).json<{ id: string }>();
+    h.expireKey(agent.id);
+    expect(await h.reap()).toMatchObject({ vmsDeleted: 0, vmsHeld: 1 });
+    expect((await h.request(`/v1/vms/${vm.id}/client-sessions/${session.id}`, bearer(issuer), { method: "DELETE" })).status).toBe(204);
+    expect(await h.reap()).toMatchObject({ vmsDeleted: 1, vmsHeld: 0 });
     expect(h.isDeleted(vm.id)).toBe(true);
   });
 

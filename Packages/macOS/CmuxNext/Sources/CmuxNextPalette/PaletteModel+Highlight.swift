@@ -45,6 +45,7 @@ extension PaletteModel {
     /// The palette shows again on the page it hid on (a refused command's notice): a page whose
     /// reads the hide ended reads again. Its rows stay until the new ones come.
     public func didShowAgain() {
+        for state in stack { state.left = false }
         if current?.needsLoad == true { reload() }
     }
 
@@ -53,6 +54,7 @@ extension PaletteModel {
         state.highlightedItemID = nil
         // A left page asks its sources nothing more.
         state.sourceTokens = []
+        state.providerTokens = []
         guard case .list(let page) = state.kind else { return }
         // A contributed page's queries hold its source (acpmux's window) open however the page is left.
         if !page.contributedAnswers.isEmpty {
@@ -60,7 +62,8 @@ extension PaletteModel {
             state.answeredQuery = nil
             for contribution in page.contributedAnswers { contribution.close?() }
         }
-        guard page.onLeave != nil || page.onCancel != nil else { return }
+        guard page.onLeave != nil || page.onCancel != nil, !state.left else { return }
+        state.left = true
         if state.committed {
             state.committed = false
             return

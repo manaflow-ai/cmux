@@ -382,6 +382,8 @@ pub(crate) fn migrate_at_open(connection: &Connection) -> anyhow::Result<()> {
             eprintln!("cmux-tui: repaired the stored sidebar document");
         }
         changed |= lift_icon_urls(&mut repaired);
+        // A pin inside a group (`extra.pinned` on the member) is stored and
+        // kept: an open makes no change to it (pinning-DESIGN.md rule 7).
         if meta(&tx, ARRANGEMENT_KEY)?.is_none() {
             let layout = super::sidebar_layout_store::document(&tx)?;
             changed |= backfill_arrangement(&layout, &mut repaired);

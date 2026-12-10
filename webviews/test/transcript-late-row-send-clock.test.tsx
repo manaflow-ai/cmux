@@ -1,5 +1,5 @@
 // l10n-allow-file: the transcript fixture text is test data, not shipped UI.
-// Leo, 2026-11-11 (ask-9d22a47adb): "It's not fast enough and it's not f***ing together enough."
+// Leo, 2026-11-11 (ask-9d22a47adb): "It's not fast enough and it's not together enough."
 // A send from the latest row lifts its own rows on the send motion's clock (followChase `shift`
 // `sent`: the 180 ms `--agent-motion-send` curve the bubble enters on). The send's rise window
 // (SEND_RISE_MS, 1 s) still counts later rows as the send's (no cap under the composer), but a row
@@ -11,9 +11,9 @@
 import { afterAll, expect, mock, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { broughtSentPrompt } from "../src/agent-session/acpmux/VirtualTranscript";
 import { installJsdomScroller } from "./support/jsdomScroller";
 import { settleReact } from "./support/domTeardown";
+import { drawShippedList } from "./support/shippedList";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -53,13 +53,14 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { broughtSentPrompt } = await import("../src/agent-session/acpmux/transcript/arrivals");
 
 const VIEWPORT = 600;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
 installJsdomScroller(dom.window as never, () => VIEWPORT);
 
 // The page's send clock (`--agent-motion-send`): a gallery's 180 ms, or "" for the scale's step (0).
-let sendClock = "180ms";
+let sendClock = "180ms"; // motion-allow: a gallery's own send clock
 const realStyle = dom.window.getComputedStyle.bind(dom.window);
 dom.window.getComputedStyle = ((element: Element, pseudo?: string | null) => {
   const style = realStyle(element, pseudo);
@@ -118,6 +119,11 @@ const history = Array.from({ length: 20 }, (_, index) => [
 const nextFrame = () => new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
 
 test("a row landing after the send motion played arrives on the arrival step, not the send's clock", async () => {
+  // The shipped list's mechanism: its follow chase lifts the rows on a clock, the send's or the arrival
+  // step's. The anchored list has no chase: a view that follows is written at its end in the commit
+  // that brings the row, whatever sent it (list/listEngine.test.ts "a row that arrives is followed"),
+  // and a sent prompt's own motion is list/listMotion.test.tsx's.
+  const shippedList = drawShippedList(dom.window);
   const root = createRoot(dom.window.document.getElementById("root")!);
   const render = (rows: AcpmuxRow[], sends: number) =>
     act(async () => {
@@ -166,10 +172,16 @@ test("a row landing after the send motion played arrives on the arrival step, no
     expect(lateShifts.map((call) => call.sent)).toEqual(lateShifts.map(() => false));
   } finally {
     await act(async () => root.unmount());
+    shippedList();
   }
 });
 
 test("a send that makes a tail that fit overflow rises on the send's clock", async () => {
+  // The shipped list's mechanism: its follow chase lifts the rows on a clock, the send's or the arrival
+  // step's. The anchored list has no chase: a view that follows is written at its end in the commit
+  // that brings the row, whatever sent it (list/listEngine.test.ts "a row that arrives is followed"),
+  // and a sent prompt's own motion is list/listMotion.test.tsx's.
+  const shippedList = drawShippedList(dom.window);
   const container = dom.window.document.createElement("div");
   dom.window.document.body.append(container);
   const root = createRoot(container);
@@ -205,6 +217,7 @@ test("a send that makes a tail that fit overflow rises on the send's clock", asy
   } finally {
     await act(async () => root.unmount());
     container.remove();
+    shippedList();
   }
 });
 
@@ -244,7 +257,7 @@ test("on the product's 0 send clock, a send's rows land at once: no send chase",
   } finally {
     await act(async () => root.unmount());
     container.remove();
-    sendClock = "180ms";
+    sendClock = "180ms"; // motion-allow: a gallery's own send clock
   }
 });
 

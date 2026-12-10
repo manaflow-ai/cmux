@@ -15,6 +15,15 @@ pub struct Store {
     pub tickets: Vec<TicketRecord>,
     #[serde(default)]
     pub devices: Vec<Device>,
+    /// This daemon's own pairing origin (`Pairing::origin`), made at its first read.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin: String,
+}
+
+/// An origin when the OS random generator fails: this process's clock and id, unique enough to
+/// keep two daemons' keys apart (`Pairing::app_phone_key`).
+pub(super) fn fallback_origin() -> String {
+    format!("{}-{}", crate::store::now_ms(), std::process::id())
 }
 
 /// One minted ticket.
@@ -79,11 +88,11 @@ impl TicketRecord {
             "role": self.role.as_str(),
             "label": self.label,
             "state": self.state(now_ms).as_str(),
-            "created_at": crate::server::iso(self.created_ms),
-            "expires_at": crate::server::iso(self.expires_ms),
-            "used_at": self.used_ms.map(crate::server::iso),
+            "created_at": crate::clock_text::iso(self.created_ms),
+            "expires_at": crate::clock_text::iso(self.expires_ms),
+            "used_at": self.used_ms.map(crate::clock_text::iso),
             "used_by": self.used_by,
-            "revoked_at": self.revoked_ms.map(crate::server::iso),
+            "revoked_at": self.revoked_ms.map(crate::clock_text::iso),
         })
     }
 }
@@ -119,9 +128,9 @@ impl Device {
             "id": self.id,
             "name": self.name,
             "role": self.role.as_str(),
-            "created_at": crate::server::iso(self.created_ms),
+            "created_at": crate::clock_text::iso(self.created_ms),
             "ticket_id": self.ticket,
-            "revoked_at": self.revoked_ms.map(crate::server::iso),
+            "revoked_at": self.revoked_ms.map(crate::clock_text::iso),
             "full_access": self.full_access_on(),
         })
     }

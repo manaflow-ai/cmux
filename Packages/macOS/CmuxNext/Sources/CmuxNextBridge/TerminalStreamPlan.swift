@@ -38,6 +38,11 @@ public nonisolated enum TerminalStreamPlan {
         /// Who the grid is sized for, when another view sets it and it does not fit this one; nil
         /// clears it (plans/cmux-next/sync-ux/DESIGN.md 2.6).
         case sizing(TerminalSizeNotice?)
+        /// The whole size state and this view's participant id, after its notice: who shows the
+        /// terminal, what each asks for, who sets the grid and why (the Connected Devices popover).
+        case sharing(TerminalSizeState, participant: String?)
+        /// The host's idle screen digest, in stream order: the view compares its own screen at this point.
+        case digest(TerminalScreenDigest)
     }
 
     public static func steps(for event: TerminalChannelEvent, cursorDefault: TerminalCursorDefault = .ghostty) -> [Step] {
@@ -49,8 +54,10 @@ public nonisolated enum TerminalStreamPlan {
             [.output(data)]
         case .closed, .colorsChanged, .scrollChanged:
             []
+        case .digest(let digest):
+            [.digest(digest)]
         case .sizeState(let state, let participant):
-            [.sizing(state.notice(for: participant))]
+            [.sizing(state.notice(for: participant)), .sharing(state, participant: participant)]
         case .snapshot(let frame):
             // The decoder admits a READY only with its grid. A local-history
             // READY locks no grid first: its restore reflows the old grid.

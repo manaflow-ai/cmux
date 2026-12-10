@@ -5,6 +5,7 @@
 //! without `rows-v1` still sees every pane.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 struct Wire {
     mux: Arc<Mux>,
@@ -54,7 +55,7 @@ impl Wire {
         handle_command(
             &self.mux,
             self.mux.local_test_client(0),
-            Command::ListWorkspaces { known: None, limit: None },
+            Command::ListWorkspaces { known: None, limit: None, after: None, since: None },
             &self.writer,
         )
         .unwrap()["workspaces"][0]["screens"][0]

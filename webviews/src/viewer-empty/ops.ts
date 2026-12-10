@@ -55,11 +55,6 @@ export interface ChooseResult {
   path: string;
 }
 
-export interface DiffOpenParams {
-  path: string;
-  source: DiffSource;
-}
-
 /** One row of a `cmux.picker.list` listing. */
 export interface PickerEntry {
   name: string;
@@ -125,6 +120,29 @@ export function tildePath(path: string, home: string | null | undefined): string
   return path.startsWith(`${base}/`) ? `~${path.slice(base.length)}` : path;
 }
 
+/**
+ * Why a diff tab shows the empty state instead of what it showed before (#76283): `lost` of the
+ * host's `{pick: true}` config. `missing`: the repository folder `path` is gone (a removed
+ * worktree); `chatPatch`: the chat's changes (folder name `path`) were not kept; `machine`: the
+ * repository `path` is on `machine`, which the app no longer knows; `unknown`: the tab came back
+ * with no record of what it showed.
+ */
+export interface DiffLostTab {
+  kind: "missing" | "chatPatch" | "machine" | "unknown";
+  path?: string;
+  machine?: string;
+}
+
+/** The `lost` of a diff page config, or null for a tab that never showed anything. */
+export function parseDiffLost(config: unknown): DiffLostTab | null {
+  const lost = (config as { lost?: Partial<DiffLostTab> } | null)?.lost;
+  if (!lost || typeof lost !== "object") return null;
+  const kind = lost.kind;
+  if (kind !== "missing" && kind !== "chatPatch" && kind !== "machine" && kind !== "unknown") return null;
+  const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
+  return { kind, path: text(lost.path), machine: text(lost.machine) };
+}
+
 /** Whether the diff page config says the page has no repository yet. */
 export function diffConfigNeedsPick(config: unknown): boolean {
   const value = config as { pick?: unknown; payload?: { repoRoot?: unknown; sessionSource?: unknown } } | null;
@@ -138,19 +156,6 @@ export function diffConfigNeedsPick(config: unknown): boolean {
 export function markdownConfigNeedsPick(config: unknown): boolean {
   const value = config as { pick?: unknown; path?: unknown } | null;
   return value?.pick === true || (value != null && typeof value === "object" && value.path == null);
-}
-
-/** The session source of an empty-state source choice for `repoRoot`. */
-export function emptySource(kind: EmptySourceKind, repoRoot: string, baseRef?: string): DiffSource {
-  switch (kind) {
-    case "uncommitted":
-      return { kind: "branch", repoRoot, baseRef: "HEAD" };
-    case "staged":
-    case "unstaged":
-      return { kind, repoRoot };
-    default:
-      return baseRef ? { kind: "branch", repoRoot, baseRef } : { kind: "branch", repoRoot };
-  }
 }
 
 /** Whether `name` is a markdown file the markdown page opens. */

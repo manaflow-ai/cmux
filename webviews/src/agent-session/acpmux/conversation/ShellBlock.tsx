@@ -14,6 +14,7 @@ import { useT } from "../i18n";
 import { outputWraps, useBlockWrap } from "./blockWrap";
 import { Lines, WrapButton } from "./BlockParts";
 import { lineCount, PREVIEW_LINES, SIDEWAYS_SCROLLER, usePreview, useSidewaysEdge } from "./blockPartsModel";
+import { useLineWindow } from "./lineWindow";
 import { commandFolder } from "./commandFolder";
 import { CopyButton } from "./CopyButton";
 import { menuPartRef } from "./menuParts";
@@ -32,6 +33,7 @@ export function ShellBlock({
   cut,
   footer,
   live = false,
+  took,
 }: {
   id?: string;
   /** Bumped when Find in Chat reveals the call: shows the whole output, not only its end. */
@@ -47,6 +49,8 @@ export function ShellBlock({
   footer?: ReactNode;
   /** The command still runs: its output may yet run past the right edge (conversation.css `data-live`). */
   live?: boolean;
+  /** How long the finished command took ("4.2s", "1h 4m 3s"), beside the label; its row draws no time. */
+  took?: string;
 }) {
   const t = useT();
   const raw = useOutput(output, reveal);
@@ -61,11 +65,14 @@ export function ShellBlock({
   const preview = usePreview(lines, reveal, tall);
   const marked = raw.cut || Boolean(cut && raw.shown);
   // `outputTail` returns a suffix, so keep the source line number alongside it. Without this,
-  // every memoized chunk appears to start at line zero whenever the live 400-line window slides.
+  // every memoized chunk appears to start at line zero whenever the live 400-line lineWindow slides.
   const shownStartLine =
     raw.text && raw.shown && raw.shown !== raw.text
       ? raw.text.slice(0, raw.text.length - raw.shown.length).split("\n").length - 1
       : 0;
+  // Finished and cut to its box, it mounts only the lines in the box's view (lineWindow.ts).
+  const shownLines = useMemo(() => (raw.shown ? raw.shown.split("\n").length : 0), [raw.shown]);
+  const lineWindow = useLineWindow(body, shownLines, preview.cut && !live, t("shell.label"), lineCount(raw.shown));
   useSidewaysEdge(body);
   // Following first, so the fade reads where the box ends up, not where it was.
   useFollowEnd(body, raw.shown, live && preview.cut);
@@ -83,6 +90,11 @@ export function ShellBlock({
               title={command!.slice(0, command!.length - rest!.length).trim()}
             >
               {folder}
+            </span>
+          )}
+          {took && (
+            <span className="cv-shell__time" data-find-skip>
+              {took}
             </span>
           )}
         </span>
@@ -118,7 +130,12 @@ export function ShellBlock({
         )}
         {raw.shown ? (
           <span className="cv-shell__output">
-            <Lines text={raw.shown} windowed={live && !raw.all} startLine={shownStartLine} />
+            <Lines
+              text={raw.shown}
+              windowed={live && !raw.all}
+              startLine={shownStartLine}
+              lineWindow={preview.cut && !live ? lineWindow : undefined}
+            />
           </span>
         ) : null}
       </pre>

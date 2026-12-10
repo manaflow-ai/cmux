@@ -20,9 +20,13 @@
 #   paths    = ["glob", ...]             # repo-relative; `**` crosses directories, `*` and `?` stay in one segment
 #
 # policy = "keep": the area stays in `language`. A pull request fails when, inside the area,
-#   - it loses files of `language`: more files of `language` deleted or renamed out of the area (or renamed to
-#     another language) than added to it. A split, move within the area or rename passes; a deletion with no
-#     replacement in the same language, the shape of a port, fails;
+#   - it loses files of `language` (more files of `language` deleted or renamed out of the area, or renamed to
+#     another language, than added to it) AND brings in code that could replace them: at least one new source file
+#     of another language (swift, rust or web) anywhere in the repo, added, copied or renamed from another language
+#     (an area file renamed to another language counts). That pair is the shape of a port. A split, move within the
+#     area or rename passes. A pull request that only deletes, and edits files that already exist, is a removal, not
+#     a port, and passes (Leo, 2026-11-17, ceremony audit: "go remove this"; cmux#45562 deleted a chat notice's four
+#     web files, added nothing, and was refused as a port). The rule reads the diff, never the PR text;
 #   - or it adds a file of a foreign language: swift areas refuse rust and web files, web areas refuse swift and
 #     rust files, rust areas refuse swift files (crates already carry small TypeScript runtimes and templates).
 #   Files that are no language (json, md, xcstrings, toml, images) are never counted.
@@ -123,17 +127,22 @@ paths = [
   "cmux-tui/crates/cmux-tui-*/**",
 ]
 
+# Cloud core is TypeScript now (a maintainer, 2026-12-04, who stated Leo's approval of the port: "i dont care about
+# the cloud core being built in rust anymore. lets just do it in typescript instead now in v2"). cloud-ts/ is the
+# Cloud; this replaces the 2026-11-10 line above for Cloud only ("cmux cloud core should be rust"). The Rust Cloud
+# crates (cmux-tui/crates/cmux-cloud-*) are no longer a kept area, so removing them beside cloud-ts/ is not refused
+# as a port. Swift stays minimal in the Cloud packages, as before.
 [[area]]
-name = "cloud-core-rust"
-language = "rust"
+name = "cloud-core"
+language = "web"
 policy = "keep"
 paths = [
-  "cmux-tui/crates/cmux-cloud-*/**",
+  "cloud-ts/**",
 ]
 
 [[area]]
 name = "cloud-core-swift-minimal"
-language = "rust"
+language = "web"
 policy = "minimal"
 paths = [
   "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/**",
