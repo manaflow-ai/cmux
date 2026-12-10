@@ -47,14 +47,31 @@ fn an_adopted_turn_waits_for_its_holds_and_keeps_its_answer() {
     let day: u64 = 24 * 3_600_000_000_000;
     // The model's last logged sign was 23 minutes after its start, 37 minutes ago.
     let now = hub.clock_now();
-    hub.watch_stalled_turn(&session, Some(started + 23 * 60 * 1000));
+    let last_activity = started + 23 * 60 * 1000;
+    hub.watch_stalled_turn(
+        &session,
+        Some(TurnActivity { at: last_activity, progress: TurnProgress::ModelAnswered }),
+    );
     assert_eq!(Hub::own_period(&session, day), day);
     let settle = ADOPTED_HOLDS_KNOWN.as_nanos() as u64;
     assert!(Hub::stalled_due(&session, FIRST_SIGN_PERIOD.as_nanos() as u64) >= now + settle);
     // Its log shows no sign of its model: unanswered, and still not judged at once.
-    hub.watch_stalled_turn(&session, Some(started));
+    hub.watch_stalled_turn(
+        &session,
+        Some(TurnActivity { at: started, progress: TurnProgress::PromptWritten }),
+    );
     assert_eq!(Hub::own_period(&session, day), FIRST_SIGN_PERIOD.as_nanos() as u64);
     assert!(Hub::stalled_due(&session, day) >= hub.clock_now());
+    // A retry at the same time as the earlier model answer starts the open-request period.
+    hub.watch_stalled_turn(
+        &session,
+        Some(TurnActivity { at: last_activity, progress: TurnProgress::RequestStarted }),
+    );
+    let open = OPEN_REQUEST_PERIOD.as_nanos() as u64;
+    assert_eq!(Hub::own_period(&session, day), open);
+    let remaining = Hub::stalled_due(&session, day).saturating_sub(hub.clock_now());
+    assert!(remaining >= settle, "the adopted turn still waits for its holds");
+    assert!(remaining < open / 4, "the retry deadline counts from the logged activity");
     // A prompt written now starts no wait.
     hub.watch_stalled_turn(&session, None);
     assert_eq!(session.stalled_recheck.load(Ordering::Relaxed), 0);
