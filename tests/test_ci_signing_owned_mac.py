@@ -44,8 +44,7 @@ serves, so on a shared mini any other job could read it from the environment. It
 does not apply to it. A signing job whose runs-on has no ephemeral route (owned_only: no blacksmith-* or ubuntu-*
 label and no EPHEMERAL_RUNNER_VARIABLES variable, which nightlies never use) runs on an owned Mac however it reaches
 it, so rules 1 to 4 apply to it even when it reads no owned pick. nightly.yml's generate-nightly-deltas held the
-nightly-next Sparkle key on an owned mini beside other jobs (glaeda's isolated class; run 41180899369 on
-cmux14-glaeda-2, 2026-10-31) with no claim gate.
+nightly-next Sparkle key on an owned mini beside other jobs (run 41180899369, 2026-10-31) with no claim gate.
 
 The claim script and the drained-mini pick are tested here too.
 """
