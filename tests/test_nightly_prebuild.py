@@ -254,6 +254,14 @@ class SignOnlyDownload(unittest.TestCase):
         self.assertEqual(pb.download_bound(big), pb.DOWNLOAD_SLACK_SECONDS + big / pb.DOWNLOAD_MIN_BYTES_PER_SECOND)
         self.assertGreater(pb.download_bound(big), 300)
 
+    def test_a_slow_rest_read_of_a_full_size_app_fits_the_bound(self):
+        # Detector (run 48629897618): 722 MB over REST at 1.2 MB/s took about 600 s, the old bound exactly, and the
+        # take fell back to compiling with every byte received. The bound must cover that link with room to spare.
+        size, rate = 722_307_782, 1.2e6
+        self.assertGreater(pb.download_bound(size), size / rate + 60)
+        # and stays well under a cold compile (about 30 min), so a stalled link still falls back in time
+        self.assertLess(pb.download_bound(size), 20 * 60)
+
     def test_archive_size_reads_the_service_first_and_survives_failed_reads(self):
         name = pb.artifact_name(RUN)
 

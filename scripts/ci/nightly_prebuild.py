@@ -103,7 +103,10 @@ SIGN_ONLY_DOWNLOAD_WAIT_SECONDS = 15 * 60
 # Both budgets also scale with the archive (CI review, 2026-12-10: "scale the download timeout with the archive's size,
 # not a fixed 120 s", and log the bytes and time on a failure): the slack plus the size at the slowest rate still worth
 # waiting for, never under the fixed floor. A 712 MB app (run 48486480319) needs 6 MB/s to land in 120 s.
-DOWNLOAD_MIN_BYTES_PER_SECOND = float(os.environ.get("NIGHTLY_PREBUILD_MIN_BYTES_PER_SECOND", str(2 * 1024 * 1024)))
+# The floor is the slowest link still faster than compiling: run 48629897618's REST read of a 722 MB hand-off ran at
+# 1.2 MB/s, had all 722 MB at the 600 s bound the old 2 MiB/s floor gave it, and nightly-next-one compiled for
+# 20+ min instead. At 1 MiB/s that archive gets about 12.5 min, still well under a compile.
+DOWNLOAD_MIN_BYTES_PER_SECOND = float(os.environ.get("NIGHTLY_PREBUILD_MIN_BYTES_PER_SECOND", str(1024 * 1024)))
 DOWNLOAD_SLACK_SECONDS = 60
 # Within that budget a sign-only take downloads again after a download that failed outright (the downloader exited,
 # say "range(s) failed after retries" or a refused redirect), since there is no compile to fall back on; a try that
