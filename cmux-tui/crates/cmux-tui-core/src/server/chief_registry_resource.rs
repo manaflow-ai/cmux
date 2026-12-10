@@ -72,6 +72,7 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
         Op::ChiefProfileList
             | Op::ChiefProfileGet
             | Op::ChiefProfileCreate
+            | Op::ChiefProfileClone
             | Op::ChiefProfileAdopt
             | Op::ChiefProfileUpdate
             | Op::ChiefProfileDelete
@@ -366,6 +367,17 @@ fn mutate(
         })
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
+    if operation == Op::ChiefProfileClone
+        && fields
+            .get("display_name")
+            .and_then(Value::as_str)
+            .is_none_or(|name| name.trim().is_empty())
+    {
+        return Err(ResourceError::validation_invalid(
+            Some("display_name"),
+            "display_name is required for a clone",
+        ));
+    }
     if let Some(refusal) = chief_registry::validate_fields(&profile) {
         return Err(refused(operation, &refusal));
     }
@@ -431,7 +443,7 @@ fn mutate(
         Caller::Chief(me) => {
             super::chief_manage::check(store, check_operation, me, &chief, &mut checked)?;
             // A create's grant defaults filled from the caller are written.
-            if operation == Op::ChiefProfileCreate {
+            if matches!(operation, Op::ChiefProfileCreate | Op::ChiefProfileClone) {
                 profile = checked.clone();
             }
             true
@@ -444,7 +456,7 @@ fn mutate(
         before.as_ref().and_then(|record| record.avatar.as_ref()).map(|a| a.sha256.clone());
     let engine_before = before.as_ref().map(|record| record.engine.clone());
     if *caller == Caller::Page
-        && (matches!(operation, Op::ChiefProfileCreate | Op::ChiefProfileDelete)
+        && (matches!(operation, Op::ChiefProfileCreate | Op::ChiefProfileClone | Op::ChiefProfileDelete)
             || chief_registry::names_gesture_field(&checked))
     {
         return Err(crate::request_origin::forbidden(
@@ -458,12 +470,26 @@ fn mutate(
     };
     crate::chief_policy::sanitize_update_tools(operation, &mut profile, before.as_ref());
     let body = json!({"operation": operation.wire_name(), "fields": Value::Object(fields.clone())});
+    let mut clone_source = None;
     let outcome = store
         .mutate(&actor, &key, operation.wire_name(), &body, |tx| match operation {
             Op::ChiefProfileCreate => match caller {
                 Caller::Chief(me) if manages => chief_registry::create_by_chief(tx, &profile, me),
                 _ => chief_registry::create(tx, &profile),
             },
+            Op::ChiefProfileClone => {
+                let creator = match caller {
+                    Caller::Chief(me) if manages => Some(me.as_str()),
+                    _ => None,
+                };
+                match chief_registry::clone_from(tx, &chief, &profile, creator)? {
+                    Ok((record, source)) => {
+                        clone_source = Some(source);
+                        Ok(Ok(record))
+                    }
+                    Err(refusal) => Ok(Err(refusal)),
+                }
+            }
             Op::ChiefProfileAdopt => match adoptee {
                 Some(Adoptee { id, display_name: Some(name) }) => {
                     chief_registry::adopt(tx, id, name, &profile, || {
@@ -499,7 +525,7 @@ fn mutate(
             if !replayed && (operation == Op::ChiefProfileDelete || rev_before != Some(record.rev))
             {
                 let change = match operation {
-                    Op::ChiefProfileCreate | Op::ChiefProfileAdopt => "created",
+                    Op::ChiefProfileCreate | Op::ChiefProfileClone | Op::ChiefProfileAdopt => "created",
                     Op::ChiefProfileDelete => "deleted",
                     _ => "updated",
                 };
@@ -519,7 +545,7 @@ fn mutate(
                     });
                 }
             }
-            let created = matches!(operation, Op::ChiefProfileCreate | Op::ChiefProfileAdopt);
+            let created = matches!(operation, Op::ChiefProfileCreate | Op::ChiefProfileClone | Op::ChiefProfileAdopt);
             let engine_changed = match &engine_before {
                 Some(engine) => *engine != record.engine,
                 None => created && record.engine != chief_registry::Engine::default(),
@@ -530,8 +556,9 @@ fn mutate(
             if !replayed
                 && let Some(pending) = mux.chiefs().brains.chief_written(
                     &record,
-                    matches!(operation, Op::ChiefProfileCreate | Op::ChiefProfileAdopt),
+                    created,
                     operation == Op::ChiefProfileDelete,
+                    clone_source.as_deref(),
                 )
             {
                 // Resolved by `answer` once the registry lock is released.
