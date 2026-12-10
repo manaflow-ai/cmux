@@ -1072,12 +1072,16 @@ async fn splice(
         }
     });
 
+    // Why the lane ended, for the log: a phone's list that lost its channel on a link that was
+    // up left no trace on either side of who closed it (2026-12-09).
+    let ended;
     loop {
         tokio::select! {
             line = lines_rx.recv() => match line {
                 Some(line) => {
                     let Some(line) = exposed_daemon_line(line, exposure.as_ref()) else { continue };
                     if sender.send(daemon_frame(deflate, line).await).await.is_err() {
+                        ended = "the phone's channel is gone";
                         // The phone is gone (its close frame, a removed phone). Its
                         // close reaches the phone-to-daemon task, which releases its
                         // sizes: let that finish (bounded) instead of aborting it,
@@ -1099,9 +1103,13 @@ async fn splice(
                         break;
                     }
                 }
-                None => break,
+                None => {
+                    ended = "no more lines";
+                    break;
+                }
             },
             _ = &mut to_daemon => {
+                ended = "the phone closed the channel";
                 // The phone closed or broke policy; drain what the daemon
                 // already answered, briefly, then end.
                 while let Ok(Some(line)) = tokio::time::timeout(std::time::Duration::from_millis(200), lines_rx.recv()).await {
@@ -1112,6 +1120,9 @@ async fn splice(
                 break;
             }
             _ = &mut from_daemon => {
+                // The daemon ends a connection it could not write to for 2 s (a link that took
+                // nothing while its lines queued here), or when it stops.
+                ended = "the daemon closed its connection";
                 while let Ok(line) = lines_rx.try_recv() {
                     if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
                         let _ = sender.send(daemon_frame(deflate, line).await).await;
@@ -1121,6 +1132,7 @@ async fn splice(
             }
         }
     }
+    tracing::info!(session = label, why = ended, queued = lines_rx.len(), "daemon lane ended");
     side_workers.abort_all();
     to_daemon.abort();
     from_daemon.abort();
@@ -1409,6 +1421,7 @@ async fn acpmux(
     let mut bound_sessions = HashSet::<String>::new();
     let mut pending_new = HashSet::<String>::new();
     let mut server_reply_ids = std::collections::HashMap::<String, String>::new();
+    let mut restarting = false;
     loop {
         tokio::select! {
             // On the dashboard token: the phone's own credential (a new one, not the one acpmux
@@ -1509,13 +1522,34 @@ async fn acpmux(
                         break;
                     }
                 }
-                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                Some(Ok(Message::Close(frame))) => {
+                    restarting = restart_close(frame.as_ref());
+                    break;
+                }
+                Some(Err(_)) | None => break,
                 Some(Ok(_)) => {}
             },
         }
     }
     let _ = ws_sink.close().await;
+    if restarting {
+        // The daemon is being taken over (RFD 0082 path 5): the phone opens a fresh channel at
+        // once and asks its reads in flight again there, instead of reading an `eof` as a lost
+        // channel and backing off.
+        return Err(Refusal::new(RESTARTING, "acpmux is restarting"));
+    }
     Ok(())
+}
+
+/// The phone channel's close code when the acpmux daemon behind it closed its WebSocket with
+/// 1012 (service restart: redial now). The phone's `AcpmuxConnection` reads it.
+pub(crate) const RESTARTING: &str = "restarting";
+
+/// Whether acpmux closed its WebSocket because it restarts (Close 1012, a take-over).
+fn restart_close(frame: Option<&tokio_tungstenite::tungstenite::protocol::CloseFrame>) -> bool {
+    frame.is_some_and(|frame| {
+        frame.code == tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Restart
+    })
 }
 
 /// The acpmux WebSocket on the dashboard token. Supervised, the app's acpmux may have
@@ -2182,6 +2216,22 @@ mod tests {
         assert_eq!(read.into_text().unwrap().len(), reply.len());
         drop(socket);
         server.await.unwrap();
+    }
+
+    /// RFD 0082 path 5: acpmux closing its WebSocket with 1012 (a take-over) ends the phone's
+    /// channel as `restarting`, so the phone redials at once and asks its reads again; any other
+    /// close stays an ordinary end.
+    #[test]
+    fn a_restart_close_is_told_apart_from_other_closes() {
+        use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+        use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+        let close = |code| CloseFrame { code, reason: "update".into() };
+        assert!(restart_close(Some(&close(CloseCode::Restart))));
+        assert!(restart_close(Some(&close(CloseCode::from(1012)))));
+        assert!(!restart_close(Some(&close(CloseCode::Normal))));
+        assert!(!restart_close(Some(&close(CloseCode::Away))));
+        assert!(!restart_close(None));
+        assert_eq!(RESTARTING, "restarting");
     }
 
     /// The daemon down: only the Chat Folders are shared and no Mac page loads.

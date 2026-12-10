@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use zeroize::Zeroizing;
 
-use crate::cli::errors::{AppError, Code};
+use crate::errors::{AppError, Code};
 
 pub(crate) const RECORD_SCHEMA: &str = "cmux.trigger.record/1";
 pub(crate) const LIST_SCHEMA: &str = "cmux.trigger.list/1";
@@ -442,7 +442,7 @@ pub async fn run(cmd: TriggerCmd, json_out: bool) -> Result<()> {
                 .map(|(id, read)| match read {
                     Ok(trigger) => record(&trigger),
                     Err(e) => json!({"schema": RECORD_SCHEMA, "id": id, "state": "unreadable",
-                        "error": crate::cli::errors::classify(&e).message}),
+                        "error": crate::errors::classify(&e).message}),
                 })
                 .collect();
             if json_out {

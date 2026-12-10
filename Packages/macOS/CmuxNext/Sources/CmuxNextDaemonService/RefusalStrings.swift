@@ -144,6 +144,10 @@ public nonisolated enum RefusalStrings {
     /// Why a change or a start did not happen: the disk under cmux-tui's state is full (restore fuzz h2, h3).
     /// A reason after "<action> did not apply: " and inside cmux-tui's start notice.
     public static var diskFull: String { text("refusal.daemon.diskFull", "the disk is full") }
+    /// Why a new terminal did not open: every pseudo-terminal of the machine is in use (cmux#76980).
+    public static var outOfTerminals: String {
+        text("refusal.daemon.outOfTerminals", "the machine has too many terminals open; close some and try again")
+    }
     /// Why a change did not happen: cmux-tui did not answer within the request's deadline. A reason after
     /// "<action> did not apply: ", in place of the raw command names (Leo, 2026-11-03, on "Move did not apply:
     /// set-personal-workspace: timed out: workspace.place (no reply within 2.0 seconds)": "idk what happened here").
@@ -165,6 +169,7 @@ public nonisolated enum RefusalStrings {
         guard let daemonError = error as? DaemonError else { return String(describing: error) }
         // The one reason a full disk shows everywhere (restore fuzz h3), as `ActionWorkFailure` reads it.
         if daemonError.isDiskFull { return diskFull }
+        if daemonError.isOutOfTerminals { return outOfTerminals }
         switch daemonError {
         case .missingCapabilities(let names): return needsDaemonCapability(names.first ?? "")
         case .sessionRestoreTimedOut: return daemonRestoreTimedOut
