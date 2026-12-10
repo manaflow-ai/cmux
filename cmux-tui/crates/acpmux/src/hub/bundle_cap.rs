@@ -91,6 +91,6 @@ fn size_of(dir: &Path) -> u64 {
         .sum()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "bundle_cap_tests.rs"]
 mod tests;
