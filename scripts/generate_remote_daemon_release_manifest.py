@@ -2,6 +2,7 @@
 """Generate the release manifest after parallel remote-daemon builds finish."""
 
 import json
+import os
 import sys
 import urllib.parse
 from pathlib import Path
@@ -19,7 +20,14 @@ def main() -> None:
     ) = sys.argv[1:]
 
     quoted_tag = urllib.parse.quote(release_tag, safe="")
-    release_url = f"https://github.com/{repo}/releases/download/{quoted_tag}"
+    # CMUXD_REMOTE_RELEASE_BASE_URL (e.g. https://files-next.cmux.com/nightly-next) names our own feed host as
+    # the download base, so a build published there needs no GitHub release (RFD 0265, GitHub Zero). Every
+    # entry stays pinned by sha256 in this signed manifest, so the host is not trusted for content. Unset: the
+    # GitHub release, as before.
+    base_override = os.environ.get("CMUXD_REMOTE_RELEASE_BASE_URL", "").strip().rstrip("/")
+    if base_override and not base_override.startswith("https://"):
+        raise SystemExit("CMUXD_REMOTE_RELEASE_BASE_URL must be an https:// URL")
+    release_url = base_override or f"https://github.com/{repo}/releases/download/{quoted_tag}"
     checksums_url = (
         f"{release_url}/{urllib.parse.quote(checksums_asset_name, safe='')}"
     )
