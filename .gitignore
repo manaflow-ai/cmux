@@ -190,3 +190,4 @@ Packages/macOS/CmuxNext/usage-warning-gallery.tar
 
 # Built in CI from the tree (ci_steps.BUILT_INPUTS, RFD 0048), never committed.
 /ci/shell-guard-reads.txt
+/ci/test-reads.txt

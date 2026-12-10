@@ -411,7 +411,6 @@ jobs:
             scripts/ci/fleet_config.py
             ci/steps.toml
             ci/steps.d/
-            ci/test-reads.txt
             scripts/ci/ci_steps.py
             scripts/ci/pr_status.py
             scripts/ci/pr_size.py
