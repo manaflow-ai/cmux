@@ -21,8 +21,8 @@ bench="${CARGO_TARGET_DIR_IOS:-$root/cmux-next-ios/rust/target}/release/examples
 [ -x "$bench" ] || bench="$(find "$root/cmux-next-ios/rust/target" "${CARGO_TARGET_DIR:-/nonexistent}" -name link_list_bench -path '*release/examples*' -type f 2>/dev/null | head -1)"
 [ -x "$bench" ] || { echo "no bench binary"; exit 1; }
 
-serve() { # name rows
-  (cd cmux-tui && CMUX_LIST_BENCH_SOCKET="$work/$1.sock" CMUX_LIST_MATRIX_WORKSPACES="$2" \
+serve() { # name rows [name bytes]
+  (cd cmux-tui && CMUX_LIST_BENCH_SOCKET="$work/$1.sock" CMUX_LIST_MATRIX_WORKSPACES="$2" CMUX_LIST_BENCH_NAME_BYTES="${3:-0}" \
     cargo test -p cmux-tui-core --lib list_bench_serves_a_mac_on_a_socket -- --ignored --nocapture >"$work/$1.log" 2>&1 &)
   for _ in $(seq 1 900); do [ -S "$work/$1.sock" ] && grep -q LIST-BENCH "$work/$1.log" && return 0; sleep 1; done
   echo "daemon $1 did not start"; tail -20 "$work/$1.log"; return 1
@@ -30,8 +30,8 @@ serve() { # name rows
 serve big "$rows" || exit 1
 serve small 300 || exit 1
 # A list as heavy on the wire as a Mac whose workspaces have tabs: the rig's rows are empty, so
-# four times the rows stand in for the bytes (about 36 pages of 64 KiB).
-serve heavy "${HEAVY_ROWS:-12000}" || exit 1
+# each name is padded (about 2.3 MB, some 36 pages of 64 KiB).
+serve heavy "$rows" "${HEAVY_NAME_BYTES:-600}" || exit 1
 
 cell() { # name sock policies... -- flags
   local name="$1" sock="$2"; shift 2
