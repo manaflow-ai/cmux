@@ -93,6 +93,12 @@ output_areas() {
       cmux-tui/bindings/* | cmux-tui/spec/api-compat.surface.json) echo sdk ;;
       # The exports read the actions area only; what is built from them follows them (built_from).
       plans/cmux-next/action-surfaces.json | plans/cmux-next/action-catalog.json | plans/cmux-next/actions.md | plans/cmux-next/links.json) echo actions ;;
+      # The re-pin markers the repair deletes once the regenerated exports carry the re-pin: they are part of
+      # the action export (export_of), never cmux-tui/* formatting. Claimed by fmt, a moved crate held them
+      # while the exports landed as progress, and swift_parity failed on every candidate ("action-catalog.json
+      # no longer has agentPane.showInMini: ... delete awaiting-repin/removal/agentPane.showInMini", base
+      # autofix run 48434772571, 2026-12-10), so no repair landed and the base stayed red.
+      cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/*) echo actions ;;
       plans/cmux-next/daemon-capabilities.json) echo capabilities ;;
       schemas/settings/settings-schema.json | docs/mdm/*) echo settings ;;
       # Grown from the settings schema by cmux-config's writer (base-autofix.sh 5c).
@@ -135,7 +141,8 @@ output_areas() {
 # The export a file is part of; an export lands whole (regenerate-*-exports.sh list them).
 export_of() {
   case "$1" in
-    plans/cmux-next/action-surfaces.json | plans/cmux-next/action-catalog.json | plans/cmux-next/actions.md | plans/cmux-next/links.json) echo actions ;;
+    plans/cmux-next/action-surfaces.json | plans/cmux-next/action-catalog.json | plans/cmux-next/actions.md | plans/cmux-next/links.json \
+      | cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/*) echo actions ;;
     schemas/settings/settings-schema.json | docs/mdm/*) echo settings ;;
   esac
 }
