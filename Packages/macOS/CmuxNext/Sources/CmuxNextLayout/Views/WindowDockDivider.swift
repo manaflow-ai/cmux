@@ -3,7 +3,8 @@ import CmuxNextDesign
 
 /// The divider between workspaces belongs to the window host, outside either workspace's column layout.
 @MainActor
-public enum WindowDockDivider {
+public struct WindowDockDivider {
+    public init() {}
     private static let identifier = NSUserInterfaceItemIdentifier("cmux.window.rightDock.divider")
 
     public static func remove(from host: NSView) {
