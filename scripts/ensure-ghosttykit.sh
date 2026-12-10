@@ -329,5 +329,11 @@ if [[ -f "$MACOS_ARCHIVE" ]]; then
   "$XCODE_RANLIB" "$MACOS_ARCHIVE"
 fi
 
-echo "==> Creating symlink for GhosttyKit.xcframework..."
-ln -sfn "$CACHE_XCFRAMEWORK" GhosttyKit.xcframework
+# Re-linking an unchanged target gives the link and the checkout root new mtimes, and Xcode then
+# re-plans the build (a new build description) and recopies every resource bundle.
+if [[ -L GhosttyKit.xcframework && "$(readlink GhosttyKit.xcframework)" == "$CACHE_XCFRAMEWORK" ]]; then
+  echo "==> GhosttyKit.xcframework already links to $CACHE_XCFRAMEWORK"
+else
+  echo "==> Creating symlink for GhosttyKit.xcframework..."
+  ln -sfn "$CACHE_XCFRAMEWORK" GhosttyKit.xcframework
+fi

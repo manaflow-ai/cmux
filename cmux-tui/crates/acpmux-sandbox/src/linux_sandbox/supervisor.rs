@@ -421,8 +421,8 @@ fn arguments(data: &seccomp_data) -> Result<(i32, u64, i32, u32)> {
     }
     #[cfg(target_arch = "x86_64")]
     {
-        const SYS_OPEN: c_long = libc::SYS_open;
-        const SYS_CREAT: c_long = libc::SYS_creat;
+        const SYS_OPEN: c_long = SYS_open;
+        const SYS_CREAT: c_long = SYS_creat;
         match data.nr as c_long {
             n if n == SYS_OPEN => return Ok((AT_FDCWD, a[0], a[1] as i32, a[2] as u32)),
             n if n == SYS_CREAT => {
@@ -762,12 +762,12 @@ mod notification_tests {
             msg.msg_iov = &mut iov;
             msg.msg_iovlen = 1;
             msg.msg_control = control.as_mut_ptr().cast();
-            msg.msg_controllen = CMSG_SPACE(std::mem::size_of::<RawFd>() as _) as _;
+            msg.msg_controllen = CMSG_SPACE(size_of::<RawFd>() as _) as _;
             if send {
                 let c = CMSG_FIRSTHDR(&msg);
                 (*c).cmsg_level = SOL_SOCKET;
                 (*c).cmsg_type = SCM_RIGHTS;
-                (*c).cmsg_len = CMSG_LEN(std::mem::size_of::<RawFd>() as _) as _;
+                (*c).cmsg_len = CMSG_LEN(size_of::<RawFd>() as _) as _;
                 CMSG_DATA(c).cast::<RawFd>().write(fd);
                 return if sendmsg(socket, &msg, MSG_NOSIGNAL) == 1 { 0 } else { -1 };
             }
@@ -779,7 +779,7 @@ mod notification_tests {
                 return -1;
             }
             let len: usize = (*c).cmsg_len as _;
-            let expected_len: usize = CMSG_LEN(std::mem::size_of::<RawFd>() as _) as _;
+            let expected_len: usize = CMSG_LEN(size_of::<RawFd>() as _) as _;
             if (*c).cmsg_level != SOL_SOCKET || (*c).cmsg_type != SCM_RIGHTS || len != expected_len
             {
                 return -1;
@@ -1340,7 +1340,7 @@ mod notification_tests {
                     return 112;
                 }
                 let fd = open(c"renamed".as_ptr(), O_RDONLY | O_CLOEXEC);
-                let mut metadata: libc::stat = std::mem::zeroed();
+                let mut metadata: stat = std::mem::zeroed();
                 if fd < 0 || fstat(fd, &mut metadata) != 0 {
                     return 119;
                 }

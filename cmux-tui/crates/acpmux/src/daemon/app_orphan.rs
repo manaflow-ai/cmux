@@ -632,9 +632,7 @@ impl Owner {
     fn alive(&self) -> bool {
         #[cfg(unix)]
         {
-            // SAFETY: signal 0 only checks that the process exists.
-            let r = unsafe { libc::kill(self.pid as libc::pid_t, 0) };
-            if r == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+            if cmux_process::pid::gone(self.pid) {
                 return false;
             }
             match (self.start, super::owner_exit::process_start(self.pid)) {

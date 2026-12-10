@@ -35,7 +35,6 @@ Caused by:
   process didn't exit successfully: `rustc` (signal: 9, SIGKILL: kill)
 """
 
-
 class Classify(unittest.TestCase):
     def test_exit_zero_is_green_whatever_it_printed(self):
         self.assertEqual(watch.classify(0, E0433), watch.GREEN)
@@ -45,6 +44,18 @@ class Classify(unittest.TestCase):
 
     def test_a_killed_compiler_is_no_verdict(self):
         self.assertEqual(watch.classify(101, KILLED), watch.NO_VERDICT)
+
+    def test_the_workflow_drops_a_target_the_seed_did_not_finish(self):
+        text = (ROOT / ".github/workflows/cmux-next-tip-compile.yml").read_text()
+        seed = text.index("- name: Seed the target from the base's clippy build")
+        drop = text.index("- name: Drop a target the seed restore did not finish")
+        compile_step = text.index("- name: Compile the tip, and on a red find the first red merge")
+        self.assertLess(seed, drop)
+        self.assertLess(drop, compile_step)
+        self.assertIn("id: seed", text[seed:drop])
+        block = text[drop:compile_step]
+        self.assertIn("steps.seed.outcome != 'success'", block)
+        self.assertIn('rm -rf -- "$CARGO_TARGET_DIR"', block)
 
     def test_first_errors_keep_the_message_and_its_place_once(self):
         self.assertEqual(watch.first_errors(E0433 + E0433), [

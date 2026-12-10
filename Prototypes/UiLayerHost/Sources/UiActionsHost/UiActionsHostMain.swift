@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextActions
+import UiActionsScenes
 import Foundation
 import UiShellShootKit
 
@@ -14,17 +14,5 @@ import UiShellShootKit
         exit(64)
     }
 
-    /// What the menu bar scene's windows need alive until the shot.
-    static var kept: [AnyObject] = []
-
-    static func scenes() -> [UiShellScene] {
-        #if DEBUG
-        [UiShellScene(name: "action-menus", module: "CmuxNextActions", keeping: ActionsUiScene.show),
-         UiShellScene(name: "menu-bar", module: "CmuxNextActions", variants: MenuBarUiScene.variants) { variant in
-             kept += MenuBarUiScene.show(variant: variant)
-         }]
-        #else
-        []
-        #endif
-    }
+    static func scenes() -> [UiShellScene] { UiActionsScenes.all() }
 }

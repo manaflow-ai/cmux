@@ -200,8 +200,8 @@ extension BrowserChromeView {
         let scale = OmnibarStyle.scale(of: self)
         return BrowserToolbarLayout.Metrics(
             button: OmnibarStyle.buttonSize(scale: scale), navigationSpacing: OmnibarStyle.buttonSpacing(scale: scale),
-            extensionSpacing: OmnibarStyle.buttonSpacing(scale: scale), inset: OmnibarStyle.toolbarInset,
-            margin: OmnibarStyle.barMargin(scale: scale), preferredAddress: Metrics.tabMaxWidth,
+            extensionSpacing: OmnibarStyle.buttonSpacing(scale: scale), inset: OmnibarStyle.navigationLeadingInset(scale: scale),
+            margin: OmnibarStyle.toolbarZoneMargin(for: self, scale: scale), preferredAddress: Metrics.tabMaxWidth,
             minimumAddress: BrowserMetrics.minimumAddressWidth
         )
     }

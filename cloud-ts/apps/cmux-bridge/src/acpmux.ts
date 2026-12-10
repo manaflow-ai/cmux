@@ -51,7 +51,12 @@ export const PORTABLE_MAX_PATH_BYTES = 103;
  * the OS cannot bind (an absolute `ACPMUX_SOCKET` past 103 bytes, a home whose socket is 96 or more)
  * is acpmux's short alias `/tmp/acpmux-<uid>/<fnv1a64>.sock`, or connect fails EINVAL. */
 export function socketPath(env: Record<string, string | undefined> = process.env, uid: number = process.getuid?.() ?? 0): string {
-  if (env.ACPMUX_SOCKET) return socketFor(env.ACPMUX_SOCKET, uid);
+  const configured = env.ACPMUX_SOCKET;
+  // As `environment::socket_path` reads it: only an absolute path past the limit is aliased; any other is used as given.
+  if (configured) {
+    if (process.platform === "win32" || !configured.startsWith("/") || Buffer.byteLength(configured) <= PORTABLE_MAX_PATH_BYTES) return configured;
+    return shortAlias(configured, uid);
+  }
   const home = resolve(env.ACPMUX_HOME || join(homedir(), ".acpmux"));
   const preferred = join(home, "acpmux.sock");
   if (process.platform === "win32" || Buffer.byteLength(preferred) < 96) return preferred;
@@ -79,7 +84,7 @@ export function fnv1a64(text: string): bigint {
   return hash;
 }
 
-type Summary = {
+export type Summary = {
   sessionId: string;
   harness?: string;
   family?: string;
@@ -91,6 +96,25 @@ type Summary = {
   queued?: number;
   lane?: { state?: string; title?: string };
 };
+
+/** Every row of `_acpmux/sessions`: a list too large for one acpmux message comes in pages, each with the
+ * `nextCursor` of the rest, read from that cursor (optchat-chief acpmux.rs `whole_list`, acpmux
+ * `Client::whole_list`). Only the first page was read, so a chat past it was "no chat ... on this
+ * computer" to a move. A cursor that comes again is
+ * refused, never read in a loop. */
+export async function wholeSessionList(ask: (params: Record<string, unknown>) => Promise<{ sessions?: Summary[]; nextCursor?: unknown }>): Promise<Summary[]> {
+  let reply = await ask({});
+  const all = [...(reply.sessions ?? [])];
+  const read = new Set<string>();
+  while (typeof reply.nextCursor === "string") {
+    const cursor = reply.nextCursor;
+    if (read.has(cursor)) throw new Error(`the session list answered cursor ${JSON.stringify(cursor)} again; it would never end`);
+    read.add(cursor);
+    reply = await ask({ cursor });
+    all.push(...(reply.sessions ?? []));
+  }
+  return all;
+}
 
 /** One connection to the daemon's socket, speaking its JSON-RPC as a script does. */
 export class AcpmuxSocket implements LocalChats {
@@ -154,8 +178,12 @@ export class AcpmuxSocket implements LocalChats {
     return this.send<T>(method, params);
   }
 
+  private sessions(): Promise<Summary[]> {
+    return wholeSessionList((params) => this.request("_acpmux/sessions", params));
+  }
+
   async get(sessionId: string): Promise<LocalChat> {
-    const { sessions } = await this.request<{ sessions: Summary[] }>("_acpmux/sessions", {});
+    const sessions = await this.sessions();
     const s = sessions.find((x) => x.sessionId === sessionId);
     if (!s) throw new Error(`no chat ${sessionId} on this computer`);
     const harness = s.harness ?? "";
@@ -197,7 +225,7 @@ export class AcpmuxSocket implements LocalChats {
   }
 
   async native(sessionId: string): Promise<string | undefined> {
-    const { sessions } = await this.request<{ sessions: Summary[] }>("_acpmux/sessions", {});
+    const sessions = await this.sessions();
     return sessions.find((x) => x.sessionId === sessionId)?.agentSessionId ?? undefined;
   }
 

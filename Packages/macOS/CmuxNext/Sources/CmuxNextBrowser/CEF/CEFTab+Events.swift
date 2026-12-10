@@ -35,6 +35,7 @@ extension CEFTab {
             (loadingStopped, chromiumLoading) = (!loading, loading)
             if !hasDocument { host.lifecycleTrace.record(id, "cef-loading \(loading)") } // the ready-for-keys signals (lead on STATUS 8457)
             if !loading {
+                zoomLoadEnded()
                 documentMayTakeKeys() // CEF reports this after every load end and error of the load
                 clearTitleBeforeCommit()
                 // A load that ends without OnLoadEnd (stopped, aborted) also leaves the page area to its document,
@@ -57,6 +58,7 @@ extension CEFTab {
             if let title = titleBeforeCommit { machine.apply(.titleChanged(title)) }
             clearTitleBeforeCommit()
             committedURL = URL(string: url)
+            zoomDocumentCommitted(committedURL)
             adoptedAddress = nil
             adoptedCommitCheck?.cancel()
             adoptedCommitCheck = nil
@@ -99,6 +101,7 @@ extension CEFTab {
             if state.activeNavigation == nil, threat != nil { let id = makeNavigationID(); navigation = id; machine.apply(.started(id, url: URL(string: url))) }
             guard let navigation else { return }
             machine.apply(.failed(navigation, error))
+            if !error.isBenignInterruption, !error.engineShowsPage { pageChromeSampling.clear(); if pageChromeARGB != nil { pageChromeARGB = nil } }
             if !error.isBenignInterruption, let failing = error.failingURL, PageBackground.isRealPage(failing) {
                 // The failed address is the tab's document now (Chrome's
                 // omnibox shows it), even when Chromium sends no address
@@ -119,7 +122,10 @@ extension CEFTab {
             let next = URL(string: url)
             let changed = next != state.url
             machine.apply(.urlChanged(next))
-            if changed, documentSettled, PageBackground.isRealPage(next) { samplePageBackdrop() }
+            // Chromium reports an address only at a commit: a tab adopted after its first load start never
+            // heard that commit, and its zoom waits for one.
+            if !zoomSync.committed { zoomDocumentCommitted(next) }
+            if changed, documentSettled, PageBackground.isRealPage(next) { samplePageBackdrop(); PageChromeSamplingState.schedule(for: self, delay: .milliseconds(180)) }
         case .title(_, let title):
             offerTitle(title.isEmpty ? nil : title)
             if capturesTitleBeforeCommit, state.phase == .provisional { titleBeforeCommit = title.isEmpty ? nil : title }

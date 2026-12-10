@@ -166,9 +166,9 @@ extension TabContentCache {
         }
         // Whether or not a page is in yet: a page put in later (`takeTabVisibility`) takes the
         // tab's visibility from here.
-        shownPages.insert(key)
+        shownPages.insert(key); owedHides.shown(key) // a hide still owed is dropped: the page never left the screen
         hibernation?.tabDidShow(key)
-        if let entry = browsers[key] { entry.tab.setContentVisible(true) }
+        if let entry = browsers[key] { entry.tab.setContentVisible(true); browserTabs.pageShown(key, true) }
     }
 
     private func conceal(_ key: String, token: ContentLifecycle<String>.Token) {
@@ -184,7 +184,8 @@ extension TabContentCache {
             if wasShown, entry.tab.picturesAtHide, !pagePictureIsCurrent(entry, key: key) {
                 capturePagePreview(entry, key: key, token: token)
             }
-            entry.tab.setContentVisible(false)
+            owedHides.hide(key) { entry.tab.setContentVisible(false) } // now, or with the pane's paint hold that still shows the page's toolbar (`OwedPageHides`)
+            browserTabs.pageShown(key, false)
         }
         hibernation?.tabDidHide(key)
     }
