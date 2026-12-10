@@ -361,9 +361,12 @@ impl Source {
     /// from the window lists read before and after the capture. If either
     /// list cannot be read, there is no frame.
     fn shoot(&self, config: &PolicyConfig, display: Option<&str>) -> Result<Shot, DesktopError> {
+        let t0 = Instant::now();
         let saved = self.sessions.saved();
         let windows = self.desktop.list_windows()?;
+        eprintln!("TRACE list_windows {:?}", t0.elapsed());
         let listed: Vec<App> = self.desktop.list_apps().unwrap_or_default();
+        eprintln!("TRACE list_apps {:?}", t0.elapsed());
         let names: HashMap<String, String> =
             listed.iter().map(|a| (a.id.to_ascii_lowercase(), a.name.clone())).collect();
         let target_of = |app_id: &str| TargetApp {
@@ -376,7 +379,7 @@ impl Source {
         let mut left_out: Vec<u32> = Vec::new();
         let mut excluding = false;
         if self.desktop.excludes_apps_from_display_capture()
-            && let Ok(capture_apps) = self.desktop.capture_apps()
+            && let Ok(capture_apps) = { let r = self.desktop.capture_apps(); eprintln!("TRACE capture_apps {:?}", t0.elapsed()); r }
         {
             excluding = true;
             for a in capture_apps.iter().chain(listed.iter()) {
@@ -406,11 +409,13 @@ impl Source {
             excluding = false;
             left_out.clear();
         }
+        eprintln!("TRACE capture_excluding {:?}", t0.elapsed());
         let mut raw = match excluded {
             Some(frame) => frame,
             None => self.desktop.capture(&CaptureTarget::Display(display.map(str::to_string)))?,
         };
         let after = self.desktop.list_windows()?;
+        eprintln!("TRACE after {:?}", t0.elapsed());
         let mut rects: Vec<Rect> = Vec::new();
         for w in windows.iter().chain(after.iter()) {
             let skip = !w.on_screen
@@ -571,7 +576,10 @@ fn run(job: Job) -> Result<Summary, RecordError> {
         redacted = redacted.max(shot.redacted);
         left_out = left_out.max(shot.left_out);
         let force_key = last_key.is_none_or(|k| at.saturating_sub(k) >= KEY_EVERY);
-        match encoder.encode(&shot.frame, force_key, at) {
+        let te = Instant::now();
+        let enc = encoder.encode(&shot.frame, force_key, at);
+        eprintln!("TRACE encode {:?} key={force_key}", te.elapsed());
+        match enc {
             Ok(unit) if unit.is_empty() => {}
             Ok(unit) => match writer.write_sample(&unit, at) {
                 Ok(_) => {
