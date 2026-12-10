@@ -186,6 +186,7 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 | `tailnet-stable-node` | network | n/a | no |
 | `terminal-throughput-quick` | terminal | n/a | no |
 | `tool-transport` | acpmux daemon | n/a | no |
+| `warm-build-duress` | dev loop (warm Debug/dev helper starts during a long live session and offline chat-sim, `scripts/measure/warm-build-duress.py`) | 4 live sessions x 20 turns, and offline | no |
 | `windowserver` | WindowServer and GPU | idle, typing, spinner, glass/blur, many panes | no |
 | `transcript-shifts` | agent chat | 500 and 50k rows | no |
 | `tui-idle` | acpmux daemon | idle | no |
