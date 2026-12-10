@@ -68,6 +68,7 @@ struct AgentPaneTrustOutsideRootsTests {
         let transport = AgentPaneTransport()
         transport.deliver = { event, done in inbox.deliver(event.frames); done() }
         transport.roots = { [root] }
+        transport.sessions.add("chat-1")
         let id = try await transport.open(AcpmuxConnection(url: server.url, dashboardToken: "t", localAppToken: nil))
         defer { transport.close(connection: id) }
         #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)

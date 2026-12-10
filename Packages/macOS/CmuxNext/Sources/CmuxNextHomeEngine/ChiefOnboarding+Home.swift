@@ -26,7 +26,9 @@ extension ChiefOnboarding {
             switch action {
             case .next: next()
             case .back: back()
-            case .skip: finish()
+            case .skip:
+                chief?.cancelSetup()
+                finish()
             case .choose(let mode): choose(mode)
             case .autoRoute(let on): chooseAutoRoute(on)
             case .harness(let id): chief?.pickHarness(id)
@@ -35,6 +37,12 @@ extension ChiefOnboarding {
             case .rename(let name): chief?.rename(to: name)
             // The Chief's settings card, where its photo changes (the header's name pill opens it too).
             case .editPhoto: transcript?.onNamePill()
+            case .install(let id): chief?.install(id)
+            case .way(let id, let way): chief?.pickWay(id, way)
+            case .signIn(let id): chief?.signIn(id)
+            case .saveKey(let id, let key): chief?.saveKey(id, key)
+            case .submitCode(let id, let code): chief?.submitCode(id, code)
+            case .cancelSetup: chief?.cancelSetup()
             }
         }
         chief?.refresh()
@@ -42,6 +50,7 @@ extension ChiefOnboarding {
         // settings it reads and the store).
         return Task { [weak self, weak transcript] in
             var shownAt: UInt64?  // the chat's newest message when the card first showed here
+            var onHarness = false  // the harness step shows: its setups are read each time it comes up
             // The Chief chat as the card reads it (nil: not a Chief chat): its newest message, the other Chiefs, the
             // card's state while it shows (read here, so a step's change runs the loop) and whether it was reopened.
             for await seen in ObservationStream({ [weak self] () -> (lastSeq: UInt64, others: Int, state: HomeChiefOnboardingState?, reopened: Bool)? in
@@ -59,6 +68,10 @@ extension ChiefOnboarding {
                 if spot == .ends { finish() }
                 shownAt = spot == .shows ? shownAt ?? seen?.lastSeq : nil
                 transcript.showChiefOnboarding(spot == .shows ? seen?.state : nil)
+                // The daemon may not have answered when the chat opened (app launch): read again as the step shows.
+                let harnessShows = spot == .shows && seen?.state?.step == .harness
+                if harnessShows, !onHarness { chief?.readSetups() }
+                onHarness = harnessShows
             }
         }
     }
