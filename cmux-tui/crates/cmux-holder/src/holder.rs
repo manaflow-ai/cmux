@@ -695,7 +695,7 @@ impl Holder {
     }
 
     /// Bind the socket again when its file is gone. Something deleted it (a
-    /// /tmp sweeper took `/tmp/cmux-hd-501` on cosmic-gray, 2026-12-10)
+    /// /tmp sweeper took the socket folder)
     /// while this holder still listened on the unlinked inode: no daemon
     /// could reach it, the next daemon started a second holder, and every
     /// terminal of this one read as ended while its processes still ran.
