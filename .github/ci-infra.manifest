@@ -735,7 +735,7 @@ d92bb33e25c3b8e9c4d313ce7cb090b626a3c1d4f4e154b2b006f997f25dc334  scripts/ci/nig
 772970b283092f9ce16c2214167c1a35b24dee7f5e1abed607acfbfdaac721a3  scripts/ci/nightly-steps/chief-cache-result.sh
 a2d4fed1a46cf85f45a2b48be02480c1f5e321e8980f0311b7dd43140f49ead6  scripts/ci/nightly-steps/chief-input-key.sh
 42085add6a74347515699c3d2fb2c9dad86f2a437c27eb70528ac81fcaa6fadc  scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
-551274fa737dae489c76f73bb9966242b2bcbe977048fc6a1a22266a10a513e7  scripts/ci/nightly-steps/decide.cjs
+3b47413b70ab49c1a339f87133b17e034586e6ba0f95c4e89ded53458f591499  scripts/ci/nightly-steps/decide.cjs
 d67c864482bcb147d80bb963e2c220bb2ecab6ef741a4d0bbe388e2f78c6faf5  scripts/ci/nightly-steps/deltas-dmg-from-r2.sh
 f88cbaf3b71f9ee47e6c0ff9509f21456e43b4973e41b63c5eb93f659b659da0  scripts/ci/nightly-steps/derive-sparkle-public-key.sh
 6c8b0ae2a282d158eb01ca12cf84cff9004c895bda9eb56e2572295a4114a85b  scripts/ci/nightly-steps/dispatch-published-in.sh
@@ -787,7 +787,7 @@ ab86f326137590a77d5185fd842c701a6e0df126fd8c30db092b71d67b368802  scripts/ci/nig
 3c32ce4bf5f6780c955ef13a837223a118d6cdbfda32d7378ecb9be4825b8b4a  scripts/ci/nightly-steps/inline-25-adopt-the-nightly-build-source.sh
 29a64854182f2d2aab33816d112230f45658131e0a703142524d560c40a4bc1c  scripts/ci/nightly-steps/inline-26-bundle-size-budget.sh
 267398bd20640db848ef0c1a92b52503c67193f843cb4ee8230b03999c569e8b  scripts/ci/nightly-steps/inline-27-hand-the-deltas-job-its-inputs.sh
-b3636a51c85786e360982e819c05a24b238f5842915456f030eb8af061067c7c  scripts/ci/nightly-steps/inline-28-fail-when-this-build-s-publica.sh
+0a84d1c27d2f36b723b07fe44d3941473c82ed6e0420f3028ed508ed1bcc6f72  scripts/ci/nightly-steps/inline-28-fail-when-this-build-s-publica.sh
 dec78433ddfb591b3bf4d16e41291b862a925bc2746e8aa0fe1798b54de87ffe  scripts/ci/nightly-steps/inline-29-point-the-deltas-job-at-the-ke.sh
 08ad6ad38c8f9915256494b181db55fda9320a76f46895d8831ccb8e5601f4ff  scripts/ci/nightly-steps/inline-30-isolate-the-downloaded-artifac.sh
 ff4579c7482878ebb1f1c05d176a1f44370fdbc518aa3f32d18732dd28e4ccd4  scripts/ci/nightly-steps/inline-31-check-the-run-that-published.sh
@@ -876,7 +876,7 @@ bf43ff70a068a84f564b7320aa5b855c1af783b1ebabc573acff42e23d9f8aa2  scripts/ci/nig
 4ee75a893e66278a5fa31b297690bf11c5a75f5f6e67db8296a92d8add105043  scripts/ci/nightly-steps/publish-select-build.sh
 b439667dad293b990330907438671c76b326ffe086e26d7468f23fbcd9923322  scripts/ci/nightly-steps/publish-tag-outcome.sh
 b824b92b323c4b5afe71f0e33a1ef72fc57c52e4672a763454efd0a7d118b55c  scripts/ci/nightly-steps/publish-upload-appcasts.sh
-2fbb380027bc3caeabca9be8c5be92df5eded31d2000f3b07adebc26a5a73eff  scripts/ci/nightly-steps/publish-upload-next-appcasts.sh
+cb8f819ff034b7ef97a8d5c3c5f0900631b6472b370d2520ae6b9217bdb4ec2c  scripts/ci/nightly-steps/publish-upload-next-appcasts.sh
 51906c2ef11ce5fd3f47cff1e6effdaaac94f1dfe9f6613a78b6e7806718d300  scripts/ci/nightly-steps/published-in-comment-prs.sh
 452ce1248901086e8cbec695527e6af91871ebf2ec2991aec9ae4726d54226e5  scripts/ci/nightly-steps/put-llvm-lipo-on-path.sh
 64de2962b63fda13ed06f5a823d15f4656a22ef38feb45850d7be540ec08eb25  scripts/ci/nightly-steps/recover-continue-pending-notarization.sh
@@ -1124,7 +1124,7 @@ cda67693697b4655e581756f59dcac13e3c994247f363df7f313063dc54dc372  scripts/ci/pru
 24fe4a5293f5b5570f7fd2b6220cb9decb8763aaf0235d6899a1315084767bf3  scripts/ci/prune_media_derived_data.py
 bbeac4d307292a129119c9c4e73a8023cff1c75236a6e78ee46f6221ca42ef8d  scripts/ci/prune_pr_media.py
 ad3b4d81623886aa57273c4e49d993e913787b87f374083fe9e99c2ff2fecef4  scripts/ci/publish-cmux-tui-tree.py
-6ddb185fd7f31504c9c3060a25e554db4183e9fc0d1df6b0551ead925ace9f33  scripts/ci/publish-nightly-next-r2.py
+a31ea66ec866122361c2ae38afe0b6f88f9ab0b3fd8e4b1a9b9126f8ca7a9fdf  scripts/ci/publish-nightly-next-r2.py
 5fa041a12dde6642a9b8fbc40885a684dd3e815da7353cd42ecfb305461704c6  scripts/ci/publish-release-assets.py
 400da27c97b5abdb3cf24b6d8a6e002cfea2df9ff2fe0e3a4dd5c794569f4bdd  scripts/ci/publish_pr_merge_tree.py
 0aa1840075d9c1e7e0cf8ae2d181de18c0cd758313ffe7414c44713c926769b6  scripts/ci/published_in_comments.py

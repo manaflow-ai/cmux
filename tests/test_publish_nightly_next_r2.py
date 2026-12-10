@@ -7,8 +7,10 @@ compare-and-swap that never moves the feed to an older build.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -361,6 +363,105 @@ class WriteFeedTests(FeedWriteCase):
                        env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertIn("tag_status=unpublished", self.output.read_text())
         self.assertNotIn("tag_status=updated", self.output.read_text())
+
+    def test_a_source_refusal_hands_the_live_source_on_with_no_extra_read(self) -> None:
+        # Run 48542727643: the live feed served 7543f5568d, a descendant of the candidate 6062c241e2.
+        candidate, live_source = "a" * 40, "b" * 40
+        self.path.write_text(feed((300, "x", 1), source={300: candidate}), encoding="utf-8")
+        live = feed((200, "x", 1), source={200: live_source}).encode()
+        with mock.patch.object(r2, "source_order", side_effect=[False]) as order:
+            self.assertEqual(self.run_with([live], [], source_sha=candidate), 0)
+        order.assert_called_once_with(live_source, candidate)
+        self.assertEqual(self.calls, [])
+        out = self.output.read_text()
+        self.assertIn("publication_refused=true", out)
+        self.assertIn(f"publication_live_source={live_source}", out)
+
+    def test_a_build_number_refusal_hands_the_live_source_on_with_no_read(self) -> None:
+        candidate, live_source = "a" * 40, "b" * 40
+        live = feed((300, "x", 1), source={300: live_source}).encode()
+        with mock.patch.object(r2, "source_order") as order:
+            self.assertEqual(self.run_with([live], [], source_sha=candidate), 0)
+        order.assert_not_called()
+        self.assertEqual(self.calls, [])
+        self.assertIn(f"publication_live_source={live_source}", self.output.read_text())
+        # A markerless live build has no source to hand on: the upload step keeps that refusal red.
+        self.output.write_text("")
+        self.assertEqual(self.run_with([feed((300, "x", 1)).encode()], [], source_sha=candidate), 0)
+        self.assertNotIn("publication_live_source", self.output.read_text())
+
+    def test_superseded_means_the_same_or_a_newer_live_source(self) -> None:
+        candidate, live_source = "a" * 40, "b" * 40
+        with mock.patch.object(r2, "source_order") as order:
+            self.assertTrue(r2.superseded(candidate.upper(), candidate))
+            order.assert_not_called()
+        for answer, want in ((True, True), (False, False), (RuntimeError("no compare"), False)):
+            with self.subTest(answer=answer), mock.patch.object(r2, "source_order", side_effect=[answer]) as order:
+                self.assertIs(r2.superseded(live_source, candidate), want)
+                order.assert_called_once_with(candidate, live_source)
+        self.assertFalse(r2.superseded(None, candidate))
+        with mock.patch.object(r2, "source_order", side_effect=[True, False]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(r2.main(["superseded", "--live", live_source, "--live", "c" * 40,
+                                      "--source-sha", candidate]), 1)
+        with mock.patch.object(r2, "source_order", side_effect=[True]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(r2.main(["superseded", "--live", live_source, "--source-sha", candidate]), 0)
+
+    def run_fail_step(self, refusal: str | None, reason: str) -> subprocess.CompletedProcess:
+        env = {k: v for k, v in os.environ.items() if k != "NEXT_FEED_REFUSAL"}
+        env.update(NIGHTLY_BUILD="4854272764301", BUILD_SHA="a" * 40, REASON=reason)
+        if refusal is not None:
+            env["NEXT_FEED_REFUSAL"] = refusal
+        return subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/inline-28-fail-when-this-build-s-publica.sh")],
+                              env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    def test_a_superseded_refusal_ends_the_job_with_a_notice_not_red(self) -> None:
+        done = self.run_fail_step("superseded", "the R2 feed write refused this build")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("::notice title=Nothing to publish::", done.stdout)
+        for refusal, reason in ((None, "the R2 feed write refused this build"),
+                                ("superseded", "the final publication gate refused it")):
+            with self.subTest(refusal=refusal, reason=reason):
+                failed = self.run_fail_step(refusal, reason)
+                self.assertEqual(failed.returncode, 1)
+                self.assertIn("::error title=Nothing published::", failed.stdout)
+
+    def test_the_upload_step_hands_a_superseded_refusal_to_the_fail_step(self) -> None:
+        work = Path(self.dir.name) / "upload"
+        (work / "tooling" / "ci").mkdir(parents=True)
+        (work / "nightly-out").mkdir()
+        for name, lines in (("appcast-arm64.xml", "publication_live_source=" + "b" * 40), ("appcast-x86.xml", "")):
+            (work / "nightly-out" / name).write_text(lines)
+        (work / "tooling" / "ci" / "nightly-next-guard.py").write_text("")
+        (work / "tooling" / "ci" / "publish-nightly-next-r2.py").write_text(
+            "import os, sys, pathlib\n"
+            "args = sys.argv\n"
+            "if args[1] == 'superseded':\n"
+            "    pathlib.Path(os.environ['ASKED']).write_text(' '.join(args[2:]))\n"
+            "    sys.exit(0 if os.environ['STALE'] == '1' else 1)\n"
+            "feed = pathlib.Path(args[args.index('--feed') + 1]).read_text()\n"
+            "out = args[args.index('--github-output') + 1]\n"
+            "open(out, 'a').write('feed_written=false\\npublication_refused=true\\n' + (feed + '\\n' if feed else ''))\n")
+
+        def upload(feeds: str, stale: str = "1") -> tuple[dict, str, str]:
+            output, github_env, asked = work / "out", work / "env", work / "asked"
+            output.write_text(""), github_env.write_text(""), asked.write_text("")
+            env = {**os.environ, "SOURCE_SHA": "a" * 40, "NIGHTLY_FEEDS": feeds, "PUBLISH_TOOLING": str(work / "tooling"),
+                   "GITHUB_OUTPUT": str(output), "GITHUB_ENV": str(github_env), "RELEASE_POKE_URL": "",
+                   "ASKED": str(asked), "STALE": stale}
+            subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/publish-upload-next-appcasts.sh")], cwd=work,
+                           env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            return dict(line.split("=", 1) for line in output.read_text().splitlines()), github_env.read_text(), asked.read_text()
+
+        out, github_env, asked = upload("appcast-arm64.xml")
+        self.assertEqual(out, {"feed_written": "false", "feed_current": "false", "publication_refused": "true"})
+        self.assertEqual(asked, f"--live {'b' * 40} --source-sha {'a' * 40}")
+        self.assertEqual(github_env, "NEXT_FEED_REFUSAL=superseded\n")
+        # A diverged or unreadable order keeps the refusal red.
+        self.assertEqual(upload("appcast-arm64.xml", stale="0")[1], "")
+        # One feed refused with no live source to compare keeps the whole refusal red, with no order read.
+        out, github_env, asked = upload("appcast-arm64.xml appcast-x86.xml")
+        self.assertEqual((github_env, asked), ("", ""))
 
     def test_rerun_reuses_an_already_accepted_build_and_source_for_metadata_repair(self) -> None:
         source = "a" * 40
