@@ -128,7 +128,9 @@ pub(super) fn read_answer(code: Option<i32>, on: &str, stdout: &str, stderr: &st
     if let Some(steps) = value.get("steps") {
         details.set("timings", json!({"steps": steps, "bridge_ms": value.get("totalMs")}));
     }
-    Answer::Failed(json!({"code": code, "message": message, "details": details, "retryable": false}))
+    Answer::Failed(
+        json!({"code": code, "message": message, "details": details, "retryable": false}),
+    )
 }
 
 /// One line for a person.
