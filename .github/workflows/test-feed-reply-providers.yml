@@ -32,7 +32,7 @@ jobs:
     with:
       name: test-feed-reply-providers
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   full-text:
     if: ${{ inputs.full_text_only }}

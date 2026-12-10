@@ -301,11 +301,8 @@ async fn add_endpoint_cmd(
     };
     // `--key`: read before anything else (the models read uses it), never from argv. It goes to
     // the daemon's one locked add path, which stores it in an item of this profile only.
-    let value = if with_key {
-        Some(crate::cli::harness_secret::read_value(kind.secret_key())?)
-    } else {
-        None
-    };
+    let value =
+        if with_key { Some(crate::harness_secret::read_value(kind.secret_key())?) } else { None };
     let mut p = p.clone();
     let sources = ProfileSources::current();
     crate::harness_admin::resolve_cmux_models(
@@ -339,9 +336,9 @@ async fn add_endpoint_cmd(
             // the profile a replace no longer names.
             store: &|cmd| {
                 if cmd.stdin.is_empty() {
-                    crate::cli::harness_secret::run_delete(cmd)
+                    crate::harness_secret::run_delete(cmd)
                 } else {
-                    crate::cli::harness_secret::run_store(cmd)
+                    crate::harness_secret::run_store(cmd)
                 }
             },
             value: value.as_ref().map(|v| v.as_str()),
