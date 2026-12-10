@@ -321,3 +321,18 @@ fn bad_arguments_are_refused_and_hold_no_slot() {
     assert_eq!(action.code.as_deref(), Some("invalid_arguments"));
     assert!(e.recorder.active().is_none());
 }
+
+/// The recorder asked the desktop for the full window list (every app asked
+/// about its windows: seconds on a real Mac) twice per frame, and recorded
+/// about 0.2 frames a second. It reads the on-screen list, which is one
+/// query: a slow full list no longer slows the frames.
+#[test]
+fn a_slow_full_window_list_does_not_slow_the_frames() {
+    let (d, e) = rig();
+    *d.window_list_delay.lock().unwrap() = Duration::from_millis(400);
+    let out = e.call(&ctx(), "record", &json!({"seconds": 2, "fps": 20}));
+    assert!(!out.is_error, "{:?}", out.body);
+    let frames = out.body["frames"].as_u64().unwrap();
+    // 2 s at 20 fps is about 40 frames; the old loop gave at most 3 here.
+    assert!(frames >= 20, "{frames} frames in 2 s: {:?}", out.body);
+}
