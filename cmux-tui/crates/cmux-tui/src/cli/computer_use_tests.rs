@@ -472,4 +472,17 @@ fn the_cli_session_key_is_cli_or_its_named_one() {
     assert_eq!(super::session_key(Some(" fleet-a ")), "cli:fleet-a");
     assert_eq!(super::session_key(Some("a\u{7}b")), "cli:ab");
     assert_eq!(super::session_key(Some(&"x".repeat(200))), format!("cli:{}", "x".repeat(64)));
+    // In an agent's shell the CLI shares the agent session's key with its MCP server (CMUX-2264);
+    // a name the script set still wins.
+    let env = |pairs: &'static [(&'static str, &'static str)]| {
+        move |name: &str| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| (*v).to_owned())
+    };
+    assert_eq!(super::caller_key(env(&[("CLAUDE_CODE_SESSION_ID", "abc")])), "claude:abc");
+    assert_eq!(
+        super::caller_key(env(&[("CMUX_AGENT_SESSION", "s-1"), ("CLAUDE_CODE_SESSION_ID", "abc")])),
+        "s-1"
+    );
+    let named = env(&[("CMUX_COMPUTER_USE_SESSION", "fleet-a"), ("CLAUDE_CODE_SESSION_ID", "abc")]);
+    assert_eq!(super::caller_key(named), "cli:fleet-a");
+    assert_eq!(super::caller_key(env(&[])), "cli");
 }

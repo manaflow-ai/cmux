@@ -1,4 +1,5 @@
 import CmuxNextActions
+import CmuxNextAgentActivity
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -185,5 +186,33 @@ enum NewTabSlot {
             .flatMap { TabGroupWrites.slot(after: $0, in: others) } ?? NewTabSuccession.rebasedSlot(in: pane, by: open, among: others) }
         case .start: others.prefix { $0.pinned }.count
         }
+    }
+}
+
+/// The App's side of agent tab groups (``AgentTabGroups``, CMUX-2251): the setting and the pane's line of new-tab moves.
+extension AgentTabGroups {
+    /// `then` for an agent's new tab opened from `pane`: runs `then`, then puts the tab into its agent's group after
+    /// the pane's earlier tab moves (`NewTabSlot`). The person's run, or the setting off, returns `then` as it is.
+    static func grouping(_ invocation: ActionInvocation, pane: PaneModel, services: AppServices,
+                         then: (@MainActor (SurfaceID) -> Void)?) -> (@MainActor (SurfaceID) -> Void)? {
+        guard let owner = owner(of: invocation), services.settings?.snapshot.agentTabGroups ?? AgentTabGroupsSetting.fallback else { return then }
+        let daemon = services.daemon(for: pane), leaves = invocation.newColumnBeside, registry = services.registry
+        guard daemon.supports(DaemonCapability.tabGroups.rawValue) else { return then }
+        let turn = NewTabSlot.reserve(pane, services: services) // taken at the request: after the pane's earlier moves
+        return { [weak pane] surface in
+            then?(surface)
+            let work = placing(surface, of: owner, from: pane, leavesPane: leaves, daemon: daemon, ledger: services.cache.agentMarks.agentTabGroups,
+                               after: turn?.earlier, daemons: { [daemon] + services.machines.daemons.filter { $0 !== daemon } },
+                               laneTitle: { AgentLaneStore.shared.lane($0)?.title }, track: { registry.track($0) })
+            turn?.fill(work)
+            registry.track(work)
+        }
+    }
+
+    /// A page's new tab (a link or pop-up tab) of a tab in its agent's group joins that group (``joiningOpener(_:of:daemon:ledger:track:)``).
+    static func joiningOpener(_ child: SurfaceID, of opener: TabModel, services: AppServices) {
+        guard services.settings?.snapshot.agentTabGroups ?? AgentTabGroupsSetting.fallback, let pane = services.locateTab(model: opener)?.1 else { return }
+        let registry = services.registry, ledger = services.cache.agentMarks.agentTabGroups
+        if let work = joiningOpener(child, of: opener, daemon: services.daemon(for: pane), ledger: ledger, track: { registry.track($0) }) { registry.track(work) }
     }
 }

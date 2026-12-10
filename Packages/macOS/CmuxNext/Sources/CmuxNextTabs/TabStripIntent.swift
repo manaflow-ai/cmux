@@ -45,6 +45,8 @@ public enum TabStripIntent: Equatable, Sendable {
     /// The speaker of a tab playing sound (or muted) was clicked: mute the
     /// tab, or unmute it (Chrome's tab alert button). The App runs Mute Tab.
     case toggleAudioMute(TabID)
+    /// The hover card's one button (CMUX-2256): run catalog action `action` (Reload Tab, Hibernate Tab) on the tab.
+    case runTabAction(_ action: String, TabID)
     /// A plain double-click on a tab of a strip that does not rename on double-click: zoom the
     /// tab's pane to fill the workspace, or restore the layout (cmux classic; the App runs Toggle
     /// Pane Zoom, Cmd-Shift-Return's action).
@@ -80,4 +82,12 @@ public enum TabStripIntent: Equatable, Sendable {
     /// the strip; the App's "Add tab to new group" action and the demo use it
     /// with the local reducer.
     case createGroup(TabGroupItem, tabs: [TabID])
+}
+
+public extension TabStripIntent {
+    /// The catalog action of a `runTabAction` intent, nil for any other.
+    var tabAction: String? {
+        if case .runTabAction(let action, _) = self { return action }
+        return nil
+    }
 }

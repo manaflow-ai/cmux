@@ -22,6 +22,7 @@ extension BrowserChromeView {
     /// Shows the tab's hovered link, or takes the bubble away when the
     /// pointer left it. Runs under the chrome's observation of the tab.
     func renderLinkStatus() {
+        pageOverlays.linkPreview.hover(tab.linkStatus, in: self) // CMUX-2260: Shift-hover shows the link's page
         guard let text = tab.linkStatus, !text.isEmpty else {
             if let bubble = linkStatusBubble { pageOverlays.remove(bubble) }
             return

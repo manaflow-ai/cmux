@@ -68,6 +68,8 @@ extension TabStripModel {
             ordered.insert(copy, at: index + 1)
             tabs = ordered
             select(copy)
+        case .runTabAction:
+            return false
         case .toggleAudioMute(let id):
             // The demo's speaker: playing and muted swap (the App mutes the page instead).
             guard let index = tabs.firstIndex(where: { $0.id == id }), let audio = tabs[index].audio else { return false }

@@ -145,6 +145,8 @@ public final class CEFAgentRelay {
         case .firstPaint: firstPaint?.painted()
         case .scrollReport:
             if let y = BrowserScrollReport.y(fromPayload: message.payload) { tab?.machine.apply(.pageScrolled(y)) }
+        case .chatBusy:
+            if let answer = BrowserChatAnswer(payload: message.payload) { tab?.machine.apply(.chatAnswerChanged(answer)) }
         }
     }
 

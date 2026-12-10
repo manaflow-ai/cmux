@@ -67,6 +67,10 @@ public nonisolated struct ActionInvocation: Sendable, Hashable {
     /// The context of the window whose key-down runs this (the key
     /// dispatcher), checked instead of the registry's process-wide context.
     public var keyContext: ActionContext?
+    /// A key binding the person pressed runs this (the key dispatcher: `RegistryKeyBindings.run`, a Ghostty
+    /// binding), unlike a menu row or a click that passes a key context. Shortcut hints count only these as knowing
+    /// the key (CMUX-2255). In-app only.
+    public var byKeyBinding = false
     /// An agent opened this beside its chat (`caller.agent_session` with no
     /// target): the target is the column right of the chat, whose new tab is
     /// selected there while keyboard focus stays in the chat.
@@ -118,12 +122,13 @@ public nonisolated struct ActionInvocation: Sendable, Hashable {
     public var menuContext: ActionMenuContext?
 
     public init(target: ActionTargetRef? = nil, arguments: [String: ActionValue] = [:], origin: ActionOrigin = .user,
-                focusRequested: Bool = false, keyContext: ActionContext? = nil) {
+                focusRequested: Bool = false, keyContext: ActionContext? = nil, byKeyBinding: Bool = false) {
         self.target = target
         self.arguments = arguments
         self.origin = origin
         self.focusRequested = focusRequested
         self.keyContext = keyContext
+        self.byKeyBinding = byKeyBinding
     }
 
     /// This run scoped to the machine that owns its target (nil: unscoped). A forked or SSH machine

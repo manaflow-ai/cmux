@@ -67,6 +67,8 @@ public nonisolated struct BrowserTabState: Hashable, Sendable {
     public var processExit: BrowserProcessExit?
     /// The page stopped handling input ("Page unresponsive").
     public var isUnresponsive: Bool
+    /// Whether the page's AI chat answers (``BrowserChatBusyScript``); idle on every other page.
+    public var chatAnswer: BrowserChatAnswer = .idle
     /// What the page plays (`BrowserMediaState+Scripts`); nil when nothing.
     public var media: BrowserMediaState?
     /// The tab is muted (`BrowserAudioMuting`); kept across navigations.

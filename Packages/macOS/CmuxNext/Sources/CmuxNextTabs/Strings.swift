@@ -45,6 +45,12 @@ enum Strings {
     static var hoverIdle: String { String(localized: "tabs.hoverCard.idle", defaultValue: "Idle", bundle: .localizedModule) }
     /// A shell at its prompt that printed in the last minute ("Output · 12s").
     static var hoverOutput: String { String(localized: "tabs.hoverCard.output", defaultValue: "Output", bundle: .localizedModule) }
+    static var hoverNotResponding: String { String(localized: "tabs.hoverCard.notResponding", defaultValue: "Not responding", bundle: .localizedModule) }
+    static var hoverAnswering: String { String(localized: "tabs.hoverCard.answering", defaultValue: "Answering", bundle: .localizedModule) }
+    static var hoverPlaying: String { String(localized: "tabs.hoverCard.playing", defaultValue: "Playing", bundle: .localizedModule) }
+    // retry-prompt-ok: a hung page's Reload ends its renderer and loses the page's state; waiting may be right, so the person chooses.
+    static var hoverReload: String { String(localized: "tabs.hoverCard.reload", defaultValue: "Reload", bundle: .localizedModule) }
+    static var hoverSleep: String { String(localized: "tabs.hoverCard.sleep", defaultValue: "Sleep", bundle: .localizedModule) }
     static var hoverHibernated: String { String(localized: "tabs.hoverCard.hibernated", defaultValue: "Hibernated", bundle: .localizedModule) }
     static func hoverHibernatedWasUsing(_ memory: String) -> String {
         String(format: String(localized: "tabs.hoverCard.hibernatedWasUsing", defaultValue: "Hibernated · was using %@", bundle: .localizedModule), memory)

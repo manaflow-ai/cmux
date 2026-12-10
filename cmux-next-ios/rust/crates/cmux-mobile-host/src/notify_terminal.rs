@@ -491,6 +491,8 @@ async fn watch_once(
                 places.set(PlaceMap::from_workspaces(&reply));
             }
         }
+        // A terminal agent's ask carries no alert and rings, also at the Mac: its hooks never say when it was answered,
+        // so a quiet one could never ring when the person leaves (PROTOCOL.md, quiet asks).
         let Some(push) = classifier.handle_at(&value, places, Instant::now()) else { continue };
         if !reporter.wants(&push.kind) {
             continue;
@@ -956,6 +958,8 @@ mod tests {
         assert_eq!(e.tab_id.as_deref(), Some("s7"));
         assert_eq!(e.notification_id.as_deref(), Some("50"));
         assert_eq!(e.state.as_deref(), Some("waiting"));
+        // No alert: its hooks never say when it is answered, so it rings, also at the Mac (CMUX-2252).
+        assert_eq!(e.alert, None);
         // The question, not the tool name, is the title.
         assert_eq!(e.title.as_deref(), Some("Which branch?"));
         assert_eq!(e.body, None);

@@ -18,6 +18,8 @@ nonisolated struct CEFPageMessage: Equatable, Sendable {
         case firstPaint
         /// `BrowserScrollReportScript` (main frame only).
         case scrollReport
+        /// `BrowserChatBusyScript` (main frame only).
+        case chatBusy
 
         var name: String {
             switch self {
@@ -27,6 +29,7 @@ nonisolated struct CEFPageMessage: Equatable, Sendable {
             case .verification: VerificationPageScripts.channel
             case .firstPaint: BrowserFirstPaintScript.channel
             case .scrollReport: BrowserScrollReportScript.channel
+            case .chatBusy: BrowserChatBusyScript.channel
             }
         }
 
@@ -36,11 +39,12 @@ nonisolated struct CEFPageMessage: Equatable, Sendable {
             case .verification: VerificationPageScripts.world
             case .firstPaint: BrowserFirstPaintScript.world
             case .scrollReport: BrowserScrollReportScript.world
+            case .chatBusy: BrowserChatBusyScript.world
             }
         }
 
         /// Messages from child frames are dropped.
-        var mainFrameOnly: Bool { self == .verification || self == .firstPaint || self == .scrollReport || self == .webNotification }
+        var mainFrameOnly: Bool { self != .media && self != .protectedMedia }
     }
 
     /// The largest payload accepted. A media report is under 2 KB; more is not cmux's script.

@@ -1,0 +1,11 @@
+{
+  "caption": "Settings > Mobile: your iPhone rings for an agent's question only while you are away from this Mac.",
+  "frameInterval": 0.25,
+  "settings": {"mobile": {"allowIPhoneConnections": true}},
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "Settings at Ring iPhone for Agent Questions", "cmux": ["action", "run", "openSettings", "--arg", "setting=mobile.phoneAlerts"], "wait": 2.5, "clip": true},
+    {"title": "The choice", "wait": 1.5, "clip": true}
+  ],
+  "crop": [0, 0, 1, 0.6]
+}

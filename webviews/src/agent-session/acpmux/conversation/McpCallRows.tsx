@@ -95,16 +95,18 @@ function McpGroupRow({ items, disclosureKey }: { items: readonly AcpmuxActivity[
   const detailsId = useId();
   const calls = useMemo(() => items.map((item) => mcpCall(item.tool!)!), [items]);
   const running = items.some((item) => isRunning(item.tool!));
+  const failures = items.filter((item) => isFailed(item.tool!)).length;
+  // Every call failed: the line says so in the step's failed form (stepWords.ts), with no count.
+  const allFailed = !running && failures === items.length;
   // Computer Use calls say "Using/Used Computer Use: …"; cmux's own tools say what they did; others use mcpLabel.
   const label = useMemo(() => {
     const tools = items.map((item) => item.tool!);
     return (
       computerUseTitle(t, calls, tools, names, running) ??
       cmuxTitle(t, calls, tools, names) ??
-      mcpLabel(t, calls, names, running)
+      mcpLabel(t, calls, names, running, allFailed)
     );
-  }, [t, calls, items, names, running]);
-  const failures = items.filter((item) => isFailed(item.tool!)).length;
+  }, [t, calls, items, names, running, allFailed]);
   const computerUse = useMemo(
     () => calls.some((call, index) => isComputerUseCall(call, items[index]!.tool!)),
     [calls, items],
@@ -122,7 +124,9 @@ function McpGroupRow({ items, disclosureKey }: { items: readonly AcpmuxActivity[
         <span className="cv-tool__icon">{computerUse ? <ComputerUseToolIcon /> : <ToolGroup size={16} />}</span>
         <span className="cv-tool__text" data-find-skip>
           <ToolLabel text={label} />
-          {failures > 0 && <span className="cv-tool__failed"> {t("tools.failedCount", { n: failures })}</span>}
+          {failures > 0 && !allFailed && (
+            <span className="cv-tool__failed"> {t("tools.failedCount", { n: failures })}</span>
+          )}
         </span>
         <DisclosureChevron open={open} />
       </button>
@@ -224,7 +228,7 @@ export const McpCallRow = memo(function McpCallRow({ item }: { item: AcpmuxActiv
         ? t("tools.videoFrames", { n: video.count })
         : (computerUseTitle(t, [call], [tool], names, running) ??
           cmuxTitle(t, [call], [tool], names) ??
-          mcpLabel(t, [call], names, running))),
+          mcpLabel(t, [call], names, running, tool.status === "failed"))),
     [t, video, call, tool, names, running],
   );
   // A condensed tool's one-line outcome trails its words, muted; its own "failed" reads as a

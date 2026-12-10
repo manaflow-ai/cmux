@@ -82,6 +82,8 @@ public final class ActionRegistry {
     @ObservationIgnored public var onboardingActionAllowed: (@MainActor (ActionID, ActionInvocation) -> Bool)?
     /// Called when `perform(...)` rejects an action via `onboardingActionAllowed` (never on passive menu validation).
     @ObservationIgnored public var onOnboardingActionRejected: (@MainActor (ActionID, ActionInvocation) -> Void)?
+    /// After a person's in-app run: whether they pressed the action's own key (``ShortcutHintRecord``, CMUX-2255).
+    @ObservationIgnored public var onPersonRun: (@MainActor (_ id: ActionID, _ byItsKey: Bool) -> Void)?
     /// Debug-only actions: offered to the person only while Internal Developer Mode is on, to scripts
     /// wherever developer tools exist (`DebugActionGate`). The App installs the setting's read.
     @ObservationIgnored public var debugActions = DebugActionGate()
@@ -109,11 +111,10 @@ public final class ActionRegistry {
     /// The App reads its Debug tunable here; off (the default), the table, the shortcut list and its
     /// conflicts are the shipped ones.
     @ObservationIgnored public var includesWorkspaceTabKeys: @MainActor () -> Bool = { false }
-    /// True while AppKit dispatches a key-down (a menu key equivalent), not
-    /// a click in an open menu. The App installs it from its input dispatch context (`InputDispatchContext`), as
-    /// ``dispatchingInputEvent``: `NSApp.currentEvent` keeps the last key after its dispatch, so a
-    /// socket or CLI run after a key press would pass for one. False (the default) outside the App;
-    /// replaceable in tests.
+    /// True while AppKit dispatches a key-down (a menu key equivalent), not a click in an open menu. The App
+    /// installs it from its input dispatch context (`InputDispatchContext`), as ``dispatchingInputEvent``:
+    /// `NSApp.currentEvent` keeps the last key after its dispatch, so a socket or CLI run after a key press would
+    /// pass for one. False (the default) outside the App; replaceable in tests.
     @ObservationIgnored public var isDispatchingKeyDown: @MainActor () -> Bool = { false }
     /// The OS input event AppKit is dispatching now (inside `NSApplication.sendEvent`), nil
     /// between dispatches. The App installs it (`InputDispatchContext`: `sendEvent`'s event and the key router's own); the action
@@ -140,8 +141,7 @@ public final class ActionRegistry {
     /// Live previews by action (`ActionRegistry+Preview`) and the one on screen.
     @ObservationIgnored var previews: [ActionID: ActionPreview] = [:]
     @ObservationIgnored var activePreview: ActivePreview?
-    /// Every known value of a suggested argument (`ActionSuggestions.source`),
-    /// supplied by the App.
+    /// Every known value of a suggested argument (`ActionSuggestions.source`), supplied by the App.
     @ObservationIgnored public var argumentSuggestions: (@MainActor (String) -> [ActionEnumCase])?
     /// A suggested argument's choices submenu items when the App lists them live (the installed editors of
     /// Open In ▸) instead of the catalog's `pinned`; nil for a source it does not list, which keeps `pinned`.

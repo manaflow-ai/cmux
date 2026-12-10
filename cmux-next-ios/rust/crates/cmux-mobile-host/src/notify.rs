@@ -79,6 +79,10 @@ pub struct Classifier {
     previews: HashMap<String, String>,
     /// Where each session's tab is (the daemon's tree, kept by the terminal watcher).
     places: Option<Arc<Places>>,
+    /// Each session's asks still open, as pushed (`presence.rs`): they ring when the person leaves the Mac.
+    open_asks: HashMap<String, Vec<NotifyEvent>>,
+    /// Where the person is (`presence::sense` when unset; a test's own).
+    presence: Option<fn() -> crate::presence::Presence>,
 }
 
 #[derive(Debug)]
@@ -88,6 +92,9 @@ struct TurnGate {
 }
 
 const SEEN_LIMIT: usize = 512;
+
+/// The open asks kept per session for the ring on leaving the Mac (`ring_open`).
+const OPEN_ASKS_PER_SESSION: usize = 8;
 
 /// At most one finished-turn push per session in this window.
 pub const TURN_WINDOW: Duration = Duration::from_secs(30);
@@ -283,6 +290,12 @@ impl Classifier {
                     .or(tool_title)
                     .filter(|t| !t.is_empty());
                 event.state = Some("waiting".into());
+                // Quiet while the person is at the Mac; kept to ring when they leave with it still open.
+                let alert = self.presence.map_or_else(crate::presence::sense, |now| now()).alert();
+                event.alert = Some(alert.into());
+                if alert == crate::presence::QUIET {
+                    self.keep_open(session_id, &event);
+                }
                 Some(event)
             }
             "_acpmux/session_changed" => {
@@ -302,6 +315,19 @@ impl Classifier {
                     self.sessions.insert(id, label);
                 }
                 let record = params.get("recordKind").or_else(|| params.get("kind")).and_then(Value::as_str);
+                // Not waiting on the person any more (answered, running, ended), or an ask of it answered: its asks
+                // are not open. The record names no ask, so a session still waiting on another one (parallel asks)
+                // rings none of them: the person was just there to answer.
+                // An ask of the session decided (by the person, or by a policy switch that approves the pending asks;
+                // the record names neither the ask nor who). A policy's `permission_auto` alone may be for a tool call
+                // that opened no ask, so it ends none.
+                let answered = record == Some("permission_decision");
+                if let Some(id) = session.get("sessionId").and_then(Value::as_str)
+                    && (session.get("status").and_then(Value::as_str).is_some_and(|s| s != "waiting")
+                        || answered)
+                {
+                    self.open_asks.remove(id);
+                }
                 if record != Some("turn_result") {
                     // Working again, or waiting on the person: a held "finished" is out of date.
                     if let Some(id) = session.get("sessionId").and_then(Value::as_str)
@@ -361,6 +387,46 @@ impl Classifier {
             }
             _ => None,
         }
+    }
+
+    /// Keeps `event`, an ask of `session_id`, while it is open (bounded per session and in all).
+    fn keep_open(&mut self, session_id: &str, event: &NotifyEvent) {
+        if self.open_asks.len() >= SESSIONS_LIMIT && !self.open_asks.contains_key(session_id) {
+            self.open_asks.clear();
+        }
+        let asks = self.open_asks.entry(session_id.to_owned()).or_default();
+        asks.retain(|ask| ask.event_id != event.event_id);
+        asks.push(event.clone());
+        if asks.len() > OPEN_ASKS_PER_SESSION {
+            asks.remove(0);
+        }
+    }
+
+    /// Whether an ask that went out quiet is still open (the push watch then keeps the deadline of `presence::until_away`).
+    pub fn has_open_asks(&self) -> bool {
+        !self.open_asks.is_empty()
+    }
+
+    /// The open asks to ring at the away deadline: all of them when `now` rings (the person is away), none
+    /// otherwise. Read at the deadline itself, not only on a change: a watch that already read away sees none.
+    pub fn ring_at_deadline(&mut self, now: crate::presence::Presence) -> Vec<NotifyEvent> {
+        if now.alert() == crate::presence::RING { self.ring_open() } else { Vec::new() }
+    }
+
+    /// The asks still open, to ring once now that the person left the Mac: each under its own event id
+    /// (`<id>:ring`, so the backend does not take it for the quiet one), with `alert: "ring"`. They are
+    /// forgotten here: leaving again rings nothing twice.
+    pub fn ring_open(&mut self) -> Vec<NotifyEvent> {
+        let mut asks: Vec<NotifyEvent> = self.open_asks.drain().flat_map(|(_, asks)| asks).collect();
+        asks.sort_by(|a, b| a.event_id.cmp(&b.event_id));
+        asks.into_iter()
+            .map(|mut ask| {
+                // Within the backend's 64 characters.
+                ask.event_id = format!("{}:ring", ask.event_id.chars().take(59).collect::<String>());
+                ask.alert = Some(crate::presence::RING.into());
+                ask
+            })
+            .collect()
     }
 
     /// The turn-ending `event` of `key` at `now`: pushed when its window is over,
@@ -665,9 +731,15 @@ async fn watch_once(
     }
     tracing::info!("push watch started");
     let mut waiting = crate::notify_waiting::Waiting::default();
+    let mut presence = crate::presence::subscribe();
+    let mut was = *presence.borrow_and_update();
     loop {
         let due = classifier.next_due();
         let deadline = waiting.next_deadline();
+        // An ask went out quiet and is still open: read again when the person would count as away (one deadline).
+        let away_check = classifier
+            .has_open_asks()
+            .then(|| crate::presence::until_away().unwrap_or(std::time::Duration::ZERO));
         let message = tokio::select! {
             message = source.next() => message,
             changed = async {
@@ -675,6 +747,34 @@ async fn watch_once(
                 exposure.changed().await
             }, if session_exposure.is_some() => {
                 if changed.is_err() { session_exposure = None; }
+                continue;
+            }
+            changed = presence.changed() => {
+                if changed.is_ok() {
+                    let now = *presence.borrow_and_update();
+                    // The person left the Mac: the asks that went out quiet ring once.
+                    if now.rings_after(was) {
+                        for event in classifier.ring_open() {
+                            reporter.send(event);
+                        }
+                    }
+                    was = now;
+                }
+                continue;
+            }
+            () = async {
+                match away_check {
+                    Some(after) => tokio::time::sleep(after).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                // Rung here, not only on a change the presence branch sees: a watch that already read away (one
+                // restarted after the Mac slept) sees no change, and would wait on a zero deadline again and again.
+                let now = crate::presence::sense();
+                for event in classifier.ring_at_deadline(now) {
+                    reporter.send(event);
+                }
+                was = now;
                 continue;
             }
             () = async {
@@ -1076,6 +1176,8 @@ mod tests {
                     ],
                 }],
                 state: Some("waiting".into()),
+                // No word from the app about the person: away, so the ask rings as before.
+                alert: Some("ring".into()),
                 ..NotifyEvent::default()
             }
         );
@@ -1125,6 +1227,82 @@ mod tests {
         assert_eq!((chief.kind.as_str(), chief.agent.as_deref()), ("chief", Some("Chief")));
         // Other record kinds are not pushed.
         assert!(c.handle(&json!({"method":"_acpmux/session_changed","params":{"recordKind":"message","session":{"sessionId":"s1"}}})).is_none());
+    }
+
+    /// CMUX-2252: an ask asked while the person sits at the Mac goes out quiet; when they leave with it still
+    /// open it rings once; one answered meanwhile (its session runs again) does not.
+    #[test]
+    fn asks_are_quiet_at_the_mac_and_the_open_ones_ring_once_when_the_person_leaves() {
+        use crate::presence::{PhoneAlerts, Presence};
+        let mut c = Classifier {
+            presence: Some(|| Presence { away: false, phone_alerts: PhoneAlerts::WhenAway }),
+            ..Classifier::default()
+        };
+        c.load(&watch());
+        let ask = |c: &mut Classifier, session: &str, id: &str| {
+            c.handle(&json!({"method":"_acpmux/permission_pending","params":{"sessionId":session,"permissionId":id,"request":{"toolCall":{"title":"npm publish"}}}}))
+                .unwrap()
+        };
+        assert_eq!(ask(&mut c, "s1", "p1").alert.as_deref(), Some("quiet"));
+        assert_eq!(ask(&mut c, "s2", "p2").alert.as_deref(), Some("quiet"));
+        // s2's ask is answered at the Mac: its session runs again.
+        assert!(c.handle(&json!({"method":"_acpmux/session_changed","params":{"recordKind":"permission_resolved","session":{"sessionId":"s2","status":"running"}}})).is_none());
+        let rung = c.ring_open();
+        assert_eq!(
+            rung.iter()
+                .map(|e| (e.event_id.as_str(), e.alert.as_deref(), e.permission_id.as_deref()))
+                .collect::<Vec<_>>(),
+            [("p-p1:ring", Some("ring"), Some("p1"))],
+            "only the open ask rings, under its own id, with what the person acts on"
+        );
+        assert!(c.ring_open().is_empty(), "leaving again rings nothing twice");
+        // An ask asked while away rang already: it is not kept to ring again.
+        c.presence = Some(|| Presence { away: true, phone_alerts: PhoneAlerts::WhenAway });
+        assert_eq!(ask(&mut c, "s1", "p3").alert.as_deref(), Some("ring"));
+        assert!(c.ring_open().is_empty());
+    }
+
+    /// An ask answered while its session still waits on another (parallel asks): the record names no ask, so
+    /// neither rings; the person was just there.
+    #[test]
+    fn an_answer_in_a_session_ends_its_open_asks() {
+        use crate::presence::{PhoneAlerts, Presence};
+        let mut c = Classifier {
+            presence: Some(|| Presence { away: false, phone_alerts: PhoneAlerts::WhenAway }),
+            ..Classifier::default()
+        };
+        c.load(&watch());
+        for id in ["p1", "p2"] {
+            c.handle(&json!({"method":"_acpmux/permission_pending","params":{"sessionId":"s3","permissionId":id,"request":{}}}));
+        }
+        assert!(c.has_open_asks());
+        c.handle(&json!({"method":"_acpmux/session_changed","params":{"recordKind":"permission_decision","session":{"sessionId":"s3","status":"waiting"}}}));
+        assert!(!c.has_open_asks());
+        assert!(c.ring_open().is_empty());
+        // A policy's answer may be for a tool call that opened no ask: the person's open ask stays.
+        c.handle(&json!({"method":"_acpmux/permission_pending","params":{"sessionId":"s4","permissionId":"p4","request":{}}}));
+        c.handle(&json!({"method":"_acpmux/session_changed","params":{"recordKind":"permission_auto","kind":"permission_resolved","session":{"sessionId":"s4","status":"waiting"}}}));
+        assert!(c.has_open_asks());
+    }
+
+    /// The away deadline rings the open asks when the person is away then, with no change seen (a watch that
+    /// already read away), and keeps them while the person is still at the Mac.
+    #[test]
+    fn the_away_deadline_rings_the_open_asks_only_when_away() {
+        use crate::presence::{PhoneAlerts, Presence};
+        let mut c = Classifier {
+            presence: Some(|| Presence { away: false, phone_alerts: PhoneAlerts::WhenAway }),
+            ..Classifier::default()
+        };
+        c.load(&watch());
+        c.handle(&json!({"method":"_acpmux/permission_pending","params":{"sessionId":"s5","permissionId":"p5","request":{}}}));
+        let here = Presence { away: false, phone_alerts: PhoneAlerts::WhenAway };
+        assert!(c.ring_at_deadline(here).is_empty());
+        assert!(c.has_open_asks(), "still at the Mac: the ask stays open");
+        let away = Presence { away: true, phone_alerts: PhoneAlerts::WhenAway };
+        let rung = c.ring_at_deadline(away);
+        assert_eq!(rung.iter().map(|e| e.event_id.as_str()).collect::<Vec<_>>(), ["p-p5:ring"]);
+        assert!(!c.has_open_asks(), "rung once: the next deadline has nothing to wait for");
     }
 
     #[test]

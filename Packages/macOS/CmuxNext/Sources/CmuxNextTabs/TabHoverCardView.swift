@@ -40,6 +40,10 @@ final class TabHoverCardView: NSView {
     let titleLabel = ChromeLabel(wrappingLabelWithString: "")
     /// The tab's own glyph (its favicon, symbol or agent mark), leading the title; the rows under it start on the title's text.
     let kindIcon = NSImageView()
+    /// What matters now (CMUX-2256): the page is not responding (attention ink) or plays sound; and the one button.
+    let nowRow = HoverCardRowView(), actionButton = TabHoverCardActionButton()
+    /// Whether the tab is its strip's selected one: a shown page never offers Sleep.
+    var selected = false
     /// Where the tab is (a page's host, a folder and branch), or a group's member titles.
     let placeRow = HoverCardRowView()
     /// What the tab does and for how long, and the agent's model.
@@ -106,11 +110,12 @@ final class TabHoverCardView: NSView {
         rows.orientation = .vertical
         rows.alignment = .leading
         rows.spacing = HoverCardStyle.shared.rowGap
-        for row in [placeRow, statusRow, latestRow, detailRow, memoryRow] {
+        for row in [nowRow, placeRow, statusRow, latestRow, detailRow, memoryRow] {
             row.isHidden = true
             rows.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
         }
+        rows.addArrangedSubview(actionButton)
 
         for view in [kindIcon, titleLabel, rows, thumbnail, activity] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -163,10 +168,11 @@ final class TabHoverCardView: NSView {
             titleLabel.textColor = Palette.textPrimary
             thumbnail.layer?.backgroundColor = Palette.hoverFill.cgColor
             setKindIcon(tint: Palette.textSecondary)
-            placeholderIcon.image = iconImage(tint: Palette.textTertiary, size: Self.placeholderIconSize)
+            placeholderIcon.image = Self.iconImage(item?.icon, tint: Palette.textTertiary, size: Self.placeholderIconSize,
+                                                           scale: window?.backingScaleFactor ?? 2)
         }
         updatePlaceholder()
-        for row in [placeRow, statusRow, latestRow, detailRow, memoryRow] { row.applyColors() }
+        for row in [nowRow, placeRow, statusRow, latestRow, detailRow, memoryRow] { row.applyColors() }
     }
 
     func configure(_ content: TabHoverCardContent) {
@@ -194,7 +200,8 @@ final class TabHoverCardView: NSView {
             titleLabel.stringValue = group.name.isEmpty ? Strings.groupTabCount(titles.count) : group.name
             setCardWidth(Self.restWidth)
             set(placeRow, HoverCardRowContent(text: lines.joined(separator: "\n"), lines: lines.count))
-            for row in [statusRow, latestRow, detailRow, memoryRow] { set(row, nil) }
+            for row in [nowRow, statusRow, latestRow, detailRow, memoryRow] { set(row, nil) }
+            actionButton.show(nil)
             setActivity(.idle, style: nil)
             setThumbnailVisible(false)
         }
@@ -223,8 +230,10 @@ final class TabHoverCardView: NSView {
 
     private func render() {
         guard let item else { return }
-        let lines = TabHoverCardLines.make(item, report: report, now: Date())
+        let lines = TabHoverCardLines.make(item, report: report, now: Date(), selected: selected)
         titleLabel.stringValue = lines.title
+        set(nowRow, lines.now.map { HoverCardRowContent(text: $0, ink: item.hover.unresponsive ? .attention : .primary) })
+        actionButton.show(lines.action)
         setCardWidth(Self.width(forPlace: lines.place, textLeading: textLeading))
         // Plain text under the title: the title's glyph is the card's one icon.
         set(placeRow, lines.place.map { HoverCardRowContent(text: $0) }, truncation: .byTruncatingMiddle)
@@ -294,31 +303,11 @@ final class TabHoverCardView: NSView {
 
     /// The title's leading glyph: the tab's own icon, tinted like the strip draws it (a favicon as is).
     private func setKindIcon(tint: NSColor) {
-        kindIcon.image = iconImage(tint: tint, size: Self.iconSize)
+        kindIcon.image = Self.iconImage(item?.icon, tint: tint, size: Self.iconSize, scale: window?.backingScaleFactor ?? 2)
         kindIcon.isHidden = kindIcon.image == nil
         titleLeading?.constant = Self.padding + (kindIcon.isHidden ? 0 : Self.iconSize + Metrics.space2)
         rowsLeading?.constant = titleLeading?.constant ?? Self.padding
         updateTitleWidth()
-    }
-
-    /// The tab's own glyph at `size`, tinted like the strip draws it (a favicon as is); nil for a tab with none.
-    private func iconImage(tint: NSColor, size: CGFloat) -> NSImage? {
-        let scale = window?.backingScaleFactor ?? 2
-        let cg: CGImage? = switch item?.icon {
-        case .image(let image)?: image.cgImage
-        case .agentMark(let brand)?:
-            TabAgentMarkCache.shared.image(brand: brand, tint: tint, size: size, scale: scale)
-        case .terminalAgentMark(let brand)?:
-            TabAgentMarkCache.shared.image(brand: brand, tint: tint, size: size, scale: scale, terminal: DesignSettings.shared.terminalAgentMarks)
-        case .icon(let name)?:
-            TabPackIconCache.shared.image(name: name, tint: tint, size: size, scale: scale)
-                ?? TabSymbolCache.shared.image(named: IconCatalog.bundled.entry(for: name)?.sf ?? "questionmark.square.dashed",
-                                               tint: tint, pointSize: size, size: size, scale: scale)
-        case .symbol(let name)?:
-            TabSymbolCache.shared.image(named: name, tint: tint, pointSize: Metrics.smallIconSize, size: size, scale: scale)
-        case .none?, nil: nil
-        }
-        return cg.map { NSImage(cgImage: $0, size: NSSize(width: size, height: size)) }
     }
 
     /// A row shows only with content; a stack row that hides gives up its line.

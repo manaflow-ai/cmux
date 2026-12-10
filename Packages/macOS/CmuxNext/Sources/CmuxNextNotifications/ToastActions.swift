@@ -31,6 +31,7 @@ package struct ToastActions {
     private let center: CmuxToastCenter
     private let themeColors: @MainActor () -> [String: ThemeFileColors]
     private let cards: [CmuxToastPlaygroundCard]
+    private let shortcutHints: (@MainActor () -> Bool)?
 
     /// - Parameter openTuning: Opens Debug Settings on its Toasts section; `focus` is the run's
     ///   `allowsViewChange`. Throws an ``ActionFailure`` when this build has no developer tools.
@@ -39,11 +40,14 @@ package struct ToastActions {
     ///   playground's light and dark sheets; read when it opens.
     /// - Parameter center: The toasts' center (the app's shared one).
     /// - Parameter cards: Sidebar cards the playground shows for real (the one-time GitHub star ask).
+    /// - Parameter shortcutHints: Whether a person's menu, button or palette run shows the action's key
+    ///   (``ShortcutHints``, Show Feature Tips); nil shows none.
     package init(openTuning: @escaping @MainActor (_ focus: Bool) throws -> Void,
                  window: @escaping @MainActor () -> NSWindow?,
                  themeColors: @escaping @MainActor () -> [String: ThemeFileColors] = { [:] }, center: CmuxToastCenter = .shared,
-                 cards: [CmuxToastPlaygroundCard] = []) {
+                 cards: [CmuxToastPlaygroundCard] = [], shortcutHints: (@MainActor () -> Bool)? = nil) {
         self.cards = cards
+        self.shortcutHints = shortcutHints
         self.openTuning = openTuning
         self.window = window
         self.themeColors = themeColors
@@ -53,6 +57,7 @@ package struct ToastActions {
     /// Binds the actions in `registry`.
     package func bind(into registry: ActionRegistry) {
         let center = center, openTuning = openTuning, window = window, themeColors = themeColors
+        if let shortcutHints { ShortcutHints.install(in: registry, enabled: shortcutHints, window: window, center: center) }
         let keycaps = CmuxKeycapPlaygroundWindow()
         let tooltips = TooltipGalleryWindow()
         // The Toast Playground opens the Keycap Playground and the Tooltip Gallery too: its buttons work before the

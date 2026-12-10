@@ -66,7 +66,7 @@ public struct RegistryKeyBindings {
             let schema = registry.descriptor(for: binding.command)?.arguments.first
             invocation.arguments[schema?.name ?? "value"] = schema?.parse(argument) ?? .string(argument)
         }
-        invocation.keyContext = keyContext
+        (invocation.keyContext, invocation.byKeyBinding) = (keyContext, true)
         return registry.perform(binding.command, invocation: invocation)
     }
 

@@ -18,7 +18,10 @@ import WebKit
 /// one to press. `gone_text` is the sad tab's title, message and button;
 /// `page_pid` a WebKit tab's WebContent process (crash e2e, cx-d0d.2).
 /// `can_go_back` and `can_go_forward` are "1" while the toolbar offers Back
-/// and Forward (restore journey).
+/// and Forward (restore journey). `press: "shift_hover URL"` shows the
+/// Shift-hover link preview of URL as if Shift rested over that link
+/// (`shift_hover` alone takes it away; captures), and `link_preview` is the
+/// card's address, with " +page" once it shows the page.
 @MainActor
 public struct PageStatusDebug {
     public let fields: [String: String]
@@ -39,8 +42,11 @@ public struct PageStatusDebug {
         case "reload" where gone: goneView?.pressReload(); pressed = true
         case "wait" where unresponsive: card?.onWait?(); pressed = true
         case "exit" where unresponsive: card?.onExit?(); pressed = true
+        case let press? where press.hasPrefix("shift_hover"):
+            chrome.pageOverlays.linkPreview.debugShow(press.split(separator: " ").dropFirst().first.map(String.init), in: chrome); pressed = true
         default: pressed = false
         }
+        let preview = chrome.pageOverlays.linkPreview.card.map { $0.text + ($0.showsPage ? " +page" : "") } ?? ""
         fields = [
             "pressed": pressed ? "1" : "0",
             "can_go_back": chrome.tab.state.canGoBack ? "1" : "0",
@@ -54,6 +60,7 @@ public struct PageStatusDebug {
             "enginePage": chrome.tab.state.loadError?.engineShowsPage == true ? "1" : "0",
             "title": chrome.tab.state.title ?? "",
             "holes": "\(((chrome.tab as? CEFTab)?.pageWindowHoles ?? []).map { [$0.minX, $0.minY, $0.width, $0.height] })",
+            "link_preview": preview,
             "events": CEFEventTrace.recent((chrome.tab as? CEFTab)?.browserID).joined(separator: " | "),
         ]
     }

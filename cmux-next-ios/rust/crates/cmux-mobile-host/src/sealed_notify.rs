@@ -85,9 +85,11 @@ pub fn fit(content: &mut Map<String, Value>) {
     }
 }
 
-/// Fields that route and coalesce a push: kept in clear.
+/// Fields that route and coalesce a push: kept in clear. `alert` (quiet or ring) is how loud the Worker sends it,
+/// no content of the ask.
 pub const ROUTING_FIELDS: &[&str] = &[
     "eventId",
+    "alert",
     "kind",
     "sessionId",
     "workspaceId",
@@ -339,6 +341,23 @@ mod tests {
         assert_eq!(opened["personInstance"], "run1");
         // When it was posted, so the phone can drop an old one's buttons.
         assert!(opened["postedAt"].as_u64().is_some_and(|t| t > 1_700_000_000));
+    }
+
+    #[test]
+    fn a_sealed_ask_keeps_how_loud_it_is_in_clear() {
+        let v = vectors();
+        let identity = MacIdentity::from_raw(
+            v["macIdentityScalar"].as_str().unwrap(),
+            v["macIdentityKey"].as_str().unwrap(),
+        )
+        .unwrap();
+        let (mac, phone) = (v["mac"].as_str().unwrap(), v["phone"].as_str().unwrap());
+        let phones = vec![(phone.to_owned(), v["phonePushKey"].as_str().unwrap().to_owned())];
+        let mut quiet = event();
+        quiet["alert"] = json!("quiet");
+        let body = sealed_body(&quiet, mac, &identity, &phones, true, None);
+        assert_eq!(body["alert"], "quiet", "the Worker reads the alert from the clear body: {body}");
+        assert!(body.get("title").is_none());
     }
 
     #[test]

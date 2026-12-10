@@ -71,6 +71,30 @@ import WebKit
         #expect(!tab.state.isUnresponsive)
     }
 
+    /// CMUX-2254: Reload on a hung page went to the hung process, which never read it: the notice went away and the
+    /// page stayed frozen, with closing the tab the only way out. A way out of a hung page now ends its process
+    /// first and runs in a new one.
+    @Test func reloadOnAHungPageEndsItAndRunsInANewProcess() async throws {
+        let engine = WebKitEngine(fileInput: NoFileInput(), stores: .inMemory())
+        let tab = engine.makeWebKitTab()
+        defer { tab.close() }
+        try await Self.load(tab)
+        tab.webView.evaluateJavaScript("for (;;) {}", completionHandler: nil)
+        tab.webView.reload()
+        for _ in 0..<800 where !tab.state.isUnresponsive { try await Task.sleep(for: .milliseconds(25)) }
+        try #require(tab.state.isUnresponsive, "WebKit never reported the hung page")
+
+        tab.reload()
+        #expect(tab.hungExit.isWaiting, "Reload went to the hung process")
+        // The hung process ends, then the reload starts a navigation in a new one (its start clears the sad tab).
+        for _ in 0..<400 where tab.hungExit.isWaiting || tab.state.processExit != nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(!tab.hungExit.isWaiting, "the hung process never ended")
+        #expect(!tab.state.isUnresponsive)
+        #expect(tab.state.processExit == nil, "Reload left the sad tab")
+    }
+
     @Test func anAnswerWithNoHangDoesNothing() async throws {
         let engine = WebKitEngine(fileInput: NoFileInput(), stores: .inMemory())
         let tab = engine.makeWebKitTab()
@@ -79,6 +103,8 @@ import WebKit
         tab.answerUnresponsivePage(terminate: true)
         #expect(try await tab.evaluate("6 * 7", world: .page, gesture: .cmux) == .number(42), "Exit ended a page that answered")
         #expect(tab.state.processExit == nil)
+        tab.reload()
+        #expect(!tab.hungExit.isWaiting, "Reload on a page that answers waited for an end")
     }
 
     private static func load(_ tab: WebKitTab) async throws {

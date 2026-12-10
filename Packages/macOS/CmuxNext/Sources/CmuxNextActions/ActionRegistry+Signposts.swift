@@ -10,7 +10,22 @@ extension ActionRegistry {
     /// `index` is the action's interned timing index (``Action/timingIndex``).
     func signposted<T>(_ id: ActionID, index: UInt32, _ invocation: ActionInvocation, _ run: () -> T) -> T {
         endOpenGate()
-        return runTiming.time(ActionRunKey(id: id, index: index), invocation.origin, input: { input(of: invocation) }, run)
+        let result = runTiming.time(ActionRunKey(id: id, index: index), invocation.origin, input: { input(of: invocation) }, run)
+        if let onPersonRun, invocation.isPersonsOwnRun, ActionRunScope.current == nil {
+            let event = dispatchingInputEvent()
+            // The person's gesture: a menu item chosen (run after the menu's tracking, with no event), or a click
+            // or key being dispatched now. Not a run the app makes on its own (a page's message), nor one a
+            // handler makes inside another run.
+            if invocation.menuPick || event != nil { onPersonRun(canonicalID(for: id), ranByKey(id, invocation, event)) }
+        }
+        return result
+    }
+
+    /// Whether a key press ran it: a key binding the person pressed (the key dispatcher marks its runs), or the menu
+    /// bar's key equivalent (the action's own key). A menu row or a click that passes a key context is no key.
+    private func ranByKey(_ id: ActionID, _ invocation: ActionInvocation, _ event: NSEvent?) -> Bool {
+        guard let event, event.type == .keyDown else { return false }
+        return invocation.byKeyBinding || effectiveShortcut(for: id)?.matches(event) == true
     }
 
     /// Hands an action to a gate (the confirmation presenter or the argument collector) inside an

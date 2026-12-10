@@ -48,6 +48,7 @@ mod notify_waiting;
 pub mod pairing;
 pub mod peer;
 pub mod policy;
+pub mod presence;
 pub mod push_keys;
 pub mod seal;
 pub mod sealed_notify;

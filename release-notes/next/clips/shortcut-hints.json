@@ -1,0 +1,23 @@
+{
+  "caption": "Run Split Right from the command palette, and cmux shows its shortcut for next time.",
+  "frameInterval": 0.25,
+  "settings": {"updates": {"showFeatureTips": true}},
+  "steps": [
+    {"title": "Launch", "wait": 3},
+    {"title": "A fixed window", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1200, 800]}}, "wait": 0.5},
+    {
+      "title": "Find Split Right in the palette",
+      "rpc": {"method": "action.run", "params": {"action": "palette.open", "args": {"query": "split right"}, "focus": true}},
+      "wait": 1.5,
+      "clip": true
+    },
+    {
+      "title": "Run it: the toast names its key",
+      "rpc": {"method": "debug.key", "params": {"key": "return", "target": "palette"}},
+      "wait": 2.5,
+      "clip": true
+    },
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0.2, 0.05, 0.6, 0.85]
+}

@@ -1,0 +1,10 @@
+{
+  "caption": "A tab's hover card says first when its page is not responding (with Reload), plays sound, or uses over 1 GB (with Sleep).",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "The tab hover cards", "rpc": {"method": "debug.hover_cards", "params": {"gallery": "tabs"}}, "wait": 1.5, "clip": true},
+    {"title": "End", "rpc": {"method": "debug.hover_cards", "params": {"gallery": "none"}}, "wait": 0.3}
+  ],
+  "crop": [0.1, 0.05, 0.8, 0.9]
+}

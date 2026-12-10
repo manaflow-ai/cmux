@@ -18,6 +18,42 @@ public final class ToastUndoStep: NSObject {
     weak var handle: CmuxToastHandle?
     weak var undoManager: UndoManager?
 
+    /// CMUX-2265: Cmd-Z and Edit > Undo take back the person's own steps only. A step made by a run that is not the
+    /// person's (an agent through the socket, MCP or the CLI, a script; ``CmuxToastCenter/causeOfUntagged`` answers
+    /// `.background`) goes on this stack instead, so the person's next Cmd-Z never undoes what an agent did. Its own
+    /// undo is the toast it shows (``attach(title:filling:undoManager:handle:_:)``), or ``undoAgentStep()``.
+    public static let agentSteps: UndoManager = {
+        let manager = UndoManager()
+        manager.levelsOfUndo = agentLimit
+        return manager
+    }()
+    /// The agent steps kept: past this, the oldest leaves the stack and ``held`` (its inverse is let go).
+    static let agentLimit = 50
+    /// When this step went on ``agentSteps`` (``registered`` then); nil for any other.
+    private var agentSerial: Int?
+
+    /// The stack a new step goes on: the window's for the person's change, ``agentSteps`` for any other run's. An undo
+    /// or redo puts its step where it runs.
+    static func stack(for window: UndoManager?) -> UndoManager? {
+        guard let window, !window.isUndoing, !window.isRedoing,
+              CmuxToastCenter.shared.causeOfUntagged() == .background else { return window }
+        return agentSteps
+    }
+
+    /// The toast of an agent's step: its message and Undo, in the main window; one at a time (the newest replaces it).
+    private static func agentToast(_ title: String) -> CmuxToastHandle? {
+        guard let window = NSApp.mainWindow ?? NSApp.keyWindow else { return nil }
+        let toast = CmuxToast(id: "agent-undo", message: title, action: .init(title: CmuxToastStrings.undo, isUndo: true), cause: .background)
+        return CmuxToastCenter.shared.show(toast, in: window)
+    }
+
+    /// Takes back the newest step an agent made (``agentSteps``); false when there is none.
+    @discardableResult public static func undoAgentStep() -> Bool {
+        guard agentSteps.canUndo else { return false }
+        agentSteps.undo()
+        return true
+    }
+
     init(title: String, _ inverse: (@MainActor () -> Void)?) {
         self.title = title
         self.inverse = inverse
@@ -28,17 +64,22 @@ public final class ToastUndoStep: NSObject {
     /// An inverse run from the undo stack fills the step the undo put at once on the other side (`filling`: its own
     /// step, passed through the daemon reply; or the step whose inverse is running now), so it is the redo (or, from
     /// a redo, the next undo), not a new undo that clears the redo. Any other change registers a new step.
+    /// An agent's step with no toast of its own gets one (the message is `title`, with Undo), so the person can take it
+    /// back, since Cmd-Z leaves it alone.
     @discardableResult
-    public static func attach(title: String, filling: ToastUndoStep?, undoManager: UndoManager?, handle: CmuxToastHandle?,
+    public static func attach(title: String, filling: ToastUndoStep?, undoManager: UndoManager?, handle given: CmuxToastHandle?,
                               _ run: @escaping @MainActor () -> Void) -> ToastUndoStep {
+        var handle = given
         let step: ToastUndoStep
-        if let target = filling ?? Self.filling, target.isEmpty, target.undoManager === undoManager {
+        // An agent step's undo runs its inverse with the window's manager: its redo is still the agent stack's step.
+        if let target = filling ?? Self.filling, target.isEmpty, target.undoManager === undoManager || target.undoManager === agentSteps {
             step = target
             step.fill(title: title, run)
         } else {
             step = ToastUndoStep(title: title, run)
-            step.undoManager = undoManager
+            step.undoManager = stack(for: undoManager)
             step.register()
+            if step.undoManager === agentSteps, handle == nil { handle = agentToast(title) }
         }
         step.handle = handle
         Self.newest = step
@@ -62,7 +103,7 @@ public final class ToastUndoStep: NSObject {
     /// undo that comes first runs the inverse then. `abandon` (refused, a no-op) takes it off the stack and the toast.
     public static func pending(title: String, undoManager: UndoManager?, handle: CmuxToastHandle?) -> ToastUndoStep {
         let step = ToastUndoStep(title: title, nil)
-        step.undoManager = undoManager
+        step.undoManager = stack(for: undoManager)
         step.awaitsReply = true
         step.register()
         step.handle = handle
@@ -116,6 +157,7 @@ public final class ToastUndoStep: NSObject {
     func register() {
         guard let undoManager else { return }
         Self.held.insert(self) // it outlives the toast
+        if undoManager === Self.agentSteps, !undoManager.isUndoing, !undoManager.isRedoing { Self.keepAgent(self) }
         Self.registered &+= 1
         // One user action is one undo group: its own explicit top-level group, also when another step's reply registered
         // in the same run-loop pass. An undo's or redo's step goes into the group the undo manager opened for it.
@@ -134,6 +176,17 @@ public final class ToastUndoStep: NSObject {
         undoManager.registerUndo(withTarget: self, selector: #selector(performUndo(_:)), object: nil)
         undoManager.setActionName(title)
         if ownGroup { undoManager.endUndoGrouping() }
+    }
+
+    /// Counts `step` among the agent steps kept; past ``agentLimit`` the oldest leave the stack and ``held``.
+    private static func keepAgent(_ step: ToastUndoStep) {
+        step.agentSerial = registered
+        let kept = held.filter { $0.agentSerial != nil }
+        guard kept.count > agentLimit else { return }
+        for oldest in kept.sorted(by: { $0.agentSerial ?? 0 < $1.agentSerial ?? 0 }).prefix(kept.count - agentLimit) {
+            agentSteps.removeAllActions(withTarget: oldest)
+            held.remove(oldest)
+        }
     }
 
     /// Steps put on an undo stack so far (`debug.toast` `undo_steps`): automation waits for a change's step before Edit > Undo.
