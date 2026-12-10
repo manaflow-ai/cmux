@@ -22,9 +22,14 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             call edits a file on the host, not here  C3 the streaming answer shows (chat state, window snapshot)
             C4 the turn runs on through the link drop and the transcript is complete after it  C5 a link in the
             chat opens with the chat's computer  C6 New Chat beside the host's terminal tab (`remote.openTerminalHere`)
-            in a workspace of this Mac runs its agent on the host  C7 the host's chat in a workspace of this Mac (the
-            Space's chat moved there by `tab.moveToWorkspace`, else C6's chat): a click on its localhost link opens
-            the host's page, not this Mac's
+            in a workspace of this Mac runs its agent on the host; a refusal that names the host passes as UNVERIFIED
+            (its daemon is too old), a chat on this Mac fails  C6b the same after the link drop, beside a host
+            terminal made after the reconnect  C7 `tab.moveToWorkspace` of the Space's chat into a workspace of this
+            Mac is refused with "cannot move to a workspace on another machine" (never the daemon's error) and the
+            chat stays in the Space  C7L the host's chat in a workspace of this Mac (C6's or C6b's): a click on its
+            localhost link opens the host's page, not this Mac's
+            T8 (judged with the chat lane): after the link drop, a new terminal (`newSurface`) beside a host terminal
+            made after the reconnect runs on the host
   reconnect R1 after `remote.disconnect`, `cmux action run space.newWorkspace` (the bundled CLI) is refused with
             "the machine is not connected" and the host stays offline  R2 the same for `newTab` over the socket
             R3 after a person's connect, a carrier loss (its ssh ended by pid) reconnects by itself at once
@@ -39,8 +44,8 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             Space runs while a second window is the active one: the waiting window still gets its first workspace and
             the CLI its own, two in all
             `--lanes reconnect` runs only the setup (T1-T4) and R1-R9, for repeat runs of the reconnect checks.
-            `--lanes chat` runs the setup, the browser lane (the host's server), the link drop and C1-C7, and judges
-            C1-C7 only.
+            `--lanes chat` runs the setup, the browser lane (the host's server), the link drop and C1-C7L, and judges
+            C1-C7L and T8 only.
 
 T5's time (link drop to link back, and to the link leaving connected) is kept for every carrier loss of the run
 (T5, R4, three more, R3) and summed up as min/median/max.
@@ -67,7 +72,7 @@ parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.
 parser.add_argument("--keep-host-files", action="store_true", help="leave the host's test folder (for a look after)")
 parser.add_argument("--port", type=int, default=0, help="dev server port (default: random 41000-48999)")
 parser.add_argument("--lanes", choices=("all", "reconnect", "chat"), default="all",
-                    help="reconnect: only the setup (T1-T4) and R1-R9; chat: the steps C1-C7 stand on, judging C1-C7")
+                    help="reconnect: only the setup (T1-T4) and R1-R9; chat: the steps C1-C7L stand on, judging C1-C7L and T8")
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
 SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
@@ -85,7 +90,8 @@ LANES = {
                  "T4": "the terminal's shell runs on the host (hostname, pid)",
                  "T5": "after the link drop: same shell on the host, scrollback kept",
                  "T6": "offline: Cmd-N in the Space is refused with not connected",
-                 "T7": "offline: New Workspace in Space is refused, nothing starts on this Mac"},
+                 "T7": "offline: New Workspace in Space is refused, nothing starts on this Mac",
+                 "T8": "after the link drop: a new terminal beside a host terminal made after the reconnect runs on the host"},
     "browser": {"B1": "Cmd-click on the host's localhost link opens one browser split",
                 "B2": "the page came from the host; its server's peer is the host's cmux-tui daemon",
                 "B3": "no listener for the port on this Mac", "B4": "WebSocket echo through the host",
@@ -100,7 +106,9 @@ LANES = {
              "C4": "the turn runs on through the link drop; the transcript is complete after reconnect",
              "C5": "a link in the chat opens with the chat's computer",
              "C6": "New Chat beside the host's terminal tab in a workspace of this Mac runs the agent on the host",
-             "C7": "the host's chat in a workspace of this Mac: its localhost link opens the host's page, not this Mac's"},
+             "C6b": "after the link drop: New Chat beside a host terminal made after the reconnect runs the agent on the host",
+             "C7": "moving the host's chat to a workspace of this Mac is refused with the person's message; it stays on the host",
+             "C7L": "the host's chat in a workspace of this Mac: its localhost link opens the host's page, not this Mac's"},
     "reconnect": {"R1": "after remote.disconnect, the CLI's space.newWorkspace is refused and the host stays offline",
                   "R2": "after remote.disconnect, newTab over the socket is refused and the host stays offline",
                   "R3": "after a person's connect, a carrier loss reconnects by itself at once",
@@ -642,13 +650,20 @@ def browser_lane():
           local_page=local_text[:120], host_page=host_text[:160], mac_server_gets=gets(mac_log)[:4], host_hops=hops[-2:])
 
 
-@owns("C1", "C2", "C3")
-def chat_lane():
+def write_harness():
+    """The stand-in harness profile on the host, once."""
+    if "harness_written" in S:
+        return
     wrote = ssh(f"mkdir -p ~/.config/cmux/harnesses && test ! -e {HARNESS_FILE} && printf '%s\\n' 'id = \"{HARNESS}\"' "
                 f"'name = \"rs-proof stand-in\"' 'family = \"rs-proof\"' 'command = \"/usr/bin/python3\"' 'args = [\"{REMOTE_DIR}/agent.py\"]' > {HARNESS_FILE} && chmod go-w {HARNESS_FILE} {REMOTE_DIR}/agent.py {REMOTE_DIR}/fake_agent.py")
     S["harness_written"] = not wrote.startswith("ERROR")
     note("the stand-in harness profile on the host", written=S["harness_written"], reply=wrote,
          profile=ssh(f"cat {HARNESS_FILE}"))
+
+
+@owns("C1", "C2", "C3")
+def chat_lane():
+    write_harness()
     # The chat's own pane in the Space's workspace: split the browser's pane down, open a chat there.
     panes_before = {t["pane"] for t in tabs(workspaces().get(S["ws"]))}
     bpane = next((t["pane"] for t in tabs(workspaces().get(S["ws"])) if t["id"] == S["browser"]), None)
@@ -830,113 +845,163 @@ def chat_after():
           link_router_opened=rpc("debug.terminal.links", {}).get("opened"), decoy_gets=gets(S["decoy_log"])[:3])
 
 
-@owns("C6")
-def mixed_chat():
-    """A terminal of the host in a workspace of this Mac, and New Chat beside it: the chat's agent runs on the host."""
+MOVE_REFUSAL = "cannot move to a workspace on another machine"  # RemoteStrings.moveTabAcrossMachines (English)
+
+
+def host_terminal_here(why):
+    """A terminal of the host as a tab in This Mac's workspace (`remote.openTerminalHere` beside This Mac's terminal),
+    selected in its pane and shown, as a person who clicked it sees it: New Chat and New Terminal take their computer
+    from that tab (RemoteTerminalService.origin(of:home:), remote-spaces-DESIGN.md D3)."""
     ws = S["local_ws"]
+    act("space.switch", {"space": "default"})
+    act("tab.focus", target={"kind": "tab", "id": S["local_term"]})
     before = {t["id"] for t in tabs(workspaces().get(ws))}
     pane = next((t["pane"] for t in tabs(workspaces().get(ws)) if t["id"] == S["local_term"]), None)
     here = act("remote.openTerminalHere", {"machine": (machine() or {}).get("id"), "direction": "right"},
                target={"kind": "pane", "id": pane}, focus=False)
     remote_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
-                                    and str(t["id"]).startswith("tab_")), None), "the host's terminal tab here", 30) or {}
+                                    and t.get("kind") == "remote-terminal"), None), f"the host's terminal tab here ({why})", 30) or {}
     if not remote_tab.get("pane"):
-        raise RuntimeError("the host's terminal tab did not show in This Mac's workspace: New Chat would open on this Mac")
-    # New Chat takes its computer from the pane's selected tab (RemoteTerminalService.chatPlace): with the host's
-    # terminal added as a tab and not selected (rs-int-6), it opened a chat on this Mac.
+        raise RuntimeError(f"the host's terminal tab did not show in This Mac's workspace ({why}): {json.dumps(here)[:300]}")
     act("tab.focus", target={"kind": "tab", "id": remote_tab["id"]})
+    selected = wait(lambda: (lambda p: p if p and p.get("selected_tab") == remote_tab["id"] else None)(
+        next((p for sc in (workspaces().get(ws) or {}).get("screens") or [] for p in sc.get("panes") or []
+              if p.get("id") == remote_tab["pane"]), None)), "the host's terminal selected in its pane", 20)
+    return here, remote_tab, bool(selected)
+
+
+def new_chat_beside_host(cid, why):
+    """New Chat aimed at the pane whose selected tab is the host's terminal, in This Mac's workspace: the chat's agent
+    must run on the host, or the app refuses and names the host (its daemon lacks detached conversations); never a
+    chat on this Mac. `debug.remote.origin` reads the pane's tabs, their computers and New Chat's placement."""
+    ws = S["local_ws"]
+    here, remote_tab, selected = host_terminal_here(why)
+    write_harness()
+    origin_before = rpc("debug.remote.origin", {"pane": remote_tab["pane"]})
     before = {t["id"] for t in tabs(workspaces().get(ws))}
-    opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "pane", "id": remote_tab.get("pane")})
-    reason = str(((opened.get("error") or {}).get("data") or {}).get("reason") or "")
-    if reason.startswith("Update cmux on"):
-        # The host's daemon lacks what this needs (missing_features: detached-conversations-v1, remote-terminal-tab-
-        # split-v1): the app installs the published pin, not this build's daemon, so the run cannot reach it.
+    opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "pane", "id": remote_tab["pane"]})
+    reason = str(((opened.get("error") or {}).get("data") or {}).get("reason") or (opened.get("error") or {}).get("message") or "")
+    made = (opened.get("result") or {}) if isinstance(opened.get("result"), dict) else {}
+    chat_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
+                                  and t.get("kind") not in ("terminal", "pty", "browser", "remote-terminal")), None),
+                    "the new chat tab", 10 if reason else 30)
+    origin_after = rpc("debug.remote.origin", {"pane": remote_tab["pane"]})
+    evidence = dict(here=here, remote_tab=remote_tab, host_tab_selected=selected, origin_before=origin_before,
+                    opened=opened, chat_tab=chat_tab, places=(origin_after.get("places") or [])[-3:])
+    names_host = any(n and n in reason for n in (opts.host, host_name, (machine() or {}).get("name")))
+    if reason and chat_tab is None:
         row = machine() or {}
-        S["c6_refusal"] = reason
-        record("chat", "C6", "UNVERIFIED", why="the host's daemon is the app's pinned release, which lacks this feature",
-               refusal=reason, here=here, remote_tab=remote_tab, missing=row.get("missing_features"),
-               host_daemon_status=row.get("status"), host_daemon_detail=row.get("detail"),
-               host_daemon_version=row.get("daemon_version"), compatibility=row.get("compatibility"))
+        if reason.startswith("Update cmux on") and names_host:
+            # The host's daemon is the app's pinned release, which lacks detached conversations: the app refuses
+            # and names the host, as D3 wants; the chat itself cannot run on this build's host.
+            S.setdefault("c6_refusals", {})[cid] = reason
+            record("chat", cid, "UNVERIFIED", why="refused and names the host: its daemon is the app's pinned release, "
+                   "which lacks this feature", refusal=reason, missing=row.get("missing_features"),
+                   host_daemon_version=row.get("daemon_version"), **evidence)
+        else:
+            check("chat", cid, False, why="refused without naming the host", refusal=reason, **evidence)
         return
-    cpane, shown = chat_pane_of(opened, ws, before, exclude={S.get("chat_pane")})
-    chat_tab = {"pane": cpane, "shown": shown}
-    if not shown:
-        raise RuntimeError("no pane shows the mixed chat's agent view: debug.agent_pane cannot drive it")
-    wait(lambda: chat_state(cpane).get("connection"), "the chat page", 60)
-    if not chat_state(cpane).get("sessionId"):
-        note("mixed chat new_chat", reply=chat("new_chat", pane=cpane, harness=HARNESS, cwd=REMOTE_DIR))
-    S["mixed_chat"] = {"pane": cpane, "session": trust_then_session(cpane)}
-    path, word = f"{REMOTE_DIR}/mixed-edit.txt", f"mixed-{random.randint(10**5, 10**6)}"
+    if not chat_tab:
+        check("chat", cid, False, why="neither a refusal nor a chat tab", **evidence)
+        return
+    # A chat tab: the agent must run on the host. Select it so its agent view mounts, and drive that view only.
+    act("tab.focus", target={"kind": "tab", "id": chat_tab["id"]})
+    cpane = chat_tab["pane"]
+    state = wait(lambda: (lambda r: r if "error" not in r and r.get("connection") else None)(chat_state(cpane)), "the chat page", 60) or {}
+    if not state:
+        check("chat", cid, False, why="the new chat tab shows no agent view in its own pane", state=chat("chat_state", pane=cpane), **evidence)
+        return
+    if not state.get("sessionId"):
+        note(f"{cid} new_chat", reply=chat("new_chat", pane=cpane, harness=HARNESS, cwd=REMOTE_DIR))
+    session = trust_then_session(cpane)
+    S.setdefault("host_chats_here", []).append({"pane": cpane, "tab": chat_tab["id"], "session": session, "cid": cid})
+    path, word = f"{REMOTE_DIR}/{cid}-edit.txt", f"{cid}-{random.randint(10**5, 10**6)}"
     sent = chat("send_prompt", pane=cpane, text=f"rs-proof: {path} {word} 3 100 {PORT}")
-    # Every assistant row: the agent's first words and its ticks are separate rows.
     replies = lambda: "".join(r.get("text") or "" for r in chat_state(cpane).get("transcript") or [] if r.get("kind") == "assistant")  # noqa: E731
-    said = wait(lambda: (lambda t: t if "RSPROOF-DONE" in t else None)(replies()), "the mixed chat's turn", 60) or replies()
+    said = wait(lambda: (lambda t: t if "RSPROOF-DONE" in t else None)(replies()), f"{cid}'s turn", 60) or replies()
     fields = dict(re.findall(r"(host|pid|cwd)=(\S+)", said))
     on_host = ssh(f"ps -o pid=,args= -p {fields['pid']}") if fields.get("pid", "").isdigit() else ""
     content = ssh(f"cat {path}")
-    check("chat", "C6", fields.get("host") == host_name and "agent.py" in on_host and content == word and not os.path.exists(path), here=here,
-          remote_tab=remote_tab, opened=opened, chat_tab=chat_tab, sent=sent, said=said[:200], ps_on_host=on_host,
-          host_file=content)
+    check("chat", cid, fields.get("host") == host_name and "agent.py" in on_host and content == word and not os.path.exists(path),
+          sent=sent, said=said[:200], ps_on_host=on_host, host_file=content, session=session, **evidence)
 
 
-@owns("C7")
+@owns("C6")
+def mixed_chat_before():
+    new_chat_beside_host("C6", "before the link drop")
+
+
+@owns("C6b", "T8")
+def mixed_chat_after():
+    """After the link drop and reconnect: a host terminal made now, then New Chat (C6b) and New Terminal (T8) beside
+    it. Both take their computer from that tab; a tab that lost its computer would send both to this Mac."""
+    new_chat_beside_host("C6b", "after the link drop")
+    ws = S["local_ws"]
+    here, remote_tab, selected = host_terminal_here("after the link drop, for a new terminal")
+    origin = rpc("debug.remote.origin", {"pane": remote_tab["pane"]})
+    before = {t["id"] for t in tabs(workspaces().get(ws))}
+    local_before = local_terminals()
+    made = act("newSurface", {}, target={"kind": "pane", "id": remote_tab["pane"]})
+    new_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
+                                 and t.get("kind") in ("terminal", "pty", "remote-terminal")), None), "the new terminal tab", 30) or {}
+    marker = f"RSPROOF-T8-{random.randint(10**5, 10**6)}"
+    line, on_host = None, ""
+    if new_tab.get("id"):
+        act("tab.focus", target={"kind": "tab", "id": new_tab["id"]})
+        send(new_tab["id"], f"printf '{marker} host=%s pid=%s\\n' \"$(hostname)\" \"$$\"\n")
+        line = wait(lambda: next((l for l in terminal_text(new_tab["id"]).splitlines() if l.startswith(marker)), None), "T8 marker", 30)
+    fields = dict(part.split("=", 1) for part in (line or "").split()[1:] if "=" in part)
+    if fields.get("pid", "").isdigit():
+        on_host = ssh(f"ps -o pid=,comm= -p {fields['pid']}")
+    check("terminal", "T8", new_tab.get("kind") == "remote-terminal" and fields.get("host") == host_name and bool(on_host)
+          and not on_host.startswith("ERROR") and local_terminals() == local_before, host_tab=remote_tab, host_tab_selected=selected,
+          origin=origin, made=made, new_tab=new_tab, line=line, ps_on_host=on_host,
+          new_local_terminals=sorted(set(local_terminals()) - set(local_before)))
+
+
+@owns("C7", "C7L")
 def chat_in_mac_workspace():
-    """The host's chat in This Mac's workspace: its localhost link must open the host's page, never this Mac's (the
-    decoy on this Mac's PORT). The Space's chat moved there (`tab.moveToWorkspace`), else C6's chat there. A refused move
-    is kept as evidence (`moved`): design rules 1 and 2 and D8 want the chat to stay on the host behind a reference tab,
-    and the move path does not make one yet; the check judges the link, not the move."""
+    """C7: the Space's chat moved into This Mac's workspace (`tab.moveToWorkspace`) is refused with the person's
+    message, never the daemon's error, and the chat stays in the Space on the host (design rules 1 and 2, D8: a chat
+    belongs to its computer; a reference move is later work). C7L: the host's chat that is in This Mac's workspace
+    (C6's or C6b's): a click on its localhost link opens the host's page, never this Mac's (the decoy on PORT)."""
     ws = S["local_ws"]
     chat_tab = next((t for w in workspaces().values() for t in tabs(w) if t.get("pane") == S.get("chat_pane")
                      and t.get("kind") not in ("terminal", "pty", "browser")), None)
     if not chat_tab:
         record("chat", "C7", "UNVERIFIED", why="the Space's chat tab is not in the topology", pane=S.get("chat_pane"))
+    else:
+        before_move = {t["id"] for t in tabs(workspaces().get(ws))}
+        moved = act("tab.moveToWorkspace", {"workspace": ws}, target={"kind": "tab", "id": chat_tab["id"]}, focus=False)
+        message = json.dumps(moved.get("error") or {})
+        stayed = wait(lambda: any(t["id"] == chat_tab["id"] for t in tabs(workspaces().get(S["ws"]))), "the chat still in the Space", 10)
+        arrived = [t for t in tabs(workspaces().get(ws)) if t["id"] not in before_move and t.get("kind") == chat_tab.get("kind")]
+        agent_alive = ssh(f"ps -o pid=,args= -p {S['agent_pid']}") if str(S.get("agent_pid", "")).isdigit() else ""
+        check("chat", "C7", MOVE_REFUSAL in message and "machine_mismatch" not in message and "new-conversation-tab" not in message
+              and bool(stayed) and not arrived, reply=moved, chat_tab=chat_tab, stayed_in_space=bool(stayed), arrived_here=arrived,
+              agent_on_host=agent_alive)
+    host_chats = [c for c in S.get("host_chats_here") or [] if c.get("session")]
+    if not host_chats:
+        record("chat", "C7L", "UNVERIFIED", why="no host chat in This Mac's workspace: C6 and C6b made none",
+               c6_refusals=S.get("c6_refusals"))
         return
-    before_move = {t["id"] for t in tabs(workspaces().get(ws))}
-    moved = act("tab.moveToWorkspace", {"workspace": ws}, target={"kind": "tab", "id": chat_tab["id"]}, focus=False)
-    # Only the moved tab counts: another chat tab in This Mac's workspace (C6's) is not the Space's chat (rs-int-6
-    # judged C6's chat as the moved one after the move was refused).
-    here = None if moved.get("error") else wait(
-        lambda: next((t for t in tabs(workspaces().get(ws)) if t.get("kind") == chat_tab.get("kind")
-                      and t["id"] not in before_move), None), "the moved chat tab in This Mac's workspace", 30)
-    path, session = "moved", S.get("chat_session")
-    if not here and S.get("mixed_chat", {}).get("session"):
-        path, session = "C6's chat (New Chat beside the host's terminal)", S["mixed_chat"]["session"]
-        here = next((t for t in tabs(workspaces().get(ws)) if t.get("pane") == S["mixed_chat"]["pane"]
-                     and t.get("kind") not in ("terminal", "pty", "browser")), None)
-    if not here:
-        record("chat", "C7", "UNVERIFIED", why="no host chat in This Mac's workspace on this build: tab.moveToWorkspace "
-               "is refused and C6 made no host chat there", reply=moved, chat_tab=chat_tab, c6_refusal=S.get("c6_refusal"))
-        return
+    host_chat = host_chats[-1]
     act("space.switch", {"space": "default"})
-    act("tab.focus", target={"kind": "tab", "id": here["id"]})
-
-    def pane_of():
-        for key in (here.get("pane"), None):
-            reply = chat("chat_state", pane=key)
-            state = reply.get("result") if isinstance(reply.get("result"), dict) else reply
-            if "error" not in reply and isinstance(state, dict) and state.get("sessionId") == session:
-                return key or reply.get("pane") or state.get("pane")
-        return None
-    pane = wait(pane_of, "the host chat's agent view in This Mac's workspace", 60)
-    if not pane:
-        record("chat", "C7", "UNVERIFIED", why="no agent view shows the host's chat in This Mac's workspace", path=path,
-               reply=moved, tab=here, state=chat("chat_state", pane=here.get("pane")))
-        return
+    act("tab.focus", target={"kind": "tab", "id": host_chat["tab"]})
+    pane = host_chat["pane"]
     before = {t["id"] for t in all_tabs() if t.get("kind") == "browser"}
     decoy_before, mark = len(gets(S["decoy_log"])), time.time()
     click = chat("click", pane=pane, text=S["chat_url"])
     judged = ((click.get("result") if isinstance(click.get("result"), dict) else click) or {}).get("judged")
     opened = wait(lambda: next((t for t in all_tabs() if t.get("kind") == "browser" and t["id"] not in before), None),
-                  "the moved chat's link tab", 30) or {}
+                  "the host chat's link tab", 30) or {}
     page = wait(lambda: (lambda s: s if "chat link host=" in s or "DECOY" in s else None)(page_text(opened.get("id"))),
-                "the moved chat's link page", 30) or ""
+                "the host chat's link page", 30) or ""
     hops, by_daemon = daemon_hops(mark, "/chat-link")
     decoy_new = gets(S["decoy_log"])[decoy_before:]
-    agent_alive = ssh(f"ps -o pid=,args= -p {S['agent_pid']}") if str(S.get("agent_pid", "")).isdigit() else ""
-    check("chat", "C7", judged is True and f"chat link host={host_name}" in page and "DECOY" not in page and by_daemon
-          and not decoy_new, judged=judged, path=path, moved=moved, chat_tab=here, pane=pane, session=session,
-          agent_on_host=agent_alive, click=click, tab=opened, tab_workspace=described([opened.get("workspace")]),
-          page=page[:160], hops=hops[-2:], decoy_gets=decoy_new[:3])
+    check("chat", "C7L", judged is True and f"chat link host={host_name}" in page and "DECOY" not in page and by_daemon
+          and not decoy_new, judged=judged, host_chat=host_chat, click=click, tab=opened,
+          tab_workspace=described([opened.get("workspace")]), page=page[:160], hops=hops[-2:], decoy_gets=decoy_new[:3])
 
 
 def new_workspaces(before, remote_before):
@@ -1199,7 +1264,8 @@ try:
     only_reconnect = opts.lanes == "reconnect"
     if only_reconnect:
         ssh(f"mkdir -p {REMOTE_DIR}")  # the probe file's folder (the browser lane makes it otherwise)
-    chat_steps = (setup_and_terminal, browser_lane, chat_lane, outage, browser_after, chat_after, mixed_chat, chat_in_mac_workspace)
+    chat_steps = (setup_and_terminal, browser_lane, mixed_chat_before, chat_lane, outage, browser_after, chat_after, mixed_chat_after,
+                  chat_in_mac_workspace)
     for step in ((setup_and_terminal, carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, empty_space_close_then_new,
                   two_windows_one_waits, offline) if only_reconnect else
                  chat_steps if opts.lanes == "chat" else
@@ -1225,7 +1291,8 @@ finally:
         app.wait()
     teardown.end()
 
-RAN = LANES if opts.lanes == "all" else {"chat": LANES["chat"]} if opts.lanes == "chat" else {  # the checks this run judges
+RAN = LANES if opts.lanes == "all" else {  # the checks this run judges
+    "chat": LANES["chat"], "terminal": {"T8": LANES["terminal"]["T8"]}} if opts.lanes == "chat" else {
     "terminal": {cid: what for cid, what in LANES["terminal"].items() if cid in ("T1", "T2", "T3", "T4")},
     "reconnect": LANES["reconnect"]}
 for name, checks in RAN.items():
