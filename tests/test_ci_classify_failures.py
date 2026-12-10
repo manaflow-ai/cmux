@@ -71,6 +71,11 @@ NO_CONSOLE_WARNING = (
     "XCTest will fail here if this runner has no GUI session."
 )
 GUI_TOKEN_UNAVAILABLE = "Could not take this Mac's gui token for the app-host tests (take-gui exited 1)."
+HOMEBREW_PREFIX_UNWRITABLE = "The following directories are not writable by your user:"
+BREW_PROVISION_FAILED = (
+    "[cmux-ci machine: brew-provision] tmux is missing on this runner: "
+    "Homebrew could not install it; provision tmux on that machine"
+)
 
 PARAMETERIZED_TEST_FAILED = (
     "2026-09-27T10:40:00.0000000Z ✘ Test mapsConnectionClosedStartupFailureToRetryableStatus(_:) recorded an issue "
@@ -195,6 +200,34 @@ class SignatureTests(unittest.TestCase):
     def test_a_gui_token_failure_is_read_from_its_failure_annotation(self) -> None:
         result = cf.classify_text("", [GUI_TOKEN_UNAVAILABLE])
         self.assertEqual((result["verdict"], result["signature"]), (cf.MACHINE, "gui-token-unavailable"))
+
+    def test_a_homebrew_prefix_refusal_is_the_machine(self) -> None:
+        log = f"{HOMEBREW_PREFIX_UNWRITABLE}\n  /opt/homebrew/Cellar\n##[error]Process completed with exit code 1.\n"
+        self.assertEqual(self.verdict(log), (cf.MACHINE, "homebrew-prefix-unwritable"))
+        self.assertIn(HOMEBREW_PREFIX_UNWRITABLE, cf.classify_text(log)["evidence"])
+
+    def test_a_brew_provision_failure_is_the_machine(self) -> None:
+        self.assertEqual(self.verdict(f"##[error]{BREW_PROVISION_FAILED}\n"),
+                         (cf.MACHINE, "brew-provision-failed"))
+        result = cf.classify_text("", [BREW_PROVISION_FAILED])
+        self.assertEqual((result["verdict"], result["signature"]), (cf.MACHINE, "brew-provision-failed"))
+
+    def test_a_homebrew_diagnostic_in_a_passing_step_does_not_hide_a_test_failure(self) -> None:
+        log = (f"##[group]Run brew install tmux\nwith:\n##[endgroup]\n{HOMEBREW_PREFIX_UNWRITABLE}\n"
+               f"##[group]Run swift test\nwith:\n##[endgroup]\n{TEST_FAILED}")
+        self.assertEqual(self.verdict(log), (cf.CODE, "swift-testing-issue"))
+
+    def test_a_homebrew_diagnostic_quoted_by_a_test_does_not_hide_its_failure(self) -> None:
+        log = (f'✘ Test reportsBrewError() recorded an issue at BrewTests.swift:12:5: '
+               f'Expectation failed: diagnostic → "{BREW_PROVISION_FAILED}"\n'
+               "##[error]Process completed with exit code 1.\n")
+        self.assertEqual(self.verdict(log), (cf.CODE, "swift-testing-issue"))
+
+    def test_a_real_test_failure_after_failed_brew_provision_is_still_the_code(self) -> None:
+        for diagnostic in (HOMEBREW_PREFIX_UNWRITABLE, BREW_PROVISION_FAILED):
+            with self.subTest(diagnostic=diagnostic):
+                log = f"##[error]{diagnostic}\n{TEST_FAILED}"
+                self.assertEqual(self.verdict(log), (cf.CODE, "swift-testing-issue"))
 
     def test_an_ambiguous_console_warning_does_not_outweigh_test_failures(self) -> None:
         log = f"##[warning]{NO_CONSOLE_WARNING}\n{TEST_FAILED}"
@@ -369,6 +402,14 @@ class RerunDecisionTests(unittest.TestCase):
         report["jobs"] = cf.classify_jobs(
             [job(1, "macos / app-host unit tests (2/7)"), job(2, "macos / swift-package-tests")],
             {1: (f"##[error]{GUI_TOKEN_UNAVAILABLE}\n", []), 2: (HOOK_REFUSED, [])},
+        )
+        self.assertTrue(cf.rerun_decision(report, self.LATEST)[0])
+
+    def test_failed_brew_provision_does_not_block_other_machine_retries(self) -> None:
+        report = self.report([])
+        report["jobs"] = cf.classify_jobs(
+            [job(1, "macos / UI tests", step="Install tmux"), job(2, "macos / swift-package-tests")],
+            {1: (f"##[error]{BREW_PROVISION_FAILED}\n", []), 2: (HOOK_REFUSED, [])},
         )
         self.assertTrue(cf.rerun_decision(report, self.LATEST)[0])
 

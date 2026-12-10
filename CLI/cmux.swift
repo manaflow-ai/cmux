@@ -29308,6 +29308,20 @@ struct CMUXCLI {
         return UInt16(bigEndian: boundAddress.sin_port)
     }
 
+    /// OpenCode's major version, from `opencode --version`. Nil when it can't
+    /// be read in time, which keeps the OpenCode 1 launch.
+    private func omoOpenCodeMajorVersion(executablePath: String) -> Int? {
+        let result = CLIProcessRunner.runProcess(
+            executablePath: executablePath,
+            arguments: ["--version"],
+            stdinText: "",
+            timeout: 5,
+            boundsOutputCollection: true
+        )
+        guard !result.timedOut, result.status == 0 else { return nil }
+        return OpenCodeOMOLaunchArguments.majorVersion(fromVersionOutput: result.stdout)
+    }
+
     private func omoResolvedPort(
         commandArgs: [String],
         processEnvironment: [String: String]
@@ -29599,13 +29613,17 @@ struct CMUXCLI {
 
         let launchPath = openCodeExecutablePath
         // oh-my-openagent needs the OpenCode API server running to attach
-        // subagent sessions to tmux panes. Prefer the historic default port
-        // when it is available, otherwise fall back to a free loopback port.
-        var effectiveArgs = commandArgs
-        if omoRequestedPort(from: commandArgs) == nil {
-            effectiveArgs.append("--port")
-            effectiveArgs.append(openCodePort)
-        }
+        // subagent sessions to tmux panes. OpenCode 1 starts it from `--port`,
+        // on the historic default port when it is available, otherwise a free
+        // loopback port. OpenCode 2 has no such flag and exits with help.
+        let majorVersion = OpenCodeOMOLaunchArguments.requestsPort(commandArgs)
+            ? nil
+            : omoOpenCodeMajorVersion(executablePath: launchPath)
+        let effectiveArgs = OpenCodeOMOLaunchArguments(
+            userArguments: commandArgs,
+            openCodePort: openCodePort,
+            majorVersion: majorVersion
+        ).resolvedArguments
         exportAgentLaunchCommandEnvironment(
             launcher: "omo",
             executablePath: executablePath,
