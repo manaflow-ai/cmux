@@ -419,10 +419,10 @@ final class SettingsPageProvider: PageProvider {
     private static func watch(_ read: @escaping @MainActor () -> JSONValue,
                               onEvent: @escaping @MainActor (JSONValue) -> Void) -> PageSubscription {
         let task = Task { @MainActor in
-            let (first, later) = ObservationStream.current { read() }
-            var last = first
-            for await value in later where value != last {
-                last = value; onEvent(value)
+            let (first, later) = ObservationStream.current { ObservationTrigger(read()) }
+            var last = first.value
+            for await trigger in later where trigger.value != last {
+                last = trigger.value; onEvent(trigger.value)
             }
         }
         return PageSubscription { task.cancel() }
