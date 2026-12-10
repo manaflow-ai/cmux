@@ -156,9 +156,12 @@ public final class PointerHover: NSObject {
 
     /// The pointer in `window`'s coordinates; nil when the window is not
     /// shown (or, with `requireKey`, not key). `debug.mouse`'s synthesized
-    /// pointer wins in DEBUG builds.
+    /// pointer wins in every build that compiles it (DEBUG and the bench
+    /// configuration): read in DEBUG alone, a bench build moved the row hover
+    /// that posted events drive but no `PointerHover` target, so a pinned
+    /// row's pin never showed its Unpin preview under the synthesized pointer.
     public static func pointer(in window: NSWindow, requireKey: Bool = false) -> NSPoint? {
-        #if DEBUG
+        #if DEBUG || CMUX_BENCH_HOOKS
         if let synthetic = debugPointer(in: window) { return synthetic }
         #endif
         guard window.isVisible, !requireKey || window.isKeyWindow else { return nil }
@@ -173,7 +176,7 @@ public final class PointerHover: NSObject {
     /// there (``WindowOverlayHost/overlayTakesMouse(in:atWindowPoint:)``).
     public static func isTopmost(_ window: NSWindow, passThrough: Set<Int> = []) -> Bool {
         if let pointer = pointer(in: window), WindowOverlayHost.overlayTakesMouse(in: window, atWindowPoint: pointer) { return false }
-        #if DEBUG
+        #if DEBUG || CMUX_BENCH_HOOKS
         if debugPointer(in: window) != nil { return true }
         #endif
         let mouse = NSEvent.mouseLocation

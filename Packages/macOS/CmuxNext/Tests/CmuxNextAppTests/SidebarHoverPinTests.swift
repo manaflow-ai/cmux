@@ -95,7 +95,9 @@ import Testing
         }
     }
 
-    /// A pinned workspace's tile in the Pinned block offers Unpin beside its more button on hover.
+    /// A pinned workspace's tile in the Pinned block offers Unpin on hover through its leading pin, the one pin it has
+    /// (Lucas 2026-12-01, `SidebarTileOnePinTests`): the pin's own Unpin takes the press, and no second Unpin shows
+    /// beside the more button. The test asked for that second Unpin from before the one-pin rule and was red since.
     @Test func aPinnedTileOffersUnpinOnHover() throws {
         Motion.reduceMotionOverride = true
         defer { Motion.reduceMotionOverride = nil }
@@ -107,11 +109,13 @@ import Testing
         #expect(Self.buttons(labelled: CmuxNextSidebar.Strings.unpinWorkspace, in: view).isEmpty, "a tile draws Unpin at rest")
         PinnedLikeRegularTests.hover(view, in: pins.harness)
         defer { PointerHover.setDebugPointer(nil, in: pins.harness.window) }
-        let unpin = try #require(Self.buttons(labelled: CmuxNextSidebar.Strings.unpinWorkspace, in: view).first,
-                                 "a hovered pinned tile offers no Unpin")
-        let more = try #require(view.hoverMore)
-        #expect(unpin.frame.maxX <= more.frame.minX + 0.5, "Unpin overlaps the tile's more button")
-        _ = unpin.accessibilityPerformPress()
+        #expect(view.hoverMore.map(Self.shows) == true, "the hovered pinned tile shows no more button")
+        #expect(Self.buttons(labelled: CmuxNextSidebar.Strings.unpinWorkspace, in: view).isEmpty,
+                "a second Unpin shows beside the more button of a tile whose pin is its Unpin")
+        let unpin = try #require(view.pinToggle, "a hovered pinned tile offers no Unpin: its pin is only a mark")
+        #expect(Self.shows(unpin.button) && unpin.button.label == CmuxNextSidebar.Strings.unpinWorkspace,
+                "the tile's pin offers no Unpin on hover")
+        _ = unpin.button.accessibilityPerformPress()
         #expect(pins.toggled == [workspace], "the tile's Unpin ran \(pins.toggled)")
     }
 }

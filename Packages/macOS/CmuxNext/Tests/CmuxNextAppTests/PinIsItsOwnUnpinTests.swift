@@ -75,8 +75,9 @@ import Testing
         #expect(abs(row.pinSquareView.alphaValue - rest) < 0.01, "the pin did not come back after the preview")
     }
 
-    /// A row drawn pinned offers its hover Unpin beside its ⋮ even when the predicate reads it unpinned, and that Unpin
-    /// unpins too.
+    /// A row drawn pinned offers its Unpin on hover even when the predicate reads it unpinned, and that Unpin unpins
+    /// too. Its Unpin is its leading pin (one pin per row, Lucas 2026-12-01, `SidebarTileOnePinTests`), never a second
+    /// one beside its ⋮; the test asked for that second one from before the one-pin rule and was red since.
     @Test func aPinnedTileOffersItsHoverUnpinWhateverThePredicateSays() throws {
         Motion.reduceMotionOverride = true
         defer { Motion.reduceMotionOverride = nil }
@@ -86,10 +87,13 @@ import Testing
         let row = try fixture.harness.item(pin.id)
         PinnedLikeRegularTests.hover(row, in: fixture.harness)
         defer { PointerHover.setDebugPointer(nil, in: fixture.harness.window) }
-        let unpin = try #require(SidebarHoverPinTests.buttons(labelled: CmuxNextSidebar.Strings.unpinWorkspace, in: row).first,
-                                 "a hovered tile in Pinned offers no Unpin when the predicate reads it unpinned")
-        _ = unpin.accessibilityPerformPress()
-        #expect(fixture.set.last?.1 == false, "its hover Unpin ran \(fixture.set)")
+        #expect(SidebarHoverPinTests.buttons(labelled: CmuxNextSidebar.Strings.unpinWorkspace, in: row).isEmpty,
+                "a second Unpin shows beside the ⋮ of a tile whose pin is its Unpin")
+        let unpin = try #require(row.pinToggle, "a hovered tile in Pinned offers no Unpin when the predicate reads it unpinned")
+        #expect(SidebarHoverPinTests.shows(unpin.button), "the hovered tile's pin offers no Unpin")
+        _ = unpin.button.accessibilityPerformPress()
+        #expect(fixture.set.last?.0 == PinnedLikeRegularTests.workspace(of: pin) && fixture.set.last?.1 == false,
+                "its hover Unpin ran \(fixture.set)")
     }
 
     /// In edit mode a press on the pin drags the tile, as anywhere on it: the toggle steps aside.
