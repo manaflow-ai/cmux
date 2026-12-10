@@ -675,3 +675,4 @@ tests/test_ci_routers_ratchet.py
 tests/test_ci_step_key_ignore.py
 tests/test_test_reds_go_timeout.py
 tests/test_test_reds_go_build_failed.py
+tests/test_nightly_sign_shadow_step.py
