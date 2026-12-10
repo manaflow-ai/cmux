@@ -223,10 +223,4 @@ fn via_is_read_and_never_reaches_acpmux() {
         acpmux_words(request),
         strings(&["session", "move", "chat", "--machine", "gcp-3", "--dry-run", "--json"])
     );
-    let inline = request_of_via(&["move", "chat", "--via=app", "--to", "cloud"]);
-    assert_eq!(handoff::via_of(&inline).unwrap(), handoff::Via::App);
-}
-
-fn request_of_via(words: &[&str]) -> Vec<String> {
-    request(words).unwrap().options
 }

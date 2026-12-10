@@ -161,13 +161,13 @@ final class CloseUndoToasts {
                 closing.append((pane, part.ids.filter { !deciders.contains($0) }))
                 if !deciders.isEmpty { deciding.append((pane, deciders)) }
             }
-            let all = closing.map(\.ids.count).reduce(0, +) + deciding.map(\.ids.count).reduce(0, +)
+            let closingCount: Int = closing.map(\.ids.count).reduce(0, +), decidingCount: Int = deciding.map(\.ids.count).reduce(0, +), all: Int = closingCount + decidingCount
             let daemon = (closing.first ?? deciding.first)?.pane.daemon
             // One close of several tabs is one Reopen Closed step even when pages decide (Lawrence
             // 2026-10-23, Cmd-Opt-T then Cmd-Shift-T): it waits for them (`PageDecidedCloses`).
             if let undo, !deciding.isEmpty, all > 1, (closing + deciding).allSatisfy({ $0.pane.daemon === daemon }) {
-                let parts = closing.map { part in (pane: part.pane, ids: part.ids + (deciding.first { $0.pane === part.pane }?.ids ?? [])) }
-                    + deciding.filter { part in !closing.contains { $0.pane === part.pane } }
+                var parts: [(pane: PaneController, ids: [StripTabID])] = closing.map { part in (pane: part.pane, ids: part.ids + (deciding.first { $0.pane === part.pane }?.ids ?? [StripTabID]())) }
+                parts += deciding.filter { (part: (pane: PaneController, ids: [StripTabID])) -> Bool in !closing.contains { $0.pane === part.pane } }
                 undo.expectGroup(parts, costly: costly)
                 undo.pageDecidedCloses.begin(closing: closing.filter { !$0.ids.isEmpty }, deciding: deciding, userClose: user)
                 return

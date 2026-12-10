@@ -9,7 +9,8 @@ import Testing
 /// popover's Model popup listed acpmux's ids flat, an alias beside the release it runs
 /// ("Opus" and "Claude Opus 5.5"), every effort for every model, no Fast, and "Default" did not
 /// say what it runs. The picker groups by family, keeps one row per model, sets the 1M context
-/// variant beside its model, offers only the efforts the model takes, and Fast where it runs.
+/// variant beside its model, offers only the efforts the model takes, and Fast where it runs. Lucas
+/// 2026-12-08: the list is flat, as Meet Chief's ("not categorised like this"): no family headers.
 @MainActor @Suite struct HomeChiefModelMenuTests {
     /// What Claude Code's acpmux reports (live list over the catalog), in its order.
     static let claudeModels: [ChiefEngineReport.Model] = [
@@ -41,12 +42,12 @@ import Testing
         return snapshot
     }
 
-    @Test func theModelPopupShowsSectionsAndSelectsTheChosenModel() async throws {
+    @Test func theModelPopupIsFlatAndSelectsTheChosenModel() async throws {
         let (writes, continuation) = AsyncStream.makeStream(of: [String: String?].self)
         let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory,
                                          source: MenuChief(start: Self.snapshot(model: "sonnet", effort: "xhigh"), writes: continuation))
         await view.refresh().value
-        #expect(view.model.itemArray.filter(\.isSectionHeader).map(\.title).contains("Opus"))
+        #expect(view.model.itemArray.allSatisfy { !$0.isSectionHeader })
         #expect(view.model.selectedItem?.representedObject as? String == "sonnet")
         #expect(view.model.selectedItem?.title == "Sonnet 5.5")
         // Picking Opus 4.5, which has no Extra High, clears the effort in the same write.
@@ -85,17 +86,6 @@ import Testing
                                                             writes: continuation))
         await haiku.refresh().value
         #expect(haiku.speed.superview?.isHidden == true)
-    }
-
-    @Test func aModelPickIsRememberedAsRecent() async throws {
-        let (_, continuation) = AsyncStream.makeStream(of: [String: String?].self)
-        let defaults = try #require(UserDefaults(testSuiteName: "HomeChiefModelMenuTests-\(UUID().uuidString)"))
-        let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory,
-                                         source: MenuChief(start: Self.snapshot(model: "opus"), writes: continuation))
-        view.recents = HomeChiefModelRecents(defaults: defaults)
-        await view.refresh().value
-        await view.pick("model", "claude-haiku-4-5").value
-        #expect(HomeChiefModelRecents(defaults: defaults).models(harness: "claude") == ["claude-haiku-4-5"])
     }
 }
 

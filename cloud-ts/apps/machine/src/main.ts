@@ -2,7 +2,7 @@
 // over a single WebSocket (no inbound port, no tunnel to set up before the first byte), hosts
 // agent harnesses with a warm pool, PTYs and exec, and streams everything back on that socket.
 
-import { installGithubWiring } from "./ext/github.ts";
+import { installGithubWiring, syncGithubEnv } from "./ext/github.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync, readdirSync, rmdirSync } from "node:fs";
@@ -241,9 +241,24 @@ const LINK_SILENT_MS = Number(process.env.CLOUD_TS_LINK_SILENT_MS ?? 50_000);
 let gen = 0; // bumped on every rebind, park and forced redial, so an older socket stops retrying
 let parked = false; // link closed on purpose before a pause; a resume or a boot-file write reopens it
 let parkedTicks = 0;
+// Parked means a pause is next, so the resume is the next thing to see: look every 40 ms, not every 250 ms (up to a
+// quarter second of every wake was this tick). A frozen VM runs no timers, so the shorter tick costs nothing asleep.
+const PARKED_TICK_MS = 40;
 let retry: Timer | null = null;
 let boundRaw = "";
 let connecting = false; // a dial is in flight (attempts open, no hello yet)
+// When this agent last dialed or said hello, on both clocks: a frozen VM's monotonic clock stops and its wall clock
+// may not jump, so a link is new only when both say so.
+let linkWall = 0;
+let linkMono = -Infinity;
+const linkTouched = () => {
+  linkWall = Date.now();
+  linkMono = performance.now();
+};
+// A boot-file rewrite of the same identity comes only after a resume (the host's bind). A link or dial newer than
+// this is the resume's own (the clock check dialed already) and is kept; an older one is from before the pause.
+const REWRITE_FRESH_MS = Number(process.env.CLOUD_TS_REWRITE_FRESH_MS ?? 5_000);
+const linkFresh = () => Date.now() - linkWall < REWRITE_FRESH_MS && performance.now() - linkMono < REWRITE_FRESH_MS;
 const dbg = (s: string) => {
   if (process.env.CLOUD_TS_DEBUG) process.stderr.write(`[machine ${new Date().toISOString().slice(11, 23)}] ${s}\n`);
 };
@@ -261,6 +276,7 @@ function dial(verify: Promise<boolean> = Promise.resolve(true)) {
   parked = false;
   if (wasParked) for (const e of MACHINE_EXTS) e.unpark?.();
   connecting = true;
+  linkTouched();
   connect(g, verify, HEDGE_MS);
 }
 
@@ -324,6 +340,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
         } satisfies FromMachine),
       );
       connecting = false;
+      linkTouched();
       dbg("hello sent");
       // Shells from before this link may have lost their holder with the old one (a control plane that started
       // again knows none of them). Named once clients have had time to open theirs again; the rest are closed.
@@ -390,7 +407,10 @@ function bind(next: Identity) {
   if (key === boundRaw) {
     // The host rewrites the file after a resume too short for the clock check to see.
     if (parked) modelProxy?.woke();
-    if (parked || (!ws && !connecting)) dial();
+    // A link (or a dial) from before the pause is dead without a close: the control plane dropped it while this VM
+    // was frozen, and nothing here learns that until LINK_SILENT_MS or a clock jump the guest may never see. Kept, the
+    // resume waited for that timeout before it linked. Dial now unless the link is the resume's own.
+    if (parked || (!ws && !connecting) || !linkFresh()) dial();
     return;
   }
   // Dial at once; whether the file is this host's is checked while the socket connects (a
@@ -413,6 +433,8 @@ function bind(next: Identity) {
       process.env[k] = v;
       envChanged = true;
     }
+    // Re-sync GitHub PlatformEdge loopback proxy wiring once late boot.json env arrives.
+    if (envChanged) syncGithubEnv();
     // Harnesses warmed before the identity arrived lack its env: replace them, off the dial path.
     if (envChanged) for (const k of ACP_KINDS) acpHosts[k].shutdown();
     for (const [k, n] of next.warm === undefined ? warmTargets : parseWarm(next.warm)) hosts[k]?.fill(n);
@@ -669,6 +691,7 @@ if (bootFile) {
       modelProxy?.woke();
       if (id) dial(soon(id));
     },
+    () => (parked ? PARKED_TICK_MS : 250),
   );
 } else {
   dial();
@@ -680,6 +703,7 @@ if (bootFile) {
       dbg(`resume gap ${Math.round(gap)} ms`);
       dial();
     },
+    () => (parked ? PARKED_TICK_MS : 250),
   );
 }
 // A parked machine that is never paused redials after 30 s. A link to a control plane that

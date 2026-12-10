@@ -56,12 +56,18 @@ extension AppBrowserHostTabs {
             for (workspace, old) in listedByWorkspace where !seen.contains(workspace) { changed.append((old, nil)) }
         }
         guard !changed.isEmpty else { return }
-        // The table by id: a tab that left its workspace goes unless another workspace of this change holds it now.
+        // The table by id: a tab that left its workspace goes unless another workspace holds it now. That is a
+        // workspace of this change (set below), or one whose own change comes after this one: a tab moved to another
+        // workspace is two changes, one per workspace, in either order. The store's index names the tab's new place
+        // now, and that workspace's change reports it there. So a moved tab is never told gone (the host would end
+        // its relay and its lease), as the one pass over the whole list never told it.
         for (old, new) in changed {
             if let new { listedByWorkspace[new.workspace] = new } else if let old { listedByWorkspace[old.workspace] = nil }
             guard let old else { continue }
+            let stays = Set((new?.tabs ?? []).map { ObjectIdentifier($0) })
             for tab in old.tabs where announced[tab.id]?.model === tab && announced[tab.id]?.workspace == old.workspace {
-                announced[tab.id] = nil
+                let moved = stays.contains(ObjectIdentifier(tab)) ? nil : announceable(tab.id)
+                announced[tab.id] = moved.flatMap { $0.workspace == old.workspace ? nil : $0 }
             }
         }
         for case let (_, new?) in changed {

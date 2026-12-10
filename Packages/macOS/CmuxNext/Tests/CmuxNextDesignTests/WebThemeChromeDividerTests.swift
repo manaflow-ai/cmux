@@ -63,7 +63,7 @@ import Testing
         let design = DesignSettings.shared
         let saved = design.chromeStyle
         defer { design.chromeStyle = saved }
-        design.chromeStyle = .blocks
+        design.chromeStyle = .flat
         let vars = WebTheme(tokens, backgrounds: .none).variables
         if !CornerFlush.current.isOn {
             #expect(vars["--cmux-chrome-tone"] == "0")

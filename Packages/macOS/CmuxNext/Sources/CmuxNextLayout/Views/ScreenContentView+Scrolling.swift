@@ -154,7 +154,7 @@ extension ScreenContentView {
 
     func reportLeadingColumn() {
         guard geometry.isColumns,
-              let index = ColumnStripGeometry.leadingColumnIndex(frames: geometry.orderedColumnFrames, offset: scroll.value, gap: context.style.stripGap)
+              let index = ColumnStripGeometry.leadingColumnIndex(frames: geometry.orderedColumnFrames, offset: scroll.value, gap: context.style.stripGap, outerGap: context.style.stripOuterGap)
         else { return }
         context.model.reportScroll(screen: screenID, leadingColumn: geometry.columnOrder[index])
     }

@@ -99,9 +99,10 @@ def judge(record, sha, repo, configuration=CONFIGURATION):
 
 
 # Answers that mean "busy, ask again later", not "down": the service's long-poll slots are full (429) or it is
-# starting (503). They never count toward the service-down bound until BUSY_MAX has passed with nothing else.
+# starting (503). Busy replies have a separate retry budget from service-down errors.
 BUSY = (429, 503)
 BUSY_MAX = 900  # a service that only ever answers busy for 15 minutes is down after all
+RUST_BUSY_MAX = 180  # fast-compile-rust can compile on Actions when the fleet has no verdict
 RETRY_AFTER_MAX = 120
 
 
@@ -146,7 +147,8 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
          handoff=False, base_sha="", queued_max=0):
     """Wait up to `wait` s for this head's verdict; (word, reason). `seen`, a dict, gets the last record's job_id.
     With `queued_max`, a record still queued (not started) that long since it was first read queued is no verdict:
-    the caller compiles itself instead of holding its runner for the rest of `wait`."""
+    the caller compiles itself instead of holding its runner for the rest of `wait`.
+    The Rust fast gate also falls back sooner on overload before a compile is known to be running."""
     start = now()
     deadline = start + wait
     q = {"repo": repo}
@@ -167,21 +169,26 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
     gone_since = None  # the first of the 404s in a row since a record was seen
     down_unanswered = None  # every failed read since down_since was the controller not answering
     busy_since = None
+    busy_max = RUST_BUSY_MAX if phase == "fast-compile-rust" else BUSY_MAX
+    busy_deadline = deadline
     queued_since = None  # the first read, in a row, whose record was queued and not yet running
     seen_record = False
     running = False  # the newest read was a record still queued or running
     last = "no read"
     wait_next = gap
     while True:
-        left = deadline - now()
+        left = min(deadline, busy_deadline) - now()
         if left <= 1:
+            if busy_deadline < deadline:
+                return "none", f"results service busy for {busy_max} s ({last})"
             # A record still running at the deadline is the fleet holding the head, not no verdict: the app compile
             # warns on it (2026-11-24-app-compile-fleet-4). cmux#67148 at d6f48f5d (2026-11-29) read "none (no verdict
             # in 2400 s (tip check running))" and went red after 40 min with nothing compiled.
             return ("pending" if running else "none"), f"no verdict in {wait} s ({last})"
         hold = int(min(max(left - 30, 1), HOLD_MAX))
         asked = now()
-        got = fetch(f"{base}&wait={hold}", hold + 15)
+        timeout = min(hold + 15, left) if busy_deadline < deadline else hold + 15
+        got = fetch(f"{base}&wait={hold}", timeout)
         code, body = got[0], got[1]
         after = got[2] if len(got) > 2 else None
         wait_next = gap
@@ -190,6 +197,7 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
             gone_since = None
         if code == 200:
             down_since = down_unanswered = busy_since = None
+            busy_deadline = deadline
             seen_record = True
             word, last = judge(body, sha, repo, PHASES[phase])
             if seen is not None and isinstance(body, dict) and body.get("job_id"):
@@ -206,12 +214,15 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
                     return "none", f"the tip check stayed queued for {now() - queued_since:.0f} s; the fleet has not started it"
             else:
                 queued_since = None
+                # Give a known running compile the usual retry budget before considering another compile.
+                busy_max = BUSY_MAX
             if handoff and body.get("status_poster") == "controller":
                 return "handed_off", f"{last}; the controller posts cmux-next/test-compile"
             if after:
                 wait_next = after  # answered at once because the long-poll slots were full
         elif code == 404:
             down_since = down_unanswered = busy_since = None
+            busy_deadline = deadline
             last = "no record yet"
             if not seen_record and now() - start >= no_record:
                 return "none", f"the tip check has no record of this head after {no_record} s"
@@ -228,8 +239,10 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
             down_since = down_unanswered = None
             busy_since = busy_since if busy_since is not None else now()
             last = f"HTTP {code}, busy"
-            if now() - busy_since >= BUSY_MAX:
-                return "none", f"results service busy for {BUSY_MAX} s ({last})"
+            if now() - busy_since >= busy_max:
+                return "none", f"results service busy for {busy_max} s ({last})"
+            if busy_max < BUSY_MAX:
+                busy_deadline = busy_since + busy_max
             wait_next = after or min(gap * 2 ** min(int((now() - busy_since) // gap), 2), 120)
         else:
             unanswered = code in (524, NO_ANSWER)
@@ -242,7 +255,7 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
                 if down_unanswered:
                     return "down", f"the controller did not answer ({last}) for {now() - down_since:.0f} s"
                 return "none", f"results service down ({last})"
-        sleep(min(wait_next, max(deadline - now(), 0)))
+        sleep(min(wait_next, max(min(deadline, busy_deadline) - now(), 0)))
 
 
 def main(argv=None):

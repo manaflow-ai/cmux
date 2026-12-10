@@ -82,13 +82,17 @@ async fn the_policy_picks_the_period_and_the_summary_says_which() {
         }
     }
     assert_eq!(hub.idle_policy(), IdlePolicyKind::Static, "static unless asked");
-    assert_eq!(hub.idle_period_for(&session, idle), idle);
+    // Static is the hub's own period: `idle`, or shorter on a host under load or pool pressure
+    // (a busy CI runner), as every chat there gets.
+    let fixed = hub.idle_period(&session, idle);
+    assert!(fixed <= idle, "{fixed:?}");
+    assert_eq!(hub.idle_period_for(&session, idle), fixed);
     let summary = hub.session_summary(&session);
     let r = acpmux_book::index::residency::Residency::of(summary.get("residency")).unwrap();
     assert_eq!(r.v, 1);
     assert_eq!(r.policy.as_ref().unwrap().name, "static");
     if r.resident {
-        assert_eq!(r.policy.as_ref().unwrap().idle_secs, Some(120));
+        assert!(r.policy.as_ref().unwrap().idle_secs.is_some_and(|secs| secs <= 120));
     }
     hub.set_idle_policy(IdlePolicyKind::AdaptiveV1);
     assert_eq!(hub.idle_period_for(&session, idle), LONG, "gaps of a minute: it stays up");

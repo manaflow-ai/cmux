@@ -108,6 +108,7 @@ fn bundled() -> Catalog {
             harnesses: Vec::new(),
             models: Default::default(),
             providers: Default::default(),
+            search_words: None,
         }
     })
 }

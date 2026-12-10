@@ -364,12 +364,6 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
                 .filter(|s| !s.is_empty() && s.len() <= 256)
                 .map(|s| case(name, json!({"sessionId": s})))
         }
-        "agent.mini" => bare("miniSubject"),
-        // A session id is short; null (or absent) is the Chief.
-        "agent.mini.show" => match p.text("sessionId") {
-            Some(s) if s.is_empty() || s.len() > 256 => None,
-            session => Some(case("showInMini", json!({"sessionId": session}))),
-        },
         "chief.face" => p.text("chief").filter(|c| is_chief_id(c)).map(|c| case("chiefFace", json!({"chief": c}))),
         "project.icon" => p
             .text("cwd")

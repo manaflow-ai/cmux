@@ -105,8 +105,8 @@ pub const INDEXED_KINDS: &[&str] = &[
     "stopped",
     "exited",
     "host_started",
-    // A withdrawn prompt's end (`hub/withdraw.rs`).
-    "prompt_retracted",
+    "prompt_retracted", // A withdrawn prompt's end (`hub/withdraw.rs`).
+    "steer_withdrawn",  // A withdrawn steer (`hub/steer_end.rs`).
     "turn_end",
     "turn_error",
     // A chat's thread owners, read by each surge triage pass (`hub/surge_triage.rs`).
