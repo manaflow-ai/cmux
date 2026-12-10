@@ -606,6 +606,10 @@ public final class AgentChatStore {
         if on { readers.insert(reader) } else { readers.remove(reader) }
         if reading, !was { source.markSeen() }
         if !reading, was { source.stoppedReading() }
+        if reading != was {
+            ChatPerfSignal.event("chat.reading", reading ? "on" : "off")
+            if reading { ChatPerfSignal.count("chat.markSeenSent") }
+        }
     }
     /// Waits for the next display frame. nil applies every event at once (tests, macOS).
     @ObservationIgnored var nextFrame: (@MainActor () async -> Void)? = AgentChatStore.defaultNextFrame
@@ -613,8 +617,20 @@ public final class AgentChatStore {
     @ObservationIgnored private(set) var chunkFlushes = 0
 
     func receive(_ event: AgentSessionEvent) {
+        #if DEBUG
+        // Measurement only (the developer performance dashboard): what reaches the chat while nobody
+        // reads it (a page beside the one on screen) stays unseen on the Mac, a change of the chat's
+        // status (a turn finished, a permission asked) is marked with who read it.
+        let statusBefore = summary.status
+        defer {
+            ChatPerfSignal.count(reading ? "chat.eventsRead" : "chat.eventsUnread")
+            if summary.status != statusBefore {
+                ChatPerfSignal.event("chat.status", "\(statusBefore)->\(summary.status) reading=\(reading) shown=\(isShown)")
+            }
+        }
+        #endif
         // Read as it arrives: the person is at the newest row (the source sends each seq once).
-        defer { if reading { source.markSeen() } }
+        defer { if reading { source.markSeen(); ChatPerfSignal.count("chat.markSeenSent") } }
         guard let nextFrame, Self.isTextChunk(event) else {
             flushChunks()
             apply(event)
