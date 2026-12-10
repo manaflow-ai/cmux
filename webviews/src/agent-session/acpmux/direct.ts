@@ -8759,11 +8759,15 @@ export class AcpmuxDirectClient {
       if (sessionId && heard > this.lastSeq)
         this.readMissedAfterLag(sessionId, this.selectionGeneration, this.lastSeq, 0);
     } else {
+      // `left.prompts` is a bounded tail, so filtering it after this page lands cannot tell us how
+      // many omitted heads the page consumed. Count the page's unique prompt rows before moving the
+      // cursor; keep that logical count for the later rail's count-only prefix.
+      const loadedPromptCount = dedupPromptHeadsByPromptId(this.promptsHeldIn(left.after + 1, Infinity)).length;
       left.fold = this.foldFields(FOLD_TURN_KEYS);
       left.after = this.lastSeq;
       Object.assign(this, live, kept);
       left.prompts = left.prompts.filter((head) => head.seq > left.after);
-      left.promptTotal = left.prompts.length;
+      left.promptTotal = Math.max(0, left.promptTotal - loadedPromptCount);
     }
     this.shedWindowTop();
     this.emit("history");
@@ -8897,8 +8901,9 @@ export class AcpmuxDirectClient {
     // The window's prompts stay on the rail as earlier ones.
     this.shedHeld(this.promptsHeldIn(-Infinity, Infinity));
     const whole = result?.hasMore !== true;
+    const loadedPromptCount = dedupPromptHeadsByPromptId(this.promptsHeldIn(left.after + 1, Infinity)).length;
     left.prompts = left.prompts.filter((head) => head.seq > page.at(-1)!.seq);
-    left.promptTotal = left.prompts.length;
+    left.promptTotal = Math.max(0, left.promptTotal - loadedPromptCount);
     if (whole) this.newerLeft = undefined;
     else {
       left.after = page.at(-1)!.seq;
