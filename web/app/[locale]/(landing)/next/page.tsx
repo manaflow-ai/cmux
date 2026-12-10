@@ -392,7 +392,7 @@ export default function NextLandingPage() {
         </div>
         <div className="mt-6 flex justify-center gap-4">
           <Link
-            href="/docs/getting-started"
+            href={nextEditionHref("/docs")}
             className="text-sm text-muted hover:text-foreground transition-colors underline underline-offset-2 decoration-link-underline hover:decoration-foreground"
           >
             {tc("readTheDocs")}

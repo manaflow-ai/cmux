@@ -238,7 +238,8 @@
     "changelog": "更新日誌",
     "community": "社群",
     "jobs": "職缺",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "經典版文件"
   },
   "footer": {
     "product": "產品",
@@ -3753,6 +3754,22 @@
         }
       },
       "ctaTitle": "你的代理值得更好的家。"
+    },
+    "tryInCmux": {
+      "title": "在 cmux 中實際試試",
+      "download": "下載 Mac 版",
+      "notNow": "暫不",
+      "chief": "此視窗是預覽。在 cmux 中，Chief 會回答並為你啟動代理程式。",
+      "agent": "此視窗是預覽。在 cmux 中，代理程式會接手並開始工作。",
+      "unknownTitle": "在 cmux 中開啟 {url}",
+      "unknownDetail": "此預覽只有幾個頁面。在 cmux 中，每個分頁都是真正的 Chromium，帶有你的登入與擴充功能。",
+      "trail": {
+        "browserUse": "在 cmux 中，代理程式用 Browser Use 瀏覽這樣的頁面。",
+        "bookmarks": "書籤、瀏覽記錄和登入都會隨你進入 cmux。",
+        "extensions": "你的 Chrome 擴充功能在 cmux 的瀏覽器分頁中執行。",
+        "profiles": "在 cmux 中，每個瀏覽器設定檔都保留自己的登入。",
+        "menu": "完整的 Chromium 選單在 cmux 中。"
+      }
     }
   },
   "languageSwitcher": {
@@ -3812,7 +3829,10 @@
     "subtext": "如果下載沒有開始，請點擊<link>這裡</link>。"
   },
   "testimonialSubtitles": {
-    "steipete": "OpenClaw 建立者。PSPDFKit 創辦人。"
+    "steipete": "OpenClaw 建立者。PSPDFKit 創辦人。",
+    "mitchellh": "Ghostty 作者，HashiCorp 創辦人",
+    "schrockn": "Dagster 作者，GraphQL 共同作者。",
+    "egrefen": "Google DeepMind 研究總監"
   },
   "brandAssets": {
     "metaTitle": "品牌素材",

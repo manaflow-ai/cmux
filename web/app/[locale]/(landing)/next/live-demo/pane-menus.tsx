@@ -1,66 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-
-/** Close on a click elsewhere or Escape, like the app's popovers. */
-function useDismiss(open: boolean, onClose: () => void) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open, onClose]);
-  return ref;
-}
+import { useRef, type ReactNode } from "react";
+import { Menu } from "@base-ui-components/react/menu";
+import { Popover } from "@base-ui-components/react/popover";
 
 /**
- * A chat pane header button with a popover under it: `children` renders the
- * popover's content and gets `close`.
+ * The chat pane header's popups sit inside the demo window, so they portal into their own anchor
+ * (not <body>): the demo's scoped styles and scaling still apply, and Base UI handles focus,
+ * arrow keys, Escape and focus return.
  */
-export function HeaderPopoverButton({
-  label,
-  icon,
-  className = "",
-  children,
-}: {
-  label: string;
-  icon: ReactNode;
-  className?: string;
-  children: (close: () => void) => ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const close = () => setOpen(false);
-  const ref = useDismiss(open, close);
-  return (
-    <div ref={ref} className="cm-hdr-pop-anchor">
-      <button
-        type="button"
-        className={`cm-subbar-btn${open ? " lit" : ""} ${className}`}
-        title={label}
-        aria-label={label}
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        {icon}
-      </button>
-      {open && (
-        <div className="cm-hdr-pop" role="menu" aria-label={label}>
-          {children(close)}
-        </div>
-      )}
-    </div>
-  );
+function useAnchor() {
+  return useRef<HTMLDivElement>(null);
 }
+
+/** The header button's classes; `.cm-hdr-trigger[data-popup-open]` lights it while open. */
+const triggerClass = (className: string) => `cm-subbar-btn cm-hdr-trigger ${className}`;
 
 export type MenuItem = {
   id: string;
@@ -70,26 +24,75 @@ export type MenuItem = {
   onSelect: () => void;
 };
 
-export function MenuItems({ items, close }: { items: MenuItem[]; close: () => void }) {
+/** A chat pane header button that opens an action menu. */
+export function HeaderMenuButton({
+  label,
+  icon,
+  items,
+  className = "",
+}: {
+  label: string;
+  icon: ReactNode;
+  items: MenuItem[];
+  className?: string;
+}) {
+  const anchor = useAnchor();
   return (
-    <>
-      {items.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          role="menuitem"
-          className="cm-hdr-pop-item"
-          disabled={item.disabled}
-          onClick={() => {
-            close();
-            item.onSelect();
-          }}
-        >
-          <span>{item.label}</span>
-          {item.shortcut && <span className="cm-hdr-pop-kbd">{item.shortcut}</span>}
-        </button>
-      ))}
-    </>
+    <div ref={anchor} className="cm-hdr-pop-anchor">
+      <Menu.Root modal={false}>
+        <Menu.Trigger className={triggerClass(className)} title={label} aria-label={label}>
+          {icon}
+        </Menu.Trigger>
+        <Menu.Portal container={anchor}>
+          <Menu.Positioner side="bottom" align="end" sideOffset={8} className="cm-hdr-pop-positioner">
+            <Menu.Popup className="cm-hdr-pop" aria-label={label}>
+              {items.map((item) => (
+                <Menu.Item
+                  key={item.id}
+                  className="cm-hdr-pop-item"
+                  disabled={item.disabled}
+                  onClick={item.onSelect}
+                >
+                  <span>{item.label}</span>
+                  {item.shortcut && <span className="cm-hdr-pop-kbd">{item.shortcut}</span>}
+                </Menu.Item>
+              ))}
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+    </div>
+  );
+}
+
+/** A chat pane header button that opens a read-only popover (no menu semantics). */
+export function HeaderPopoverButton({
+  label,
+  icon,
+  className = "",
+  children,
+}: {
+  label: string;
+  icon: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  const anchor = useAnchor();
+  return (
+    <div ref={anchor} className="cm-hdr-pop-anchor">
+      <Popover.Root>
+        <Popover.Trigger className={triggerClass(className)} title={label} aria-label={label}>
+          {icon}
+        </Popover.Trigger>
+        <Popover.Portal container={anchor}>
+          <Popover.Positioner side="bottom" align="end" sideOffset={8} className="cm-hdr-pop-positioner">
+            <Popover.Popup className="cm-hdr-pop" aria-label={label}>
+              {children}
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+    </div>
   );
 }
 
@@ -100,12 +103,14 @@ export function SessionTaskList({ tasks }: { tasks: SessionTask[] }) {
   return (
     <>
       <div className="cm-hdr-pop-head">Session tasks</div>
-      {tasks.map((task) => (
-        <div key={task.id} className={`cm-hdr-task is-${task.state}`}>
-          <span className="cm-hdr-task-mark" aria-hidden="true" />
-          <span>{task.label}</span>
-        </div>
-      ))}
+      <ul className="cm-hdr-task-list">
+        {tasks.map((task) => (
+          <li key={task.id} className={`cm-hdr-task is-${task.state}`}>
+            <span className="cm-hdr-task-mark" aria-hidden="true" />
+            <span>{task.label}</span>
+          </li>
+        ))}
+      </ul>
     </>
   );
 }

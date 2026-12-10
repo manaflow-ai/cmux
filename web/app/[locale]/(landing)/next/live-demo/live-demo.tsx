@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { navigateBrowserTab } from "./browser-nav";
 import { ChiefPane, INITIAL_CHIEF_ITEMS, type ChiefItem } from "./chief-pane";
@@ -344,6 +345,7 @@ type DemoWindowStageProps = {
 };
 
 function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
+  const tTry = useTranslations("next.tryInCmux");
   return (
     <div
       ref={stageRef}
@@ -429,7 +431,7 @@ function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
               )}
               {p.isChief && p.chiefTryText !== null && (
                 <TryInCmuxCard
-                  detail="This window is a preview. In cmux, Chief answers and starts agents for you."
+                  detail={tTry("chief")}
                   onDismiss={p.onDismissTry}
                 />
               )}
@@ -647,6 +649,8 @@ export function LiveDemo({ label }: { label: string }) {
 
   const seedStateForChapter = useCallback((chapterIdx: number) => {
     clearTimeout(chiefReplyTimerRef.current);
+    // A visitor's pending "try it in cmux" card belongs to the old state, not the fresh tour.
+    setTryPrompt(null);
     setTourNewTabInput(null);
     setTourOmnibarOpen(false);
     setTourOmnibarInput(null);
@@ -1093,13 +1097,13 @@ export function LiveDemo({ label }: { label: string }) {
       const target = [...back].reverse().find(exists);
       if (!target) return;
       setWsHistory({ back: back.slice(0, back.lastIndexOf(target)), forward: [activeId, ...forward] });
-      setActiveId(target);
+      openWorkspace(target);
       return;
     }
     const target = forward.find(exists);
     if (!target) return;
     setWsHistory({ back: [...back, activeId], forward: forward.slice(forward.indexOf(target) + 1) });
-    setActiveId(target);
+    openWorkspace(target);
   };
 
   const reorderWorkspace = (id: string, beforeId: string | null) => {
@@ -1160,6 +1164,15 @@ export function LiveDemo({ label }: { label: string }) {
     setModelPickerPaneId(null);
     setPaletteQuery(null);
     visitWorkspace(id);
+    openWorkspace(id);
+  };
+
+  /**
+   * Makes `id` the active workspace with its own state: the pane to focus, its model and
+   * reasoning, and its read dot. The sidebar and Back/Forward both use it; history is theirs.
+   */
+  function openWorkspace(id: string) {
+    setActiveId(id);
     const targetWs = workspaces.find((w) => w.id === id);
     // An unread dot is a terminal's notification: its pane keeps the white
     // attention ring until it is focused, so land on the chat beside it.
@@ -1173,7 +1186,7 @@ export function LiveDemo({ label }: { label: string }) {
     // Blue dots are unread indicators. One whose terminal can show the ring stays until that pane is
     // focused; any other is read on opening. Persistent workspace colors stay either way.
     if (!ringPane) markWorkspaceRead(id);
-  };
+  }
 
   const { drag: effectiveDrag, target: effectiveDropTarget } = pickDrag(activeDrag, dropTarget, tourDrag);
 

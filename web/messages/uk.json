@@ -238,7 +238,8 @@
     "changelog": "Журнал змін",
     "community": "Спільнота",
     "jobs": "Вакансії",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "класична документація"
   },
   "footer": {
     "product": "Продукт",
@@ -3824,6 +3825,22 @@
         }
       },
       "ctaTitle": "Ваші агенти заслуговують на кращий дім."
+    },
+    "tryInCmux": {
+      "title": "Спробуйте це по-справжньому в cmux",
+      "download": "Завантажити для Mac",
+      "notNow": "Не зараз",
+      "chief": "Це вікно — попередній перегляд. У cmux Chief відповідає й запускає агентів за вас.",
+      "agent": "Це вікно — попередній перегляд. У cmux агент бере це завдання й починає роботу.",
+      "unknownTitle": "Відкрити {url} у cmux",
+      "unknownDetail": "У цьому попередньому перегляді лише кілька сторінок. У cmux кожна вкладка — справжній Chromium з вашими входами й розширеннями.",
+      "trail": {
+        "browserUse": "У cmux агенти проходять такими сторінками за допомогою Browser Use.",
+        "bookmarks": "Закладки, історія та входи переходять із вами в cmux.",
+        "extensions": "Ваші розширення Chrome працюють у вкладках браузера cmux.",
+        "profiles": "Кожен профіль браузера зберігає власні входи в cmux.",
+        "menu": "Повне меню Chromium є в cmux."
+      }
     }
   },
   "languageSwitcher": {
@@ -3883,7 +3900,10 @@
     "subtext": "Натисніть <link>тут</link>, якщо завантаження не почалося."
   },
   "testimonialSubtitles": {
-    "steipete": "Творець OpenClaw. Засновник PSPDFKit."
+    "steipete": "Творець OpenClaw. Засновник PSPDFKit.",
+    "mitchellh": "Творець Ghostty і засновник HashiCorp",
+    "schrockn": "Творець Dagster. Співавтор GraphQL.",
+    "egrefen": "Директор із досліджень у Google DeepMind"
   },
   "brandAssets": {
     "metaTitle": "Брендові матеріали",

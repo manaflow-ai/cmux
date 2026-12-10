@@ -1708,7 +1708,8 @@
     "community": "コミュニティ",
     "jobs": "採用情報",
     "pricing": "料金",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "クラシック ドキュメント"
   },
   "footer": {
     "product": "プロダクト",
@@ -5284,6 +5285,22 @@
         }
       },
       "ctaTitle": "エージェントに、もっといい居場所を。"
+    },
+    "tryInCmux": {
+      "title": "cmux で実際に試す",
+      "download": "Mac 版をダウンロード",
+      "notNow": "今はしない",
+      "chief": "このウィンドウはプレビューです。cmux では Chief が応答し、エージェントを起動します。",
+      "agent": "このウィンドウはプレビューです。cmux ではエージェントがこれを引き受けて作業を始めます。",
+      "unknownTitle": "{url} を cmux で開く",
+      "unknownDetail": "このプレビューにはいくつかのページしかありません。cmux ではすべてのタブが本物の Chromium で、ログインや拡張機能もそのまま使えます。",
+      "trail": {
+        "browserUse": "cmux では Browser Use でエージェントがこのようなページを操作します。",
+        "bookmarks": "ブックマーク、履歴、ログインは cmux にそのまま引き継がれます。",
+        "extensions": "Chrome 拡張機能は cmux のブラウザタブで動作します。",
+        "profiles": "cmux ではブラウザプロファイルごとにログインが保持されます。",
+        "menu": "Chromium のすべてのメニューは cmux にあります。"
+      }
     }
   },
   "languageSwitcher": {
@@ -5343,7 +5360,10 @@
     "subtext": "ダウンロードが始まらない場合は<link>こちら</link>をクリックしてください。"
   },
   "testimonialSubtitles": {
-    "steipete": "OpenClaw の開発者。PSPDFKit の創業者。"
+    "steipete": "OpenClaw の開発者。PSPDFKit の創業者。",
+    "mitchellh": "Ghostty の開発者、HashiCorp の創業者",
+    "schrockn": "Dagster の開発者。GraphQL の共同開発者。",
+    "egrefen": "Google DeepMind リサーチディレクター"
   },
   "brandAssets": {
     "metaTitle": "ブランドアセット",

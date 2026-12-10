@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useTranslations } from "next-intl";
 import { GitHubMark, XMark } from "./brand-marks";
 import { GitHubPrPage, GitHubPullsPage } from "./browser-pages-github";
 import { XHomePage } from "./browser-pages-x";
@@ -8,6 +9,9 @@ import { PackIcon, TOOLBAR_GLYPH } from "./browser-toolbar-icons";
 import { Globe, Plus } from "./icons";
 import type { BrowserTabKind } from "./interactive-data";
 import { TryInCmuxCard } from "./try-in-cmux";
+
+/** The browser toolbar's controls that only the real app has: each one's note in the card. */
+type TrailNote = "browserUse" | "bookmarks" | "extensions" | "profiles" | "menu";
 
 /** A live browser tab's navigation (the hero window); scenes leave it out. */
 export type BrowserNav = {
@@ -48,16 +52,21 @@ function Omnibar({ url, onNavigate }: { url: string; onNavigate?: (input: string
 
   if (!onNavigate || !editing) {
     return (
-      <span
-        className={`cm-omni-url${onNavigate ? " is-editable" : ""}`}
-        onClick={() => {
-          if (!onNavigate) return;
-          setValue(url);
-          setEditing(true);
-        }}
-      >
-        {url}
-      </span>
+      onNavigate ? (
+        // A real button, so a keyboard can start editing the address too.
+        <button
+          type="button"
+          className="cm-omni-url is-editable"
+          onClick={() => {
+            setValue(url);
+            setEditing(true);
+          }}
+        >
+          {url}
+        </button>
+      ) : (
+        <span className="cm-omni-url">{url}</span>
+      )
     );
   }
   return (
@@ -92,7 +101,7 @@ function BrowserToolbar({
   url: string;
   nav?: BrowserNav;
   onReload: () => void;
-  onTrail: (what: string) => void;
+  onTrail: (what: TrailNote) => void;
 }) {
   return (
     <div className="cm-browser-bar">
@@ -130,7 +139,7 @@ function BrowserToolbar({
             type="button"
             className="cm-bar-btn cm-omni-btn"
             aria-label="Computer Use"
-            onClick={() => onTrail("Agents click through pages like this one with Browser Use in cmux.")}
+            onClick={() => onTrail("browserUse")}
           >
             <PackIcon name="annotate" size={19.5} />
           </button>
@@ -138,7 +147,7 @@ function BrowserToolbar({
             type="button"
             className="cm-bar-btn cm-omni-btn"
             aria-label="Bookmark page"
-            onClick={() => onTrail("Bookmarks, history and logins come with you in cmux.")}
+            onClick={() => onTrail("bookmarks")}
           >
             <PackIcon name="star" size={28} />
           </button>
@@ -150,7 +159,7 @@ function BrowserToolbar({
           type="button"
           className="cm-bar-btn"
           aria-label="Extensions"
-          onClick={() => onTrail("Your Chrome extensions run in cmux's browser tabs.")}
+          onClick={() => onTrail("extensions")}
         >
           <PackIcon name="extensions" size={28} />
         </button>
@@ -158,7 +167,7 @@ function BrowserToolbar({
           type="button"
           className="cm-bar-btn cm-profile-btn"
           aria-label="Browser profile"
-          onClick={() => onTrail("Each browser profile keeps its own logins in cmux.")}
+          onClick={() => onTrail("profiles")}
         >
           <span className="cm-profile-badge">D</span>
         </button>
@@ -166,7 +175,7 @@ function BrowserToolbar({
           type="button"
           className="cm-bar-btn"
           aria-label="Browser menu"
-          onClick={() => onTrail("The full Chromium menu is in cmux.")}
+          onClick={() => onTrail("menu")}
         >
           <PackIcon name="more" size={TOOLBAR_GLYPH} />
         </button>
@@ -196,7 +205,8 @@ export function BrowserPane({
 }: Props) {
   const url = page ? page.url : (nav?.unknownUrl ?? PAGE_URL[activeTab]);
   const [reloadKey, setReloadKey] = useState(0);
-  const [trailNote, setTrailNote] = useState<string | null>(null);
+  const [trailNote, setTrailNote] = useState<TrailNote | null>(null);
+  const tTry = useTranslations("next.tryInCmux");
 
   const content = (
     <>
@@ -264,8 +274,8 @@ export function BrowserPane({
           <div className="cm-browser-unknown">
             <TryInCmuxCard
               placement="center"
-              title={`Open ${nav.unknownUrl} in cmux`}
-              detail="This preview has a few pages. In cmux every tab is real Chromium, with your logins and extensions."
+              title={tTry("unknownTitle", { url: nav.unknownUrl })}
+              detail={tTry("unknownDetail")}
             />
           </div>
         ) : (
@@ -277,8 +287,7 @@ export function BrowserPane({
           <div className="cm-browser-unknown is-overlay">
             <TryInCmuxCard
               placement="center"
-              title="Try this for real in cmux"
-              detail={trailNote}
+              detail={tTry(`trail.${trailNote}`)}
               onDismiss={() => setTrailNote(null)}
             />
           </div>

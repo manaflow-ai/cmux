@@ -238,7 +238,8 @@
     "changelog": "Endringslogg",
     "community": "Fellesskap",
     "jobs": "Ledige stillinger",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "klassisk dokumentasjon"
   },
   "footer": {
     "product": "Produkt",
@@ -3751,6 +3752,22 @@
         }
       },
       "ctaTitle": "Agentene dine fortjener et bedre hjem."
+    },
+    "tryInCmux": {
+      "title": "Prøv dette på ekte i cmux",
+      "download": "Last ned for Mac",
+      "notNow": "Ikke nå",
+      "chief": "Dette vinduet er en forhåndsvisning. I cmux svarer Chief og starter agenter for deg.",
+      "agent": "Dette vinduet er en forhåndsvisning. I cmux tar en agent dette og begynner å jobbe.",
+      "unknownTitle": "Åpne {url} i cmux",
+      "unknownDetail": "Denne forhåndsvisningen har bare noen få sider. I cmux er hver fane ekte Chromium, med innlogginger og utvidelser.",
+      "trail": {
+        "browserUse": "Agenter klikker seg gjennom sider som denne med Browser Use i cmux.",
+        "bookmarks": "Bokmerker, historikk og innlogginger følger med deg i cmux.",
+        "extensions": "Chrome-utvidelsene dine kjører i nettleserfanene i cmux.",
+        "profiles": "Hver nettleserprofil beholder sine egne innlogginger i cmux.",
+        "menu": "Hele Chromium-menyen finnes i cmux."
+      }
     }
   },
   "languageSwitcher": {
@@ -3810,7 +3827,10 @@
     "subtext": "Klikk <link>her</link> hvis nedlastingen ikke har startet."
   },
   "testimonialSubtitles": {
-    "steipete": "Skaperen av OpenClaw. Grunnlegger av PSPDFKit."
+    "steipete": "Skaperen av OpenClaw. Grunnlegger av PSPDFKit.",
+    "mitchellh": "Skaperen av Ghostty og grunnlegger av HashiCorp",
+    "schrockn": "Skaperen av Dagster. Medskaper av GraphQL.",
+    "egrefen": "Forskningsdirektør i Google DeepMind"
   },
   "brandAssets": {
     "metaTitle": "Merkeressurser",

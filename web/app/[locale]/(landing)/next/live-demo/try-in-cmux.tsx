@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { useTranslations } from "next-intl";
 import { CMUX_NEXT_DOWNLOAD_PATH } from "@/app/lib/nightly-downloads";
 
 function AppleGlyph() {
@@ -18,7 +19,7 @@ function AppleGlyph() {
  * in its positioned parent: above a composer, or centered on a page.
  */
 export function TryInCmuxCard({
-  title = "Try this for real in cmux",
+  title,
   detail,
   placement = "above-composer",
   onDismiss,
@@ -28,7 +29,22 @@ export function TryInCmuxCard({
   placement?: "above-composer" | "pane-bottom" | "center";
   onDismiss?: () => void;
 }) {
+  const t = useTranslations("next.tryInCmux");
+  const heading = title ?? t("title");
   const cardRef = useRef<HTMLDivElement>(null);
+  // The control that had focus when the card appeared (the composer a visitor typed in): a
+  // dismissal that removes a focused card button hands focus back there.
+  const openerRef = useRef<Element | null>(null);
+  useEffect(() => {
+    openerRef.current = document.activeElement;
+  }, []);
+  const dismiss = () => {
+    if (!onDismiss) return;
+    const hadFocus = cardRef.current?.contains(document.activeElement) ?? false;
+    onDismiss();
+    const opener = openerRef.current;
+    if (hadFocus && opener instanceof HTMLElement && opener.isConnected) opener.focus();
+  };
 
   // Click elsewhere or Escape to dismiss, like the app's popovers.
   useEffect(() => {
@@ -53,22 +69,23 @@ export function TryInCmuxCard({
     <div
       ref={cardRef}
       className={`cm-try-card is-${placement}`}
-      role="dialog"
-      aria-label={title}
+      // A non-modal note beside the preview, not a dialog: it never takes focus or traps it.
+      role="region"
+      aria-label={heading}
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div className="cm-try-text">
-        <span className="cm-try-title">{title}</span>
+        <span className="cm-try-title">{heading}</span>
         {detail && <span className="cm-try-detail">{detail}</span>}
       </div>
       <div className="cm-try-actions">
         <a className="cm-try-download" href={CMUX_NEXT_DOWNLOAD_PATH}>
           <AppleGlyph />
-          Download for Mac
+          {t("download")}
         </a>
         {onDismiss && (
-          <button type="button" className="cm-try-dismiss" onClick={onDismiss}>
-            Not now
+          <button type="button" className="cm-try-dismiss" onClick={dismiss}>
+            {t("notNow")}
           </button>
         )}
       </div>

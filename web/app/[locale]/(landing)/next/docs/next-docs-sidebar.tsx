@@ -1,9 +1,10 @@
 "use client";
 
+import { useEffect, useSyncExternalStore } from "react";
 import { useTranslations } from "next-intl";
 import { Link, usePathname } from "@/i18n/navigation";
 import { DocsToc, useDocsHeadings } from "@/app/[locale]/components/docs-toc";
-import { useMobileDrawer, MobileDrawerOverlay } from "@/app/[locale]/components/mobile-drawer";
+import { useMobileDrawer } from "@/app/[locale]/components/mobile-drawer";
 
 /** One sidebar link, already resolved to its /next/docs href. */
 export interface NextDocsSidebarLink {
@@ -19,6 +20,24 @@ export interface NextDocsSidebarSection {
 
 /** Header height (h-12) plus its 1px bottom border, as in the classic docs (docs-nav.tsx). */
 const HEADER_OFFSET = "top-[49px]";
+
+/** Tailwind's `lg`: from here the sidebar is pinned beside the page instead of a drawer. */
+const DESKTOP_QUERY = "(min-width: 1024px)";
+
+function subscribeDesktop(onChange: () => void) {
+  const mq = window.matchMedia(DESKTOP_QUERY);
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
+
+/** Whether the window is at the pinned-sidebar width; null on the server. */
+function useIsDesktop(): boolean | null {
+  return useSyncExternalStore(
+    subscribeDesktop,
+    () => window.matchMedia(DESKTOP_QUERY).matches,
+    () => null,
+  );
+}
 
 function SectionList({
   sections,
@@ -75,7 +94,20 @@ export function NextDocsNav({
   children: React.ReactNode;
   footer?: React.ReactNode;
 }) {
-  const { open, toggle, close, drawerRef, buttonRef } = useMobileDrawer();
+  const { open, setOpen, toggle, close, drawerRef, buttonRef } = useMobileDrawer();
+  const desktop = useIsDesktop();
+  // Growing past the drawer width closes it, so its focus trap and scroll lock let go.
+  useEffect(() => subscribeDesktop(() => {
+    if (window.matchMedia(DESKTOP_QUERY).matches) setOpen(false);
+  }), [setOpen]);
+  // The drawer locks the page behind it at every drawer width (the shared hook stops at 940px).
+  useEffect(() => {
+    if (!open || desktop !== false) return;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [open, desktop]);
   const { contentRef, headings, activeId, setActiveId } = useDocsHeadings();
   const tu = useTranslations("docs.ui");
   const pathname = usePathname().replace(/\/+$/, "");
@@ -111,13 +143,19 @@ export function NextDocsNav({
         </div>
       </div>
 
-      <MobileDrawerOverlay open={open} onClose={close} />
+      {/* The overlay covers the page for the drawer's whole width range (below lg), so a click
+          outside always closes it. */}
+      {open && (
+        <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" aria-hidden="true" onClick={close} />
+      )}
 
       <aside
         ref={drawerRef}
         id="next-docs-sidebar"
         role="navigation"
         aria-label={tu("navigation")}
+        // A closed drawer is off screen: keep its links out of the Tab order.
+        inert={desktop === false && !open}
         className={`fixed bottom-0 left-0 top-0 z-50 w-[16.5rem] overflow-y-auto overscroll-contain border-r border-border bg-background px-5 pb-8 pt-5 transition-transform lg:top-[49px] lg:z-20 lg:translate-x-0 lg:border-r-0 ${
           open ? "translate-x-0" : "-translate-x-full"
         }`}

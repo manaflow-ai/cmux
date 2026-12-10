@@ -181,6 +181,22 @@
   cursor: text;
 }
 
+/* The address is a button until clicked: look like the plain address text. */
+.cmux-demo button.cm-omni-url {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.cmux-demo button.cm-omni-url:focus-visible {
+  outline: 2px solid rgba(64, 140, 255, 0.8);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 .cmux-demo input.cm-omni-url.cm-omni-input {
   height: 30px;
   border: 0;
@@ -203,7 +219,7 @@
 }
 
 /* Chat pane header popovers (pane-menus.tsx) */
-.cmux-demo .cm-tabbar:has(.cm-hdr-pop) {
+.cmux-demo .cm-tabbar:has(.cm-hdr-pop-positioner) {
   z-index: 30;
   overflow: visible;
 }
@@ -213,11 +229,26 @@
   display: flex;
 }
 
-.cmux-demo .cm-hdr-pop {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: -4px;
+/* Base UI places the positioner; the popup is just the panel. */
+.cmux-demo .cm-hdr-pop-positioner {
   z-index: 30;
+  outline: none;
+}
+
+/* An open header popup lights its button like .cm-subbar-btn.lit. */
+.cmux-demo .cm-subbar-btn.cm-hdr-trigger[data-popup-open] {
+  color: #d6d9e0;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.cmux-demo .cm-hdr-task-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cmux-demo .cm-hdr-pop {
+  outline: none;
   min-width: 210px;
   padding: 5px;
   border-radius: 11px;
@@ -255,12 +286,13 @@
   cursor: pointer;
 }
 
-.cmux-demo .cm-hdr-pop-item:hover:not(:disabled) {
+.cmux-demo .cm-hdr-pop-item[data-highlighted],
+.cmux-demo .cm-hdr-pop-item:hover:not([data-disabled]) {
   background: #2f6fe0;
   color: #fff;
 }
 
-.cmux-demo .cm-hdr-pop-item:disabled {
+.cmux-demo .cm-hdr-pop-item[data-disabled] {
   opacity: 0.4;
   cursor: default;
 }
@@ -270,7 +302,8 @@
   color: rgba(238, 240, 243, 0.5);
 }
 
-.cmux-demo .cm-hdr-pop-item:hover:not(:disabled) .cm-hdr-pop-kbd {
+.cmux-demo .cm-hdr-pop-item[data-highlighted] .cm-hdr-pop-kbd,
+.cmux-demo .cm-hdr-pop-item:hover:not([data-disabled]) .cm-hdr-pop-kbd {
   color: rgba(255, 255, 255, 0.8);
 }
 
@@ -314,7 +347,8 @@
 /* The lifted card, like the app's (DragLiftView): the row as it is, on a
    solid fill, with the popover shadow. No scale; the shadow fades as it lands. */
 .cmux-demo .cm-sb-list .cm-sb-row[data-ws-row] {
-  touch-action: none;
+  /* A vertical swipe still scrolls the list; touch never starts a reorder. */
+  touch-action: pan-y;
   transition: box-shadow 200ms ease-out, background-color 200ms ease-out;
 }
 
@@ -342,6 +376,18 @@
   display: inline-flex;
 }
 
+/* Base UI places the positioner; inside it the panel is in normal flow. */
+.cmux-demo .cm-nt-pop-positioner {
+  z-index: 40;
+  outline: none;
+}
+
+.cmux-demo .cm-nt-pop-positioner > .cm-nt-pop {
+  position: static;
+  outline: none;
+}
+
+.cmux-demo .cm-nt-pick[data-popup-open],
 .cmux-demo .cm-nt-pick.is-open {
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
@@ -528,6 +574,7 @@
 }
 
 .cmux-demo .cm-nt-menu-row:hover,
+.cmux-demo .cm-nt-menu-row[data-highlighted],
 .cmux-demo .cm-nt-menu-row:focus-visible {
   outline: none;
   background: rgba(255, 255, 255, 0.09);
