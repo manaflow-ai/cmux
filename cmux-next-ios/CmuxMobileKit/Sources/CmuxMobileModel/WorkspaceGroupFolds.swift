@@ -8,33 +8,78 @@ import Foundation
 /// The classic app's rule (`MobileWorkspaceGroupCollapseStore`): the first time this phone sees a
 /// group, it takes the fold the Mac reports and keeps it. After that the fold is whatever this
 /// phone last chose. The map is keyed by Mac and group id, and it survives relaunches.
+///
+/// The app keeps a row per group in the workspace memory database (`WorkspaceMemoryDatabase`),
+/// read once when the store is made and written a row at a time off the main thread. It was one
+/// dictionary in `UserDefaults`, written whole each time the phone saw a group for the first time,
+/// and it grows with every group of every Mac (Aziz, 2026-12-07: what grows with the workspace
+/// list is never written to the preferences). The map here is what the list reads, so a fold
+/// shows at once and never waits on the disk.
 public final class WorkspaceGroupFolds: @unchecked Sendable {
+    public typealias Fold = (macID: String, groupID: String, collapsed: Bool)
+
     private let lock = NSLock()
-    private let write: ([String: Bool]) -> Void
+    private let write: ([Fold]) -> Void
+    private let forgetAll: () -> Void
     private var map: [String: Bool]
 
-    public init(load: () -> [String: Bool], save: @escaping ([String: Bool]) -> Void) {
+    /// `save`: keeps the folds that changed, a row each.
+    public init(load: () -> [String: Bool], save: @escaping ([Fold]) -> Void, forget: @escaping () -> Void = {}) {
         map = load()
         write = save
+        forgetAll = forget
     }
 
-    /// Backed by `defaults` under `key`.
-    public convenience init(defaults: UserDefaults, key: String = "cmuxMobile.workspaceGroupFolds.v1") {
+    /// The key builds before the database kept the whole map under, in `UserDefaults`.
+    public static let olderKey = "cmuxMobile.workspaceGroupFolds.v1"
+
+    /// A DEBUG launch argument: start with no saved folds (UI tests). The launch still keeps its
+    /// own taps for the next one.
+    public static let freshArgument = "-cmux-mobile-fresh-group-folds"
+
+    /// Backed by `database`. `older`: where an older build kept the map; it is added to the
+    /// database where the database has no fold for the group, then removed from there.
+    public convenience init(database: WorkspaceMemoryDatabase, olderIn older: UserDefaults? = nil) {
         self.init(
-            load: { defaults.dictionary(forKey: key) as? [String: Bool] ?? [:] },
-            save: { defaults.set($0, forKey: key) }
-        )
+            load: { () -> [String: Bool] in
+                if let older, older.object(forKey: Self.olderKey) != nil {
+                    let kept = (older.dictionary(forKey: Self.olderKey) as? [String: Bool] ?? [:]).compactMap(Self.fold)
+                    if kept.isEmpty || database.addGroupFolds(kept) { older.removeObject(forKey: Self.olderKey) }
+                }
+                return database.groupFolds()
+            },
+            save: { database.setGroupFolds($0) },
+            forget: { database.forgetGroupFolds() })
     }
 
     /// The app's store: survives relaunches.
-    public static let standard = WorkspaceGroupFolds(defaults: .standard)
+    public static let standard: WorkspaceGroupFolds = {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains(freshArgument) { WorkspaceMemoryDatabase.standard.forgetGroupFolds() }
+        #endif
+        return WorkspaceGroupFolds(database: .standard, olderIn: .standard)
+    }()
 
     /// A fresh store that forgets everything at deinit (tests, previews, demos).
     public static func inMemory(_ initial: [String: Bool] = [:]) -> WorkspaceGroupFolds {
         WorkspaceGroupFolds(load: { initial }, save: { _ in })
     }
 
+    /// Every fold goes (the account was deleted: its Macs' groups with it).
+    public func forget() {
+        lock.withLock {
+            map = [:]
+            forgetAll()
+        }
+    }
+
     static func key(macID: String, groupID: String) -> String { "\(macID)/\(groupID)" }
+
+    /// A key of the older map back into its Mac and group. A Mac id has no "/", a group id may.
+    static func fold(_ entry: (key: String, value: Bool)) -> Fold? {
+        guard let slash = entry.key.firstIndex(of: "/") else { return nil }
+        return (String(entry.key[..<slash]), String(entry.key[entry.key.index(after: slash)...]), entry.value)
+    }
 
     /// This phone's fold of the group, or nil when the phone has not seen it yet.
     public func isCollapsed(macID: String, groupID: String) -> Bool? {
@@ -49,7 +94,7 @@ public final class WorkspaceGroupFolds: @unchecked Sendable {
         return lock.withLock {
             guard map[key] != collapsed else { return false }
             map[key] = collapsed
-            write(map)
+            write([(macID, groupID, collapsed)])
             return true
         }
     }
@@ -69,13 +114,13 @@ public final class WorkspaceGroupFolds: @unchecked Sendable {
     func apply(to rows: inout [Workspace]) -> Bool {
         lock.withLock {
             var changed = false
-            var learned = false
+            var learned: [Fold] = []
             for index in rows.indices {
                 guard let group = rows[index].group, !group.id.hasPrefix("pending-") else { continue }
                 let key = Self.key(macID: rows[index].macID, groupID: group.id)
                 guard let local = map[key] else {
                     map[key] = group.isCollapsed
-                    learned = true
+                    learned.append((rows[index].macID, group.id, group.isCollapsed))
                     continue
                 }
                 if group.isCollapsed != local {
@@ -83,7 +128,7 @@ public final class WorkspaceGroupFolds: @unchecked Sendable {
                     changed = true
                 }
             }
-            if learned { write(map) }
+            if !learned.isEmpty { write(learned) }
             return changed
         }
     }

@@ -42,15 +42,15 @@ LIGHT_NIGHTLY_JOBS = ("resolve-nightly-cmux-tui-client", "resolve-nightly-ghostt
 CMUX_LINUX_JOBS = ("prepare-nightly-variant-primary", "prepare-nightly-variant")
 CMUX_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}"
 # RFD 0021 route by need: the essential ones take the nightly's reserved label on attempt 1 (no PR job can ask
-# for it, tests/test_ci_nightly_labels_reserved.py) and cmux-linux on a rerun or loop retry.
+# for it, tests/test_ci_nightly_labels_reserved.py) and the nightly-only cmux-need-secret-nightly on a rerun or loop retry.
 NIGHTLY_PINNED_JOBS = ("resolve-nightly-cmux-tui-client", "prepare-nightly-variant-primary", "prepare-nightly-variant",
                        "published-build")
-NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}"
+NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || 'cmux-need-secret-nightly' }}"
 # The pinned ones that hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917, tests/test_gh_budget_wait.py):
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
-NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
 
 # A runs-on term that can put a nightly job on our own fleet: the owned nightly slot or side lane, the cmux-linux
 # pool, or a picker's owned output (pick-nightly-build-runner, pick-nightly-sign-runner).
@@ -72,7 +72,7 @@ PUBLICATION_POOL_JOBS = (
     "close-nightly-failure-issue",
 )
 
-SINGLE_HOST = re.compile(r"cmux22|glaeda-runner-[a-z0-9][a-z0-9-]*", re.IGNORECASE)
+SINGLE_HOST = re.compile(r"cmux82|glaeda-runner-[a-z0-9][a-z0-9-]*", re.IGNORECASE)
 OLD_NIGHTLY_RUNNER = re.compile(r"CI_NIGHTLY_(?:NEXT_)?TRUSTED_(?:POOL|RUNNER)")
 # The cmux-tui nightly calls the shared package builder, which keeps its own
 # fallbacks for other callers; the nightly must override every runner input.
@@ -135,11 +135,11 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         for name in NIGHTLY_PINNED_JOBS:
             expression = parse_expression(runs_on_text(jobs[name], name).removeprefix("${{").removesuffix("}}"))
             # A job holding the CI pool tokens retries on the nightly-only minis, never the shared cmux-linux pool.
-            retry_pool = "glaeda-nightly-only-m4pro" if name in NIGHTLY_PINNED_CREDENTIALED_JOBS else "cmux-linux"
+            retry_pool = "glaeda-nightly-only-m4pro" if name in NIGHTLY_PINNED_CREDENTIALED_JOBS else "cmux-need-secret-nightly"
             for event, attempt, retry, expected in (
-                ("push", 1, "", "cmux-gcp-nightly-x64"),
-                ("schedule", 1, "", "cmux-gcp-nightly-x64"),
-                ("workflow_dispatch", 1, "", "cmux-gcp-nightly-x64"),
+                ("push", 1, "", "cmux-need-xl"),
+                ("schedule", 1, "", "cmux-need-xl"),
+                ("workflow_dispatch", 1, "", "cmux-need-xl"),
                 ("push", 2, "", retry_pool),
                 ("workflow_dispatch", 1, "1", retry_pool),
                 ("workflow_dispatch", 1, "2", retry_pool),
@@ -197,21 +197,21 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         self.assertEqual(failures, [], "nightly workflows must not use the retired dedicated runner tuple")
 
     def test_nightlies_skip_the_benchmark_mini(self) -> None:
-        """cmux11s is the dedicated benchmark mini (since 2026-10-20, a153).
+        """cmux71s is the dedicated benchmark mini (since 2026-10-20, a153).
 
         Its runners are off and must stay idle, so no nightly job may name it or
         any pool it carries: the std PR/side/session pools and the shared
         side-lane or daemon variables (which an operator may point at a std
-        pool). Nightly macOS work uses only the cmux15 trusted tuple or the
-        light side lane (light-class minis; cmux11s is std class).
+        pool). Nightly macOS work uses only the signer Mac's trusted tuple or the
+        light side lane (light-class minis; cmux71s is std class).
         """
-        forbidden = re.compile(r"cmux11s|vars\.(CI_NEXT_DAEMON_POOL|CI_NEXT_PROMOTE_POOL|CI_PIN_DAEMON_POOL)\b")
+        forbidden = re.compile(r"cmux71s|vars\.(CI_NEXT_DAEMON_POOL|CI_NEXT_PROMOTE_POOL|CI_PIN_DAEMON_POOL)\b")
         failures = []
         for path in nightly_workflows():
             for number, line in code_lines(path):
                 if forbidden.search(line):
                     failures.append(f"{path.name}:{number}: {line.strip()}")
-        self.assertEqual(failures, [], "nightly jobs must never reach the benchmark mini cmux11s")
+        self.assertEqual(failures, [], "nightly jobs must never reach the benchmark mini cmux71s")
 
     def test_native_nightlies_follow_owned_pool_then_our_nightly_builders(self) -> None:
         text = nightly_expand((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"))
@@ -314,8 +314,9 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                 self.assertTrue(labels)
                 for label in labels:
                     self.assertIsInstance(label, str, f"{name} can take an unread label {label!r}")
-                    # The nightly's reserved label (RFD 0021) is our own GCP pool, never Blacksmith.
-                    pinned = {"cmux-gcp-nightly-x64"} if name in NIGHTLY_PINNED_JOBS else set()
+                    # The nightly's reserved label (RFD 0021) is our own GCP pool, never Blacksmith; a rerun takes the
+                    # nightly-only cmux-need-secret-nightly (our owned scaler), never the shared cmux-linux.
+                    pinned = {"cmux-need-xl", "cmux-need-secret-nightly"} if name in NIGHTLY_PINNED_JOBS else set()
                     self.assertTrue(label in {"ubuntu-24.04", "cmux-linux"} | owned | one_mini | pinned,
                                     f"{name} can take {label!r}")
                 held = workflow_jobs.secret_names(jobs[name])
@@ -461,7 +462,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         A push whose own request was cancelled by the next push, or whose
         request waited on a stalled pool, asked for nothing. The tick closes
         that gap from events and every 30 minutes (the dedicated builder is
-        cmux22, plans/cmux-next/nightly-builder-DESIGN.md). It starts when a
+        a light mini, plans/cmux-next/nightly-builder-DESIGN.md). It starts when a
         cmux-next or cmux-tui artifacts push run on feat-cmux-next completes,
         whatever its conclusion, and can be started by hand. GitHub runs
         `workflow_run` only from the default branch, so the file must exist

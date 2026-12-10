@@ -166,6 +166,16 @@ impl ConfigStore {
         if self.state.file_problem.is_some() || Ledger::read(&dir).has(ID) {
             return;
         }
+        // No file of the person's own (none yet, or a classic seed): nothing was turned off in it, so the run is
+        // recorded without the config lock. The lock file goes beside the settings file and creates its folder,
+        // and before the first save that folder does not exist: a new install must not get one from this run
+        // (idle_wakeups::cmux_next_daemon_idle_ignores_writes_below_a_missing_settings_folder, red from #75973).
+        if !self.config_path.is_file() {
+            let mut ledger = Ledger::read(&dir);
+            ledger.record(ID.to_string(), false, now_secs());
+            let _ = ledger.write(&dir);
+            return;
+        }
         let Some(_lock) = lock_config(&self.config_path) else { return };
         self.reload();
         let mut ledger = Ledger::read(&dir);

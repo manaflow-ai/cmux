@@ -93,15 +93,15 @@ const POSITION_MOVE_STATEMENTS: u64 = 2;
 /// `workspaces.position`, rows written by table, and column reads by table (diagnostics for a
 /// difference in the SELECT count; not asserted).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Sql {
-    selects: u64,
+pub(super) struct Sql {
+    pub(super) selects: u64,
     position_writes: u64,
-    rows: BTreeMap<String, u64>,
+    pub(super) rows: BTreeMap<String, u64>,
     reads: BTreeMap<String, u64>,
 }
 
 impl Sql {
-    fn rows_written(&self) -> u64 {
+    pub(super) fn rows_written(&self) -> u64 {
         self.rows.values().sum()
     }
 
@@ -217,7 +217,7 @@ fn session_in_impl(mux: Arc<Mux>, workspaces: usize) -> Arc<Mux> {
 /// count proves "no statement is prepared for each workspace"; it does not prove "no statement
 /// runs for each workspace". The batch read of the state fields uses a plain `prepare`
 /// (`state/workspace_extras.rs`), so it is seen here.
-fn counted(mux: &Arc<Mux>, request: impl FnOnce()) -> Sql {
+pub(super) fn counted(mux: &Arc<Mux>, request: impl FnOnce()) -> Sql {
     let log = Arc::new(Mutex::new(Sql::default()));
     let (selects, rows) = (log.clone(), log.clone());
     let caller = std::thread::current().id();

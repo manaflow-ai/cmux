@@ -189,8 +189,9 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict, tag: 
     """A new chat here, in `folder`, its first turn waited for: its session, or "" after three tries."""
     session, so, se = "", "", ""
     for attempt in range(1, 4):
-        words = ["chat", "--on", "here", "--cwd", folder, "--name", f"move-latency-{tag}-{attempt}", "--mode",
-                 "bypassPermissions", "--prompt", PROMPT, "--wait", "--timeout", f"{SEND_S}s", "--json"]
+        mode = os.environ.get("CML_MODE", "bypassPermissions")
+        words = ["chat", "--on", "here", "--cwd", folder, "--name", f"move-latency-{os.getpid()}-{tag}-{attempt}",
+                 *(["--mode", mode] if mode else []), "--prompt", PROMPT, "--wait", "--timeout", f"{SEND_S}s", "--json"]
         if receipt.get("harness"):
             words += ["--harness", receipt["harness"]]
         t0 = time.monotonic()
@@ -323,6 +324,9 @@ def main() -> int:
     app = Path(args.app)
     began = time.monotonic()
     receipt: dict = {"runs": [], "prompt": PROMPT}
+    # CML_HARNESS: the harness its chats start on (codex, claude), with the Mac account's own login.
+    if os.environ.get("CML_HARNESS"):
+        receipt["harness"] = os.environ["CML_HARNESS"]
     with open(app / "Contents" / "Info.plist", "rb") as fh:
         info = plistlib.load(fh)
     receipt.update(build=info.get("CFBundleVersion"), commit=info.get("CMUXCommit"), bundle=info.get("CFBundleIdentifier"))
@@ -364,11 +368,17 @@ def main() -> int:
         receipt["machine_choice"] = "reused"
     else:
         t0 = time.monotonic()
-        code, so, se = run(cli, env, ["cloud", "new-machine", "--name", f"move-latency-{os.getpid()}", "--json"], 900)
+        # MOVE_TRIAL_RUN_ID (scripts/measure/move-trial.sh): the machine carries the run's id in its name and its id
+        # goes to MOVE_TRIAL_LEDGER at once, so the run's cleanup (or a later reaper) deletes it whatever ends the run.
+        prefix = f"{os.environ['MOVE_TRIAL_RUN_ID']}-" if os.environ.get("MOVE_TRIAL_RUN_ID") else "move-latency-"
+        code, so, se = run(cli, env, ["cloud", "new-machine", "--name", f"{prefix}{os.getpid()}", "--json"], 900)
         (out / "new-machine.json").write_text(f"exit {code}\n{so}\n--- stderr\n{se[-4000:]}\n")
         said = body_of(parsed(so))
         made = said.get("machine_id") or said.get("id")
         receipt["new_machine"] = {"exit": code, "ms": round((time.monotonic() - t0) * 1000), "machine": made}
+        if made and os.environ.get("MOVE_TRIAL_LEDGER"):
+            with open(os.environ["MOVE_TRIAL_LEDGER"], "a") as ledger:
+                ledger.write(f"{made}\n")
         if not made:
             err = error_of(so) or error_of(se)
             print(f"CML FAIL new-machine: exit {code}: {(err.get('message') or se or so)[-300:]}")

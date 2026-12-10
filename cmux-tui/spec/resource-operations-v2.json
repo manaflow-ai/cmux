@@ -2627,6 +2627,47 @@
             "name": "boolean"
           }
         },
+        "pinned": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "boolean"
+          },
+          "description": "Whether the workspace is pinned in the sidebar."
+        },
+        "group_id": {
+          "required": false,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "string"
+            }
+          },
+          "description": "The sidebar group id, when the workspace belongs to a group."
+        },
+        "group_name": {
+          "required": false,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "string"
+            }
+          },
+          "description": "The sidebar group name, when the workspace belongs to a group."
+        },
+        "sidebar_position": {
+          "required": false,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "uint32"
+            }
+          },
+          "description": "Zero-based position among this session's workspace rows in sidebar order, before filtering."
+        },
         "extra": {
           "required": false,
           "type": {
@@ -45099,7 +45140,55 @@
           "machine": "required",
           "session": "required"
         },
-        "fields": {},
+        "fields": {
+          "part": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 64
+            },
+            "description": "With install_id and window_id: answer that record alone, its record holding one page of this list (an array of keys for workspace_keys, else an object) and parts_next, the key to pass as after for the next page or null (window-record-patch-v1). A record over 1 MiB is listed without its lists, with parts_omitted: {part: entries}."
+          },
+          "install_id": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 128
+            }
+          },
+          "window_id": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 128
+            }
+          },
+          "after": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 256
+            },
+            "description": "The key of the last entry of the page before; omit for the first page."
+          },
+          "limit": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "uint32",
+              "minimum": 1,
+              "maximum": 1024
+            }
+          }
+        },
         "extra": false
       },
       "result": {
@@ -45153,12 +45242,20 @@
             }
           },
           "record": {
-            "required": true,
+            "required": false,
             "type": {
               "kind": "ref",
               "name": "JsonValue"
             },
-            "description": "A JSON object of at most 64 KiB; replaces the stored record."
+            "description": "A JSON object of at most 1 MiB; replaces the stored record. A larger one is refused with operation.failed, details.extra {reason_code: record_too_large, bytes, limit}, and writes nothing; the same record is refused again. One of record and patch."
+          },
+          "patch": {
+            "required": false,
+            "type": {
+              "kind": "ref",
+              "name": "JsonValue"
+            },
+            "description": "What changed (window-record-patch-v1): {set: {field: value}, unset: [field], selected_tabs: {set: {pane: tab}, remove: [pane]}, workspace_keys: {remove: [key], insert: [{key, before: key or null}]}}. At most 64 KiB and 1024 list operations; the record's lists have no size limit. The result's record is the record without its lists."
           },
           "expected_revision": {
             "required": false,
@@ -45828,6 +45925,14 @@
               ]
             },
             "description": "personal-mixed-order-v1. session: the session's workspace order. personal: the sidebar order. Absent: the sidebar order with the sidebar document (sidebar-doc-v1), else the session order. With the document the sidebar order is the document's order of this machine's workspaces (Pinned first, group members in place, unplaced ones where workspaces.newPlacement puts a new one); without it, the personal order (loose workspaces, and each group's members at the group's place), then this session's workspaces without a personal row in session order."
+          },
+          "pinned": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "boolean"
+            },
+            "description": "Keep only workspaces pinned in the sidebar."
           }
         },
         "extra": false
@@ -46387,6 +46492,14 @@
             },
             "description": "workspace-status-v1: the task lane the person pinned the workspace to; null makes it automatic again. Shown as the workspace's extra.task_status while set."
           },
+          "pinned": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "boolean"
+            },
+            "description": "workspace-pin-v1: true pins the workspace in the sidebar, false unpins it."
+          },
           "expected_revision": {
             "required": false,
             "type": {
@@ -46398,7 +46511,7 @@
         },
         "extra": false,
         "constraints": [
-          "At least one of title, color, icon, description, or task_status is present."
+          "At least one of title, color, icon, description, task_status, or pinned is present."
         ]
       },
       "result": {

@@ -191,6 +191,48 @@ struct OverviewLayoutTests {
         #expect(abs(phone.cardAspect - 249.3 / 177) < 1e-9 && abs(phone.cardPageAspect - 249.3 / 177) < 1e-9)
     }
 
+    /// The Workspaces list over the page's leading inset (`coveredLeading`, its opaque ground): the
+    /// zoom runs from what is seen of the page, past the list, to the card. The band's leading edge
+    /// stays on the zooming rect's leading edge, so no empty page from under the list comes into view
+    /// at the list's edge (it did by up to 150 points, 8 or 9 frames a zoom, before), and the rect's
+    /// leading corners start square where the page meets the list.
+    @Test func besideTheListTheZoomRunsFromWhatIsSeenOfThePage() {
+        var g = OverviewLayout(size: CGSize(width: 951, height: 669), safeTop: 0, safeBottom: 20, count: 3,
+                               safeLeading: 320, safeTrailing: 84, wholePageCards: true, coveredLeading: 320)
+        #expect(g.seenRect == CGRect(x: 320, y: 0, width: 631, height: 669))
+        #expect(abs(g.cardAnchorFraction(631)) < 1e-9 && abs(g.cardAnchorFraction(g.cardWidth) - 1) < 1e-9)
+        for k in 0...20 {
+            let width = g.cardWidth + (631 - g.cardWidth) * CGFloat(k) / 20
+            let span = g.pageSpan(forWidth: width)
+            #expect(abs(span.minX - 320) < 1e-9, "\(width)")
+            #expect(span.width > 547 - 1e-9 && span.width < 631 + 1e-9, "\(width)")
+        }
+        let start = g.pageSpan(forWidth: 631)
+        #expect(start.minX == 320 && start.width == 631)
+        let onCard = g.pageSpan(forWidth: g.cardWidth)
+        #expect(abs(onCard.width - 547) < 1e-9)
+
+        let card = g.card(1)
+        let zoom = { (progress: Double) in
+            ZoomPresentation.make(phase: .animating, progress: progress, offset: .zero, full: g.seenRect, card: card,
+                                  gridOrigin: .zero, screenRadius: 55, cardRadius: g.cardRadius, settledPageRadius: 0,
+                                  leadingScreenRadius: 0, variant: .safari)
+        }
+        #expect(zoom(0).rect == g.seenRect && zoom(0).leadingRadius == 0 && zoom(0).radius == 55)
+        #expect(abs(zoom(1).leadingRadius - g.cardRadius) < 1e-9 && abs(zoom(1).radius - g.cardRadius) < 1e-9)
+        #expect(zoom(0.5).leadingRadius > 0 && zoom(0.5).leadingRadius < g.cardRadius)
+
+        // The list hidden: the whole page, and the screen's corners, as before.
+        g.coveredLeading = 0
+        #expect(g.seenRect == CGRect(x: 0, y: 0, width: 951, height: 669))
+        let full = g.pageSpan(forWidth: 951)
+        #expect(full.minX == 0 && full.width == 951)
+        let plain = ZoomPresentation.make(phase: .animating, progress: 0.3, offset: .zero, full: g.seenRect, card: card,
+                                          gridOrigin: .zero, screenRadius: 55, cardRadius: g.cardRadius,
+                                          settledPageRadius: 0, variant: .safari)
+        #expect(plain.leadingRadius == plain.radius)
+    }
+
     /// The close button: Safari's 4 pt from the card's top and trailing edges on every iPhone card
     /// (also the lone card and a Pro Max's rounder corner); on the inner display's larger cards it
     /// stays concentric with the rounder corner (Aziz 2026-12-06: "the margins around the x of the

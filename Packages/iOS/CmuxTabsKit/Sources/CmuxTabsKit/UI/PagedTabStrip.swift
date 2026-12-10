@@ -58,6 +58,9 @@ struct PagedTabStrip: View {
     var entries: [StripEntry]
     var activeID: String?
     var restToken: Int = 0
+    /// Bumped to open the active chip's drawer as a tap on it does (the page menu's ≡ made a second
+    /// way into the drawer, `TabsDataSource.pageMenuOpensTabDrawer`).
+    var drawerToken: Int = 0
     /// The strip's frame in the toolbar (screen points), and the screen x the active chip centers
     /// on: the middle of the screen between its side insets.
     var frame: CGRect
@@ -142,7 +145,7 @@ struct PagedTabStrip: View {
     /// A hold on the strip opens the quick slide (the scrubber, the dock).
     private var holdOpens: Bool { quickMode == .scrub || quickMode == .dock }
 
-    init(entries: [StripEntry], activeID: String?, restToken: Int = 0, frame: CGRect, centerX: CGFloat,
+    init(entries: [StripEntry], activeID: String?, restToken: Int = 0, drawerToken: Int = 0, frame: CGRect, centerX: CGFloat,
          onMove: @escaping (CGFloat) -> Void, onRelease: @escaping (Int) -> Void, onActiveTap: @escaping (CGRect) -> Void,
          hidesActive: Bool = false, newTabIsPage: Bool = false, newTabMenu: [TabsKitNewTabOption]? = nil,
          onNewTabPick: @escaping (TabsKitNewTabOption) -> Void = { _ in }, onNewTabMenuDismiss: @escaping () -> Void = {},
@@ -150,6 +153,7 @@ struct PagedTabStrip: View {
         self.entries = entries
         self.activeID = activeID
         self.restToken = restToken
+        self.drawerToken = drawerToken
         self.frame = frame
         self.centerX = centerX
         self.onMove = onMove
@@ -328,6 +332,12 @@ struct PagedTabStrip: View {
         }
         .onChange(of: p) { _, _ in if dragBase == nil { rest() } }
         .onChange(of: restToken) { _, _ in slide { rest() } }
+        .onChange(of: drawerToken) { _, _ in
+            // Only from a strip at rest on a tab's chip, as a tap on that chip.
+            guard dragBase == nil, activeID != Self.newTabID else { return }
+            trace = "menu drawer"
+            onActiveTap(activeCapsule)
+        }
         .onChange(of: dragLive) { _, live in
             // A cancelled drag leaves `dragBase` set: the row would stop following the active tab.
             // Spring back to the active chip (and the page with it), as a short release would.
@@ -667,7 +677,7 @@ struct PagedTabStrip: View {
             q.state.landingTarget = nil
             q.state.landFrom = nil
         }
-        withAnimation(UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78)) {
+        q.state.moveCard(UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78)) {
             q.state.dockOpen = 1
             if interrupting { q.state.landProgress = 0 }
             if let finger { q.state.dockFocus = fisheye.focus(forFinger: finger.x + scroll) - scroll }

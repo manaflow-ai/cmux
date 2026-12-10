@@ -39,6 +39,8 @@ public struct ChromiumCookieDestination: CookieDestination {
         let domain = cookie.domain.hasPrefix(".") ? cookie.domain : ""
         return ChromiumCookieWrite(url: url, name: cookie.name, value: cookie.value, domain: domain, path: cookie.path,
                                    secure: cookie.secure, httpOnly: cookie.httpOnly, sameSite: sameSite,
-                                   expires: cookie.expires, created: cookie.created, lastAccess: cookie.lastAccess)
+                                   expires: cookie.expires, created: cookie.created, lastAccess: cookie.lastAccess,
+                                   partitionTopLevelSite: cookie.partitionTopLevelSite,
+                                   hasCrossSiteAncestor: cookie.hasCrossSiteAncestor)
     }
 }

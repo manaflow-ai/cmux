@@ -14,16 +14,23 @@ import UIKit
 public struct TabsView<Source: TabsDataSource>: View {
     let source: Source
     let isShowingOverview: Binding<Bool>?
+    let isRequestingCloseAll: Binding<Bool>?
     @Environment(\.tabsKitTheme) private var theme
     /// UIKit's room for the window's top-leading corner (`onLeadingCornerRoomChange`); nil until read.
     @State private var cornerRoom: CGFloat?
+    /// The window's own top inset, read for a host bar (`TabsKitTheme.Metrics.hostBar`); nil until read.
+    @State private var windowTop: CGFloat?
 
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
     /// kit sets it when the user opens or closes the grid.
-    public init(source: Source, isShowingOverview: Binding<Bool>? = nil) {
+    /// `isRequestingCloseAll`: a host that draws the grid's More itself (a host bar's menu,
+    /// `TabsKitTheme.Metrics.hostBar`) sets it to ask Close All Tabs; the kit asks to confirm, as from
+    /// its own More, and sets it back to false.
+    public init(source: Source, isShowingOverview: Binding<Bool>? = nil, isRequestingCloseAll: Binding<Bool>? = nil) {
         self.source = source
         self.isShowingOverview = isShowingOverview
+        self.isRequestingCloseAll = isRequestingCloseAll
     }
 
     public var body: some View {
@@ -36,7 +43,11 @@ public struct TabsView<Source: TabsDataSource>: View {
                     let kb = withKeyboard.safeAreaInsets.bottom
                     // Each side's inset is read on its own (iPhone Duo's vertical bar sits on one
                     // side only); the page, the bar and the grid keep their controls between them.
-                    TabsScreen(source: source, isShowingOverview: isShowingOverview, size: full.size, safeTop: outer.safeAreaInsets.top,
+                    // Under a host bar the safe area's top is the bar's bottom; the kit's row is in
+                    // the bar's row, so it lays out against the window's own top (the status bar).
+                    let hostBarTop = theme.metrics.hostBar && theme.metrics.barEdge == .top ? windowTop : nil
+                    TabsScreen(source: source, isShowingOverview: isShowingOverview, isRequestingCloseAll: isRequestingCloseAll, size: full.size,
+                               safeTop: hostBarTop.map { min($0, outer.safeAreaInsets.top) } ?? outer.safeAreaInsets.top,
                                safeBottom: outer.safeAreaInsets.bottom,
                                safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
@@ -46,6 +57,7 @@ public struct TabsView<Source: TabsDataSource>: View {
                         .environment(\.tabsKitLeadingCorner,
                                      theme.metrics.cornerToClear(full.containerCornerInsets.topLeading, room: cornerRoom))
                         .onLeadingCornerRoomChange { cornerRoom = $0 }
+                        .onWindowTopInsetChange { top in if theme.metrics.hostBar { windowTop = top } }
                 }
                 .ignoresSafeArea()
             }
@@ -66,6 +78,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
     let source: Source
     let isShowingOverview: Binding<Bool>?
+    let isRequestingCloseAll: Binding<Bool>?
     let size: CGSize
     let safeTop: CGFloat
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -82,6 +95,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var chrome = ChromeState()
     /// Bumped when the strip must go back to the active chip by itself (a New Tab that failed).
     @State private var stripRestToken = 0
+    /// Bumped to open the active chip's drawer as a tap on it does: the page menu's ≡ when the
+    /// source makes it a second way into the drawer (`TabsDataSource.pageMenuOpensTabDrawer`).
+    @State private var stripDrawerToken = 0
     /// A tapped chip the page is sliding to.
     @State private var stripTapTarget: Int?
     /// The strip's finger is moving the page (`stripMoved`), until the release it ends with
@@ -187,6 +203,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// and the menu opened late while an agent worked. A menu shows what was true when
     /// it opened, as UIKit's do.
     @State private var menuGroups: [[TabsKitMenuItem]] = []
+    /// The open drawer's bar, when the source names it.
+    @State private var drawerBar: [TabsKitMenuItem]?
     /// The capsule a page's own row opened the page menu from (`TabsKitContentContext.openPageMenu`):
     /// the menu grows up from it. Nil: the bar's capsule.
     @State private var menuAnchor: CGRect?
@@ -195,6 +213,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @Environment(\.tabsKitTheme) private var theme
 
     private var fullRect: CGRect { CGRect(origin: .zero, size: size) }
+    /// The page's leading points an opaque column covers (`TabsKitMetrics.leadingInsetCovered`, with
+    /// regular-width cards): the zoom and the dock's landing run from the page past them.
+    private var coveredLeading: CGFloat { wholePageCards && theme.metrics.leadingInsetCovered ? safeLeading : 0 }
     private var tabs: [TabsKitTab] { source.tabs }
     private var activeID: String? { source.activeTabID }
     private var activeTab: TabsKitTab? { activeID.flatMap { id in tabs.first { $0.id == id } } }
@@ -215,7 +236,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     private var overviewLayout: OverviewLayout {
         OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: newTabSlot?.cardCount(in: tabs.map(\.id)) ?? tabs.count,
-                       pinned: pinnedCount, safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards)
+                       pinned: pinnedCount, safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards,
+                       coveredLeading: coveredLeading)
     }
 
     private var toolbarLayout: ToolbarLayout {
@@ -238,6 +260,17 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     Button("Cancel", role: .cancel) {}
                 } message: { confirmation in
                     Text(confirmation.message)
+                }
+                .onChange(of: isRequestingCloseAll?.wrappedValue == true) { _, asked in
+                    guard asked else { return }
+                    isRequestingCloseAll?.wrappedValue = false
+                    if !tabs.isEmpty { confirmingCloseAll = CloseAllConfirmation(ids: tabs.map(\.id)) }
+                }
+                .background {
+                    // A host bar's Back and Tabs fade with the kit's top row, on its animation.
+                    if theme.metrics.hostBar, theme.metrics.barEdge == .top {
+                        HostNavigationBarAlpha(alpha: chrome.editing ? 0 : chrome.drawerChrome)
+                    }
                 }
 
             if chrome.swiping, showsStrip {
@@ -324,7 +357,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                                          newTabIsPage: newTabIsPage,
                                                          newTabMenu: newTabMenuOpen ? source.newTabOptions : nil,
                                                          onNewTabPick: pickFromNewTabMenu, onNewTabMenuDismiss: dismissNewTabMenu,
-                                                         restToken: stripRestToken,
+                                                         restToken: stripRestToken, drawerToken: stripDrawerToken,
                                                          onMove: stripMoved, onRelease: { stripReleased($0) }, quick: quickSlideContext,
                                                          follow: stripFollow) : nil)
                 .opacity((1 - overviewShown) * chrome.drawerChrome)
@@ -369,7 +402,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
             // The tab's drawer, out of its chip in the top bar.
             if let drawerChip, !overviewVisible {
-                TabDrawer(tab: activeTab, groups: menuGroups, chip: drawerChip, screen: size,
+                TabDrawer(tab: activeTab, groups: menuGroups, bar: drawerBar, chip: drawerChip, screen: size,
                           bottomLimit: size.height - max(keyboard, safeBottom) - 8,
                           expanded: menuExpanded, contentVisible: menuContent,
                           onDismiss: { closeDrawer() }, onSelect: { item in
@@ -536,9 +569,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
             zoomDriver.onHeadingToPage = nil
         }
         #if DEBUG
-        // Screenshot harness: use the same action and menu as a toolbar tap.
-        // The single delay is bounded and cancelled when this screen disappears.
-        .task {
+        // Screenshot harness: use the same action and menu as a toolbar tap, once the page has
+        // settled and again each time another tab becomes the active one (a UI test pages the
+        // strip to a tab, then reads that tab's page menu). The single delay is bounded and
+        // cancelled when this screen disappears or the tab changes again.
+        .task(id: activeID) {
             guard ProcessInfo.processInfo.arguments.contains("-tabs-kit-demo-page-menu") else { return }
             do { try await Task.sleep(for: .milliseconds(1_500)) } catch { return }
             guard !Task.isCancelled, activeTab?.features.contains(.pageMenu) == true else { return }
@@ -690,9 +725,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                     gridOrigin: .zero, screenRadius: theme.metrics.screenRadius, cardRadius: overviewLayout.cardRadius,
                                     settledPageRadius: chrome.swiping && !showsStrip ? theme.metrics.screenRadius : 0, variant: zoomState.motion)
         let asCard = phase == .overview && staticCardID != nil && staticCardID == activeID
-        // The page's span this rect shows (`OverviewLayout.pageSpan`): the whole page full screen,
-        // the card's band on the card.
-        let span = overviewLayout.pageSpan(forWidth: g.rect.width)
+        // The page's span this rect shows (`OverviewLayout.pageSpan`): the whole page settled, what
+        // is seen of it as the zoom starts, the card's band on the card.
+        let span = phase == .page ? (minX: CGFloat(0), width: size.width) : overviewLayout.pageSpan(forWidth: g.rect.width)
         let scale = span.width > 0 ? max(0.01, g.rect.width / span.width) : 1
         // The card's content anchor, moving with the zoom's scale.
         let anchor = overviewLayout.cardAnchorFraction(g.rect.width)
@@ -738,7 +773,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .offset(x: -span.minX * scale)
         .frame(width: max(1, g.rect.width), height: max(1, g.rect.height), alignment: .topLeading)
         // Live pages beside the active one draw outside its rect (`livePageTabs`).
-        .clipShape(PageClip(radius: g.radius, spread: livePageTabs.count > 1 ? size.width * CGFloat(max(1, stripEntries.count)) : 0))
+        .clipShape(PageClip(radius: g.radius, leadingRadius: g.leadingRadius,
+                            spread: livePageTabs.count > 1 ? size.width * CGFloat(max(1, stripEntries.count)) : 0))
         // The grid cards' shadow, growing with the zoom: the card the page
         // lands on has it, so it no longer appears in one frame at the
         // hand-off (and vanishes in one when the page leaves the card).
@@ -844,16 +880,19 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     // MARK: Zoom geometry
 
-    /// The zooming tab's rect: full screen at progress 0, its card at 1,
-    /// plus the pinch's free offset. The card end is read every frame, so it
-    /// follows the grid's scroll offset and layout changes mid-flight.
+    /// The zooming tab's rect: full screen at progress 0 (what is seen of the page: past the column
+    /// over its leading inset, square there, `coveredLeading`), its card at 1, plus the pinch's free
+    /// offset. The card end is read every frame, so it follows the grid's scroll offset and layout
+    /// changes mid-flight.
     private func zoomGeometry() -> ZoomPresentation {
-        ZoomPresentation.make(phase: .animating, progress: zoomState.progress, offset: zoomState.offset, full: fullRect,
-                              card: zoomEndpoint(), gridOrigin: .zero, screenRadius: theme.metrics.screenRadius,
-                              cardRadius: overviewLayout.cardRadius, settledPageRadius: 0, variant: zoomState.motion)
+        let layout = overviewLayout
+        return ZoomPresentation.make(phase: .animating, progress: zoomState.progress, offset: zoomState.offset, full: layout.seenRect,
+                                     card: zoomEndpoint(), gridOrigin: .zero, screenRadius: theme.metrics.screenRadius,
+                                     cardRadius: layout.cardRadius, settledPageRadius: 0,
+                                     leadingScreenRadius: layout.coveredLeading > 0 ? 0 : nil, variant: zoomState.motion)
     }
 
-    private func zoomPath() -> ZoomRectPath { ZoomRectPath(full: fullRect, card: zoomEndpoint()) }
+    private func zoomPath() -> ZoomRectPath { ZoomRectPath(full: overviewLayout.seenRect, card: zoomEndpoint()) }
 
     /// The zoom's card end: the card's frame in the grid's content converted
     /// to the screen through the grid's reported content origin, or the
@@ -918,8 +957,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     /// `anchor`: the capsule a page's own row opened it from (nil: the bar's capsule).
     private func openPageMenu(from anchor: CGRect?) {
+        // Beside the drawer the source may make the menu a second way into it.
+        if showsStrip, !chrome.menuOpen, let tab = activeTab, source.pageMenuOpensTabDrawer(for: tab) {
+            stripDrawerToken += 1
+            return
+        }
         menuAnchor = anchor
-        menuGroups = activeTab.map { source.pageMenu(for: $0) } ?? []
+        menuGroups = activeTab.map { source.pageMenu(for: $0, from: .pageMenu(besideDrawer: showsStrip)) } ?? []
         chrome.menuOpen = true
         menuExpanded = false
         menuContent = false
@@ -939,8 +983,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The active chip's tap: the tab's menu opens out of the chip's capsule.
     private func openDrawer(from chip: CGRect) {
         guard !chrome.menuOpen, activeTab != nil else { return }
-        menuGroups = activeTab.map { source.pageMenu(for: $0) } ?? []
+        // The drawer lists a submenu's rows inline.
+        menuGroups = activeTab.map { TabsKitMenuItem.flattened(source.pageMenu(for: $0, from: .tabDrawer)) } ?? []
         guard !menuGroups.isEmpty else { return }
+        drawerBar = activeTab.flatMap { source.drawerBar(for: $0) }
         menuExpanded = false
         menuContent = false
         drawerChip = chip
@@ -1273,12 +1319,22 @@ struct TabsScreen<Source: TabsDataSource>: View {
         guard showsStrip, mode != .off else { return nil }
         let layout = toolbarLayout
         let bottom = size.height - max(keyboard, safeBottom)
-        let geometry = QuickSlideGeometry(size: size, strip: layout.stripFrame(metrics: theme.metrics), count: stripEntries.count,
-                                          // The rail stops above the composer and the terminal's key row.
-                                          railBottom: bottom - 96, dropBottom: bottom - 12,
-                                          safeLeading: safeLeading, safeTrailing: safeTrailing)
+        var geometry = quickSlideBand
+        geometry.strip = layout.stripFrame(metrics: theme.metrics)
+        geometry.count = stripEntries.count
+        // The rail stops above the composer and the terminal's key row.
+        geometry.railBottom = bottom - 96
+        geometry.dropBottom = bottom - 12
         return QuickSlideContext(mode: mode, state: quickSlide, geometry: geometry, onJump: quickJump,
                                  landing: theme.metrics.quickSlideLanding, screenRadius: theme.metrics.screenRadius)
+    }
+
+    /// The quick slide's screen and its band (`QuickSlideGeometry.bandCards`: the dock's card and its
+    /// stills show the band as the grid's cards do); the strip's place is the context's.
+    private var quickSlideBand: QuickSlideGeometry {
+        QuickSlideGeometry(size: size, strip: .zero, count: 0, railBottom: 0, dropBottom: 0,
+                           safeLeading: safeLeading, safeTrailing: safeTrailing, bandCards: wholePageCards,
+                           coveredLeading: coveredLeading)
     }
 
     /// Whether the strip (in the toolbar, gone on the settled grid and under the address field)
@@ -1319,10 +1375,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private var quickPreviewPlan: QuickPreviewPlan {
         let on = showsStrip && theme.metrics.quickSlide == .dock
         let tabs: [TabsKitTab] = on ? stripEntries.compactMap { if case .tab(let tab) = $0 { tab } else { nil } } : []
-        let card = QuickSlideGeometry.dockCardSize(screen: size)
-        let scale = QuickSlidePreviewBudget.scale(count: tabs.count, card: card, display: displayScale)
+        let still = quickSlideBand.dockStillSize
+        let scale = QuickSlidePreviewBudget.scale(count: tabs.count, card: still, display: displayScale)
         return QuickPreviewPlan(tabs: tabs, active: activeID,
-                                layout: .init(page: size, card: card, scale: scale, dark: colorScheme == .dark,
+                                layout: .init(page: size, card: still, scale: scale, dark: colorScheme == .dark,
                                               typeSize: dynamicTypeSize))
     }
 

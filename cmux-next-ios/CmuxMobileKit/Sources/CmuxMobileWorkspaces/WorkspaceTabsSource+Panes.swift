@@ -154,7 +154,7 @@ extension WorkspaceTabsSource {
 
     public func equalizeSplits() async {
         await onMac("equalize", "the splits") { backend, workspace in
-            if try await backend.equalizeSplits(in: workspace) == 0 { show("The splits are already equal.") }
+            if try await backend.equalizeSplits(in: workspace) == 0 { show("The splits are already equal.", symbol: ToastSymbol.info) }
         }
     }
 
@@ -165,7 +165,7 @@ extension WorkspaceTabsSource {
         await onMac("undo", "the layout change") { backend, workspace in
             switch try await backend.undoLayout(in: workspace, confirming: confirmation) {
             case .undone:
-                show("Undid the last layout change.")
+                show("Undid the last layout change.", symbol: ToastSymbol.done)
             case .needsConfirmation(let question):
                 pendingLayoutUndo = question
             }
@@ -202,7 +202,7 @@ extension WorkspaceTabsSource {
         let title = self.title(of: pane)
         await onMac("move", title) { backend, workspace in
             let created = try await backend.movePaneToNewWorkspace(pane.id, in: workspace)
-            show("Moved \(title) to \(created.title).")
+            show("Moved \(title) to \(created.title).", symbol: ToastSymbol.done)
             CmuxMobileTheme.standard.haptics.success()
         }
     }
@@ -232,7 +232,7 @@ extension WorkspaceTabsSource {
                 openedTab = copy.id
             } else {
                 let landed = store.workspaces.first { ws in ws.macID == workspace.macID && ws.tabStubs.contains { $0.id == copy.id } }
-                show("Forked \(tab.title) to \(landed?.title ?? "a new workspace").")
+                show("Forked \(tab.title) to \(landed?.title ?? "a new workspace").", symbol: ToastSymbol.done)
                 CmuxMobileTheme.standard.haptics.success()
             }
         }

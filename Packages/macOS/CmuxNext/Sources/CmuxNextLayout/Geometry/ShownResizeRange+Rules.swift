@@ -28,7 +28,10 @@ nonisolated extension ShownResizeRange {
     struct TradeInput: Equatable {
         var isColumns: Bool
         var stripWidth: CGFloat
+        /// The gap between two columns.
         var gap: CGFloat
+        /// The gap at each end of the strip (`LayoutStyle.stripOuterGap`); nil: `gap` there too, the rule's first call.
+        var outerGap: CGFloat?
         var scale: CGFloat
         var delta: Double
         var leftMinX: CGFloat
@@ -121,7 +124,10 @@ nonisolated extension ShownResizeRange {
         input.strip_min_x = Double(t.stripMinX)
         input.is_columns = t.isColumns ? 1 : 0
         var out = CmuxShownResizeTradeAnswer()
-        guard cmux_shown_resize_trade(&input, &out) == 1 else { return nil }
+        // The rule's first call is a strip with its columns' gap at its two ends too; another gap there goes beside the input.
+        let found = if let outer = t.outerGap { cmux_shown_resize_trade_with_outer_gap(&input, Double(outer), &out) }
+                    else { cmux_shown_resize_trade(&input, &out) }
+        guard found == 1 else { return nil }
         return TradeCandidates(move: CGFloat(out.move_points), first: (out.first_left, out.first_right),
                                second: (out.second_left, out.second_right))
     }
