@@ -1267,7 +1267,16 @@ class FeatWorkflowTests(unittest.TestCase):
         self.assertIn("inputs.publish_run != ''", publish["if"])
         self.assertIn("github.event_name == 'pull_request'", hand_off["if"])
         self.assertEqual(hand_off["permissions"], {"actions": "write"})
-        self.assertNotIn("environment", hand_off)
+        # No environment at run time. #75796 gave it the routing expression for tests/test_supplychain_security.py
+        # (a dispatchable job holding a credential names an environment); it is '' on a pull_request event, and the
+        # hand-off runs only on one: its `if` starts with that condition, joined by && alone, so the expression
+        # never names an environment. Any other environment fails here.
+        routing_only = ("${{ !contains(fromJSON('[\"pull_request\",\"merge_group\"]'), github.event_name) "
+                        "&& 'ci-routing-agent' || '' }}")
+        if "environment" in hand_off:
+            self.assertEqual(hand_off["environment"], routing_only)
+            self.assertTrue(hand_off["if"].startswith("${{ github.event_name == 'pull_request' && "), hand_off["if"])
+            self.assertNotIn("||", hand_off["if"])
         # Its only secrets are the dispatch's identities (#66375, tests/test_ci_pr_dispatch_pool.py): the CI pool's
         # tokens (contents: read, actions: write; cmux-next-hot-verify.yml) and the key cmux-bot's token is minted
         # from, asking for actions: write and nothing else. Never the terms list; a new secret fails here.

@@ -57,7 +57,7 @@ jobs:
     with:
       name: cmux-next-ui-shells
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   scenes:
     name: ui shells scenes match the tables
@@ -188,7 +188,7 @@ jobs:
   # base shots (scripts/ci/ui-gallery-diff.py): the job summary lists each changed state, the ui-gallery-diff
   # artifact holds its head, base and diff. A visual change is information, not a red; a gallery that draws nothing
   # is a red. No display worker, or no record of the step, is no verdict (a warning), as in build-fleet.
-  gallery-shots:
+  gallery-shots-fleet:
     name: ui gallery shots
     if: ${{ github.repository == 'manaflow-ai/cmux' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
