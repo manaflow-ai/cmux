@@ -313,13 +313,40 @@ public final class WorkspaceSync {
     nonisolated static func liveness(of link: any MacLink) -> @Sendable () async -> Bool {
         { [weak link] in
             guard let link else { return false }
-            do {
-                _ = try await link.probe(timeout: livenessProbe)
-                return true
-            } catch {
-                return false
-            }
+            return await answers(link, within: DaemonClient.defaultDeadline)
         }
+    }
+
+    /// Whether `link` is alive now: a frame from the Mac arrived within `window` (it is carrying
+    /// something), or it answers a probe. A link that cannot say when it last received (a test's,
+    /// a mock's) is not vouched for: a stalled reply on it fails as it always did.
+    nonisolated static func answers(_ link: any MacLink, within window: Duration) async -> Bool {
+        guard let ago = link.receivedAgo else { return false }
+        if ago < window { return true }
+        do {
+            _ = try await link.probe(timeout: livenessProbe)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Bytes of replies the list's own channels delivered on this line: with the bound channel's,
+    /// what the list's deadline counts as the list arriving (`LiveCoordinator.workspacesProgress`).
+    @ObservationIgnored private var listLane: WorkspaceListLane?
+    @ObservationIgnored private var listLaneDone: UInt64 = 0
+    var listLaneBytes: UInt64 {
+        get async { listLaneDone + (await listLane?.replyBytes ?? 0) }
+    }
+
+    /// Closes a read's list channel, keeping what it delivered in the line's count.
+    private func endListPages(_ lane: WorkspaceListLane) async {
+        let bytes: UInt64 = await lane.replyBytes
+        if listLane === lane {
+            listLane = nil
+            listLaneDone += bytes
+        }
+        await lane.close()
     }
 
     /// The reader of one list's pages: on the list's own channel where the link gives one
@@ -328,6 +355,7 @@ public final class WorkspaceSync {
         let liveness: (@Sendable () async -> Bool)? = listLink.map(Self.liveness(of:))
         let lane = WorkspaceListLane(link: listLink, bound: client, deviceID: listDevice.id, deviceName: listDevice.name,
                                      liveness: liveness)
+        listLane = lane
         let page: @Sendable (Data) async throws -> Data = { json in
             let asked = ContinuousClock.now
             do {
@@ -552,6 +580,8 @@ public final class WorkspaceSync {
         self.client = client
         listLink = owner
         listDevice = (prepared.deviceID, prepared.deviceName)
+        listLane = nil
+        listLaneDone = 0
         // A reply that brings nothing for its window is given up only when the link is silent too.
         await client.setLiveness(Self.liveness(of: owner))
         lastLine = client
@@ -1299,10 +1329,10 @@ public final class WorkspaceSync {
             let whole: Data = try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first,
                                                        resume: resume, macID: macID, window: Self.listWindow, saved: saved,
                                                        firstRows: firstRows, request: reader.page)
-            await reader.lane.close()
+            await endListPages(reader.lane)
             return whole
         } catch {
-            await reader.lane.close()
+            await endListPages(reader.lane)
             throw error
         }
     }
@@ -1474,9 +1504,9 @@ public final class WorkspaceSync {
                         reply = try await Self.wholeList(params: params, pages: listsPages, snapshots: snapshots, resume: resume,
                                                          macID: macID, window: Self.listWindow, saved: saved,
                                                          firstRows: firstRows, request: reader.page)
-                        await reader.lane.close()
+                        await endListPages(reader.lane)
                     } catch {
-                        await reader.lane.close()
+                        await endListPages(reader.lane)
                         throw error
                     }
                     guard self.client === client, !Task.isCancelled else { return }
