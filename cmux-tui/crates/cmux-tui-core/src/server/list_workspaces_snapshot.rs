@@ -189,6 +189,13 @@ impl ListSnapshots {
         taken.is_some_and(|id| held.snapshots.iter().any(|snapshot| snapshot.id == id))
     }
 
+    /// Drops the snapshot this connection took last.
+    #[cfg(test)]
+    pub(crate) fn clear(&self) {
+        let taken = self.taken.lock().recover_poison().take();
+        drop(taken.and_then(|id| release(&id)));
+    }
+
     /// Makes this connection's snapshot `age` old, as if its last page was asked then.
     #[cfg(test)]
     pub(crate) fn age(&self, age: Duration) {
