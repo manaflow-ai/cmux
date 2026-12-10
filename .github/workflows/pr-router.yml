@@ -191,7 +191,6 @@ jobs:
             ci/steps.toml
             ci/steps.d/
             ci/test-reads.txt
-            ci/shell-guard-reads.txt
             .github/workflows/
             .github/actions/
             .github/actionlint.yaml
@@ -1221,7 +1220,6 @@ jobs:
             ci/steps.toml
             ci/steps.d/
             ci/test-reads.txt
-            ci/shell-guard-reads.txt
             .gitmodules
           sparse-checkout-cone-mode: false
           persist-credentials: false
