@@ -8,6 +8,7 @@ normal route and may not fall back to one Blacksmith label.
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 import unittest
@@ -73,7 +74,10 @@ class RunnerSetTests(unittest.TestCase):
         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
         # cmux#78407 moves it to the owned pool's light slice, a literal label (no variable: it holds a secret).
         self.assertTrue(runs_on.rstrip().endswith(OWNED_LIGHT_TAILS), runs_on)
-        self.assertNotIn("needs", job)
+        # No placement job before it. The one need allowed is the ci-stable overlay (#78543, RFD 0284 step 2), which
+        # picks no runner: it lays cmux-infra's scripts/ci copy the router reads.
+        self.assertIn(job.get("needs", "ci-infra-overlay"), ("ci-infra-overlay", ["ci-infra-overlay"]))
+        self.assertNotIn("runs-on", json.dumps(jobs.get("ci-infra-overlay", {}).get("outputs", {})))
         self.assertNotIn("portable-placement", jobs)
 
     def test_light_report_jobs_run_on_blacksmith_every_attempt(self) -> None:
