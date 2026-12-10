@@ -154,6 +154,7 @@ const { releaseReaderScroll } = await import("../summary/heldWhileScrolling");
 const { FIELD_GROWTH_EVENT, markGrowthPending } = await import("../composer/fieldGrowthEvent");
 const { foldMotion, foldMs } = await import("../conversation/fold");
 const { HELD_RISE_QUIET_MS } = await import("./listDockMotion");
+const { pageLanes } = await import("../schedule");
 
 afterAll(async () => {
   dom.window.location.hash = "";
@@ -1046,6 +1047,12 @@ for (const list of ["shipped", "anchored"] as const) {
         // It lands: the room takes the end height once, where the rise drew the rows.
         fieldRests(chat.stack.field);
         await chat.stack.set({ card: 110 });
+        // The landing was heard during the guarded observer turn. It is replayed next frame,
+        // then the room is adopted in the idle lane, after the growth's frame has painted.
+        await act(async () => {
+          await nextFrame();
+          await new Promise<void>((resolve) => pageLanes().idle("test:growth-room-settled", () => resolve()));
+        });
         expect(new Set(moved(before, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
         expect(chat.gap()).toBeCloseTo(rest, 0);
       } finally {
