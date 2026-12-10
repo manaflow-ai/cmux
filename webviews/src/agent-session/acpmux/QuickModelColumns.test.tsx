@@ -195,6 +195,7 @@ function Harness({
       calls.defaults.push(`${family}:${routeId}`);
       if (session.failSwitch) throw new Error("route.unavailable");
     },
+    ...(session.accountSignIn ? { signIn: session.accountSignIn } : {}),
     ...(session.terminalLogIn
       ? {
           logIn: async (harness: string) => {
@@ -308,6 +309,7 @@ type Session = {
   fastOn?: boolean;
   family?: string;
   accounts?: ChatAccountList;
+  accountSignIn?: ChatAccounts["signIn"];
   listFamily?: (family: string) => Promise<ChatAccountList> | ChatAccountList;
   noSessionId?: boolean;
   failSwitch?: boolean;
@@ -2682,4 +2684,50 @@ test("UnsignedTopStrip stops pointerdown/mousedown propagation on Switch model t
     document.removeEventListener("pointerdown", onDocPointer);
     document.removeEventListener("mousedown", onDocMouse);
   }
+});
+
+test("signed-out Codex with in-place signIn opens AddAccountPanel instead of stealing focus to a terminal login", async () => {
+  let terminalLogins = 0;
+  const codexSignedOut: QuickFamily = {
+    ...codex,
+    accountFamily: "codex",
+    note: "Signed out",
+    logIn: () => {
+      terminalLogins += 1;
+    },
+    logInLabel: "Sign in to Codex",
+  };
+  await openMenu([codexSignedOut, claude], "medium", undefined, {
+    family: "codex",
+    accounts: { accounts: [], family: "codex" },
+    accountSignIn: { run: async () => ({ ok: true, value: {} }) },
+  });
+  await click(profileFooter()!);
+  const inlineAdd = popup().querySelector<HTMLElement>('[data-testid="add-account-inline"]');
+  expect(inlineAdd).not.toBeNull();
+  expect(inlineAdd?.querySelector(".acpmux-add-account-subtitle")?.textContent).toBe("Add ChatGPT account");
+  expect(terminalLogins).toBe(0);
+});
+
+test("subscription rows show formatted plan or Subscription instead of OAuth", async () => {
+  await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    accounts: {
+      family: "claude",
+      active: "c1",
+      scope: "chat",
+      accounts: [
+        { id: "c1", name: "Claude 2", kind: "direct-subscription", email: "ultra@cmux.dev", plan: "max_20x" },
+        { id: "c2", name: "Claude 3", kind: "direct-subscription", email: "sub@cmux.dev" },
+      ],
+    },
+  });
+  await openCard();
+  const activeSub = accountsPanel()!.querySelector("[data-current] .acpmux-cols-acct-sub")?.textContent;
+  expect(activeSub).toBe("Claude Ultra");
+  const subRow = [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].find(
+    (row) => row.querySelector(".acpmux-cols-name")?.textContent === "sub@cmux.dev",
+  );
+  expect(subRow?.querySelector(".acpmux-cols-acct-sub")?.textContent).toBe("Subscription");
+  expect(accountsPanel()!.textContent).not.toContain("OAuth");
 });

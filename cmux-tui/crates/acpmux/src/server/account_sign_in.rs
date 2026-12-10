@@ -716,12 +716,33 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
                     format!("{shown_email} is already signed in as {existing_id}"),
                 )));
             }
-            let (dir, _) = routes::places(&*hub.config.read().await);
+            let config = hub.config.read().await.clone();
+            let (dir, state) = routes::places(&config);
             let (id, file) = (add.id.clone(), add.file.clone());
-            let written =
-                tokio::task::spawn_blocking(move || routes::add(dir.as_deref(), &id, &file, false))
-                    .await
-                    .map_err(|e| RpcError::internal(e.to_string()));
+            let family_for_bind = family.clone();
+            let written = tokio::task::spawn_blocking(move || {
+                let res = routes::add(dir.as_deref(), &id, &file, false)?;
+                if !family_for_bind.is_empty()
+                    && !super::accounts::has_usable_default(
+                        dir.as_deref(),
+                        &state,
+                        &family_for_bind,
+                    )
+                {
+                    let scope = format!("family:{family_for_bind}");
+                    if let Err(e) = routes::set_default_binding(&config, &scope, Some(&id)) {
+                        tracing::warn!(
+                            scope = %scope,
+                            account = %id,
+                            error = %e,
+                            "account sign-in: auto-bind default for newly added account"
+                        );
+                    }
+                }
+                Ok::<_, routes::RouteError>(res)
+            })
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()));
             match written {
                 Ok(Ok(_)) => {
                     super::connections::announce_later(hub);
@@ -754,7 +775,17 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             }
             Err(_) => p.account.clone(),
         },
-        (None, _) => p.account.clone(),
+        (None, _) => {
+            if let Some(account_id) = p.account.clone() {
+                let (dir, state) = routes::places(&*hub.config.read().await);
+                let _ = tokio::task::spawn_blocking(move || {
+                    super::accounts::enable_account(dir.as_deref(), &state, &account_id);
+                })
+                .await;
+                super::connections::announce_later(hub);
+            }
+            p.account.clone()
+        }
     };
     if p.agent != Agent::Github {
         let m = machine(hub);

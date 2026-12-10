@@ -22,6 +22,7 @@ import type { ListCommand } from "../../ui/keyStyle";
 import { isMousePress } from "../../ui/pressRelease";
 import { useOpenSide } from "../../ui/openSide";
 import { AddAccountPanel } from "./AddAccountDialog";
+import { signsInInPlace } from "./localAccountSignIn";
 import {
   builtinConnectionIdForFamily,
   defaultAccountLabel,
@@ -1566,19 +1567,44 @@ function Columns({
   const ownerName = ownerTab?.name ?? owner?.name ?? "";
   // The tab's brand mark when its routes are other products (Gemini for Antigravity, Lucas 2026-11-25), else the route's own.
   const badge = ownerTab?.mark ?? owner?.mark ?? owner?.id;
-  // A row's detail: the account's auth method or kind.
+  // A row's detail: the account's plan or credential kind (never raw login method like "OAuth" or "CLI").
+  const formatAccountPlan = (family: string | undefined, plan: string | null | undefined): string | undefined => {
+    const raw = plan?.trim();
+    if (!raw) return undefined;
+    const lower = raw.toLowerCase();
+    if (family === "claude") {
+      if (lower === "ultra" || lower.includes("max_20x") || lower.includes("default_claude_ultra"))
+        return "Claude Ultra";
+      if (lower === "max" || lower.includes("max_5x")) return "Claude Max";
+      if (lower === "pro" || lower === "default_claude_pro") return "Claude Pro";
+      if (lower === "team") return "Claude Team";
+      if (lower === "enterprise") return "Claude Enterprise";
+      if (lower === "free") return "Claude Free";
+    } else if (family === "codex") {
+      if (lower === "plus") return "ChatGPT Plus";
+      if (lower === "pro") return "ChatGPT Pro";
+      if (lower === "team") return "ChatGPT Team";
+      if (lower === "business") return "ChatGPT Business";
+      if (lower === "enterprise") return "ChatGPT Enterprise";
+      if (lower === "edu") return "ChatGPT Edu";
+      if (lower === "free") return "ChatGPT Free";
+    }
+    return raw;
+  };
   const kindLabel = (kind: string | undefined) =>
     kind === "direct-api-key"
       ? t("turn.signIn.keyLabel")
       : kind === "claude-token"
         ? "Setup token"
-        : kind === "chatgpt-plan" || kind === "grok-plan" || kind === "copilot-plan" || kind === "kimi-plan"
+        : kind === "direct-subscription" ||
+            kind === "chatgpt-plan" ||
+            kind === "grok-plan" ||
+            kind === "copilot-plan" ||
+            kind === "kimi-plan"
           ? "Subscription"
           : isModelRouterKind(kind)
             ? t("picker.provider")
-            : kind === "direct-subscription"
-              ? "OAuth"
-              : undefined;
+            : undefined;
   // Switching and adding accounts both run inline inside the model picker (no modal, no jump to Settings).
   const appAccounts = useChatAccounts();
   const addAccount = account?.accounts.add ?? appAccounts?.add;
@@ -1630,11 +1656,15 @@ function Columns({
       group.members.map((member) => member.email?.trim()).find(Boolean) ||
       group.email ||
       undefined;
+    const plan = formatAccountPlan(addFamily, group.bestPlan);
     if (group.primary.kind === "route") {
       const choice = group.primary.account;
       const name = custom || defaultAccountLabel(choice.id, choice.name, email);
       const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
-      const kind = kindLabel(choice.kind);
+      const kind =
+        choice.kind === "direct-api-key" || choice.kind === "claude-token"
+          ? kindLabel(choice.kind)
+          : (plan ?? kindLabel(choice.kind));
       return {
         name,
         detail: emailDiffers ? email : kind,
@@ -1649,12 +1679,12 @@ function Columns({
     const detail = custom
       ? emailDiffers
         ? email
-        : (signIn ?? "CLI")
+        : (plan ?? signIn ?? "Default")
       : email
-        ? (signIn ?? undefined)
+        ? (plan ?? signIn ?? undefined)
         : hasOtherRoutes
           ? undefined
-          : "Default";
+          : (plan ?? "Default");
     const groupFace: Face =
       custom || email
         ? { id: builtinId ?? name, name }
@@ -1717,7 +1747,7 @@ function Columns({
           ? fallbackRouteEmail
           : activeKind
         : customBuiltinLabel
-          ? (builtinEmail ?? signIn ?? "CLI")
+          ? (builtinEmail ?? signIn ?? "Default")
           : builtinEmail
             ? (signIn ?? undefined)
             : hasOtherRoutes
@@ -1889,7 +1919,10 @@ function Columns({
         : !notConnected && shortAccountBrand
           ? `Add another ${shortAccountBrand} account`
           : t("picker.addAccount");
-  const canSignIn = signedOut && (!!owner?.logIn || (authAppliesToOwner && !!auth?.onLogin));
+  // Claude and Codex support in-place sign-in right inside the model picker: never steal focus
+  // to a terminal tab when in-place accountSignIn is available and no session auth banner owns recovery.
+  const inPlaceAdd = canAdd && !!accountSignIn && !!addFamily && signsInInPlace(addFamily) && !ownerAuthNote;
+  const canSignIn = signedOut && !inPlaceAdd && (!!owner?.logIn || (authAppliesToOwner && !!auth?.onLogin));
   const hasAuthLogin = !!ownerAuthNote && canSessionLogin(auth!.verdict) && !!auth!.onLogin;
   const offerSettingsSignIn = notConnected && !canSignIn && !hasAuthLogin && !ownerAuthNote && canAdd;
   const showAddRow = canAdd && !(offerSettingsSignIn && others.length === 0 && harnessRows.length === 0);
@@ -2690,6 +2723,10 @@ function Columns({
                         kind="button"
                         className="acpmux-cols-row"
                         onPick={() => {
+                          if (inPlaceAdd && shown.id === owner?.id) {
+                            openAdd("models");
+                            return;
+                          }
                           close();
                           shown.logIn?.();
                         }}
