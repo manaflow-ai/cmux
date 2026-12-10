@@ -376,9 +376,7 @@ pub fn plan(
 /// A manual run still brings each one over; an automatic merge brings only
 /// later ones.
 pub fn baseline(snapshot: &Snapshot, mut ledger: Ledger) -> Ledger {
-    for workspace in
-        snapshot.workspaces().chain(snapshot.windows.iter().filter_map(|w| w.dock.as_ref()))
-    {
+    for workspace in snapshot.workspaces().chain(snapshot.windows.iter().filter_map(|w| w.dock.as_ref())) {
         ledger.workspaces.entry(workspace.key.clone()).or_insert_with(|| {
             if workspace.cloud_vm.is_some() {
                 Entry::new(Stage::Skipped, None, Some("cloud-vm"))
