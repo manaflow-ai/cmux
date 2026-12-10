@@ -56,7 +56,7 @@ public final class AddressBarView: NSView {
     /// Whether a narrow bar folds, instead of ``OmnibarNarrowFit/setting`` (tests).
     var foldsWhenNarrowOverride: Bool?
     private var foldsWhenNarrow: Bool { foldsWhenNarrowOverride ?? OmnibarNarrowFit.setting.value }
-    lazy var badges = NSStackView(views: [focusModeBadgeView, machineBadgeView, egressButton, zoomButton, annotateButton, starButton])
+    lazy var badges = NSStackView(views: [focusModeBadgeView, machineBadgeView, zoomButton, egressButton, annotateButton, starButton])
     // Built on first use in init (no IUO).
     private lazy var fieldToEdge = field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -OmnibarStyle.trailingPadding)
     private lazy var fieldToBadge = field.trailingAnchor.constraint(equalTo: badges.leadingAnchor, constant: -OmnibarStyle.fieldTrailingGap)
