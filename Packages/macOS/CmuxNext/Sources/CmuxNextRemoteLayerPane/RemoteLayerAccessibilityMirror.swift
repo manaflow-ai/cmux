@@ -23,7 +23,7 @@ final class RemoteLayerAccessibilityMirror {
         for node in nodes {
             let parent: Any = node.parent >= 0 ? (elements[node.parent] as Any? ?? pane) : pane
             elements[node.id]?.setAccessibilityParent(parent)
-            elements[node.id]?.childIDs = nodes.filter { $0.parent == node.id }.map(\.id)
+            elements[node.id]?.childElements = nodes.filter { $0.parent == node.id }.compactMap { elements[$0.id] }
         }
         self.elements = elements
         NSAccessibility.post(element: pane, notification: .layoutChanged)
@@ -48,11 +48,13 @@ final class RemoteLayerAccessibilityMirror {
     #endif
 }
 
-/// One of the helper's accessible elements, in cmux's tree.
-final class RemoteLayerAccessibilityElement: NSAccessibilityElement {
+/// One of the helper's accessible elements, in cmux's tree. Nonisolated like its AppKit superclass; the mirror sets its
+/// properties on the main thread, where AppKit also asks for them.
+nonisolated final class RemoteLayerAccessibilityElement: NSAccessibilityElement {
     var node = RemoteLayerMessage.AccessibilityNode(id: 0, parent: -1, role: "AXUnknown", x: 0, y: 0, width: 0, height: 0)
     weak var pane: RemoteLayerPaneView?
-    var childIDs: [Int] = []
+    /// Its children, in the helper's order (the tree has no cycles: a child never holds its parent).
+    var childElements: [RemoteLayerAccessibilityElement] = []
 
     override func accessibilityRole() -> NSAccessibility.Role? { NSAccessibility.Role(rawValue: node.role) }
     override func accessibilitySubrole() -> NSAccessibility.Subrole? { node.subrole.isEmpty ? nil : NSAccessibility.Subrole(rawValue: node.subrole) }
@@ -63,15 +65,13 @@ final class RemoteLayerAccessibilityElement: NSAccessibilityElement {
     override func isAccessibilityFocused() -> Bool { node.focused }
     override func isAccessibilityElement() -> Bool { true }
 
-    override func accessibilityChildren() -> [Any]? {
-        // main-proof: AppKit serves accessibility requests to an element on the main thread
-        MainActor.assumeIsolated { childIDs.compactMap { pane?.accessibility.element($0) } }
-    }
+    override func accessibilityChildren() -> [Any]? { childElements }
 
     /// The node's frame (points from the pane's top left) on screen.
     override func accessibilityFrame() -> NSRect {
+        let node = node, pane = pane
         // main-proof: AppKit serves accessibility requests to an element on the main thread
-        MainActor.assumeIsolated {
+        return MainActor.assumeIsolated {
             guard let pane, let window = pane.window else { return .zero }
             let local = NSRect(x: node.x, y: pane.bounds.height - node.y - node.height, width: node.width, height: node.height)
             return window.convertToScreen(pane.convert(local, to: nil))
@@ -80,7 +80,7 @@ final class RemoteLayerAccessibilityElement: NSAccessibilityElement {
 
     private func perform(_ verb: RemoteLayerMessage.AccessibilityVerb) -> Bool {
         guard node.actions.contains(verb) else { return false }
-        let id = node.id
+        let id = node.id, pane = pane
         // main-proof: AppKit serves accessibility requests to an element on the main thread
         return MainActor.assumeIsolated { pane?.session?.send { .accessibilityAction(.init(seq: $0, id: id, verb: verb)) } ?? false }
     }

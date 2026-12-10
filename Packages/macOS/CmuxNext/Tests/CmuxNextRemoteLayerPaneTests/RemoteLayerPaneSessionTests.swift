@@ -12,7 +12,7 @@ import Testing
 @MainActor @Suite(.serialized)
 struct RemoteLayerPaneSessionTests {
     /// The helper's end of the pane: what cmux sent, and a way to answer.
-    final class StandInHelper: Sendable {
+    nonisolated final class StandInHelper: Sendable {
         private let received = Mutex<[RemoteLayerMessage]>([])
         private let closed = Mutex<RemoteLayerChannel.CloseReason?>(nil)
         private let channel = Mutex<RemoteLayerChannel?>(nil)
@@ -49,7 +49,7 @@ struct RemoteLayerPaneSessionTests {
     }
 
     /// Hands out a socket pair per start; exits are reported by the test.
-    final class StandInLauncher: RemoteLayerHelperLaunching {
+    nonisolated final class StandInLauncher: RemoteLayerHelperLaunching {
         enum Refusal: Error { case refused }
         private let state = Mutex<(helpers: [StandInHelper], exits: [pid_t: @Sendable (RemoteLayerHelperExit) -> Void], refuse: Bool)>(([], [:], false))
         let pid: pid_t

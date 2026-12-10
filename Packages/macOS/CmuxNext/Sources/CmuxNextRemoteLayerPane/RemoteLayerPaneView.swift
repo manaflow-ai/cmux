@@ -1,5 +1,5 @@
 public import AppKit
-import CmuxNextDesign
+public import CmuxNextDesign
 import CmuxTheme
 import CmuxNextRemoteLayer
 import CmuxRemoteLayerWire

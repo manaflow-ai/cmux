@@ -358,7 +358,7 @@ public final class RemoteLayerPaneSession {
 }
 
 /// One started helper's end: its exit watcher marks it, so a late kill never signals a pid the system reused.
-final class RemoteLayerHelperEnding: Sendable {
+nonisolated final class RemoteLayerHelperEnding: Sendable {
     let pid: pid_t
     private let ended = Mutex(false)
 

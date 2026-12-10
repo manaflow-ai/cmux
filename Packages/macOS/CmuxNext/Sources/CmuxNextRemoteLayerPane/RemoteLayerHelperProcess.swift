@@ -1,5 +1,5 @@
 import CmuxNextCompat
-import Darwin
+public import Darwin
 import Foundation
 import os
 

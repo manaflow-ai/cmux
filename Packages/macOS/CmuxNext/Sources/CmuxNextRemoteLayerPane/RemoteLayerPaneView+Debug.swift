@@ -59,9 +59,9 @@ extension RemoteLayerPaneView {
             cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: precise ? 1 : 0)
             cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(int("phase") ?? (precise ? 2 : 0)))
             guard let base = NSEvent(cgEvent: cg) else { return "no event" }
-            view.scrollWheel(with: DebugLocatedEvent(base: base, type: .scrollWheel, location: point(), window: window))
+            view.scrollWheel(with: DebugLocatedEvent(base: base, type: .scrollWheel, location: point(), windowNumber: window.windowNumber))
         case "magnify", "rotate", "swipe", "smart_magnify", "pressure":
-            let event = DebugGestureEvent(kind: string("event") ?? "", location: point(), window: window,
+            let event = DebugGestureEvent(kind: string("event") ?? "", location: point(), windowNumber: window.windowNumber,
                                           amount: number("amount"), degrees: number("degrees"), dx: number("dx"), dy: number("dy"),
                                           pressure: number("pressure"), stage: int("stage") ?? 1)
             switch event.type {
@@ -112,17 +112,17 @@ extension RemoteLayerPaneView {
 }
 
 /// A scroll event at a point of the window (one made from a CGEvent has none).
-private final class DebugLocatedEvent: NSEvent {
+private nonisolated final class DebugLocatedEvent: NSEvent {
     private let base: NSEvent
     private let kind: NSEvent.EventType
     private let location: NSPoint
     private let number: Int
 
-    init(base: NSEvent, type: NSEvent.EventType, location: NSPoint, window: NSWindow) {
+    init(base: NSEvent, type: NSEvent.EventType, location: NSPoint, windowNumber: Int) {
         self.base = base
         kind = type
         self.location = location
-        number = window.windowNumber
+        number = windowNumber
         super.init()
     }
 
@@ -139,17 +139,17 @@ private final class DebugLocatedEvent: NSEvent {
 }
 
 /// A trackpad gesture event (AppKit has no public initializer for them).
-private final class DebugGestureEvent: NSEvent {
+private nonisolated final class DebugGestureEvent: NSEvent {
     private let kind: String
     private let location: NSPoint
     private let number: Int
     private let amount, degrees, dx, dy, force: Double
     private let level: Int
 
-    init(kind: String, location: NSPoint, window: NSWindow, amount: Double, degrees: Double, dx: Double, dy: Double, pressure: Double, stage: Int) {
+    init(kind: String, location: NSPoint, windowNumber: Int, amount: Double, degrees: Double, dx: Double, dy: Double, pressure: Double, stage: Int) {
         self.kind = kind
         self.location = location
-        number = window.windowNumber
+        number = windowNumber
         self.amount = amount
         self.degrees = degrees
         self.dx = dx
