@@ -152,6 +152,22 @@ public final class AcpmuxHub {
     /// Where each chat keeps its newest records on this phone (nil: none kept, as in tests and
     /// Cloud chats). Set by the live coordinator before any chat opens.
     @ObservationIgnored public var transcriptCache: AgentTranscriptCache?
+    @ObservationIgnored private var raceReaders: [UUID: (parent: String, stream: AsyncStream<AgentRaceEvent>.Continuation)] = [:]
+
+    func raceEvents(parent: String) -> AsyncStream<AgentRaceEvent> {
+        let id = UUID()
+        return AsyncStream { continuation in
+            raceReaders[id] = (parent, continuation)
+            continuation.onTermination = { [weak self] _ in
+                Task { @MainActor in self?.raceReaders[id] = nil }
+            }
+        }
+    }
+
+    private func refreshRaces() {
+        for reader in raceReaders.values { reader.stream.yield(.refresh) }
+    }
+
     /// Watch-level events for the Feed: `(sessionId, notification)`.
     @ObservationIgnored public var onWatchEvent: (@MainActor (AcpmuxHub.WatchEvent) -> Void)?
     /// Signs an Allow or an answer with the phone's approval key
@@ -300,6 +316,7 @@ public final class AcpmuxHub {
             let firstIDs = applyFirstPage(first.rows, whole: first.cursor == nil)
             let next = sessions
             isReady = true
+            refreshRaces()
             lastError = nil
             let waiters = readyWaiters
             readyWaiters = [:]
@@ -641,6 +658,11 @@ public final class AcpmuxHub {
         let sessionID = params["sessionId"]?.stringValue
         switch notification.method {
         case "_acpmux/event":
+            if params["dir"]?.stringValue == "mux", params["kind"]?.stringValue == "race",
+               let msg = params["msg"], let race = try? AcpmuxRecords.decode(AgentModelRace.self, msg),
+               race.parent == sessionID {
+                for reader in raceReaders.values where reader.parent == race.parent { reader.stream.yield(.changed(race)) }
+            }
             if let sessionID {
                 for entry in sources[sessionID] ?? [] { entry.source?.receive(record: params) }
             }
@@ -689,6 +711,7 @@ public final class AcpmuxHub {
             // chats first, before the next notification: a record after the dropped ones must
             // be held for the refill, not applied ahead of it.
             for source in liveSources { source.refill() }
+            refreshRaces()
             // The watch runs again; its reply is not read, so one row is asked for, not the list.
             Task { [weak self] in
                 guard let self, let connection = self.connection else { return }
@@ -772,7 +795,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// retries (a harness record, never `transcript`), so a retrying turn says so; and its
     /// `bookmarks` record, so a bookmark or pin made on the Mac shows here.
     static let chatKinds: JSONValue = .array(
-        ["transcript", "queue_updated", "queue_order", "queue_paused", "queue_resumed", "claude.system.api_retry", "bookmarks"]
+        ["transcript", "queue_updated", "queue_order", "queue_paused", "queue_resumed", "claude.system.api_retry", "bookmarks", "race"]
             .map { .string($0) })
     /// The sudo card's records (acpmux `hub/elevation.rs`), asked for only from a Mac whose acpmux
     /// serves `elevation-cards-v1`: an older one refuses an attach with more than 8 kinds.
@@ -1808,6 +1831,27 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             throw AgentFeatureUnavailable(Self.message(error, macName: summary.macName))
         }
     }
+
+    public func races() async throws -> [AgentModelRace] {
+        let reply = try await call("_acpmux/race/list", ["parent": .string(sessionID)])
+        return try AcpmuxRecords.decode([AgentModelRace].self, reply["races"] ?? .array([]))
+    }
+
+    public func startRace(prompt: String, candidates: [AgentRaceTarget], reviewer: AgentRaceTarget) async throws -> AgentModelRace {
+        let reply = try await call("_acpmux/race/start", [
+            "parent": .string(sessionID), "prompt": .string(prompt),
+            "candidates": try AcpmuxRecords.convert(candidates, to: JSONValue.self),
+            "reviewer": try AcpmuxRecords.convert(reviewer, to: JSONValue.self)
+        ])
+        return try AcpmuxRecords.decode(AgentModelRace.self, reply)
+    }
+
+    public func cancelRace(_ id: String) async throws -> AgentModelRace {
+        let reply = try await call("_acpmux/race/cancel", ["parent": .string(sessionID), "raceId": .string(id)])
+        return try AcpmuxRecords.decode(AgentModelRace.self, reply)
+    }
+
+    public func raceEvents() -> AsyncStream<AgentRaceEvent> { hub?.raceEvents(parent: sessionID) ?? AsyncStream { $0.finish() } }
 
     public func handoffTargets() async throws -> [AgentHandoffTarget] {
         guard let hub else { throw LinkError(code: "offline", message: "Not connected to the Mac") }
