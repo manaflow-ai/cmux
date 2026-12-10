@@ -6,6 +6,9 @@ Install and Relaunch) and verifies that all classic terminals (counts, splits,
 working directories) and browser tabs (counts, URLs) migrate cleanly into
 cmux NEXT, WITHOUT releasing anything to GitHub or touching production feeds.
 
+Run the upgrade in a disposable macOS VM. The lab app shares Classic's
+bundle ID and user data; the lab directory isolates only the build and feed.
+
 How it works (100% local):
   1. Uses a throwaway local Ed25519 Sparkle keypair (via update-harness/keys.swift).
   2. Copies classic cmux.app (from --classic-app or a cached v0.65.2.2 DMG) into
@@ -27,8 +30,8 @@ How it works (100% local):
 Subcommands:
   run              Prepare, optionally --seed, serve local feed, launch classic, wait & verify
   prepare          Build the local lab classic app + signed NEXT zip + local appcast only
-  switch-classic   Stop running stable cmux, swap lab app to Classic 0.65.2, and launch
-  switch-next      Stop running stable cmux, swap lab app to NEXT 2.0.0, and launch
+  switch-classic   Swap the stopped lab app to Classic 0.65.2 and launch
+  switch-next      Swap the stopped lab app to NEXT 2.0.0 and launch
   reset-fresh      Back up & clear onboarding.v2.finished + classic-migration ledger for fresh test
   use-real-session Restore backed-up real classic session (without discarding the backup)
   serve            Serve only the prepared local loopback Sparkle feed (127.0.0.1)
@@ -926,9 +929,7 @@ def sanitize_next_info_plist(
 
 def find_running_stable_processes() -> list[dict[str, Any]]:
     """Return running stable cmux GUI apps and cmux-app daemon PIDs (never Nightly/DEV/RC)."""
-    res = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=False)
-    if res.returncode != 0:
-        return []
+    res = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, check=True)
     found: list[dict[str, Any]] = []
     for raw in res.stdout.splitlines():
         line = raw.strip()
@@ -941,43 +942,17 @@ def find_running_stable_processes() -> list[dict[str, Any]]:
         cmd = parts[1]
         if pid == os.getpid():
             continue
-        if cmd.endswith("/cmux.app/Contents/MacOS/cmux") or "/cmux.app/Contents/MacOS/cmux " in cmd:
+        # NEXT can retain the "cmux DEV" executable when its bundle is repackaged as stable.
+        if re.search(r"/cmux\.app/Contents/MacOS/cmux(?: DEV)?(?:\s|$)", cmd):
             found.append({"pid": pid, "kind": "app", "command": cmd})
         elif "--headless" in cmd and " --session cmux-app " in f"{cmd} ":
             found.append({"pid": pid, "kind": "daemon", "command": cmd})
     return found
 
 
-def stop_stable_cmux_instances(timeout: float = 4.0) -> list[int]:
-    """Gracefully stop running stable cmux instances and the cmux-app daemon."""
-    procs = find_running_stable_processes()
-    if not procs:
-        return []
-    pids = [p["pid"] for p in procs]
-    for pid in pids:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
-    deadline = time.monotonic() + timeout
-    remaining = list(pids)
-    while remaining and time.monotonic() < deadline:
-        still: list[int] = []
-        for pid in remaining:
-            try:
-                os.kill(pid, 0)
-                still.append(pid)
-            except OSError:
-                pass
-        remaining = still
-        if remaining:
-            time.sleep(0.15)
-    for pid in remaining:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
-    return pids
+def require_stable_cmux_quit() -> None:
+    if find_running_stable_processes():
+        raise RuntimeError("Quit Classic and the upgrade lab app before continuing. No files were changed.")
 
 
 def prepare_lab(args: argparse.Namespace) -> dict[str, Any]:
@@ -1176,6 +1151,7 @@ def backup_real_state(lab_dir: Path, *, backup_session: bool, backup_migration: 
 
 
 def seed_classic_session(lab_dir: Path, *, fresh_next_state: bool = True) -> dict[str, Any]:
+    require_stable_cmux_quit()
     lab_dir.mkdir(parents=True, exist_ok=True)
     backup_real_state(lab_dir, backup_session=True, backup_migration=fresh_next_state)
 
@@ -1330,14 +1306,13 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     lab_dir = Path(args.lab_dir).expanduser().resolve()
-    stopped = stop_stable_cmux_instances()
-    if stopped:
-        print(f"Stopped existing stable cmux / cmux-app processes: {stopped}", flush=True)
+    require_stable_cmux_quit()
     state = prepare_lab(args)
 
     if args.seed:
         seed_classic_session(lab_dir, fresh_next_state=not args.keep_next_state)
     elif not args.keep_next_state:
+        require_stable_cmux_quit()
         backup_real_state(lab_dir, backup_session=True, backup_migration=True)
         mig = next_migration_dir()
         if mig.exists():
@@ -1442,9 +1417,9 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def reset_fresh_upgrade_state(lab_dir: Path) -> dict[str, Any]:
-    """Stop stable cmux, back up real state, and clear v2.0 onboarding, migration ledger, and stable NEXT session."""
+    """Back up state and reset onboarding and migration after stable cmux has exited."""
+    require_stable_cmux_quit()
     lab_dir.mkdir(parents=True, exist_ok=True)
-    stopped = stop_stable_cmux_instances()
     backup_real_state(lab_dir, backup_session=True, backup_migration=True)
     mig = next_migration_dir()
     removed_migration = False
@@ -1460,7 +1435,6 @@ def reset_fresh_upgrade_state(lab_dir: Path) -> dict[str, Any]:
     if sess_path.is_file():
         (lab_dir / "pre-upgrade-session.sha256").write_text(sha256_file(sess_path) + "\n", encoding="utf-8")
     return {
-        "stopped_pids": stopped,
         "removed_migration_dir": removed_migration,
         "removed_tui_sessions": removed_tui_sessions,
         "cleared_defaults": cleared,
@@ -1482,7 +1456,7 @@ def switch_lab_bundle(lab_dir: Path, target: str, *, fresh: bool = False, launch
     if fresh:
         reset_fresh_upgrade_state(lab_dir)
     else:
-        stop_stable_cmux_instances()
+        require_stable_cmux_quit()
 
     if target == "classic":
         staged_info = read_info_plist(staged)
@@ -1519,11 +1493,6 @@ def switch_lab_bundle(lab_dir: Path, target: str, *, fresh: bool = False, launch
     return result
 
 
-def require_stable_cmux_quit_for_restore() -> None:
-    if find_running_stable_processes():
-        raise RuntimeError("Quit Classic and the upgrade lab app before restoring. No files were changed.")
-
-
 def restore_classic_session(sess: Path, backup: Path | None) -> bool:
     """Replace only a lab fixture or a missing session; an equal backup needs no write."""
     if backup is not None and not backup.is_file():
@@ -1545,7 +1514,7 @@ def restore_classic_session(sess: Path, backup: Path | None) -> bool:
 
 def use_real_classic_session(lab_dir: Path) -> dict[str, Any]:
     """Restore the saved Classic session after the app has quit, keeping the backup intact."""
-    require_stable_cmux_quit_for_restore()
+    require_stable_cmux_quit()
     manifest_path = lab_dir / "backup" / "manifest.json"
     if not manifest_path.is_file():
         raise FileNotFoundError("no backup manifest found; already using current classic session")
@@ -1784,7 +1753,7 @@ def cmd_menubar(args: argparse.Namespace) -> int:
 
 def cmd_restore(args: argparse.Namespace) -> int:
     lab_dir = Path(args.lab_dir).expanduser().resolve()
-    require_stable_cmux_quit_for_restore()
+    require_stable_cmux_quit()
     manifest_path = lab_dir / "backup" / "manifest.json"
     if manifest_path.is_file():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -2005,7 +1974,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "menubar":
         return cmd_menubar(args)
     if args.command == "seed":
-        stop_stable_cmux_instances()
         seed_classic_session(Path(args.lab_dir).expanduser().resolve(), fresh_next_state=not args.keep_next_state)
         return 0
     if args.command == "run":

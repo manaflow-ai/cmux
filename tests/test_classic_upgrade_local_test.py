@@ -414,7 +414,6 @@ class StaleBackupTests(unittest.TestCase):
         mod.classic_session_path = lambda: session
         mod.next_migration_dir = lambda: migration
         mod.find_running_stable_processes = Mock(return_value=[])
-        mod.stop_stable_cmux_instances = Mock(side_effect=AssertionError("restore must never stop cmux"))
         return Namespace(lab_dir=str(lab), clean=True), session, backup, migration
 
     def test_both_restore_actions_preserve_the_newer_session(self):
@@ -456,6 +455,38 @@ class StaleBackupTests(unittest.TestCase):
             self.assertEqual(mod.cmd_restore(args), 0)
             self.assertEqual(session.read_bytes(), saved)
             self.assertFalse(Path(args.lab_dir).exists())
+
+    def test_fresh_upgrade_menu_action_leaves_live_classic_alone(self):
+        """test-category: guard why=fresh upgrade must not force quit the live app or reset its state."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mod = load_module()
+            args, session, backup, migration = self._restore_fixture(mod, root)
+            lab = Path(args.lab_dir)
+            (lab / "staging-classic" / "cmux.app").mkdir(parents=True)
+            (lab / "state.json").write_text(json.dumps({"lab_app": str(lab / "app" / "cmux.app")}))
+            current = self._session(mod, root, "current")
+            session.write_text(current)
+            mod.find_running_stable_processes.return_value = [{"pid": 123, "kind": "app"}]
+            mod.backup_real_state = Mock(side_effect=AssertionError("fresh reset must stop before backup"))
+            with self.assertRaisesRegex(RuntimeError, "Quit Classic"):
+                mod.switch_lab_bundle(lab, "classic", fresh=True)
+            self.assertEqual(session.read_text(), current)
+            self.assertTrue(migration.is_dir())
+            self.assertTrue(backup.is_file())
+            self.assertFalse((lab / "app").exists())
+
+    def test_running_repackaged_next_is_detected_as_a_stable_app(self):
+        """test-category: guard why=the lab upgrades to a stable bundle with the dev executable name."""
+        mod = load_module()
+        with unittest.mock.patch.object(mod.subprocess, "run") as ps:
+            ps.return_value.stdout = (
+                "100011 /Applications/cmux.app/Contents/MacOS/cmux\n"
+                "100012 /isolated upgrade lab/app/cmux.app/Contents/MacOS/cmux DEV\n"
+                "100013 /Applications/cmux NIGHTLY.app/Contents/MacOS/cmux\n"
+                "100014 /Applications/cmux DEV other.app/Contents/MacOS/cmux DEV --onboarding\n"
+            )
+            self.assertEqual([row["pid"] for row in mod.find_running_stable_processes()], [100011, 100012])
 
 
 if __name__ == "__main__":
