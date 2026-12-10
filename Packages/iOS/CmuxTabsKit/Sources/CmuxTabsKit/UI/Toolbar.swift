@@ -295,7 +295,8 @@ struct TabsToolbar: View {
                                   if features.contains(.pageMenu) { onTabDrawer(capsule) }
                               }, hidesActive: chrome.drawerOpen,
                               newTabIsPage: strip.newTabIsPage, newTabMenu: strip.newTabMenu,
-                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss, quick: strip.quick,
+                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss,
+                              onNewTabUnavailable: strip.onNewTabUnavailable, quick: strip.quick,
                               follow: strip.follow)
                     .opacity(chrome.menuDim)
                     .position(x: frame.midX, y: frame.midY)
@@ -865,6 +866,9 @@ struct ToolbarStrip {
     var newTabMenu: [TabsKitNewTabOption]? = nil
     var onNewTabPick: (TabsKitNewTabOption) -> Void = { _ in }
     var onNewTabMenuDismiss: () -> Void = {}
+    /// A tap on the New Tab chip asks it first: true when no tab can be made and the source said
+    /// why (`PagedTabStrip.onNewTabUnavailable`).
+    var onNewTabUnavailable: () -> Bool = { false }
     /// Bumped to send the strip back to the active chip (a New Tab that failed).
     var restToken: Int
     /// Bumped to open the active chip's drawer as a tap on it does (`PagedTabStrip.drawerToken`).

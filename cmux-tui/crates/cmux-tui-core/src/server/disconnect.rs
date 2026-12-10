@@ -152,6 +152,7 @@ fn disconnect_client_with_notice(
     // the idle-stop fence that handoff raised (server/stop_if_idle.rs);
     // otherwise every new terminal stays refused.
     if released_handoff {
+        super::listener_handed::listener_handover_cancelled(mux);
         mux.settle_idle_stop_fence();
     }
     mux.activity.disconnect(client);
@@ -254,7 +255,15 @@ pub(super) fn complete_daemon_shutdown_after_ack(
         .send_control(&notice_for(requesting_client))
         .and_then(|()| writer.flush_control(SHUTDOWN_ACK_FLUSH_TIMEOUT))
         .is_ok();
+    #[cfg(unix)]
+    super::takeover::wait_answered(mux, requesting_client);
     for peer in mux.control_clients().client_ids() {
+        // A connection that has sent no request yet: its first request goes
+        // to the new owner (`takeover.rs`), so it hears of no shutdown.
+        #[cfg(unix)]
+        if super::takeover::keeps(mux, peer) {
+            continue;
+        }
         if peer != requesting_client {
             let notice = notice_for(peer);
             disconnect_client_with_notice(
