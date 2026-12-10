@@ -203,3 +203,55 @@ test("selectPostOnboardingRows filters hidden harnesses and gemini, prioritizes 
   ]);
   expect(picked.map((r) => r.harness)).toEqual(["codex", "claude", "opencode", "antigravity"]);
 });
+
+test("renders immediately from preloaded initialHealthRows with zero mount harness.health calls and refreshes on focus", async () => {
+  const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
+  const callNative = async (method: string, params?: Record<string, unknown>) => {
+    calls.push({ method, params });
+    if (method === "harness.health") {
+      const id = String(params?.id ?? "");
+      if (id === "claude") return { health: { id, auth: "signedIn", verdict: "ready" } };
+      if (id === "codex") return { health: { id, auth: "signedIn", verdict: "ready" } };
+    }
+    return {};
+  };
+
+  const installed = new Set(["claude", "codex"]);
+  const preloaded = [
+    { id: "claude", auth: "signedIn", verdict: "ready" },
+    { id: "codex", auth: "signedOut", verdict: "installed-signed-out", login: "codex login" },
+  ];
+
+  await act(async () => {
+    root!.render(
+      <PostOnboardingAgents
+        catalog={makeCatalog(installed)}
+        acpmux={makeAcpmux(installed)}
+        callNative={callNative}
+        initialHealthRows={preloaded}
+        onDismiss={() => {}}
+      />,
+    );
+  });
+
+  // Immediately rendered in final sorted order with zero mount RPC calls.
+  expect(calls.filter((c) => c.method === "harness.health")).toEqual([]);
+  expect(document.querySelector(".nt-post-agents-title")?.textContent).toBe("Your agents are ready");
+  const rowIds = [...document.querySelectorAll<HTMLLIElement>(".nt-post-agents-row")].map((el) => el.dataset.harness);
+  expect(rowIds[0]).toBe("claude");
+  expect(rowIds[1]).toBe("codex");
+  expect(document.querySelector('[data-harness="claude"] .nt-post-agents-ready')?.textContent).toContain("Ready");
+  expect(document.querySelector('[data-harness="codex"] .nt-post-agents-btn')?.textContent).toBe("Sign In");
+  expect(document.querySelector('[data-status="checking"]')).toBeNull();
+
+  // Returning focus still refreshes all installed harnesses with refresh: true.
+  await act(async () => {
+    window.dispatchEvent(new window.Event("focus"));
+  });
+  await settleReact();
+  expect(calls.filter((c) => c.method === "harness.health")).toEqual([
+    { method: "harness.health", params: { id: "claude", refresh: true } },
+    { method: "harness.health", params: { id: "codex", refresh: true } },
+  ]);
+  expect(document.querySelector('[data-harness="codex"] .nt-post-agents-ready')?.textContent).toContain("Ready");
+});
