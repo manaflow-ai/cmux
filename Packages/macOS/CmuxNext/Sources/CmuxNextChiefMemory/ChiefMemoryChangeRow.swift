@@ -1,4 +1,5 @@
 import SwiftUI
+import CmuxNextCompat
 
 /// One change in the change list, with its Undo button. Value snapshot and
 /// an action only (no store below the list boundary).
@@ -7,6 +8,7 @@ struct ChiefMemoryChangeRow: View {
     let undo: () -> Void
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(String(format: change.op == "delete" ? ChiefMemoryStrings.deleted : ChiefMemoryStrings.edited,

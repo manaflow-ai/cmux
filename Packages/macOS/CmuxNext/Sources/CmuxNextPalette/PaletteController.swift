@@ -184,25 +184,23 @@ public final class PaletteController {
     }
 
     /// Work of the first open, done ahead of it in steps (the App runs one
-    /// step per idle moment after the first window shows), so the first
-    /// open costs what later opens cost: step 0 creates the panel, its
-    /// views and its window-server window; step 1 loads the command page
-    /// and lays out its visible rows (row views, symbol images). Returns
-    /// false when there is no further step.
+    /// step per idle moment after the first window shows), so the first open
+    /// has its command page ready. The native panel and its views are made by
+    /// `show`, never by this idle warm-up, because AppKit view construction
+    /// can synchronously take the loader lock. Returns false when there is no
+    /// further step.
     @discardableResult
     public func prepare(step: Int) -> Bool {
         guard !isVisible else { return false }
         switch step {
         case 0:
-            guard panel == nil else { return true }
-            let panel = makePanel()
-            panel.contentView?.layoutSubtreeIfNeeded()
+            // Keep the first idle pass free of AppKit construction. In
+            // particular, PaletteContentView creates an NSTableView and can
+            // enter AppKit metadata while dyld holds its loader lock.
             return true
         case 1:
-            guard let panel else { return false }
             configureScopes()
             model.reset(to: commandsPage())
-            panel.contentView?.layoutSubtreeIfNeeded()
             return false
         default:
             return false

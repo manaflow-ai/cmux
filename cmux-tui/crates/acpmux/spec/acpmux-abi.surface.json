@@ -32396,6 +32396,9 @@
       "/cwd": {
         "ty": "json"
       },
+      "/homeConfirmed": {
+        "ty": "json"
+      },
       "/level": {
         "ty": "json"
       },

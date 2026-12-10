@@ -312,7 +312,7 @@ extension AgentPageHibernation: RendererPackingHost {
         let slot = tabs.launchImages.slot(scoped.key, machine: scoped.machine)
         let wake = await wakeState(page)
         if let kept = AgentPaneWakeState.keepReason(wake, hasHandshake: page.model.hasHandshake) { return kept }
-        guard let frame = await snapshot(page), await tabs.launchImages.hold(slot, frame.image, size: frame.size, appearance: frame.appearance) else { return "no frame" }
+        guard let frame = await snapshot(page), await tabs.launchImages.hold(slot, frame, of: page) else { return "no frame" }
         guard let stored = tabs.views.entries.first(where: { $0.value === page }).map({ tabs.resolvedKey($0.key) }), stillIdle() else {
             tabs.launchImages.drop(slot)
             return "in use"

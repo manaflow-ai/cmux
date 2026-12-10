@@ -181,7 +181,8 @@ impl Hub {
             return;
         }
         let (hub, session) = (Arc::clone(self), Arc::clone(session));
-        tokio::spawn(async move {
+        // The hub's scope owns it: shutdown cancels the wait and joins it, so no rollover starts after the hub closes.
+        self.scope.spawn_until_cancelled("transcript-rollover", async move {
             tokio::time::sleep(AFTER_TURN).await;
             match hub.transcript_rollover(&session, bound()).await {
                 Ok(v) if v["applied"] == true => {}
@@ -282,6 +283,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transcript_rollover_tests.rs"]
 mod tests;

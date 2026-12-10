@@ -22,6 +22,8 @@ Run it on cmux-ci (`cmux-ci test -- ...`), never on a person's Mac. Values are t
 | ping interval | 0.5 s | `peer_link::LinkTimings::ping_every` | a ping goes out this often; any byte from the peer answers it |
 | silence budget (start) | 2 s | `LinkTimings::ping_every x ping_misses` | the link is dropped after this long with no byte from the peer |
 | silence budget (cap) | 80 s | `peer_link::SilenceBudget::CAP` | the most the budget grows to for a peer that answers late |
+| silence budget (slow peer) | 12 s | `peer_link::SilenceBudget::SLOW_PEER` | the least a peer gets once a link dropped for silence opened straight back |
+| slow peer hold | 3600 s | `LinkTimings::slow_hold` | that budget is kept this long; a drop inside it doubles both |
 | ssh keepalive | 45 s | `peer::SSH_ALIVE_INTERVAL_SECS x SSH_ALIVE_COUNT_MAX` | ssh ends the tunnel itself; a backstop under the ping |
 | ssh connect | 3 s | `peer::SSH_CONNECT_SECS` | one ssh attempt gives up (ConnectTimeout) |
 | ssh connect (slow) | 20 s | `peer::SSH_CONNECT_SLOW_SECS` | the same while waking a machine or after a banner timeout |
@@ -37,6 +39,7 @@ Run it on cmux-ci (`cmux-ci test -- ...`), never on a person's Mac. Values are t
 |---|---|---|
 | dead link noticed | 2 s | silence budget 2 s, checked when it runs out |
 | dead link noticed, budget grown | 80 s | silence cap 80 s |
+| dead link noticed, peer proved slow | 12 s | slow peer budget 12 s, for 3600 s after the drop that proved it |
 | first redial attempt gives up | 5.5 s | noticed 2 s + first wait 0.5 s + ssh connect 3 s |
 | first redial gives up, slow banner | 22.5 s | noticed 2 s + first wait 0.5 s + slow ssh connect 20 s |
 | second redial begins, client waiting | 6.5 s | first attempt gave up 5.5 s + wanted cap 1 s |
@@ -51,6 +54,14 @@ Run it on cmux-ci (`cmux-ci test -- ...`), never on a person's Mac. Values are t
   (`SilenceBudget`). Check the run's log for `banner` and for the budget before blaming the network.
 - Past 35 s: no default sum reaches it except a grown budget (up to 80 s) or a refused login
   (`Backoff::login_refused`, minutes). Either is visible in `host ls`.
+
+A link that drops for silence and opens straight back belonged to a slow peer, not a dead one. Its budget
+(12 s at least, doubled from what it had) is kept for an hour (`SilenceBudget::HOLD`,
+`ACPMUX_PEER_SLOW_HOLD_SECS`, 0 off), and a drop inside the hold doubles the budget and the hold (to 80 s and
+24 h). Without the hold the budget stepped back to 2 s in three to four minutes and the next pause dropped the
+link again: on one Mac with about 100 peers, 6,244 drops in 12.5 h (a drop each 6 minutes a peer), each a new
+ssh login and list read. A network loss still puts the budget back, but not under a hold. A wake and a network
+change check the link on their own 2 s probe, whatever the budget.
 
 The ssh keepalive (45 s) is a backstop: the link's own ping always notices first. A test
 (`the_ssh_keepalive_stays_a_backstop_behind_the_ping`) keeps it that way.

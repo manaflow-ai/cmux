@@ -23,9 +23,9 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
   checks that none of them is left in the report as it is sent.
 - The iPhone app has its own rule (`cmux-next-ios/docs/OBSERVABILITY.md`, "Who sends"), not `sendAnonymousTelemetry`. It
   sends two things: diagnostic and usage records, and crash, app-hang and out-of-memory reports. Both go out for cmux
-  team accounts and TestFlight builds always. In the App Store build they go out only after the person turns on Share
-  diagnostics (Settings > About > Help > Diagnostics, `diagnostics.share`); it is off until they do
-  (`TelemetryPreference.appStoreDefaultOn` is `false`), and turning it off stops collection and Sentry reporting and
+  team accounts and TestFlight builds always. In the App Store build they go out until the person turns off Share
+  diagnostics (Settings > About > Help > Diagnostics, `diagnostics.share`); it is on until they do
+  (`TelemetryPreference.appStoreDefaultOn` is `true`), and turning it off stops collection and Sentry reporting and
   deletes the records not yet sent; a crash report an earlier run already wrote to the device is not deleted and is not
   sent while the control is off. The records go to `mobile-api.cmux.dev` (`POST /v1/diagnostics/telemetry`), which exports them to
   cmux's telemetry store (Axiom); the phone never contacts Axiom. A record holds only numbers, flags, short fixed
@@ -39,7 +39,9 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
     reason codes, attempt number, round-trip time, retry delay and a random link id.
   - Performance (`latency_window`, `resource_window`, `launch`): response-time histograms; streaming and transfer
     quality for terminal, browser, screen and simulator streams (freezes, dropped frames, frame rate, bitrate, queue
-    sizes, bytes moved, uploads and downloads, timeouts and failures); memory, thermal and power state, memory warnings
+    sizes, bytes moved, uploads and downloads, timeouts and failures); for the link to a Mac, counts of its liveness
+    checks and loss repair, how long and how many bytes an upload was held back, the fastest second each way, and how
+    many dropped links had a transfer in flight or a failed check just before; memory, thermal and power state, memory warnings
     and free storage (TestFlight builds only, never in the App Store build); launch time, and at launch whether the
     person is signed in and how many Macs the account lists as paired (`signed_in`, `paired_macs`).
   - Usage (`usage_window`): per-feature foreground time and session counts (terminal, chat, browser, screen sharing,

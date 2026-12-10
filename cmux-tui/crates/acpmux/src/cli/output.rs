@@ -209,10 +209,7 @@ pub(crate) fn arg_or_stdin(words: &[String]) -> Result<String> {
 pub(crate) const SUBAGENT_META: &str = "callerSubagent";
 /// `_meta.acpmux` key: refuse a message the receiver's inbox would hold without waking it.
 pub(crate) const WAKE_OR_FAIL_META: &str = "wakeOrFail";
-/// `_meta.acpmux` key: this call waits for the reply and gives it to its caller ([`collect_reply`]),
-/// so a lane's report of the turn does not reach the same session again
-/// (`hub/lane_report_reads.rs`).
-pub(crate) const READS_REPLY_META: &str = "readsReply";
+pub(crate) use crate::rpc::READS_REPLY_META;
 
 /// A client prompt id (`_meta.acpmux.promptId`). The daemon runs each id
 /// once, so the same prompt sent again after its connection closed answers
@@ -553,9 +550,7 @@ pub(crate) fn sent_lines_to(accepted: &Value, supersede: bool, key: &str) -> Vec
     lines
 }
 
-/// On an acceptance: the receiver's inbox holds the message, and the idle receiver does not wake
-/// for it (`hub/inbox.rs` `wakes`).
-pub(crate) const HELD_IN_INBOX: &str = "heldInInbox";
+pub(crate) use crate::rpc::HELD_IN_INBOX;
 /// What a send held so prints.
 pub(crate) const HELD_LINE: &str = "held in the receiver's inbox: the receiver is idle and this \
     message does not wake it now; it reads it with its next turn or by its deadline";

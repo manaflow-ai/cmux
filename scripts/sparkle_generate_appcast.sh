@@ -119,6 +119,12 @@ if [[ ! -x "$sign_update" ]]; then
   exit 1
 fi
 
+# macOS can clone the previous DMGs on APFS, with an ordinary copy as fallback.
+# Preserve the bases' metadata, as before; the new archive keeps its staging time.
+copy_previous_archive=(cp -p)
+if [[ "$OSTYPE" == darwin* ]]; then
+  copy_previous_archive+=(-c)
+fi
 archives_dir="$work_dir/archives"
 mkdir -p "$archives_dir"
 cp "$DMG_PATH" "$archives_dir/$(basename "$DMG_PATH")"
@@ -132,7 +138,7 @@ if [[ -n "$PREBUILD_ONLY_DIR" ]]; then
   previous_count=0
   for previous in "${SPARKLE_PREVIOUS_ARCHIVES_DIR:-/nonexistent}"/*.dmg; do
     [[ -f "$previous" ]] || continue
-    cp -p "$previous" "$archives_dir/$(basename "$previous")"
+    "${copy_previous_archive[@]}" "$previous" "$archives_dir/$(basename "$previous")"
     previous_count=$((previous_count + 1))
   done
   if [[ "$previous_count" -gt 0 ]]; then
@@ -203,7 +209,7 @@ if [[ -n "${SPARKLE_PREVIOUS_ARCHIVES_DIR:-}" ]]; then
   previous_count=0
   for previous in "$SPARKLE_PREVIOUS_ARCHIVES_DIR"/*.dmg; do
     [[ -f "$previous" ]] || continue
-    cp -p "$previous" "$archives_dir/$(basename "$previous")"
+    "${copy_previous_archive[@]}" "$previous" "$archives_dir/$(basename "$previous")"
     previous_count=$((previous_count + 1))
   done
   echo "Previous archives available for deltas: $previous_count"

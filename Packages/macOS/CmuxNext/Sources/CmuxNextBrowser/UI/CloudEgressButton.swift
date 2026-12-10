@@ -214,7 +214,7 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
 
     override func updateLayer() {
         if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }
-        performWithTheme { image.contentTintColor = OmnibarStyle.iconInk }
+        performWithTheme { image.contentTintColor = OmnibarStyle.inBarIconInk(for: self) }
     }
 
     private func paintFill(animated: Bool) {
