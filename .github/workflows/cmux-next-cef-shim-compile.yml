@@ -33,11 +33,14 @@ on:
       - scripts/cmux-next/build-cef-shim.sh
       - scripts/cmux-next/ensure-cef.sh
       - scripts/cmux-next/cef-manifest.json
+      - scripts/cmux-next/cef-cache-root.sh
+      - scripts/cmux-next/cef_build_flags.py
       - scripts/cmux-next/cef-shim-compile-step.sh
       - .github/workflows/cmux-next-cef-shim-compile.yml
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: cmux-next-cef-shim-compile-${{ github.event.pull_request.number || github.run_id }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
