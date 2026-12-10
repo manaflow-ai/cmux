@@ -43,6 +43,11 @@ class ClickStartItemTests(unittest.TestCase):
         newest, target, previous = ({"build": build} for build in ("300", "200", "100"))
         self.assertEqual(replay.click_start_item([newest, target, previous], previous, target), previous)
 
+    def test_no_older_build_fails_the_requested_click_leg(self):
+        newest, target = {"build": "300"}, {"build": "200"}
+        with self.assertRaisesRegex(ValueError, "no older build"):
+            replay.click_start_item([newest, target], newest, target)
+
 
 class StagingEvidenceTests(unittest.TestCase):
     def run_stage(self, states, expected_build=None, installed="old", label="quit path"):

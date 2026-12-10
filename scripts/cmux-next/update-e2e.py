@@ -15,8 +15,8 @@ is staged (downloaded and verified, delta when the feed has one), then:
      relaunch, then streams "after-gate"; two prompts queued behind that turn
      run after it in order, each prompt reaches the agent exactly once, and
      the chat's unsent draft is kept;
-  2. (--click) a second older build, staged the same way, installs with the
-     one-click action and Sparkle relaunches it by itself.
+  2. (--click) an older build, preferably distinct from the first leg's source, installs
+     with the one-click action and Sparkle relaunches it by itself.
   3. (--idle) an older build with the nightly-next idle-install policy stages
      and replaces itself without a click, while its daemon terminal survives.
 
