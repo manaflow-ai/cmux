@@ -15,7 +15,7 @@ import CmuxNextTerminal
 @MainActor
 protocol PaneParkableContent: NSView {}
 
-extension BrowserChromeView: PaneParkableContent, PaneCommitMotionPicture, BrowserMovedPageWaiting, PaneFirstPaintGated {} // a page's picture: its pane rides a move, its host holds it; a page that changed Chromium window: its pane keeps what it showed until it drew
+extension BrowserChromeView: PaneParkableContent, PaneCommitMotionPicture, BrowserMovedPageWaiting, PaneFirstPaintGated { public var neverPainted: Bool { awaitsMovedPage } } // a page's picture: its pane rides a move, its host holds it; a page with nothing to show yet (it changed Chromium window, or its document is on its way): its pane keeps what it showed until it has; a workspace's first frame waits only for one that changed window
 extension TerminalHostView: PaneParkableContent {}
 /// An agent page (a chat or New Tab page) too: putting a WKWebView back into a window waits
 /// synchronously for its web process (170-215 ms on Cmd-W back to a New Tab page, #20516).
