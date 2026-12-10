@@ -267,8 +267,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
         if let activity = live?.activity { liveLine.show(activity, thought: live?.thought) } else { liveLine.hide(after: controller) }
         passStep("liveLine", &mark)
         revealIfLoaded()
-        refreshThreadHeader()
-        passStep("reveal+threadHeader", &mark)
+        passStep("reveal", &mark)
         placeOnOpen()
         forgetPlaceAtNewest()
         scheduleAgentClock()
@@ -375,7 +374,6 @@ final class HomeProjection: @preconcurrency ChatIntents {
         store.linkPreviews = linkPreviews
         controller.host.onLaidOut = { [weak self] in self?.placeOnOpen() }
         controller.demo?.onWindowMeasured = { [weak self] in self?.placeAgainAfterMeasure() }
-        installThreadHeader()
         if let previews = linkPreviews?.previews {
             // A historical outgoing card on screen may receive a late answer from the guarded
             // parser; no system preview provider or unguarded subresource loader runs.
