@@ -21,6 +21,8 @@ struct PhoneStrings {
     static var recordingHint: String { t("phone.recordingHint", "Recording the screen, your inputs and the device log.") }
     static var shutDownHint: String { t("phone.shutDownHint", "This phone is shut down. Boot it to see its screen.") }
     static var stillFrameHint: String { t("phone.stillFrame", "The screen updates after each action.") }
+    /// Every status line that describes a state rather than a result, so a stale one can be cleared.
+    static var hints: Set<String> { [recordingHint, shutDownHint, stillFrameHint, booting] }
 
     static func saved(_ path: String) -> String {
         String(format: t("phone.saved", "Saved to %@"), path)

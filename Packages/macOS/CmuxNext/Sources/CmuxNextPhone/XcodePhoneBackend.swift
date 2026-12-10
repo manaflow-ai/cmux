@@ -51,6 +51,9 @@ public struct XcodePhoneBackend: PhoneBackend {
         guard result.status == 0 || result.stderr.contains("current state: Booted") else {
             throw PhoneError.commandFailed(command: "simctl boot", status: result.status, stderr: result.stderr)
         }
+        // "Booted" comes before the phone draws its screen; a live screen watched before then stays black.
+        // `bootstatus` returns once it has finished starting. Best effort: an older Xcode without it boots as before.
+        _ = try? await runner.run(["simctl", "bootstatus", id.raw], deadline: .seconds(180))
     }
 
     public func shutdown(_ id: PhoneDeviceID) async throws {

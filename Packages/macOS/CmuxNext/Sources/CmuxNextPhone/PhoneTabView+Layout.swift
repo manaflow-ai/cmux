@@ -30,13 +30,8 @@ extension PhoneTabView {
         let dockRow = NSStackView(views: [homeButton, switcherButton, lockButton, dockDivider,
                                           shotButton, recordButton, notesField, sendButton])
         dockRow.orientation = .horizontal
-        dockRow.spacing = 2
-        dockRow.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
-        // A narrow pane drops the least needed controls instead of drawing them over each other.
-        // The divider leaves just before the last capture button, so it never ends the row.
-        let drop: [(NSView, Float)] = [(notesField, 150), (sendButton, 200), (recordButton, 300), (dockDivider, 349),
-                                       (shotButton, 350), (lockButton, 400), (switcherButton, 405), (homeButton, 410)]
-        for (view, priority) in drop { dockRow.setVisibilityPriority(NSStackView.VisibilityPriority(rawValue: priority), for: view) }
+        dockRow.edgeInsets = NSEdgeInsets(top: 4, left: PhoneDockFit.inset, bottom: 4, right: PhoneDockFit.inset)
+        dockRow.spacing = PhoneDockFit.spacing
         let dock = PhoneTabChrome.glass(dockRow, radius: 22)
         let pill = PhoneTabChrome.glass(PhoneTabChrome.inset(picker, horizontal: 14), radius: 16)
         screen.setAccessibilityLabel(PhoneStrings.screenLabel)
@@ -58,15 +53,26 @@ extension PhoneTabView {
             screen.widthAnchor.constraint(equalTo: widthAnchor, constant: -40),
             screen.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: -16),
             dock.centerXAnchor.constraint(equalTo: centerXAnchor),
-            dock.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24),
+            dock.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -PhoneDockFit.margin),
             dock.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -6),
-            notesField.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
+            notesField.widthAnchor.constraint(equalToConstant: PhoneDockFit.notesWidth),
             status.centerXAnchor.constraint(equalTo: centerXAnchor),
             status.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -32),
             status.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
             bootButton.centerXAnchor.constraint(equalTo: screen.centerXAnchor),
             bootButton.centerYAnchor.constraint(equalTo: screen.centerYAnchor),
         ])
+    }
+
+    /// Shows the dock controls ``dockWanted`` names that fit the pane's width (``PhoneDockFit``).
+    func fitDock() {
+        let controls: [(PhoneDockFit.Control, NSView)] = [(.home, homeButton), (.switcher, switcherButton), (.lock, lockButton),
+                                                          (.screenshot, shotButton), (.record, recordButton),
+                                                          (.notes, notesField), (.send, sendButton)]
+        let wanted = Set(controls.filter { pair in dockWanted.contains { $0 === pair.1 } }.map(\.0))
+        let fit = PhoneDockFit.fit(wanted, width: bounds.width - PhoneDockFit.margin, recording: service.recording != nil)
+        for (control, view) in controls where view.isHidden == fit.shown.contains(control) { view.isHidden.toggle() }
+        if dockDivider.isHidden == fit.divider { dockDivider.isHidden.toggle() }
     }
 
     @objc private func pickDevice() {
@@ -77,7 +83,15 @@ extension PhoneTabView {
     @objc private func boot() {
         guard let id = deviceID else { return }
         status.stringValue = PhoneStrings.booting
-        run { try await $0.boot(id) }
+        run { service in
+            try await service.boot(id)
+            // A screen watched while the phone was still starting stays black or on the boot logo, and one
+            // that failed then left its error up: now that it has finished starting (the boot waits), start over.
+            guard self.deviceID == id else { return }
+            self.status.stringValue = ""
+            self.stopLive()
+            self.reloadFrame()
+        }
     }
 
     @objc private func pressHome() { press(.home) }

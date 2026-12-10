@@ -74,7 +74,9 @@ enum PhoneTabChrome {
     static func stylePicker(_ picker: NSPopUpButton) {
         picker.isBordered = false
         picker.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
-        picker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // The name stays whole while the pane has room; only the pill's limit (the pane's width) shortens it.
+        // At low priority Auto Layout picked the smallest pill, a bare chevron beside a Chief pane (2026-12-09).
+        picker.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         (picker.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtBottom
         picker.translatesAutoresizingMaskIntoConstraints = false
         picker.heightAnchor.constraint(equalToConstant: 30).isActive = true
@@ -103,6 +105,7 @@ enum PhoneTabChrome {
         line.boxType = .separator
         line.translatesAutoresizingMaskIntoConstraints = false
         line.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        line.widthAnchor.constraint(equalToConstant: PhoneDockFit.divider).isActive = true
         return line
     }
 }

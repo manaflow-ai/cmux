@@ -19,6 +19,8 @@ public final class PhoneTabView: NSView {
     let recordButton = NSButton()
     let sendButton = NSButton()
     let notesField = NSTextField()
+    /// The dock controls this phone and state call for; ``fitDock()`` shows as many as the pane fits.
+    var dockWanted: [NSView] = []
     /// The hairline between the dock's hardware buttons and its capture buttons.
     let dockDivider = PhoneTabChrome.divider()
     let screen = PhoneScreenView(frame: .zero)
@@ -100,11 +102,6 @@ public final class PhoneTabView: NSView {
         let caps = selected.map(service.capabilities) ?? []
         let ready = selected?.state.isReady == true
         bootButton.isHidden = !caps.contains(.boot) || ready
-        homeButton.isHidden = !caps.contains(.buttons)
-        lockButton.isHidden = !caps.contains(.buttons)
-        switcherButton.isHidden = !caps.contains(.buttons)
-        // The divider separates two groups; with no hardware buttons there is nothing before it.
-        dockDivider.isHidden = !caps.contains(.buttons)
         homeButton.isEnabled = ready
         lockButton.isEnabled = ready
         switcherButton.isEnabled = ready
@@ -115,11 +112,20 @@ public final class PhoneTabView: NSView {
         recordButton.contentTintColor = recording ? .systemRed : .labelColor
         recordButton.isEnabled = (ready && caps.contains(.recordVideo)) || recording
         // A recording's notes and Send to Chief join the dock only while it records.
-        sendButton.isHidden = !recording
-        notesField.isHidden = !recording
-        if recording { status.stringValue = PhoneStrings.recordingHint }
-        else if selected?.state == .shutdown { status.stringValue = PhoneStrings.shutDownHint }
-        else if ready, !caps.contains(.touch) { status.stringValue = PhoneStrings.stillFrameHint }
+        dockWanted = [shotButton, recordButton] + (caps.contains(.buttons) ? [homeButton, switcherButton, lockButton] : [])
+            + (recording ? [notesField, sendButton] : [])
+        fitDock()
+        // A hint says what is true now, so one that stopped being true leaves (a booted phone kept "shut down").
+        // A result or an error stays until the next one replaces it.
+        let hint = recording ? PhoneStrings.recordingHint
+            : selected?.state == .shutdown ? PhoneStrings.shutDownHint
+            : ready && !caps.contains(.touch) ? PhoneStrings.stillFrameHint : ""
+        if status.stringValue.isEmpty || PhoneStrings.hints.contains(status.stringValue) { status.stringValue = hint }
+    }
+
+    override public func layout() {
+        super.layout()
+        fitDock()
     }
 
     func reloadFrame() {
@@ -152,6 +158,8 @@ public final class PhoneTabView: NSView {
 
     public func select(_ id: PhoneDeviceID) {
         if id != deviceID {
+            // The old phone's errors and hints are not this one's.
+            status.stringValue = ""
             stopLive()
             // The old phone's last frame never stands in for the new one: the outline shows until it draws.
             screen.endVideo()

@@ -35,4 +35,33 @@ import Testing
         #expect(tab.picker.frame.minX >= 14)
         #expect(box.bounds.maxX - tab.picker.frame.maxX >= 14)
     }
+
+    /// A 195 pt pane while recording drew Send over the red stop button: what does not fit leaves whole,
+    /// Stop stays (a recording can always be ended), and the divider never ends the row.
+    @Test func aNarrowDockDropsWholeControlsAndKeepsStop() {
+        let all = Set(PhoneDockFit.Control.allCases)
+        for width in stride(from: CGFloat(40), through: 600, by: 5) {
+            let fit = PhoneDockFit.fit(all, width: width, recording: true)
+            #expect(PhoneDockFit.measure(fit.shown) <= max(width, PhoneDockFit.measure([])))
+            if fit.divider { #expect(fit.shown.last.map { !$0.isHardware } == true && fit.shown.first?.isHardware == true) }
+        }
+        let narrow = PhoneDockFit.fit(all, width: 195 - PhoneDockFit.margin, recording: true)
+        #expect(narrow.shown.contains(.record) && !narrow.shown.contains(.send) && !narrow.shown.contains(.notes))
+        // Without hardware buttons there is never a divider.
+        #expect(!PhoneDockFit.fit([.screenshot, .record], width: 600, recording: false).divider)
+        #expect(PhoneDockFit.fit(all, width: 600, recording: true).shown == PhoneDockFit.Control.allCases)
+    }
+
+    /// Switching from a shut down phone to a booted one kept "This phone is shut down" under the live screen.
+    @Test func aHintLeavesWhenItStopsBeingTrue() async throws {
+        let tab = try await tab(showing: PhoneDeviceID(mode: .device, raw: "00008140-0000000000000001"))
+        defer { tab.close() }
+        tab.status.stringValue = PhoneStrings.shutDownHint
+        tab.syncControls()
+        #expect(tab.status.stringValue != PhoneStrings.shutDownHint)
+        // A result (a saved file) stays until something replaces it.
+        tab.status.stringValue = PhoneStrings.saved("/tmp/shot.png")
+        tab.syncControls()
+        #expect(tab.status.stringValue == PhoneStrings.saved("/tmp/shot.png"))
+    }
 }
