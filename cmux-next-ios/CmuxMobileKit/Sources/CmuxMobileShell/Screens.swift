@@ -123,8 +123,6 @@ struct WorkspacesScreen: View {
             split
         } else {
             stack
-                .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.workspacesPath.isEmpty,
-                               started: { shell.startedTask($0) })
         }
     }
 
@@ -197,9 +195,6 @@ struct WorkspacesScreen: View {
                 // a second one beside it.
                 .toolbar(removing: .sidebarToggle)
                 .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
-                // The list is always the split's root: New Task stays with it.
-                .newTaskButton(creator: shell.creator, store: shell.store, atRoot: true,
-                               started: { shell.startedTask($0) })
         } detail: {
             if let open {
                 NavigationStack {
