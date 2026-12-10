@@ -2665,10 +2665,18 @@ def daemon_logs(side) -> list[str]:
 def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> None:
     """The copy in light or dark: its own appearance where the build serves debug.appearance, and its terminal
     theme (cmux's chrome follows it while App Theme is Match Terminal Theme). Never the Mac's appearance."""
-    rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
+    appearance = rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
     # A new copy answers before its settings writer (its daemon) connects: retried while "unavailable" (#64610).
     answer = control_settings.settings_set(lambda method, params: rpc(sock, method, params, timeout=30),
                                            "appearance.theme", THEMES[mode])
+    if "error" in answer and control_settings.unavailable(answer["error"]) and isinstance(appearance, dict) \
+            and "error" not in appearance:
+        # A bench or DEBUG build took debug.appearance: the copy is in MODE already, and only its terminal theme
+        # stays as it was. Its settings writer never connected (cmux#78469's gesture look, 2026-12-10: every copy
+        # of scripts/measure/ui-proof-look.sh answered "settings are not available" with daemon_state=connected),
+        # which must not cost the look its shots.
+        log(f"theme {mode}: by debug.appearance only; {control_settings.failure('settings.set appearance.theme', answer)}")
+        return
     if "error" in answer:
         said = control_settings.failure("settings.set appearance.theme", answer)
         # A writer that never connected: the published NIGHTLY has no debug.daemon, so the daemon's account
