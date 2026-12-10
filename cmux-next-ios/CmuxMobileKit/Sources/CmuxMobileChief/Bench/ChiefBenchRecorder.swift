@@ -75,6 +75,12 @@ public struct ChiefBenchPhase: Codable, Sendable {
     public var offscreenShiftMax = 0.0
     /// Frames that showed the loading row: the reader reached the end of what is loaded.
     public var edgeFrames = 0
+    /// After the transcript first came to the top of what is loaded with no finger down (a
+    /// status-bar tap's scroll ending there): frames since, the largest movement of a row in
+    /// one of them, and the sum. The page above lands in those frames and may move nothing.
+    public var topRestFrames = 0
+    public var topRestShiftMax = 0.0
+    public var topRestShiftSum = 0.0
     /// How long each older or newer page took to land (ms).
     public var pageLandMs: [Double] = []
     /// The distance from the bottom rest when the phase ended.
@@ -146,6 +152,8 @@ final class ChiefBenchRecorder {
         var loadingSince: CFTimeInterval?
         var frameIndex = 0
         var openSeen = false
+        /// A frame showed the transcript at the top of what is loaded, no finger down.
+        var reachedTop = false
     }
 
     var isRecording: Bool { open != nil }
@@ -223,6 +231,8 @@ final class ChiefBenchRecorder {
         phase.stillShiftMax = Self.round(phase.stillShiftMax)
         phase.stillShiftSum = Self.round(phase.stillShiftSum)
         phase.rigidShiftMax = Self.round(phase.rigidShiftMax)
+        phase.topRestShiftMax = Self.round(phase.topRestShiftMax)
+        phase.topRestShiftSum = Self.round(phase.topRestShiftSum)
         phase.flightJumpMax = Self.round(phase.flightJumpMax)
         phase.readerShiftMax = Self.round(phase.readerShiftMax)
         phase.followJumpMax = Self.round(phase.followJumpMax)
@@ -342,6 +352,11 @@ final class ChiefBenchRecorder {
                 open.phase.stillShiftSum += largest
                 if largest > 0.5 { open.phase.stillShiftFrames += 1 }
             }
+            if open.reachedTop, !touched, !scripted, !frame.isPinnedToBottom {
+                open.phase.topRestFrames += 1
+                open.phase.topRestShiftMax = max(open.phase.topRestShiftMax, largest)
+                open.phase.topRestShiftSum += largest
+            }
             if !frame.isPinnedToBottom || open.phase.still {
                 let rigid = Double(high - low)
                 open.phase.rigidShiftMax = max(open.phase.rigidShiftMax, rigid)
@@ -361,6 +376,11 @@ final class ChiefBenchRecorder {
             if jump > 0.5 { open.phase.flightJumpFrames += 1 }
         }
         open.coast = [open.coast[1], step]
+        // From the next frame on: the frame that arrives at the top still moved to get there.
+        if !open.reachedTop, !touched, !scripted, !frame.isPinnedToBottom, frame.hasPositioned, !frame.rows.isEmpty,
+           frame.topGap <= 0.5, frame.gapToBottom > 4 {
+            open.reachedTop = true
+        }
         open.previous = tops
         open.previousOffset = frame.offsetY
         open.previousVisible = frame.visibleFraction

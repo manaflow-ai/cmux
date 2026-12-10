@@ -392,6 +392,70 @@ final class ChiefBenchPressureUITests: ChiefBenchCase {
     }
 }
 
+/// A tap on the status bar goes to the top of what is loaded, and no further. The page above is
+/// asked for once the scroll is there, shows the spinner while it is on its way, and lands with
+/// every row on screen where it was. On a phone (2026-12-09) the transcript went on scrolling
+/// after the page replaced the spinner: the scroll counted as over a pixel short of the top,
+/// frames of UIKit's animation still to come, and those frames ran after the page had landed.
+/// Once with pages that land at once (inside that animation's last frames) and once with pages
+/// 700 ms away (the spinner waits on screen); each taps twice, from the newest message and from
+/// where the first tap's pages left the reader.
+final class ChiefBenchTopTapUITests: ChiefBenchCase {
+    @MainActor
+    func testAStatusBarTapEndsAtTheTopOfWhatIsLoaded() throws {
+        try tapTwice(pageDelayMs: 0, phases: ["top-tap", "top-tap-again"])
+    }
+
+    @MainActor
+    func testAStatusBarTapWaitsForThePageAboveWithoutMoving() throws {
+        try tapTwice(pageDelayMs: 700, phases: ["top-tap-waiting", "top-tap-waiting-again"])
+    }
+
+    @MainActor
+    private func tapTwice(pageDelayMs: Int, phases names: [String]) throws {
+        defer { app?.terminate() }
+        try launch(fresh: true, history: 6_000, pageDelayMs: pageDelayMs)
+        send("open")
+        send("wait", ["ms": 2500])
+        var oldest: [String: (before: Int, after: Int)] = [:]
+        for name in names {
+            let before = try XCTUnwrap(state()?["oldest"] as? Int, "the oldest loaded message (state \(state() ?? [:]))")
+            send("begin", ["name": name, "trace": true])
+            tapStatusBar()
+            // The scroll, then the pages the top asks for (it asks until the reader is four
+            // screens from the top of what is loaded).
+            send("wait", ["ms": 3000 + 5 * pageDelayMs], timeout: 40)
+            send("end")
+            shot(name)
+            let after = try XCTUnwrap(state()?["oldest"] as? Int, "the oldest loaded message (state \(state() ?? [:]))")
+            oldest[name] = (before, after)
+        }
+        let result = try finish(pageDelayMs == 0 ? "top" : "top-waiting")
+        let phases = result["phases"] as? [[String: Any]] ?? []
+        for name in names {
+            let phase = try XCTUnwrap(phases.first { $0["name"] as? String == name }, "the phase \(name)")
+            func number(_ key: String) -> Double { (phase[key] as? NSNumber)?.doubleValue ?? 0 }
+            XCTAssertGreaterThan(number("topRestFrames"), 0, "\(name): the tap brought the transcript to the top of what was loaded")
+            XCTAssertLessThanOrEqual(number("topRestShiftMax"), shiftBar,
+                                     "\(name): a row moved \(number("topRestShiftMax")) pt in one frame after the scroll had come to the top (\(number("topRestShiftSum")) pt in all)")
+            XCTAssertLessThanOrEqual(number("topRestShiftSum"), 2 * shiftBar,
+                                     "\(name): rows moved \(number("topRestShiftSum")) pt in all after the scroll had come to the top")
+            if let seen = oldest[name] {
+                XCTAssertLessThan(seen.after, seen.before, "\(name): the page above landed once the scroll was at the top (oldest \(seen.before) → \(seen.after))")
+            }
+        }
+        XCTAssertEqual(state()?["pinned"] as? Bool, false, "the reader stays in history after the taps (state \(state() ?? [:]))")
+        judge(result, still: [])
+    }
+
+    /// A real tap on the status bar (the system's, as a finger's).
+    @MainActor
+    private func tapStatusBar() {
+        let bar = XCUIApplication(bundleIdentifier: "com.apple.springboard").statusBars.firstMatch
+        if bar.waitForExistence(timeout: 2) { bar.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.02)).tap() }
+    }
+}
+
 /// What the bench's test classes share: the channel to the app's runner, touches, captures and
 /// the judging of a result.
 class ChiefBenchCase: XCTestCase {
