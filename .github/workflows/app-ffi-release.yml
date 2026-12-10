@@ -719,8 +719,15 @@ jobs:
 
       - name: Install LLVM 19 and the cctools build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-19 lld-19 llvm-19 llvm-19-dev cmake ninja-build libblocksruntime-dev
+          need=(clang-19 lld-19 llvm-19 llvm-19-dev cmake ninja-build libblocksruntime-dev)
+          if dpkg -s "${need[@]}" >/dev/null 2>&1; then
+            echo "${need[*]}: already installed"
+          elif sudo -n true 2>/dev/null; then
+            sudo -n apt-get update -qq && sudo -n apt-get install -y -qq "${need[@]}"
+          else
+            echo "::error::runner ${RUNNER_NAME:-?} lacks ${need[*]} and has no passwordless sudo to install them: route this job to an image that bakes them"
+            exit 1
+          fi
 
       - name: Init ghostty submodule
         run: git submodule update --init --depth 1 ghostty-next

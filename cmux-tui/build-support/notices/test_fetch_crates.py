@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -137,6 +138,14 @@ class CrateSources(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CMUX_CARGO_REGISTRY_DIR": "index.crates.io-cargo"}):
             self.assertEqual(fetch_crates.crate_dir(self.cache, self.package).parent.name, "index.crates.io-cargo")
             self.assertEqual(fetch_crates.kept_crate(self.cache, self.package).parent.name, "index.crates.io-cargo")
+
+    def test_cargo_zigbuild_lock_is_a_verified_crates_io_input(self):
+        lock = Path(__file__).with_name("cargo-zigbuild-0.20.0.Cargo.lock")
+        packages = tomllib.loads(lock.read_text(encoding="utf-8"))["package"]
+        zigbuild = next(package for package in packages if package["name"] == "cargo-zigbuild")
+        self.assertEqual(zigbuild["version"], "0.20.0")
+        self.assertEqual(zigbuild["source"], fetch_crates.CRATES_IO)
+        self.assertRegex(zigbuild["checksum"], r"^[0-9a-f]{64}$")
 
 
 class GitSources(unittest.TestCase):

@@ -86,7 +86,7 @@ pub struct Slot {
     pub parent: Option<String>,
     pub frame: Frame,
     pub kind: Kind,
-    /// A group header whose group is collapsed (it may still show a kept member row under it).
+    /// A group header whose group is collapsed (it draws no member row under it).
     #[serde(default)]
     pub collapsed: bool,
 }
@@ -425,26 +425,18 @@ impl Geometry {
         if hit.zone == Zone::Into { level.saturating_add(1) } else { level }
     }
 
-    /// The outliner rule: a drop after the last row of a nested block, with the pointer left of that row's
-    /// level, goes after the ancestor group whose level the pointer's x picks (drag out of a group). Only
-    /// ancestors whose whole subtree ends at this row qualify: a drop never lands inside a block above.
-    fn outlined(&self, hit: Hit, x: f64) -> Hit {
-        let Some(outline) = self.outline else { return hit };
-        let Some(slot) = self.slots.get(hit.slot) else { return hit };
-        if hit.zone != Zone::After || slot.kind == Kind::Section || slot.kind == Kind::Tile {
-            return hit;
-        }
-        // A group header's own "after" is inside its block when it is open: only a closed one (or a member
-        // row) ends it.
+    /// The places a drop at `slot`'s bottom edge may go, deepest first: after `slot` itself, then after each
+    /// group whose whole block ends at that edge (each with its level). A group header's own "after" is inside
+    /// its block when it is open: only a closed one (or a member row) ends it.
+    fn ending_at(&self, index: usize, slot: &Slot) -> Vec<(usize, i32)> {
+        let mut chain: Vec<(usize, i32)> = vec![(index, self.level(slot))];
         if slot.kind == Kind::Group
             && let Some(item) = &slot.item
             && self.subtree_bottom.get(item).copied().unwrap_or(slot.frame.max_y())
                 > slot.frame.max_y() + SAME_EDGE
         {
-            return hit;
+            return chain;
         }
-        // The chain of places a drop at this bottom edge may go, deepest first.
-        let mut chain: Vec<(usize, i32)> = vec![(hit.slot, self.level(slot))];
         let mut current = if slot.kind == Kind::Group {
             slot.item.as_ref().and_then(|item| self.parent_of_group(item))
         } else {
@@ -452,7 +444,7 @@ impl Geometry {
         };
         let mut seen: HashSet<&String> = HashSet::new();
         while let Some(id) = current {
-            let Some((index, header)) = self
+            let Some((header_index, header)) = self
                 .group_slot
                 .get(id)
                 .and_then(|index| self.slots.get(*index).map(|header| (*index, header)))
@@ -463,30 +455,88 @@ impl Geometry {
             if (bottom - slot.frame.max_y()).abs() >= SAME_EDGE || !seen.insert(id) {
                 break;
             }
-            chain.push((index, self.level(header)));
+            chain.push((header_index, self.level(header)));
             current = self.parent_of_group(id);
         }
+        chain
+    }
+
+    /// The outliner rule: a drop after the last row of a nested block, with the pointer left of that row's
+    /// level, goes after the ancestor group whose level the pointer's x picks (drag out of a group). Only
+    /// ancestors whose whole subtree ends at this row qualify: a drop never lands inside a block above.
+    ///
+    /// A point within half a point of the row's bottom edge, or under it, is out of every group that ends
+    /// there, whatever its x. Such a point is the space under the last row of the list or of a section, where
+    /// no next row's upper half means "after the group", or the spacing down to a next row, whose upper half
+    /// means it already. A top-level group's members step in by nothing, so x could not say it either, and the
+    /// last position of the list could not be reached (Aziz 2026-12-07).
+    fn outlined(&self, hit: Hit, x: f64, y: f64) -> Hit {
+        let Some(outline) = self.outline else { return hit };
+        let Some(slot) = self.slots.get(hit.slot) else { return hit };
+        let under = y >= slot.frame.max_y() - SAME_EDGE;
+        let ends_a_block = match slot.kind {
+            Kind::Section | Kind::Tile => false,
+            // An open empty group's row takes the drop into the group; under it the drop is after the group.
+            Kind::EmptyGroup => under,
+            Kind::Row | Kind::Group => hit.zone == Zone::After,
+        };
+        if !ends_a_block {
+            return hit;
+        }
+        let chain = self.ending_at(hit.slot, slot);
         if chain.len() < 2 {
             return hit;
         }
         let (Some(&(_, deepest)), Some(&(_, shallowest))) = (chain.first(), chain.last()) else {
             return hit;
         };
-        let picked =
-            outline.indent.level_at_x(x - outline.leading, outline.width, shallowest, deepest);
-        let Some(&(place, _)) = chain.iter().find(|(_, level)| *level <= picked) else {
-            return hit;
+        let takes = |place: &usize| {
+            self.slots.get(*place).is_some_and(|place| self.allows(place, Zone::After))
         };
+        let place = if under {
+            // The outermost group ending here that takes the drop after it.
+            chain.iter().rev().map(|(place, _)| *place).find(takes)
+        } else {
+            let picked =
+                outline.indent.level_at_x(x - outline.leading, outline.width, shallowest, deepest);
+            chain.iter().find(|(_, level)| *level <= picked).map(|(place, _)| *place).filter(takes)
+        };
+        let Some(place) = place.filter(|place| *place != hit.slot) else { return hit };
         let Some(place_slot) = self.slots.get(place) else { return hit };
-        if place_slot == slot || !self.allows(place_slot, Zone::After) {
-            return hit;
-        }
         Hit {
             slot: place,
             zone: Zone::After,
             target: Some(target(place_slot, Zone::After)),
             refusal: None,
         }
+    }
+
+    /// Where a card resting in the gap it opened is asked, when the drop it shows is inside a group that ends
+    /// at the row over the gap: that row's own lower half, short of its bottom edge. None for every other gap.
+    ///
+    /// With the gap taken out, every point of the gap is the one y between the row over it and what follows,
+    /// and there the drop is outside the group (before the next row, or after the block). A drop into a
+    /// group's last place opens its gap right under the card's edge, so without this the next mouse move took
+    /// the row out of the group again: the last place of a group could be held for one event (Aziz's recording
+    /// of 2026-12-07: five releases under a group's last member, four outside, one inside). The card leaves
+    /// the group by its edge passing the gap, as it leaves any other gap.
+    fn kept_in_block(&self, moving: f64, edge: &Edge) -> Option<f64> {
+        let (gap, current) = (edge.gap_y?, edge.current.as_ref()?);
+        if self.outline.is_none() || moving < gap || moving >= gap + edge.gap_height {
+            return None;
+        }
+        let &[index] = self.line_at(gap - 1.0)?.as_slice() else { return None };
+        let row = self.slots.get(index)?;
+        if !matches!(row.kind, Kind::Row | Kind::Group) || row.frame.max_y() > gap + SAME_EDGE {
+            return None;
+        }
+        let chain = self.ending_at(index, row);
+        let (_, inside) = chain.split_last()?;
+        inside
+            .iter()
+            .filter_map(|(place, _)| self.slots.get(*place))
+            .any(|place| target(place, Zone::After) == *current)
+            .then(|| (row.frame.max_y() - 1.0).max(row.frame.mid_y()))
     }
 
     /// The slot under `(x, y)` (or the nearest one above or below the slots), its zone and the move a drop
@@ -523,9 +573,20 @@ impl Geometry {
                 refusal: None,
             });
         }
+        // A header whose side refuses the drop while its group takes it: the whole header drops into the group
+        // (a row of the list over a pinned group's header: it may join the group and never sits beside it).
+        let zone = if slot.kind == Kind::Group
+            && zone != Zone::Into
+            && !self.allows(slot, zone)
+            && self.allows(slot, Zone::Into)
+        {
+            Zone::Into
+        } else {
+            zone
+        };
         if self.allows(slot, zone) {
             let hit = Hit { slot: index, zone, target: Some(target(slot, zone)), refusal: None };
-            return Some(self.outlined(hit, x));
+            return Some(self.outlined(hit, x, y));
         }
         if let Some(parent) = &slot.parent
             && let Some(around) = self.around(parent, y)
@@ -633,10 +694,13 @@ impl Geometry {
     ///
     /// The midpoint rule (Lawrence 2026-10-20): moving up, the card's top decides; moving down, its bottom
     /// decides. A drag that turns back (`reversing`) must pass the middle by [`hysteresis`] of the row it
-    /// crosses before the drop changes, so a pointer held at the threshold never flips the rows.
+    /// crosses before the drop changes, so a pointer held at the threshold never flips the rows. A card
+    /// resting in the gap of a group's last place stays in the group ([`Self::kept_in_block`]).
     pub fn edge_y(&self, edge: &Edge) -> Option<f64> {
         let Edge { top, bottom, x, moving_up, gap_y, gap_height, ref current, reversing } = *edge;
-        let y = base_y(if moving_up { top } else { bottom }, gap_y, gap_height);
+        let moving = if moving_up { top } else { bottom };
+        let y =
+            self.kept_in_block(moving, edge).unwrap_or_else(|| base_y(moving, gap_y, gap_height));
         if !reversing {
             return Some(y);
         }

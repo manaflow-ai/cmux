@@ -8,11 +8,11 @@ import os
 extension ControlSocketServer {
     /// Pauses the accept source after an accept failure that leaves the connection queued (EMFILE, ENFILE,
     /// ENOBUFS, ENOMEM): retrying at once would spin. The retry resumes it after a capped backoff.
-    func pauseAccepting(errno code: Int32) {
+    func pauseAccepting(errno code: Int32, listener: ListenerDescriptor) {
         let pause: (delay: Duration, first: Bool)? = state.withLock { state in
-            guard let listener = state.listener, !state.acceptSuspended else { return nil }
+            guard state.listenerHandle === listener, let source = state.listener, !state.acceptSuspended else { return nil }
             state.acceptSuspended = true
-            listener.suspend()
+            source.suspend()
             let first = state.acceptBackoff.attempt == 0
             let delay = state.acceptBackoff.next()
             state.retryDue = Self.uptime() &+ Self.nanoseconds(delay)
@@ -42,7 +42,7 @@ extension ControlSocketServer {
     func makeReadSource(_ listener: ListenerDescriptor, held: Bool = false) -> any DispatchSourceRead {
         let source = DispatchSource.makeReadSource(fileDescriptor: listener.value, queue: acceptQueue)
         if !held { listener.hold() }
-        source.setEventHandler { [weak self] in self?.acceptPending(listener: listener.value) }
+        source.setEventHandler { [weak self] in self?.acceptPending(listener: listener) }
         source.setCancelHandler { listener.release() }
         return source
     }
@@ -156,7 +156,7 @@ extension ControlSocketServer {
                     guard let self else { return }
                     let replaced = self.replaceAcceptSource(of: listener)
                     self.state.withLock { $0.recoveryQueued = false }
-                    if replaced { self.acceptPending(listener: listener.value) }
+                    if replaced { self.acceptPending(listener: listener) }
                 }
             }
         }

@@ -1,0 +1,98 @@
+import AppKit
+import CmuxNextDesign
+
+/// The lab's macOS switch (`.mac-switch`): 32 by 19 points, a 15 point knob 2 points in, green when on. A click,
+/// Space or Return while it has keyboard focus, or VoiceOver's press flips it and reports the new value.
+final class HomeChiefOnboardingSwitch: NSView {
+    private let knob = CALayer()
+    private var scale: CGFloat = 1
+    private var colors: (on: NSColor, off: NSColor) = (.systemGreen, .tertiaryLabelColor)
+    var onToggle: (Bool) -> Void = { _ in }
+    var isOn = false { didSet { if isOn != oldValue { paint(animated: window != nil); setAccessibilityValue(isOn) } } }
+
+    static let size = CGSize(width: 32, height: 19)
+    static let knobSide: CGFloat = 15
+    static let knobInset: CGFloat = 2
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        knob.backgroundColor = NSColor.white.cgColor
+        knob.shadowColor = NSColor.black.cgColor
+        knob.shadowOpacity = 0.25
+        knob.shadowRadius = 1
+        knob.shadowOffset = CGSize(width: 0, height: -1)
+        layer?.addSublayer(knob)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.checkBox)
+        setAccessibilitySubrole(.switch)
+        setAccessibilityValue(false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    nonisolated override var isFlipped: Bool { true }
+
+    func applyScale(_ scale: CGFloat) {
+        self.scale = scale
+        needsLayout = true
+    }
+
+    func applyColors(on: NSColor, off: NSColor) { // theme-scoped
+        colors = (on, off)
+        paint(animated: false)
+    }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: Self.size.width * scale, height: Self.size.height * scale) }
+
+    private func paint(animated: Bool) {
+        Motion.home.transaction(animated ? .hover : nil) {
+            layer?.backgroundColor = (isOn ? colors.on : colors.off).cgColor
+            layoutKnob()
+        }
+    }
+
+    private func layoutKnob() {
+        let side = Self.knobSide * scale, inset = Self.knobInset * scale
+        knob.frame = CGRect(x: isOn ? bounds.width - inset - side : inset, y: inset, width: side, height: side)
+        knob.cornerRadius = side / 2
+    }
+
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = bounds.height / 2
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layoutKnob()
+        CATransaction.commit()
+    }
+
+    private func flip() {
+        isOn.toggle()
+        onToggle(isOn)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { flip() }
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { true }
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 36, 49, 76: if !event.isARepeat { flip() } // Return, Space, keypad Enter
+        default: super.keyDown(with: event)
+        }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        flip()
+        return true
+    }
+}
