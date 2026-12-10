@@ -1414,7 +1414,10 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             if "needs." in workflow_jobs.runs_on(job)
             for picker in picker_reads_before_fork_branch(workflow_jobs.runs_on(job))
         }
-        self.assertIn(("cmux-next-media.yml", "route"), reads)
+        # cmux-next-media.yml's tour read `route` ahead of its fork branch until #77729 put the fork's hosted
+        # macos-26 first, which made it fork-safe. test-ios.yml's ios-simulator-build is a fork-excluded job that
+        # still reads its picker ahead of the fork branch.
+        self.assertIn(("test-ios.yml", "runner"), reads)
 
     def test_picker_output_rule_reads_the_producer_gate(self) -> None:
         fork = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
