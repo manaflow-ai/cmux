@@ -184,14 +184,18 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
     diffTitle: "git diff",
     diffLines: PRIME_DIFF_LINES,
     messages: [
-      { id: "m1", role: "user", text: "Check why burst requests slip past the sliding window." },
+      {
+        id: "m1",
+        role: "user",
+        text: "Some requests get through even after they hit the rate limit. Can you fix it and open a PR?",
+      },
       {
         id: "m2",
         role: "assistant",
         workedLabel: "Worked for 4s",
-        text: "The zcount and zadd calls ran outside a transaction, so concurrent workers saw the same count. Moved both into one Redis multi pipeline and verified under 200 concurrent requests.",
+        text: "Requests arriving at the same time could slip past the limit. I fixed it and checked that the limit holds with 200 simultaneous requests.",
         codeChip: "bun test",
-        afterChip: "(42/42 passed). Ready to push to PR #418.",
+        afterChip: "(42/42 passed). Opened PR #418.",
         steps: [
           { tool: "Read", detail: "src/middleware/rate-limit.ts", duration: "0.4s" },
           { tool: "Edit", detail: "src/middleware/rate-limit.ts (+7 -3)", duration: "1.1s" },

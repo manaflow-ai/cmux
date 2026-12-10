@@ -446,31 +446,25 @@
   }
 }
 
-/* The tour window on the plain page. */
+/* Keep the window aligned with the hero copy and FAQ. */
 .next-hero-stage {
-  position: relative;
-  overflow: visible;
-  padding: 28px 24px 16px;
+  padding-block: 28px 16px;
 }
 
 @media (min-width: 640px) {
   .next-hero-stage {
-    padding: 36px 40px 20px;
+    padding-block: 36px 20px;
   }
 }
 
 @media (min-width: 1024px) {
   .next-hero-stage {
-    padding: 44px 64px 24px;
+    padding-block: 44px 24px;
   }
 }
 
 .next-hero-window-wrap {
   position: relative;
-  z-index: 2;
-  width: 100%;
-  max-width: 1100px;
-  margin: 0 auto;
 }
 
 .next-hero-stage .cm-tour-hint {

@@ -348,7 +348,7 @@ export default function NextLandingPage() {
         </p>
 
         {/* The interactive cmux NEXT tour (#78178), on the plain page. */}
-        <div className="next-hero-stage relative left-1/2 mt-6 w-[min(72rem,100vw_-_3rem)] -translate-x-1/2 overflow-hidden rounded-[14px]">
+        <div className="next-hero-stage mt-6 overflow-hidden">
           <div className="next-hero-window-wrap">
             <LiveDemo label={withNextEditionName(t("landing.heroAlt"))} />
             <noscript>
