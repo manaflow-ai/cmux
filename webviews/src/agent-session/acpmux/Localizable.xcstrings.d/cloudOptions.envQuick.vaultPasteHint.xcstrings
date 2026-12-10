@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "cloudOptions.envQuick.vaultPasteHint": {
+      "comment": "Cloud options env vars panel: concise vault encryption and .env paste hint",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "مشفّرة في خزنتك · الصق ملف .env لملء عدة صفوف"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Šifrirano u vašem trezoru · Zalijepite .env za više redova"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Krypteret i din boks · Indsæt en .env for at udfylde flere rækker"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "In deinem Tresor verschlüsselt · .env einfügen für mehrere Zeilen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Encrypted in your vault · Paste a .env to fill multiple rows"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cifrado en tu bóveda · Pega un .env para rellenar varias filas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chiffré dans votre coffre · Collez un .env pour remplir plusieurs lignes"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Crittografato nel vault · Incolla un .env per compilare più righe"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ボールトに暗号化保存 · .env を貼り付けて複数行を一括入力"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បានអ៊ិនគ្រីបក្នុងឃ្លាំងសម្ងាត់ · បិទភ្ជាប់ .env ដើម្បីបំពេញច្រើនជួរ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "볼트에 암호화 저장 · .env 붙여넣기로 여러 행 입력"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kryptert i hvelvet ditt · Lim inn en .env for flere rader"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zaszyfrowane w sejfie · Wklej .env, aby wypełnić wiele wierszy"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Criptografado no seu cofre · Cole um .env para preencher várias linhas"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Зашифровано в хранилище · Вставьте .env для заполнения нескольких строк"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เข้ารหัสในคลังนิรภัยของคุณ · วาง .env เพื่อกรอกหลายแถว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kasanızda şifrelenir · Birden fazla satır için .env yapıştırın"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Зашифровано у сховищі · Вставте .env, щоб заповнити кілька рядків"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Được mã hóa trong kho · Dán tệp .env để điền nhiều hàng"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "已加密存储在保管库中 · 粘贴 .env 可一次填入多行"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "已加密儲存於保管庫中 · 貼上 .env 可一次填入多列"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

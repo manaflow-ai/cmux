@@ -540,6 +540,17 @@ fn held_at(registry: &Value, machine: &Value, names: &[String], now_ms: u64) -> 
         Some(Value::String(s)) if !s.trim().is_empty() => return Some(format!("retired: {s}")),
         Some(_) => return Some("retired".into()),
     }
+    // A server runs no agent session: its entry's `agent_sessions` false refuses every pick,
+    // `--machine auto`, a move or resume onto it, and a start on it (leo-workspace
+    // tools/agent_hosts.py reads the same flag). Leo, 2026-12-04: "we can only do ssh and such,
+    // and we cant start and resume claude sessions there".
+    if machine.get("agent_sessions") == Some(&Value::Bool(false)) {
+        let why = machine.get("agent_sessions_why").and_then(Value::as_str);
+        return Some(match why.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(why) => format!("no agent sessions: {why}"),
+            None => "no agent sessions (agent_sessions false)".into(),
+        });
+    }
     if let Some(why) = stopped(machine) {
         return Some(why);
     }
@@ -723,6 +734,47 @@ pub fn registry_held(registry: Option<&Value>, name: &str) -> Option<String> {
         .map(|(n, m)| (n, m, machine_names(n, m)))
         .find(|(_, _, names)| names.contains(&want))?;
     held_at(registry, machine, &names, crate::store::now_ms())
+}
+
+/// The tools every agent lane needs on its host.
+pub const LANE_TOOLS: &[&str] = &["gh", "wt"];
+
+/// The [`LANE_TOOLS`] the registry says `name` (by name or alias) does not give a lane: its declared `lane_tools`, else `gh` and `wt`
+/// on a fleet origin (`origins.NAME.keys.fleet`) or a lane VM (`agent_vm`), else none. Empty
+/// without a registry, for a machine it does not list, or when no machine declares `lane_tools`
+/// (a registry that does not use them judges nothing). A lane started on such a host strands:
+/// a redirected start on a host without them fails.
+pub fn lane_tools_missing(registry: Option<&Value>, name: &str) -> Vec<&'static str> {
+    let Some(machines) = registry.and_then(|r| r.get("machines")).and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    if !machines.values().any(|m| m.get("lane_tools").is_some()) {
+        return Vec::new();
+    }
+    let want = canonical(name);
+    let Some((key, m)) = machines.iter().find(|(n, m)| machine_names(n, m).contains(&want)) else {
+        return Vec::new();
+    };
+    let has: Vec<String> = match m.get("lane_tools") {
+        Some(tools) => tools
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        None => {
+            let origin =
+                registry.and_then(|r| r.pointer(&format!("/origins/{key}/keys/fleet"))).is_some();
+            let vm = m.get("agent_vm").and_then(Value::as_bool) == Some(true);
+            if origin || vm {
+                LANE_TOOLS.iter().map(|t| (*t).to_owned()).collect()
+            } else {
+                Vec::new()
+            }
+        }
+    };
+    LANE_TOOLS.iter().copied().filter(|t| !has.iter().any(|h| h == t)).collect()
 }
 
 /// A machine's registry name and its aliases, `canonical`.

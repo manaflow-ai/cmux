@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -96,10 +97,13 @@ class CrateSources(unittest.TestCase):
 
     def test_hit_reads_the_store_not_crates_io(self):
         self.put(self.data)
-        with mock.patch.object(fetch_crates, "retry", side_effect=AssertionError("crates.io was read")):
+        with mock.patch.object(fetch_crates, "retry", side_effect=AssertionError("crates.io was read")), \
+             mock.patch("builtins.print") as printed:
             fetch_crates.fetch_crate(self.cache, self.package)
         self.assertEqual((fetch_crates.crate_dir(self.cache, self.package) / "LICENSE").read_text(), "mit\n")
         self.assertEqual(fetch_crates.SOURCES["cas_read"], 1)
+        reads = [call.args[0] for call in printed.call_args_list if call.args and str(call.args[0]).startswith("source cache read:")]
+        self.assertEqual(reads, [f"source cache read: key=sha256:{self.sum} hit=true"])
 
     def test_miss_falls_back_to_crates_io_and_counts_it(self):
         with mock.patch.object(fetch_crates, "retry", lambda what, call: self.data):
@@ -129,6 +133,19 @@ class CrateSources(unittest.TestCase):
             fetch_crates.fetch_crate(self.cache, self.package)
         self.assertEqual(fetch_crates.SOURCES["local_unverified"], 1)
         self.assertEqual(fetch_crates.SOURCES["local_verified"], 0)
+
+    def test_cargo_registry_dir_can_use_cargo_home_layout(self):
+        with mock.patch.dict(os.environ, {"CMUX_CARGO_REGISTRY_DIR": "index.crates.io-cargo"}):
+            self.assertEqual(fetch_crates.crate_dir(self.cache, self.package).parent.name, "index.crates.io-cargo")
+            self.assertEqual(fetch_crates.kept_crate(self.cache, self.package).parent.name, "index.crates.io-cargo")
+
+    def test_cargo_zigbuild_lock_is_a_verified_crates_io_input(self):
+        lock = Path(__file__).with_name("cargo-zigbuild-0.20.0.Cargo.lock")
+        packages = tomllib.loads(lock.read_text(encoding="utf-8"))["package"]
+        zigbuild = next(package for package in packages if package["name"] == "cargo-zigbuild")
+        self.assertEqual(zigbuild["version"], "0.20.0")
+        self.assertEqual(zigbuild["source"], fetch_crates.CRATES_IO)
+        self.assertRegex(zigbuild["checksum"], r"^[0-9a-f]{64}$")
 
 
 class GitSources(unittest.TestCase):

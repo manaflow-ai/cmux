@@ -314,4 +314,73 @@ describe("Settings > Cloud GitHub controls", () => {
     expect(page.history.location.search).toContain("cloud.useMyGitHubLogin");
     expect(page.container.querySelectorAll('[data-row-key="cloud.useMyGitHubLogin"]').length).toBe(1);
   });
+
+  test("deduplicates duplicate GitHub App installation rows and cleans up redundant GitHub CLI copy", async () => {
+    const duplicateGitHub: GitHubConnectionState = {
+      ...baseGitHub,
+      detail: "Connected",
+      cliSignIn: "Use GitHub CLI",
+      cliSignInDetail: "Optional personal login for gh and git.",
+      connections: [
+        {
+          id: "conn_1",
+          account: "austinywang",
+          accountKey: "github:installation:185972505",
+          status: "Connected",
+          permissions: ["contents:write", "pull_requests:write"],
+          canDisconnect: true,
+          canReconfigure: true,
+        },
+        {
+          id: "conn_2",
+          account: "austinywang",
+          accountKey: "github:installation:185972505",
+          status: "Connected",
+          permissions: ["contents:write", "pull_requests:write"],
+          canDisconnect: true,
+          canReconfigure: true,
+        },
+        // Older host without accountKey: two identical active rows for the same org also collapse cleanly.
+        {
+          id: "conn_3",
+          account: "manaflow-ai",
+          status: "Connected",
+          permissions: ["contents:write"],
+          canDisconnect: true,
+          canReconfigure: true,
+        },
+        {
+          id: "conn_4",
+          account: "manaflow-ai",
+          status: "Connected",
+          permissions: ["contents:write"],
+          canDisconnect: true,
+          canReconfigure: true,
+        },
+      ],
+    };
+
+    page = await renderPage({
+      path: "/settings/accounts",
+      setup: (provider) => {
+        provider.accounts = {
+          ...provider.accounts,
+          github: duplicateGitHub,
+          signInAccounts: [...ACCOUNT_LISTS.oneEach],
+        };
+      },
+    });
+
+    const card = page.container.querySelector<HTMLElement>('[data-card="github-connection"]')!;
+    const appRows = [...card.querySelectorAll<HTMLElement>("[data-github-connection]")];
+    expect(appRows.map((row) => row.dataset.githubConnection)).toEqual(["conn_2", "conn_4"]);
+
+    // Signed-in GitHub CLI row does not repeat "GitHub CLI" in its subtitle under the GitHub CLI badge,
+    // and the add-account row below it omits the redundant intro copy.
+    const cliRow = card.querySelector<HTMLElement>('[data-sign-in-account="github-1"]')!;
+    expect(cliRow.querySelector(".row-help")).toBeNull();
+    const addRow = card.querySelector<HTMLElement>('[data-sign-in-add="github"]')!;
+    expect(addRow.textContent).toContain("Add another GitHub CLI account");
+    expect(addRow.textContent).not.toContain("Optional personal login for gh and git.");
+  });
 });

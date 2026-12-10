@@ -218,7 +218,7 @@ extension AgentTabStore {
             views[realKey] = view
         }
         if let value = sessions.removeValue(forKey: scoped) { sessions[realKey] = value }
-        unsentDrafts.move(key, to: real, machine: scoped.machine)
+        unsentDrafts.move(key, to: real, machine: scoped.machine); newTabOmnibars.rekey(from: scoped, to: realKey, oldTabKey: scoped.key, newTabKey: realKey.key, row: views[realKey]?.topBar.view as? NewTabOmnibarRow)
         if let value = newTabPages.removeValue(forKey: scoped) { newTabPages[realKey] = value }
         if let value = seeds.removeValue(forKey: scoped) { seeds[realKey] = value }
         if let value = remoteSeeds.removeValue(forKey: scoped) { remoteSeeds[realKey] = value }
@@ -399,7 +399,7 @@ extension AgentTabStore {
         pendingTurns[scoped] = nil
         wakeStates[scoped] = nil
         tabStores[scoped] = nil; openedInPane[scoped] = nil
-        unsentDrafts.set("", for: key, machine: scoped.machine)
+        unsentDrafts.set("", for: key, machine: scoped.machine); newTabOmnibars.release(scoped)
         launchImages.drop(launchImages.slot(key, machine: scoped.machine))
         seenLive.remove(scoped)
         forgetUnusedStores()

@@ -10,9 +10,8 @@ pub(super) fn handle_command_with_cancellation(
     writer: &MessageWriter,
     cancellation: Option<&ConnectionCancellation>,
 ) -> anyhow::Result<Value> {
-    // A move out of an incognito workspace can make another incognito
-    // workspace; its app owns it (incognito_orphans). Every move command
-    // takes part, so none commits outside the serialized moves.
+    // A move out of an incognito workspace can make another incognito workspace; its app owns it
+    // (`incognito_orphans`). Every move command takes part so none commits outside serialized moves.
     let moves = matches!(
         cmd,
         Command::MoveTabToNewWorkspace { .. }
@@ -33,6 +32,7 @@ pub(super) fn handle_command_with_cancellation(
     let public_ids = cmd.names_a_terminal_view()
         && mux.control_clients().supports_capability(client, TERMINAL_PUBLIC_IDS_CAPABILITY);
     let pruned = cmd.prunes_its_own_reply();
+    let _create_scope = crate::mux::terminal_respawn::lazy::lazy_create_scope(mux, false);
     let mut result = dispatch_command(mux, client, cmd, writer, cancellation);
     if public_ids && let Ok(reply) = &mut result {
         *reply = cmd_terminals::with_public_ids(mux, std::mem::take(reply));
@@ -268,19 +268,34 @@ fn dispatch_command(
         Command::ReloadConfig => cmd_server::reload_config(mux),
         Command::SetWindowTitle { title } => cmd_server::set_window_title(mux, title),
         Command::ClearWindowTitle => cmd_server::clear_window_title(mux),
-        Command::ListWorkspaces { known, limit, after, since } => match since {
-            Some(since) => {
-                cmd_workspaces::list_workspaces_delta(mux, client, writer.lines_written(), &since)
-            }
-            None => cmd_workspaces::list_workspaces(
-                mux,
-                client,
-                writer.lines_written(),
-                known.as_ref(),
-                limit,
-                after,
-            ),
-        },
+        Command::ListWorkspaces { known, limit, after, since, snapshot } => {
+            let capped = limit.is_none() && writer.whole_list_capped();
+            let reply = match since {
+                Some(since) => cmd_workspaces::list_workspaces_delta(
+                    mux,
+                    client,
+                    writer.lines_written(),
+                    &since,
+                    limit.is_some(),
+                    writer.row_shape(),
+                    &writer.list_snapshots,
+                ),
+                None => cmd_workspaces::list_workspaces(
+                    mux,
+                    client,
+                    writer.lines_written(),
+                    known.as_ref(),
+                    limit,
+                    after,
+                    writer.row_shape(),
+                    snapshot
+                        .as_ref()
+                        .filter(|snapshot| snapshot.asks())
+                        .map(|snapshot| (snapshot, &writer.list_snapshots)),
+                ),
+            };
+            if capped { reply.map(cmd_workspaces::cap_whole_list_reply) } else { reply }
+        }
         Command::GetFrontendProjection { frontend, scope, subject_key } => {
             cmd_frontend::get_frontend_projection(mux, frontend, scope, subject_key)
         }

@@ -780,7 +780,7 @@ export function MenuPopup({
           itemAligned
             ? ({ side: "none", align: "shift", fallbackAxisSide: "none" } as const)
             : nested && flip === true
-              ? ({ side: "flip", align: "flip", fallbackAxisSide: "none" } as const)
+              ? ({ side: "flip", align: align === "center" ? "shift" : "flip", fallbackAxisSide: "none" } as const)
               : popupCollision(flip)
         }
         sticky={nested && flip === true ? true : undefined}
@@ -803,7 +803,7 @@ export function MenuPopup({
         }
         {...(itemAligned
           ? { alignOffset: itemAlignedAlignOffset }
-          : nested
+          : nested && align !== "center"
             ? { alignOffset: flush ? flushSubmenuAlignOffset : submenuAlignOffset }
             : {})}
       >
@@ -1359,7 +1359,7 @@ export interface SubmenuProps {
   popupClassName?: string;
   disabled?: boolean;
   /** Vertical alignment of the nested popup; omitted keeps the room-aware default. */
-  align?: "start" | "end";
+  align?: "start" | "center" | "end";
   children: ReactNode;
 }
 
@@ -1375,7 +1375,7 @@ export function Submenu({ label, className, popupClassName, disabled, align: req
   const surface = use(PopupSurface);
   const boundary = use(PopupBoundary);
   const trigger = useRef<HTMLDivElement | null>(null);
-  const [align, setAlign] = useState<"start" | "end">(requestedAlign ?? "start");
+  const [align, setAlign] = useState<"start" | "center" | "end">(requestedAlign ?? "start");
   return (
     <BaseMenu.SubmenuRoot
       onOpenChange={(open) => {

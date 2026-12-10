@@ -1,6 +1,7 @@
 public import AppKit
+import CmuxNextActions
 import CmuxNextDesign
-import CmuxNextIcons
+public import CmuxNextIcons
 
 /// What the omnibar's egress switch shows for a Cloud browser tab (https://github.com/manaflow-ai/cmux/issues/76303):
 /// where the page on screen loads from, and the choice that decides it. The App computes it per page; a tab that
@@ -16,12 +17,18 @@ public struct BrowserEgressSwitch: Equatable, Sendable {
     public var leavesFromCloud: Bool
     /// The Cloud machine's name, as its tab badge names it.
     public var machineName: String
+    /// A Cloud machine draws the cloud; an SSH host is a computer like this Mac (cmux#76980).
+    public var machineIsCloud: Bool
 
-    public init(choice: Choice, leavesFromCloud: Bool, machineName: String) {
+    public init(choice: Choice, leavesFromCloud: Bool, machineName: String, machineIsCloud: Bool = true) {
         self.choice = choice
         self.leavesFromCloud = leavesFromCloud
         self.machineName = machineName
+        self.machineIsCloud = machineIsCloud
     }
+
+    /// The machine's glyph: the cloud, or a computer for an SSH host.
+    public var machineIcon: IconName { machineIsCloud ? .cloud : .machineRemote }
 
     /// The choice a click makes: every site from the side the page does not load from now.
     public var toggled: Choice { leavesFromCloud ? .local : .cloud }
@@ -58,6 +65,18 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
 
     /// What the switch shows; nil while hidden.
     private(set) var shown: BrowserEgressSwitch?
+    /// The menu's three choices, actions of the switch's own registry: `makeMenuItem` builds the rows and the registry
+    /// runs them, with no selector of their own (check-menu-actions.py). Not the app's registry: there they would join
+    /// the palette and the control catalog as bare choices. Its rows' target holds it weakly; the switch keeps it.
+    private lazy var choiceActions: ActionRegistry = {
+        let registry = ActionRegistry()
+        for choice in BrowserEgressSwitch.Choice.allCases {
+            registry.register(Action(id: Self.actionID(of: choice), title: choice.rawValue) { [weak self] in
+                self?.onChoose?(choice)
+            })
+        }
+        return registry
+    }()
     private let density = DensityBinding()
 
     override init(frame: NSRect) {
@@ -98,7 +117,7 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
     }
 
     /// The glyph shown now (tests).
-    var shownIcon: IconName? { shown.map { $0.leavesFromCloud ? .cloud : .machineLocal } }
+    var shownIcon: IconName? { shown.map { $0.leavesFromCloud ? $0.machineIcon : .machineLocal } }
 
     private func applyImage() {
         guard let icon = shownIcon else { return }
@@ -154,15 +173,27 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
             case .cloud: Strings.egressMenuCloud(shown.machineName)
             case .local: Strings.egressMenuLocal
             }
-            let trampoline = MenuTrampoline()
-            trampoline.action = { [weak self] in self?.onChoose?(choice) }
-            let item = NSMenuItem(title: title, action: #selector(MenuTrampoline.fire), keyEquivalent: "")
-            item.target = trampoline
-            item.representedObject = trampoline // the item keeps its target alive
+            guard let item = choiceActions.makeMenuItem(for: Self.actionID(of: choice)) else { continue }
+            item.title = title
+            item.image = Self.menuIcon(of: choice, in: shown)
             item.state = choice == shown.choice ? .on : .off
             menu.addItem(item)
         }
         return menu
+    }
+
+    /// A row's glyph: the machine for every site from it, this Mac for every site from here; Automatic, none.
+    static func menuIcon(of choice: BrowserEgressSwitch.Choice, in shown: BrowserEgressSwitch) -> NSImage? {
+        switch choice {
+        case .automatic: nil
+        case .cloud: NSImage.icon(shown.machineIcon, size: 16)
+        case .local: NSImage.icon(.machineLocal, size: 16)
+        }
+    }
+
+    /// A choice's action in the menu's registry, which `ActionRegistry.menuRun(of:)` reads off its row.
+    static func actionID(of choice: BrowserEgressSwitch.Choice) -> ActionID {
+        ActionID(rawValue: "browser.egress.\(choice.rawValue)")
     }
 
     private func showChoices() {
@@ -199,7 +230,7 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
 
     override func updateLayer() {
         if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }
-        performWithTheme { image.contentTintColor = OmnibarStyle.iconInk }
+        performWithTheme { image.contentTintColor = OmnibarStyle.inBarIconInk(for: self) }
     }
 
     private func paintFill(animated: Bool) {

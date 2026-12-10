@@ -3,7 +3,7 @@
 //! doctor that changes nothing without --fix.
 
 use super::*;
-use crate::cli::hosts::RemoteOut;
+use crate::hosts::RemoteOut;
 use std::cell::RefCell;
 
 /// A host that answers each script through `answer` (a script fenced for
@@ -37,7 +37,7 @@ impl<F: Fn(&str, Option<&[u8]>) -> RemoteOut> Remote for Fake<F> {
         "leo@box.tail"
     }
     fn exec(&self, script: &str, stdin: Option<&[u8]>) -> Result<RemoteOut> {
-        let script = match crate::cli::hosts::unfence(script) {
+        let script = match crate::hosts::unfence(script) {
             Some(inner) => {
                 self.fenced.borrow_mut().push(inner.to_owned());
                 inner
@@ -1326,9 +1326,9 @@ fn a_host_without_bwrap_warns_at_the_daemon_step_and_fix_installs_it() {
         Fake::new(move |script, _| {
             if script == probe_script().as_str() {
                 out(probed.clone())
-            } else if script == super::super::host_sandbox::install_script() {
+            } else if script == crate::cli::host_sandbox::install_script() {
                 RemoteOut { ok: sudo, stdout: String::new(), stderr: String::new() }
-            } else if script == super::super::host_sandbox::fix_script() {
+            } else if script == crate::cli::host_sandbox::fix_script() {
                 out("sudo apt-get install -y bubblewrap\n")
             } else {
                 panic!("unexpected script: {script}")

@@ -184,10 +184,10 @@ def test_each_app_reads_the_feed_its_publisher_writes():
     assert ('          if [ "$NIGHTLY_VARIANT" = "universal" ]; then\n            NIGHTLY_APPCAST="appcast.xml"\n'
             '          else\n            NIGHTLY_APPCAST="appcast-${NIGHTLY_VARIANT}.xml"\n          fi\n') in builder
     assert builder.count("NIGHTLY_APPCAST=") == 3, "the two assignments above, and its export"
-    # All nightly.yml tracks (nightly-next, main NIGHTLY, and RC) build arm64 only,
-    # so each bakes and publishes only appcast-arm64.xml.
-    assert "const variants = ['arm64'];" in WORKFLOW
-    assert "const feeds = ['appcast-arm64.xml'];" in WORKFLOW
+    # nightly-next and main NIGHTLY build arm64 only (appcast-arm64.xml);
+    # RC builds universal + arm64 + x86_64 and publishes all three feeds.
+    assert "const variants = track === 'rc' && !fastBuild ? ['universal', 'arm64', 'x86_64'] : ['arm64'];" in WORKFLOW
+    assert "const feeds = track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] : ['appcast-arm64.xml'];" in WORKFLOW
     upload = WORKFLOW[WORKFLOW.index("- name: Upload nightly-next appcasts to R2"):]
     upload = upload[:upload.index("\n      - name:", 10)]
     # publish-nightly-next-r2.py write-feed puts nightly-out/<feed> at NIGHTLY_NEXT_R2_PREFIX + <feed>
@@ -284,6 +284,27 @@ def test_rc_track_builds_and_verifies_cmux_next_and_release_yml_is_ready():
     # Publish metadata on rc uses the workflow-capable release-tag-token so feat-cmux-next workflow diffs never 403.
     publish = job_block("publish-nightly")
     assert "(needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && steps.release-tag-token.outputs.token" in publish
+    # Select the build to publish runs .publish-tooling/...; the tooling is checked out before it, held outside the
+    # workspace while actions/checkout (which empties a workspace with no .git) checks out the publish ref, then restored.
+    tooling = publish.index("name: Checkout publication tooling at the workflow commit")
+    select_build = publish.index("name: Select the build to publish")
+    hold = publish.index("name: Hold .publish-tooling outside the workspace")
+    checkout_ref = publish.index("name: Checkout publish ref")
+    restore = publish.index("name: Put .publish-tooling back")
+    assert tooling < select_build < hold < checkout_ref < restore
+    assert publish.count("name: Checkout publication tooling at the workflow commit") == 1
+    # Non-signing rc/* jobs route to CI_NIGHTLY_ONLY_RUNNER (glaeda-nightly-only-admit accepts rc/*) rather than
+    # CI_NIGHTLY_NEXT_BUILD_RUNNER (glaeda-nightly-std-* nightly slots refuse rc/* pushes).
+    for job_name in (
+        "build-nightly-ghostty-cli-helper",
+        "build-nightly-inputs",
+        "verify-signed-nightly",
+        "verify-final-dmg-nightly",
+    ):
+        block = job_block(job_name)
+        assert "needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER" in block, (
+            f"{job_name} must route rc/* runs to CI_NIGHTLY_ONLY_RUNNER"
+        )
     # verify-signed-ssh-daemon-contract skips classic --verify-cli when bundling the Rust CLI (including on RC).
     ssh_contract = (ROOT / "scripts/ci/nightly-steps/verify-signed-ssh-daemon-contract.sh").read_text()
     assert 'readlink "$CHANNEL_APP_PATH/Contents/Resources/bin/cmux-tui"' in ssh_contract

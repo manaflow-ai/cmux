@@ -95,6 +95,9 @@ final class BrowserTabService {
     var sleep: BrowserRecordWriter.Sleep = { try await ContinuousClock().sleep(for: $0) }
     private(set) var writers: [String: BrowserRecordWriter] = [:]
     private(set) var historyWriters: [String: BrowserHistoryWriter] = [:]
+    /// Whether tab `key` is on screen (the content cache's): a history writer starts knowing it, and the cache tells it each show and hide (`pageShown`).
+    var isShown: (String) -> Bool = { _ in false }
+    func pageShown(_ key: String, _ shown: Bool) { historyWriters[key]?.setShown(shown) }
     /// Stored-history reads in flight, by tab id (cancelled with the page).
     private var historyFetches: [String: Task<Void, Never>] = [:]
     /// Record addresses written with no page writer (``writeRecordURL(_:for:)``), awaited by ``flushRecords()``.
@@ -435,7 +438,7 @@ final class BrowserTabService {
             }
             self.historyWriters[id] = BrowserHistoryWriter(page: restoring, recorded: saved, keepsEngineState: daemon.isLocal
                                                            && !self.offTheRecord.isOffTheRecord(page.profileID),
-                                                           delay: self.writeBackDelay, sleep: self.sleep) { [weak self] history in
+                                                           delay: self.writeBackDelay, sleep: self.sleep, shown: self.isShown(id)) { [weak self] history in
                 guard let tab = self?.tabModel(id) else { return false }
                 // Engine state stays on this Mac, also for a tab that moved to another machine.
                 let daemon = daemonForTab(tab)

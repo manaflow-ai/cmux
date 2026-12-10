@@ -161,6 +161,7 @@ import { MenuWindowRows } from "../../ui/MenuWindowRows";
 import { PLAN_TOGGLE_OPENER } from "./composerControls";
 import { SHORTCUT_ACTIONS, tooltipProps, useShortcut } from "./shortcuts";
 import { experimentArm } from "../../experiments/experiment";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 import { contextRingLook } from "./contextRingLook.experiment";
 import { contextRingMotion } from "./contextRingMotion.experiment";
 import "./contextRingMotion.css";
@@ -372,8 +373,10 @@ export function ComposerPickers({
     [sendOption],
   );
   const cloudSetup = useContext(CloudServedContext);
+  const cloudOn = useReleaseFlag("cloudRelease");
   const cloudServed = cloudSetup?.served;
-  const cloudSwitch = (onCloud || v2Chat) && locked && !forks;
+  // cmux Cloud off by release flag: a pick never opens a new Cloud chat.
+  const cloudSwitch = cloudOn && (onCloud || v2Chat) && locked && !forks;
   // On Cloud, never this Mac's list: no listed machine agents leaves the picker empty.
   // Cloud v2 on (cloudV2.ts): its bridge harness is no agent to pick, on Cloud or on this Mac. A Cloud picker then lists the machine's agents, each pickable (v2's machines carry them; this Cloud's connections say nothing about v2), and a chat already on v2 lists its own entry under its agent's name.
   const v2 = cloudV2On(snapshot.catalog);
@@ -391,6 +394,9 @@ export function ComposerPickers({
   // entry (Particle), above the person's own logins. This Mac's picker lists none: nothing routes them here yet (a
   // local entry would go lower in the rail, never first).
   const included = v2 && onCloud && !v2Chat ? includedAll : NO_INCLUDED;
+  // The account row: shared-data mode free for everyone signed in (the backend's `free`, cmux issue
+  // https://github.com/manaflow-ai/cmux/issues/74496) is no plan's; elsewhere the plan includes the models.
+  const includedAccount = t(includedTiers?.retention?.free ? "cloudIncluded.accountFree" : "cloudIncluded.account");
   // Short beside the name ("Included · ZDR"), whole in its tooltip.
   const includedNote = (tier: "zdr" | "retained", more?: number) =>
     more
@@ -408,13 +414,13 @@ export function ComposerPickers({
       cloudPickerEntries(cloudV2PickerEntries(allEntries, undefined, () => undefined)),
       offers,
       includedNote,
-      t("cloudIncluded.account"),
+      includedAccount,
     );
   // A started Cloud v2 chat lists them too, around its own entry (Austin 2026-12-06: "we should be able to fork to
   // other models and stuff for the cloud stuff"): a pick of another entry opens a new Cloud chat on it.
-  // On This Mac (whether or not Cloud v2 is enabled), the cmux models endpoint reads as the cmux entry under OpenCode.
+  // On This Mac (whether or not Cloud v2 is enabled), the cmux models endpoint reads as the cmux entry under Antigravity, over OpenCode.
   const localCmuxEntries = (entries: typeof allEntries) =>
-    withLocalCmuxEntry(entries, t("cloudIncluded.account"), includedAll, includedNote);
+    withLocalCmuxEntry(entries, includedAccount, includedAll, includedNote);
   const pickerEntries = v2
     ? onCloud && !v2Chat
       ? cloudNewEntries(included)
@@ -1275,7 +1281,9 @@ export function ComposerPickers({
   // Before a session, Claude Code's chats offer Ultracode on a model that runs Extra High (its harness's
   // kind, as the menu's other models list it).
   const heldUltracode = pickerEntries.some(
-    (entry) => entry.kind === CLAUDE_STDIO_KIND && (entry.id === chipHarness || entry.acpmuxHarness === chipHarness),
+    (entry) =>
+      entry.kind === CLAUDE_STDIO_KIND &&
+      (entry.id === chipHarness || ("acpmuxHarness" in entry && entry.acpmuxHarness === chipHarness)),
   );
   const baseHeldLevels =
     !reported && effortAwaited

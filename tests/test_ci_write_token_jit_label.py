@@ -54,14 +54,15 @@ SWITCHES = {
 LITERAL_LEAD = re.compile(r"(?:vars\.CI_OVERFLOW_LINUX \|\| (?='cmux-need-gate))?"
                           r"'(cmux-need-(?:secret|gate-control|gate-queue|gate))' }}")
 QUEUE_LABEL = "cmux-need-gate-queue"
-QUEUE_WORKFLOWS = frozenset({"ci-owned-pool-rescue.yml"})
+QUEUE_WORKFLOWS: frozenset[str] = frozenset()
 FORK_HOSTED = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
                "github.repository && 'ubuntu-24.04' || ")
 LEAD = re.compile(r"(?:\([^()]*\) && )?vars\.(CI_[A-Z_]+_SKIP_FLEET) != '1' && '(cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*)' \|\| ")
 # workflow -> (marked lines that do not lead with a JIT label yet, why). A count, so a new unmoved job still fails.
 EXCEPTIONS = {
     "cmux-next.yml": (2, "the push/PR control arms (tests/test_cmux_next_pr_control_on_jit.py)"),
-    "machine-vault-e2e.yml": (1, "a macOS job (adds a macOS user as root): no GCP Linux JIT label can run it"),
+    "machine-vault-e2e.yml": (2, "a macOS job (adds a macOS user as root) and the Linux machine_join job (about 60 sudo "
+                              "calls; owned JIT runners have no sudo, run 47957250763): one-job VMs with root"),
     "screen-share-remote-commands-timing.yml": (1, "a macOS job (grants Accessibility as root): no GCP Linux JIT label can run it"),
     "relay-tls.yml": (1, "a macOS job (adds a System keychain trust root): no GCP Linux JIT label can run it"),
     "ios-e2e.yml": (2, "a macOS job and the Linux backend (each joins the tailnet as a fresh host; the backend runs "

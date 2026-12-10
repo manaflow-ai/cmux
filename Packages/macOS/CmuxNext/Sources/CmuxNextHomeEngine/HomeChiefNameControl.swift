@@ -2,21 +2,27 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
 
-/// Inline editable Chief name header control for V3:
-/// - At rest: always shows the subtle rounded pill fill behind the name + visible trailing pencil icon
-///   inside the centered pill beneath the avatar.
-/// - On hover: brightens the pill fill (`ChromeHover.raisedHoverFill`) and lifts the pencil ink.
+/// Inline editable Chief name header control, drawn as Messages' info panel draws a contact's name:
+/// - At rest: the bold name alone, centered beneath the avatar.
+/// - On hover: a rounded pill fill tight around the name, and a pencil outside it on the trailing
+///   side. The button keeps an empty pencil-wide margin on its leading side too, so the name and its
+///   pill keep their center (Lucas 2026-12-08: the pill padded for the pencil looked off center).
 /// - On click (or ``setEditing(_:)``): swaps seamlessly in place with a centered continuous-rounded
 ///   editor pill wrapping `nameField` with zero vertical layout shift; clicking anywhere outside the
 ///   editor pill commits and exits edit mode.
 @MainActor
 final class HomeChiefNameControl: NSView {
-    static let height: CGFloat = 26
-    static let pillHeight: CGFloat = 24
-    static let editorHeight: CGFloat = 26
-    static let editorWidth: CGFloat = 156
+    static let height: CGFloat = 30
+    static let pillHeight: CGFloat = 28
+    static let editorHeight: CGFloat = 30
+    static let editorWidth: CGFloat = 196
     static let pencilGap: CGFloat = 5
     static let pencilSide: CGFloat = 13
+    static let pillPadding: CGFloat = 8
+    /// The pencil and its gap, outside the pill: kept empty on the leading side too, so the name centers.
+    static var pencilMargin: CGFloat { pencilGap + pencilSide }
+    /// The name's face: the heading size, bold, as Messages' info panel names a contact.
+    static var font: NSFont { Typography.system(size: TypeScale.heading, weight: TypeScale.emphasis) }
 
     let nameBox: ThemedFieldBox
     let displayButton: PillButton
@@ -122,7 +128,7 @@ final class HomeChiefNameControl: NSView {
         }
     }
 
-    /// The clickable always-highlighted name pill + trailing pencil cue.
+    /// The clickable name; its pill and pencil show on hover.
     @MainActor
     final class PillButton: HomeChiefCardButton {
         let pillView = NSView()
@@ -139,7 +145,7 @@ final class HomeChiefNameControl: NSView {
             pillView.layer?.cornerRadius = Metrics.buttonCornerRadius
             pillView.layer?.cornerCurve = .continuous
             pillView.translatesAutoresizingMaskIntoConstraints = false
-            label.font = Typography.system(size: TypeScale.field, weight: TypeScale.emphasis)
+            label.font = HomeChiefNameControl.font
             label.ink = .primary
             label.alignment = .center
             label.lineBreakMode = .byTruncatingTail
@@ -149,18 +155,18 @@ final class HomeChiefNameControl: NSView {
             pencil.imageScaling = .scaleProportionallyDown
             pencil.setAccessibilityElement(false)
             pencil.translatesAutoresizingMaskIntoConstraints = false
-            pillView.addSubview(pencil)
             addSubview(pillView)
+            addSubview(pencil)
             NSLayoutConstraint.activate([
                 heightAnchor.constraint(equalToConstant: HomeChiefNameControl.pillHeight),
-                pillView.leadingAnchor.constraint(equalTo: leadingAnchor),
-                pillView.trailingAnchor.constraint(equalTo: trailingAnchor),
+                pillView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: HomeChiefNameControl.pencilMargin),
+                pillView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -HomeChiefNameControl.pencilMargin),
                 pillView.topAnchor.constraint(equalTo: topAnchor),
                 pillView.bottomAnchor.constraint(equalTo: bottomAnchor),
-                label.leadingAnchor.constraint(equalTo: pillView.leadingAnchor, constant: 10),
+                label.leadingAnchor.constraint(equalTo: pillView.leadingAnchor, constant: HomeChiefNameControl.pillPadding),
+                label.trailingAnchor.constraint(equalTo: pillView.trailingAnchor, constant: -HomeChiefNameControl.pillPadding),
                 label.centerYAnchor.constraint(equalTo: pillView.centerYAnchor),
-                pencil.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: HomeChiefNameControl.pencilGap),
-                pencil.trailingAnchor.constraint(equalTo: pillView.trailingAnchor, constant: -8),
+                pencil.leadingAnchor.constraint(equalTo: pillView.trailingAnchor, constant: HomeChiefNameControl.pencilGap),
                 pencil.centerYAnchor.constraint(equalTo: pillView.centerYAnchor),
                 pencil.widthAnchor.constraint(equalToConstant: HomeChiefNameControl.pencilSide),
                 pencil.heightAnchor.constraint(equalToConstant: HomeChiefNameControl.pencilSide),
@@ -190,16 +196,17 @@ final class HomeChiefNameControl: NSView {
             layer?.backgroundColor = nil
             pillView.layer?.cornerRadius = radius
             performWithTheme {
-                // Always visible pill highlight at rest (Lucas feedback), brighter on hover, deeper on press.
-                let fill: NSColor = if isPressed {
+                // The bold name alone at rest; the pill and pencil show on hover, deeper on press.
+                let fill: NSColor? = if isPressed {
                     Palette.pressedFill
                 } else if isHovering && DesignSettings.shared.showsHoverFills {
-                    ChromeHover.raisedHoverFill
-                } else {
                     Palette.hoverFill
+                } else {
+                    nil
                 }
-                pillView.layer?.backgroundColor = fill.cgColor
-                pencil.contentTintColor = isHovering || isPressed ? Palette.textSecondary : Palette.textTertiary
+                pillView.layer?.backgroundColor = fill?.cgColor
+                pencil.contentTintColor = Palette.textSecondary
+                pencil.alphaValue = isHovering || isPressed ? 1 : 0
             }
         }
     }

@@ -6,7 +6,7 @@ hold for good: manual dispatch only; feat-cmux-next only; top-level
 `permissions: contents: read` and nothing else (no job-level grants); the stack
 secrets (the account and the share's guest account) reach exactly one step,
 through `env`; no `set -x`; the platform origin
-is development's; the runner is the provider-agnostic one-job secret label
+is development's; the runner is a one-job VM with root
 (never a runner variable that can name a persistent host); the evidence check, the upload and
 the disposable user's removal run under `always()`, the upload only when the
 check found the evidence clean; nothing but the evidence and, with share, the
@@ -32,8 +32,8 @@ WORKFLOW = ROOT / ".github/workflows/machine-vault-e2e.yml"
 JOB = "machine_join"
 SCRIPT = ROOT / "scripts/cmux-next/machine-join-e2e.ts"
 DEV = "https://cmux-platform-development.debussy.workers.dev"
-# The provider-agnostic one-job secret route is mapped by the owned runner pool.
-RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}"
+# A one-job VM with root: the owned secret label's runner has no sudo (tests/test_ci_owned_linux_secret_jobs_no_sudo.py).
+RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-16vcpu-ubuntu-2404' }}"
 
 
 def load() -> dict:

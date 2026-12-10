@@ -30,8 +30,12 @@ run-name: cmux-next web bundle publish ${{ inputs.pr && format('#{0}', inputs.pr
 # it branched off feat-cmux-next, under
 #   cmux-next-web/ref/<slug>/latest.json and .../<head>-<base>.json
 # where <slug> is the ref with `/` as `--` (`cmux customize use branch:NAME`,
-# `sha:SHA`). A fork's code never runs here: a commit that no branch of this
-# repository has is refused, and a fork publishes its own layer
+# `sha:SHA`).
+#
+# A push also writes cmux-next-web/head/<sha>.json ({head, key}): the pushed
+# commit's key by its sha, for `cmux app try dir:` of a clean checkout of it.
+#
+# A fork's code never runs here: a commit that no branch of this repository has is refused, and a fork publishes its own layer
 # (cmux-web-layer-fork.yml, run in the fork).
 on:
   push:
@@ -129,6 +133,13 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-web-bundle-publish
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # The build runs third-party npm code (bun install, Vite), so it holds no
   # secret: it packs the archive and the manifest as a workflow artifact. The
   # publish job below gets the R2 credentials, starts from a clean checkout and
@@ -149,6 +160,7 @@ jobs:
       key: ${{ steps.key.outputs.key }}
       published: ${{ steps.key.outputs.published }}
       merged_pr: ${{ steps.merged.outputs.pr }}
+    needs: ci-infra-overlay
     steps:
       # A push builds from the source key's inputs alone: a blobless, sparse checkout of the dirs they live in
       # (about 270 MB of the tree's 1.3 GB), then the next step adds whatever else web-bundle-key.py --inputs
@@ -218,6 +230,13 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "inputs.pr || inputs.ref"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A PR layer merges the PR head onto base, so it needs their history (no blobs): feat-cmux-next's alone,
       # not checkout's fetch-depth 0 of every branch and tag, which stalled and failed (job 137969522125).
       - name: Fetch feat-cmux-next's history without blobs
@@ -559,6 +578,12 @@ jobs:
 
       - uses: ./.github/actions/setup-cmux-tui-rust
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Build cas-publish
         working-directory: cmux-tui
         run: |
@@ -674,6 +699,13 @@ jobs:
           name: cmux-next-web-bundles
           path: ${{ runner.temp }}/web-bundles-publish
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "needs.build.outputs.published != 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Upload to R2 (archive first, manifest last)
         if: needs.build.outputs.published != 'true'
         env:
@@ -756,6 +788,31 @@ jobs:
           test -d "$out/Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane"
           echo "published https://files.cmux.com/cmux-next-web/$KEY/manifest.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # A pushed commit's key by its sha, written once its bundles are verified above: `cmux app try dir:` of a
+      # clean checkout of this commit (hot-verify.py head_web_key) reads it in one fetch instead of hashing the
+      # web inputs (6-11 s for a landed commit on a Mac, 2026-12-07, against a dev build's 5 s end to end).
+      # A push only: a pr or ref layer's tree is the change merged onto its base, a commit no checkout has.
+      - name: Upload the head's key pointer
+        if: github.event_name == 'push'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          KEY: ${{ needs.build.outputs.key }}
+        run: |
+          set -euo pipefail
+          [[ "$KEY" =~ ^[0-9a-f]{64}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          printf '{"head": "%s", "key": "%s", "schema": 1}\n' "$GITHUB_SHA" "$KEY" > "$RUNNER_TEMP/head-key.json"
+          python3 scripts/ci/upload-r2-object.py --write-once --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
+            --cache-control "public, max-age=31536000, immutable" --file "$RUNNER_TEMP/head-key.json" \
+            --key "cmux-next-web/head/$GITHUB_SHA.json" --content-type application/json
+          echo "head ${GITHUB_SHA:0:12} -> $KEY: https://files.cmux.com/cmux-next-web/head/$GITHUB_SHA.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        if: ${{ !inputs.pr && !inputs.ref }}
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Sign and upload the pointer
         if: ${{ !inputs.pr && !inputs.ref }}
         env:
@@ -764,6 +821,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           KEY: ${{ needs.build.outputs.key }}
           CHANNEL: ${{ github.ref_name == 'nightly-next' && 'nightly' || 'every-merge' }}
           CAS_RESULT: ${{ needs.cas.result }}

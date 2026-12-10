@@ -93,6 +93,22 @@ for (const [pageId, page] of Object.entries(PHASE1_LAYOUT.pages)) {
   }
 }
 
+const CHIEF_SUMMARIES: Readonly<Record<string, string>> = {
+  "home.chiefBubbleStyle": "Choose iMessage or theme colors for Chief chat bubbles.",
+  "home.feedInChief": "Include workspace activity updates inside Chief chat.",
+  "home.bubbleColors.sent": "Background color for messages you send to the Chief.",
+  "home.bubbleColors.sentText": "Text color for messages you send to the Chief.",
+  "home.bubbleColors.received": "Background color for the Chief's reply bubbles.",
+  "home.bubbleColors.receivedText": "Text color for the Chief's reply bubbles.",
+  "chief.permissionMode": "Set what the Chief may run without asking for approval.",
+  "chief.reactionsCanWake": "Let emoji reactions on messages trigger a Chief reply.",
+  "chief.autoRouteSubagents": "Automatically pick the best agent for delegated tasks.",
+};
+
+for (const [key, summary] of Object.entries(CHIEF_SUMMARIES)) {
+  if (!summariesMap[key]) summariesMap[key] = summary;
+}
+
 export const PHASE1_PAGES: Readonly<Record<string, readonly Phase1SectionSpec[]>> = pagesMap;
 export const PHASE1_TITLES: Readonly<Record<string, string>> = titlesMap;
 export const PHASE1_SUMMARIES: Readonly<Record<string, string>> = summariesMap;
@@ -122,7 +138,7 @@ export const PHASE1_CARDS: Readonly<
     trail: ["agentCustomization", "agentSkills", "agentTools", "worktreeSetup"],
     actions: [],
   },
-  cloud: { lead: ["cloudModels"], trail: ["environmentVault", "cloudCompute"], actions: [] },
+  cloud: { lead: ["cloudModels"], trail: ["cloudCompute"], actions: [] },
   projects: { lead: ["cloudEnvironments"], trail: [], actions: [] },
   computerUse: { lead: ["computerUse"], trail: [], actions: [] },
   models: { lead: ["models"], trail: [], actions: [] },
