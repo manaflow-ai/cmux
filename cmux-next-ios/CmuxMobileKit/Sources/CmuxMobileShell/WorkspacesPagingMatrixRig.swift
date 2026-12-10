@@ -77,6 +77,11 @@ final class WorkspacesPagingMatrixRig {
     private var parked = false
     /// Frames the park waited for the list to draw still, and the rows listed when the reader was parked (the rest came after).
     private var parkWaitFrames = 0
+    /// What the watch counted before the reader was parked again (its row closed), and how often that happened.
+    private var heldShifted = 0
+    private var heldSamples = 0
+    private var heldMaxShift = 0.0
+    private var reparks = 0
     private var parkedAtRows = 0
     private var tourRun: PagingMatrixRun?
 
@@ -178,6 +183,10 @@ final class WorkspacesPagingMatrixRig {
         shownEver = []
         leftOut = []
         parked = false
+        heldShifted = 0
+        heldSamples = 0
+        heldMaxShift = 0
+        reparks = 0
         ListApplyProbe.shared.onApply = { [weak self] name in
             guard let self, name == "workspaces" else { return }
             let now = Set(self.dataSourceIDs().all)
@@ -222,11 +231,22 @@ final class WorkspacesPagingMatrixRig {
         }
         // Park the reader mid-list once the first pages show: rows change above it while the rest come.
         let parking = Task { @MainActor [weak self] in
-            while !tour, !Task.isCancelled, self?.parked == false {
+            while !tour, !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(30))
                 guard let self, let list = self.list, let source = list.dataSource as? UICollectionViewDiffableDataSource<String, String>
                 else { continue }
                 let ids = self.dataSourceIDs().all
+                if self.parked {
+                    // The Mac closed the reader's row and the rows around it: the list is back at
+                    // its top, where nothing is measured. What was counted so far is kept, and the
+                    // reader is parked again once 300 rows are listed.
+                    guard list.contentOffset.y <= -list.adjustedContentInset.top + 1, ids.count >= 300 else { continue }
+                    self.heldShifted += watch.watch.shiftedFrames
+                    self.heldSamples += watch.watch.samples
+                    self.heldMaxShift = max(self.heldMaxShift, Double(watch.watch.maxShift))
+                    self.reparks += 1
+                    self.parked = false
+                }
                 guard ids.count >= 300, let path = source.indexPath(for: ids[150]),
                       let frame = list.layoutAttributesForItem(at: path)?.frame else { continue }
                 list.setContentOffset(CGPoint(x: 0, y: frame.minY - list.adjustedContentInset.top), animated: false)
@@ -254,9 +274,9 @@ final class WorkspacesPagingMatrixRig {
         parking.cancel()
         // A few frames for the last apply to draw and the watch to see it.
         try? await Task.sleep(for: .milliseconds(400))
-        result.viewportJumps = watch.watch.shiftedFrames
-        result.maxShift = Double(watch.watch.maxShift)
-        result.jumpSamples = watch.watch.samples
+        result.viewportJumps = heldShifted + watch.watch.shiftedFrames
+        result.maxShift = max(heldMaxShift, Double(watch.watch.maxShift))
+        result.jumpSamples = heldSamples + watch.watch.samples
         if !parked, !tour { result.detail += " never-parked" }
         watch.stop()
         ListApplyProbe.shared.onApply = nil
@@ -323,7 +343,7 @@ final class WorkspacesPagingMatrixRig {
         if let first = closed.first { detail.append("first-closed-shown=\(first)") }
         if let gap = macIDs.first(where: { !shownSet.contains($0) }) { detail.append("first-gap=\(gap)") }
         if result.viewportJumps > 0 { detail.append(String(format: "max-shift=%.1fpt %@", result.maxShift, watch.watch.report)) }
-        if parked { detail.append("parked-at-rows=\(parkedAtRows) park-wait-frames=\(parkWaitFrames)") }
+        if parked { detail.append("parked-at-rows=\(parkedAtRows) park-wait-frames=\(parkWaitFrames) reparks=\(reparks)") }
         result.detail = detail.joined(separator: " ")
         // (A tour leaves the whole list on screen.)
         if !tour {
