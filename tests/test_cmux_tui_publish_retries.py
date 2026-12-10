@@ -177,7 +177,7 @@ sys.exit(status)
                 ["bash", "-c", f'set -euo pipefail\n{get.group(0)}\nstatus=0\nget https://files.example/x "{out}" || status=$?\nexit "$status"'],
                 env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "FAKE_LOG": str(log),
                      "FAKE_PLAN": json.dumps(plan), "GITHUB_RUN_ID": "7"},
-                capture_output=True, text=True,
+                capture_output=True, text=True, stdin=subprocess.DEVNULL
             )
             reads = [(line.rsplit(" ", 1)[0], int(line.rsplit(" ", 1)[1])) for line in log.read_text().splitlines()]
             self.assertEqual(len({url for url, _ in reads}), len(reads), "every read again goes to a fresh URL")
