@@ -52,6 +52,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/gh_budget_wait.sh
             scripts/ci/gh_budget_wait.cjs
+            scripts/ci/app_spend_mark.py
             scripts/ci/job_token_floor.py
           sparse-checkout-cone-mode: false
       - name: Wait through GitHub API rate limits in the comparison
@@ -89,7 +90,7 @@ jobs:
     if: needs.check.outputs.behind == 'true'
     environment: release
     # our JIT VMs are ephemeral labels for key-holding jobs (tests/test_ci_secret_jobs_secret_jit.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: cmux-need-secret-nightly
     timeout-minutes: 15
     env:
       # Leave five minutes after the bounded budget wait for the tag/release writes and read-back.
