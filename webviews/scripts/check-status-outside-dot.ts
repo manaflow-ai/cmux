@@ -89,7 +89,7 @@ export const ALLOWED: Readonly<Record<string, Readonly<Record<string, string>>>>
   "agent-session/acpmux/ComposerPickers.tsx": {
     "picker.setup.signInChip": "a picker row's sign-in chip, an action, not a status",
   },
-  "agent-session/acpmux/QuickModelColumns.tsx": {
+  "agent-session/acpmux/model-picker/AccountCardPopover.tsx": {
     "picker.signInTo": "a model column's sign-in button, an action, not a status",
   },
   "agent-session/acpmux/SwitchNotice.tsx": {
