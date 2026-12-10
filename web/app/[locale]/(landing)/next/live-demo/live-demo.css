@@ -3534,6 +3534,17 @@
   );
 }
 
+/* On a painted background the header only tints and blurs what scrolls under
+   it, instead of a near-black band that fades into the painting. */
+.cmux-demo .cm-window.is-monet .cm-chief-head {
+  background: linear-gradient(
+    to bottom,
+    rgba(10, 12, 16, 0.42) 0%,
+    rgba(10, 12, 16, 0.24) 65%,
+    rgba(10, 12, 16, 0) 100%
+  );
+}
+
 .cmux-demo .cm-chief-head::before {
   content: "";
   position: absolute;

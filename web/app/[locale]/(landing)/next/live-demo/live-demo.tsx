@@ -216,6 +216,9 @@ function buildNewTabSubmission(text: string, tabId: string): PaneTab | null {
 type TryPrompt = { paneId: string; text: string } | null;
 
 /** A visitor's own prompt in a pane (not Chief). */
+// The window rests on the tree painting, the same one the tour picks.
+const DEFAULT_BACKGROUND: DemoBackgroundId = "bierstadt-rockies";
+
 const paneTryPrompt = (prompt: TryPrompt) => (prompt && prompt.paneId !== "chief" ? prompt : null);
 
 /** A visitor's own Chief message. */
@@ -298,7 +301,7 @@ function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
                 <div
                   key={layer.id}
                   className={`cm-art-layer${p.effectiveBackground === layer.id ? " on" : ""}`}
-                  style={{ backgroundImage: `url(${layer.thumb})` }}
+                  style={{ backgroundImage: `url(${layer.image})` }}
                   aria-hidden="true"
                 />
               ))}
@@ -455,7 +458,7 @@ export function LiveDemo({ label }: { label: string }) {
   }, [layouts]);
   const [activeId, setActiveId] = useState<string>("greeting");
   const [focusedPaneId, setFocusedPaneId] = useState<string | null>("pane-term-greeting");
-  const [backgroundId, setBackgroundId] = useState<DemoBackgroundId>("none");
+  const [backgroundId, setBackgroundId] = useState<DemoBackgroundId>(DEFAULT_BACKGROUND);
   const [previewBackgroundId, setPreviewBackgroundId] = useState<DemoBackgroundId | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
   const [selectedModel, setSelectedModel] = useState<ModelOption>(MODEL_CATALOG[0]);
@@ -578,7 +581,7 @@ export function LiveDemo({ label }: { label: string }) {
     setModelPickerPaneId(null);
     setChiefDraft("");
     setChiefTyping(false);
-    setBackgroundId("none");
+    setBackgroundId(DEFAULT_BACKGROUND);
     setPreviewBackgroundId(null);
     setSidebarOpen(true);
 

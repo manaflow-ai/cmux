@@ -1,5 +1,4 @@
-/* The painting behind the hero and every demo stage; WallpaperPicker
-   (scenes/wallpaper.tsx) swaps it page-wide. */
+/* The painting behind the hero and every demo stage. */
 :root {
   --next-wall: url("/next/live/bierstadt-storm-rockies.avif");
   --next-wall-pos: center 54%;
