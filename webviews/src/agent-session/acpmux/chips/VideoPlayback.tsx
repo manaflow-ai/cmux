@@ -1,7 +1,8 @@
 // The video viewer's own controls and the before/after compare viewer (Leo, 2026-11-22: "is there a
 // way we can just watch the .mp4s in the app? i want that. in-app video player."). The large player
-// (ReplyMedia.tsx VideoViewer) keeps the native bar for play, scrub and volume and adds this row:
-// speed (0.5x, 1x, 2x), a frame step either way and loop. The compare viewer plays two clips side by
+// (ReplyMedia.tsx VideoViewer) has no native bar: this row is its controls, play or pause, a scrub
+// bar with the time and the length (click or drag; Left and Right seek 5 s), mute, speed (0.5x, 1x,
+// 2x), a frame step either way and loop. The compare viewer plays two clips side by
 // side (or one above the other) on one clock: one play, one scrub, one speed, one step, and the
 // second clip follows the first frame for frame. Rules live in videoPlaybackModel.ts.
 import { useCallback, useEffect, useRef, useState } from "react";
