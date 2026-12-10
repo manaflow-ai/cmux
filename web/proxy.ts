@@ -160,9 +160,12 @@ function handleNextEditionRoutes(
     // A plain URL: NextURL would put back the request's trailing slash.
     const url = new URL(request.url);
     url.pathname = edition.pathname;
-    return NextResponse.redirect(url, 308);
+    return NextResponse.redirect(url, edition.status ?? 308);
   }
   if (edition.kind === "rewrite") {
+    // Let next-intl strip the default locale prefix and handle the locale cookie
+    // before applying the edition rewrite on the canonical request.
+    if (nextEditionLaunched && edition.locale === routing.defaultLocale) return undefined;
     const url = request.nextUrl.clone();
     url.pathname = edition.pathname;
     const requestHeaders = new Headers(request.headers);

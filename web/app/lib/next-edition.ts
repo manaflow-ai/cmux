@@ -1,3 +1,5 @@
+import { fixedDocsLinkFallback } from "./docs-link-fallbacks";
+
 /**
  * cmux NEXT's copy of the site lives under /next until cmux NEXT ships.
  *
@@ -58,8 +60,8 @@ const localePrefixPattern = /^\/([a-z]{2}(?:-[A-Z]{2})?)(?=\/|$)/u;
 export type NextEditionRoute =
   /** Serve the cmux NEXT page at `pathname` (an internal rewrite). */
   | { kind: "rewrite"; pathname: string; locale: string | null; noindex: boolean }
-  /** Send the browser to `pathname` (a permanent redirect). */
-  | { kind: "redirect"; pathname: string }
+  /** Send the browser to `pathname` (permanently unless it is a fallback). */
+  | { kind: "redirect"; pathname: string; status?: 307 }
   /** Let the normal routes serve the path; `noindex` marks a /next page before launch. */
   | { kind: "pass"; noindex: boolean }
   /**
@@ -155,7 +157,10 @@ export function nextEditionRoute(
     // NEXT's Getting started is its docs index.
     if (docSlug === "getting-started") return { kind: "redirect", pathname: `${prefix}/docs` };
     if (docSlug && ownDocSlugs && !ownDocSlugs.has(docSlug)) {
-      return { kind: "redirect", pathname: `${prefix}${classicEditionPrefix}${path}` };
+      const fallback = fixedDocsLinkFallback(path);
+      return fallback
+        ? { kind: "redirect", pathname: `${prefix}${classicEditionPrefix}${fallback}`, status: 307 }
+        : { kind: "redirect", pathname: `${prefix}${classicEditionPrefix}${path}` };
     }
     if (ownOrPricingPattern.test(path)) {
       const own = trimTrailingSlash(`${nextEditionPrefix}${rest}`);
