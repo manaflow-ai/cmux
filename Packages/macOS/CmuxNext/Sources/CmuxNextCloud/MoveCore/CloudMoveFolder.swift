@@ -113,10 +113,11 @@ public nonisolated struct CloudMoveFolder: Sendable, Equatable, Decodable {
     /// with `last` the refusal. Throws when the copy timed out or didn't launch: nothing moved yet.
     @MainActor
     public func push(with cli: CloudMoveCLI, roots: [String], socket: String, suffix: String,
-                     each: (SeedProgress) -> Void) async throws -> (remote: (folder: String, chat: String)?, last: CloudMoveCLI.Answer) {
+                     each: (SeedProgress) -> Void, attempting: (String) -> Void = { _ in }) async throws -> (remote: (folder: String, chat: String)?, last: CloudMoveCLI.Answer) {
         var last = CloudMoveCLI.Answer(ok: false)
         for workRoot in roots {
             let remote = remote(under: workRoot, suffix: suffix)
+            attempting(remote.folder)
             last = try await SeedProgress.feed({ [root, to = remote.folder] in
                 try await cli.seedPush(socket: socket, local: root, remote: to, stderrLine: $0)
             }, each: each)

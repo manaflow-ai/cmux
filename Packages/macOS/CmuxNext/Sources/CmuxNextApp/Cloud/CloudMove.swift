@@ -323,9 +323,12 @@ struct CloudMove {
     func sync(_ folder: CloudMoveFolder, to socket: String, machine: String, cli: CloudMoveCLI, retry: CloudMoveRetries.Retry,
               suffix: String = "", progress: CloudMoveProgress? = nil) async throws -> (folder: String, chat: String) {
         let pushed: (remote: (folder: String, chat: String)?, last: CloudMoveCLI.Answer)
+        var attemptingRemote: String?
         do {
-            pushed = try await folder.push(with: cli, roots: services.cloud.move.workRoots, socket: socket, suffix: suffix) { progress?.copied($0) }
+            pushed = try await folder.push(with: cli, roots: services.cloud.move.workRoots, socket: socket, suffix: suffix,
+                                           each: { progress?.copied($0) }, attempting: { attemptingRemote = $0 })
         } catch { // Nothing moved yet, so Retry runs the move again on this machine.
+            if let attemptingRemote { await cli.projectStop(remote: attemptingRemote) }
             throw Failure(message: CloudMoveStrings.syncFailed(machine, CloudStrings.errorText(error)), retry: retry)
         }
         if let remote = pushed.remote { return remote }
