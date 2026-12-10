@@ -761,10 +761,61 @@ def jobs(state) -> int:
     return (os.cpu_count() or 8) if state.get("_idle") else int(state.get("cores") or 6)
 
 
+WASM_TARGET = "wasm32-unknown-unknown"
+FAILED_LEASE_S = 300  # how long a lease whose build failed holds its slot unless renewed
+
+
+def slot_rustup_home(p) -> str | None:
+    """A writable RUSTUP_HOME for the slot when the host's toolchain cannot take the wasm target, else None.
+
+    The webview bundle builds cmux-github-refs for wasm32 (webviews/scripts/gen-github-refs-wasm.mjs runs `rustup
+    target add` when the target is missing). On a Mac whose rustup toolchains link into the fleet's read-only
+    toolchain volume (/Users/Shared/cmux-toolchain/current), that add fails with "Read-only file system", and every
+    slot build at the tip failed: aws-m4pro-7's keep-warm and leases, 2026-12-10, so its slots stayed off the tip and
+    a lease at a fresh PR was a failed full rebuild. Such a host gets a slot-owned rustup home beside the slot caches,
+    the cmux-tui channel and the target installed there once; a host whose toolchain has the target, or can add it,
+    is left as it is."""
+    try:
+        text = (p["checkout"] / "cmux-tui/rust-toolchain.toml").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    import re
+    m = re.search(r'(?m)^channel\s*=\s*"([^"]+)"', text)
+    if not m:
+        return None
+    channel = m.group(1)
+    name = f"{channel}-aarch64-apple-darwin"
+    have = Path(os.environ.get("RUSTUP_HOME") or Path.home() / ".rustup") / "toolchains" / name
+    rustlib = have.resolve() / "lib" / "rustlib"
+    if (rustlib / WASM_TARGET / "lib").is_dir() or (rustlib.is_dir() and os.access(rustlib, os.W_OK)):
+        return None
+    home = p["cache"].parent / "rustup"
+    if (home / "toolchains" / name / "lib" / "rustlib" / WASM_TARGET / "lib").is_dir():
+        return str(home)
+    rustup = shutil.which("rustup") or str(Path.home() / ".cargo/bin/rustup")
+    env = dict(os.environ, RUSTUP_HOME=str(home))
+    log(f"{name} is read-only here and lacks {WASM_TARGET}: installing it into {home} once")
+    try:
+        done = subprocess.run([rustup, "toolchain", "install", channel, "--profile", "minimal", "--component",
+                               "clippy", "--component", "rustfmt", "--target", WASM_TARGET, "--no-self-update"],
+                              env=env, capture_output=True, text=True, timeout=1800)
+        if done.returncode == 0:
+            subprocess.run([rustup, "default", channel], env=env, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as failure:
+        log(f"slot rustup home: {failure}")
+        return None
+    if done.returncode:
+        log(f"slot rustup home: install failed: {(done.stderr or done.stdout)[-300:]}")
+        return None
+    return str(home)
+
+
 def build_env(p, state) -> dict:
     """The environment every build step runs in: the xcodebuild shim first on PATH, its -jobs from LOOP_JOBS."""
     ensure_shim(p, state)
     env = dict(os.environ)
+    if rustup_home := slot_rustup_home(p):
+        env["RUSTUP_HOME"] = rustup_home
     env["PATH"] = f"{p['bin']}:{Path.home()}/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:{env.get('PATH', '')}"
     env["LOOP_JOBS"] = str(jobs(state))
     env["CARGO_BUILD_JOBS"] = str(jobs(state))
@@ -2349,6 +2400,16 @@ def _remote_lease(args) -> int:
                          start_new_session=True)
         out["web"] = "starting"
     out["remote_total_s"] = round(time.monotonic() - T, 2)
+    if not out["ok"]:
+        # A failed lease keeps the slot only FAILED_LEASE_S unless renewed: `warm-slot lease` is told it failed (exit
+        # 1) and remembers no lease, so the slot read leased to nobody for its whole TTL (cmux35:a, 2026-12-10, a PR
+        # whose build failed). A holder who pushes a fix (`loop push --lease`, `warm-slot edit`) renews it.
+        with LeaseLock(p):
+            held = read_lease(p)
+            if held and held.get("id") == args.id:
+                held["expires_at"] = min(held.get("expires_at") or 0, time.time() + FAILED_LEASE_S)
+                write_lease(p, held)
+                out["expires_at"] = held["expires_at"]
     print(json.dumps(out))
     return 0 if out["ok"] else 1
 
