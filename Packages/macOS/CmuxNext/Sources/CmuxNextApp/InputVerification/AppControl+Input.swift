@@ -25,7 +25,7 @@ extension AppControl {
     #endif
 
     func registerInputMethods(_ services: AppServices) {
-        registerRemoteLayerMethods(services) // any-content panes: their tabs and input (RemoteLayerControl.swift)
+        registerRemoteLayerMethods(services) // any-content panes: their socket methods (RemoteLayerControl.swift)
         service?.router.register([
             .mainActor("debug.desync") { [weak services] call in
                 guard let monitor = services?.input.monitor else { return .value(.null) }

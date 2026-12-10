@@ -16,6 +16,9 @@ final class RemoteLayerPageService: InternalPageProvider {
     private weak var services: AppServices?
     let panes = RemoteLayerPanes()
 
+    /// At launch, so a tab restored in the first frame finds its provider (the control socket starts after it).
+    static func bind(_ services: AppServices) { services.pages.register(RemoteLayerPageService(services: services)) }
+
     init(services: AppServices) {
         self.services = services
         panes.onTitle = { [weak self] key in

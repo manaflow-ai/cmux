@@ -87,6 +87,7 @@ enum AppActions {
         ChiefUsagePageTab.bind(into: registry, context: context); laps.lap("ChiefUsagePageTab.bind")
         ChiefViewsPageTab.bind(into: registry, context: context); laps.lap("ChiefViewsPageTab.bind")
         PhoneHandlers.bind(into: registry, context: context); laps.lap("PhoneHandlers.bind")
+        RemoteLayerPageService.bind(context.services); laps.lap("RemoteLayerPageService.bind")
         BrowserHitHandlers.bind(into: registry, context: context); laps.lap("BrowserHitHandlers.bind")
         DiffHandlers.bind(into: registry, context: context); laps.lap("DiffHandlers.bind")
         FilePageHandlers.bind(into: registry, context: context); laps.lap("FilePageHandlers.bind")

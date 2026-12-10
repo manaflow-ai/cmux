@@ -5,8 +5,7 @@ import CmuxNextSettings
 /// `debug.remote_layer` (Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md, "Opening a pane").
 extension AppControl {
     func registerRemoteLayerMethods(_ services: AppServices) {
-        let tabs = RemoteLayerPageService(services: services)
-        services.pages.register(tabs)
+        guard let tabs = services.pages.provider(.remoteLayer) as? RemoteLayerPageService else { return }
         var methods: [ControlMethod] = [
             .mainActor("remoteLayer.open") { [weak services, weak tabs] call in
                 guard let services, let tabs else { return .value(.null) }
