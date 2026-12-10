@@ -117,11 +117,11 @@ pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
         unreadable: "{path} を読み取れません: {error}",
     },
     perf: PerfMessages {
-        usage: "使い方: cmux app perf compare BEFORE.json AFTER.json\n        cmux app perf ab --patch SHA [--rollback] [--seconds N] [--probe] [--probe-samples N] [--out-dir DIR] [--repo DIR] [--parts web,rust,ffi] [--unsigned-daemon] [--allow-partial]\n        cmux app perf sim [--profile cosmic-gray|unreasonable] [--scale N] [--seconds N] [--build-seconds N] [--events N] [--shape FILE.json]\n  compare  `cmux app perf doctor --json` のレポート 2 つ (または --log ファイル: その最後のレポート) を並べ、\n           行ごとの変化と 120 Hz の 1 フレーム (8.33 ms) に対する判定を表示します\n  ab       doctor で計測し、SHA を hot-apply (scripts/cmux-next/hot-apply.py) して再び計測し、比較します。\n           --rollback で元に戻します\n  sim      --app-socket または --socket (必須) のアプリに負荷をかけ、終了時に作ったものを閉じます\ndocs/cmux-next/perf-loop.md を参照してください。",
+        usage: "使い方: cmux app perf compare BEFORE.json AFTER.json\n        cmux app perf ab --patch SHA [--rollback] [--seconds N] [--probe] [--probe-samples N] [--out-dir DIR] [--repo DIR] [--parts web,rust,ffi] [--unsigned-daemon] [--allow-partial]\n        cmux app perf sim [--profile baseline|unreasonable] [--scale N] [--seconds N] [--build-seconds N] [--events N] [--shape FILE.json]\n  compare  `cmux app perf doctor --json` のレポート 2 つ (または --log ファイル: その最後のレポート) を並べ、\n           行ごとの変化と 120 Hz の 1 フレーム (8.33 ms) に対する判定を表示します\n  ab       doctor で計測し、SHA を hot-apply (scripts/cmux-next/hot-apply.py) して再び計測し、比較します。\n           --rollback で元に戻します\n  sim      --app-socket または --socket (必須) のアプリに負荷をかけ、終了時に作ったものを閉じます\ndocs/cmux-next/perf-loop.md を参照してください。",
         seconds: "--seconds には 1 から {max} までの整数を指定してください",
         events: "--events には 1 から 1000000 までの整数を指定してください",
         scale: "--scale には 1 から 100 までの整数を指定してください",
-        unknown_profile: "{name} という sim プロファイルはありません: cosmic-gray、unreasonable、$CMUX_PERF_SIM_DIR (~/.local/share/cmux-perf-sim/) のファイル、または --shape FILE を使ってください",
+        unknown_profile: "{name} という sim プロファイルはありません: baseline、unreasonable、$CMUX_PERF_SIM_DIR (~/.local/share/cmux-perf-sim/) のファイル、または --shape FILE を使ってください",
         unreadable: "{path} を読み取れません: {error}",
         not_a_report: "{path} は cmux app perf doctor のレポートではありません",
         bad_shape: "{path} は sim の形状ファイルではありません (docs/cmux-next/perf-loop.md を参照)",
