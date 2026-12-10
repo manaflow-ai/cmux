@@ -833,7 +833,7 @@ fn open(
         allowed && mux.control_clients().supports_capability(client, REMOTE_EGRESS_CAPABILITY);
     let target = classify_target(&host).map(ForwardTarget::Loopback).or_else(|| {
         remote_egress_allowed
-            .then(|| egress::classify_egress_host(&host).map(ForwardTarget::RemoteEgress))
+            .then(|| classify_egress_host(&host).map(ForwardTarget::RemoteEgress))
             .flatten()
     });
     let refusal = refusal
@@ -908,10 +908,10 @@ fn connect_and_start(
             (loopback.candidates(port), |ip| ip.to_canonical().is_loopback())
         }
         ForwardTarget::RemoteEgress(ref name) => match egress::resolve_egress_addrs(name, port) {
-            Ok(addrs) => (addrs, egress::egress_ip_allowed),
+            Ok(addrs) => (addrs, egress_ip_allowed),
             Err(()) => {
                 failure = OpenError::DeniedHost;
-                (Vec::new(), egress::egress_ip_allowed)
+                (Vec::new(), egress_ip_allowed)
             }
         },
     };
