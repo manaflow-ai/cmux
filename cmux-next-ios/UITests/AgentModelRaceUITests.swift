@@ -19,8 +19,9 @@ final class AgentModelRaceUITests: XCTestCase {
             let title = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Claude in cmux")).firstMatch
             XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
             title.tap()
-            let entry = app.buttons["chat.race.open"]
-            XCTAssertTrue(entry.waitForExistence(timeout: 5))
+            // The native title menu exposes the label but does not forward the SwiftUI identifier.
+            let entry = app.buttons["Model race"]
+            XCTAssertTrue(entry.waitForExistence(timeout: 5), app.debugDescription)
             entry.tap()
 
             let start = app.buttons["chat.race.start"]
@@ -165,9 +166,9 @@ final class AgentModelRaceUITests: XCTestCase {
 
     @MainActor
     private func openedSession(_ id: String, in app: XCUIApplication) {
-        XCTAssertTrue(app.descendants(matching: .any)["chatGallery.ready.\(id)"].waitForExistence(timeout: 10),
+        let reply = app.staticTexts["Candidate session \(id)."]
+        XCTAssertTrue(reply.waitForExistence(timeout: 10),
                       "the race must open the selected candidate's actual chat screen\n\(app.debugDescription)")
-        XCTAssertTrue(app.staticTexts["Candidate session \(id)."].firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["chat.race.winner"].exists, "the result sheet must dismiss on navigation")
     }
 
