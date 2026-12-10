@@ -1385,6 +1385,83 @@ process.exit(child.status ?? 1);
             )
 
 
+def test_custom_node_launcher_bare_claude_fallback_past_snippet_keeps_shim_guard(failures: list[str]) -> None:
+    """A bare `claude` fallback below the classifier's 160-line snippet still keeps the guard.
+
+    PR #79748 review: the bare `claude` check read only the first 160 lines of
+    the launcher, so a long launcher whose fallback sits below that line was
+    taken as the launch boundary and its loop history was cleared before exec.
+    """
+    node_path = ensure_node_on_path()
+    if node_path is None:
+        failures.append("long bare-claude fallback repro requires a Node runtime")
+        return
+    with tempfile.TemporaryDirectory(prefix="cmux-79748-long-") as td:
+        root = Path(td)
+        cmux_shim_dir = root / "tmp" / "cmux-cli-shims" / "surface-fallback-long"
+        custom_dir = root / "custom-bin"
+        for directory in (cmux_shim_dir, custom_dir):
+            directory.mkdir(parents=True, exist_ok=True)
+
+        cmux_shim = cmux_shim_dir / "claude"
+        install_wrapper_copy(cmux_shim)
+
+        # Same launcher as the fallback test above, with inert code pushing the
+        # fallback more than 160 lines down while the spawn stays near the top.
+        padding = "\n".join(f"const pad{index} = {index};" for index in range(200))
+        launcher_path = custom_dir / "claude-long-node-launcher"
+        write_executable(
+            launcher_path,
+            """#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const hops = Number(process.env.MUXTEST_LAUNCHER_HOPS ?? 0) + 1;
+process.stdout.write(`launcher hop ${hops}\\n`);
+if (hops >= 3) process.exit(99);
+__PADDING__
+const command = process.env.AGENT || "claude";
+const child = spawnSync(command, process.argv.slice(2), {
+  env: { ...process.env, MUXTEST_LAUNCHER_HOPS: String(hops), PATH: process.env.MUXTEST_LAUNCHER_PATH ?? process.env.PATH },
+  stdio: "inherit",
+});
+process.exit(child.status ?? 1);
+""".replace("__PADDING__", padding),
+        )
+
+        inherited_path = os.environ.get("PATH", "/usr/bin:/bin")
+        env = {
+            "HOME": str(root / "home"),
+            "PATH": f"{cmux_shim_dir}:{custom_dir}:{inherited_path}",
+            "CMUX_CLAUDE_WRAPPER_SHIM": str(cmux_shim),
+            "CMUX_CLAUDE_WRAPPER_SHIM_ROOT": str(cmux_shim_dir),
+            "CMUX_SURFACE_ID": "surface-fallback-long",
+            "CMUX_CLAUDE_HOOKS_DISABLED": "1",
+            "CMUX_CUSTOM_CLAUDE_PATH": str(launcher_path),
+            # The launcher restores a managed PATH that still holds the cmux shim.
+            "MUXTEST_LAUNCHER_PATH": f"{cmux_shim_dir}:{inherited_path}",
+            "TMPDIR": str(root / "tmp"),
+        }
+        result = subprocess.run(
+            [str(cmux_shim), "hello"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+
+        combined_output = result.stdout + result.stderr
+        if result.returncode != 126 or "possible infinite claude shim loop" not in combined_output:
+            failures.append(
+                "long bare-claude fallback launcher re-entered the shim without the loop guard: "
+                f"expected exit 126, got {result.returncode}: {combined_output!r}"
+            )
+        elif combined_output.count("launcher hop ") != 1:
+            failures.append(
+                "long bare-claude fallback launcher was launched more than once before the guard: "
+                f"{combined_output!r}"
+            )
+
+
 def main() -> int:
     if ensure_node_on_path() is None:
         print("SKIP: node runtime not found; shim fakes exec node")
@@ -1402,6 +1479,7 @@ def main() -> int:
     test_custom_shell_wrapper_execing_real_claude_allows_child_claude(failures)
     test_custom_node_launcher_execing_platform_binary_allows_nested_claude(failures)
     test_custom_node_launcher_bare_claude_fallback_keeps_shim_guard(failures)
+    test_custom_node_launcher_bare_claude_fallback_past_snippet_keeps_shim_guard(failures)
     test_interactive_finite_shim_chain_does_not_duplicate_hooks(failures)
     test_interactive_spawning_shim_chain_refreshes_claude_pid(failures)
     test_custom_path_reentry_converges_to_one_settings_block(failures)
