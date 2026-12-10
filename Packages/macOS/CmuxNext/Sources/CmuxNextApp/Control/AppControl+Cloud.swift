@@ -59,7 +59,7 @@ extension AppControl {
         service?.router.register([
             // Ends the Cloud session here without the app's sign-out (as an
             // expired or remote sign-out does), for the link's GUI proof.
-            .async("debug.cloud.end_session") { [weak services] params in  // reason: expired | remote | offline; none: the app's own sign-out
+            ControlMethod.async("debug.cloud.end_session") { [weak services] params in  // reason: expired | remote | offline; none: the app's own sign-out
                 guard let cloud = await MainActor.run(body: { services?.cloud }) else { return .null }
                 if let r = params["reason"]?.stringValue { await MainActor.run { cloud.auth.coordinator.debugEndSession(AuthSessionEndReason(rawValue: r)) } } else { await cloud.auth.signOut() }
                 return .object(["ended": .bool(true)])
