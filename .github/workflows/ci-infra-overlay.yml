@@ -108,7 +108,9 @@ jobs:
   fetch:
     name: cmux-infra scripts/ci at ci-stable
     if: ${{ !inputs.public }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds the cmux-infra read token
+    # feat-cmux-next's twin (cmux#79265, cmux#79189): the same labels, read with a read-only deploy key, so the two
+    # copies land on one runner (scripts/ci/workflow_twins.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 8
     permissions: {}
     steps:
@@ -116,15 +118,24 @@ jobs:
         id: fetch
         timeout-minutes: 3
         env:
-          CI_INFRA_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+          CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
         run: |
           ref=ci-stable
           if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
-          [ -n "${CI_INFRA_TOKEN:-}" ] || { echo "::warning::no CI_INFRA_READ_TOKEN (a fork): jobs run cmux's own scripts/ci (RFD 0284)"; exit 0; }
+          [ -n "${CI_INFRA_DEPLOY_KEY:-}" ] || { echo "::warning::no CI_INFRA_DEPLOY_KEY (a fork): jobs run cmux's own scripts/ci (RFD 0284)"; exit 0; }
+          k=$(mktemp -d "$RUNNER_TEMP/ci-infra-key.XXXXXXXX")
+          trap 'rm -rf "$k"' EXIT
+          (umask 077; printf '%s\n' "$CI_INFRA_DEPLOY_KEY" > "$k/id")
+          # GitHub's published SSH host keys (api.github.com/meta), so no first-use trust on a shared runner.
+          printf '%s\n' \
+            'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' \
+            '[ssh.github.com]:443 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$k/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $k/id -o IdentitiesOnly=yes -o UserKnownHostsFile=$k/known_hosts -o StrictHostKeyChecking=yes -o ConnectTimeout=20"
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=0
           d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
-          git init -q && git remote add origin https://github.com/manaflow-ai/cmux-infra.git
-          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_INFRA_TOKEN" | base64 | tr -d '\n')"
+          # Port 443 (ssh.github.com): runners that block 22 still reach it.
+          git init -q && git remote add origin ssh://git@ssh.github.com:443/manaflow-ai/cmux-infra.git
           git sparse-checkout set --no-cone /cmux/scripts/ci/
           if timeout 120 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 60 git checkout -q FETCH_HEAD; then
             echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
@@ -136,7 +147,6 @@ jobs:
           else
             echo "::error::cmux-infra $ref fetch failed: jobs run cmux's own scripts/ci (RFD 0284)"
           fi
-          git config --unset-all http.https://github.com/.extraheader || true
       # cmux#78539's first main runs (ci-queue-janitor 48456492241, nightly-next-feed-watch 48455939213): main's
       # scripts/ci was newer than ci-stable (feat-cmux-next's copy), and laying the older files over main's broke the
       # imports and flags between them. Upload nothing (every job runs this commit's own copy) when any file this
