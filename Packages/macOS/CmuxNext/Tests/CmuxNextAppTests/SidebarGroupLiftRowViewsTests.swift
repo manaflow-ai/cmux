@@ -11,8 +11,8 @@ import Testing
 /// the group the window showed, while the list kept its own views of those rows hidden under it. And one scroll under
 /// a held open group of 100 made a view for every member (78 configured in its turn), as a change of the model
 /// under it did: every row of a lifted group stands in the card's gap.
-/// The card now carries the list's own views; the list gets new ones a frame at a time while the drag is held, and
-/// a row under the card that has no view gets none until the drop.
+/// The card now carries the list's own views of the rows its cut shows; the list gets new ones a frame at a time
+/// while the drag is held, and a row under the card that has no view gets none until the drop.
 /// Counts and identities, not times: they never flake. Prints `GROUP-LIFT-VIEWS` lines.
 @MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(5))) struct SidebarGroupLiftRowViewsTests {
     static let group = GroupID("lv-big")
@@ -102,7 +102,8 @@ import Testing
         print("GROUP-LIFT-VIEWS members=\(members) shown=\(shown) carried=\(carried) made=\(nowMade) configured=\(nowConfigured)")
         #expect(nowMade == 0, "the lift of an open group of \(members) made \(nowMade) row views")
         #expect(nowConfigured == 0, "the lift of an open group of \(members) configured \(nowConfigured) row views")
-        #expect(carried >= 10, "the card carries \(carried) of the list's own row views")
+        #expect(carried >= 2 && carried <= SidebarListLift.cardRows,
+                "the card carries \(carried) of the list's own row views, its cut shows \(SidebarListLift.cardRows) rows")
     }
 
     @Test func theCardCarriesTheListsOwnViewOfARow() throws {
@@ -126,7 +127,7 @@ import Testing
         let drag = try Self.lift(h)
         defer { Self.end(h) }
         let owed = try #require(drag.liftBlock?.owed)
-        try #require(owed.count >= 10, "the card took only \(owed.count) of the list's views")
+        try #require(owed.count >= 2, "the card took only \(owed.count) of the list's views")
         #expect(owed.allSatisfy { h.list.rowViews[$0] == nil }, "a row whose view the card carries has another in the lift's turn")
         var frames = 0
         while frames < 200 {

@@ -127,6 +127,42 @@ import Testing
         #expect(later.tags?["reporter"] == nil)
     }
 
+    @Test func theReporterAttachesSentryFeatureFlagsContextAndDiffsChanges() throws {
+        let policy = CrashReportingPolicy(bundleID: "com.cmuxterm.app.nightly", shortVersion: "2.0.0", build: "1", isDebugBuild: false,
+                                          telemetryOptIn: true, managedDisablesTelemetry: false, processEnvironment: [:], processName: "cmux")
+        let reporter = CrashReporter(policy: policy, identity: CrashReportIdentity(installID: "inst-1", commit: "abcdef012345"))
+        // Duplicate keys deduplicate cleanly without trapping.
+        let first = CrashFeatureFlags(env: "production", flags: [
+            CrashFeatureFlag(key: "test-beta-release", boolValue: true, revision: 1, reason: "fallthrough"),
+            CrashFeatureFlag(key: "test-beta-release", boolValue: false, revision: 5, reason: "disabled"),
+            CrashFeatureFlag(key: "test-alpha-release", boolValue: true, revision: 7, reason: "fallthrough"),
+        ])
+        reporter.setFeatureFlags(first)
+        let event = Event(level: .error)
+        _ = reporter.options().beforeSend?(event)
+        #expect(event.tags?["feature_flags_env"] == "production")
+        let flagsCtx = try #require(event.context?["flags"])
+        let values = try #require(flagsCtx["values"] as? [[String: Any]])
+        #expect(values.count == 2)
+        #expect(values[0]["flag"] as? String == "test-alpha-release")
+        #expect(values[0]["result"] as? Bool == true)
+        #expect(values[1]["flag"] as? String == "test-beta-release")
+        #expect(values[1]["result"] as? Bool == false)
+
+        // Prior-launch KSCrash context["flags"] is preserved instead of overwritten.
+        let priorCrash = Event(level: .fatal)
+        priorCrash.context = ["flags": ["values": [["flag": "test-prior-release", "result": true]]]]
+        _ = reporter.options().beforeSend?(priorCrash)
+        let priorValues = try #require(priorCrash.context?["flags"]?["values"] as? [[String: Any]])
+        #expect(priorValues.first?["flag"] as? String == "test-prior-release")
+
+        let second = CrashFeatureFlags(env: "production", flags: [
+            CrashFeatureFlag(key: "test-beta-release", boolValue: true, revision: 6, reason: "fallthrough"),
+            CrashFeatureFlag(key: "test-alpha-release", boolValue: true, revision: 7, reason: "fallthrough"),
+        ])
+        #expect(second.changedFlags(from: first).map(\.key) == ["test-beta-release"])
+    }
+
     @Test func theInstallIDIsMadeOnceAndKept() throws {
         let suite = "hang-reporting-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(testSuiteName: suite))
