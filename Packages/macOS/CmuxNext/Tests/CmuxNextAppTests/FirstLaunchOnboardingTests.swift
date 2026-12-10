@@ -203,6 +203,40 @@ struct FirstLaunchOnboardingTests {
         }
     }
 
+    @Test func beat2FocusLocationUsesCmdLAndTargetsRightPane() async throws {
+        let step = ImmersiveOnboardingState.shortcutOrder[1]
+        #expect(step.id == "focusLocation")
+        #expect(step.keys == "⌘L")
+        #expect(step.label == "Focus Search")
+        #expect(!ImmersiveOnboardingState.shortcutOrder.contains { $0.id == "openBrowser" || $0.keys.contains("⇧⌘L") })
+
+        try await withTempDefaults("beat2-cmd-l") { defaults in
+            let adapter = FakeImmersiveAdapter()
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: true
+            )
+            window.isReleasedWhenClosed = false
+            adapter.window = window
+            adapter.chatPane = "chat-pane"
+            adapter.mountedPanes = ["chat-pane"]
+
+            let host = ImmersiveOnboardingHostImpl(adapter: adapter, opticalRegistry: OpticalScalerRegistry(), defaults: defaults)
+            // Pressing Cmd+L right after Cmd+D while the right pane has not mounted yet must never target chat-pane.
+            host.performTourShortcut("focusLocation")
+            #expect(adapter.performedActions.isEmpty)
+
+            // Once the right split pane mounts, the retry focuses it and runs focusLocation against right-pane.
+            adapter.mountedPanes = ["chat-pane", "right-pane"]
+            await until { adapter.performedActions.contains { $0.id == "focusLocation" && $0.paneID == "right-pane" } }
+            #expect(adapter.focusedPaneIDs.contains("right-pane"))
+            #expect(!adapter.performedActions.contains { $0.paneID == "chat-pane" })
+            host.shortcutTask?.cancel()
+        }
+    }
+
     private func until(timeout: Duration = .seconds(5), _ condition: @MainActor () -> Bool) async {
         let deadline = ContinuousClock.now + timeout
         while !condition(), ContinuousClock.now < deadline {
@@ -222,6 +256,11 @@ private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
     var classicAvailability: ImmersiveClassicImportAvailability = .unavailable
     var classicResult: ImmersiveClassicImportResult = .nothingSaved
     var classicProgressSteps: [Double] = []
+    var window: NSWindow?
+    var mountedPanes: [String] = []
+    var chatPane: String?
+    var focusedPaneIDs: [String] = []
+    var performedActions: [(id: String, paneID: String?)] = []
 
     func isAppAndDaemonReady() -> Bool { ready }
     func allWorkspaceSummaries() -> [ImmersiveWorkspaceSummary] { workspaces }
@@ -245,10 +284,10 @@ private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
     func paneHandle(id: String) -> PaneID? { nil }
     func hasAgentChatView(forTabID tabID: String) -> Bool { false }
     func ensureAgentChatView(forTabID tabID: String) {}
-    func mountedPaneIDs() -> [String] { [] }
+    func mountedPaneIDs() -> [String] { mountedPanes }
     func beginInstantCloseWorkspaces(_ ids: [String]) {}
     func reconcileWindowMembership() {}
-    func realAppWindow() -> NSWindow? { nil }
+    func realAppWindow() -> NSWindow? { window }
     func focusRealWindow() {}
     func sidebarWidth() -> CGFloat { 220 }
     func isSidebarHidden() -> Bool { false }
@@ -259,7 +298,10 @@ private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
     func makeOnboardingModel() -> OnboardingModel { OnboardingModel(services: MockOnboardingServices(), step: .importData) }
     func agentIcon(_ agent: OnboardingAgent, side: CGFloat) -> NSImage? { nil }
     func setActionLock(active: Bool, allowedActionIDs: Set<String>, isInternalAllowed: @escaping @MainActor () -> Bool, onBlocked: (@MainActor () -> Void)?) {}
-    func performAppAction(_ id: String, paneTargetID: String?, opensTerminal: Bool, urlArgument: String?) -> Bool { false }
+    func performAppAction(_ id: String, paneTargetID: String?, opensTerminal: Bool, urlArgument: String?) -> Bool {
+        performedActions.append((id: id, paneID: paneTargetID))
+        return true
+    }
     func notifyOnboardingFinished(completed: Bool) {}
     func isShowingTopPage() -> Bool { false }
     func createDemoWorkspace(name: String, withAgentChat: Bool, opensNewTabPage: Bool, command: String?) async -> String? { nil }
@@ -267,8 +309,8 @@ private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
     func selectWorkspace(_ id: String) {}
     func mountedWorkspaceID() -> String? { nil }
     func focusedOrFirstPaneID() -> String? { nil }
-    func agentChatPaneID() -> String? { nil }
-    func focusPane(_ paneID: String, refreshAttention: Bool) {}
+    func agentChatPaneID() -> String? { chatPane }
+    func focusPane(_ paneID: String, refreshAttention: Bool) { focusedPaneIDs.append(paneID) }
     func promoteCurrentNewTabToChat() {}
     func paneTabInfos(inPaneID paneID: String?) -> (tabs: [(id: String, isPTY: Bool, isNewTab: Bool, isSettings: Bool)], pageTabIDs: [(id: String, isSettings: Bool)], selectedID: String?) { ([], [], nil) }
     func selectTab(_ id: String, inPaneID paneID: String?) {}
