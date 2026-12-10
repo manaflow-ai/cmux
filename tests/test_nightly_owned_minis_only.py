@@ -184,7 +184,12 @@ NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-
 # The macOS matrix's secret-free control jobs take the same route as the credentialed pinned ones: the reserved nightly
 # label on the first run, then decide's nightly-only minis. The matrix cells themselves (macos-matrix-vm and its
 # fallback) run on the VM host the runner preflight (or the retry route) picked, one output per matrix index.
-MATRIX_CONTROL_JOBS = ("macos-matrix-due", "macos-matrix-dmg", "macos-matrix-nightly", "macos-matrix-retry-route")
+MATRIX_CONTROL_JOBS = ("macos-matrix-dmg",)
+# The light verdict trio (10 min or less, no secret) left the saturated reserved label for decide's nightly-only minis
+# on every attempt (tests/test_nightly_light_jobs_not_xl.py): *nightly-control-runner.
+MATRIX_LIGHT_JOBS = ("macos-matrix-due", "macos-matrix-nightly", "macos-matrix-retry-route")
+NIGHTLY_CONTROL_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                           "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
 VM_HOST_JOBS = {
     "macos-matrix-vm": "needs.runner-preflight.outputs.vm_host_",
     "macos-matrix-vm-fallback": "needs.macos-matrix-retry-route.outputs.host_",
@@ -292,6 +297,10 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 # Attempt 1 the reserved nightly label no PR job can name; else decide's nightly-only route.
                 if workflow_jobs.runs_on_cells(job) != [NIGHTLY_PINNED_CREDENTIALED_RUNS_ON]:
                     failures[name] = "a credentialed pinned control takes the reserved label, then the nightly-only minis"
+                continue
+            if name in MATRIX_LIGHT_JOBS:
+                if workflow_jobs.runs_on_cells(job) != [NIGHTLY_CONTROL_RUNS_ON] or credential_names(job):
+                    failures[name] = "a light matrix verdict takes the nightly-only minis and holds no secret"
                 continue
             if name in RESERVED_MEMORY_JOBS:
                 if workflow_jobs.runs_on_cells(job) != [RESERVED_MEMORY_RUNS_ON] or credential_names(job):
