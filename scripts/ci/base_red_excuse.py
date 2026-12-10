@@ -774,7 +774,7 @@ class GitHub(_evidence.GitHub):
         if not paginate:
             return fetch(route)
         try:
-            return _evidence.gh_pages.pages(fetch, route, per_page=per_page)
+            return _evidence.gh_pages.pages(fetch, route, per_page=per_page, workers=PAGE_WORKERS)
         except _evidence.gh_pages.PageCapError as error:
             raise Refused(str(error)) from None
 
@@ -1482,6 +1482,9 @@ BASE_JOB_READS = 40
 # A run's job list carries every job's steps. GitHub answered the 34-job web run 41098664586's list with
 # HTTP 502 at 100 and 50 per page, every time, and at 30 it answered (2026-10-30).
 JOBS_PAGE = 30
+# Pages of one list read side by side once page 1 names its total_count (gh_pages.pages): a 13-attempt run's
+# filter=all job list was 25+ sequential pages, past land-judge's live bound by itself (cmux#78673, 2026-12-09).
+PAGE_WORKERS = 8
 # A job no feat-cmux-next push runs gets its base verdict from a dispatch: main's tip suite dispatcher
 # (cmux-next-tip-swift-suite-dispatch.yml), cmux-next-base-tier-kick.yml (the base Mac tier, at most
 # once every 15 minutes on the tip, cmuxterm-hq#5424), each a run named `<title><tested sha>`, or a hand
