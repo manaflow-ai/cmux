@@ -40,8 +40,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: nightly-next-supersede
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   supersede:
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next'

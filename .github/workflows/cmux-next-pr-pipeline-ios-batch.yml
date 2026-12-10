@@ -49,8 +49,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-pr-pipeline-ios-batch
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # pr-pipeline.yml's ios job: every ios step but ios-kit-macos, on the Mac the controller grants, one iPhone simulator,
   # with its fleet pool steps (the kit's push run had them on every merge: kit-tests' sim-pool steps, then

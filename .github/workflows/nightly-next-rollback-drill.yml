@@ -68,8 +68,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: nightly-next-rollback-drill
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # No secrets: it only dispatches this workflow on nightly-next.
   start:

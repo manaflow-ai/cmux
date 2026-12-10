@@ -88,8 +88,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: gallery-health
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The base gallery, built once a run while the shards render the head (~5 minutes, so it is ready before any
   # shard judges), for the shards whose red states replay on the base: each built the whole gallery itself,

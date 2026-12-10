@@ -22,8 +22,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: release
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The release environment allows only main, rc/** and v* tags, so a run on any other ref (a dispatch on
   # feat-cmux-next, 2026-12-08/09: runs 48149796284 .. 48278570557) could only fail, and each failure counted as a base

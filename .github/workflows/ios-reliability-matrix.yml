@@ -54,8 +54,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-reliability-matrix
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # Which jobs a pull request can affect. The protocol cells run the Rust workspace only, so a
   # pull request that changes nothing but the phone's Swift sources and tests (CmuxMobileKit/)
