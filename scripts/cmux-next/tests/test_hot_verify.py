@@ -1649,6 +1649,52 @@ class WebTreeCratesTest(unittest.TestCase):
         self.assertIsNone(workspace, "gen-github-refs-wasm.mjs builds through the workspace manifest a look's tree cannot load")
 
 
+    def test_an_old_heads_look_tree_gets_the_wasm_from_the_engines_generator(self):
+        # A head made before the standalone generator runs its own, which builds through the cmux-tui workspace the
+        # look's tree cannot load; --best-effort warns, githubRefs.wasm.ts is never written and the dev server shows
+        # Vite's resolve error (cmux#77990 at d57a0fd5, look step 40d27b80, 2026-12-10). The engine builds it first.
+        engine_gen = hv.ROOT / "webviews" / "scripts" / "gen-github-refs-wasm.mjs"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            repo = tmp / "repo"
+            files = {"webviews/package.json": "{}", "cmux-tui/rust-toolchain.toml": "[toolchain]\n",
+                     "cmux-tui/crates/cmux-github-refs/src/lib.rs": "\n",
+                     "cmux-tui/crates/cmux-github-refs/Cargo.toml": "[package]\n",
+                     "webviews/scripts/gen-github-refs-wasm.mjs": "// the head's old, workspace-building generator\n"}
+            for rel, text in files.items():
+                (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+                (repo / rel).write_text(text)
+            env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+                   "GIT_COMMITTER_EMAIL": "t@t"}
+            for argv in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "head"]):
+                subprocess.run(["git", "-C", str(repo), *argv], check=True, capture_output=True, env=env)
+            head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True,
+                                  text=True).stdout.strip()
+            real = subprocess.run
+            ran = []
+
+            def run(argv, *a, **k):
+                if any(str(arg).endswith("web-bundle-key.py") for arg in argv):
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                scripts = [Path(str(arg)) for arg in argv if str(arg).endswith(".mjs")]
+                if scripts:  # a generator run: record which one, and write what the engine's would
+                    ran.append(scripts[0].read_text())
+                    out = scripts[0].parent.parent / "src" / "githubRefs.wasm.ts"
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    out.write_text("export const GITHUB_REFS_WASM = \"\";\n")
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                return real(argv, *a, **k)
+            with unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+                tree = hv.web_checkout(repo, head, tmp / "scratch")
+            self.addCleanup(hv.HELD.close)
+            self.assertEqual(ran, [engine_gen.read_text()], "the engine's generator, not the head's, ran once")
+            self.assertTrue((tree / "webviews/src/githubRefs.wasm.ts").exists())
+            self.assertEqual(sorted(p.name for p in (tree / "webviews/scripts").iterdir()), ["gen-github-refs-wasm.mjs"],
+                             "the engine's copy does not stay in the head's tree")
+            self.assertEqual((tree / "webviews/scripts/gen-github-refs-wasm.mjs").read_text(),
+                             files["webviews/scripts/gen-github-refs-wasm.mjs"])
+
+
 class RecycledCheckoutTest(unittest.TestCase):
     """rules_root and web_checkout move an existing worktree to the new commit instead of writing a new tree: fseventsd
     counts every file a fresh checkout writes (2026-12-01)."""
