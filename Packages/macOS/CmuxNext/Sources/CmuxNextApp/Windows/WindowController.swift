@@ -53,9 +53,8 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         }
     }, teardown: { $0.teardown() }, workspace: { $0.workspace }, isReserved: { [weak self] in self?.services.daemon.store.reserves($0) ?? false })
     private(set) lazy var prewarm = WorkspacePrewarmer<WorkspaceContentController>(owner: "WorkspacePrewarm", on: services.mainWork, hooks: prewarmHooks) // what this window likely shows next, warmed within a memory budget (workspace-prewarm-DESIGN.md)
-    /// Workspaces Toggle Left/Right/Top/Bottom Dock created for an empty edge, docked there once the daemon reports
-    /// them (`arrangeOnScreen`). In memory only.
-    var pendingDocks: [String: DockEdge] = [:]
+    /// In-memory dock coordination: pending docks, in-flight empty-edge creates, and last shown id (`WindowDockControllerState`).
+    var dockState = WindowDockControllerState()
     /// The Chief panel's view (`WindowController+ChiefPanel`), made the first time it shows.
     var chiefPanelView: ChiefPanelView?
     /// A link clicked in the Chief while Home fills the window: until this instant, the next workspace shown gets
