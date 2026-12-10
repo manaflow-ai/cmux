@@ -145,6 +145,13 @@ final class RemoteLayerInput {
             if window.performKeyEquivalent(with: event) { return }
             if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return }
         }
+        // AppKit is in a tracking loop (a menu the view opened, a control tracking the mouse): that loop reads the
+        // event queue, not `sendEvent`, so the key goes there. The person's keys reach cmux, never the helper, so this
+        // is how they get to an open menu: arrows move in it, Return picks, Escape closes it.
+        if RunLoop.current.currentMode == .eventTracking {
+            NSApp.postEvent(event, atStart: false)
+            return
+        }
         window.sendEvent(event)
     }
 

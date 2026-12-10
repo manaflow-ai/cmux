@@ -20,6 +20,7 @@ extension RemoteLayerMessage: Codable {
         case "drag": self = .drag(try Drag(from: decoder))
         case "axAction": self = .accessibilityAction(try AccessibilityAction(from: decoder))
         case "ping": self = .ping(try Ping(from: decoder))
+        case "snapshot": self = .snapshot(try SnapshotRequest(from: decoder))
         case "quit": self = .quit
         case "ready": self = .ready(try Ready(from: decoder))
         case "context": self = .context(try Context(from: decoder))
@@ -30,6 +31,7 @@ extension RemoteLayerMessage: Codable {
         case "axTree": self = .accessibilityTree(try AccessibilityTree(from: decoder))
         case "title": self = .title(try Title(from: decoder))
         case "error": self = .error(try ErrorReport(from: decoder))
+        case "picture": self = .picture(try Picture(from: decoder))
         default: self = .unknown(type)
         }
     }
@@ -53,6 +55,7 @@ extension RemoteLayerMessage: Codable {
         case .drag(let p): try p.encode(to: encoder)
         case .accessibilityAction(let p): try p.encode(to: encoder)
         case .ping(let p): try p.encode(to: encoder)
+        case .snapshot(let p): try p.encode(to: encoder)
         case .ready(let p): try p.encode(to: encoder)
         case .context(let p): try p.encode(to: encoder)
         case .ack(let p): try p.encode(to: encoder)
@@ -62,6 +65,7 @@ extension RemoteLayerMessage: Codable {
         case .accessibilityTree(let p): try p.encode(to: encoder)
         case .title(let p): try p.encode(to: encoder)
         case .error(let p): try p.encode(to: encoder)
+        case .picture(let p): try p.encode(to: encoder)
         case .quit, .unknown: break
         }
     }

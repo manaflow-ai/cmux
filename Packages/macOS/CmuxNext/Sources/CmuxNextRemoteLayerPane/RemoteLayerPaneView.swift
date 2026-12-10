@@ -275,3 +275,28 @@ extension RemoteLayerPaneView: PanePointerFollowing {
     public func panePointerMoved(with event: NSEvent) { mouseMoved(with: event) }
     public func panePointerExited(with event: NSEvent) { mouseExited(with: event) }
 }
+
+extension RemoteLayerPaneView {
+    /// The any-content panes shown in `window` with their helper's picture and their place (window coordinates), for
+    /// a screenshot of the window: the window server's image of the window leaves hosted contexts out. A pane whose
+    /// helper gives no picture comes with nil, so the screenshot marks it as not captured. Panes without a running
+    /// helper are left out: their status card is the window's own drawing.
+    public static func pictures(in window: NSWindow) async -> [(image: CGImage?, rect: NSRect)] {
+        var panes: [RemoteLayerPaneView] = []
+        func collect(_ view: NSView) {
+            if let pane = view as? RemoteLayerPaneView {
+                if !pane.isHiddenOrHasHiddenAncestor, pane.session?.phase == .running { panes.append(pane) }
+                return
+            }
+            view.subviews.forEach(collect)
+        }
+        if let content = window.contentView { collect(content) }
+        var result: [(image: CGImage?, rect: NSRect)] = []
+        for pane in panes {
+            let rect = pane.convert(pane.bounds, to: nil)
+            guard rect.width > 0, rect.height > 0 else { continue }
+            result.append((await pane.session?.picture(), rect))
+        }
+        return result
+    }
+}

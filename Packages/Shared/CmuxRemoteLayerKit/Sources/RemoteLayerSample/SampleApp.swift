@@ -23,6 +23,7 @@ enum SampleMain {
         helper.onResize = { view.log("resize: \(Int($0.width))x\(Int($0.height)) @\(view.window?.backingScaleFactor ?? 0)x") }
         helper.onConnection = { view.log($0 ? "connected to cmux" : "pane closed") }
         view.onTitle = { helper.setTitle($0) }
+        view.onContent = { helper.contentDidChange() }
         helper.run()
     }
 }
@@ -30,6 +31,8 @@ enum SampleMain {
 @MainActor
 final class SampleView: NSView, NSTextFieldDelegate {
     var onTitle: ((String) -> Void)?
+    /// The log changed (a new line), so cmux's copy of the helper's accessibility tree shows it.
+    var onContent: (() -> Void)?
     private let header = NSTextField(labelWithString: "Sample Helper")
     private let subtitle = NSTextField(labelWithString: "A separate process, drawn in this pane")
     private let field = NSTextField(string: "")
@@ -106,30 +109,36 @@ final class SampleView: NSView, NSTextFieldDelegate {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { false }
 
-    /// A plain layout by hand: two columns over the log, so every control stays visible from about 480 x 360 up.
+    /// A plain layout by hand: two columns over the log, with the helper's own buttons in a row of their own, so every
+    /// control stays inside the pane from about 360 x 360 up (a pane split in two included).
     override func layout() {
         super.layout()
         let w = bounds.width, pad: CGFloat = 16
         let column = (w - pad * 3) / 2
+        let right = pad * 2 + column
         header.frame = NSRect(x: pad, y: 12, width: w - pad * 2, height: 26)
         subtitle.frame = NSRect(x: pad, y: 38, width: w - pad * 2, height: 18)
         field.frame = NSRect(x: pad, y: 64, width: column, height: 24)
-        button.frame = NSRect(x: pad * 2 + column, y: 61, width: 120, height: 30)
-        checkbox.frame = NSRect(x: pad * 2 + column + 130, y: 64, width: max(column - 130, 60), height: 24)
+        let buttonWidth = min(120, column * 0.55)
+        button.frame = NSRect(x: right, y: 61, width: buttonWidth, height: 30)
+        checkbox.frame = NSRect(x: right + buttonWidth + 8, y: 64, width: max(column - buttonWidth - 8, 40), height: 24)
         slider.frame = NSRect(x: pad, y: 98, width: column, height: 24)
-        popup.frame = NSRect(x: pad * 2 + column, y: 96, width: 120, height: 28)
-        crash.frame = NSRect(x: pad * 2 + column + 130, y: 96, width: 110, height: 28)
-        hang.frame = NSRect(x: pad * 2 + column + 245, y: 96, width: 110, height: 28)
-        quit.frame = NSRect(x: pad * 2 + column + 360, y: 96, width: 110, height: 28)
-        let row = (bounds.height - 140) * 0.42
-        canvas.frame = NSRect(x: pad, y: 134, width: column, height: max(row, 60))
-        let half = (max(row, 60) - 8) / 2
-        dropZone.frame = NSRect(x: pad * 2 + column, y: 134, width: column, height: half)
-        hoverZone.frame = NSRect(x: pad * 2 + column, y: 142 + half, width: column, height: half)
-        let lower = 142 + max(row, 60)
+        popup.frame = NSRect(x: right, y: 96, width: min(120, column), height: 28)
+        // Crash, Hang and Quit share the width under the controls.
+        let third = (w - pad * 2 - 16) / 3
+        crash.frame = NSRect(x: pad, y: 130, width: third, height: 28)
+        hang.frame = NSRect(x: pad + third + 8, y: 130, width: third, height: 28)
+        quit.frame = NSRect(x: pad + (third + 8) * 2, y: 130, width: third, height: 28)
+        let top: CGFloat = 166
+        let row = max((bounds.height - top) * 0.42, 60)
+        canvas.frame = NSRect(x: pad, y: top, width: column, height: row)
+        let half = (row - 8) / 2
+        dropZone.frame = NSRect(x: right, y: top, width: column, height: half)
+        hoverZone.frame = NSRect(x: right, y: top + 8 + half, width: column, height: half)
+        let lower = top + 8 + row
         let rest = max(bounds.height - lower - pad, 60)
         textScroll.frame = NSRect(x: pad, y: lower, width: column, height: rest)
-        logScroll.frame = NSRect(x: pad * 2 + column, y: lower, width: column, height: rest)
+        logScroll.frame = NSRect(x: right, y: lower, width: column, height: rest)
     }
 
     func apply(_ theme: RemoteLayerHelper.Theme) {
@@ -145,6 +154,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
         if lines.count > 300 { lines.removeFirst(lines.count - 300) }
         logView.string = lines.joined(separator: "\n")
         logView.scrollToEndOfDocument(nil)
+        onContent?()
     }
 
     @objc private func pressed() {
@@ -182,7 +192,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
 }
 
 /// Logs every pointer and trackpad event it gets, and draws the last pinch and rotation.
-final class GestureCanvas: NSView {
+final class GestureCanvas: NSView, NSMenuDelegate {
     var log: ((String) -> Void)?
     var accent: NSColor = .controlAccentColor { didSet { needsDisplay = true } }
     private var scale: CGFloat = 1
@@ -279,8 +289,12 @@ final class GestureCanvas: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu(title: "Canvas")
         menu.addItem(withTitle: "Reset", action: #selector(reset), keyEquivalent: "").target = self
+        menu.delegate = self
         return menu
     }
+
+    func menuWillOpen(_ menu: NSMenu) { log?("menu: opened") }
+    func menuDidClose(_ menu: NSMenu) { log?("menu: closed") }
 
     @objc private func reset() {
         scale = 1

@@ -81,6 +81,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 | `drag` | `seq`, `phase`, `x`, `y`, `operations`, `items` | A drag over the pane. `phase` is `enter`, `update`, `exit` or `drop`. `operations` is what the source allows. `items` (on `enter` and `drop` only) holds the first pasteboard item, one entry per type: `{type, string?, base64?}`, with `type` a UTI such as `public.file-url`. |
 | `axAction` | `seq`, `id`, `verb` | An assistive app acted on node `id` of your last `axTree`. `verb` is `press`, `focus`, `increment` or `decrement`. |
 | `ping` | `seq` | A liveness check. Answer with `ack` from your main thread. |
+| `snapshot` | `id` | cmux wants an image of your view for a screenshot of its window (the window server leaves a hosted context out of a window's image). Answer `picture` with the same `id`. Not input: no `ack`, no hang check. A helper that ignores it shows as not captured in the screenshot. |
 | `quit` | none | The pane is closing. cmux closes the socket right after sending it. |
 
 ### Helper to cmux
@@ -96,6 +97,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 | `axTree` | `nodes` | Your accessibility tree, sent whenever it changes. Each node: `id`, `parent` (-1 at the top), `role`, `subrole`, `label`, `value`, `help`, `x`, `y`, `width`, `height`, `enabled`, `focused`, `actions` (verbs). cmux shows the nodes as the pane's accessibility children. |
 | `title` | `text` | The tab's title. An empty string goes back to `ready.name`. |
 | `error` | `message`, `fatal` | cmux shows `message` in a banner over the pane. With `fatal` true, cmux ends the helper and shows the pane as crashed. |
+| `picture` | `id`, `png`, `scale` | Your view as a PNG (base64) at `scale` pixels per point, answering `snapshot`. Keep it under 3 MiB encoded (render smaller if needed): a line the peer cannot take within cmux's 4 MiB queue ends the connection. An empty `png` means none. |
 
 ## The context
 
@@ -243,6 +245,7 @@ Hooks and calls:
 | `onResize: (NSSize) -> Void` | The pane's size changed; the view is already resized. |
 | `onConnection: (Bool) -> Void` | A pane connected or closed. |
 | `setTitle(_:)` | Sets the tab's title. |
+| `contentDidChange()` | The view changed on its own (a timer, finished work, a menu opened): sends the accessibility tree and text state again. Input and layout already do this. |
 | `report(_:fatal:)` | Shows an error over the pane; `fatal` ends the helper. |
 
 `RemoteLayerApplication` is the SDK's `NSApplication` subclass; creating a `RemoteLayerHelper` makes it the shared
@@ -259,7 +262,9 @@ QuartzCore. At minimum:
 2. Send `ready` with `version: 1`, your pid and a name.
 3. Read `hello` and size your content to its `geometry`, at its `scale`.
 4. Send `context` with the id of a `CAContext` you own, and again whenever it changes.
-5. Answer every input message, including `ping`, with an `ack` of its `seq` from your main thread, within 3 seconds.
+5. Answer every input message, including `ping`, with an `ack` of its `seq` from your main thread, within 3 seconds. Send
+   the `textState` an input changed before its `ack`: cmux routes the next key by the last `textState` it has, and
+   that key can follow the `ack` at once.
 6. Exit when the socket closes or `quit` arrives.
 
 Send every required field, even when it is 0 or empty. Parse numbers as 64-bit integers where they can be large:

@@ -49,6 +49,8 @@ public final class RemoteLayerHelper {
     private var sentContext: UInt32 = 0
     private var lastTextState: RemoteLayerMessage.TextState?
     private var accessibilityPending = false
+    /// A menu the helper's view opened (a context menu) while it tracks. It is a real window on the person's screen,
+    /// so their own clicks reach it; input from cmux (a click in the pane, Escape) closes it, as it would a menu in cmux.
 
     public init(name: String, view: NSView) {
         _ = RemoteLayerApplication.shared
@@ -90,6 +92,13 @@ public final class RemoteLayerHelper {
     /// Sets the tab's title.
     public func setTitle(_ text: String) {
         send(.title(.init(text: text)))
+    }
+
+    /// The view changed on its own, not from cmux's input or a layout pass (a timer fired, work finished, a menu
+    /// opened): cmux gets the accessibility tree and the text state again, so VoiceOver and the keyboard see the
+    /// change. Input and layout already do this; call it for the rest. Cheap to call often: it sends only what changed.
+    public func contentDidChange() {
+        contentChanged()
     }
 
     /// Reports a problem; cmux shows `message` over the pane, and with `fatal` ends the helper.
@@ -217,6 +226,8 @@ public final class RemoteLayerHelper {
             acknowledge(action.seq)
         case .ping(let ping):
             acknowledge(ping.seq)
+        case .snapshot(let request):
+            send(.picture(picture(id: request.id)))
         case .quit:
             channel?.close()
         default:
@@ -228,9 +239,35 @@ public final class RemoteLayerHelper {
     /// next turns of the run loop), so cmux counts the helper busy until then.
     private func acknowledge(_ seq: UInt64) {
         DispatchQueue.main.async { [weak self] in
-            self?.send(.ack(.init(seq: seq)))
+            // The state the input left first (a click that moved focus off a text field), then the ack: cmux reads
+            // the text state when it routes the next key, and the next key may follow the ack at once.
             self?.contentChanged()
+            self?.send(.ack(.init(seq: seq)))
         }
+    }
+
+    /// The most a picture may take on the wire: the channel queues at most 4 MiB the peer has not read yet.
+    static let maxPictureBytes = 3 * 1024 * 1024
+
+    /// The view drawn by AppKit into a PNG, for cmux's screenshot of its window: at the window's scale, else smaller
+    /// until it fits in ``maxPictureBytes``; an empty `png` when nothing fits.
+    private func picture(id: UInt64) -> RemoteLayerMessage.Picture {
+        guard let content = window.contentView, content.bounds.width >= 1, content.bounds.height >= 1 else {
+            return .init(id: id, png: "", scale: 0)
+        }
+        let bounds = content.bounds
+        var scales = [window.backingScaleFactor, 1, 0.5]
+        scales.removeAll { $0 > window.backingScaleFactor && $0 != 1 }
+        for scale in scales {
+            guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * scale), pixelsHigh: Int(bounds.height * scale),
+                                             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { continue }
+            rep.size = bounds.size
+            content.cacheDisplay(in: bounds, to: rep)
+            guard let data = rep.representation(using: .png, properties: [:]), (data.count + 2) / 3 * 4 <= Self.maxPictureBytes else { continue }
+            return .init(id: id, png: data.base64EncodedString(), scale: scale)
+        }
+        return .init(id: id, png: "", scale: 0)
     }
 
     private func apply(_ geometry: RemoteLayerMessage.Geometry) {
@@ -239,6 +276,7 @@ public final class RemoteLayerHelper {
         let frame = NSRect(x: geometry.screenX, y: geometry.screenY, width: size.width, height: size.height)
         if window.frame != frame {
             window.setFrame(frame, display: true)
+            input.hover.refreshTrackingAreas(all: true)
             onResize?(size)
         }
         publishContext()
@@ -354,3 +392,4 @@ final class RemoteLayerContentView: NSView {
         onChange?()
     }
 }
+

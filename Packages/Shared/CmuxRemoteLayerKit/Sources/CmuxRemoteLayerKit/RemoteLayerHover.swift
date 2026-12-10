@@ -15,14 +15,31 @@ final class RemoteLayerHover {
     /// The cursor the helper's views set last.
     private let cursors = RemoteLayerCursorCapture()
 
+    /// Views asked for their tracking areas since the window last changed size.
+    private var refreshed: Set<ObjectIdentifier> = []
+
     init(window: NSWindow) {
         self.window = window
+    }
+
+    /// AppKit asks views for their tracking areas (`updateTrackingAreas`) only in windows the real pointer can reach,
+    /// and the helper's window never is under it, so the hover asks them: every view when the window's size changes
+    /// (`all`), else each view it has not asked yet (one added since).
+    func refreshTrackingAreas(all: Bool) {
+        guard let content = window.contentView else { return }
+        if all { refreshed.removeAll() }
+        func visit(_ view: NSView) {
+            if refreshed.insert(ObjectIdentifier(view)).inserted { view.updateTrackingAreas() }
+            view.subviews.forEach(visit)
+        }
+        visit(content)
     }
 
     func moved(to point: NSPoint, flags: NSEvent.ModifierFlags, timestamp: TimeInterval) {
         lastPoint = point
         let cursorBefore = cursors.serial
         guard let content = window.contentView else { return }
+        refreshTrackingAreas(all: false)
         var now: [ObjectIdentifier: (area: NSTrackingArea, view: NSView)] = [:]
         Self.collect(in: content, at: point, into: &now)
         for (id, entry) in inside where now[id] == nil {

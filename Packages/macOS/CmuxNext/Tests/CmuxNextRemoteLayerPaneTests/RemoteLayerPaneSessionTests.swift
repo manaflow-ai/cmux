@@ -202,6 +202,59 @@ struct RemoteLayerPaneSessionTests {
         window.close()
     }
 
+    /// A 2 x 1 PNG, base64: what a helper answers a snapshot request with.
+    static let tinyPNG: String = {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 1, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        return rep?.representation(using: .png, properties: [:])?.base64EncodedString() ?? ""
+    }()
+
+    @Test func aScreenshotGetsTheHelpersPicture() async throws {
+        let launcher = StandInLauncher()
+        let (session, helper, window) = try await Self.running(launcher)
+        async let picture = session.picture()
+        try await Self.until { helper.messages.contains { $0.type == "snapshot" } }
+        guard case .snapshot(let request)? = helper.messages.last(where: { $0.type == "snapshot" }) else {
+            Issue.record("no snapshot request")
+            return
+        }
+        // Not input: a snapshot request arms no hang check.
+        #expect(RemoteLayerMessage.snapshot(request).inputSequence == nil)
+        helper.send(.picture(.init(id: request.id, png: Self.tinyPNG, scale: 1)))
+        let image = await picture
+        #expect(image?.width == 2)
+        #expect(image?.height == 1)
+        window.close()
+    }
+
+    @Test func aHelperThatGivesNoPictureLeavesTheScreenshotWithout() async throws {
+        let clock = ManualClock()
+        let launcher = StandInLauncher()
+        let (session, helper, window) = try await Self.running(launcher, clock: clock)
+        let seq = try #require(helper.messages.compactMap(\.inputSequence).max())
+        helper.send(.ack(.init(seq: seq)))
+        try await Self.until { session.phase == .running }
+        async let picture = session.picture(timeout: .seconds(2))
+        try await Self.until { helper.messages.contains { $0.type == "snapshot" } }
+        try await clock.waitForSleeper()
+        clock.advance(by: .seconds(2))
+        #expect(await picture == nil)
+        #expect(session.phase == .running)  // an unanswered snapshot is no hang
+        window.close()
+    }
+
+    @Test func aPictureNeverComesFromAGoneHelper() async throws {
+        let launcher = StandInLauncher()
+        let (session, helper, window) = try await Self.running(launcher)
+        async let picture = session.picture(timeout: .seconds(60))
+        try await Self.until { helper.messages.contains { $0.type == "snapshot" } }
+        helper.close()
+        #expect(await picture == nil)
+        let empty = RemoteLayerPaneSession(source: nil, launcher: StandInLauncher())
+        #expect(await empty.picture() == nil)
+        window.close()
+    }
+
     @Test func anAnsweredPingIsNoHang() async throws {
         let clock = ManualClock()
         let launcher = StandInLauncher()

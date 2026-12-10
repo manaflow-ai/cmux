@@ -23,6 +23,7 @@ public enum RemoteLayerMessage: Equatable, Sendable {
     case drag(Drag)
     case accessibilityAction(AccessibilityAction)
     case ping(Ping)
+    case snapshot(SnapshotRequest)
     case quit
 
     // MARK: helper -> cmux
@@ -35,6 +36,7 @@ public enum RemoteLayerMessage: Equatable, Sendable {
     case accessibilityTree(AccessibilityTree)
     case title(Title)
     case error(ErrorReport)
+    case picture(Picture)
 
     case unknown(String)
 }
@@ -57,6 +59,7 @@ extension RemoteLayerMessage {
         case .drag: "drag"
         case .accessibilityAction: "axAction"
         case .ping: "ping"
+        case .snapshot: "snapshot"
         case .quit: "quit"
         case .ready: "ready"
         case .context: "context"
@@ -67,6 +70,7 @@ extension RemoteLayerMessage {
         case .accessibilityTree: "axTree"
         case .title: "title"
         case .error: "error"
+        case .picture: "picture"
         case .unknown(let type): type
         }
     }
@@ -379,6 +383,14 @@ extension RemoteLayerMessage {
         public var seq: UInt64
         public init(seq: UInt64) { self.seq = seq }
     }
+
+    /// cmux wants an image of the helper's view, for a screenshot of the window (the window server leaves a hosted
+    /// context out of a window's image). The helper answers ``Picture`` with the same `id`; a helper that does not
+    /// know the message ignores it, and the screenshot marks the pane as not captured. Not input: no ack, no hang check.
+    public struct SnapshotRequest: Codable, Equatable, Sendable {
+        public var id: UInt64
+        public init(id: UInt64) { self.id = id }
+    }
 }
 
 // MARK: - Payloads, helper -> cmux
@@ -503,6 +515,18 @@ extension RemoteLayerMessage {
     public struct Title: Codable, Equatable, Sendable {
         public var text: String
         public init(text: String) { self.text = text }
+    }
+
+    /// The helper's view as a PNG (`png` base64, at `scale` pixels per point), answering ``SnapshotRequest`` `id`.
+    public struct Picture: Codable, Equatable, Sendable {
+        public var id: UInt64
+        public var png: String
+        public var scale: Double
+        public init(id: UInt64, png: String, scale: Double) {
+            self.id = id
+            self.png = png
+            self.scale = scale
+        }
     }
 
     /// Something went wrong in the helper; cmux shows `message` and, when `fatal`, ends the helper.

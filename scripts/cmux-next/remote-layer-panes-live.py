@@ -18,7 +18,7 @@ lists every event it got in its log, and the screenshots show it.
   shortcut        a cmux shortcut (new tab) while the pane has the keyboard: cmux takes it, the helper never sees it
   scroll          trackpad scroll over the scrolling text, with phases and momentum
   gestures        pinch, rotate, swipe, smart magnify and force click on the gesture canvas
-  right-click     a right click on the canvas (its context menu)
+  right-click     a right click on the canvas: its context menu opens, Escape from cmux closes it
   drag            a drag across the canvas
   drop            text and a file dropped on the drop zone
   hover           the pointer over the hover zone: the helper's pointing-hand cursor in cmux
@@ -28,6 +28,7 @@ lists every event it got in its log, and the screenshots show it.
   crashed         "Crash Helper": a real SIGSEGV; cmux keeps running; Reopen restarts it
   quit            "Quit Helper": exit status 0, the quit state
   empty           an empty pane (no helper chosen)
+  paused          a helper tab after cmux relaunches: restored paused, nothing started until Start
 
 Each case records PASS or FAIL with `remoteLayer.state`, the helper's mirrored controls and a window snapshot
 (`<case>.png`). `report.json` and `cases.md` hold the table. Exit 1 on any FAIL.
@@ -130,6 +131,10 @@ class Run:
         self.dir = os.path.join(OUT, "run")
         os.makedirs(self.dir, exist_ok=True)
         self.config = os.path.join(self.dir, "cmux.json")
+        # A state root of the run's own: no window, split or tab of an earlier run is restored (the paused case
+        # relaunches on it to restore its own tab).
+        self.state_root = os.path.join(self.dir, "state")
+        shutil.rmtree(self.state_root, ignore_errors=True)
         self.app = None
         self.tab = None
         self.results = []
@@ -140,12 +145,12 @@ class Run:
             json.dump({"appearance": {"theme": THEMES[theme]}, "notifications": {"desktop": "never"}}, f)
         os.replace(tmp, self.config)
 
-    def launch(self):
+    def launch(self, theme="light"):
         if os.path.exists(SOCKET):
             os.unlink(SOCKET)
-        self.write_config("light")
+        self.write_config(theme)
         env = dict(os.environ)
-        env.update({"CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_CONFIG_FILE": self.config,
+        env.update({"CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_CONFIG_FILE": self.config, "CMUX_NEXT_STATE_ROOT": self.state_root,
                     "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1280,860"})
         log = open(os.path.join(self.dir, "app.log"), "a")
         self.app = subprocess.Popen([BINARY], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
@@ -155,6 +160,16 @@ class Run:
         if not rpc("debug.surfaces").get("windows"):
             rpc("action.run", {"action": "newWindow", "origin": "script", "focus": True})
         wait(lambda: rpc("debug.surfaces").get("windows"), 60, 0.5)
+        # A fresh state root: the first workspace settles (the daemon's, adopted by the window) before a tab opens in it.
+        last, stable_since = None, time.time()
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            now = json.dumps(rpc("debug.surfaces"), sort_keys=True)
+            if now != last:
+                last, stable_since = now, time.time()
+            elif time.time() - stable_since > 1.5:
+                break
+            time.sleep(0.25)  # harness wait, not app code
         # A fleet host: the app may be active (the pane's helper draws active), nobody's work is in front.
         subprocess.run(["open", APP], capture_output=True)
 
@@ -195,11 +210,19 @@ class Run:
     def nodes(self):
         return self.debug("ax").get("nodes") or []
 
-    def node(self, label=None, role=None):
+    def node(self, label=None, role=None, prefix=None):
         for node in self.nodes():
-            if (label is None or node.get("label") == label or node.get("value") == label) and (role is None or node.get("role") == role):
+            if (label is None or node.get("label") == label or node.get("value") == label) and (role is None or node.get("role") == role) \
+                    and (prefix is None or str(node.get("label", "")).startswith(prefix)):
                 return node
         return None
+
+    def press_button(self):
+        """The sample's "Press Me" button (its title counts the presses: "Pressed 1", ...)."""
+        return self.node(role="AXButton", prefix="Press")
+
+    def text_field(self):
+        return self.node(role="AXTextField")
 
     def center(self, node):
         return {"x": node["x"] + node["width"] / 2, "y": node["y"] + node["height"] / 2}
@@ -225,7 +248,7 @@ KEYS = {"left": (123, "\uf702"), "right": (124, "\uf703"), "return": (36, "\r")}
 
 CASES = ["starting", "running", "accessibility", "click", "checkbox", "text", "ime", "keys", "edit", "shortcut", "scroll",
          "gestures", "right-click", "drag", "drop", "hover", "resize", "dark", "light", "not-responding", "crashed",
-         "quit", "empty"]
+         "quit", "empty", "paused"]
 chosen = [c for c in opts.cases.split(",") if c] or CASES
 
 
@@ -241,21 +264,22 @@ def case(run, name):
         ok = wait(lambda: run.state().get("phase") == "running" and run.state().get("ax_nodes", 0) > 5, 20)
         run.record(name, bool(ok), f"context {run.state().get('context_id')}")
     elif name == "accessibility":
-        press = run.node("Press Me")
+        press = run.press_button()
         ok = bool(press) and run.debug("press", id=press["id"]).get("pressed") is True
         ok = ok and bool(run.logged("button: pressed"))
         run.record(name, ok, f"{len(run.nodes())} mirrored nodes; VoiceOver press reached the helper")
     elif name == "click":
-        press = run.node("Press Me")
+        press = run.press_button()
         run.input("click", **run.center(press))
-        ok = run.logged("button: pressed") and wait(lambda: "Pressed" in str(run.state().get("title")), 5)
+        # The sample counts presses in its tab title ("Sample Helper · 2" after VoiceOver's press and this click).
+        ok = run.logged("button: pressed (2)") and wait(lambda: str(run.state().get("title")).endswith("· 2"), 5)
         run.record(name, bool(ok), f"tab title {run.state().get('title')!r}")
     elif name == "checkbox":
         box = run.node(role="AXCheckBox")
         run.input("click", **run.center(box))
         run.record(name, bool(run.logged("checkbox:")))
     elif name == "text":
-        field = run.node("Sample text field")
+        field = run.text_field()
         run.input("click", **run.center(field))
         wait(lambda: run.state().get("text_accepts"), 5)
         run.input("text", text="héllo wörld ✓")
@@ -269,11 +293,12 @@ def case(run, name):
     elif name == "keys":
         canvas = run.node("Gesture canvas")
         run.input("click", **run.center(canvas))
+        wait(run.settled, 5)
         for code, chars in KEYS.values():
             run.input("key", code=code, chars=chars)
         run.record(name, bool(run.logged("key: down")), "raw key events on the canvas")
     elif name == "edit":
-        field = run.node("Sample text field")
+        field = run.text_field()
         run.input("click", **run.center(field))
         run.input("edit", action="selectAll:")
         run.input("edit", action="copy:")
@@ -282,6 +307,7 @@ def case(run, name):
     elif name == "shortcut":
         # A key bound to nothing in cmux, through the app's real key path (KeyRouter, then the key window): the helper's.
         run.input("click", **run.center(run.node("Gesture canvas")))
+        wait(run.settled, 5)
         plain = rpc("debug.key", {"key": "j"})
         reached = run.logged('key: down 38 "j"')
         run.record("plain-key", bool(reached), f"j through the key router reached the helper ({(plain or {}).get('handled_by')})")
@@ -310,9 +336,11 @@ def case(run, name):
     elif name == "right-click":
         canvas = run.node("Gesture canvas")
         run.input("click", button="right", **run.center(canvas))
-        ok = run.logged("mouse: right down", 3)
+        # The helper's own menu opens on the person's screen; Escape from cmux closes it, as it would a menu in cmux.
+        ok = run.logged("mouse: right down", 3) and run.logged("menu: opened", 5)
         run.input("key", code=53, chars="\x1b")
-        run.record(name, bool(ok), "context menu on the canvas")
+        closed = run.logged("menu: closed", 5)
+        run.record(name, bool(ok) and bool(closed), "the canvas's context menu opened, then Escape from cmux closed it")
     elif name == "drag":
         canvas = run.node("Gesture canvas")
         c = run.center(canvas)
@@ -326,7 +354,7 @@ def case(run, name):
         with open(path, "w") as f:
             f.write("a file\n")
         run.input("drop", file=path, **at)
-        ok = run.logged("drop: dropped text") and run.logged("remote-layer-drop.txt")
+        ok = run.logged("dropped text") and run.logged("remote-layer-drop.txt")
         run.record(name, bool(ok), "a string and a file URL")
     elif name == "hover":
         zone = run.node("Hover zone")
@@ -372,6 +400,26 @@ def case(run, name):
         run.open(empty=True)
         ok = wait(lambda: run.state().get("phase") == "empty", 5)
         run.record(name, bool(ok), "the empty pane offers to choose a helper")
+    elif name == "paused":
+        # A helper tab survives a relaunch of cmux, but its helper does not start by itself.
+        run.open(sample=True)
+        wait(lambda: run.state().get("phase") == "running", 20)
+        run.quit()
+        run.launch()
+        def restored():
+            tabs = (rpc("remoteLayer.state") or {}).get("tabs") or {}
+            return next((tab for tab, state in tabs.items() if state.get("phase") == "paused"), None)
+        run.tab = wait(restored, 30, 0.5)
+        state = run.state()
+        ok = bool(run.tab) and state.get("pid", 0) == 0 and state.get("starts", 0) == 0
+        if run.tab:
+            rpc("action.run", {"action": "selectTab", "target": f"tab:{run.tab}", "origin": "script", "focus": True})
+            time.sleep(0.5)  # harness wait: the selected tab draws before the shot
+        run.record(name, ok, "restored after a relaunch: paused, no helper started until Start")
+        if run.tab:
+            run.debug("start")
+            back = wait(lambda: run.state().get("phase") == "running" and run.state().get("ax_nodes", 0) > 5, 20)
+            run.record(name + "-started", bool(back), "Start launched the helper in the restored tab")
 
 
 TagTeardown(APP).install()

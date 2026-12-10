@@ -62,6 +62,8 @@ public final class RemoteLayerPaneSession {
     @ObservationIgnored private var ending: RemoteLayerHelperEnding?
     private var helloSent = false
     @ObservationIgnored private var launching: Task<Void, Never>?
+    /// Screenshots waiting for the helper's picture (``picture(timeout:)``).
+    @ObservationIgnored private let pictures: RemoteLayerPictureRequests
 
     public init(source: RemoteLayerHelperSource?, restored: Bool = false,
                 launcher: any RemoteLayerHelperLaunching = RemoteLayerHelperLauncher(),
@@ -69,6 +71,7 @@ public final class RemoteLayerPaneSession {
         self.source = source
         self.launcher = launcher
         self.clock = clock
+        pictures = RemoteLayerPictureRequests(clock: clock)
         hangTimer = DemandTimer(owner: "remote-layer.hang-check", clock: clock)
         name = source?.displayName ?? RemoteLayerStrings.emptyTitle
         phase = source == nil ? .empty : (restored ? .paused : .starting)
@@ -172,6 +175,7 @@ public final class RemoteLayerPaneSession {
             channel.close()
         }
         channel = nil
+        pictures.failAll()
         if pid > 0, let ending {
             // The helper got `quit`; one that ignores it has a moment, then is killed, even when the pane is gone by
             // then (the timer keeps itself until it fires). One that exited is reaped and never signalled.
@@ -228,6 +232,14 @@ public final class RemoteLayerPaneSession {
         if helloSent { send { .ping(.init(seq: $0)) } }
     }
 
+    /// The helper's view as an image, for a screenshot of the window (the window server leaves the hosted context out
+    /// of a window's image): asked of the helper (``RemoteLayerMessage/SnapshotRequest``), which draws it itself. Nil
+    /// when the pane shows no running helper, or the helper gives none within `timeout` (an older or busy helper).
+    public func picture(timeout: Duration = .seconds(2)) async -> CGImage? {
+        guard phase == .running, let channel, helloSent else { return nil }
+        return await pictures.request(timeout: timeout) { channel.send(.snapshot(.init(id: $0))) }
+    }
+
     private func handle(_ message: RemoteLayerMessage) {
         switch message {
         case .ready(let ready):
@@ -262,6 +274,8 @@ public final class RemoteLayerPaneSession {
         case .title(let title):
             self.title = title.text.isEmpty ? nil : title.text
             onTitle?(tabTitle)
+        case .picture(let picture):
+            pictures.answered(picture)
         case .error(let report):
             lastError = report.message
             view.showError(report.message)
@@ -300,6 +314,7 @@ public final class RemoteLayerPaneSession {
     private func channelClosed(_ reason: RemoteLayerChannel.CloseReason) {
         cancelHangCheck()
         channel = nil
+        pictures.failAll()
         switch reason {
         case .protocolError(let detail):
             lastError = "the helper broke the protocol: \(detail)"
@@ -321,6 +336,7 @@ public final class RemoteLayerPaneSession {
     private func helperEnded(_ exit: RemoteLayerHelperExit) {
         channel?.close()
         channel = nil
+        pictures.failAll()
         pid = 0
         ended(exit)
     }
