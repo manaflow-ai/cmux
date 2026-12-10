@@ -864,6 +864,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             steady.pending = { [weak self] id in self?.steadyPending(id) }
             steady.landed = { [weak self] ids in self?.layoutsReady(ids) }
         }
+        // Which knob values this open ran with (the dashboard shows it as a marker beside the frame numbers).
+        ChatPerfSignal.event("chat.knobs", "steadybudget=\(ChatSteadyHeights.budgetsBeforeMeasure ? "before" : "after")")
         observe()
         reload()
     }

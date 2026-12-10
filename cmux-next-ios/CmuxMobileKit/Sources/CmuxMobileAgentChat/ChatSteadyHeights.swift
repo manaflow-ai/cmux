@@ -234,7 +234,7 @@ final class ChatSteadyHeights {
     }
 
     /// `devswitch.chat.steadybudget` = `before`: see `DevSwitch.chatSteadyBudget`.
-    private static var budgetsBeforeMeasure: Bool {
+    static var budgetsBeforeMeasure: Bool {
         UserDefaults.standard.string(forKey: DevSwitch.chatSteadyBudget.key) == "before"
     }
     /// The seconds the last measures took (an average over them), and the frames that skipped measuring in a row.
