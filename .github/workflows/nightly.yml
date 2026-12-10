@@ -201,6 +201,7 @@ jobs:
   runner-preflight:
     permissions:
       issues: write # a failure opens or updates the nightly's failure incident (notify() in the script)
+      contents: read # the preflight read's contents API fallback (tests/test_ci_contents_api_reads_have_contents_scope.py)
     outputs:
       vm_host: ${{ steps.census.outputs.vm_host }}
       vm_route: ${{ steps.census.outputs.vm_route }}
@@ -287,6 +288,90 @@ jobs:
             /.github/macos-vm-pool.json
             /scripts/fuzz/macos-matrix/images.json
           sparse-checkout-cone-mode: false
+      - &ci-infra-scripts
+        name: Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)
+        # Leo, 2026-12-09: "man ok i want us to not need ot rely on this tho" (the pin bump). cmux-infra's scripts/ci at
+        # ci-stable over each cmux checkout. Design: cmuxterm-hq docs/design/cmux-ci-live-infra-ref.md (RFD 0284).
+        timeout-minutes: 3
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        env:
+          CI_INFRA_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+        run: |
+          set -euo pipefail
+          ref=refs/heads/ci-stable how=ci-stable
+          if [ -n "${CI_INFRA_PIN:-}" ]; then
+            if [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN how="frozen by vars.CI_INFRA_PIN"
+            else echo "::error::vars.CI_INFRA_PIN is not a full commit sha"; exit 1; fi
+          fi
+          fail() { echo "::error::$1"; exit 1; }
+          work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the cmux-infra tree"
+          trap 'rm -rf "$work"' EXIT
+          # A skipped mirror checkout has no scripts to replace yet; its fallback checkout has its own overlay step.
+          find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune \
+            > "$work/checkouts" || fail "could not find cmux checkouts for the CI script overlay"
+          if [ ! -s "$work/checkouts" ]; then
+            echo "cmux-infra overlay: no scripts/ci checkout yet"
+            exit 0
+          fi
+          # Our header alone (GIT_CONFIG_COUNT carries the job token's, read after -c); never a git prompt (run 48409134344).
+          export GIT_CONFIG_COUNT=0 GIT_TERMINAL_PROMPT=0
+          src= j=${GITHUB_JOB:-}
+          # CI_INFRA_READ_TOKEN is a one-hour App token and a run keeps its start value: a job past that hour lays cmux's public
+          # ci-infra/stable (publish_stable.py's copy of cmux-infra's scripts/ci, stamped .cmux-infra-sha) with no token.
+          pub() {
+            echo "::warning::$j: $1; laying cmux's public ci-infra/stable (no token)"
+            [ "$ref" = refs/heads/ci-stable ] || fail "$j: $1; vars.CI_INFRA_PIN needs CI_INFRA_READ_TOKEN"
+            p="$work/p"
+            { git init -q "$p" && git -C "$p" sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha \
+              && git -C "$p" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 fetch -q --no-tags --depth=1 --filter=blob:none \
+                https://github.com/manaflow-ai/cmux.git refs/heads/ci-infra/stable && git -C "$p" checkout -q --detach FETCH_HEAD; } \
+              || fail "$j: $1 (secret CI_INFRA_READ_TOKEN), and cmux's ci-infra/stable failed too"
+            sha=$(tr -dc 0-9a-f < "$p/.cmux-infra-sha") src="$p/scripts/ci" how="cmux ci-infra/stable, tokenless: $1"
+          }
+          [ -n "${CI_INFRA_TOKEN:-}" ] || pub "no CI_INFRA_READ_TOKEN in this job"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${CI_INFRA_TOKEN:-}" | base64 | tr -d '\n')"
+          url=https://github.com/manaflow-ai/cmux-infra.git
+          if [ -z "$src" ] && [ "$ref" = refs/heads/ci-stable ]; then
+            for try in 1 2 3; do
+              sha=$(git -c "http.extraheader=$auth" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote "$url" "$ref" 2> "$work/lsr.err" | cut -f1) || sha=
+              [ ! -s "$work/lsr.err" ] || cat "$work/lsr.err" >&2
+              if grep -qi 'not found' "$work/lsr.err"; then
+                echo "::error::cmux-infra answered not found: the token cmux-infra saw is the job's own token or lacks repo access, not CI_INFRA_READ_TOKEN"
+              fi
+              [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && break
+              [ "$try" = 3 ] || sleep 5
+            done
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || pub "CI_INFRA_READ_TOKEN could not resolve cmux-infra $ref (dead or refused)"
+          fi
+          [ -n "$src" ] || sha=${sha:-$ref}
+          # Never trust preexisting bytes on a shared runner.
+          t="$work/tree"
+          g() { git -C "$t" -c "http.extraheader=$auth" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 "$@"; }
+          if [ -n "$src" ]; then :
+          elif git init -q "$t" && g remote add origin "$url" && g sparse-checkout set --no-cone /cmux/scripts/ci/ \
+            && { g fetch -q --no-tags --depth=1 --filter=blob:none origin "$sha" \
+                 || { sleep 5; g fetch -q --no-tags --depth=1 --filter=blob:none origin "$sha"; }; } \
+            && g checkout -q --detach FETCH_HEAD && [ "$(g rev-parse HEAD)" = "$sha" ] && [ -d "$t/cmux/scripts/ci" ]; then
+            src="$t/cmux/scripts/ci"
+          else
+            pub "fetching cmux-infra $sha with CI_INFRA_READ_TOKEN failed"
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && [ -d "$src" ] || fail "cmux-infra scripts are missing from this job"
+          echo "CI_INFRA_SHA=$sha" >> "$GITHUB_ENV"
+          echo "cmux-infra scripts/ci: [${sha:0:12}](https://github.com/manaflow-ai/cmux-infra/commit/$sha) ($how)" >> "$GITHUB_STEP_SUMMARY"
+          n=0
+          # Each cmux checkout in the workspace whose scripts/ci holds a name cmux-infra's has gets cmux-infra's bytes.
+          while IFS= read -r d; do
+            hit=
+            for f in "$d"/*; do [ -e "$src/${f##*/}" ] && { hit=1; break; }; done
+            [ -n "$hit" ] || continue
+            cp -R "$src/." "$d/" || fail "could not overlay cmux-infra scripts into $d"
+            n=$((n + 1))
+          done < "$work/checkouts"
+          [ "$n" -gt 0 ] || fail "no cmux checkout accepted the trusted CI script overlay"
+          echo "cmux-infra ${sha:0:12} scripts/ci laid over $n checkout(s)"
       - name: Every routing label has an online runner
         id: census
         if: github.repository == 'manaflow-ai/cmux'
@@ -377,87 +462,7 @@ jobs:
           fetch-depth: 1
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-decide-check-out-the-next-decision-helper.md
-      - &ci-infra-scripts
-        name: Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)
-        # Leo, 2026-12-09: "man ok i want us to not need ot rely on this tho" (the pin bump). cmux-infra's scripts/ci at
-        # ci-stable over each cmux checkout. Design: cmuxterm-hq docs/design/cmux-ci-live-infra-ref.md (RFD 0284).
-        timeout-minutes: 3
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        env:
-          CI_INFRA_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
-          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
-        run: |
-          set -euo pipefail
-          ref=refs/heads/ci-stable how=ci-stable
-          if [ -n "${CI_INFRA_PIN:-}" ]; then
-            if [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN how="frozen by vars.CI_INFRA_PIN"
-            else echo "::error::vars.CI_INFRA_PIN is not a full commit sha"; exit 1; fi
-          fi
-          fail() { echo "::error::$1"; exit 1; }
-          work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the cmux-infra tree"
-          trap 'rm -rf "$work"' EXIT
-          # A skipped mirror checkout has no scripts to replace yet; its fallback checkout has its own overlay step.
-          find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune \
-            > "$work/checkouts" || fail "could not find cmux checkouts for the CI script overlay"
-          if [ ! -s "$work/checkouts" ]; then
-            echo "cmux-infra overlay: no scripts/ci checkout yet"
-            exit 0
-          fi
-          # Our header alone (GIT_CONFIG_COUNT carries the job token's, read after -c); never a git prompt (run 48409134344).
-          export GIT_CONFIG_COUNT=0 GIT_TERMINAL_PROMPT=0
-          src= j=${GITHUB_JOB:-}
-          # CI_INFRA_READ_TOKEN is a one-hour App token and a run keeps its start value: a job past that hour lays cmux's public
-          # ci-infra/stable (publish_stable.py's copy of cmux-infra's scripts/ci, stamped .cmux-infra-sha) with no token.
-          pub() {
-            echo "::warning::$j: $1; laying cmux's public ci-infra/stable (no token)"
-            [ "$ref" = refs/heads/ci-stable ] || fail "$j: $1; vars.CI_INFRA_PIN needs CI_INFRA_READ_TOKEN"
-            p="$work/p"
-            { git init -q "$p" && git -C "$p" sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha \
-              && git -C "$p" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 fetch -q --no-tags --depth=1 --filter=blob:none \
-                https://github.com/manaflow-ai/cmux.git refs/heads/ci-infra/stable && git -C "$p" checkout -q --detach FETCH_HEAD; } \
-              || fail "$j: $1 (secret CI_INFRA_READ_TOKEN), and cmux's ci-infra/stable failed too"
-            sha=$(tr -dc 0-9a-f < "$p/.cmux-infra-sha") src="$p/scripts/ci" how="cmux ci-infra/stable, tokenless: $1"
-          }
-          [ -n "${CI_INFRA_TOKEN:-}" ] || pub "no CI_INFRA_READ_TOKEN in this job"
-          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${CI_INFRA_TOKEN:-}" | base64 | tr -d '\n')"
-          url=https://github.com/manaflow-ai/cmux-infra.git
-          if [ -z "$src" ] && [ "$ref" = refs/heads/ci-stable ]; then
-            for try in 1 2 3; do
-              sha=$(git -c "http.extraheader=$auth" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote "$url" "$ref" 2> "$work/lsr.err" | cut -f1) || sha=
-              [ ! -s "$work/lsr.err" ] || cat "$work/lsr.err" >&2
-              [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && break
-              [ "$try" = 3 ] || sleep 5
-            done
-            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || pub "CI_INFRA_READ_TOKEN could not resolve cmux-infra $ref (dead or refused)"
-          fi
-          [ -n "$src" ] || sha=${sha:-$ref}
-          # Never trust preexisting bytes on a shared runner.
-          t="$work/tree"
-          g() { git -C "$t" -c "http.extraheader=$auth" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 "$@"; }
-          if [ -n "$src" ]; then :
-          elif git init -q "$t" && g remote add origin "$url" && g sparse-checkout set --no-cone /cmux/scripts/ci/ \
-            && { g fetch -q --no-tags --depth=1 --filter=blob:none origin "$sha" \
-                 || { sleep 5; g fetch -q --no-tags --depth=1 --filter=blob:none origin "$sha"; }; } \
-            && g checkout -q --detach FETCH_HEAD && [ "$(g rev-parse HEAD)" = "$sha" ] && [ -d "$t/cmux/scripts/ci" ]; then
-            src="$t/cmux/scripts/ci"
-          else
-            pub "fetching cmux-infra $sha with CI_INFRA_READ_TOKEN failed"
-          fi
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && [ -d "$src" ] || fail "cmux-infra scripts are missing from this job"
-          echo "CI_INFRA_SHA=$sha" >> "$GITHUB_ENV"
-          echo "cmux-infra scripts/ci: [${sha:0:12}](https://github.com/manaflow-ai/cmux-infra/commit/$sha) ($how)" >> "$GITHUB_STEP_SUMMARY"
-          n=0
-          # Each cmux checkout in the workspace whose scripts/ci holds a name cmux-infra's has gets cmux-infra's bytes.
-          while IFS= read -r d; do
-            hit=
-            for f in "$d"/*; do [ -e "$src/${f##*/}" ] && { hit=1; break; }; done
-            [ -n "$hit" ] || continue
-            cp -R "$src/." "$d/" || fail "could not overlay cmux-infra scripts into $d"
-            n=$((n + 1))
-          done < "$work/checkouts"
-          [ "$n" -gt 0 ] || fail "no cmux checkout accepted the trusted CI script overlay"
-          echo "cmux-infra ${sha:0:12} scripts/ci laid over $n checkout(s)"
+      - *ci-infra-scripts
       - name: Check out the NEXT decision helper
         if: github.ref == 'refs/heads/nightly-next'
         uses: *a-checkout
@@ -1677,6 +1682,7 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+      - *ci-infra-scripts
 
       - &x10
         name: Select Xcode
@@ -4960,6 +4966,7 @@ jobs:
             .node-version
             .node-version-22
           sparse-checkout-cone-mode: false
+      - *ci-infra-scripts
       - name: Verify the image toolchains against this repo pins
         run: bash .publish-tooling/scripts/ci/nightly-steps/toolchain-verify.sh .publish-tooling
       - name: Check this macOS on this host
@@ -6172,6 +6179,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts
+      - *ci-infra-scripts
       - *wait-through-github-api-rate-l-2
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-deltas-select-xcode.md
       - name: Select Xcode
@@ -6917,6 +6925,7 @@ jobs:
           FETCH_TOKEN: ${{ steps.warm-fetch-token.outputs.token || github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-nightly-next-one-3.md
+      - *ci-infra-scripts
       - name: Leave the push slot to a newer nightly-next push
         id: one-leave
         if: github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '')
@@ -7544,6 +7553,7 @@ jobs:
       - *clear-stale-git-locks-self-hos-2
       - *github-token-for-git
       - *checkout-publication-tooling-a
+      - *ci-infra-scripts
       - name: Checkout build ref (compile guest)
         if: *warm-checkout-if
         timeout-minutes: 15
@@ -7553,6 +7563,7 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+      - *ci-infra-scripts
       - name: Skip when nightly-next-one compiles this run itself
         env:
           GH_TOKEN: ${{ github.token }}
@@ -7746,6 +7757,7 @@ jobs:
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
       # The claim like nightly-next-one: glaeda gives the hedge the whole mini before any build step.
+      - *ci-infra-scripts
       - *claim-publication-mac
       - *one-paths
       - *x10
@@ -8735,6 +8747,7 @@ jobs:
           sparse: |
             scripts
             .github/actions/pr-media-publish
+      - *ci-infra-scripts
       - name: Checkout the scripts and the media action at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
