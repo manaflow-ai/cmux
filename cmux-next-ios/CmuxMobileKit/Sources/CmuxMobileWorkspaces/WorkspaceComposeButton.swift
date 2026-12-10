@@ -43,13 +43,16 @@ struct WorkspaceComposeButton: View, Equatable {
     var createOn: (NewWorkspaceStart, String?, String) -> Void = { _, _, _ in }
     /// Browse Folders…: the person may see the target Mac's folders, or will be asked to.
     var browsesFolders = false
+    /// Drafts kept on this iPhone (``PhoneDraftStore``): a Drafts row once there are any.
+    var draftCount = 0
+    var openDrafts: () -> Void = {}
     let create: (NewWorkspaceStart, String?) -> Void
 
     /// Its values, not `creator` or the actions.
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.target == b.target && a.showsMacPicker == b.showsMacPicker && a.sameNames == b.sameNames && a.recents == b.recents
             && a.tap == b.tap && a.options == b.options && a.macs == b.macs && a.canNewGroup == b.canNewGroup
-            && a.agentDestinations == b.agentDestinations && a.browsesFolders == b.browsesFolders
+            && a.agentDestinations == b.agentDestinations && a.browsesFolders == b.browsesFolders && a.draftCount == b.draftCount
     }
 
     @State private var isOpen = false
@@ -302,6 +305,14 @@ struct WorkspaceComposeButton: View, Equatable {
                         .accessibilityIdentifier("workspaces.newGroup")
                 }
                 if picksMac { macPicker(mac) }
+                // 4. What was written on this iPhone for later (Drafts).
+                if draftCount > 0 {
+                    ComposeOptionDivider()
+                    ComposeOptionButton(symbol: "square.and.pencil", title: "Drafts",
+                                        detail: draftCount == 1 ? String(localized: "1 draft on this iPhone")
+                                            : String(localized: "\(draftCount) drafts on this iPhone")) { run(openDrafts) }
+                        .accessibilityIdentifier("workspaces.compose.drafts")
+                }
             }
         }
         .padding(.top, Self.pillInset)

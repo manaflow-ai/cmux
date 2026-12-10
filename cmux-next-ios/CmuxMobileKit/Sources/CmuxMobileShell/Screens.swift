@@ -249,6 +249,7 @@ struct WorkspacesScreen: View {
             switchTeam: { shell.switchTeam(to: $0) },
             openAccount: { shell.navigate([.tab(.settings), .settings([.account])]) },
             terminal: shell.terminalTabs,
+            drafts: shell.phoneDrafts,
             filter: shell.macFilter,
             selectedWorkspaceID: selected,
             updating: $listUpdating,

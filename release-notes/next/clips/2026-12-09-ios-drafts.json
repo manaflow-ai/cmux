@@ -1,0 +1,11 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, drafts written while your Mac was away wait beside the compose button once it is back.",
+  "launch_args": ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-agent-chats", "-cmuxMobile.settings.appearance", "dark"],
+  "env": {"CMUX_MOBILE_PHONE_DRAFTS": "4", "CMUX_MOBILE_PHONE_DRAFTS_WAITING": "2"},
+  "steps": [
+    {"title": "Workspaces opens with a Mac online", "wait": 3},
+    {"title": "Two drafts written offline wait to be sent", "wait": 5, "clip": true}
+  ],
+  "crop": [0, 0.55, 1, 0.45]
+}
