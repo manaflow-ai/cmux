@@ -27,23 +27,31 @@ extension WorkspaceTabsSource {
         return creator.backend.newTabBlock(on: workspace.macID) ?? .loading
     }
 
-    /// The toast for `block`, in the Mac's name: what is wrong, then what happens or what to do.
+    /// The toast for `block`, in the Mac's name (`NewTabFailure`).
     static func newTabRefusal(_ block: NewTabBlock, macName: String) -> String {
+        NewTabFailure.text(block, macName: macName)
+    }
+}
+
+/// The words for a (+) tap that made no tab: the answer to what the person just did, never a state shown
+/// on its own. What is wrong, then what happens or what to do.
+enum NewTabFailure {
+    static func text(_ block: NewTabBlock, macName: String) -> String {
         switch block {
         case .notConnected:
-            String(localized: "mobile.tabs.newTab.notConnected",
-                   defaultValue: "Not connected to \(macName). Open cmux on \(macName), then try again.", bundle: .module)
+            String(localized: "mobile.tabs.newTab.refusal.notConnected",
+                   defaultValue: "Not connected to \(macName). Open cmux on \(macName) to connect.", bundle: .module)
         case .reconnecting:
-            String(localized: "mobile.tabs.newTab.reconnecting",
+            String(localized: "mobile.tabs.newTab.refusal.reconnecting",
                    defaultValue: "Not connected to \(macName). Reconnecting…", bundle: .module)
         case .offline:
-            String(localized: "mobile.tabs.newTab.offline",
-                   defaultValue: "\(macName) is offline. Open cmux on \(macName), then try again.", bundle: .module)
+            String(localized: "mobile.tabs.newTab.refusal.offline",
+                   defaultValue: "\(macName) is offline. Open cmux on \(macName) to connect.", bundle: .module)
         case .loading:
-            String(localized: "mobile.tabs.newTab.loading",
-                   defaultValue: "\(macName) is still loading this workspace. Try again in a moment.", bundle: .module)
+            String(localized: "mobile.tabs.newTab.refusal.loading",
+                   defaultValue: "\(macName) is still loading this workspace. New tabs open once it's loaded.", bundle: .module)
         case .signedOut:
-            String(localized: "mobile.tabs.newTab.signedOut",
+            String(localized: "mobile.tabs.newTab.refusal.signedOut",
                    defaultValue: "Your session expired. Sign in again to open tabs on \(macName).", bundle: .module)
         }
     }

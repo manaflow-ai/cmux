@@ -237,66 +237,66 @@
         }
       }
     },
-    "mobile.tabs.newTab.notConnected": {
+    "mobile.tabs.newTab.refusal.notConnected": {
       "comment": "(+) tapped with no link to the Mac and nothing dialing it. Both arguments are the Mac's name.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not connected to %1$@. Open cmux on %2$@, then try again."
+            "value": "Not connected to %1$@. Open cmux on %2$@ to connect."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keine Verbindung zu %1$@. Öffne cmux auf %2$@ und versuche es dann erneut."
+            "value": "Keine Verbindung zu %1$@. Öffne cmux auf %2$@, um eine Verbindung herzustellen."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Non connecté à %1$@. Ouvrez cmux sur %2$@, puis réessayez."
+            "value": "Non connecté à %1$@. Ouvrez cmux sur %2$@ pour vous connecter."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "غير متصل بـ %1$@. افتح cmux على %2$@، ثم حاول مرة أخرى."
+            "value": "غير متصل بـ %1$@. افتح cmux على %2$@ للاتصال."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No hay conexión con %1$@. Abre cmux en %2$@ y vuelve a intentarlo."
+            "value": "No hay conexión con %1$@. Abre cmux en %2$@ para conectarte."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "未連線到 %1$@。請在 %2$@ 上打開 cmux，然後再試一次。"
+            "value": "未連線到 %1$@。請在 %2$@ 上打開 cmux 以連線。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "未连接到 %1$@。请在 %2$@ 上打开 cmux，然后重试。"
+            "value": "未连接到 %1$@。请在 %2$@ 上打开 cmux 以连接。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@에 연결되어 있지 않습니다. %2$@에서 cmux를 연 다음 다시 시도하세요."
+            "value": "%1$@에 연결되어 있지 않습니다. 연결하려면 %2$@에서 cmux를 여세요."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@に接続されていません。%2$@でcmuxを開いてから、もう一度お試しください。"
+            "value": "%1$@に接続されていません。接続するには%2$@でcmuxを開いてください。"
           }
         }
       }
     },
-    "mobile.tabs.newTab.reconnecting": {
+    "mobile.tabs.newTab.refusal.reconnecting": {
       "comment": "(+) tapped while the link to the Mac is being redialed. The argument is the Mac's name.",
       "localizations": {
         "en": {
@@ -355,125 +355,125 @@
         }
       }
     },
-    "mobile.tabs.newTab.offline": {
+    "mobile.tabs.newTab.refusal.offline": {
       "comment": "(+) tapped while the Mac is offline. Both arguments are the Mac's name.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ is offline. Open cmux on %2$@, then try again."
+            "value": "%1$@ is offline. Open cmux on %2$@ to connect."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ ist offline. Öffne cmux auf %2$@ und versuche es dann erneut."
+            "value": "%1$@ ist offline. Öffne cmux auf %2$@, um eine Verbindung herzustellen."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ est hors ligne. Ouvrez cmux sur %2$@, puis réessayez."
+            "value": "%1$@ est hors ligne. Ouvrez cmux sur %2$@ pour vous connecter."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ غير متصل بالإنترنت. افتح cmux على %2$@، ثم حاول مرة أخرى."
+            "value": "%1$@ غير متصل بالإنترنت. افتح cmux على %2$@ للاتصال."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ no está conectado. Abre cmux en %2$@ y vuelve a intentarlo."
+            "value": "%1$@ no está conectado. Abre cmux en %2$@ para conectarte."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 目前離線。請在 %2$@ 上打開 cmux，然後再試一次。"
+            "value": "%1$@ 目前離線。請在 %2$@ 上打開 cmux 以連線。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 处于离线状态。请在 %2$@ 上打开 cmux，然后重试。"
+            "value": "%1$@ 处于离线状态。请在 %2$@ 上打开 cmux 以连接。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@이(가) 오프라인 상태입니다. %2$@에서 cmux를 연 다음 다시 시도하세요."
+            "value": "%1$@이(가) 오프라인 상태입니다. 연결하려면 %2$@에서 cmux를 여세요."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@はオフラインです。%2$@でcmuxを開いてから、もう一度お試しください。"
+            "value": "%1$@はオフラインです。接続するには%2$@でcmuxを開いてください。"
           }
         }
       }
     },
-    "mobile.tabs.newTab.loading": {
+    "mobile.tabs.newTab.refusal.loading": {
       "comment": "(+) tapped while the Mac has not served this workspace's tab list yet. The argument is the Mac's name.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ is still loading this workspace. Try again in a moment."
+            "value": "%@ is still loading this workspace. New tabs open once it's loaded."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ lädt diesen Workspace noch. Versuche es gleich noch einmal."
+            "value": "%@ lädt diesen Workspace noch. Neue Tabs lassen sich öffnen, sobald er geladen ist."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ charge encore cet espace de travail. Réessayez dans un instant."
+            "value": "%@ charge encore cet espace de travail. Vous pourrez ouvrir de nouveaux onglets une fois le chargement terminé."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يزال %@ يحمّل مساحة العمل هذه. حاول مرة أخرى بعد لحظة."
+            "value": "لا يزال %@ يحمّل مساحة العمل هذه. يمكن فتح علامات تبويب جديدة بعد اكتمال التحميل."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ todavía está cargando este espacio de trabajo. Vuelve a intentarlo en un momento."
+            "value": "%@ todavía está cargando este espacio de trabajo. Podrás abrir pestañas nuevas cuando termine de cargar."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 仍在載入此工作區。請稍後再試。"
+            "value": "%@ 仍在載入此工作區。載入完成後即可開啟新分頁。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 仍在加载此工作区。请稍后重试。"
+            "value": "%@ 仍在加载此工作区。加载完成后即可打开新标签页。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@에서 아직 이 작업 공간을 불러오는 중입니다. 잠시 후 다시 시도하세요."
+            "value": "%@에서 아직 이 작업 공간을 불러오는 중입니다. 불러오기가 끝나면 새 탭을 열 수 있습니다."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@はまだこのワークスペースを読み込んでいます。しばらくしてからもう一度お試しください。"
+            "value": "%@はまだこのワークスペースを読み込んでいます。読み込みが終わると新しいタブを開けます。"
           }
         }
       }
     },
-    "mobile.tabs.newTab.signedOut": {
+    "mobile.tabs.newTab.refusal.signedOut": {
       "comment": "(+) tapped after the account's session was revoked. The argument is the Mac's name.",
       "localizations": {
         "en": {

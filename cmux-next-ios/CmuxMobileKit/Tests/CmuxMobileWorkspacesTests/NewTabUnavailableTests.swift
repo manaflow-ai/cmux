@@ -38,7 +38,7 @@ import Testing
         let lines = Self.blocks.map { WorkspaceTabsSource.newTabRefusal($0, macName: "Studio") }
         #expect(Set(lines).count == lines.count)
         #expect(WorkspaceTabsSource.newTabRefusal(.reconnecting, macName: "Studio") == "Not connected to Studio. Reconnecting…")
-        #expect(WorkspaceTabsSource.newTabRefusal(.loading, macName: "Studio") == "Studio is still loading this workspace. Try again in a moment.")
+        #expect(WorkspaceTabsSource.newTabRefusal(.loading, macName: "Studio") == "Studio is still loading this workspace. New tabs open once it's loaded.")
     }
 
     @Test func aWorkspaceNotListedYetIsLoading() {
