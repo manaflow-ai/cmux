@@ -336,7 +336,8 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("ios-cmux-testflight", self.TRIGGER)  # one starter: two would build every head twice
 
     # The Linux jobs ahead of the archive take the overflow switch before cmux-linux (2026-12-05: 45+ minutes
-    # queued on cmux-linux held the archive); INTERNAL's still name cmux-linux.
+    # queued on cmux-linux held the archive). INTERNAL's too (2026-12-10: run 48435290341's picker sat queued on
+    # cmux-linux with no runner registered while its signer held a Blacksmith Mac).
     OVERFLOW_LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
 
     def test_runs_on_internals_runners(self):
@@ -344,6 +345,9 @@ class Workflow(unittest.TestCase):
             self.assertEqual(self.runs_on(self.WORKFLOW, name), self.runs_on(self.INTERNAL, name), name)
         for name in ("pick-archive-runner", "notes"):
             self.assertEqual(self.runs_on(self.WORKFLOW, name), self.OVERFLOW_LINUX, name)
+        for line in self.INTERNAL.splitlines():
+            if line.strip().startswith("runs-on:") and "'cmux-linux'" in line:
+                self.assertIn("|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}", line)
         def pick(text: str) -> str:  # the job's own lines, up to the next comment or job, runs-on and its comments aside
             body = text.split("\n  pick-archive-runner:\n", 1)[1]
             body = re.split(r"\n(?=  [#a-z])", body, maxsplit=1)[0].rstrip()
