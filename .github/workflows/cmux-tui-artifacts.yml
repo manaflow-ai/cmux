@@ -291,6 +291,11 @@ jobs:
     if: ${{ always() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.coalesce.outputs.flight != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-xl' || 'cmux-linux' }}
     timeout-minutes: 5
+    # The cmux-bot App key (the mint below) is read under an environment, as every dispatchable credential reader's is
+    # (tests/test_supplychain_security.py); ci-routing-agent names no reviewer and no branch rule, so nothing waits on it.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       # actions: write dispatches this workflow; contents: read reads the branch head.
       actions: write

@@ -223,6 +223,11 @@ jobs:
       (needs.compile.outputs.result == 'success' || needs.compile.outputs.result == 'failure')
     runs-on: cmux-need-secret-nightly # owned one-job Linux runner for the GitHub App key
     timeout-minutes: 30
+    # The cmux-bot App key (the mint below) is read under an environment, as every dispatchable credential reader's is
+    # (tests/test_supplychain_security.py); ci-routing-agent names no reviewer and no branch rule, so nothing waits on it.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       contents: write # refs/golden/compile
       statuses: write # nightly-golden/compile

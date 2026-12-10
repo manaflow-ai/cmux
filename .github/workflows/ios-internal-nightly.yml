@@ -132,6 +132,10 @@ jobs:
     # set anyway (runs 47540729803, 47538464473, 47536600225), so the pick cost a Linux job and its queue for no
     # change (CI v2 R2, RFD 0106 steps 8-9).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","xcode-27.2"]') }}
+    # The Sentry DSN and dSYM upload token (below) come from the release environment like this workflow's other
+    # credential jobs: its branch rule admits only rc/** (this job runs only on rc/cnx-ios-builder) and names no reviewer.
+    # Only the secrets a step names reach the job; the signing material stays with the signer.
+    environment: release
     timeout-minutes: 90
     outputs:
       marketing: ${{ steps.stamp.outputs.marketing }}
@@ -595,7 +599,7 @@ jobs:
   # run, it held a paid Mac idle through the whole archive build: "Wait for the archive" took 528 s and 656 s
   # (jobs 146323554333, 146342343518, 2026-12-07) against ~35 s of setup and a 0.4-2 min queue it overlapped.
   # The wait step stays for the What to Test note's grace and returns at once on the archive. Signing still
-  # happens only here, on the ephemeral signer with the release environment; the archive job holds no secret.
+  # happens only here, on the ephemeral signer with the release environment; the archive job holds no signing secret.
   upload:
     name: Sign, validate, upload to cmux INTERNAL
     needs: [ci-infra-overlay, archive]
