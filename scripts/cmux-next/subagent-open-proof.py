@@ -92,8 +92,15 @@ def seed(root):
     icl.private_dir(os.path.join(folder, "events"))
     icl.private_write(os.path.join(folder, "session.json"), json.dumps(meta, indent=2).encode())
     for name, data in template["events"].items():
-        icl.private_write(os.path.join(folder, "events", name), swap(data))
+        icl.private_write(os.path.join(folder, "events", name), swap(still_running(data)))
     return home, chat
+
+
+def still_running(data):
+    """The event log without the subagents' end records: acpmux ends a turn's subagents when the turn ends, and a
+    finished subagent's chip is a face that opens nothing, so the copy keeps them running (their chips are buttons)."""
+    return b"".join(line for line in data.splitlines(keepends=True)
+                    if b'"subagent_state_update"' not in line and b'"subagentStateUpdate"' not in line)
 
 
 class Run:
