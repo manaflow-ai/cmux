@@ -69,15 +69,23 @@ cat > "$stub" <<EOF
 #!/bin/bash
 set -euo pipefail
 mkdir -p "$stubdir"
-printf 'built-from-checkout\n' > "$stubdir/CCmuxAppFFI.xcframework.zip"
+printf 'built-from-checkout %s\n' "\${CMUX_NIGHTLY_APP_FFI_ARCHS:-arm64}" > "$stubdir/CCmuxAppFFI.xcframework.zip"
+echo build >> "$stubdir/builds"
 git rev-parse HEAD > "$stubdir/built-head"
 sum="\$(shasum -a 256 "$stubdir/CCmuxAppFFI.xcframework.zip" | awk '{print \$1}')"
 printf 'zip %s\nchecksum %s\n' "$stubdir/CCmuxAppFFI.xcframework.zip" "\$sum"
 EOF
 chmod +x "$stub"
+mkdir -p "$tmp/seed-source"
 run() { # extra args go to the tip-pin script; a release path that compiles hits the failing stub
   (cd "$repo" && CMUX_APP_FFI_RELEASE_BASE="file://$store" CMUX_NIGHTLY_APP_FFI_POLL_SECONDS=1 \
-    CMUX_SWIFTPM_ARTIFACT_CACHE="$cache" CMUX_SWIFTPM_ARTIFACT_STORE="$cache.store" CMUX_NIGHTLY_APP_FFI_BUILD="${CMUX_NIGHTLY_APP_FFI_BUILD:-$failbuild}" \
+    CMUX_SWIFTPM_ARTIFACT_CACHE="$cache" CMUX_SWIFTPM_ARTIFACT_STORE="$cache.store" \
+    CMUX_APP_FFI_BUILT_INDEX="${CMUX_APP_FFI_BUILT_INDEX:-$cache.built}" \
+    CMUX_APP_FFI_STORE="${CMUX_APP_FFI_STORE:-${CMUX_APP_FFI_BUILT_INDEX:-$cache.built}}" \
+    CMUX_TOOLCHAIN_STORE="${CMUX_TOOLCHAIN_STORE:-$tmp/toolchain}" \
+    CMUX_SEED_SRC_ROOT="$tmp/seed-source" \
+    CMUX_NIGHTLY_APP_FFI_ARCHS="${CMUX_NIGHTLY_APP_FFI_ARCHS:-arm64}" \
+    CMUX_NIGHTLY_APP_FFI_BUILD="${CMUX_NIGHTLY_APP_FFI_BUILD:-$failbuild}" \
     bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh "$@" 2>&1)
 }
 pinned() { python3 -I "$repo/scripts/ci/app_ffi_pin.py" read-pin-file "$repo/Packages/macOS/CmuxNext/app-ffi-pin.json" \
@@ -119,6 +127,59 @@ print(mod.swiftpm_cache_key(json.loads(open(sys.argv[2]).read())["url"]))
 [[ -f "$cache/$cache_key" ]] || fail "SwiftPM cache was not seeded at $cache/$cache_key"
 [[ "$(shasum -a 256 "$cache/$cache_key" | awk '{print $1}')" == "$built_sum" ]] \
   || fail "the seeded artifact is not the zip the pin names"
+git -C "$repo" checkout -q -- Packages
+
+# BUILT_FFI_KEPT: a second nightly of the same FFI sources, release still missing, links the zip the first one built
+# and compiles nothing (the failing stub would fail it); the default waits for no release (run 48254467498 waited 20 min).
+out="$(run)" || fail "the kept from-source FFI was not reused: $out"
+[[ "$out" == *"reusing this host's earlier from-source build of cmux-app-ffi-${v2:0:12}"* ]] || fail "no reuse line: $out"
+[[ "$(pinned)" == "$v2 $built_sum" ]] || fail "the reused pin is not the kept build: $(pinned)"
+[[ "$out" != *"waiting up to 1200"* ]] || fail "the default still waits for a release: $out"
+git -C "$repo" checkout -q -- Packages
+
+# The same source commit for a different architecture needs a distinct artifact.
+out="$(CMUX_NIGHTLY_APP_FFI_ARCHS=x86_64 CMUX_NIGHTLY_APP_FFI_BUILD="$stub" run)" \
+  || fail "a different architecture did not build: $out"
+x86_sum="$(pinned | awk '{print $2}')"
+[[ "$x86_sum" != "$built_sum" ]] || fail "x86_64 reused the arm64 artifact"
+[[ "$(wc -l < "$stubdir/builds" | tr -d ' ')" == 2 ]] || fail "architecture change did not compile exactly once"
+git -C "$repo" checkout -q -- Packages
+out="$(CMUX_NIGHTLY_APP_FFI_ARCHS=x86_64 run)" || fail "x86_64 artifact was not kept: $out"
+[[ "$(pinned)" == "$v2 $x86_sum" ]] || fail "wrong kept x86_64 artifact"
+git -C "$repo" checkout -q -- Packages
+
+# Architecture sets have a stable, space-free key even when their order differs.
+out="$(CMUX_NIGHTLY_APP_FFI_ARCHS='arm64 x86_64' CMUX_NIGHTLY_APP_FFI_BUILD="$stub" run)" \
+  || fail "a universal artifact did not build: $out"
+universal_sum="$(pinned | awk '{print $2}')"
+git -C "$repo" checkout -q -- Packages
+out="$(CMUX_NIGHTLY_APP_FFI_ARCHS='x86_64 arm64 arm64' run)" || fail "reordered architecture set missed: $out"
+[[ "$(pinned)" == "$v2 $universal_sum" ]] || fail "wrong universal artifact"
+git -C "$repo" checkout -q -- Packages
+out="$(CMUX_NIGHTLY_APP_FFI_ARCHS='x86_64,aarch64' run)" || fail "comma-separated architecture aliases missed: $out"
+[[ "$(pinned)" == "$v2 $universal_sum" ]] || fail "wrong aliased universal artifact"
+git -C "$repo" checkout -q -- Packages
+
+# Another build user can read a complete shared entry without compiling or modifying it.
+shared="$tmp/toolchain/app-ffi-store/$v2-arm64"
+mkdir -p "$shared"
+seed="$tmp/seed-source/app-ffi-store/$v2-arm64"
+[[ "$(cat "$seed/checksum")" == "$built_sum" ]] || fail "built artifact checksum was not offered for promotion"
+cp "$seed/CCmuxAppFFI.xcframework.zip" "$seed/checksum" "$shared/"
+out="$(CMUX_APP_FFI_STORE="$tmp/another-user" run)" || fail "shared artifact was not reused: $out"
+[[ "$(pinned)" == "$v2 $built_sum" ]] || fail "wrong shared artifact"
+[[ "$(cat "$shared/checksum")" == "$built_sum" ]] || fail "shared checksum was changed"
+git -C "$repo" checkout -q -- Packages
+
+# A damaged shared seed falls back to the valid local entry; a damaged local entry rebuilds.
+printf 'damaged\n' > "$shared/CCmuxAppFFI.xcframework.zip"
+out="$(run)" || fail "damaged shared artifact prevented local reuse: $out"
+[[ "$(pinned)" == "$v2 $built_sum" ]] || fail "damaged shared artifact was pinned"
+git -C "$repo" checkout -q -- Packages
+printf 'damaged\n' > "$cache.built/$v2-arm64/CCmuxAppFFI.xcframework.zip"
+out="$(CMUX_NIGHTLY_APP_FFI_BUILD="$stub" run)" || fail "damaged local artifact did not rebuild: $out"
+[[ "$(pinned)" == "$v2 $built_sum" ]] || fail "rebuilt artifact was not pinned"
+[[ "$(wc -l < "$stubdir/builds" | tr -d ' ')" == 4 ]] || fail "unexpected builds after reuse and corruption cases"
 git -C "$repo" checkout -q -- Packages
 
 # The release of the push's later commit (same FFI sources) is taken when the change's own tag is absent.

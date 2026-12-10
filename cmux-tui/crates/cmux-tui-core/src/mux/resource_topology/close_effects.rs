@@ -588,8 +588,12 @@ impl Mux {
         // A tab, pane or screen close that keeps its workspace changes that
         // workspace only: project it alone, as a create does, so the close's
         // registry and state hold follows the workspace, not the session
-        // (CLI-1: a CLI `tab close` took 1 s under load). A workspace close,
-        // a terminal close, a close that empties its workspace and a target
+        // (CLI-1: a CLI `tab close` took 1 s under load). One that empties
+        // its workspace closes it in the same plan and takes the walk of a
+        // workspace close: the rows of that workspace, the workspace that
+        // gets the focus, and the position of the ones after it
+        // (`closed_workspace_projection_locked` names what it leaves to the
+        // full projection). A workspace close, a terminal close and a target
         // that no longer lives in its stored workspace take the full
         // projection; a scoped walk that meets a change outside its scope
         // falls back to it.
@@ -598,15 +602,28 @@ impl Mux {
             ResourceOperation::TabClose
                 | ResourceOperation::PaneClose
                 | ResourceOperation::ScreenClose
-        ) && plan.workspace_close.is_none();
-        let mut projection = match target_workspace {
-            Some(workspace) if scoped => self.resource_effect_projection_scoped_locked(
+        );
+        let projection = match target_workspace {
+            Some(_) if scoped && plan.workspace_close.is_some() => self
+                .closed_workspace_projection_locked(
+                    &registry,
+                    &state,
+                    &mut plan.state,
+                    json!({}),
+                )?,
+            Some(workspace) if scoped => Some(self.resource_effect_projection_scoped_locked(
                 &registry,
                 &mut plan.state,
                 &[workspace],
                 json!({}),
-            )?,
-            _ => self.resource_effect_projection_locked(&registry, &mut plan.state, json!({}))?,
+            )?),
+            _ => None,
+        };
+        let mut projection = match projection {
+            Some(projection) => projection,
+            None => {
+                self.resource_effect_projection_locked(&registry, &mut plan.state, json!({}))?
+            }
         };
         // Full projection derives terminal tombstones from detached tabs, but
         // an exited terminal receipt has zero tabs. Explicit close must still
