@@ -18,6 +18,9 @@ public struct StreamedBrowserPage: View {
     /// The page draws its own Keyboard button. Off when the browser's bottom row has it (the
     /// horizontal tabs' `[‹ ›] [address] [keyboard]`).
     var keyboardButton: Bool
+    /// The active tab's page. A live page beside it (the paged strip's neighbours) never holds
+    /// the keyboard: its key bar would sit over the tab on screen and take its typing.
+    var isActive: Bool
     /// The keyboard rose because the page focused a field (it goes when the field does).
     @State private var raisedForField = false
     /// A JavaScript prompt's answer while its alert shows.
@@ -52,17 +55,19 @@ public struct StreamedBrowserPage: View {
     }
 
     public init(model: StreamedBrowserModel, insets: EdgeInsets, controls: Controls = Controls(), keyboardButton: Bool = true,
-                reportScroll: @escaping @MainActor (CGFloat) -> Void) {
+                isActive: Bool = true, reportScroll: @escaping @MainActor (CGFloat) -> Void) {
         self.model = model
         self.insets = insets
         self.controls = controls
         self.keyboardButton = keyboardButton
+        self.isActive = isActive
         self.reportScroll = reportScroll
     }
 
     public var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            StreamSurface(model: model, keyboard: Bindable(model).keyboard, shown: model.keyboard, controls: controls, reportScroll: reportScroll)
+            StreamSurface(model: model, keyboard: Bindable(model).keyboard, shown: model.keyboard, isActive: isActive, controls: controls,
+                          reportScroll: reportScroll)
                 .accessibilityIdentifier("browser.stream")
             if model.phase == .unavailable {
                 unavailable
@@ -107,15 +112,13 @@ public struct StreamedBrowserPage: View {
         }
         .padding(.top, insets.top)
         .padding(.bottom, insets.bottom)
-        // Above the page, under the toolbar: the page's own top color, set with each frame it
-        // belongs to (`BrowserVideoDecoder.topEdge`), not a drawn band.
-        .background(alignment: .top) {
-            StreamTopEdge(edge: model.decoder.topEdge)
-                .frame(height: insets.top)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .background(Color.black)
+        // Between the screen's side insets (iPhone Duo's vertical bar): the streamed viewport is
+        // that wide, and the Keyboard button stays clear of the bar; the page's color runs under it.
+        .padding(.leading, insets.leading)
+        .padding(.trailing, insets.trailing)
+        // Around the page (above it under the toolbar and status bar, below and beside it): the
+        // page's own background, one steady color (`StreamedBrowserModel.topColor`), not a band.
+        .background { StreamPageFill(color: model.topColor) }
         .onAppear {
             model.setVisible(true)
             model.reconnect()
@@ -124,8 +127,10 @@ public struct StreamedBrowserPage: View {
         // blurs a field it raised it for); the page lays out above it, and Chromium
         // keeps the focused field in view as its viewport shrinks.
         .onChange(of: model.field) { _, after in
-            // A field gained focus (a new one too, after the person lowered the keyboard).
-            if after != nil, !model.keyboard {
+            // A field gained focus (a new one too, after the person lowered the keyboard), on the
+            // tab on screen: a page beside it that focuses a field (an autofocus on load) leaves
+            // the keyboard to the tab the person is in.
+            if after != nil, !model.keyboard, isActive {
                 model.keyboard = true
                 raisedForField = true
             } else if after == nil, raisedForField {
@@ -295,15 +300,22 @@ public struct StreamedBrowserCard: View {
         ZStack(alignment: .top) {
             Color(uiColor: .systemBackground)
             if fit, let image = model.snapshot?.image {
-                Color.black
+                StreamPageFill.color(model.topColor)
                 Image(decorative: image, scale: 1).resizable().interpolation(.medium).scaledToFit()
+                    // Centred between the page's sides: a card on iPhone Duo's inner display shows
+                    // the band between them (TabsKit's `wholePageCards`).
+                    .padding(.leading, insets?.leading ?? 0)
+                    .padding(.trailing, insets?.trailing ?? 0)
             } else if let image = model.snapshot?.image, let insets {
-                // The page's layer: the picture fitted in the area between the insets, on black.
-                Color.black
+                // The page's layer: the picture fitted in the area between the insets, on the
+                // page's background (as the live page draws it).
+                StreamPageFill.color(model.topColor)
                 Image(decorative: image, scale: 1).resizable().interpolation(.medium).scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.top, insets.top)
                     .padding(.bottom, insets.bottom)
+                    .padding(.leading, insets.leading)
+                    .padding(.trailing, insets.trailing)
             } else if let image = model.snapshot?.image {
                 GeometryReader { geo in
                     Image(decorative: image, scale: 1).resizable().interpolation(.medium)
@@ -315,46 +327,31 @@ public struct StreamedBrowserCard: View {
                     .font(.system(size: 72, weight: .light))
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.leading, insets?.leading ?? 0)
+                    .padding(.trailing, insets?.trailing ?? 0)
             }
         }
     }
 }
 
-/// Hosts the decoder's top edge layer: the area between the page and the top of the screen.
-struct StreamTopEdge: UIViewRepresentable {
-    let edge: CALayer
+/// The page's background around its picture (`StreamedBrowserModel.topColor`), black until the
+/// page has one. It cross-fades when the page's background changes (a new page, a theme switch).
+struct StreamPageFill: View {
+    let color: CGColor?
 
-    func makeUIView(context: Context) -> EdgeView {
-        let view = EdgeView()
-        view.isUserInteractionEnabled = false
-        view.edge = edge
-        return view
-    }
+    /// The cross-fade between two of a page's backgrounds.
+    static let crossFade: TimeInterval = 0.25
+    static let black = CGColor(gray: 0, alpha: 1)
 
-    func updateUIView(_ view: EdgeView, context: Context) {
-        if view.edge !== edge { view.edge = edge }
-    }
+    static func color(_ color: CGColor?) -> Color { Color(cgColor: color ?? black) }
 
-    final class EdgeView: UIView {
-        var edge: CALayer? {
-            didSet {
-                oldValue?.removeFromSuperlayer()
-                if let edge {
-                    // One page view at a time shows it (a page rebuilt takes it over).
-                    edge.removeFromSuperlayer()
-                    layer.addSublayer(edge)
-                    setNeedsLayout()
-                }
-            }
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            edge?.frame = bounds
-            CATransaction.commit()
-        }
+    var body: some View {
+        Rectangle()
+            .fill(Self.color(color))
+            // motion: allow a 0.25 s color cross-fade in place (nothing moves): the dissolve Reduce Motion itself uses.
+            .animation(.easeInOut(duration: Self.crossFade), value: color)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -364,6 +361,8 @@ struct StreamSurface: UIViewRepresentable {
     /// The keyboard's state as a value, so a change from outside the page (the bottom row's
     /// Keyboard toggle) updates the view.
     var shown = false
+    /// The active tab's page (``StreamedBrowserPage/isActive``): only it holds the keyboard.
+    var isActive = true
     var controls = StreamedBrowserPage.Controls()
     var reportScroll: @MainActor (CGFloat) -> Void
 
@@ -378,15 +377,43 @@ struct StreamSurface: UIViewRepresentable {
     func updateUIView(_ view: StreamView, context: Context) {
         view.reportScroll = reportScroll
         view.controls = controls
+        view.pageColor = model.topColor
         view.fieldChanged()
-        if keyboard, !view.isFirstResponder {
+        switch Self.focus(isActive: isActive, keyboard: keyboard, holdsKeyboard: view.isFirstResponder) {
+        case .take:
             // Not in a window yet, or focus held elsewhere: the button comes back.
             if !view.becomeFirstResponder() {
                 DispatchQueue.main.async { keyboard = false }
             }
-        } else if !keyboard, view.isFirstResponder {
+        case .resign:
             view.resignFirstResponder()
+        case .lower:
+            DispatchQueue.main.async { keyboard = false }
+        case .keep:
+            break
         }
+    }
+
+    /// What the page's key input does with the keyboard on an update.
+    enum Focus: Equatable {
+        /// Take it (the Keyboard button, or a field the page focused).
+        case take
+        /// Let it go, and its key bar with it.
+        case resign
+        /// Not holding it: the page's keyboard state goes down so its Keyboard button is back.
+        case lower
+        case keep
+    }
+
+    /// Only the active tab's page holds the keyboard. Another tab on screen (a swipe, a chip, the
+    /// quick slide landed on a tab beside this one, which stays mounted) takes it from the page,
+    /// and a page beside the active one never takes it (Aziz, 2026-12-04: the browser's key bar
+    /// stayed up over the terminal he switched to).
+    static func focus(isActive: Bool, keyboard: Bool, holdsKeyboard: Bool) -> Focus {
+        if !isActive { return holdsKeyboard ? .resign : keyboard ? .lower : .keep }
+        if keyboard, !holdsKeyboard { return .take }
+        if !keyboard, holdsKeyboard { return .resign }
+        return .keep
     }
 }
 
@@ -412,12 +439,27 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
     var controls = StreamedBrowserPage.Controls() {
         didSet { if controls != oldValue { keyBar?.controls = controls } }
     }
+    /// The page's background (`StreamedBrowserModel.topColor`): what shows around the picture inside
+    /// the page (below a picture shorter than the page, while it changes size), as `StreamPageFill`
+    /// draws it outside.
+    var pageColor: CGColor? {
+        didSet {
+            guard pageColor != oldValue else { return }
+            let color = UIColor(cgColor: pageColor ?? StreamPageFill.black)
+            held.backgroundColor = color.cgColor
+            // A page view made for a page that has its color takes it at once (a page rebuilt, a
+            // tab shown again), as `StreamPageFill` does; only a change on screen cross-fades.
+            guard window != nil, oldValue != nil else { backgroundColor = color; return }
+            // motion: allow the same color cross-fade as `StreamPageFill` (nothing moves).
+            UIView.animate(withDuration: StreamPageFill.crossFade) { self.backgroundColor = color }
+        }
+    }
     private var keyBar: StreamKeyBar?
     /// The picture that was on the layer, held in its frame while the layer changes to a
     /// picture of a new size: the layer draws an enqueued picture a frame or more after the
     /// layout commits, and for that long the old picture, fitted into the new frame, lost
-    /// width (I30: 227 of 390 pt in a UI test on an iPhone 16e). Its black backing covers the
-    /// new frame too, so nothing else shows around it.
+    /// width (I30: 227 of 390 pt in a UI test on an iPhone 16e). Its backing (the page's
+    /// background) covers the new frame too, so nothing else shows around it.
     private let held = CALayer()
     private let heldPicture = CALayer()
     /// The size of the picture the layer is changing to, while `held` shows.
@@ -531,7 +573,7 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
         return CGRect(x: 0, y: 0, width: width, height: (width * picture.height / picture.width).rounded())
     }
 
-    /// Holds `previous` in the frame the layer showed it in, over a black backing as tall as
+    /// Holds `previous` in the frame the layer showed it in, over a backing (the page's color) as tall as
     /// the frame of a picture of `size`, until the layer shows that picture.
     fileprivate func hold(_ previous: BrowserVideoDecoder.PictureImage?, until size: CGSize) {
         guard let previous, video.frame.width > 0 else { return }
@@ -601,6 +643,9 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
             let dy = translation.y - lastPan.y
             lastPan = translation
             model.input(model.wire.wheel(x: at.x, y: at.y, dx: dx, dy: dy, phase: "changed", momentum: "none"), mustDeliver: false)
+            #if DEBUG
+            if dx != 0 { EdgeSwipeProbe.count("wheelX") }
+            #endif
             reportScroll?(dy)
         case .ended, .cancelled, .failed:
             model.input(model.wire.wheel(x: at.x, y: at.y, dx: 0, dy: 0, phase: "ended", momentum: "none"))

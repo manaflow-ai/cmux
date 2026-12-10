@@ -9,13 +9,11 @@ public enum HomeFirstRunAction: Sendable, Equatable {
     case openTerminal
     /// A new agent chat (`palette.newAgentChat`).
     case startAgent
-    /// Show or hide the floating Chief pet (`home.toggleChiefPet`).
-    case togglePet
 }
 
 /// The empty Chief conversation's first-run panel, the Chief's front page: the Chief's face
 /// and what it does (`HomeFirstRunHero`), then things to do now, each a row with its shortcut
-/// (start an agent, open a terminal) and the Chief pet's Show / Hide, then the user's agents
+/// (start an agent, open a terminal), then the user's agents
 /// at a glance, most urgent first, each opening its tab, then the "Switching" card with the
 /// core switching keys (`HomeFirstRunSwitchCard`, hidden for good by its Hide button). Hidden
 /// once the conversation has a message (`HomeNativeTranscriptView.updateFirstRun`). A short
@@ -23,8 +21,6 @@ public enum HomeFirstRunAction: Sendable, Equatable {
 final class HomeFirstRunView: NSView {
     let terminal = HomeFirstRunRow(title: HomeStrings.firstRunOpenTerminal, icon: .terminalNew)
     let agent = HomeFirstRunRow(title: HomeStrings.firstRunStartAgent, icon: .agentChat)
-    /// Show Chief Pet, or Hide Chief Pet while it shows (`setPetShown`).
-    let pet = HomeFirstRunRow(title: HomeStrings.firstRunShowPet, icon: .agentChief)
     /// The Chief's face and what it does; out of the layout when it does not fit.
     let hero = HomeFirstRunHero()
     /// The Chief's first-open message, above the hero (`setIntro`); out of the layout until it has text and fits.
@@ -96,7 +92,7 @@ final class HomeFirstRunView: NSView {
 
     var rows: [HomeFirstRunRow] { actionRows + agentRows }
     /// The action rows, in panel order.
-    var actionRows: [HomeFirstRunRow] { [agent, terminal, pet] }
+    var actionRows: [HomeFirstRunRow] { [agent, terminal] }
 
     /// The theme's colours, kept for agent rows made after the last theme pass.
     private struct Colors {
@@ -126,7 +122,6 @@ final class HomeFirstRunView: NSView {
         headerWidth.isActive = true
         terminal.onClick = { [weak self] in self?.onAction(.openTerminal) }
         agent.onClick = { [weak self] in self?.onAction(.startAgent) }
-        pet.onClick = { [weak self] in self?.onAction(.togglePet) }
         stack.orientation = .vertical
         stack.alignment = .centerX
         stack.spacing = 6
@@ -232,7 +227,7 @@ final class HomeFirstRunView: NSView {
 
     private func applySpacing() {
         stack.spacing = 6 * scale
-        stack.setCustomSpacing(14 * scale, after: pet)
+        stack.setCustomSpacing(14 * scale, after: terminal)
         stack.setCustomSpacing(14 * scale, after: starters)
         stack.setCustomSpacing(Self.heroGap * scale, after: hero)
         // Only while the intro is arranged: NSStackView throws for a view that is not in it.
@@ -253,15 +248,6 @@ final class HomeFirstRunView: NSView {
         applyStoredColors()
         needsLayout = true
         if appearing { intro.animateIn() }
-    }
-
-    /// The pet row reads as the change it makes: Hide Chief Pet while the pet shows.
-    func setPetShown(_ shown: Bool) {
-        let title = shown ? HomeStrings.firstRunHidePet : HomeStrings.firstRunShowPet
-        guard pet.title != title else { return }
-        pet.label.stringValue = title
-        pet.setAccessibilityLabel(title)
-        pet.needsLayout = true
     }
 
     /// Applies the live interface scale to this native empty state.

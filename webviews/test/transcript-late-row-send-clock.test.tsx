@@ -1,5 +1,5 @@
 // l10n-allow-file: the transcript fixture text is test data, not shipped UI.
-// Leo, 2026-11-11 (ask-9d22a47adb): "It's not fast enough and it's not f***ing together enough."
+// Leo, 2026-11-11 (ask-9d22a47adb): "It's not fast enough and it's not together enough."
 // A send from the latest row lifts its own rows on the send motion's clock (followChase `shift`
 // `sent`: the 180 ms `--agent-motion-send` curve the bubble enters on). The send's rise window
 // (SEND_RISE_MS, 1 s) still counts later rows as the send's (no cap under the composer), but a row

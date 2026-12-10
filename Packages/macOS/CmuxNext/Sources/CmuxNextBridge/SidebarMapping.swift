@@ -122,6 +122,7 @@ public struct SidebarMapping {
                                 hidesHomeWorkspace: Bool = true,
                                 showsUnread: Bool = true,
                                 muted: Set<String> = [],
+                                isMuted: ((String) -> Bool)? = nil,
                                 statusLine: @escaping (String) -> String? = { _ in nil },
                                 selectedTab: @escaping (PaneModel) -> String? = { _ in nil },
                                 focusedPane: @escaping (WorkspaceModel) -> String? = { _ in nil },
@@ -154,7 +155,7 @@ public struct SidebarMapping {
         let workspaces = Array(listed.joined())
         let makes = workspaces.map { workspace in
             batch.make {
-                FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: muted.contains(workspace.id),
+                FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: isMuted?(workspace.id) ?? muted.contains(workspace.id),
                                newTabPages: isNewTabPage.map { Self.newTabPages(of: workspace, $0) } ?? newTabPages)
             }
         }
@@ -240,25 +241,6 @@ public struct SidebarMapping {
             for (index, row) in zip(members, mapped) { rows[index] = row }
         }
         return rows
-    }
-
-    /// The band items (pinned tiles, top rows) of `workspaces`, in order: each row as `rows` maps it with `pageFace`,
-    /// the face the list's rows read (`AppServices.sidebarPageFace`), no unread state and its shell's folder as the label.
-    /// Pinning moves a row and never renames it: an item shows the title its list row shows, the workspace's own name
-    /// or the auto name the face gives one nobody named (Lawrence 2026-11-07: "i pinned a workspace and it's name
-    /// disappeared and went back to workspace-936"; the favicon-only face it read fell back to the daemon's name).
-    public func tileInfos(_ workspaces: [(workspace: WorkspaceModel, machine: MachineID)],
-                          pageFace: @escaping (WorkspaceModel, TabModel, TabModel?) -> PageFace,
-                          homeShellTitle: (MachineID) -> String?, faces: SidebarFaceBatch? = nil) -> [SidebarItemInfo] {
-        let mapped = self.rows(workspaces, showsUnread: false, pageFace: pageFace,
-                               homeShellTitle: homeShellTitle, foldersLabel: true, faces: faces)
-        return zip(workspaces, mapped).map { item, row in
-            var info = SidebarItemInfo(workspaceRow: row, color: color(item.workspace.color))
-            info.activity = row.activity
-            info.activityStyle = row.activityStyle
-            (info.workspace, info.workspaceRow) = (row.id, row) // the row's hover card reads `workspaceRow`
-            return info
-        }
     }
 
     /// Automatic agent names prefer the name given to the session (acpmux `displayName`, "Mango"), then the

@@ -100,7 +100,10 @@ class CasReplayWorkflow(unittest.TestCase):
         self.assertEqual(builders, ["cas_replay_build", "a1"])
         producer = self.jobs["cas_replay_build"]
         self.assertEqual(producer["outputs"]["artifact_name"], "${{ steps.artifact_name.outputs.name }}")
-        self.assertEqual(producer["outputs"]["artifact_transport"], "${{ steps.artifact-transport.outputs.transport }}")
+        self.assertEqual(
+            producer["outputs"]["artifact_transport"],
+            "${{ steps.r2-upload.outputs.failure_kind == 'infrastructure' && 'github' || steps.artifact-transport.outputs.transport }}",
+        )
         self.assertEqual(producer["permissions"], {"contents": "read", "id-token": "write"})
         name_step = named_step(producer, "Name run-scoped cas-replay artifact")
         self.assertIn("GITHUB_RUN_ID", name_step["run"])
@@ -115,7 +118,14 @@ class CasReplayWorkflow(unittest.TestCase):
         self.assertEqual(r2_upload["if"], "steps.artifact-transport.outputs.transport == 'r2'")
         upload = named_step(producer, "Upload cas-replay executable without OIDC")
         self.assertEqual(upload["uses"], "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02")
-        self.assertEqual(upload["if"], "steps.artifact-transport.outputs.transport == 'github'")
+        self.assertEqual(
+            upload["if"],
+            "steps.artifact-transport.outputs.transport == 'github' || steps.r2-upload.outputs.failure_kind == 'infrastructure'",
+        )
+        # A store outage falls back to GitHub artifacts; any other R2 upload failure still fails the job.
+        self.assertEqual((r2_upload["id"], r2_upload["continue-on-error"]), ("r2-upload", True))
+        strict = named_step(producer, "Fail on a non-infrastructure R2 upload error")
+        self.assertIn("failure_kind != 'infrastructure'", strict["if"])
         self.assertEqual(upload["with"]["name"], "${{ steps.artifact_name.outputs.name }}")
         self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/cas-replay-artifact")
         self.assertEqual(upload["with"]["if-no-files-found"], "error")

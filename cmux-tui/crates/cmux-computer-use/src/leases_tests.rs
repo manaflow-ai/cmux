@@ -108,8 +108,11 @@ fn a_second_session_is_refused_on_the_first_ones_window_in_the_engine() {
     // Reading is never refused, and the new-window chord is let through.
     let read = e.call(&ctx("b"), "get_ui_tree", &json!({"window_id": "1"}));
     assert_ne!(read.code.as_deref(), Some(LEASED_CODE), "{:?}", read.body);
-    let new_window =
-        e.call(&ctx("b"), "press_key", &json!({"window_id": "1", "keys": "cmd+n", "observe": false}));
+    let new_window = e.call(
+        &ctx("b"),
+        "press_key",
+        &json!({"window_id": "1", "keys": "cmd+n", "observe": false}),
+    );
     assert_ne!(new_window.code.as_deref(), Some(LEASED_CODE), "{:?}", new_window.body);
     // Once a's session ends, b may act there.
     e.end_session("a");

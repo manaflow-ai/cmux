@@ -84,8 +84,16 @@ class WiringTests(unittest.TestCase):
     def test_ios_live_slots_skip_the_card_on_boot(self):
         text = HOST.read_text(encoding="utf-8")
         self.assertIn(f"defaults write com.apple.keyboard.preferences {KEY} -bool true", text)
-        boot = text.index('simctl bootstatus "$udid" -b >/dev/null')
+        # Since cac97d8a1d85 the slot boot and its `bootstatus -b` wait run inside sim_boot_and_wait (behind the
+        # host-wide boot slot): it returns only once `bootstatus -b` on the slot's set has, with that wait's status.
+        boot = text.index('    sim_boot_and_wait "$sims" "$udid"\n')
         self.assertLess(boot, text.index("    keyboard_intro_off\n", boot))
+        start = text.index("sim_boot_and_wait() {")
+        body = text[start:text.index("\nPYBOOT\n}\n", start)]
+        self.assertIn('base = ["xcrun", "simctl"] + (["--set", set_dir] if set_dir else [])', body)
+        booted = body.index('subprocess.run(base + ["boot", udid]')
+        waited = body.index('rc = subprocess.run(base + ["bootstatus", udid, "-b"]', booted)
+        self.assertLess(waited, body.index("sys.exit(rc)", waited))
 
 
 if __name__ == "__main__":

@@ -18,6 +18,30 @@ public enum ConversationHeaderGeometry {
         max(16, layoutMargin)
     }
 
+    /// The avatar and name pill's centre x: the middle of the header's safe
+    /// band, so they centre on what is visible beside an iPhone Duo's
+    /// vertical system bar (on one side only). The header's middle on an
+    /// iPhone in portrait.
+    public static func centerX(midX: CGFloat, safe: ConversationSideInsets) -> CGFloat {
+        midX + (safe.left - safe.right) / 2
+    }
+
+    /// The widest the name pill may grow, centred on `centerX`: it keeps 60 pt
+    /// clear of each side's button margin (`leftMargin`, `rightMargin`), as
+    /// far as the nearer side allows. `width - 2 * (margin + 60)` with equal
+    /// margins and the pill in the middle.
+    public static func namePillCap(width: CGFloat, centerX: CGFloat, leftMargin: CGFloat, rightMargin: CGFloat) -> CGFloat {
+        centeredCap(width: width, centerX: centerX, leftMargin: leftMargin, rightMargin: rightMargin, clearance: 60)
+    }
+
+    /// The widest a run centred on `centerX` may be while it stays
+    /// `clearance` clear of each side's margin: `width - 2 * (margin +
+    /// clearance)` with equal margins and the run in the middle.
+    public static func centeredCap(width: CGFloat, centerX: CGFloat, leftMargin: CGFloat, rightMargin: CGFloat, clearance: CGFloat) -> CGFloat {
+        if leftMargin == rightMargin, centerX == width / 2 { return width - 2 * (leftMargin + clearance) }
+        return 2 * min(centerX - (leftMargin + clearance), width - (rightMargin + clearance) - centerX)
+    }
+
     // MARK: Group cluster
 
     /// A group's first three other members on the header's 60 pt disc,
@@ -164,10 +188,12 @@ extension ConversationHeaderGeometry {
     public static let compactChevronGap: CGFloat = 4
     public static let compactTrailingPadding: CGFloat = 8
 
-    public static func compactLayout(width: CGFloat, safeTop: CGFloat, nameSize: CGSize, chevronSize: CGSize) -> CompactLayout {
+    /// `centerX`: where the avatar and name centre (the safe band's middle,
+    /// `centerX(midX:safe:)`); the bar's middle when nil.
+    public static func compactLayout(width: CGFloat, safeTop: CGFloat, nameSize: CGSize, chevronSize: CGSize, centerX: CGFloat? = nil) -> CompactLayout {
         let top = max(safeTop, compactBarTop)
         let groupWidth = compactAvatarSize + compactNameGap + nameSize.width + compactChevronGap + chevronSize.width + compactTrailingPadding
-        let avatar = CGRect(x: width / 2 - groupWidth / 2, y: top, width: compactAvatarSize, height: compactAvatarSize)
+        let avatar = CGRect(x: (centerX ?? width / 2) - groupWidth / 2, y: top, width: compactAvatarSize, height: compactAvatarSize)
         let name = CGRect(x: avatar.maxX + compactNameGap, y: avatar.midY - nameSize.height / 2, width: nameSize.width, height: nameSize.height)
         let chevron = CGRect(x: name.maxX + compactChevronGap, y: avatar.midY - chevronSize.height / 2, width: chevronSize.width, height: chevronSize.height)
         return CompactLayout(barTop: top, barHeight: compactBarHeight, avatar: avatar, name: name, chevron: chevron)

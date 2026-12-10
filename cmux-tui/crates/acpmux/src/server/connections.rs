@@ -1308,7 +1308,7 @@ async fn places(hub: &Hub) -> (Option<PathBuf>, PathBuf, ProfileSources) {
     (dir, home, config.profile_sources.clone())
 }
 
-pub(super) async fn handle(
+pub(crate) async fn handle(
     hub: &Arc<Hub>,
     origin: Origin,
     m: &str,

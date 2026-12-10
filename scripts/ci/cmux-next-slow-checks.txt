@@ -56,6 +56,10 @@ python3 tests/test_check_pool_whole_baseline.py
 [package-dependency-lists]
 python3 scripts/cmux-next/check-package-dependency-lists.py
 python3 scripts/cmux-next/tests/test_check_package_dependency_lists.py
+# Why: 2026-12-05, #75012 and #74898 each added MobileHostSupervisor.SessionExposureError (a53b5c9 did not compile)
+[swift-duplicate-types]
+python3 -I scripts/cmux-next/check-swift-duplicate-types.py
+python3 -I scripts/cmux-next/tests/test_check_swift_duplicate_types.py
 [tier-routing]
 python3 tests/test_cmux_next_route.py
 python3 tests/test_cmux_next_base_tier.py

@@ -3475,12 +3475,14 @@ func (KeybindingsChangedEvent) isSubscribeEvent() {}
 
 // LayoutChangedEvent is emitted by protocol v6.
 type LayoutChangedEvent struct {
-	ActivePane  *ID          `json:"active_pane,omitempty"`
-	Layout      *Layout      `json:"layout,omitempty"`
-	Screen      ID           `json:"screen"`
-	Transaction *string      `json:"transaction,omitempty"`
-	Workspace   *ID          `json:"workspace,omitempty"`
-	ZoomedPane  Presence[ID] `json:"-"`
+	ActivePane *ID     `json:"active_pane,omitempty"`
+	Layout     *Layout `json:"layout,omitempty"`
+	// Monotonic layout revision of the screen after this layout change.
+	LayoutRevision *uint64      `json:"layout_revision,omitempty"`
+	Screen         ID           `json:"screen"`
+	Transaction    *string      `json:"transaction,omitempty"`
+	Workspace      *ID          `json:"workspace,omitempty"`
+	ZoomedPane     Presence[ID] `json:"-"`
 }
 
 func (value LayoutChangedEvent) MarshalJSON() ([]byte, error) {
@@ -3513,12 +3515,13 @@ func (value *LayoutChangedEvent) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode LayoutChangedEvent: expected object")
 	}
 	var fields struct {
-		ActivePane  optionalNonNullJSON[ID]     `json:"active_pane"`
-		Layout      optionalNonNullJSON[Layout] `json:"layout"`
-		Screen      *ID                         `json:"screen"`
-		Transaction optionalNonNullJSON[string] `json:"transaction"`
-		Workspace   optionalNonNullJSON[ID]     `json:"workspace"`
-		ZoomedPane  Presence[ID]                `json:"zoomed_pane"`
+		ActivePane     optionalNonNullJSON[ID]     `json:"active_pane"`
+		Layout         optionalNonNullJSON[Layout] `json:"layout"`
+		LayoutRevision optionalNonNullJSON[uint64] `json:"layout_revision"`
+		Screen         *ID                         `json:"screen"`
+		Transaction    optionalNonNullJSON[string] `json:"transaction"`
+		Workspace      optionalNonNullJSON[ID]     `json:"workspace"`
+		ZoomedPane     Presence[ID]                `json:"zoomed_pane"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode LayoutChangedEvent: %w", err)
@@ -3536,6 +3539,12 @@ func (value *LayoutChangedEvent) UnmarshalJSON(data []byte) error {
 	}
 	if fields.Layout.set {
 		decoded.Layout = &fields.Layout.value
+	}
+	if fields.LayoutRevision.null {
+		return fmt.Errorf("decode LayoutChangedEvent: non-nullable field layout_revision is null")
+	}
+	if fields.LayoutRevision.set {
+		decoded.LayoutRevision = &fields.LayoutRevision.value
 	}
 	if fields.Screen == nil {
 		return fmt.Errorf("decode LayoutChangedEvent: required field screen is missing or null")

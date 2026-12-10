@@ -439,6 +439,15 @@ async fn a_kept_record_the_disk_refuses(rules: u8) -> (bool, Vec<String>) {
     let (_, stored) = hub.append_logged(&session, "mux", "status", kept, None);
     fail.store(true, Ordering::SeqCst);
     hub.unpark_writes(&session);
+    let (behind, stored_behind) = hub.append_logged(
+        &session,
+        "mux",
+        "status",
+        json!({"status": "idle", "detail": "behind"}),
+        None,
+    );
+    assert_eq!(stored_behind, stored);
+    assert_eq!(behind.seq == 0, !stored_behind);
     fail.store(false, Ordering::SeqCst);
     hub.append(&session, "mux", "status", json!({"status": "idle", "detail": "after"}));
     let details = hub
@@ -446,7 +455,7 @@ async fn a_kept_record_the_disk_refuses(rules: u8) -> (bool, Vec<String>) {
         .unwrap()
         .iter()
         .filter_map(|e| e.msg.get("detail").and_then(Value::as_str).map(str::to_owned))
-        .filter(|d| d == "kept" || d == "after")
+        .filter(|d| matches!(d.as_str(), "kept" | "behind" | "after"))
         .collect();
     (stored, details)
 }
@@ -459,10 +468,10 @@ async fn a_kept_record_the_disk_refuses(rules: u8) -> (bool, Vec<String>) {
 async fn a_record_kept_during_a_restore_is_stored_before_it_is_told_stored() {
     let (stored, details) = a_kept_record_the_disk_refuses(super::journal_restore::AT_C4A6).await;
     assert!(stored, "c4a6f4e7 told it stored");
-    assert_eq!(details, vec!["after"], "c4a6f4e7 lost it");
+    assert_eq!(details, vec!["behind", "after"], "c4a6f4e7 lost it");
     let (stored, details) = a_kept_record_the_disk_refuses(0).await;
     assert!(!stored, "told stored before it was in");
-    assert_eq!(details, vec!["kept", "after"]);
+    assert_eq!(details, vec!["kept", "behind", "after"]);
 }
 
 /// A chat whose journal ends with 300 records of its own recovery (one per open subagent, say),

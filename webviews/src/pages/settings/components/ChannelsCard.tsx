@@ -10,7 +10,7 @@
 // A switch can take minutes (a ~200 MB download, its checks, the restart), so while one runs the
 // clicked control stays shown with a spinner and the host's stage ("Downloading… 42%"), a thin bar
 // runs under its row, and every other Switch and Go Back waits (Leo 2026-11-11: "reverting the app
-// to previous nightly is really slow/doesn't work very well sometimes?/needs less shitty ui").
+// to previous nightly is really slow/doesn't work very well sometimes?/needs less poor ui").
 import { Button } from "../../../ui/Button";
 import { memo, useEffect, useRef, useState, type ReactNode, useLayoutEffect } from "react";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";

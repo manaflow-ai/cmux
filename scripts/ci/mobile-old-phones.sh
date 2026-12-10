@@ -63,6 +63,20 @@ fresh_token() {  # writes a fresh access token to $work/token (0600)
   chmod 600 "$work/token.new"; mv "$work/token.new" "$work/token"
 }
 api_delete() { curl -sS -o /dev/null --max-time 15 -X DELETE -H "authorization: Bearer $(cat "$work/token")" "$base/v1/devices/$1" || true; }
+# A phone build's dial parses only the flags its own tree has. #73277 put the phone app and its Mac host
+# back on the 2026-11-22 tree, whose cmux-mobile-dial has no --device-file and no --hold-seconds, so every
+# build shipped since answered "unknown argument --device-file" and every leg read FAIL (run 47270292901).# dial_has asks the built binary: the dial parses every argument before it reads the token file, so a flag
+# it does not know answers "unknown argument FLAG" at once and a known one fails later, on the missing
+# --token-file, with no network. (Grepping the binary for the literal missed --hold-seconds in a dial that
+# parses it: the compiler folds short match literals into integer compares.)
+dial_has() { local out; out=$(bash "$here/timeout.sh" 10 "$1" "$2" 0 2>&1 </dev/null || true); [[ "$out" != *"unknown argument $2"* ]]; }
+# The phone devices a dial without --device-file registered itself (each named cmux-mobile-dial): listed
+# before and after that dial, the new ones are this run's and are deleted on exit like the rest.
+dial_devices() {
+  curl -fsS --max-time 15 -H "authorization: Bearer $(cat "$work/token")" "$base/v1/me/devices" \
+    | python3 -I -c 'import json,sys; print("\n".join(sorted(d["deviceId"] for d in json.load(sys.stdin).get("devices", []) if d.get("name") == "cmux-mobile-dial")))' \
+    || true
+}
 # Returns 0 with no host running: the EXIT trap runs under set -e, and a nonzero return there ends
 # cleanup before the registered phone devices are deleted.
 stop_host() { [[ -n "${host_pid:-}" ]] || return 0; kill "$host_pid" 2>/dev/null || true; wait "$host_pid" 2>/dev/null || true; host_pid=; }
@@ -148,29 +162,44 @@ for m in "${macs[@]}"; do
     sha=${p%%:*}; created=${p#*:}; [[ "$created" == "$p" ]] && created=
     cell="$out/$name/$sha"; mkdir -p "$cell"
     dev_file="$work/phone-device-$sha"
+    dial="$cache/dial-$sha"
+    dev_args=() before_devices=
     fresh_token
+    if dial_has "$dial" --device-file; then dev_args=(--device-file "$dev_file"); else before_devices=$(dial_devices); fi
     # pair + attach + stream: one dial per transport, the daemon channel, BYTES through echo.
-    bash "$here/timeout.sh" 150 "$cache/dial-$sha" --base-url "$base" --token-file "$work/token" --team "$team" \
-      --mac "$mac_id" --device-file "$dev_file" --transport webrtc --transport wireguard --daemon --bytes "$bytes" \
+    bash "$here/timeout.sh" 150 "$dial" --base-url "$base" --token-file "$work/token" --team "$team" \
+      --mac "$mac_id" ${dev_args[@]+"${dev_args[@]}"} --transport webrtc --transport wireguard --daemon --bytes "$bytes" \
       > "$cell/pair.out" 2> "$cell/pair.err" || echo "dial exit $?" >> "$cell/pair.err"
-    [[ -s "$dev_file" ]] && devices+=("$(cat "$dev_file")")
-    # reconnect: hold the link, restart the Mac host 10 s in, expect a redial and an answered probe.
-    fresh_token
-    "$cache/dial-$sha" --base-url "$base" --token-file "$work/token" --team "$team" --mac "$mac_id" \
-      --device-file "$dev_file" --transport wireguard --hold-seconds "$hold" --probe-ms 250 --dead-after-ms 3000 \
-      > "$cell/hold.out" 2> "$cell/hold.err" &
-    dial_pid=$!
-    for _ in $(seq 100); do grep -q '"event":"probe"' "$cell/hold.out" 2>/dev/null && break; sleep 0.2; done
-    sleep 8
-    stop_host
-    restart_ms=$(python3 -I -c 'import time; print(int(time.time()*1000))')
-    sleep 2
-    before=$(grep -c 'signaling connected' "$out/$name-host.log" || true)
-    start_host "$before" || status=1
-    bash "$here/timeout.sh" $((hold + 30)) tail --pid="$dial_pid" -f /dev/null || kill "$dial_pid" 2>/dev/null || true
-    wait "$dial_pid" 2>/dev/null || echo "hold exit $?" >> "$cell/hold.err"
-    python3 -I -c 'import json,sys; json.dump(dict(zip(["api","api_version","mac","mac_sha","phone_sha","phone_created","transports","bytes","restart_epoch_ms"], [sys.argv[1],sys.argv[2],sys.argv[3],sys.argv[4],sys.argv[5],sys.argv[6],["webrtc","wireguard"],int(sys.argv[7]),int(sys.argv[8])])), open(sys.argv[9],"w"))' \
-      "$api_env" "$api_version" "$name" "$mac_sha" "$sha" "$created" "$bytes" "$restart_ms" "$cell/meta.json"
+    if [[ ${#dev_args[@]} -gt 0 ]]; then
+      [[ -s "$dev_file" ]] && devices+=("$(cat "$dev_file")")
+    else
+      fresh_token
+      while read -r d; do [[ -n "$d" ]] && devices+=("$d"); done < <(LC_ALL=C comm -13 <(printf '%s\n' "$before_devices" | LC_ALL=C sort) <(dial_devices | LC_ALL=C sort))
+    fi
+    restart_ms=0 hold_unsupported=
+    if [[ ${#dev_args[@]} -gt 0 ]] && dial_has "$dial" --hold-seconds; then
+      # reconnect: hold the link, restart the Mac host 10 s in, expect a redial and an answered probe.
+      fresh_token
+      "$dial" --base-url "$base" --token-file "$work/token" --team "$team" --mac "$mac_id" \
+        --device-file "$dev_file" --transport wireguard --hold-seconds "$hold" --probe-ms 250 --dead-after-ms 3000 \
+        > "$cell/hold.out" 2> "$cell/hold.err" &
+      dial_pid=$!
+      for _ in $(seq 100); do grep -q '"event":"probe"' "$cell/hold.out" 2>/dev/null && break; sleep 0.2; done
+      sleep 8
+      stop_host
+      restart_ms=$(python3 -I -c 'import time; print(int(time.time()*1000))')
+      sleep 2
+      before=$(grep -c 'signaling connected' "$out/$name-host.log" || true)
+      start_host "$before" || status=1
+      bash "$here/timeout.sh" $((hold + 30)) tail --pid="$dial_pid" -f /dev/null || kill "$dial_pid" 2>/dev/null || true
+      wait "$dial_pid" 2>/dev/null || echo "hold exit $?" >> "$cell/hold.err"
+    else
+      # This build's dial cannot hold a link: the reconnect leg has nothing to drive and reads n/a, named,
+      # instead of a FAIL that no Worker or Mac host fix could clear.
+      hold_unsupported="this build's cmux-mobile-dial has no --hold-seconds/--device-file"
+    fi
+    python3 -I -c 'import json,sys; json.dump(dict(zip(["api","api_version","mac","mac_sha","phone_sha","phone_created","transports","bytes","restart_epoch_ms","hold_unsupported"], [sys.argv[1],sys.argv[2],sys.argv[3],sys.argv[4],sys.argv[5],sys.argv[6],["webrtc","wireguard"],int(sys.argv[7]),int(sys.argv[8]),sys.argv[10]])), open(sys.argv[9],"w"))' \
+      "$api_env" "$api_version" "$name" "$mac_sha" "$sha" "$created" "$bytes" "$restart_ms" "$cell/meta.json" "$hold_unsupported"
   done
   stop_host
 done

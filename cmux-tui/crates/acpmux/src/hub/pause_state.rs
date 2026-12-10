@@ -88,7 +88,7 @@ pub(crate) fn is_outage(cause: &str) -> bool {
 /// The reason a row gives when its model route's upstream account needs a sign-in
 /// (`turn_errors::is_route_account_signed_out`): "paused: route account signed out, resumes
 /// 00:41Z", never "paused: capacity" (Leo, 2026-11-30: "you are \"waiting for capacity\" FOR
-/// FUCKING NOTHING").
+/// NOTHING").
 pub(crate) const ROUTE_ACCOUNT_SIGNED_OUT: &str = "route_account_signed_out";
 
 /// The row's last turn's error when it says the route's account is signed out.

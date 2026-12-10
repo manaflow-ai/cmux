@@ -58,7 +58,7 @@ public final class StressMockFleet {
     /// A seeded chat's turn started, stopped on an approval or ended (nil): its row says so, as a
     /// Mac's tree reports its agent.
     public func chatStatus(tabID: String, status: WorkspaceTab.AgentStatus?, now: Date = Date()) {
-        guard let store, var row = store.workspaces.first(where: { ws in ws.tabs.contains { $0.id == tabID } }),
+        guard let store, var row = store.workspaces.first(where: { ws in ws.tabStubs.contains { $0.id == tabID } }),
               let index = row.tabs.firstIndex(where: { $0.id == tabID }) else { return }
         let was = row.tabs[index].agentStatus
         row.tabs[index].agentStatus = status
@@ -79,7 +79,7 @@ public final class StressMockFleet {
     public func step(now: Date = Date()) {
         guard let store else { return }
         let rows = store.workspaces.filter { ws in
-            StressMockPlan.isSeeded(ws.id) && !ws.tabs.contains { chatDriven.contains($0.id) }
+            StressMockPlan.isSeeded(ws.id) && !ws.tabStubs.contains { chatDriven.contains($0.id) }
         }
         guard !rows.isEmpty else { return }
         let next = StressMockPlan.tick(rows[rng.below(rows.count)], rng: &rng, now: now)

@@ -34,7 +34,7 @@
 //! under the harness (`hub/idle_census.rs`). A Ctrl-B or a Bash `timeout` cannot hand a running
 //! shell to the daemon; only the hook, before it starts, can. A wait whose own bound is short
 //! (`--timeout 60`, [`QUICK_WAIT_SECS`]) is a read and runs as asked. Leo, on 60 such chats of
-//! about 190 awake on the fleet: "thats extremely dumb. simply clear th bullshit. theres noway
+//! about 190 awake on the fleet: "thats extremely dumb. simply clear th nonsense. theres noway
 //! tere's >100 of actually needed stuff much less >400".
 
 use cmux_json::JsonSet as _;
@@ -727,6 +727,9 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
     if input.get("tool_name").and_then(Value::as_str) != Some("Bash") {
         return None;
     }
+    if auto_mode::on(&input) {
+        return auto_mode::answer(home, session, &input);
+    }
     let self_words = || {
         let this = crate::self_command::SelfCommand::current()
             .unwrap_or_else(|_| crate::self_command::SelfCommand::new("acpmux".into(), Vec::new()));
@@ -974,6 +977,9 @@ fn edit_keys<R>(
 ) -> std::io::Result<R> {
     Err(std::io::Error::other("no denied-calls file off unix"))
 }
+
+#[path = "bg_hook_auto_mode.rs"]
+mod auto_mode;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "bg_hook_tests.rs"]

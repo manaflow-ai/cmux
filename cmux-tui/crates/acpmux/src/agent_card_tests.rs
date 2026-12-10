@@ -18,7 +18,7 @@ fn facts(place: Place) -> MachineFacts {
     }
 }
 
-/// Leo, 2026-12-01: "agent home vm / their work vm / them knowing wtf is going on". A Cloud
+/// Leo, 2026-12-01: "agent home vm / their work vm / them knowing what is going on". A Cloud
 /// card whose machine sends heavy work to run VMs says so; one that does not, and a local card,
 /// say nothing about run VMs.
 #[test]
@@ -156,6 +156,8 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
         "move-chat",
         "rename-chat",
         "preview",
+        "wait-ci",
+        "worktree",
         "message-agent",
         "folders",
         "browser",

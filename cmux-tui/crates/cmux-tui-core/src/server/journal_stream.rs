@@ -66,6 +66,9 @@ pub(super) struct SessionJournalStreamStart {
     /// the stream's filter would let its row through
     /// (`mux/agent_hooks_at_rest.rs`).
     pub(super) _follower: Option<crate::mux::JournalRowFollower>,
+    /// What a remote device's stream leaves out: a record of an incognito
+    /// workspace, judged again at each record (`incognito_remote.rs`).
+    pub(super) incognito: super::incognito_remote::StreamFilter,
 }
 
 fn journal_cursor(session_id: &SessionPublicId, sequence: u64) -> Value {
@@ -366,6 +369,11 @@ pub(super) fn handle_journal_extension_request(
 pub(super) fn journal_extension_error(operation: &str, error: anyhow::Error) -> ResourceError {
     let message = error.to_string();
     eprintln!("cmux-tui: {operation} failed: {error:#}");
+    if error.downcast_ref::<crate::journal_checkpoint::RestorePreviewRefused>().is_some() {
+        // The reason says what to do (a newer build's checkpoint, a session past the
+        // terminal limit): it is the answer, whatever words it holds.
+        return ResourceError::operation_failed(operation, message, json!({}));
+    }
     if error.downcast_ref::<crate::journal_ingress::JournalCommitIndeterminate>().is_some() {
         // The helper must retry the same idempotency key until SQLite exposes
         // the authoritative result. A non-retryable operation failure would
@@ -593,6 +601,7 @@ pub(super) fn prepare_session_journal_stream(
             remote_redacted,
             _terminal_progress_rows: terminal_progress_rows,
             _follower: follower,
+            incognito: super::incognito_remote::StreamFilter::start(mux, client),
         },
     ))
 }
@@ -741,7 +750,23 @@ pub(super) fn run_session_journal_stream(
                         break 'stream;
                     }
                 }
-                if stream.filter.matches(&document) {
+                let mut record = (stream.filter.matches(&document)).then(|| {
+                    if stream.remote_redacted {
+                        remote_journal_record_value(&document)
+                    } else {
+                        document.wire_value().clone()
+                    }
+                });
+                // A record of an incognito workspace is skipped for a remote device, as one the
+                // filter does not match is; the rest leave out its rows.
+                if let Some(value) = &mut record {
+                    if stream.incognito.hides(mux, value) {
+                        record = None;
+                    } else {
+                        stream.incognito.prune(mux, value);
+                    }
+                }
+                if let Some(record) = record {
                     let cursor = journal_cursor(&stream.session_id, record_sequence);
                     if stream.canceled.load(Ordering::Acquire)
                         || !send_resource_stream_item(
@@ -750,11 +775,7 @@ pub(super) fn run_session_journal_stream(
                             &stream.stream_id,
                             stream.next_sequence,
                             &cursor,
-                            if stream.remote_redacted {
-                                remote_journal_record_value(&document)
-                            } else {
-                                document.wire_value().clone()
-                            },
+                            record,
                         )
                     {
                         mux.control_clients().finish_resource_stream(

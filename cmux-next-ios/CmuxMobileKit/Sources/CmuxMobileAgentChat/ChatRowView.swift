@@ -119,7 +119,7 @@ struct ChatRowView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 20)
         case .prompt(let text, let attachments, _, _):
-            UserBubble(prompt: text, attachments: attachments)
+            UserBubble(prompt: text, attachments: attachments, foldKey: PromptFold.key(rowID: row.id))
                 .frame(maxWidth: .infinity, alignment: .trailing)
         case .chiefContext(let text, let lines):
             ChiefContextRow(context: text, lines: lines, id: row.id)
@@ -129,13 +129,15 @@ struct ChatRowView: View {
             if let incoming = message.incoming {
                 AgentIncomingCard(incoming: incoming, attachments: message.attachments, at: message.at)
             } else {
-                UserBubble(prompt: message.text, attachments: message.attachments)
+                UserBubble(prompt: message.text, attachments: message.attachments, foldKey: PromptFold.key(rowID: row.id))
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
         case .block(_, let block):
             MarkdownBlockRow(block: block)
         case .thought(let text, let isLive):
             ThoughtRow(text: text, isLive: isLive, id: row.id)
+        case .worked(let line):
+            WorkedLine(line: line)
         case .tool(let call):
             ToolRowView(call: call)
         case .toolGroup(let calls, let turnRunning):
@@ -209,6 +211,10 @@ struct ChatRowView: View {
             }
         case .whoElse(let id, let call):
             WhoElseCard(id: id, call: call, open: openWhoElse)
+        case .notice(let notice):
+            NoticeLine(notice: notice)
+        case .backgroundLine(let line):
+            BackgroundTaskLine(line: line)
         case .actions(let turn, let isLast):
             AnswerActionRow(turn: turn, isLast: isLast, insetsTargets: false, retryWith: RetryModelChoice(store: store, turn: turn),
                             polish: ChatPolishMenuButtons(store: store, turnID: turn.id, prompt: nil),

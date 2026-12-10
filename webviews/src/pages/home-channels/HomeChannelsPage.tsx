@@ -455,7 +455,7 @@ export function HomeChannelsPage({
         mark: <HomeIcon name="compose" size={16} />,
         run: () => store.sheets.open({ kind: "newMessage" }),
       });
-    if (online && caps.chiefs)
+    if (online && caps.chiefs && sheetState.canCreateChief)
       items.push({
         id: "a:new-chief",
         group: "actions",
@@ -579,7 +579,7 @@ export function HomeChannelsPage({
                 onSelect={select}
                 onOpenPalette={() => setPalette(true)}
                 onCompose={online && caps.start ? () => store.sheets.open({ kind: "newMessage" }) : undefined}
-                onNewChief={online && caps.chiefs ? () => store.sheets.open({ kind: "newChief" }) : undefined}
+                onNewChief={online && caps.chiefs && sheetState.canCreateChief ? () => store.sheets.open({ kind: "newChief" }) : undefined}
                 onNewCloudMachine={newCloudMachine}
                 cloudEntry={cloudEntry}
                 actions={rowActions}

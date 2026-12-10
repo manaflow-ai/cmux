@@ -437,6 +437,7 @@ fn identify_advertises_additive_capabilities() {
         PROVIDER_MANAGED_WORKSPACE_GUARD_CAPABILITY,
         STATE_RESOURCES_CAPABILITY,
         WINDOW_RECORDS_CAPABILITY,
+        crate::state::window_record_route::WINDOW_RECORD_PATCH_CAPABILITY,
         TERMINAL_STATE_CAPABILITY,
         FRONTEND_BROWSER_OWNER_CAPABILITY,
         crate::git_ops::CHECKPOINTS_CAPABILITY,

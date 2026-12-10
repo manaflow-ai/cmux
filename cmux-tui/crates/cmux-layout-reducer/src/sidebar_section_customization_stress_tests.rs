@@ -1,16 +1,21 @@
 //! Stress for the sidebar settings overlay (`sidebar.sections` and
 //! `sidebar.workspaces` in cmux-next.json) at the sizes a heavy user reaches:
-//! 50+ sections and 500 to 20,000 workspaces. Two promises: hide, order and
-//! group settings keep working at every size the document allows, and the
-//! planner's cost per workspace stays flat as the sidebar grows.
+//! 50+ sections and 500 to 20,000 workspaces, and past the document's old
+//! ceiling of 64 sections and 20,000 items (it has none now, issue 74711).
+//! Two promises: hide, order and group settings keep working at every size,
+//! and the planner's cost per workspace stays flat as the sidebar grows.
 //!
 //! Run the table with
 //! `cargo test -p cmux-layout-reducer --release sidebar_customization_stress -- --nocapture`.
 
 use super::*;
-use crate::sidebar_doc::model::{MAX_ITEMS, MAX_SECTIONS};
 use serde_json::json;
 use std::time::Instant;
+
+/// The document's old ceiling (64 sections, 20,000 items): the sizes below
+/// still reach it, and the tests past it show it is gone.
+const MAX_SECTIONS: usize = 64;
+const MAX_ITEMS: usize = 20_000;
 
 /// `sections` sections in three regions; `workspaces` spread over them, every
 /// tenth one in a group named after its section.
@@ -159,8 +164,8 @@ fn settings_still_apply_with_a_300_workspace_group_and_300_rules() {
 }
 
 #[test]
-fn a_document_past_the_model_limits_is_still_refused() {
-    // The bound moves to the document's own limits; it does not go away.
+fn a_document_past_the_old_limits_keeps_its_settings() {
+    // The document has no item limit (issue 74711), so neither does the planner's read of it.
     let request = Request {
         sections: json!({"hidden": ["key_0"]}),
         workspaces: json!({}),
@@ -178,8 +183,8 @@ fn a_document_past_the_model_limits_is_still_refused() {
         selected: None,
     };
     let reply = respond(&request);
-    assert!(reply.hidden_sections.is_empty());
-    assert!(reply.problems.iter().any(|problem| problem.path == "sidebar.input"));
+    assert_eq!(reply.hidden_sections, ["sec_0"], "{:?}", reply.problems);
+    assert!(reply.problems.is_empty(), "{:?}", reply.problems);
 }
 
 #[test]

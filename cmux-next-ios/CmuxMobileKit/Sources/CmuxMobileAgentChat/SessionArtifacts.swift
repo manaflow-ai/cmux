@@ -218,7 +218,7 @@ public struct SessionArtifacts: Sendable {
                     }
                 case .steer(let message):
                     scanText(message.text, detail: "In a message" + suffix, weight: .mentioned)
-                case .thought, .question:
+                case .thought, .question, .notice:
                     break
                 }
             }

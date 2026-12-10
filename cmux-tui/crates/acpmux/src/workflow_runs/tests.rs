@@ -22,6 +22,31 @@ fn spec() -> RunRecord {
 }
 
 #[test]
+fn the_default_store_writes_readable_records_under_the_test_home() {
+    let store = Service::default().store();
+    let mut record = spec();
+    record.id = format!("wf-test-{}", uuid::Uuid::now_v7().simple());
+    let dir = store.directory(&record.id).unwrap();
+    assert_eq!(dir, crate::config::home().join("workflows").join(&record.id));
+    // Check the path before writing, without opening the account's state.
+    assert!(!dir.starts_with(crate::config::default_home()));
+    if let Some(account) = dirs::home_dir() {
+        assert!(!dir.starts_with(crate::config::default_home_in(&account)));
+    }
+
+    let run = store.start(record).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(dir.join("run.json").metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let reopened = Service::default().store();
+    assert_eq!(reopened.get(&run.id).unwrap(), run);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn restart_preserves_pinned_inputs_and_refuses_mutation() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path().into());

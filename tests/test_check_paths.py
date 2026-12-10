@@ -68,7 +68,11 @@ class CheckPaths(unittest.TestCase):
         source = (ROOT / "scripts/ci/cmux_next_fast_gates.py").read_text(encoding="utf-8")
         scripts = sorted(set(re.findall(r'"(scripts/[\w./-]+\.(?:py|sh))"', source)))
         self.assertGreaterEqual(len(scripts), 6, scripts)  # the defaults-stamp gate left with the committed stamp
-        self.assertEqual(matching(scripts), scripts)
+        covered = set(matching(scripts))
+        # Keep the missing path in the unittest failure ID that new_red_only.sh compares.
+        for script in scripts:
+            with self.subTest(script=script):
+                self.assertIn(script, covered)
         self.assertEqual(matching(["scripts/ci/crash-class-gate.sh", "webviews/src/protocol/codegen/ir.ts",
                                    "webviews/scripts/acpmux-protocol-codegen.ts", "scripts/cmux-next/lint/swiftlint.yml",
                                    "web/.oxlintrc.json", "scripts/lint-namespace-types-baseline.txt",
