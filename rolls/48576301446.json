@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48576301446",
+  "recorded_at": "2026-12-10T15:27:17Z",
+  "reason": "cmux-tui 85d03e28e4e8 changes the image's cmux-tui (pinned 91e5dd64228f)",
+  "dry_run": false,
+  "cmux_tui": "85d03e28e4e814361053c1a2b615b142112f6e06",
+  "fixes": [
+    {
+      "sha": "85d03e28e4e814361053c1a2b615b142112f6e06",
+      "mergedAt": "2026-12-10T14:17:04Z",
+      "subject": "perf(recovery): expose cached Cloud bootstrap through app FFI (step A) (#43106)"
+    },
+    {
+      "sha": "3b4f4384355d79e2785105b35d1beea5da471e4a",
+      "mergedAt": "2026-12-10T05:59:33-08:00",
+      "subject": "acpmux-sandbox: x86_64 open and creat syscalls need no libc:: path (clippy -D warnings) (#78326)"
+    },
+    {
+      "sha": "7cfbd4a411cf8da6a37d6ce1de1cc76f176c26b4",
+      "mergedAt": "2026-12-10T13:58:28Z",
+      "subject": "Fix base red: acpmux spec lists the watch_take_over params the server reads (#79244)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T15:27:17Z",
+    "snapshot_id": "sh-eb8a7f41b33a431094e8a2bbd5e91e2b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48576301446): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a1905c5818646f9f7ba7e7c3a995795d7eb43594",
+    "image": "cloud-native-auto-85d03e28-48576301446-1",
+    "revision": "ci-48576301446-1",
+    "at": "2026-12-10T15:27:17Z"
+  },
+  "rolled_back": false
+}
