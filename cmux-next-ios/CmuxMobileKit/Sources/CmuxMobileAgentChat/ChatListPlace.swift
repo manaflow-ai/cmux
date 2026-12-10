@@ -31,6 +31,8 @@ extension ChatTranscriptList {
             return (insets.top, insets.left, insets.right)
         }
         knob.geometry = { [weak self] in self?.placeGeometry() }
+        // `index`: the turn under the finger is named while it holds the indicator.
+        if usesIndex { knob.caption = { [weak self] place in self?.captionAt(place: place) } }
         knob.seek = { [weak self] place in self?.seek(toPlace: place) }
         knob.grabbed = { [weak self] in self?.placeGrabbed?() }
         knob.released = { [weak self] in
@@ -152,13 +154,18 @@ extension ChatTranscriptList {
         guard placePursues else { return }
         guard wantedPlace != nil, let measure = placeMeasure, placeIsHeld else { return endPursuit() }
         guard !store.isLoadingEarlier else { return }
-        let onMac = measure.turnsOnMac(seen: store.turnsSeen, share: store.source.earlierShare, more: store.earlierOnMac, held: true)
+        let onMac = measure.turnsOnMac(seen: store.turnsSeen, share: store.source.earlierShare, more: store.earlierOnMac, held: true,
+                                       exact: exactTurnsOnMac())
         guard store.earlierOnMac, store.hasEarlierHistory, store.turnsOnDisk == 0,
               pursuedTurns < onMac else { return endPursuit() }
         if store.shownTurns.count > AgentChatStore.windowTrigger, let oldest = store.shownTurns.first?.id {
             store.spillNewer(below: oldest, keeping: AgentChatStore.newerKeep)
         }
-        store.loadEarlier()
+        // A far place is read in deeper pages (`index`): the pages still to read, as many as the
+        // reach allows. The place is `pursuedTurns` turns from the chat's first, and the oldest turn
+        // held is `onMac` turns from it.
+        let pagesToRead = max(1, (onMac - pursuedTurns + Self.seekPageTurns - 1) / Self.seekPageTurns)
+        store.loadEarlier(reach: usesIndex ? min(Self.seekReach, pagesToRead) : 1)
     }
 
     /// The place is among the turns read (or the finger let go): the list takes the window as it is now.

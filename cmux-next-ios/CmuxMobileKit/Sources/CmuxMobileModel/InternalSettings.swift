@@ -39,6 +39,7 @@ public enum InternalSettings {
     public static let workspacesIndicators: [(value: String, title: String)] = [
         ("app", "Drawn by cmux"),
         ("length", "System, on the Full-Length List"),
+        ("index", "Drawn by cmux, Exact Length (trial)"),
     ]
 
     /// The stored choice, where the section is offered and the value is one it offers.

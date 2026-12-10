@@ -14,10 +14,17 @@ enum ChatIndicatorMode: String {
     case length
     /// The system's, on the list as long as the turns it holds: the place in those.
     case pages
+    /// `app`, with the chat's exact length from the Mac's prompt index (`AgentPromptIndex`) in place
+    /// of the estimate, a label for the turn under the finger while it holds the indicator, and a
+    /// far place read in deeper pages (`ChatTranscriptList.farReach`). Selectable (Settings >
+    /// Internal, the `chat.indicator` switch); not the default.
+    case index
 
     /// The indicator of every build until another is proven no worse in every scenario: the system's,
     /// on the turns the list holds (what the TestFlight build has).
     static let standard: Self = .pages
+    /// The indicator is the one cmux draws (`app`, and `index` which also knows the chat's exact length).
+    var drawsKnob: Bool { self == .app || self == .index }
     /// The developer switch's name (`DevSwitch.chatIndicator`).
     static let switchName = "chat.indicator"
 
@@ -114,12 +121,20 @@ final class ChatListLength {
     /// taken again each time twice as many turns have been read, but never under a finger
     /// (`held`): the list's length does not change under the indicator being dragged.
     @discardableResult
-    func turnsOnMac(seen: Int, share: Double?, more: Bool, held: Bool) -> Int {
+    func turnsOnMac(seen: Int, share: Double?, more: Bool, held: Bool, exact: Int? = nil) -> Int {
         guard more else {
             total = nil
             onMac = 0
             estimatedAt = 0
             return 0
+        }
+        // The Mac's prompt index counted them (`ChatIndicatorMode.index`): the chat's length does
+        // not change under a finger, nor with each page read, except by the turns the page holds.
+        if let exact, exact > 0 {
+            total = seen + exact
+            estimatedAt = seen
+            onMac = exact
+            return exact
         }
         // The first estimate is taken from the chat's first turns read (a chat opens on a handful):
         // without one the indicator covers only the turns held, and a drag on it goes nowhere.
@@ -150,7 +165,8 @@ extension ChatTranscriptList {
         measure.measure(height: layout.rowsHeight, turns: turnsInList, width: layout.columnWidth)
         let estimated = measure.isEstimated
         let onMac = measure.turnsOnMac(seen: store.turnsSeen, share: store.source.earlierShare, more: store.earlierOnMac,
-                                       held: collectionView.isTracking || collectionView.isDragging || knob?.isDragged == true)
+                                       held: collectionView.isTracking || collectionView.isDragging || knob?.isDragged == true,
+                                       exact: exactTurnsOnMac())
         // The chat's length was not known when the indicator was put where it is: the place asked
         // for is gone to again, in the whole chat (`placeApplied`).
         if !estimated, measure.isEstimated, wantedPlace != nil { placeReached = false }
@@ -216,6 +232,50 @@ extension ChatTranscriptList {
     }
 
     static var seekPageTurns: Int { ChatListLength.pageTurns }
+
+    /// The turns the Mac still has before the oldest this phone holds, counted from its prompt
+    /// index (`ChatIndicatorMode.index`); nil in the other modes, before the index is read, and
+    /// while the oldest turn's prompt has no seq yet. The index is read once the first screen
+    /// is up (`readPromptIndex`).
+    func exactTurnsOnMac() -> Int? {
+        guard usesIndex, let index = store.source.promptIndex, let seq = store.oldestHeldPromptSeq else { return nil }
+        return index.turns(before: seq)
+    }
+
+    /// Asks the source for the chat's prompt index, once, as the first screen is up and turns are
+    /// still on the Mac; the list counts again when it is in.
+    func readPromptIndex() {
+        guard usesIndex, loaded, store.earlierOnMac, store.source.promptIndex == nil else { return }
+        store.source.loadPromptIndex { [weak self] in
+            guard let self, self.loaded, !self.reloading, !self.placePursues else { return }
+            self.reload()
+        }
+    }
+
+    /// Pages one read toward a far place asks the Mac for (`ChatIndicatorMode.index`): a page is
+    /// about 20 turns, and the reads toward a far place went one page at a time, each waiting on
+    /// the list before the next. The Mac caps a page at 4 MiB. `CMUX_MOBILE_SEEK_REACH` sets it
+    /// in DEBUG builds (the bench sweeps it).
+    static var seekReach: Int {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_SEEK_REACH"].flatMap(Int.init), asked >= 1 {
+            return min(asked, 16)
+        }
+        #endif
+        return 8
+    }
+
+    /// The turn the indicator points at while a finger holds it at `place` (0 the chat's first
+    /// turn, 1 its newest), from the Mac's index: "Turn 1,277 of 1,980", and the start of its
+    /// prompt. Nil before the index is read.
+    func captionAt(place: CGFloat) -> (title: String, detail: String)? {
+        guard usesIndex, let index = store.source.promptIndex, index.count > 0, let geometry = placeGeometry(), geometry.row > 0 else { return nil }
+        let ordinal = Int(geometry.rowAtTop(min(max(place, 0), 1)).rounded(.down))
+        guard let entry = index.entry(at: ordinal) else { return nil }
+        let number = min(max(ordinal, 0), index.count - 1) + 1
+        let line = entry.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? entry.text
+        return ("Turn \(number.formatted()) of \(index.count.formatted())", String(line.prefix(80)))
+    }
 
     /// A fling stops at the end of the rows held, as it does on a list as long as its turns: the
     /// pages read ahead of it go in as it comes, and one it outran is waited for there, never in

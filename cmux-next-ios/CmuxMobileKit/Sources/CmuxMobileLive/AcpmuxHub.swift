@@ -752,6 +752,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     static let openBytes = 128 * 1024
     /// Each older page's byte cap (``loadEarlierHistory()``, as the reader scrolls up).
     static let olderBytes = 256 * 1024
+    /// The most pages one older read takes at once (`loadEarlierHistory(reach:)`): 8 x 256 KiB = 2 MiB,
+    /// half of what the Mac allows a page.
+    static let olderReachMax = 8
+    /// The prompt index's pages (`loadPromptIndex`): at most this many prompts and bytes each, and
+    /// at most `AgentPromptIndex.limit` prompts in all.
+    static let promptIndexPageLimit = 5000
+    static let promptIndexPageBytes = 2 << 20
     /// A tool call record past this goes in a page with its output cut to its head
     /// (`toolOutputMaxBytes`, cmux-tui acpmux `hub/tool_output_cut.rs`), and is read whole when
     /// the person opens the output (``fullToolOutput(_:)``). A page always carries its records
@@ -2656,11 +2663,94 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// shown at once; one on the wire shows when it lands. After each page the next is read
     /// ahead, decoded off the main actor and held, so a reader flinging up never waits for one.
     public func loadEarlierHistory() {
+        earlierReach = 1
+        askEarlier()
+    }
+
+    /// A far place (the scroll indicator dragged into turns never read): the read takes up to
+    /// `reach` pages of records at once, in one round trip, so the reads toward the place are
+    /// `reach` times fewer. Each page's own bounds are the same, scaled; the Mac caps a page at
+    /// 4 MiB (`MAX_PAGE_BYTES`), so the reach is cut to keep a page inside half of it.
+    public func loadEarlierHistory(reach: Int) {
+        earlierReach = min(max(1, reach), Self.olderReachMax)
+        askEarlier()
+    }
+
+    private func askEarlier() {
         if let hub {
             hub.loadEarlierHistory(sessionID: sessionID)
         } else {
             loadEarlierHistoryDirect()
         }
+    }
+
+    /// How many pages the next older read may take (see ``loadEarlierHistory(reach:)``); 1 for
+    /// the plain ask, so a reader scrolling up reads what it always did.
+    private var earlierReach = 1
+
+    // MARK: The prompt index (the exact length of the whole chat)
+
+    /// Every turn of the chat as the Mac's prompt index lists it: nil until `loadPromptIndex` read it.
+    public private(set) var promptIndex: AgentPromptIndex?
+    private var promptIndexTask: Task<Void, Never>?
+    /// When the last read failed (no new read before `promptIndexRetry` has passed).
+    private var promptIndexFailedAt: ContinuousClock.Instant?
+    static let promptIndexRetry: Duration = .seconds(30)
+
+    /// Reads the index once: the prompts of the chat (not their replies: `includeReplies: false`),
+    /// newest page first, oldest first within a page, a few hundred bytes each. A Mac that does not
+    /// know `promptIndex` answers with the ordinary records: the page then holds records of other
+    /// kinds, and the index stays nil. Calls `whenRead` when the index is in.
+    public func loadPromptIndex(whenRead: @escaping @MainActor () -> Void) {
+        guard promptIndexTask == nil, let hub, hub.isReady else { return }
+        if let failed = promptIndexFailedAt, ContinuousClock.now < failed + Self.promptIndexRetry { return }
+        let sessionID = sessionID
+        promptIndexTask = Task { [weak self] in
+            let index = await Self.fetchPromptIndex(hub, sessionID: sessionID)
+            guard !Task.isCancelled, let self else { return }
+            self.promptIndexTask = nil
+            guard let index else {
+                self.promptIndexFailedAt = ContinuousClock.now
+                return
+            }
+            self.promptIndexFailedAt = nil
+            self.promptIndex = index
+            whenRead()
+        }
+    }
+
+    private static func fetchPromptIndex(_ hub: AcpmuxHub, sessionID: String) async -> AgentPromptIndex? {
+        /// Pages, newest first; each oldest first.
+        var pages: [[AgentPromptEntry]] = []
+        var count = 0
+        var before: Double?
+        do {
+            while true {
+                var params: [String: JSONValue] = [
+                    "sessionId": .string(sessionID), "promptIndex": .bool(true), "includeReplies": .bool(false),
+                    "limit": .number(Double(promptIndexPageLimit)), "maxBytes": .number(Double(promptIndexPageBytes)),
+                ]
+                if let before { params["beforeSeq"] = .number(before) }
+                let reply = try await hub.request("_acpmux/events", .object(params), timeout: pageTimeout)
+                let events = reply["events"]?.arrayValue ?? []
+                // Anything but a person's or an agent's prompt: a Mac that ignored the ask.
+                guard events.allSatisfy({ $0["kind"]?.stringValue == "user_message" }) else { return nil }
+                var page: [AgentPromptEntry] = []
+                for event in events {
+                    guard let msg = event["msg"], msg["steer"] != .bool(true), let seq = event["seq"]?.numberValue,
+                          let turnID = msg["turnId"]?.stringValue ?? msg["promptId"]?.stringValue else { continue }
+                    page.append(AgentPromptEntry(seq: Int(seq), turnID: turnID, text: msg["text"]?.stringValue ?? ""))
+                }
+                count += page.count
+                pages.append(page)
+                guard count < AgentPromptIndex.limit, reply["hasMore"] == .bool(true),
+                      let oldest = events.first?["seq"]?.numberValue, oldest > 0, before.map({ oldest < $0 }) ?? true else { break }
+                before = oldest
+            }
+        } catch {
+            return nil
+        }
+        return AgentPromptIndex(entries: pages.reversed().flatMap { $0 })
     }
 
     /// Records before the oldest prompt read, over the records from it to the newest (a record's
@@ -2703,8 +2793,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let sessionID = sessionID
         let mapper = records
         let carry = earlierCarry
+        let reach = earlierReach
         earlierTask = Task { [weak self] in
-            let page = await Self.fetchEarlier(hub, sessionID: sessionID, before: before, carry: carry, mapper: mapper)
+            let page = await Self.fetchEarlier(hub, sessionID: sessionID, before: before, carry: carry, mapper: mapper, reach: reach)
             // Cancelled (`stopEarlier`): another read may be on the wire by now, and this one's
             // failure is not the chat's.
             guard !Task.isCancelled else { return }
@@ -2718,7 +2809,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// the turn above it, carried raw to the next page. `carry` (the last page's) maps at once,
     /// while the first read is on the wire, and goes in at the end.
     private static func fetchEarlier(_ hub: AcpmuxHub, sessionID: String, before: Int,
-                                     carry: [JSONValue], mapper: AcpmuxRecords) async -> AcpmuxEarlierPage {
+                                     carry: [JSONValue], mapper: AcpmuxRecords, reach: Int = 1) async -> AcpmuxEarlierPage {
         var page = AcpmuxEarlierPage(before: before)
         let carried = Task.detached(priority: .userInitiated) { carry.flatMap(mapper.map) }
         var cursor = before
@@ -2728,7 +2819,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             while true {
                 let reply = try await hub.request("_acpmux/events", .object([
                     "sessionId": .string(sessionID), "beforeSeq": .number(Double(cursor)),
-                    "limit": .number(Double(pageSize)), "maxBytes": .number(Double(olderBytes)),
+                    "limit": .number(Double(pageSize * reach)), "maxBytes": .number(Double(olderBytes * reach)),
                     "toolOutputMaxBytes": .number(Double(toolOutputMaxBytes)), "kinds": kinds(hub),
                     "joinChunks": .bool(true),
                 ]), timeout: pageTimeout)
