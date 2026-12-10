@@ -172,9 +172,13 @@ class Wiring(unittest.TestCase):
                 consumers += 1
                 before = steps[:i]
                 with self.subTest(job=job_id):
-                    self.assertEqual(before[-1].get("id"), "nightly-source")
-                    self.assertEqual(before[-2].get("id"), "nightly-source-get")
-                    self.assertIn("steps.nightly-source.outputs.ok != 'true'", str(step.get("if")))
+                    if step.get("id") == "checkout-build-ref":
+                        self.assertEqual(before[-1].get("id"), "nightly-source")
+                        self.assertEqual(before[-2].get("id"), "nightly-source-get")
+                        self.assertIn("steps.nightly-source.outputs.ok != 'true'", str(step.get("if")))
+                    else:
+                        self.assertEqual(before[-1].get("id"), "checkout-build-ref")
+                        self.assertIn("steps.checkout-build-ref.outcome == 'failure'", str(step.get("if")))
         self.assertGreaterEqual(consumers, 9)
         resolve = jobs["resolve-nightly-cmux-tui-client"]["steps"]
         upload = next(s for s in resolve if s.get("name") == "Upload the build source")
