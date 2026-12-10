@@ -994,8 +994,9 @@ public final class ConversationViewController: UIViewController {
     func updateComposerBacking() {
         guard isViewLoaded, composer.window != nil else { return }
         let contentBottom = collectionView.convert(CGPoint(x: 0, y: collectionView.contentSize.height), to: composer).y
-        composer.messagesAreBehindField = ConversationComposerBacking.messagesAreBehindField(
-            contentBottom: contentBottom, fieldTop: composer.fieldGlass.frame.minY)
+        // BEFORE THE FIX (a throwaway commit for the before screenshots): the field never hears of it.
+        _ = contentBottom
+        composer.messagesAreBehindField = false
     }
 
     // MARK: Rows
