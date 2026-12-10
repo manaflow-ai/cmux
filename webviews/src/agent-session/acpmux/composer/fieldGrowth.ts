@@ -229,9 +229,10 @@ export function fieldGrowth(external: () => boolean): Plugin {
       // ends in the rAF of the frame after it: a later resize (a window rewrap) is not an edit's growth.
       let editWaitingForResize = false;
       let editWait = 0;
-      // When the frame the edit's observer delivers in began, on the page's clock: its first rAF's time.
-      // Not `document.timeline`, which an outside playback rate slows (DevTools' animation speed, the
-      // no-thumb test's 0.1x) so that it trails the page's clock by time no frame ran.
+      // When the frame the edit's observer delivers in reached its rAF callbacks, on the page's clock
+      // (`performance.now()`). Not the rAF's timestamp nor `document.timeline`: an outside playback rate
+      // (DevTools' animation speed, the no-thumb test's 0.1x) slows both, so they trail the page's clock
+      // by time no frame ran.
       let editFrameAt = -1;
       const endEditWait = () => {
         editWaitingForResize = false;
@@ -587,8 +588,8 @@ export function fieldGrowth(external: () => boolean): Plugin {
           editWaitingForResize = true;
           markGrowthPending(scroller!, true);
           editFrameAt = -1;
-          editWait = requestAnimationFrame((at) => {
-            editFrameAt = at;
+          editWait = requestAnimationFrame(() => {
+            editFrameAt = performance.now();
             editWait = requestAnimationFrame(endEditWait);
           });
         },
