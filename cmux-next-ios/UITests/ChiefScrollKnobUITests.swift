@@ -84,7 +84,8 @@ class ChiefScrollKnobCase: ChiefBenchCase {
 
     /// 44 pages up (the phone knows 2,200 messages), the jump back to the newest message (the
     /// window holds the newest page again), then real flings up through the pages known, down
-    /// again, a rest and a flash. Returns each look's result.
+    /// again, a rest and a flash; then the same flings from the top of a full window, where a
+    /// page and the trim that follows it change little of what is held. Returns each look's result.
     @MainActor
     func tour(mode: String) throws -> [[String: Any]] {
         defer { app?.terminate() }
@@ -111,6 +112,22 @@ class ChiefScrollKnobCase: ChiefBenchCase {
             pause(2.5)
             send("end")
             shot("tour-\(mode)-\(look)")
+            // A full window: up through pages known until it holds 1,550 messages (the bench's
+            // own scroll), then real flings from its top. Two more pages take it past its 1,600,
+            // and the far side is trimmed when the scroll rests.
+            let held = try XCTUnwrap(try XCTUnwrap(state(), "the runner's state")["messages"] as? Int, "the messages held")
+            send("deep", ["pages": max(0, (1_550 - held) / 50)], timeout: 120)
+            pause(2)
+            send("begin", ["name": "tour-far-\(mode)-\(look)", "trace": true])
+            for (towardOlder, flings) in [(true, 12), (false, 6)] {
+                for _ in 0..<flings {
+                    fling(towardOlder: towardOlder)
+                    pause(0.35)
+                }
+                pause(3.5)
+            }
+            send("end")
+            shot("tour-far-\(mode)-\(look)")
             results.append(try finish("knob-tour-\(mode)-\(look)"))
             app.terminate()
             removeChannel()
