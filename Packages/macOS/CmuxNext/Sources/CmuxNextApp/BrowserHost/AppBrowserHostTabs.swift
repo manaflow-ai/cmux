@@ -249,7 +249,7 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
     /// of the workspace under the page, the fallback `cmux browser open`
     /// uses (9d300f272470). The window keeps showing the page. Never an
     /// incognito pane, never another machine's workspace.
-    private func sessionTabPane(_ browserTabs: BrowserTabService, place: AutomationTabPlace) throws(AutomationTabError) -> PaneModel {
+    func sessionTabPane(_ browserTabs: BrowserTabService, place: AutomationTabPlace) throws(AutomationTabError) -> PaneModel {
         if let pane = services?.daemon.store.callerPane(workspace: place.workspace, terminal: place.terminal), !browserTabs.isIncognitoPane(pane) { return pane }
         guard let services, let window = services.windows.active else { throw .noPane }
         let pane: PaneModel
