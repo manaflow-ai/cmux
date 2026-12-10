@@ -190,7 +190,7 @@ base_app=""
 if [[ -n "$rec_script" ]]; then
   # The base the recording moves from: the nightly's own commit, built the same way (bench hooks in), so the two
   # recordings differ by the change alone.
-  "$tool" build "$commit" "$out/build-base" --like "$app" "${bench_args[@]}" 2>"$out/build-base.err" | tee "$out/build-base.log" \
+  "$tool" build "$commit" "$out/build-base" --like "$app" ${bench_args[@]+"${bench_args[@]}"} 2>"$out/build-base.err" | tee "$out/build-base.log" \
     || { tail -30 "$out/build-base.err"; exit 1; }
   "$side" make upl-base --from "$app" --label "cmux ui-proof base" --swap "$out/build-base" >"$out/make-base.log" 2>&1 \
     || { cat "$out/make-base.log"; exit 1; }
