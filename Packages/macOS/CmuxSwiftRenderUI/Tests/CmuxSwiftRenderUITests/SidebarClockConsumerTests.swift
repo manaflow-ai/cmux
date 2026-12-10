@@ -32,7 +32,7 @@ struct SidebarClockConsumerTests {
         sidebar(() => Text(() => data.showClock() ? readClock().time : "off"));
         """, initialData: [
             "showClock": .bool(false),
-            "clock": SidebarClock.value(now: Date(timeIntervalSince1970: 0), calendar: calendar),
+            "clock": SwiftValue.sidebarClock(now: Date(timeIntervalSince1970: 0), calendar: calendar),
         ])
         #expect(ok)
         #expect(!runtime.readDataKeys.contains("clock"))
@@ -57,7 +57,7 @@ struct SidebarClockConsumerTests {
         #expect(SidebarJSRuntime.validate(source: source, state: state) == nil)
         let runtime = SidebarJSRuntime()
         var initialData = state
-        initialData["clock"] = SidebarClock.value(now: Date(timeIntervalSince1970: 0), calendar: calendar)
+        initialData["clock"] = SwiftValue.sidebarClock(now: Date(timeIntervalSince1970: 0), calendar: calendar)
         #expect(runtime.start(source: source, initialData: initialData))
         #expect(runtime.store.rootId.flatMap { runtime.store.node($0)?.string("text") } == "00:00:00 rows 1")
     }

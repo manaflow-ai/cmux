@@ -229,7 +229,7 @@ final class RenderWorkerCoordinator {
         let candidateState = clockOnly ? (displayedState ?? model.state) : model.state
         var displayState = candidateState
         var renderState = dataState
-        renderState["clock"] = SidebarClock.value()
+        renderState["clock"] = SwiftValue.sidebarClock()
         switch candidateState {
         case let .swiftSource(source):
             let response = runner.run(InterpreterRequest(id: 0, source: source, state: renderState))

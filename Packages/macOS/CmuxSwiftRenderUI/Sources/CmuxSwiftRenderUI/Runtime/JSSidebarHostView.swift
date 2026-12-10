@@ -143,7 +143,7 @@ final class JSSidebarEngine {
                 self.updateClockScheduling()
             }
             var initialData = hostData
-            initialData["clock"] = SidebarClock.value()
+            initialData["clock"] = SwiftValue.sidebarClock()
             if candidate.start(source: source, initialData: initialData) || runtime?.store.rootId == nil {
                 runtime = candidate
                 lastData = hostData
@@ -184,7 +184,7 @@ final class JSSidebarEngine {
     func tickClock(now: Date = Date(), calendar: Calendar = .current) {
         guard let runtime, runtime.errorMessage == nil,
               runtime.activeDataKeys.contains("clock") else { return }
-        runtime.updateData(key: "clock", value: SidebarClock.value(now: now, calendar: calendar))
+        runtime.updateData(key: "clock", value: SwiftValue.sidebarClock(now: now, calendar: calendar))
     }
 
     private func updateClockScheduling() {

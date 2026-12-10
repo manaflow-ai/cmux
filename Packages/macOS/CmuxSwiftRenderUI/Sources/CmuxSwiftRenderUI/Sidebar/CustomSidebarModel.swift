@@ -98,7 +98,7 @@ public final class CustomSidebarModel {
             return
         }
         var renderState = dataContext
-        renderState["clock"] = SidebarClock.value(now: now, calendar: calendar)
+        renderState["clock"] = SwiftValue.sidebarClock(now: now, calendar: calendar)
         // Clock ticks re-evaluate the displayed source, not a rejected edit.
         let candidate = clockOnly ? (lastGoodSwiftSource ?? source) : source
         var result = await interpreter.renderWithDependencies(source: candidate, state: renderState)

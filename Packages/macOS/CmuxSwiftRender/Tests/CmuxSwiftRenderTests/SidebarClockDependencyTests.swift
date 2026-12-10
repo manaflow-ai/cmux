@@ -7,7 +7,7 @@ struct SidebarClockDependencyTests {
     @Test func clockSchemaIsIndependentOfWorkspaceState() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let value = SidebarClock.value(now: Date(timeIntervalSince1970: 3661), calendar: calendar)
+        let value = SwiftValue.sidebarClock(now: Date(timeIntervalSince1970: 3661), calendar: calendar)
         #expect(value == .object([
             "time": .string("01:01:01"), "hour": .int(1), "minute": .int(1),
             "second": .int(1), "weekday": .int(5), "epoch": .int(3661),

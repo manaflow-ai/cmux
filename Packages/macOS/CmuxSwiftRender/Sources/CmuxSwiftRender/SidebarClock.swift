@@ -1,8 +1,8 @@
 import Foundation
 
-/// Clock data is produced by the renderer without projecting workspace state.
-public enum SidebarClock {
-    public static func value(now: Date = Date(), calendar: Calendar = .current) -> SwiftValue {
+extension SwiftValue {
+    /// Clock data for a sidebar renderer, independent of workspace state.
+    public static func sidebarClock(now: Date = Date(), calendar: Calendar = .current) -> SwiftValue {
         let components = calendar.dateComponents([.hour, .minute, .second, .weekday], from: now)
         let hour = components.hour ?? 0
         let minute = components.minute ?? 0

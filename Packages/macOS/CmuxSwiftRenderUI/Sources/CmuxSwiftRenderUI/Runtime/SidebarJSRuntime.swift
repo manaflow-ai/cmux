@@ -282,7 +282,7 @@ public final class SidebarJSRuntime {
         context.evaluateScript(prelude, withSourceURL: URL(fileURLWithPath: "SidebarRuntime.js"))
         if let message = box.message { return message }
         var initialData = state
-        initialData["clock"] = SidebarClock.value()
+        initialData["clock"] = SwiftValue.sidebarClock()
         for (key, value) in initialData {
             guard let json = jsonString(value) else { continue }
             context.objectForKeyedSubscript("__setData")?.call(withArguments: [key, json])
