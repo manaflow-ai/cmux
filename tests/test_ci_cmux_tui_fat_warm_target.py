@@ -387,6 +387,15 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         self.assertNotEqual(self.pool_dir(RUNNER_NAME="cmux-runner-pool-e1c-0137-2"), str(self.disk))
         self.assertEqual(self.pool_dir(RUNNER_NAME="blacksmith-16vcpu-ubuntu-2404"), "")
 
+    def test_thin_pool_namespace_is_separate_from_the_historical_fat_tree(self) -> None:
+        thin = self.pool_dir(MACHINE_CHANNEL_WARM_POOL_NAMESPACE="thin")
+        self.assertEqual(
+            thin,
+            f"{self.tmp}/home/.cache/cmux-next-ci/cmux-tui-fat-warm/thin/"
+            "cmux-runner-pool-e1c-0137-3/aarch64-apple-darwin",
+        )
+        self.assertNotEqual(thin, str(self.disk))
+
     def test_an_owned_server_slot_is_a_pool_runner_by_its_job_done_hook(self) -> None:
         # Run 46640264235 (2026-12-01): the darwin leg on an owned server's pool-startup.sh slot that keeps
         # HOME, was not recognized by name and rebuilt every workspace crate (65 min).
@@ -554,6 +563,26 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         record = step("Record the warm target")
         self.assertIn("steps.pool-warm-darwin.outputs.disk", str(record["env"]["POOL_DISK"]))
         self.assertIn("${POOL_DISK:-", str(record["run"]))
+
+    def test_workflow_routes_linux_cross_legs_to_a_profile_isolated_pool_tree(self) -> None:
+        locate = step("Locate the pool warm target (Linux cross)")
+        cond = str(locate["if"])
+        self.assertIn("matrix.cross == true", cond)
+        self.assertIn("!matrix.darwin_on_linux", cond)
+        self.assertIn("pool-dir", str(locate["run"]))
+        self.assertIn("probe", str(locate["run"]))
+        self.assertIn("MACHINE_CHANNEL_WARM_POOL_NAMESPACE", str(locate["env"]))
+        key = str(step("Key the cargo build in R2")["if"])
+        self.assertIn("steps.pool-warm-target.outputs.hit != 'true'", key)
+        build = step("Build cmux-tui (Linux cross)")
+        self.assertIn("steps.pool-warm-target.outputs.disk", str(build["env"]["WARM_DISK"]))
+        self.assertIn("MACHINE_CHANNEL_WARM_SEED_EXACT", str(build["env"]))
+        self.assertIn('disk="$WARM_DISK"', str(build["run"]))
+        self.assertIn('restore "$disk"', str(build["run"]))
+        record = step("Record the warm target")
+        self.assertIn("steps.pool-warm-target.outputs.disk", str(record["env"]["POOL_DISK"]))
+        release = step("Release the pool warm target")
+        self.assertIn("steps.pool-warm-target.outputs.disk", str(release["env"]["POOL_DISK"]))
 
 
 if __name__ == "__main__":
