@@ -625,9 +625,10 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     func followGlassEdges() -> Bool {
         let content = fieldGlass.contentView
         var grow = ComposerOverGlassGrow()
-        // Without the presentations (not on screen, nothing committed yet) there is no grow to read: the
-        // views stay at rest.
-        if let root = layer.presentation(), let moving = content.layer.presentation(),
+        // Only the system's glass grows (the drawn surface lights and grows behind the views, not under
+        // them); and without the presentations (not on screen, nothing committed yet) there is no grow to
+        // read: the views stay at rest.
+        if fieldGlass.effect != nil, let root = layer.presentation(), let moving = content.layer.presentation(),
            let glass = fieldGlass.layer.presentation(), let laid = fieldLayoutFrame.layer.presentation() {
             let layout = ComposerGlassFollow.Edges(model: fieldLayoutFrame.frame, shown: laid.convert(laid.bounds, to: root))
             let text = ComposerGlassFollow.Edges(model: content.convert(content.bounds, to: self),

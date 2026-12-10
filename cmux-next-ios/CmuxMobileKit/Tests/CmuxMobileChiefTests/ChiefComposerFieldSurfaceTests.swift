@@ -194,19 +194,25 @@ struct ChiefComposerFieldSurfaceTests {
     }
 
     /// A composer laid out in a window of the test host's scene, its first frame committed, so its
-    /// layers have a presentation.
+    /// layers have a presentation. Light, so the field keeps the system's interactive glass (the one that
+    /// grows) on iOS 26 too.
     @MainActor
     private func committedComposer() throws -> (ConversationViewController, UIWindow, ConversationComposerView) {
         let controller = ConversationViewController(store: ConversationStore(backend: SurfaceQuietBackend()))
         let scene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: .zero)
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.overrideUserInterfaceStyle = .light
         window.rootViewController = controller
         window.isHidden = false
         controller.view.layoutIfNeeded()
         let composer = controller.composer
         composer.layoutIfNeeded()
         settle()
+        composer.updateFieldSurface()
+        composer.layoutIfNeeded()
+        settle()
+        try #require(composer.fieldGlass.effect != nil, "the field keeps the system's glass in light")
         try #require(composer.layer.presentation() != nil && composer.fieldGlass.contentView.layer.presentation() != nil,
                      "the composer's layers have a presentation")
         return (controller, window, composer)
@@ -280,10 +286,27 @@ struct ChiefComposerFieldSurfaceTests {
             composer.frame.size.height += 30
             composer.layoutIfNeeded()
         }
-        let laidOut = overGlass(composer)
         settle()
+        // Where the last layout put them (the controller's own layout in that frame may have put the
+        // composer back), the field and they still 30 pt in flight.
+        let laidOut = overGlass(composer)
         _ = composer.followGlassEdges()
         expectSame(overGlass(composer), laidOut, "grown, in a layout animation")
+    }
+
+    /// The drawn surface (iOS 26 over dark) grows behind the views over the field, not under them: with
+    /// the system's glass off, whatever its content shows, they stay where layout lays them.
+    @Test func theDrawnSurfaceLeavesTheViewsOverTheFieldAtRest() throws {
+        let (controller, window, composer) = try committedComposer()
+        defer { close(controller, window) }
+        let rest = overGlass(composer)
+        let effect = composer.fieldGlass.effect
+        composer.fieldGlass.effect = nil
+        defer { composer.fieldGlass.effect = effect }
+        grow(composer, by: 7.8)
+        settle()
+        #expect(!composer.followGlassEdges(), "the drawn surface's field never stands out to the follower")
+        #expect(overGlass(composer) == rest)
     }
 
     /// The glass's own layer grows (its bounds out 7.8 pt each side) while its content keeps its size and
@@ -315,8 +338,10 @@ struct ChiefComposerFieldSurfaceTests {
             composer.frame.size.height += 30
             composer.layoutIfNeeded()
         }
-        let laidOut = overGlass(composer)
         settle()
+        // Where the last layout put them (the controller's own layout in that frame may have put the
+        // composer back); the field is still 30 pt in flight.
+        let laidOut = overGlass(composer)
         let content = composer.fieldGlass.contentView
         let moving = try #require(content.layer.presentation()), root = try #require(composer.layer.presentation())
         let shownTop = moving.convert(moving.bounds, to: root).minY
@@ -343,8 +368,8 @@ struct ChiefComposerFieldSurfaceTests {
         settle()
         _ = composer.followGlassEdges()
         composer.removeAttachment(id: photo.id)
-        let laidOut = overGlass(composer)
         settle()
+        let laidOut = overGlass(composer)
         let content = composer.fieldGlass.contentView
         let moving = try #require(content.layer.presentation()), root = try #require(composer.layer.presentation())
         let label = composer.placeholder.layer
