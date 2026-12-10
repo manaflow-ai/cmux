@@ -22,7 +22,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use cmux_remote_protocol::{Lane, Service, TCP_TUNNEL_LOOPBACK_HOST, TCP_TUNNEL_LOOPBACK_PORT};
+use cmux_remote_protocol::{
+    Lane, Service, TCP_TUNNEL_LOOPBACK_HOST, TCP_TUNNEL_LOOPBACK_PORT, TCP_TUNNEL_REMOTE_EGRESS,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::{ServicesError, connect_owned_unix_socket, pump_stream};
@@ -80,6 +82,8 @@ pub(super) async fn serve(
 struct LoopbackOpen {
     host: String,
     port: u16,
+    /// The client declared `remote-egress-v1` ([`TCP_TUNNEL_REMOTE_EGRESS`]).
+    egress: bool,
 }
 
 /// The daemon connected the target; the socket now carries its bytes.
@@ -90,12 +94,18 @@ struct Spliced {
 
 impl LoopbackOpen {
     fn parse(metadata: &BTreeMap<String, String>) -> Result<Self, &'static str> {
-        if metadata
-            .keys()
-            .any(|key| key != TCP_TUNNEL_LOOPBACK_HOST && key != TCP_TUNNEL_LOOPBACK_PORT)
-        {
-            return Err("a loopback tunnel takes only loopback-host and loopback-port");
+        if metadata.keys().any(|key| {
+            key != TCP_TUNNEL_LOOPBACK_HOST
+                && key != TCP_TUNNEL_LOOPBACK_PORT
+                && key != TCP_TUNNEL_REMOTE_EGRESS
+        }) {
+            return Err("a loopback tunnel takes only loopback-host, loopback-port and remote-egress");
         }
+        let egress = match metadata.get(TCP_TUNNEL_REMOTE_EGRESS).map(String::as_str) {
+            None => false,
+            Some("1") => true,
+            Some(_) => return Err("remote-egress is \"1\" or absent"),
+        };
         let host = metadata
             .get(TCP_TUNNEL_LOOPBACK_HOST)
             .filter(|host| !host.is_empty() && host.len() <= MAX_HOST_BYTES)
@@ -106,7 +116,7 @@ impl LoopbackOpen {
             .and_then(|port| port.parse::<u16>().ok())
             .filter(|port| *port != 0)
             .ok_or("a loopback tunnel needs loopback-port")?;
-        Ok(Self { host, port })
+        Ok(Self { host, port, egress })
     }
 
     /// Stamps the grant's role, sends the splice line and reads the daemon's answer.
@@ -130,7 +140,7 @@ impl LoopbackOpen {
         }
         let line = serde_json::json!({
             "id": 1, "cmd": "loopback-splice", "host": self.host, "port": self.port,
-            "stream": stream,
+            "stream": stream, "egress": self.egress,
         });
         let answer = tokio::time::timeout(SPLICE_ANSWER_TIMEOUT, exchange(&mut socket, &line))
             .await

@@ -4,7 +4,7 @@
 //! The session host (`cmux-remote`, a TCP tunnel stream with `loopback-host` and
 //! `loopback-port` under `tunnel-resume-v1`) opens a Unix connection, stamps the
 //! grant's role as for `mux-control`, and sends one line:
-//! `{id, cmd:"loopback-splice", host, port, stream?}`. The daemon answers one line
+//! `{id, cmd:"loopback-splice", host, port, stream?, egress?}`. The daemon answers one line
 //! (`{id, ok:true, data:{address}}` or an error with the same `error_code`s as
 //! `loopback-open`), and on success the rest of the connection is the forwarded
 //! connection's bytes, both ways, with no framing: the session's tunnel lane
@@ -15,7 +15,10 @@
 //! policy, a literal loopback name or address (no DNS), the port rules, a slot, a
 //! connect within the same timeout whose peer is checked again, and one audit
 //! record per refusal and per finished connection in the same ring. The line is
-//! the opt-in, as `loopback-forward-v1` is for `loopback-open`.
+//! the opt-in, as `loopback-forward-v1` is for `loopback-open`. `egress: true` says the
+//! session's client declared `remote-egress-v1` as well (the session host relays that
+//! declaration, as it relays the client's `set-client-info` on `mux-control`): then a host that
+//! is not loopback goes through `remote-egress-v1`'s checks, as `loopback-open` sends it.
 //!
 //! Each step is its own type ([`Request`], [`Admitted`], [`Connected`]); each
 //! transition consumes it, so a socket is never spliced before the policy
@@ -31,8 +34,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    AuditRecord, ForwardTarget, LoopbackForwarder, LoopbackTarget, MAX_FRAME_BYTES, MAX_HOST_BYTES,
-    OpenError,
+    AuditRecord, ForwardTarget, LoopbackForwarder, MAX_FRAME_BYTES, MAX_HOST_BYTES, OpenError,
     classify_target, connect_target, now_ms,
 };
 use crate::mux::Mux;
@@ -52,6 +54,9 @@ struct Line {
     /// The session's tunnel stream id, for the audit record only.
     #[serde(default)]
     stream: u64,
+    /// The client declared `remote-egress-v1` (`loopback_forward_egress.rs`).
+    #[serde(default)]
+    egress: bool,
 }
 
 /// The splice's first line, when `line` is one.
@@ -106,7 +111,7 @@ struct Admitted<'a> {
     host: String,
     port: u16,
     stream: u64,
-    target: LoopbackTarget,
+    target: ForwardTarget,
     started: Instant,
 }
 
@@ -146,11 +151,16 @@ impl Request {
     /// `loopback-open`'s checks, in its order.
     fn admit(self, forwarder: &LoopbackForwarder, allowed: bool) -> Result<Admitted<'_>, Refused> {
         let Self { client, line } = self;
-        let Line { id, host, port, stream, .. } = line;
-        let host: String = host.chars().take(MAX_HOST_BYTES).collect();
+        let Line { id, host, port, stream, egress, .. } = line;
         let started = Instant::now();
         let policy = forwarder.policy.read().recover_poison().clone();
-        let target = classify_target(&host);
+        // The whole name decides, as for `loopback-open`; only the audit record is cut short.
+        let target = classify_target(&host).map(ForwardTarget::Loopback).or_else(|| {
+            (allowed && egress)
+                .then(|| super::egress::classify_egress_host(&host).map(ForwardTarget::RemoteEgress))
+                .flatten()
+        });
+        let host: String = host.chars().take(MAX_HOST_BYTES).collect();
         let refusal = if !allowed {
             Some(OpenError::NotEnabled)
         } else if !policy.enabled {
@@ -183,7 +193,7 @@ impl Request {
 
 impl<'a> Admitted<'a> {
     fn connect(self) -> Result<Connected<'a>, Refused> {
-        match connect_target(ForwardTarget::Loopback(self.target), self.port) {
+        match connect_target(self.target.clone(), self.port) {
             Ok((tcp, address)) => Ok(Connected { admitted: self, tcp, address }),
             Err(error) => Err(Refused {
                 id: self.id,

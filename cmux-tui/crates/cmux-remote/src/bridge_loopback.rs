@@ -22,7 +22,9 @@ use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 
 use base64::Engine;
 use bytes::Bytes;
-use cmux_remote_protocol::{Service, TCP_TUNNEL_LOOPBACK_HOST, TCP_TUNNEL_LOOPBACK_PORT};
+use cmux_remote_protocol::{
+    Service, TCP_TUNNEL_LOOPBACK_HOST, TCP_TUNNEL_LOOPBACK_PORT, TCP_TUNNEL_REMOTE_EGRESS,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, Notify, mpsc};
@@ -32,6 +34,9 @@ use super::BridgeError;
 use crate::service::{ServiceMultiplexer, ServiceStream};
 
 const CAPABILITY: &str = "loopback-forward-v1";
+/// The client may also forward to hosts that are not loopback (the daemon's
+/// `loopback_forward_egress.rs`); the session daemon decides each host, as for `loopback-open`.
+const EGRESS_CAPABILITY: &str = "remote-egress-v1";
 /// Largest decoded payload of one `loopback-data` line, both directions (the daemon's).
 const FRAME_BYTES: usize = 64 * 1024;
 /// Bytes the client may send before this bridge returns credit (the daemon's window).
@@ -174,6 +179,8 @@ pub(super) struct Splicer {
     shared: Arc<Shared>,
     tasks: JoinSet<()>,
     declared: bool,
+    /// The client declared [`EGRESS_CAPABILITY`] too.
+    egress: bool,
 }
 
 impl Splicer {
@@ -190,6 +197,7 @@ impl Splicer {
             shared: Arc::default(),
             tasks: JoinSet::new(),
             declared: false,
+            egress: false,
         })
     }
 
@@ -265,10 +273,14 @@ impl Splicer {
         if value.get("cmd").and_then(Value::as_str) != Some("set-client-info") {
             return;
         }
-        self.declared = value
-            .get("capabilities")
-            .and_then(Value::as_array)
-            .is_some_and(|list| list.iter().any(|entry| entry.as_str() == Some(CAPABILITY)));
+        let declares = |name: &str| {
+            value
+                .get("capabilities")
+                .and_then(Value::as_array)
+                .is_some_and(|list| list.iter().any(|entry| entry.as_str() == Some(name)))
+        };
+        self.declared = declares(CAPABILITY);
+        self.egress = declares(EGRESS_CAPABILITY);
     }
 
     fn send_upload(&self, stream: u64, upload: Upload) -> bool {
@@ -335,6 +347,7 @@ impl Splicer {
             id,
             host,
             port,
+            egress: self.egress,
             line,
         };
         self.tasks.spawn(pending.run(receiver));
@@ -365,6 +378,7 @@ struct PendingOpen {
     id: Option<Value>,
     host: String,
     port: u16,
+    egress: bool,
     /// The client's line, sent to the daemon instead when it has no splice.
     line: Vec<u8>,
 }
@@ -378,8 +392,8 @@ enum Refusal {
 
 impl PendingOpen {
     async fn run(self, uploads: mpsc::UnboundedReceiver<Upload>) {
-        let Self { forward, multiplexer, lines, id, host, port, line } = self;
-        match open_tunnel(&multiplexer, &host, port).await {
+        let Self { forward, multiplexer, lines, id, host, port, egress, line } = self;
+        match open_tunnel(&multiplexer, &host, port, egress).await {
             Ok((stream, address)) => {
                 // `tunnel`: this forward rides its own resumable tunnel stream (diagnostics).
                 let reply = json!({"id": id, "ok": true, "data": {
@@ -408,12 +422,16 @@ async fn open_tunnel(
     multiplexer: &Arc<ServiceMultiplexer>,
     host: &str,
     port: u16,
+    egress: bool,
 ) -> Result<(ServiceStream, String), Refusal> {
     let refused = |message: String| Refusal::Refused("loopback.refused".into(), message);
-    let metadata = BTreeMap::from([
+    let mut metadata = BTreeMap::from([
         (TCP_TUNNEL_LOOPBACK_HOST.to_owned(), host.to_owned()),
         (TCP_TUNNEL_LOOPBACK_PORT.to_owned(), port.to_string()),
     ]);
+    if egress {
+        metadata.insert(TCP_TUNNEL_REMOTE_EGRESS.to_owned(), "1".to_owned());
+    }
     let stream = multiplexer
         .open(Service::TcpTunnel, metadata)
         .await

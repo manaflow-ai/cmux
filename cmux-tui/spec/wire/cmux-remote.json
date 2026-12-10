@@ -307,7 +307,8 @@
     "tunnel-resume-v1": [
       "frame:flag/window=512",
       "param:tcp-tunnel#loopback-host",
-      "param:tcp-tunnel#loopback-port"
+      "param:tcp-tunnel#loopback-port",
+      "param:tcp-tunnel#remote-egress"
     ],
     "workspace-diff-v1": [
       "field:response.diff#data",

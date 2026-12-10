@@ -80,7 +80,12 @@ fn open_metadata(service: Service) -> &'static [&'static str] {
         Service::WorkspaceRpc => &["lane", "purpose"],
         Service::ProcessStream => &["process", "after", "reserve"],
         Service::TerminalBytes => &["terminal", TERMINAL_BYTES_VIEWER_SIZE_PRIORITY],
-        Service::TcpTunnel => &["route", TCP_TUNNEL_LOOPBACK_HOST, TCP_TUNNEL_LOOPBACK_PORT],
+        Service::TcpTunnel => &[
+            "route",
+            TCP_TUNNEL_LOOPBACK_HOST,
+            TCP_TUNNEL_LOOPBACK_PORT,
+            TCP_TUNNEL_REMOTE_EGRESS,
+        ],
         Service::LocalSocket => &["path"],
         Service::ComputerUse | Service::Acpmux => &[],
     }
@@ -142,6 +147,7 @@ fn generated_manifest() -> Manifest {
         format!("frame:flag/window={}", FrameFlags::WINDOW.bits()),
         format!("param:tcp-tunnel#{TCP_TUNNEL_LOOPBACK_HOST}"),
         format!("param:tcp-tunnel#{TCP_TUNNEL_LOOPBACK_PORT}"),
+        format!("param:tcp-tunnel#{TCP_TUNNEL_REMOTE_EGRESS}"),
     ] {
         owners.insert(name, TUNNEL_RESUME_V1.into());
     }

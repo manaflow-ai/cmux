@@ -49,6 +49,10 @@ pub const LINK_PROBE_V1: &str = "link-probe-v1";
 /// under the machine's loopback-forward policy (the browser's forwarded connections).
 pub const TCP_TUNNEL_LOOPBACK_HOST: &str = "loopback-host";
 pub const TCP_TUNNEL_LOOPBACK_PORT: &str = "loopback-port";
+/// `"1"` on a [`TCP_TUNNEL_LOOPBACK_HOST`] open whose local client declared `remote-egress-v1`:
+/// a host that is not loopback then goes through that capability's checks on the session
+/// daemon, as `loopback-open` sends it there.
+pub const TCP_TUNNEL_REMOTE_EGRESS: &str = "remote-egress";
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

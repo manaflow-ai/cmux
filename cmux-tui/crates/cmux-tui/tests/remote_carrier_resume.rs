@@ -53,10 +53,10 @@ use base64::Engine;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-const WAIT: Duration = Duration::from_secs(90);
+pub(crate) const WAIT: Duration = Duration::from_secs(90);
 /// The Mac's `LoopbackForwardClient.receiveWindow`.
-const MAC_WINDOW: usize = 256 * 1024;
-const LOOPBACK_CAPABILITY: &str = "loopback-forward-v1";
+pub(crate) const MAC_WINDOW: usize = 256 * 1024;
+pub(crate) const LOOPBACK_CAPABILITY: &str = "loopback-forward-v1";
 /// The repo's mock ACP agent (`acpmux/tests/fake_agent.py`).
 const FAKE_AGENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../acpmux/tests/fake_agent.py");
 /// RFC 6455's sample key and its accept value: the client always sends this key.
@@ -164,7 +164,7 @@ child.wait()
 "#;
 
 #[derive(Debug, Clone, Copy)]
-struct Link {
+pub(crate) struct Link {
     rtt_ms: u64,
     /// Bytes per second, each way.
     rate: u64,
@@ -193,7 +193,7 @@ struct Relay {
 /// (forwards on their own tunnel streams); `Old` turns it off on both (forwards as base64
 /// lines on mux-control), the baseline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mode {
+pub(crate) enum Mode {
     Old,
     New,
 }
@@ -209,7 +209,7 @@ impl Mode {
 
 /// One end's switches: `link-probe-v1` and `tunnel-resume-v1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Side {
+pub(crate) struct Side {
     probe: bool,
     tunnel: bool,
 }
@@ -224,13 +224,13 @@ impl Side {
 /// The client's and the host's switches. Both ends the same is what `Mode` says; a mixed pair
 /// stands in for an older peer on one end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Ends {
+pub(crate) struct Ends {
     client: Side,
     host: Side,
 }
 
 impl Ends {
-    fn both(mode: Mode) -> Self {
+    pub(crate) fn both(mode: Mode) -> Self {
         let side = Side { probe: true, tunnel: mode == Mode::New };
         Self { client: side, host: side }
     }
@@ -255,16 +255,16 @@ impl Ends {
     }
 }
 
-struct Remote {
+pub(crate) struct Remote {
     dir: PathBuf,
     session: String,
     connect: Child,
-    socket: PathBuf,
+    pub(crate) socket: PathBuf,
     pid_log: PathBuf,
 }
 
 impl Remote {
-    fn start(name: &str, lanes: &str, link: Link, ends: Ends) -> Self {
+    pub(crate) fn start(name: &str, lanes: &str, link: Link, ends: Ends) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let key = format!(
             "{}-{}-{}",
@@ -496,17 +496,17 @@ impl Drop for Remote {
 // ------------------------------------------------------------------ client --
 
 #[derive(Default)]
-struct LoopbackInbox {
+pub(crate) struct LoopbackInbox {
     data: VecDeque<(Instant, Vec<u8>)>,
     credit: usize,
     eof: bool,
-    closed: Option<String>,
+    pub(crate) closed: Option<String>,
 }
 
 #[derive(Default)]
-struct Inbox {
+pub(crate) struct Inbox {
     replies: HashMap<u64, Value>,
-    streams: HashMap<u64, LoopbackInbox>,
+    pub(crate) streams: HashMap<u64, LoopbackInbox>,
     outputs: Vec<(Instant, Vec<u8>)>,
     /// `agent-session-*` events, in arrival order.
     chat: Vec<Value>,
@@ -514,14 +514,14 @@ struct Inbox {
 }
 
 /// One app connection on the link's local socket; a reader thread files every line.
-struct Conn {
+pub(crate) struct Conn {
     stream: Mutex<UnixStream>,
     inbox: Arc<(Mutex<Inbox>, Condvar)>,
     next_id: AtomicU64,
 }
 
 impl Conn {
-    fn connect(socket: &Path) -> Arc<Self> {
+    pub(crate) fn connect(socket: &Path) -> Arc<Self> {
         let stream = UnixStream::connect(socket).unwrap();
         let inbox = Arc::new((Mutex::new(Inbox::default()), Condvar::new()));
         let reader = stream.try_clone().unwrap();
@@ -542,7 +542,7 @@ impl Conn {
         self.stream.lock().unwrap().write_all(text.as_bytes()).unwrap();
     }
 
-    fn wait<T>(
+    pub(crate) fn wait<T>(
         &self,
         limit: Duration,
         mut ready: impl FnMut(&mut Inbox) -> Option<T>,
@@ -563,14 +563,14 @@ impl Conn {
     }
 
     /// The whole reply, success or not.
-    fn call(&self, body: Value) -> Value {
+    pub(crate) fn call(&self, body: Value) -> Value {
         let shown = body.to_string();
         let id = self.submit(body);
         self.wait(WAIT, |inbox| inbox.replies.remove(&id))
             .unwrap_or_else(|| panic!("no reply to {shown}"))
     }
 
-    fn request(&self, body: Value) -> Value {
+    pub(crate) fn request(&self, body: Value) -> Value {
         let shown = body.to_string();
         let id = self.submit(body);
         let reply = self
@@ -580,12 +580,12 @@ impl Conn {
         reply["data"].clone()
     }
 
-    fn output_count(&self) -> usize {
+    pub(crate) fn output_count(&self) -> usize {
         self.inbox.0.lock().unwrap().outputs.len()
     }
 
     /// When an output at index `from` or later holds `needle`.
-    fn output_with(&self, from: usize, needle: &[u8], limit: Duration) -> Option<Instant> {
+    pub(crate) fn output_with(&self, from: usize, needle: &[u8], limit: Duration) -> Option<Instant> {
         self.wait(limit, |inbox| {
             inbox.outputs[from.min(inbox.outputs.len())..]
                 .iter()
@@ -659,13 +659,13 @@ fn count(haystack: &[u8], needle: &[u8]) -> usize {
 }
 
 /// One forwarded connection, as the Mac's `LoopbackStream` keeps it.
-struct Forward {
-    conn: Arc<Conn>,
-    id: u64,
-    send_credit: usize,
-    to_grant: usize,
+pub(crate) struct Forward {
+    pub(crate) conn: Arc<Conn>,
+    pub(crate) id: u64,
+    pub(crate) send_credit: usize,
+    pub(crate) to_grant: usize,
     /// The open reply said the forward rides its own tunnel stream.
-    tunnel: bool,
+    pub(crate) tunnel: bool,
 }
 
 impl Forward {
@@ -679,7 +679,7 @@ impl Forward {
         Self { conn: conn.clone(), id, send_credit, to_grant: 0, tunnel }
     }
 
-    fn write(&mut self, mut bytes: &[u8]) {
+    pub(crate) fn write(&mut self, mut bytes: &[u8]) {
         while !bytes.is_empty() {
             let id = self.id;
             let granted = self
@@ -701,7 +701,7 @@ impl Forward {
     }
 
     /// The next received chunks (credit returned as the Mac returns it); `None` at EOF or close.
-    fn read(&mut self, limit: Duration) -> Result<Vec<(Instant, Vec<u8>)>, String> {
+    pub(crate) fn read(&mut self, limit: Duration) -> Result<Vec<(Instant, Vec<u8>)>, String> {
         let id = self.id;
         let got = self.conn.wait(limit, |inbox| {
             let stream = inbox.streams.entry(id).or_default();
@@ -742,7 +742,7 @@ fn payload_chunk(state: &mut u64, out: &mut [u8]) {
     }
 }
 
-fn expected_digest(total: usize) -> [u8; 32] {
+pub(crate) fn expected_digest(total: usize) -> [u8; 32] {
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; 64 * 1024];
@@ -756,7 +756,7 @@ fn expected_digest(total: usize) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-fn read_head(socket: &mut TcpStream) -> String {
+pub(crate) fn read_head(socket: &mut TcpStream) -> String {
     let mut head = Vec::new();
     let mut byte = [0_u8; 1];
     while !head.ends_with(b"\r\n\r\n") {
@@ -769,8 +769,13 @@ fn read_head(socket: &mut TcpStream) -> String {
 }
 
 /// `GET /bytes/N`: N payload bytes, streamed, then close.
-fn http_server() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+pub(crate) fn http_server() -> u16 {
+    http_server_on("127.0.0.1")
+}
+
+/// [`http_server`] on `address` (`0.0.0.0`: every address of this machine).
+pub(crate) fn http_server_on(address: &str) -> u16 {
+    let listener = TcpListener::bind((address, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for socket in listener.incoming().flatten() {
@@ -1123,7 +1128,7 @@ fn percentile(samples: &mut [f64], q: f64) -> f64 {
 }
 
 /// A shell on the host behind a `READY>` prompt, attached in bytes mode.
-fn terminal(conn: &Arc<Conn>) -> u64 {
+pub(crate) fn terminal(conn: &Arc<Conn>) -> u64 {
     conn.request(json!({
         "cmd": "set-client-info", "name": "carrier-resume terminal", "kind": "terminal",
     }));
@@ -1143,7 +1148,7 @@ fn terminal(conn: &Arc<Conn>) -> u64 {
     surface
 }
 
-fn send_keys(conn: &Conn, surface: u64, keys: &[u8]) {
+pub(crate) fn send_keys(conn: &Conn, surface: u64, keys: &[u8]) {
     conn.submit(json!({"cmd": "send", "surface": surface, "bytes": b64().encode(keys)}));
 }
 
@@ -1510,7 +1515,7 @@ fn download_once(conn: &Arc<Conn>, id: u64, port: u16, total: usize) -> Result<(
     }
 }
 
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|window| window == needle)
 }
 
@@ -1523,7 +1528,7 @@ fn env_list(name: &str, default: &str) -> Vec<String> {
         .collect()
 }
 
-fn link(rtt_ms: u64) -> Link {
+pub(crate) fn link(rtt_ms: u64) -> Link {
     let rate = std::env::var("CMUX_CARRIER_RATE")
         .ok()
         .and_then(|value| value.parse().ok())
