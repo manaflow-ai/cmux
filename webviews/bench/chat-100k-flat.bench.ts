@@ -466,7 +466,12 @@ try {
 
     const server = await chromium.launchServer({
       headless: true,
-      args: ["--process-per-site", "--js-flags=--expose-gc"],
+      args: [
+        "--process-per-site",
+        "--js-flags=--expose-gc",
+        // AX_OFF=1: Chromium's renderer accessibility forced off, to tell its object cache (Window#DocumentCachedAccessibleObjects) from the page's own memory.
+        ...(process.env.AX_OFF === "1" ? ["--disable-renderer-accessibility"] : []),
+      ],
     });
     const root = server.process().pid!;
     const browser = await chromium.connect(server.wsEndpoint());
