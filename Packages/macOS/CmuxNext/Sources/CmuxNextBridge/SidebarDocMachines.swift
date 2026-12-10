@@ -61,7 +61,7 @@ public struct SidebarDocMachines {
             case .pinned, .custom: SidebarDocStore.pinnedSection // SidebarDocDrag answers .custom itself
             case .machine(let machine): self.machine(machine.rawValue)?.registryID.flatMap { store.shown?.machineSections[$0] }
             }
-        }, begin: { store.acceptance(dragging: $0) }, drop: { store.move($0, to: $1, title: SidebarDocStore.moveTitle) }, adoptRef: { id in
+        }, begin: { store.acceptance(dragging: $0) }, drop: { store.drop($0, to: $1, title: SidebarDocStore.moveTitle) }, adoptRef: { id in
             guard let (workspace, daemon) = Self.workspace(id: id.rawValue, in: stores), let ref = SidebarDocSections.ref(of: workspace, session: daemon.registryID) else { return nil }
             return ["session_id": ref.sessionID, "workspace_id": ref.workspaceID, "workspace_key": workspace.key?.rawValue ?? workspace.id]
         })
