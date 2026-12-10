@@ -123,6 +123,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         var pair: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw Failure.socket(errno) }
         _ = fcntl(pair[0], F_SETFD, FD_CLOEXEC)
+        Self.noSigPipe(pair[0])
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
@@ -158,6 +159,8 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
     private func attach(socket path: String) throws -> RemoteLayerHelperHandle {
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw Failure.socket(errno) }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        Self.noSigPipe(fd)
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
@@ -185,6 +188,12 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             throw Failure.notSameUser(path)
         }
         return RemoteLayerHelperHandle(fd: fd, pid: 0)
+    }
+
+    /// A write to a helper that has gone fails with EPIPE instead of killing cmux with SIGPIPE.
+    private static func noSigPipe(_ fd: Int32) {
+        var on: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
     }
 
     public func watchExit(of pid: pid_t, ended: @escaping @Sendable (RemoteLayerHelperExit) -> Void) {

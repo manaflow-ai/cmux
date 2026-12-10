@@ -1,7 +1,6 @@
 import AppKit
 import CmuxNextPages
 import CmuxNextRemoteLayerPane
-import Foundation
 
 extension InternalPageID {
     /// An any-content pane: a helper process's window in a pane (Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md).
@@ -12,9 +11,7 @@ extension RemoteLayerPaneView: InternalPageFocusing {
     var focusTarget: NSView { self }
 }
 
-/// Any-content page tabs, the app's side: where tabs open, close and retitle. The panes themselves are
-/// ``RemoteLayerPanes`` (CmuxNextRemoteLayerPane); a tab's route names its helper, so a reopened or relaunched tab
-/// shows the same helper, paused until the person starts it.
+/// Any-content page tabs, the App's side (where tabs open and retitle); the panes are ``RemoteLayerPanes``.
 final class RemoteLayerPageService: InternalPageProvider {
     private weak var services: AppServices?
     let panes = RemoteLayerPanes()
@@ -61,10 +58,4 @@ final class RemoteLayerPageService: InternalPageProvider {
         if focus { services.pages.reveal(key, in: pane) }
         return ["tab": key]
     }
-
-    func state(tab: String?) -> [String: Any] { panes.state(tab: tab) }
-
-    #if DEBUG
-    func debug(_ params: [String: Any]) -> [String: Any] { panes.debug(params) }
-    #endif
 }

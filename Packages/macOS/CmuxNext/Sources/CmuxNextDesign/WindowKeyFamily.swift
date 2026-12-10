@@ -18,6 +18,8 @@ final class WindowKeyFamily {
     private weak var window: NSWindow?
     private let environment: WindowKeyEnvironment
     private let views = NSHashTable<WindowMaterialView>.weakObjects()
+    /// Views told of each flip (``NSWindow/followKeyFamily(_:)``), held weakly.
+    private let followers = NSHashTable<AnyObject>.weakObjects()
     private var observers: [MainActorObservation] = []
     /// The keyboard left the window's family after the family held it.
     private(set) var isInactive = false
@@ -49,8 +51,21 @@ final class WindowKeyFamily {
     var onInactiveChange: (@MainActor (Bool) -> Void)? {
         didSet {
             if onInactiveChange != nil, observers.isEmpty { startObserving() }
-            if onInactiveChange == nil, views.allObjects.isEmpty, !keepsPageKeyLook { observers.removeAll() }
+            if onInactiveChange == nil, !hasReaders { observers.removeAll() }
         }
+    }
+
+    /// Someone besides the one watcher reads the state: a material view, a follower, or the page key look.
+    private var hasReaders: Bool { !views.allObjects.isEmpty || !followers.allObjects.isEmpty || keepsPageKeyLook }
+
+    func follow(_ follower: any KeyFamilyFollowing) {
+        followers.add(follower)
+        if observers.isEmpty { startObserving() }
+    }
+
+    func unfollow(_ follower: any KeyFamilyFollowing) {
+        followers.remove(follower)
+        if onInactiveChange == nil, !hasReaders { observers.removeAll() }
     }
 
     private static var key: UInt8 = 0
@@ -89,7 +104,7 @@ final class WindowKeyFamily {
     func remove(_ view: WindowMaterialView) {
         views.remove(view)
         // The last view left: no one reads the state, so no notice should cost a check.
-        if views.allObjects.isEmpty, onInactiveChange == nil, !keepsPageKeyLook { observers.removeAll() }
+        if onInactiveChange == nil, !hasReaders { observers.removeAll() }
     }
 
     private func startObserving() {
@@ -155,6 +170,7 @@ final class WindowKeyFamily {
             // eases then, so a reversal one pass later does not flash.
             self.forEachView { $0.updateInactiveTint(fades: !settled) }
             self.onInactiveChange?(inactive)
+            for follower in self.followers.allObjects { (follower as? any KeyFamilyFollowing)?.keyFamilyChanged(inactive: inactive) }
         }
     }
 

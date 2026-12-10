@@ -111,8 +111,6 @@ extension RemoteLayerPaneView {
     }
 }
 
-}
-
 /// A scroll event at a point of the window (one made from a CGEvent has none).
 private final class DebugLocatedEvent: NSEvent {
     private let base: NSEvent

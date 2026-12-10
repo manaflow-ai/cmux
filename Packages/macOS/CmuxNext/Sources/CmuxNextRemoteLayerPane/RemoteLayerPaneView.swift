@@ -33,7 +33,8 @@ public final class RemoteLayerPaneView: NSView {
     private var lastGeometry: RemoteLayerMessage.Geometry?
     private var lastAppearance: RemoteLayerMessage.Appearance?
     private var lastActive: Bool?
-    private var windowObservers: [NSObjectProtocol] = []
+    /// The window whose key look the pane follows (``KeyFamilyFollowing``).
+    private weak var followedWindow: NSWindow?
     private var tracking: NSTrackingArea?
 
     public override init(frame: NSRect) {
@@ -126,15 +127,20 @@ public final class RemoteLayerPaneView: NSView {
     /// `#rrggbb` (a theme color's description, without its alpha suffix).
     static func hex(_ color: ThemeRGB) -> String { String(color.description.prefix(7)) }
 
-    private var isActive: Bool { NSApp.isActive && window?.isKeyWindow == true }
+    private var isActive: Bool {
+        guard let window, NSApp.isActive else { return false }
+        return window.isKeyWindow || (window.isMainWindow && !window.keyFamilyLooksInactive)
+    }
 
+    /// Where the pane is on screen can change with no view callback (the window moved): it is read again before each
+    /// input event, since what the helper shows outside its pane (a menu, the input method's candidates) opens on input.
     func reportGeometry() {
         guard let geometry = currentGeometry(), geometry != lastGeometry else { return }
         lastGeometry = geometry
         session?.sendState(.geometry(geometry))
     }
 
-    private func reportActivation() {
+    func reportActivation() {
         let active = isActive
         guard active != lastActive else { return }
         lastActive = active
@@ -153,24 +159,21 @@ public final class RemoteLayerPaneView: NSView {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        windowObservers.forEach(NotificationCenter.default.removeObserver)
-        windowObservers = []
-        guard let window else { return }
-        let center = NotificationCenter.default
-        let geometry: (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.reportGeometry() } }
-        let activation: (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.reportActivation() } }
-        windowObservers = [
-            center.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: .main, using: geometry),
-            center.addObserver(forName: NSWindow.didChangeBackingPropertiesNotification, object: window, queue: .main, using: geometry),
-            center.addObserver(forName: NSWindow.didChangeScreenNotification, object: window, queue: .main, using: geometry),
-            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main, using: activation),
-            center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main, using: activation),
-            center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main, using: activation),
-            center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main, using: activation),
-        ]
+        if followedWindow !== window {
+            followedWindow?.unfollowKeyFamily(self)
+            window?.followKeyFamily(self)
+            followedWindow = window
+        }
+        guard window != nil else { return }
         reportGeometry()
         reportActivation()
         session?.sendHelloIfReady()
+    }
+
+    /// The window moved to a screen of another scale.
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        reportGeometry()
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -258,6 +261,11 @@ public final class RemoteLayerPaneView: NSView {
     static let noActions: [String: any CAAction] = [
         "position": NSNull(), "bounds": NSNull(), "sublayers": NSNull(), "contents": NSNull(), "hidden": NSNull(),
     ]
+}
+
+extension RemoteLayerPaneView: KeyFamilyFollowing {
+    /// The window gained or lost the keyboard (another window, another app): the helper draws active or inactive.
+    public func keyFamilyChanged(inactive: Bool) { reportActivation() }
 }
 
 extension RemoteLayerPaneView: PanePointerFollowing {

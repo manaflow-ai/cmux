@@ -201,6 +201,7 @@ public final class RemoteLayerPaneSession {
     @discardableResult
     func send(_ make: (UInt64) -> RemoteLayerMessage) -> Bool {
         guard let channel, helloSent else { return false }
+        view.reportGeometry()  // the window may have moved since the last event (RemoteLayerPaneView.reportGeometry)
         sentSeq += 1
         let message = make(sentSeq)
         guard channel.send(message) else { return false }

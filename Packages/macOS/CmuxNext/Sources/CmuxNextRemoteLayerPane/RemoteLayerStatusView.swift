@@ -31,20 +31,19 @@ final class RemoteLayerStatusView: NSView {
         card.translatesAutoresizingMaskIntoConstraints = false
         symbol.symbolConfiguration = .init(pointSize: TypeScale.title * 2, weight: .regular)
         spinner.translatesAutoresizingMaskIntoConstraints = false
-        title.font = Typography.system(size: TypeScale.title, weight: .semibold)
+        title.font = Typography.system(size: TypeScale.title, weight: TypeScale.emphasis)
         title.alignment = .center
         detail.font = Typography.system(size: TypeScale.detail)
         detail.textColor = .secondaryLabelColor
         detail.alignment = .center
         detail.preferredMaxLayoutWidth = 340
         primary.bezelStyle = .push
-        primary.keyEquivalent = "\r"
         primary.target = self
         primary.action = #selector(primaryPressed)
         for view in [symbol, spinner, title, detail, primary] as [NSView] { card.addArrangedSubview(view) }
         card.setCustomSpacing(14, after: detail)
         addSubview(card)
-        banner.font = Typography.system(size: TypeScale.caption, weight: .medium)
+        banner.font = Typography.system(size: TypeScale.caption, weight: TypeScale.emphasis)
         banner.textColor = .white
         banner.drawsBackground = true
         banner.backgroundColor = .systemRed.withAlphaComponent(0.85)
@@ -74,11 +73,9 @@ final class RemoteLayerStatusView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard !card.isHidden else { return }
-        let tokens = themeScope.tokens
         // Over a hung helper's last picture: dimmed, so it reads as not live. Elsewhere the pane's own background.
-        let background = NSColor(srgbRed: tokens.contentBackground.red, green: tokens.contentBackground.green,
-                                 blue: tokens.contentBackground.blue, alpha: dims ? 0.78 : 1)
-        background.setFill()
+        let background = themeScope.tokens.contentBackground.nsColor
+        (dims ? background.withAlphaComponent(0.78) : background).setFill()
         bounds.fill()
     }
 

@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 import CmuxRemoteLayerWire
 
 /// The pane's input, sent to the helper. cmux's key router has already taken every key bound to a cmux action, so
@@ -25,7 +26,7 @@ extension RemoteLayerPaneView {
     }
 
     public override func mouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
+        FocusRoute(.person, "a click in an any-content pane").moveKeyboard(in: window, to: self)
         mouse(event, .down, button: 0)
     }
 
@@ -33,7 +34,7 @@ extension RemoteLayerPaneView {
     public override func mouseDragged(with event: NSEvent) { mouse(event, .dragged, button: 0) }
 
     public override func rightMouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
+        FocusRoute(.person, "a right click in an any-content pane").moveKeyboard(in: window, to: self)
         mouse(event, .down, button: 1)
     }
 

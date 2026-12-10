@@ -125,6 +125,7 @@
     "CmuxNextRemoteBrowser": {"layer": "ui"},
     "CmuxNextRemoteViewSessions": {"layer": "ui", "mixes": ["service"]},
     "CmuxNextMacScreen": {"layer": "ui", "mixes": ["domain", "service"]},
+    "CmuxNextRemoteLayerPane": {"layer": "ui", "mixes": ["service"]},
     "CmuxNextFloating": {"layer": "ui"},
     "CmuxNextPopups": {"layer": "ui"},
     "CmuxNextAgentPermissions": {"layer": "ui"},
