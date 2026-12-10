@@ -183,7 +183,11 @@ async fn fanout_45_watchers_peer_rows() {
         let changed = json!({"sessionId": "peer-0-chat-0", "name": "chat-0", "harness": "claude",
             "cwd": "/work", "status": "running", "updatedAt": 1_000_000 + seq,
             "tools": [{"id": "tool", "description": "x".repeat(3300)}]});
-        let notice = PeerNotice::SessionChanged { session: changed, kind: "status".into(), seq };
+        let notice = PeerNotice::SessionChanged {
+            session: std::sync::Arc::new(changed),
+            kind: "status".into(),
+            seq,
+        };
         hub.peer_notices.send(("peer-0".into(), generation, notice)).await.unwrap();
     }
     heard(&mut clients, EVENTS).await;

@@ -1398,7 +1398,7 @@ fn the_hub_keeps_a_down_peers_records_and_pages_and_purges_drop_them() {
 
     // A purge on the peer drops it, and a page of it afterwards is not kept.
     let purged = PeerNotice::SessionChanged {
-        session: json!({"sessionId": "m1"}),
+        session: std::sync::Arc::new(json!({"sessionId": "m1"})),
         kind: "purged".into(),
         seq: 5,
     };
@@ -1426,7 +1426,11 @@ fn the_hub_keeps_a_down_peers_records_and_pages_and_purges_drop_them() {
     );
     hub.peer_snapshots.flush_now();
     assert!(path("m2").exists());
-    let changed = PeerNotice::SessionChanged { session: m2(43), kind: "created".into(), seq: 6 };
+    let changed = PeerNotice::SessionChanged {
+        session: std::sync::Arc::new(m2(43)),
+        kind: "created".into(),
+        seq: 6,
+    };
     hub.apply_peer_notice(PEER, peer.generation, changed);
     hub.peer_snapshots.flush_now();
     assert!(!path("m2").exists());
