@@ -33,27 +33,33 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
+      # No CI_INFRA_READ_TOKEN: cmux's public refs/heads/ci-infra/stable (cmux-infra cmux/publish_stable.py) carries
+      # every file of ci-stable's cmux/scripts/ci, same blob ids (2026-12-10: 1448 of 1448; only the infra-only
+      # tailnet-names-baseline.json is left out, and check_tailnet_names.py reads it only when present). Dropping the
+      # secret clears test_supplychain_security's "external credential with no environment" for every reader.
       - name: Fetch cmux-infra's cmux/scripts/ci at ci-stable (vars.CI_INFRA_PIN freezes it)
         id: fetch
         timeout-minutes: 3
         env:
-          CI_INFRA_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+          CMUX_GIT: https://github.com/${{ github.repository_owner }}/cmux.git
         run: |
-          ref=ci-stable
-          if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
-          [ -n "${CI_INFRA_TOKEN:-}" ] || { echo "::warning::no CI_INFRA_READ_TOKEN (a fork): jobs run cmux's own scripts/ci (RFD 0284)"; exit 0; }
           d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
-          git init -q && git remote add origin https://github.com/manaflow-ai/cmux-infra.git
-          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_INFRA_TOKEN" | base64 | tr -d '\n')"
-          git sparse-checkout set --no-cone /cmux/scripts/ci/
-          if timeout 120 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 60 git checkout -q FETCH_HEAD; then
-            echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
-            echo "cmux-infra $(git rev-parse --short=12 FETCH_HEAD) ($ref) cmux/scripts/ci: $(find cmux/scripts/ci -type f | wc -l) files"
+          git init -q && git remote add origin "$CMUX_GIT"
+          git sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha
+          if timeout 120 git fetch -q --depth 1 --filter=blob:none origin refs/heads/ci-infra/stable && timeout 60 git checkout -q FETCH_HEAD; then
+            stamp=$(cat .cmux-infra-sha 2>/dev/null || true)
+            if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]] && [ "$stamp" != "$CI_INFRA_PIN" ]; then
+              echo "::error::vars.CI_INFRA_PIN=$CI_INFRA_PIN but cmux's public ci-infra/stable is cmux-infra ${stamp:-unknown}: jobs run cmux's own scripts/ci (RFD 0284)"
+              exit 0
+            fi
+            rm -f scripts/ci/infra_overlay.py
+            mkdir -p cmux/scripts && mv scripts/ci cmux/scripts/ci
+            echo "ref=${stamp:-$(git rev-parse FETCH_HEAD)}" >> "$GITHUB_OUTPUT"
+            echo "cmux-infra ${stamp:0:12} (cmux ci-infra/stable $(git rev-parse --short=12 FETCH_HEAD)) cmux/scripts/ci: $(find cmux/scripts/ci -type f | wc -l) files"
           else
-            echo "::error::cmux-infra $ref fetch failed: jobs run cmux's own scripts/ci (RFD 0284)"
+            echo "::error::cmux's public ci-infra/stable fetch failed: jobs run cmux's own scripts/ci (RFD 0284)"
           fi
-          git config --unset-all http.https://github.com/.extraheader || true
       - name: Upload it for this run's jobs (one day)
         if: steps.fetch.outputs.ref != ''
         timeout-minutes: 3
