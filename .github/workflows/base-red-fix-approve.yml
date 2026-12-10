@@ -166,7 +166,7 @@ jobs:
       # its owner's to change, not this file's: a refused mint now ends the job with a warning that names the missing
       # permission and lists the pull requests left unapproved, and approves nothing; any other step still fails red.
       - name: Mint the autofix App token
-        id: app-token
+        id: cmux-bot-token
         continue-on-error: true
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
@@ -177,8 +177,17 @@ jobs:
           permission-issues: write
           permission-pull-requests: write
 
+      # The App's spend line (scripts/ci/app_spend_mark.py), which HQ's spend publisher sums.
+      - name: Read the cmux-bot budget before the pass
+        id: app-spend
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 scripts/ci/app_spend_mark.py start base-red-fix-approve/approve
+
       - name: Say why nothing was approved
-        if: steps.app-token.outcome != 'success'
+        if: steps.cmux-bot-token.outcome != 'success'
         env:
           VERDICTS: ${{ needs.judge.outputs.verdicts }}
         run: |
@@ -189,9 +198,9 @@ jobs:
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Approve, or retract
-        if: steps.app-token.outcome == 'success'
+        if: steps.cmux-bot-token.outcome == 'success'
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
           VERDICTS: ${{ needs.judge.outputs.verdicts }}
           APP: cmux-bot[bot]
           LABEL: base-red-auto-approved
@@ -220,3 +229,11 @@ jobs:
               echo "#$n: approval retracted at ${head:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
             fi
           done
+
+      - name: Print the cmux-bot spend of the pass
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 scripts/ci/app_spend_mark.py end base-red-fix-approve/approve

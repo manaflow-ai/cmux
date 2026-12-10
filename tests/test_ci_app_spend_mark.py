@@ -153,6 +153,7 @@ class Workflows(unittest.TestCase):
         ("cmux-next-ios-verify-auto.yml", "resume", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("nightly.yml", "promote-nightly-next", "scripts/ci/app_spend_mark.py", None),
         ("cmux-next-tip-swift-suite-dispatch.yml", "dispatch", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
+        ("base-red-fix-approve.yml", "approve", "scripts/ci/app_spend_mark.py", None),
     ]
 
     # Jobs that mint cmux-bot and do not yet print their spend. This list only shrinks: a new minting job is marked
