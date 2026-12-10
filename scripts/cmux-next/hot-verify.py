@@ -254,6 +254,24 @@ def why_failed(output: str, most: int = 300) -> str:
     return " | ".join(reversed(kept))[:most] if kept else text[-most:]
 
 
+def hot_apply_why(done: subprocess.CompletedProcess, most: int = 400) -> str:
+    """Why a hot-apply.py run failed: the `error` of the receipt it prints as stdout's last line (with any part
+    its rollback could not put back), else why_failed of its output. hot-apply prints only its phase timings on
+    stderr, so `why_failed(stderr or stdout)` kept just "hot-apply: apply 39.8 s: fetch 32.2, ..." and hid the
+    reason: cmux#77484's two looks (2026-12-09) failed on the rust part with nothing else said."""
+    receipt: dict = {}
+    with contextlib.suppress(ValueError, IndexError):
+        receipt = json.loads((done.stdout or "").strip().splitlines()[-1])
+    said = str(receipt.get("error") or "").strip() if isinstance(receipt, dict) else ""
+    if said:
+        stuck = [part for part, step in (receipt.get("rollback") or {}).items()
+                 if isinstance(step, dict) and not step.get("ok")]
+        if stuck:
+            said += f" (rollback left {', '.join(stuck)} not put back)"
+        return said[:most]
+    return why_failed(done.stderr or done.stdout, most) or f"exited {done.returncode} and printed nothing"
+
+
 def why_exited(done: subprocess.CompletedProcess, most: int = 300) -> str:
     """Why a step failed, never empty: its own words (why_failed of stderr, else stdout), else its exit status and
     that it printed nothing (an empty "web-overlay.sh server --local:" said nothing at all, 2026-11-22)."""
@@ -1935,10 +1953,10 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-def fetch_json(url: str) -> dict | None:
+def fetch_json(url: str, timeout: float = 60) -> dict | None:
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cmux-hot-verify"}),
-                                    timeout=60) as answer:
+                                    timeout=timeout) as answer:
             data = json.loads(answer.read())
     except (urllib.error.URLError, OSError, ValueError):
         return None
@@ -2184,12 +2202,42 @@ def tree_source_key(tree: Path, script: Path) -> str | None:
     return key
 
 
+# How long the head's published key may take to answer before the tree is hashed instead.
+HEAD_KEY_SECONDS = 3
+
+
+def head_web_key(tree: Path) -> str | None:
+    """The web source key CI published for TREE's HEAD commit (cmux-next-web-bundle-publish.yml writes
+    head/<sha>.json after it publishes a pushed commit's bundles), in one bounded fetch, when TREE is that commit
+    with no edit (clean_tree_identity) and no toolchain override; else None. web-bundle-key.py --source took 6 s
+    and 11 s for two landed feat-cmux-next commits on a Mac (2026-12-07), against the 5 s a dev build has
+    end to end (goal team-dev-build-is-swap)."""
+    if os.environ.get("CMUX_WEB_BUN_VERSION") or os.environ.get("CMUX_WEB_NODE_VERSION"):
+        return None
+    if clean_tree_identity(tree) is None:
+        return None
+    try:
+        head = git(tree, "rev-parse", "--verify", "HEAD^{commit}")
+    except (Usage, LookError, OSError, subprocess.SubprocessError):
+        return None
+    if not SHA.fullmatch(head):
+        return None
+    value = fetch_json(f"{WEB_BASE}/head/{head}.json", timeout=HEAD_KEY_SECONDS)
+    key = str((value or {}).get("key"))
+    return key if (value or {}).get("head") == head and re.fullmatch(r"[0-9a-f]{64}", key) else None
+
+
 def tree_web_key(tree: Path) -> str | None:
     """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
-    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None."""
+    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None.
+    A clean checkout of a commit CI published reads its key from head/<sha>.json instead (head_web_key): that
+    pointer is written only after the bundles are."""
     script = tree / "scripts/cmux-next/web-bundle-key.py"
     if not script.is_file():
         return None
+    published = head_web_key(tree)
+    if published:
+        return published
     key = tree_source_key(tree, script)
     if key is None:
         return None
@@ -2350,8 +2398,7 @@ def apply_ffi_baseline(rules: Path, planned: dict, side: Side) -> dict:
     env = {**os.environ, "CMUX_HOT_APPLY_STATE_DIR": str(side.dir() / "hot-apply")}
     done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
-        raise LookError(f"hot-apply.py apply --parts ffi exited {done.returncode}: "
-                        f"{why_failed(done.stderr or done.stdout, 400)}")
+        raise LookError(f"hot-apply.py apply --parts ffi exited {done.returncode}: {hot_apply_why(done)}")
     receipt = {}
     with contextlib.suppress(ValueError, IndexError):
         receipt = json.loads(done.stdout.strip().splitlines()[-1])
@@ -2497,8 +2544,7 @@ def run_hot_apply_rust(argv: list[str], side: Side, how: str) -> dict:
     env = {**os.environ, "CMUX_HOT_APPLY_STATE_DIR": str(side.dir() / "hot-apply")}
     done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
-        raise LookError(f"hot-apply.py apply --parts rust exited {done.returncode}: "
-                        f"{why_failed(done.stderr or done.stdout, 400)}")
+        raise LookError(f"hot-apply.py apply --parts rust exited {done.returncode}: {hot_apply_why(done)}")
     receipt = {}
     with contextlib.suppress(ValueError, IndexError):
         receipt = json.loads(done.stdout.strip().splitlines()[-1])
@@ -3475,6 +3521,23 @@ def bundled_resource(path: str) -> bool:
             and not parts[-1].endswith(RESOURCE_NOT_DATA))
 
 
+# The source trees of the helpers the app's Xcode project builds from source and bundles (Native/DiffSidecar,
+# Native/OptChat: $(SRCROOT) inputs, hot-apply.py bundled_inputs, so the plan names them under `Swift, resources or
+# manifests`).
+HELPER_SOURCE_ROOTS = ("Native/",)
+
+
+def helper_source(path: str) -> bool:
+    """Whether PATH is source a bundled helper is built from (Native/...), which the head's complete fleet app builds
+    and bundles. cmux#78616 changed only Native/OptChat/optchat-chief/inspector/index.html (the page optchat-chief
+    serves): its plan named `Swift, resources or manifests` with no .swift path, so no look was built, `--record`
+    exited 3, and cmux/ui-proof held a base-red fix pending with no way to pass. Configuration and scripts
+    (RESOURCE_NOT_DATA) stay a build, as under Resources/."""
+    name = path.rsplit("/", 1)[-1]
+    return (path.startswith(HELPER_SOURCE_ROOTS) and not name.startswith(".")
+            and not name.endswith(RESOURCE_NOT_DATA))
+
+
 # Build reasons the head's complete fleet app answers whatever their paths: the fleet's cmux build
 # (cmuxterm-hq build-fleet/recipes/cmux-build.sh) builds the exact head, its web bundles too, and its app FFI from
 # source whenever the head's FFI sources differ from the pinned release (recipes/app-ffi-source.py), so the app
@@ -3494,7 +3557,7 @@ def can_build_swift_app(planned: dict) -> bool:
     (build_swift_app), not layers swapped into NIGHTLY's copy.
 
     It carries the head's Swift, package manifests, strings, the data files it bundles from Resources/
-    (bundled_resource), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
+    (bundled_resource), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
     (FLEET_APP_REASONS). Info.plist, entitlements and scripts under Resources/ change what the app is (cmux#63968) and
     unrelated history has no NIGHTLY before: those remain an explicit build-required result.
     """
@@ -3510,7 +3573,7 @@ def can_build_swift_app(planned: dict) -> bool:
     # A Swift change that also adds or edits a crate a bundled helper uses (cmux#38466: a new cmux-conductor-import
     # crate, so Cargo.lock) planned that reason beside Swift and was refused a build, so it could get no look.
     return all(paths and all(True if reason in FLEET_APP_REASONS else copy(path) if reason == "strings"
-                             else (swift(path) or bundled_resource(path) or manifest(path)
+                             else (swift(path) or bundled_resource(path) or helper_source(path) or manifest(path)
                                    or web_bundle_output(path))
                              for path in paths)
                for reason, paths in build.items())

@@ -19,6 +19,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import types
 import unittest
 import unittest.mock
 import urllib.error
@@ -157,8 +159,12 @@ class WrapperTests(unittest.TestCase):
         golden = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(golden)
         sha = "a" * 40
+        # Patch only nightly_golden's time, not the shared module: subprocess.run(timeout=...) polls the
+        # child with time.sleep, and a global patch counted those polls (run 48440061079: 1374 calls).
+        nap = unittest.mock.Mock()
+        own_time = types.SimpleNamespace(**{**vars(time), "sleep": nap})
         with unittest.mock.patch.dict(os.environ, env, clear=True), \
-                unittest.mock.patch.object(golden.time, "sleep") as nap, \
+                unittest.mock.patch.object(golden, "time", own_time), \
                 unittest.mock.patch.object(golden, "move_golden", return_value=True) as move:
             self.assertEqual(golden.record("o/r", sha, "success", "", "https://example.com/run"), 0)
         nap.assert_called_once_with(121)
