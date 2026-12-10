@@ -1986,6 +1986,26 @@ class RootRunners(unittest.TestCase):
         self.assertIn("10 gui runners, more than the 4 machines",
                       pool.slot_problems('{"std": 4, "gui-std": 10}', PR_XCODE)[0])
 
+    def test_gui_jobs_take_mac_gui_while_an_office_runner_carries_it(self):
+        """2026-12-09: all 5 runners of glaeda-gui-std-xcode-27.2 held, 7 GUI jobs queued 36 min, 9 mac-gui online."""
+        gui = GUI_MINI
+        rooted = pool.Choice(MINI, PR_XCODE, "", LARGE, 5, root_runner=ROOT_MINI, root_budget=3)
+        self.assertEqual(pool.gui_runner(rooted, {MINI: 50, ROOT_MINI: 19, gui: 10, "mac-gui": 9}), "mac-gui")
+        self.assertEqual(pool.gui_runner(rooted, {MINI: 50, ROOT_MINI: 19, "mac-gui": 9}), "mac-gui")
+        # None online on mac-gui: the versioned label as before; no root runner or a Blacksmith pick: none.
+        self.assertEqual(pool.gui_runner(rooted, {MINI: 50, ROOT_MINI: 19, gui: 10}), gui)
+        self.assertEqual(pool.gui_runner(pool.Choice(MINI, PR_XCODE, "", LARGE, 5), {MINI: 50, "mac-gui": 9}), "")
+        self.assertEqual(pool.gui_runner(pool.Choice(LARGE, "", ""), {MINI: 50, "mac-gui": 9}), "")
+        # The live read counts mac-gui on office runners only; an AWS runner carrying it adds no office capacity.
+        office = {"status": "online", "busy": True, "labels": [{"name": "mac-gui"}, {"name": "glaeda-gui-light-xcode-26.6"}]}
+        aws = {"status": "online", "busy": False, "labels": [{"name": "mac-gui"}, {"name": "glaeda-aws-gui-std-xcode-26.6"}]}
+        held = {"status": "offline", "busy": False, "labels": [{"name": gui}, {"name": "mac-gui"}]}
+        routed = pool.routing_slots("{}", PR_XCODE, [office, aws, held])
+        self.assertEqual(routed.get("mac-gui"), 1)
+        self.assertNotIn(gui, routed)
+        self.assertEqual(pool.gui_runner(rooted, routed), "mac-gui")
+        self.assertEqual(pool.routing_slots("{}", PR_XCODE, [aws, held]).get("mac-gui", 0), 0)
+
     def test_no_root_count_keeps_the_pool_label(self):
         choice = owned_choice(fleet(busy=0), jobs=4, root_jobs=2)
         self.assertEqual((choice.runner, choice.root_runner), (MINI, ""))
@@ -4523,7 +4543,9 @@ class IrohReleaseGateWiring(unittest.TestCase):
                                          f"{self.BLACKSMITH}) }}}}")
         self.assertEqual(job["env"]["CMUX_CI_XCODE_APP"],
                          "${{ github.run_attempt == 1 && needs.runner.outputs.label != '' && "
-                         "vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15 }}")
+                         "vars.CMUX_CI_XCODE_APP_PR || '' }}")
+        # Off the owned pick, select-ci-xcode.sh takes the pin for the macOS the runner booted:
+        # vars.MACOS_RUNNER_15 may name a pool on any macOS (test_ci_macos_version_routing.py).
         names = [step.get("name") for step in job["steps"]]
         self.assertLess(names.index("Take this Mac's gui token"), names.index("Run deterministic version-skew gate"))
 
@@ -4646,7 +4668,8 @@ class IOSWiring(unittest.TestCase):
         self.assertEqual(seed["runs-on"],
                          "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
                          "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
-                         "'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}")
+                         "'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || "
+                         "'nscloud-ubuntu-24.04-amd64-4x16' }}")  # owned_linux_spill.rung(): a re-run spills to Namespace
         self.assertEqual(seed["environment"], "${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || '' }}")
         self.assertEqual(seed["needs"], ["ios-simulator-build"])
         # As the step ran: only after a successful build, only on a main seed_cache run.

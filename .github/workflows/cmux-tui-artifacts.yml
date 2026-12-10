@@ -108,8 +108,9 @@ jobs:
     # main-push or manual dispatch.
     if: github.event_name != 'pull_request'
     needs: build
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
-    timeout-minutes: 15
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    # 15 minutes of work plus at most 45 waiting for the API budget before an attestation retry.
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
@@ -382,10 +383,18 @@ jobs:
             --machine-manifest \
             --artifact-directory assets/chatmux-relay
 
+      # The attestation write shares the installation's hourly API budget: a
+      # main run (2026-12-08) built every binary and then lost the publish to
+      # "API rate limit exceeded for installation" on its one try. A refused write
+      # did nothing on GitHub's side, so it is tried again once the budget is
+      # back (gh_budget_wait.sh --reserve), three tries in all, as the
+      # feat-cmux-next lane does. The last try is not continue-on-error, so no
+      # binary is published without provenance.
       - name: Attest raw binary subjects
         id: attest_subjects
+        continue-on-error: true
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
-        with:
+        with: &attest-subjects
           subject-path: |
             assets/cmux-tui/cmux-tui-*
             assets/cmux-tui/manifest.json
@@ -397,6 +406,37 @@ jobs:
           # These are file subjects, not OCI images. No artifact-metadata
           # storage records are created for this R2 publication.
           push-to-registry: false
+
+      - name: Wait for the API budget before attestation try 2
+        if: steps.attest_subjects.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: "2700"
+        run: |
+          bash scripts/ci/gh_budget_wait.sh --reserve 200
+          sleep 60
+
+      - name: Attest raw binary subjects (try 2)
+        id: attest_subjects_2
+        if: steps.attest_subjects.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with: *attest-subjects
+
+      - name: Wait for the API budget before attestation try 3
+        if: steps.attest_subjects_2.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: "2700"
+        run: |
+          bash scripts/ci/gh_budget_wait.sh --reserve 200
+          sleep 120
+
+      - name: Attest raw binary subjects (last try)
+        id: attest_subjects_3
+        if: steps.attest_subjects_2.outcome == 'failure'
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with: *attest-subjects
 
       # The installer (scripts/install-cmux-tui-client.sh) verifies the manifest offline from this bundle before it
       # asks GitHub's attestations API, so a spent installation quota cannot hold a nightly leg (classic nightly
@@ -410,9 +450,17 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-          BUNDLE: ${{ steps.attest_subjects.outputs.bundle-path }}
+          # A failed try still sets bundle-path, to a file it never wrote: take
+          # the first written one.
+          BUNDLE_1: ${{ steps.attest_subjects.outputs.bundle-path }}
+          BUNDLE_2: ${{ steps.attest_subjects_2.outputs.bundle-path }}
+          BUNDLE_3: ${{ steps.attest_subjects_3.outputs.bundle-path }}
         run: |
           set -euo pipefail
+          BUNDLE=""
+          for b in "$BUNDLE_1" "$BUNDLE_2" "$BUNDLE_3"; do
+            if [[ -n "$b" && -s "$b" ]]; then BUNDLE="$b"; break; fi
+          done
           [[ -s "$BUNDLE" ]] || { echo "::warning title=no attestation bundle::the attest step gave no bundle; installers use the attestations API"; exit 0; }
           digest="$(sha256sum assets/cmux-tui/manifest.json | awk '{print $1}')"
           # A rerun re-signs, so its bundle's bytes differ from the published one; any valid

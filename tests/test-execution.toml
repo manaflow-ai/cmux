@@ -11,6 +11,10 @@
 version = 1
 
 [[test]]
+path = "tests/test_swift_typecheck_guard.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cli_new_window_name.py"
 lane = "macos-cli-no-socket"
 requirements = ["cmux-cli"]
@@ -968,6 +972,10 @@ path = "tests/test_cloud_probe_team_grant.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_phone_sim_rig_grant.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cloud_vm_skill_coverage.py"
 lane = "linux-guard"
 
@@ -1062,6 +1070,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_testflight_external_distribution.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_asc_assign_internal_group_retry.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1981,7 +1993,15 @@ path = "tests/test_ci_runner_set.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_web_ota_pq_key_wired.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_linux_runs_on_no_variable.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_runner_vocabulary.py"
 lane = "linux-guard"
 
 [[test]]
@@ -2410,6 +2430,10 @@ path = "tests/test_ci_fix_cause_labels_start_no_jobs.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_nightly_label_nightly_only.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fleet_rule_lints.py"
 lane = "linux-guard"
 
@@ -2493,6 +2517,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_rust_cache_runner_cargo_home.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_cache_saves_only_built_output.py"
 lane = "linux-guard"
 
 [[test]]
@@ -2717,5 +2745,37 @@ path = "tests/test_sparse_sibling_import_lint.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_base_red_fix_qualifier.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_gate_job_names.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_owned_linux_spill.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_apt_ensure.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cla_guard_lander_successor.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_no_provider_named_runs_on.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_shell_parses_on_macos_bash.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_macos_version_routing.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_netem_route_owned.py"
 lane = "linux-guard"

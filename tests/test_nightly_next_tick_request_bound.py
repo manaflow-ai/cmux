@@ -38,6 +38,13 @@ case "$(cat "$BEHAVIOR/$sha" 2>/dev/null)" in
   hang) sleep 60 ;;
   slow) sleep 1.2; echo "not promoting ${sha:0:12}: the nightly cannot resolve a published cmux-tui tree for it yet" ;;
   request) echo "requested nightly-next promotion of ${sha:0:12}" ;;
+  golden-covered)
+    echo "golden tree: ${PROMOTED_SHA:0:12} is already on nightly-next; not asking"
+    echo "not promoting ${sha:0:12}: the nightly cannot resolve a published cmux-tui tree for it yet" ;;
+  other-covered) echo "not requesting ${PROMOTED_SHA:0:12}: it is already on nightly-next (${PROMOTED_SHA:0:12})" ;;
+  covered) echo "not requesting ${sha:0:12}: it is already on nightly-next (${PROMOTED_SHA:0:12})" ;;
+  app-unchanged)
+    echo "not requesting ${sha:0:12}: nothing that reaches the app changed since the published ${PROMOTED_SHA:0:12} (docs only), so its app is already on nightly-next" ;;
   broken) echo "boom" >&2; exit 3 ;;
   *) echo "not promoting ${sha:0:12}: the nightly cannot resolve a published cmux-tui tree for it yet" ;;
 esac
@@ -138,6 +145,27 @@ class RequestWalkBoundTests(unittest.TestCase):
         git = ["git", "-C", str(self.repo)]
         subprocess.run([*git, "remote", "add", "origin", str(remote)], check=True)
         subprocess.run([*git, "push", "-q", "origin", f"{self.shas[-1]}:refs/heads/nightly-next"], check=True)
+
+    def test_an_already_published_other_commit_does_not_cover_this_candidate(self) -> None:
+        self.promote_oldest()
+        for kind in ("golden-covered", "other-covered"):
+            with self.subTest(kind=kind):
+                self.behave(kind, "request")
+                result, _ = self.run_step(
+                    PROMOTED_SHA=self.shas[-1], GITHUB_OUTPUT=str(self.tmp / "github-output")
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"requested nightly-next promotion of {self.shas[1][:12]}", result.stdout)
+
+    def test_this_candidate_can_still_cover_its_ancestors(self) -> None:
+        self.promote_oldest()
+        for kind in ("covered", "app-unchanged"):
+            with self.subTest(kind=kind):
+                self.behave(kind, "request")
+                result, _ = self.run_step(PROMOTED_SHA=self.shas[-1])
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"({self.shas[0][:12]} answered in ", result.stdout)
+                self.assertNotIn(f"({self.shas[1][:12]} answered in ", result.stdout)
 
     def test_a_stalled_train_is_an_error_in_the_first_minute_of_the_tick(self) -> None:
         # 2026-11-29: nightly-next sat 3 h while every green tick was a silent no-op (the walk's own

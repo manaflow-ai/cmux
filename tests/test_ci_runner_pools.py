@@ -330,7 +330,7 @@ class Declared(unittest.TestCase):
         self.assertNotIn("CI_SIDE_LANE_RUNNER", rescue["runs-on"])
         # The reserved queue one-job JIT label its switches resolved to, written out (2026-11-24).
         self.assertEqual(rescue["runs-on"],
-                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-queue-jit-x64' }}")
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate-queue' }}")
         self.assertIn("ephemeral-required", path.read_text())
         self.assertEqual(rescue["steps"][0]["with"]["ref"], "refs/heads/main")
         self.assertTrue((ROOT / "scripts/ci/hosted_light_rescue.py").is_file())
@@ -1115,7 +1115,7 @@ class HostedOverrideRetired(unittest.TestCase):
         value = {"linux": "blacksmith-4vcpu-ubuntu-2404"}
         self.assertEqual(runner_pools.mirror_writes(value, {"LINUX_RUNNER": "ubuntu-24.04"}, record=None),
                          [("LINUX_RUNNER", "blacksmith-4vcpu-ubuntu-2404")])
-        self.assertEqual(runner_pools.mirror_writes(value, {"LINUX_RUNNER": "cmux-gcp-lane-x64"}, record=None), [])
+        self.assertEqual(runner_pools.mirror_writes(value, {"LINUX_RUNNER": "cmux-need-hq-m"}, record=None), [])
 
     def test_the_watch_and_the_check_pass_the_variable(self) -> None:
         # Passed so a stale value is reported, never to route on it.
@@ -1194,8 +1194,9 @@ class Main(BlacksmithFailover, unittest.TestCase):
                                            now=now), 0)
         value = json.loads(switch.writes[0][1])
         self.assertEqual(value["linux_16"], "cmux-linux-16vcpu")
-        # linux_32 is [32, 16] vCPU, both stalled: it moves to the live tier label of the same size (RFD 0106).
-        self.assertEqual(value["linux_32"], "cmux-linux-32vcpu")
+        # linux_32 is [32, 16] vCPU, both stalled: it moves to the live 16 vCPU tier label. cmux-linux-32vcpu left
+        # its members on 2026-12-09: no runner carried it and a job waited 252 min on it (RFD 0106, RFD 0185).
+        self.assertEqual(value["linux_32"], "cmux-linux-16vcpu")
         self.assertIn("blacksmith-32vcpu-ubuntu-2404", value["_dead"])
         # linux is [4, 16] vCPU, both stalled: it moves to the live tier label of its first size, inside its members.
         self.assertEqual(value["linux"], "cmux-linux-4vcpu")
@@ -1206,7 +1207,7 @@ class Main(BlacksmithFailover, unittest.TestCase):
                                            switch=again, now=now + dt.timedelta(minutes=1)), 0)
         kept = json.loads(dict(again.writes).get("RUNNER_POOLS", switch.writes[0][1]))
         self.assertEqual((kept["linux_16"], kept["linux_32"]),
-                         ("cmux-linux-16vcpu", "cmux-linux-32vcpu"))
+                         ("cmux-linux-16vcpu", "cmux-linux-16vcpu"))
         self.assertEqual(runner_pools.main(["--check"], {"RUNNER_POOLS": switch.writes[0][1],
                                                          "LINUX_RUNNER": value["linux"]}), 0)
 
@@ -1355,7 +1356,7 @@ class Main(BlacksmithFailover, unittest.TestCase):
         steps = [step for job in workflow["jobs"].values() for step in job.get("steps", [])]
         declaration = next(step for step in steps if step.get("id") == "declaration")
         check = next(step for step in steps if "runner_pools.py --check" in str(step.get("run", "")))
-        self.assertIn("github.event_name == 'push'", declaration["if"])
+        self.assertIn("github.event_name == 'push' || github.event_name == 'schedule'", declaration["if"])
         self.assertIn("steps.declaration.outputs.pending != 'true'", check["if"])
         # Review of #30627: a depth-1 clone lacks event.before, so the diff must have it or call it pending.
         checkout = next(step for step in steps if step.get("name") == "Checkout")
@@ -1364,14 +1365,16 @@ class Main(BlacksmithFailover, unittest.TestCase):
         self.assertIn("SHA", declaration["env"])
         self.assertIn("check_runner_pool_declaration.sh", declaration["run"])
         declaration_script = (ROOT / "scripts/ci/check_runner_pool_declaration.sh").read_text()
-        self.assertIn(".github/runners.json", declaration_script)
+        declaration_checker = (ROOT / "scripts/ci/check_runner_pool_declaration.py").read_text()
+        self.assertIn("check_runner_pool_declaration.py", declaration_script)
+        self.assertIn(".github/runners.json", declaration_checker)
 
-    def test_runner_pool_declaration_diff_failure_fails_closed(self) -> None:
+    def test_runner_pool_declaration_history_failure_fails_closed(self) -> None:
         script = ROOT / "scripts/ci/check_runner_pool_declaration.sh"
         with tempfile.TemporaryDirectory() as tmp:
             fake_git = Path(tmp) / "git"
             fake_git.write_text("""#!/bin/sh
-if [ "$1" = diff ]; then
+if [ "$1" = cat-file ]; then
   exit 128
 fi
 exit 0
@@ -1379,12 +1382,12 @@ exit 0
             fake_git.chmod(0o755)
             output = Path(tmp) / "github-output"
             env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", BEFORE="before", SHA="after",
-                       GITHUB_OUTPUT=str(output))
+                       RUNNER_POOLS="{}", GITHUB_OUTPUT=str(output))
             result = subprocess.run(["bash", str(script)], env=env, text=True,
                                     capture_output=True, check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(output.exists())
-            self.assertIn("git diff exited 128", result.stderr)
+            self.assertIn("push's previous commit is unavailable", result.stderr)
 
     def test_no_switch_token_and_a_correct_linux_runner_is_not_a_failure(self) -> None:
         # Review of #28864: with no token and the variables not handed in, the mirror is unknown, not unset.
@@ -1978,7 +1981,7 @@ class NightlySlot(unittest.TestCase):
             self.assertIsNone(self.move(as_of=NOW - runner_pools.FLEET_GATES_MAX_AGE - dt.timedelta(seconds=1)))
         with self.subTest(case="the overflow switch owns it"):
             self.assertIsNone(self.move(owned=frozenset({self.NAME})))
-        for current in ("", "cmux-gcp-nightly-jit-x64", "mac-nightly", "glaeda-std-xcode-27.2"):
+        for current in ("", "cmux-need-secret-nightly", "mac-nightly", "glaeda-std-xcode-27.2"):
             with self.subTest(current=current):
                 rows = dict(self.ROWS, **{current: {"queued": 9, "oldest_queued_s": 9999}})
                 self.assertIsNone(self.move(rows, current=current))

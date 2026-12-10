@@ -90,6 +90,16 @@ class StarvedDetectionTests(unittest.TestCase):
         self.assertEqual(starved(queued, job(label="cmux-fleet-linux-x64", status="in_progress", created=30,
                                              started=20, runner="cmux-gha-runner-1116-1")), [])
 
+    def test_a_one_job_owned_linux_label_is_in_scope_by_pattern(self) -> None:
+        # Leo, 2026-12-08: "but we've literally been at gcp 0 for like days now". A job on a one-job owned Linux
+        # label (owned_linux_spill.one_job()) with no carrier pages after 10 min, a label added tomorrow included.
+        for label in ("cmux-need-secret", "cmux-need-gate", "cmux-need-brand-new-role"):
+            queued = job(label=label, created=11, name="gate")
+            self.assertEqual([entry["label"] for entry in starved(queued)], [label])
+            self.assertEqual(starved(queued, job(label=label, status="in_progress", created=30, started=20,
+                                                 runner="cherry-chi-1-el-1")), [])
+        self.assertEqual(starved(job(label="cmux-need-secret", created=5, name="gate")), [])
+
     def test_the_persistent_linux_pool_label_is_in_scope(self) -> None:
         # Same-repository jobs name cmux-linux (PR #47956); a pool that stops listening must alert too.
         queued = job(label="cmux-linux", created=780, name="web / react-doctor")
