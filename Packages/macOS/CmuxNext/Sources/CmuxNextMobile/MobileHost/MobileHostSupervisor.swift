@@ -454,7 +454,7 @@ public actor MobileHostSupervisor {
                 }
             case let .needSiteData(request):
                 readSiteData(child, inputs: inputs, request: request)
-            case .pairRequest, .unpaired:
+            case .pairRequest, .unpaired, .pairAnswer:
                 await pairingQueue.send(event)
             case let .wentOffline(reason, noted): wentOffline(reason, noted: noted)
             case let .needBrowser(request, tab, url):
