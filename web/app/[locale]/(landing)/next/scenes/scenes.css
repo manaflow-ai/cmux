@@ -351,9 +351,7 @@
 
 .macro-viewport.is-dark {
   background: radial-gradient(circle at 50% 44%, #15171c 0%, #07080a 68%, #040507 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.09),
-    0 20px 52px -20px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 20px 52px -20px rgba(0, 0, 0, 0.55);
 }
 
 .macro-viewport.is-light {
@@ -1666,92 +1664,51 @@
 .cm-diffv-row.is-add .cm-diffv-code { color: #e2f8d4; }
 .cm-diffv-row.is-del .cm-diffv-code { color: #f6c8c8; }
 
-/* cmux.com in the Browser Use scene (cmux-site-pages.tsx) */
+/* cmux.com in the Browser Use scene (cmux-site-pages.tsx): captures of the
+   real home and docs pages at a 1024px-wide layout, scaled to the pane. */
 .mc-site-wrap {
   position: relative;
   height: 100%;
   overflow: hidden;
+  container-type: inline-size;
 }
 
 .mc-site {
+  position: relative;
   height: 100%;
   background: #0a0a0a;
-  color: #ededed;
-  font-size: 12px;
 }
 
 .mc-site.is-loading {
   background: linear-gradient(90deg, #0a0a0a, #141414 50%, #0a0a0a);
 }
 
-.mc-site-nav {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  height: 44px;
-  padding: 0 18px;
-  color: #a1a1a1;
+.mc-site > img {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
-.mc-site-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  margin-right: 6px;
+/* The home page types its tagline; the capture leaves that line blank and
+   the scene types it here, in the site's own type (18px Geist at 1024px). */
+.mc-site-tagline {
+  position: absolute;
+  left: calc(200 / 1024 * 100%);
+  top: calc(232 / 1024 * 100cqw);
+  font-family: var(--font-geist-sans), Geist, system-ui, sans-serif;
+  font-size: calc(18 / 1024 * 100cqw);
+  line-height: 1.625;
   color: #ededed;
-  font-weight: 600;
-}
-
-.mc-site-link {
-  padding: 3px 6px;
-  border-radius: 6px;
-  transition: background-color 160ms ease-out, color 160ms ease-out;
-}
-
-.mc-site-link.is-hover,
-.mc-site-link.is-on {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-}
-
-.mc-site-stars {
-  margin-left: auto;
-}
-
-.mc-site-mark {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
-  background: linear-gradient(160deg, #58a6ff, #1f6feb);
-  color: #fff;
-}
-
-.mc-site-hero {
-  padding: 22px 28px 0;
-}
-
-.mc-site-hero .mc-site-mark {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-}
-
-.mc-site-hero h4 {
-  margin: 16px 0 0;
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 
 .mc-site-caret {
   display: inline-block;
-  width: 2px;
-  height: 0.95em;
-  margin-left: 2px;
-  vertical-align: -0.1em;
-  background: #ededed;
+  width: calc(2 / 1024 * 100cqw);
+  height: 1.1em;
+  margin-left: calc(1 / 1024 * 100cqw);
+  vertical-align: -0.15em;
+  background: rgba(237, 237, 237, 0.7);
   animation: mc-site-caret 1s steps(1) infinite;
 }
 
@@ -1759,91 +1716,6 @@
   50% {
     opacity: 0;
   }
-}
-
-.mc-site-hero p {
-  max-width: 44ch;
-  margin: 8px 0 0;
-  line-height: 1.5;
-  color: #a1a1a1;
-}
-
-.mc-site-ctas {
-  display: flex;
-  gap: 10px;
-  margin-top: 14px;
-}
-
-.mc-site-cta {
-  padding: 6px 12px;
-  border-radius: 999px;
-  color: #ededed;
-}
-
-.mc-site-cta.is-primary {
-  background: #ededed;
-  color: #0a0a0a;
-  font-weight: 500;
-}
-
-.mc-site-hero ul {
-  margin: 18px 0 0;
-  padding: 0;
-  list-style: none;
-  color: #a1a1a1;
-  line-height: 1.9;
-}
-
-.mc-site-hero strong {
-  color: #ededed;
-  font-weight: 500;
-}
-
-.mc-site-docs {
-  display: grid;
-  grid-template-columns: 150px minmax(0, 1fr);
-  gap: 22px;
-  padding: 18px;
-}
-
-.mc-site-docs nav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  color: #a1a1a1;
-}
-
-.mc-site-docs nav span {
-  padding: 5px 8px;
-  border-radius: 6px;
-}
-
-.mc-site-docs nav .is-on {
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
-}
-
-.mc-site-docs h4 {
-  margin: 2px 0 0;
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-.mc-site-docs p {
-  margin: 10px 0 0;
-  line-height: 1.55;
-  color: #a1a1a1;
-}
-
-.mc-site-docs code {
-  display: block;
-  margin-top: 12px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: #161616;
-  font-family: "Term Mono", ui-monospace, monospace;
-  font-size: 11.5px;
 }
 
 /* The badge cmux shows on a page an agent is driving. */
@@ -2552,9 +2424,7 @@
   background:
     linear-gradient(rgba(8, 10, 14, 0.18), rgba(8, 10, 14, 0.18)),
     url("/next/live/dahl-cloud-study.avif") center 45% / cover no-repeat;
-  box-shadow:
-    0 0 0 1px rgba(0, 0, 0, 0.08),
-    0 30px 70px -34px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 30px 70px -34px rgba(0, 0, 0, 0.45);
 }
 
 :root:not(.dark) .macro-viewport.is-dark .macro-vignette {

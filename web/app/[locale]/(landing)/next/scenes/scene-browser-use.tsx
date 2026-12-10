@@ -4,7 +4,7 @@ import { BrowserPane } from "../live-demo/browser-pane";
 import { ChatPane } from "../live-demo/chat-pane";
 import { MODEL_CATALOG, type ChatMessage } from "../live-demo/interactive-data";
 import { CmuxKiteCursor } from "./cmux-ui-kit";
-import { AgentDrivingBadge, CmuxSiteDocs, CmuxSiteHome } from "./cmux-site-pages";
+import { AgentDrivingBadge, CmuxSiteDocs, CmuxSiteHome, SITE_DOCS_LINK } from "./cmux-site-pages";
 import { Macro3DStage, useScenePlayer, type MacroCamera, type SceneSpec } from "./scene-player";
 
 type Page = "loading" | "home" | "docs";
@@ -46,7 +46,7 @@ const USER_MSG: ChatMessage = {
   text: "open up cmux.com and go to the docs",
 };
 
-const DOCS_LINK = { x: 96, y: 22 };
+const DOCS_LINK = SITE_DOCS_LINK;
 
 export const BROWSER_USE_SCENE_SPEC: SceneSpec<BrowserRealFrame> = {
   id: "browser-use",
@@ -73,12 +73,12 @@ export const BROWSER_USE_SCENE_SPEC: SceneSpec<BrowserRealFrame> = {
     {
       id: "hover-docs",
       durationMs: 800,
-      state: { shot: shot(590, 120, 1.76, 16), page: "home", tagline: "The terminal built for coding agents", sec: 14, activity: "Click Docs link and verify page", cursorX: DOCS_LINK.x, cursorY: DOCS_LINK.y, pressing: false, rippleKey: 0 },
+      state: { shot: shot(700, 114, 1.76, 16), page: "home", tagline: "The terminal built for coding agents", sec: 14, activity: "Click Docs link and verify page", cursorX: DOCS_LINK.x, cursorY: DOCS_LINK.y, pressing: false, rippleKey: 0 },
     },
     {
       id: "click-docs",
       durationMs: 500,
-      state: { shot: shot(590, 120, 1.76, 16), page: "home", tagline: "The terminal built for coding agents", sec: 15, activity: "Click Docs link and verify page", cursorX: DOCS_LINK.x, cursorY: DOCS_LINK.y, pressing: true, rippleKey: 1 },
+      state: { shot: shot(700, 114, 1.76, 16), page: "home", tagline: "The terminal built for coding agents", sec: 15, activity: "Click Docs link and verify page", cursorX: DOCS_LINK.x, cursorY: DOCS_LINK.y, pressing: true, rippleKey: 1 },
     },
     {
       id: "docs",
@@ -101,7 +101,7 @@ function pageFor(frame: BrowserRealFrame) {
     return {
       title: "cmux · The terminal built for coding agents",
       url: "cmux.com",
-      content: <CmuxSiteHome tagline={frame.tagline} docsHover={frame.cursorX === DOCS_LINK.x} />,
+      content: <CmuxSiteHome tagline={frame.tagline} />,
     };
   }
   return { title: "Opening cmux.com", url: "cmux.com", content: <div className="mc-site is-loading" /> };
