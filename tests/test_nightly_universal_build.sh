@@ -510,8 +510,9 @@ if ! awk '
   in_legacy && /^      - name:/ { in_legacy=0 }
   in_legacy && /-f "\$\{CHANNEL_DMG_PREFIX\}-arm64\.dmg"/ { saw_arm64_dmg=1 }
   in_legacy && /-f appcast-arm64\.xml/ { saw_arm64_feed=1 }
-  # The legacy DMG keeps its last universal build (#76360): never an Intel or arm64 copy over it.
-  in_legacy && /cp .*\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ { saw_legacy_copy=1 }
+  # The legacy DMG keeps a universal build (#76360): never an Intel or arm64 copy over it. RC, which still
+  # builds universal, refreshes it from its own -universal DMG.
+  in_legacy && /cp .*\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ && !/cp -f "\$\{CHANNEL_DMG_PREFIX\}-universal\.dmg" "\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ { saw_legacy_copy=1 }
   END { exit !(saw_arm64_dmg && saw_arm64_feed && !saw_legacy_copy) }
 ' "$WORKFLOW_FILE"; then
   echo "FAIL: the legacy-names step must check the arm64 DMG and feed and leave the legacy universal DMG alone"

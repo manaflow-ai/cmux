@@ -73,7 +73,7 @@ fi
 
 DELTAS="$ROOT_DIR/scripts/ci/generate-nightly-deltas.sh"
 # The delta step's run block moved to scripts/ci/nightly-steps (#79079): the workflow or a step script it runs counts.
-if ! cat "$WORKFLOW" "${step_scripts[@]}" | grep -Fq 'scripts/ci/generate-nightly-deltas.sh' || ! grep -Fq 'drop-previous-nightlies-with-other-sparkle-key.sh" "$previous" "$SPARKLE_PUBLIC_KEY"' "$DELTAS"; then
+if ! grep -Fqs 'scripts/ci/generate-nightly-deltas.sh' "$WORKFLOW" "${step_scripts[@]}" || ! grep -Fq 'drop-previous-nightlies-with-other-sparkle-key.sh" "$previous" "$SPARKLE_PUBLIC_KEY"' "$DELTAS"; then
   echo "FAIL: the post-publication delta step must drop previous nightlies signed for another key before building deltas"
   exit 1
 fi
