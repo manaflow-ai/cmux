@@ -543,7 +543,9 @@
     ".github/workflows/transcript-replay-perf-report.yml"
    ],
    "affects_why": "webviews/bench/transcript-replay-ab.sh replays the long chat into the agent pane built from webviews/src/agent-session (and what it imports) at the merge base and the head, with the head's bench and its imports (browsers, godFixture, perfRow, replayLogs, stability, support/sharedBuilds, test/support foldFrameReport and paintedFrames); the duress reading runs scripts/measure/replay-under-load.sh and its bench; the summary is scripts/ci/transcript_replay_report.py. A change touching none of them moves no number in the report.",
-   "skip_docs_only": true
+   "skip_docs_only": true,
+   "post_merge_only": true,
+   "post_merge_only_why": "Report only (it never fails a pull request) and p50 5.3 min, p90 17.6 min on 88 PR runs in 7 days to 2026-12-09, so it held the PR wall for a number nobody gates on. It runs on the feat-cmux-next push for the same paths (its push trigger), comparing the pushed range's base with the tip. $CI_PR_POST_MERGE_ONLY=0 starts it on pull requests again."
   },
   "cmux-next-motion-frames.yml": {
    "types": [
