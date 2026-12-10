@@ -117,8 +117,10 @@ import Testing
         #expect(await terminal.settles { new.alphaValue == 1 && old.isHidden }, "its terminal's first frame showed and the window still kept the workspace before")
     }
 
-    /// A terminal that shows a notice (its process ended, its link is lost) has something to show: it holds nothing, and
-    /// a notice that shows while a pane waits for its first frame ends the wait.
+    /// A terminal that shows a notice (its process ended, its link is lost) has something to show: it never waits for a
+    /// first frame, and a notice that shows while a pane waits for a terminal's first frame ends that wait. Shown at
+    /// another size than its own, it still waits for its frame at that size, as any terminal does: the short limit of a
+    /// new size, never the usual one of a first frame.
     @Test func aTerminalThatShowsANoticeAnswersAtOnce() async throws {
         let pane = Pane(), noticed = Terminal(), waiting = Terminal()
         defer { noticed.close(); waiting.close(); pane.tearDown() }
@@ -126,14 +128,22 @@ import Testing
         noticed.host.showStatus(.exited)
         try #require(noticed.host.statusText != nil, "the label of a process that ended shows at once")
         #expect(!noticed.host.awaitsFirstPaint && !noticed.host.neverPainted, "a terminal that shows a notice waits for a frame")
-        let (before, _) = Self.swapped(to: noticed, in: pane)
-        #expect(pane.pane.paintHold.kept == nil && pane.shown.contains { $0 === noticed.host } && !pane.shown.contains { $0 === before },
-                "the pane kept the tab before for a terminal that shows its notice")
+        let (before, clock) = Self.swapped(to: noticed, in: pane)
+        if pane.pane.paintHold.kept === before {
+            try await clock.waitForSleeper()
+            #expect(clock.sleeperDeadlines.map(\.offset) == [.milliseconds(100)], "a terminal that shows a notice waited as for a first frame")
+            clock.advance(by: .milliseconds(100))
+        }
+        #expect(await noticed.settles { pane.pane.paintHold.kept == nil }, "the pane kept the tab before past a new size's limit for a terminal that shows its notice")
+        pane.pane.layoutSubtreeIfNeeded()
+        #expect(pane.shown.contains { $0 === noticed.host } && !pane.shown.contains { $0 === before })
 
         pane.select(waiting.host)
         try #require(pane.pane.paintHold.kept === noticed.host, "the pane dropped the tab it showed for a terminal with no frame")
+        try #require(waiting.session.surfaceView.frameOwnership.firstFrameWaits, "the reveal does not wait for the terminal's first frame")
         waiting.host.showStatus(.exited)
-        #expect(await waiting.settles { pane.pane.paintHold.kept == nil }, "its notice showed and the pane still kept the tab before")
+        #expect(!waiting.session.surfaceView.frameOwnership.firstFrameWaits && !TerminalFirstFrame.awaits(waiting.host),
+                "its notice showed and the reveal still waits for its first frame")
     }
 
     /// A terminal that never shows a frame ends its hold at the hold's usual limit, the one a page that never paints
