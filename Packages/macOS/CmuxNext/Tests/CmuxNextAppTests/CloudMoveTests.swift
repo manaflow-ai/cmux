@@ -290,7 +290,11 @@ struct CloudMoveTests {
             let error = await move.run()
             #expect(error != nil, "the move did not report that it stopped")
             #expect(move.services.locateTab(move.tabID, onMachine: move.services.machines.local.machineID) != nil, "this Mac's tab closed though nothing moved")
-            #expect(move.calls().count == 1, "the chat moved after a failed sync: \(move.calls())")
+            let calls = move.calls()
+            #expect(calls.count == 2, "the folder server was not stopped after a failed sync: \(calls)")
+            if let remote = calls.first?.last {
+                #expect(calls.last == ["link", "project", "stop", "--at", remote], "the wrong folder server was stopped: \(calls)")
+            }
             let retry = move.services.cloud.moveRetries[move.key]
             #expect(retry == .move(machineID: "vm-move"), "Retry does not run the move again on its machine: \(String(describing: retry))")
         }
@@ -886,6 +890,7 @@ struct CloudMoveTests {
                 for target in "$@"; do :; done
                 mkdir -p "$target"
                 echo '{"ok":true,"written":1,"unchanged":0,"deleted":0,"skipped":0,"bytes":4}' ;;
+            "link project stop") echo '{"ok":true}' ;;
             "link machine update")
                 case '\(mode)' in
                 updates) : > '\(root.path)/updated'; echo '{"ok":true,"updated":true,"build":"new","previous_build":"0000old"}' ;;
