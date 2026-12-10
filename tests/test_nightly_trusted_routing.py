@@ -729,9 +729,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         # The hosted half keeps its reasons in one place.
         from test_nightly_owned_minis_only import (HOSTED_DISPATCH_JOBS, HOSTED_LOOP_JOBS, HOSTED_RESTORE_JOBS,
                                                    HOSTED_TAIL_JOBS)
-        # supersede-queued-nightly-next (#78082) holds only an actions: write token, on the same JIT anchor; its home in
-        # test_nightly_owned_minis_only is for that file's own change.
-        self.assertEqual(set(HOSTED_SECRET_JOBS) - {'supersede-queued-nightly-next'},
+        self.assertEqual(set(HOSTED_SECRET_JOBS),
                          set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | set(HOSTED_DISPATCH_JOBS)
                          | set(HOSTED_RESTORE_JOBS))
 

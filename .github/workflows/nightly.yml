@@ -6244,6 +6244,7 @@ jobs:
             scripts/ci/r2_cas.py
             scripts/ci/upload-r2-object.py
             scripts/ci/signing-runner-claim.sh
+            scripts/ci/lib/signing-runtime-guard.sh
             scripts/ci/download-run-artifact.py
             scripts/ci/deadline_http.py
             .gitmodules

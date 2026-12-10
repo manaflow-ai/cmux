@@ -3,7 +3,7 @@
 
 The deltas jobs use a sparse build-ref checkout and read only scripts/ plus the root .xcode-version that
 select-ci-xcode.sh reads (cone mode keeps root files). republish-nightly-deltas reads only .publish-tooling.
-This keeps the asynchronous delta path lightweight and independent of signing claims.
+The workflow-ref tooling checkout also supplies the signing claim script and its helper.
 
 The same run's publish-nightly-reel timed out in "Install ffmpeg" at its 6 min limit on a slow apt mirror
 (14:15:28Z), so apt now retries with a per-request timeout under a 10 min step limit.
@@ -34,6 +34,16 @@ def checkout(job: str) -> dict:
 
 
 class DeltasSparseCheckoutTests(unittest.TestCase):
+    def test_publication_tooling_includes_the_signing_claim_and_its_helper(self) -> None:
+        for job in JOBS:
+            with self.subTest(job=job):
+                tooling = next(step["with"] for step in jobs()[job]["steps"]
+                               if (step.get("with") or {}).get("path") == ".publish-tooling")
+                self.assertEqual(tooling["ref"], "${{ github.sha }}")
+                self.assertLessEqual({"scripts/ci/signing-runner-claim.sh",
+                                      "scripts/ci/lib/signing-runtime-guard.sh"},
+                                     set(tooling["sparse-checkout"].split()))
+
     def test_build_ref_checkout_is_sparse(self) -> None:
         for job in JOBS:
             with self.subTest(job=job):
