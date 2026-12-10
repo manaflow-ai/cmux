@@ -248,7 +248,7 @@ pub fn is_acpmux_own(argv: &[String]) -> bool {
         || is_daemon_run(argv)
 }
 
-pub(crate) use super::is_daemon_run;
+pub(crate) use crate::cli::is_daemon_run;
 
 /// The held pipes' host (`hub_carrier_pipe_host.rs`).
 fn is_pipe_host(arg: &str) -> bool {
