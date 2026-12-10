@@ -112,11 +112,8 @@ function refreshItemSizesInInstance(
     for (const { index, size } of changes) {
       if (!Number.isFinite(size) || index < 0 || index >= instance.options.count) continue;
       const key = instance.options.getItemKey(index);
-      console.log("DEBUG TRY", { index, size, key, has: instance.itemSizeCache.has(key), mounted: elements?.get(key)?.isConnected });
-      if (!instance.itemSizeCache.has(key)) continue;
       if (elements?.get(key)?.isConnected) continue;
       if (instance.itemSizeCache.get(key) !== size) {
-        console.log("DEBUG REFRESH", { index, size, cached: instance.itemSizeCache.get(key), key });
         instance.resizeItem(index, size);
       }
     }

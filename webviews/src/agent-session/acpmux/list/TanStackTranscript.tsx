@@ -250,7 +250,6 @@ class RowSizeChangeTracker {
     this.prevGaps = gaps;
     this.prevRough = Boolean(rough);
     if (!changes || changes.size === 0) return this.none;
-    console.log("DEBUG CHANGES", [...changes]);
     return [...changes].map(([index, size]) => ({ index, size }));
   }
 }
