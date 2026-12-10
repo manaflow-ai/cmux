@@ -132,7 +132,7 @@ pub(crate) mod provision;
 pub(crate) mod runtime_stall;
 #[cfg(unix)]
 mod socket_probe;
-#[cfg(all(test, unix, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod socket_probe_tests;
 #[cfg(unix)]
 mod socket_rebind;
