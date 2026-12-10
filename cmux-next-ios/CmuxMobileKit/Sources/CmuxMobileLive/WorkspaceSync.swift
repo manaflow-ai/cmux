@@ -799,8 +799,13 @@ public final class WorkspaceSync {
     /// a channel instead of failing on this one) and asks for a new channel (`onChannelLost`).
     private func channelClosed(_ closed: DaemonClient, owner: any MacLink) async {
         guard client === closed else { return }
-        log.error("daemon channel closed under the workspaces list")
-        lostTo = closed.closedBy
+        // Who closed it and why (the Mac's daemon dropping a connection it could not write to, the
+        // link's own "not read" rule, the Mac's host): the code the close came with.
+        let by: LinkError? = closed.closedBy
+        let code: String = by?.code ?? "none"
+        let why: String = by?.message ?? ""
+        log.error("daemon channel closed under the workspaces list code=\(code, privacy: .public) reason=\(why, privacy: .public)")
+        lostTo = by
         await closeFailedClient(closed)
         onChannelLost?(owner)
     }
