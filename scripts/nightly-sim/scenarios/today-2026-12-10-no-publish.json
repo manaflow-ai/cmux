@@ -82,7 +82,7 @@
    "run_id": 48472353513,
    "steps": {
     "nightly-next-one": {
-     "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+     "Run cmux-infra's CI scripts from the checked-in pin": {
       "outcome": "failure",
       "exit": 1,
       "all": true,
@@ -102,7 +102,7 @@
    },
    "steps": {
     "resolve-nightly-cmux-tui-client": {
-     "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+     "Run cmux-infra's CI scripts from the checked-in pin": {
       "outcome": "failure",
       "exit": 1,
       "all": true,

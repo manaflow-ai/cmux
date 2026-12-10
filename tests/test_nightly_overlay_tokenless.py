@@ -77,7 +77,7 @@ class OverlayTokenless(unittest.TestCase):
             self.assertEqual((nested / "tool.py").read_text(), "print('infra')\n")
             self.assertIn("CI_INFRA_SHA=" + SHA, env_file.read_text())
             self.assertIn(SHA[:12], summary.read_text())
-            self.assertIn("laid over 2 checkout(s)", result.stdout)
+            self.assertIn("laid over 1 checkout(s)", result.stdout)
 
 
 if __name__ == "__main__":
