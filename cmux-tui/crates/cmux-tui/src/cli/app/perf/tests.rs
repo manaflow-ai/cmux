@@ -280,6 +280,23 @@ fn probe_option_is_off_unless_asked() {
 }
 
 #[test]
+fn ab_records_rollback_failure_and_preserves_earlier_failures() {
+    for result in [Ok((1, String::new(), "rollback failed".into())), Err("spawn failed".into())] {
+        let mut steps = Vec::new();
+        assert!(ab::record_hot_apply(&mut steps, "apply", Ok((0, "{}".into(), String::new()))));
+        assert!(!ab::record_hot_apply(&mut steps, "rollback", result));
+        let rollback = steps.last().unwrap();
+        assert_eq!(rollback["ok"], false);
+        assert_eq!(rollback["detail"]["exit"], 1);
+        assert_eq!(ab::result_status(&steps), 1);
+    }
+    let mut steps = vec![json!({ "step": "doctor after", "ok": false })];
+    assert!(ab::record_hot_apply(&mut steps, "rollback", Ok((0, "{}".into(), String::new()))));
+    assert_eq!(ab::result_status(&steps), 1);
+    assert_eq!(ab::result_status(&[json!({ "step": "rollback", "ok": true })]), 0);
+}
+
+#[test]
 fn perf_parse_refuses_bad_input() {
     for bad in [
         &["ab", "--patch", "x", "--probe-samples", "0"][..],
