@@ -234,6 +234,22 @@ class NativeCpuOutputTests(unittest.TestCase):
         self.run_with_cpu("restore", "sse2")
         self.assertTrue(native.is_dir())
 
+    def test_legacy_cpu_record_cannot_admit_unchecked_grouped_outputs(self) -> None:
+        profile = "groups/2/debug"
+        native = self.unit("run", "d0d0", profile=profile)
+        baseline = self.unit("run", "b0b0", "baseline", profile)
+        self.run_with_cpu("record", "sse2 avx2 avx512f")
+        # The old restore on CPU B rewrote this stamp even though its walk
+        # missed the grouped native objects built on CPU A. Matching B's old
+        # stamp is therefore insufficient evidence that those objects are safe.
+        legacy_b = hashlib.sha256(b"Test CPU\nsse2").hexdigest()
+        pathlib.Path(self.target, ".cmux-testbox-cpu").write_text(legacy_b + "\n")
+        self.run_with_cpu("restore", "sse2")
+        for path in native:
+            self.assertFalse(os.path.exists(path), path)
+        for path in baseline:
+            self.assertTrue(os.path.isdir(path), path)
+
 
 
 if __name__ == "__main__":
