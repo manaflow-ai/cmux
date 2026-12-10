@@ -102,7 +102,8 @@ struct TerminalRevealAndLifecycleTests {
     }
 
     /// `TerminalHostView` zero-copy `PaneFirstPaintGated` holds 0 ms when size is unchanged and
-    /// holds up to 100 ms when target size/scale changed while parked; `TerminalFrameHold` keeps
+    /// holds up to 100 ms when target size/scale changed while parked (once it has shown a frame:
+    /// before its first one it waits as a page that never painted, `TerminalAwaitsItsFirstFrameTests`); `TerminalFrameHold` keeps
     /// no pre-content deadline on cold attach holds and schedules a bounded deadline on warm purged-reveal holds.
     @Test func terminalHostPaintGateAndFrameHoldContracts() throws {
         let io = ScriptedTerminalIO()
@@ -111,7 +112,12 @@ struct TerminalRevealAndLifecycleTests {
         defer { session.close() }
         let host = session.view
 
-        #expect(host.paintHoldLimit == .milliseconds(100))
+        if session.surfaceView.surface != nil {
+            #expect(host.awaitsFirstPaint && host.neverPainted && host.paintHoldLimit == nil, "no frame yet: it waits for its first, as long as a page does")
+        }
+        session.surfaceView.bridge.takeUnretainedValue().presents.record(
+            TerminalPresents.Present(widthPixels: 1280, heightPixels: 800, reason: .resize, sequence: 1, hostTime: 1))
+        #expect(!host.neverPainted && host.paintHoldLimit == .milliseconds(100))
         session.surfaceView.presentation.didCommitFrame(size: CGSize(width: 640, height: 400), scale: 2, generation: 1)
         host.prepareTargetForHoldCheck(targetRect: NSRect(x: 0, y: 0, width: 640, height: 400), scale: 2)
         #expect(!host.awaitsFirstPaint, "unchanged size and scale must have 0 ms hold")
