@@ -545,6 +545,7 @@ pub const CAPABILITIES: &[Capability] = &[
             method::MUX_ACCOUNTS_STATE,
             method::MUX_ACCOUNTS_MODELS,
             method::MUX_ACCOUNTS_CHANGED,
+            method::MUX_CHAT_SELECT,
         ],
     },
     // How full a Cloud seed's checkout is, pushed on an attached chat (`server/fill.rs`).

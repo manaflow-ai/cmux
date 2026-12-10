@@ -128,6 +128,11 @@ impl Hub {
         self.start_settings_watch();
         // And each attached session's HEAD, so its branch stays live (`git_watch.rs`).
         self.start_git_watch();
+        // And each account's sign-in files, so one made in a terminal reaches the composer
+        // (`server/account_sign_in/watch.rs`).
+        if tokio::runtime::Handle::try_current().is_ok() {
+            crate::server::start_account_watch(self);
+        }
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             tracing::warn!("harness watch: no async runtime");
             return;

@@ -635,6 +635,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_ACCOUNT_READINESS, Request),
         untyped(method::MUX_ACCOUNTS_STATE, Request),
         untyped(method::MUX_ACCOUNTS_MODELS, Request),
+        untyped(method::MUX_CHAT_SELECT, Request),
         untyped(method::MUX_CONNECTIONS, Request),
         untyped(method::MUX_CONNECTIONS_ORDER_SET, Request),
         untyped(method::MUX_CONNECTIONS_SPREAD_SET, Request),

@@ -118,6 +118,10 @@ pub enum Event {
     },
     /// A turn on the account completed.
     AuthWorked,
+    /// The account's files say it signed in outside cmux (a terminal's `claude auth login`).
+    ExternalSignIn,
+    /// The account's files say it signed out outside cmux.
+    ExternalSignOut,
 }
 
 impl Event {
@@ -135,6 +139,8 @@ impl Event {
             Event::SwitchFailed { .. } => "switchFailed",
             Event::AuthRejected { .. } => "authRejected",
             Event::AuthWorked => "authWorked",
+            Event::ExternalSignIn => "externalSignIn",
+            Event::ExternalSignOut => "externalSignOut",
         }
     }
 }
@@ -168,6 +174,10 @@ pub fn next(from: State, event: &Event, files: bool) -> Result<State, Refused> {
             });
         }
         (SigningIn, Event::SignedOut | Event::SignOutFailed { .. }) => return Err(busy),
+        // A sign-in running here ends by its own finish, whatever its files say meanwhile.
+        (SigningIn, Event::ExternalSignIn | Event::ExternalSignOut) => return Err(busy),
+        (_, Event::ExternalSignIn) => SignedIn,
+        (_, Event::ExternalSignOut) => SignedOut,
         (_, Event::SignedOut) => SignedOut,
         (_, Event::SignOutFailed { .. }) => Error,
         (SigningIn, Event::SwitchStarted) => return Err(busy),
@@ -255,6 +265,9 @@ pub struct Change {
 #[derive(Default)]
 pub struct Registry {
     marks: Mutex<HashMap<String, Mark>>,
+    /// What each account's files said at its last recorded change (signed in or not): a file
+    /// watch that sees the same is seeing this daemon's own change (`server/account_sign_in/watch.rs`).
+    files: Mutex<HashMap<String, bool>>,
     revision: AtomicU64,
 }
 
@@ -295,6 +308,17 @@ impl Registry {
             }
             _ => (None, None),
         };
+        let files_now = match to {
+            State::SignedIn | State::Expired => Some(true),
+            State::SignedOut => Some(false),
+            _ => None,
+        };
+        if let Some(signed_in) = files_now {
+            self.files
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(account.to_owned(), signed_in);
+        }
         if matches!(to, State::SigningIn | State::Switching | State::Error | State::Expired) {
             marks.insert(
                 account.to_owned(),
@@ -311,6 +335,11 @@ impl Registry {
             state: to,
             event: name,
         })
+    }
+
+    /// What `account`'s files said at its last recorded change, if one was recorded.
+    pub fn files(&self, account: &str) -> Option<bool> {
+        self.files.lock().unwrap_or_else(|e| e.into_inner()).get(account).copied()
     }
 
     /// `account`'s mark, if any.
