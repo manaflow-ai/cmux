@@ -1635,7 +1635,7 @@ jobs:
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: recursive
 
-      # The warm checkout's script (scripts/ci/nightly-steps/warm-checkout.sh) at the workflow commit, from the host's mirror first.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-warm-checkout-script.md
       - *ci-infra-scripts
       - name: Bring the mirror-checkout action for the warm checkout's script
         id: mirror-action
@@ -1780,8 +1780,7 @@ jobs:
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true'
         run: |
           ./scripts/install-rust-ci.sh
-          # ghostty-next's Zig for an in-tree acpmux build (app-build-in-tree-acpmux.sh), as refresh-compilation-cache,
-          # from the install kept on this Mac (install-zig-ci.sh ZIG_KEEP_DIR).
+          # Why: docs/ci/nightly-workflow-notes/2026-12-09-acpmux-zig.md
           export ZIG_KEEP_DIR="$HOME/Library/Caches/cmux-ci/zig"
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
           ./scripts/download-prebuilt-ghosttykit.sh
@@ -2041,7 +2040,7 @@ jobs:
           DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
 
-      # Measurement only: is this fresh build byte-identical to the golden compile of the same commit? Changes nothing.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-golden-measure.md
       - name: "Shadow: compare with the golden Release compile"
         id: golden-shadow
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next'
@@ -2449,13 +2448,19 @@ jobs:
 
       - name: Keep the SSH daemon provenance bundle
         if: steps.sign_daemon.outcome == 'success'
+        id: daemon-provenance-upload
+        continue-on-error: true
         uses: *a-upload
-        with:
+        with: &w-prov
           name: cmux-nightly-remote-daemon-provenance
           path: ${{ runner.temp }}/cmuxd-remote.sigstore.json
           if-no-files-found: error
           retention-days: 3  # retention-class: report
           overwrite: true
+      - name: Keep the SSH daemon provenance bundle (retry)
+        if: "!cancelled() && steps.daemon-provenance-upload.outcome == 'failure' && (steps.sign_daemon.outcome == 'success')"
+        uses: *a-upload
+        with: *w-prov
 
       - name: Store the daemon attestation (one try, no budget wait)
         id: store_daemon
@@ -2706,7 +2711,7 @@ jobs:
           LOOP_RETRY: ${{ inputs.nightly_next_loop_retry }}
           SUPERSEDE_SKIP: ${{ vars.NIGHTLY_NEXT_SUPERSEDE_SKIP }}
         run: bash scripts/ci/nightly-steps/resolve-leave-build-slot.sh
-      # A workspace that borrowed the mirror leaves no alternate behind: the next job on this runner checks out fresh.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-mirror-alternate.md
       - &drop-mirror-borrowing-git-store
         name: Drop the mirror-borrowing git store
         # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
@@ -2771,7 +2776,7 @@ jobs:
     name: nightly App Store shelf
     needs: [decide, resolve-nightly-cmux-tui-client]
     if: needs.decide.outputs.track == 'nightly-next' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha != ''
-    # The reserved nightly Linux label on every attempt: acpmux's rustc outgrows a cmux-linux elastic slot (note-52).
+    # Why: docs/ci/nightly-workflow-notes/2026-12-09-linux-label.md
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}
     timeout-minutes: 45
     permissions:
@@ -2785,7 +2790,7 @@ jobs:
       - *github-token-for-git
       - *nightly-source-download
       - *nightly-source-unpack
-      # Why: nightly 47451759537 (2026-12-05): this job's checkout died on a loaded runner ("unable to write new index file", unpack timeout); one clean retry is cheap.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-shelf-checkout.md
       - *ci-infra-scripts
       - name: Checkout build ref
         id: shelf-checkout
@@ -2824,12 +2829,7 @@ jobs:
         run: ./scripts/install-zig-ci.sh
       - name: Set up pinned cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
-      # Why: the R2 seed's key hashes the workspace path, and every elastic runner slot has its own, so this job
-      # missed the seed and compiled about 690 crates cold: 45 min and cut on a loaded runner (nightly runs
-      # 48096817891 and 48114731212, 2026-12-08). The runner's stable target dir (scripts/ci/fleet-rust-cache.sh,
-      # as reload-build.yml uses) and a CARGO_HOME beside it keep the last nightly's build on the runner, so the
-      # next build commit compiles only what changed. Before the seed restore: a warm target takes no R2 target,
-      # and the registry lands in the stable CARGO_HOME. Detector: tests/test_ci_nightly_shelf_warm_target.py.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-shelf-warm-target.md
       - name: Keep the shelf build in the runner's stable target dir
         if: ${{ runner.environment == 'self-hosted' }}
         continue-on-error: true
@@ -2914,7 +2914,7 @@ jobs:
     outputs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-early-nightly-webviews.md
       red_sha: ${{ vars.NIGHTLY_COMPONENT_GATES == 'block' && steps.checks.outcome == 'failure' && needs.decide.outputs.head_sha || '' }}
-      # fixit-compile found no machine fix for the type check: the fixit-handoff job dispatches its revert on this commit.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-fixit-revert.md
       fixit_nofix: ${{ steps.fixit-nofix.outputs.nofix }}
       fixit_sha: ${{ steps.fixit-nofix.outputs.nofix == 'true' && needs.decide.outputs.head_sha || '' }}
     steps:
@@ -4154,13 +4154,20 @@ jobs:
 
       - name: Hand the final DMG to the macOS matrix job
         if: &shared-if-8 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && env.TRACK == 'nightly-next' && matrix.variant == 'arm64'
+        id: matrix-dmg-upload
+        continue-on-error: true
         uses: *a-upload
-        with:
+        with: &w-mdmg
           name: macos-matrix-dmg-${{ github.run_attempt }}
           path: final-dmg/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+          overwrite: true
+      - name: Hand the final DMG to the macOS matrix job (retry)
+        if: "!cancelled() && steps.matrix-dmg-upload.outcome == 'failure' && (needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && env.TRACK == 'nightly-next' && matrix.variant == 'arm64')"
+        uses: *a-upload
+        with: *w-mdmg
 
       - name: Bundle size budget
         if: *shared-if-8
@@ -4423,13 +4430,20 @@ jobs:
         run: bash scripts/ci/nightly-steps/launch-smoke-gate.sh "recovered/${CHANNEL_DMG_PREFIX}-arm64.dmg"
 
       - name: Hand the final DMG to the macOS matrix job
+        id: recovered-matrix-dmg-upload
+        continue-on-error: true
         uses: *a-upload
-        with:
+        with: &w-rdmg
           name: macos-matrix-dmg-recovered-${{ github.run_attempt }}
           path: recovered/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+          overwrite: true
+      - name: Hand the final DMG to the macOS matrix job (retry)
+        if: "!cancelled() && steps.recovered-matrix-dmg-upload.outcome == 'failure'"
+        uses: *a-upload
+        with: *w-rdmg
 
       - name: Upload tested DMG digests
         id: upload-tested-dmg-digests
@@ -4895,8 +4909,7 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/await-tree-marker.sh
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-daily.md
-  # Leo, 2026-12-04: "we can just put those like in daily or so instead of e ery nightly run". The matrix runs on the
-  # first nightly-next publish run of each UTC day; this light job decides, and never holds a publish.
+  # Why: docs/ci/nightly-workflow-notes/2026-12-09-matrix-due.md
   macos-matrix-due:
     needs: [runner-preflight, decide, resolve-nightly-cmux-tui-client]
     if: "!cancelled() && github.repository == 'manaflow-ai/cmux' && needs.decide.result == 'success' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.runner-preflight.outputs.vm_host != 'offline' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'"
@@ -4940,9 +4953,7 @@ jobs:
         include: ${{ fromJSON(needs.runner-preflight.outputs.vm_route) }}
     # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-leg-s-pool-label-routed-by-runner-pr-l4933.md
     runs-on: ${{ matrix.i == 0 && needs.runner-preflight.outputs.vm_host_0 || matrix.i == 1 && needs.runner-preflight.outputs.vm_host_1 || matrix.i == 2 && needs.runner-preflight.outputs.vm_host_2 || matrix.i == 3 && needs.runner-preflight.outputs.vm_host_3 || matrix.i == 4 && needs.runner-preflight.outputs.vm_host_4 || matrix.i == 5 && needs.runner-preflight.outputs.vm_host_5 }}
-    # Each phase of the gate is bounded to about 20 min (NIGHTLY_MATRIX_* below); the step's 80 min is their sum, and
-    # past it the leg reports "hung at <phase>" (Leo, 2026-12-06: "HOW ARE YOU NOT GOING IN TO THESE JOBS AND LOOKING
-    # IN TO THE GRANULAR INDIVIDUAL FUCKING JOBS").
+    # Why: docs/ci/nightly-workflow-notes/2026-12-09-matrix-leg-timeout.md
     timeout-minutes: 90
     permissions:
       contents: read
@@ -5802,8 +5813,7 @@ jobs:
             exit 0
           done
           echo "no ready host mirror holds $GITHUB_SHA"
-      # Leo's checkout-429 order: 0 github.com git fetches per nightly. This run's scripts pack, else the host's
-      # git mirror, else the checkout as before.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-pub-tooling-429.md
       - &pub-tooling-checkout
         name: Checkout publication tooling at the workflow commit
         if: steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
@@ -5854,7 +5864,7 @@ jobs:
         with:
           run-id: ${{ needs.published-build.outputs.source_run || github.run_id }}
           github-token: ${{ needs.published-build.outputs.cross_run == 'true' && github.token || '' }}
-          # The publishing job's attempt, not this one's: run 47336874707 attempt 3 reran only the tail and found no -3 feed.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-09-publish-attempt.md
           name: nightly-next-github-${{ needs.published-build.outputs.source_run || github.run_id }}-${{ needs.published-build.outputs.publish_attempt || needs.published-build.outputs.source_attempt || github.run_attempt }}
           path: next-github
 
@@ -6019,8 +6029,7 @@ jobs:
         env:
           SCRIPTS_DIR: .publish-tooling
         run: *nightly-scripts-mirror-run
-      # Leo's checkout-429 order: 0 github.com git fetches per nightly. This run's scripts pack, else the host's
-      # git mirror, else the checkout as before.
+      # Leo's checkout-429 order: as at &pub-tooling-checkout.
       - *pub-tooling-checkout
       - *ci-infra-scripts
 
@@ -6582,14 +6591,10 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          # How often a run waiting on another run's reservation asks whether this source is already in the appcasts.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-09-admit-poll-every.md
           ADMIT_PUBLISHED_EVERY_S: "300"
         # RFD 0021 (What a NEXT nightly waits on, Option 4: bounded queues). The reservation is per source, so the run it
-        # waits on is building this same commit, and once that run publishes, waiting has no purpose. Run 48146752548
-        # (2026-12-08) waited 72 min (19:54 to 21:06Z) on such a reservation, under the 6 h bound, and only then found its
-        # commit already published and skipped. So this checks the appcasts first, and again every ADMIT_PUBLISHED_EVERY_S
-        # while it waits, and stops the wait as soon as they carry this commit. The 6 h bound stays for an owner that
-        # fails, so that a retry still takes the source over. Detector: tests/test_nightly_admission_stops_when_published.py.
+        # Why: docs/ci/nightly-workflow-notes/2026-12-09-admit-published.md. Detector: tests/test_nightly_admission_stops_when_published.py
         run: |
           set -euo pipefail
           same() { [[ "$FORCE_BUILD" != 'true' ]] && bash scripts/ci/timeout.sh 6 python3 scripts/ci/nightly_next_same_sha.py "$BUILD_SHA"; }
@@ -6840,7 +6845,7 @@ jobs:
       deltas_dmg_sha256: ${{ steps.deltas-inputs.outputs.dmg_sha256 }}
       left: ${{ steps.one-leave.outputs.superseded == 'true' || steps.remote_daemon.outputs.superseded == 'true' }}
       left_pending: ${{ steps.one-leave.outputs.pending }}
-      # The attempt that ran this job uploads its nightly-next-github-<run>-<attempt> feed; a rerun of failed jobs keeps it.
+      # The attempt's own feed, as in the other job that uploads nightly-next-github-<run>-<attempt>.
       attempt: ${{ github.run_attempt }}
     env: &one-env
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
@@ -6872,7 +6877,7 @@ jobs:
     steps:
       - *hold-the-whole-mac
       - *clear-stale-git-locks-self-hos-2
-      # GitHub-hosted only: this job runs for the nightly-next track, where an owned Mac takes the warm checkout below.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-hosted-only.md
       - name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && runner.environment != 'self-hosted'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -7027,7 +7032,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-handoff-reads-go-out-on-the-ci-pool-l7039.md
           GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
-          # nightly-next-build (on unless vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER is off) or the compile guest made the app: take it.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-09-take-made-app.md
           NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
       - *x14
@@ -7158,7 +7163,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
       - name: Retry unsigned app upload for signer shadow
-        if: vars.NIGHTLY_SIGNER_SHADOW == 'on' && !cancelled() && steps.signer-shadow-upload.outcome == 'failure' && !env.LEFT_SLOT
+        if: "!cancelled() && steps.signer-shadow-upload.outcome == 'failure' && (vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT)"
         uses: *a-upload
         with:
           name: cmux-nightly-prepared-app-shadow-${{ github.run_id }}
@@ -7266,13 +7271,20 @@ jobs:
       # macos-matrix-nightly checks it while this job goes on.
       - name: Hand the final DMG to the macOS matrix job
         if: ${{ !env.LEFT_SLOT }}
+        id: final-dmg-matrix-upload
+        continue-on-error: true
         uses: *a-upload
-        with:
+        with: &w-fdmg
           name: macos-matrix-dmg-${{ github.run_attempt }}
           path: final-dmg/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+          overwrite: true
+      - name: Hand the final DMG to the macOS matrix job (retry)
+        if: "!cancelled() && steps.final-dmg-matrix-upload.outcome == 'failure' && (!env.LEFT_SLOT)"
+        uses: *a-upload
+        with: *w-fdmg
       # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-bundle-size-budget-reads-only-the-fi-l7289.md
       - name: Start the bundle size budget
         if: ${{ !env.LEFT_SLOT }}
@@ -7644,7 +7656,7 @@ jobs:
       - *one-release-build
       - *x34
       - *x35
-      # No "Save the OptChat Chief cache" here: nightly-next-one saves it when it compiles; the guest only reads it.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-chief-cache-read.md
       - *x37
       - *pb5
       - *x38
@@ -7659,13 +7671,20 @@ jobs:
         run: bash scripts/ci/nightly-steps/prebuild-pack.sh
       - name: Upload the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
+        id: prebuilt-app-upload
+        continue-on-error: true
         uses: *a-upload
-        with:
+        with: &w-pre
           name: cmux-nightly-prebuilt-app-${{ github.run_id }}
           path: prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
           compression-level: 0
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
+          overwrite: true
+      - name: Upload the prebuilt app (retry)
+        if: "!cancelled() && steps.prebuilt-app-upload.outcome == 'failure' && (!env.LEFT_SLOT)"
+        uses: *a-upload
+        with: *w-pre
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-build-off-signer.md
   nightly-next-build:
@@ -7834,7 +7853,7 @@ jobs:
       - *x33
       - *one-release-build
 
-  # One row per signer (the build and the hedge) to the summary and an artifact; a split verdict is the flake signal.
+  # Why: docs/ci/nightly-workflow-notes/2026-12-09-signer-rows.md
   nightly-next-hedge-verdict:
     needs: [resolve-nightly-cmux-tui-client, pick-nightly-next-signer, nightly-next-one, place-nightly-next-hedge, nightly-next-hedge]
     if: "!cancelled() && needs.nightly-next-hedge.result != 'skipped' && needs.place-nightly-next-hedge.outputs.pin != ''"
@@ -7846,7 +7865,7 @@ jobs:
       contents: read
     steps:
       - *github-token-for-git
-      # The verdict script is publication tooling at the workflow commit, never the build tree (test_nightly_cmux_tui_resolve).
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-verdict-tooling.md
       - *checkout-publication-tooling-a
       - *ci-infra-scripts
       - name: Write one row per signer and flag a split verdict
@@ -7863,12 +7882,19 @@ jobs:
         run: python3 .publish-tooling/scripts/ci/nightly_next_hedge_verdict.py
       - name: Upload the signer rows
         if: always()
+        id: hedge-rows-upload
+        continue-on-error: true
         uses: *a-upload
-        with:
+        with: &w-rows
           name: nightly-next-hedge-rows
           path: ${{ runner.temp }}/nightly-next-hedge-rows.jsonl
           if-no-files-found: ignore
           retention-days: 3  # retention-class: report
+          overwrite: true
+      - name: Upload the signer rows (retry)
+        if: "!cancelled() && steps.hedge-rows-upload.outcome == 'failure' && (always())"
+        uses: *a-upload
+        with: *w-rows
 
   nightly-next-deltas:
     needs: [decide, pick-nightly-next-signer, nightly-next-one, nightly-next-variant-from-r2]
@@ -7930,7 +7956,7 @@ jobs:
         run: |
           input="$(mktemp -d "$RUNNER_TEMP/nightly-delta-input.XXXXXX")"
           echo "path=$input" >> "$GITHUB_OUTPUT"
-      # RFD 0265 (GitHub Zero) cut (b): the published DMG from R2 by its tested digest; the artifact is the fallback.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-r2-dmg-first.md
       - name: Read the build's DMG from R2
         id: r2-dmg
         continue-on-error: true
@@ -8400,7 +8426,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3  # retention-class: report
       - name: Upload the record (retry)
-        if: "!cancelled() && steps.readback.outputs.published == 'true' && steps.upload-record.outcome == 'failure'"
+        if: "!cancelled() && steps.upload-record.outcome == 'failure' && (steps.readback.outputs.published == 'true')"
         uses: *a-upload
         with:
           name: nightly-published-build-${{ github.run_attempt }}
