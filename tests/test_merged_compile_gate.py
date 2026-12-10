@@ -108,9 +108,28 @@ class FakeMerger:
         self.dropped.append((number, commit))
 
 
-def check(gh, fleet, files=FILES_73303, merger=None):
+class FakeClock:
+    """The retry's clock and sleep: a sleep moves the clock, nothing waits."""
+
+    def __init__(self):
+        self.now, self.slept = 0.0, []
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def retry(clock=None, **kw):
+    clock = clock or FakeClock()
+    return mcg.Retry(sleep=clock.sleep, clock=clock, **kw)
+
+
+def check(gh, fleet, files=FILES_73303, merger=None, retry_=None):
     return mcg.check(REPO, 73303, HEAD, "feat-cmux-next", files, api=gh, compile_check=fleet,
-                     merger=merger if merger is not None else FakeMerger())
+                     merger=merger if merger is not None else FakeMerger(), retry=retry_ or retry())
 
 
 class Replay73303(unittest.TestCase):
@@ -398,6 +417,212 @@ class NoVerdict(unittest.TestCase):
                                   env={**os.environ, "PATH": "/usr/bin:/bin"})
             self.assertEqual(done.returncode, 75, done.stdout + done.stderr)
             self.assertEqual(json.loads(done.stdout.splitlines()[-1])["why"], "no cmux-ci client on PATH")
+
+
+class Sequenced:
+    """A fleet whose answers for one job run in order (the last repeats); records every call."""
+
+    def __init__(self, *answers):
+        self.answers, self.calls, self.lock = list(answers), [], threading.Lock()
+
+    def __call__(self, args):
+        with self.lock:
+            self.calls.append(list(args))
+            key = " ".join(args[args.index("--app"):args.index("--recipe-version")])
+            n = sum(1 for c in self.calls if " ".join(c[c.index("--app"):c.index("--recipe-version")]) == key)
+        return self.answers[min(n, len(self.answers)) - 1]
+
+
+class FlakyMerger(FakeMerger):
+    """Fails to push the merge commit FAILS times (the build service's \"invalid credentials\"), then makes OWN."""
+
+    def __init__(self, fails):
+        super().__init__()
+        self.fails = fails
+
+    def make(self, number, base, tip, head):
+        self.made.append((number, base, tip, head))
+        if len(self.made) <= self.fails:
+            raise RuntimeError("git push of the merge commit: remote: invalid credentials")
+        return OWN
+
+
+PUSH_FAILED = (75, "cmux-build: git push to the build service failed\nremote: invalid credentials\n")
+
+
+# Keep these replay cases with the canonical retrying gate when syncing an older
+# in-tree test copy that removed them alongside its different gate implementation.
+class RetriesNoVerdict(unittest.TestCase):
+    """cmux#76452, #76597, #76603 (2026-12-07): the gate gave no verdict (exit 75) because its push to the build
+    service failed, and each lander merged past it with LAND_JUDGE_OVERRIDE. An infra no-verdict is the gate's to
+    retry, not the lander's to judge."""
+
+    def test_a_fleet_job_with_no_verdict_runs_again_and_its_pass_counts(self):
+        clock = FakeClock()
+        fleet = Sequenced(PUSH_FAILED, (0, FLEET_PASS))
+        verdict = check(FakeGitHub(), fleet, retry_=retry(clock))
+        self.assertEqual(verdict["verdict"], "pass", verdict)
+        self.assertEqual(len(fleet.calls), 4)  # Debug and Release, each once more
+        self.assertEqual(clock.slept, [mcg.NO_VERDICT_BACKOFF_S[0]])
+        self.assertEqual(len(verdict["retried"]), 1)
+
+    def test_only_the_leg_with_no_verdict_runs_again(self):
+        class OneLeg(Sequenced):
+            def __call__(self, args):
+                if "--release" not in args:
+                    with self.lock:
+                        self.calls.append(list(args))
+                    return 0, FLEET_PASS
+                return super().__call__(args)
+        fleet = OneLeg(PUSH_FAILED, (0, FLEET_PASS))
+        verdict = check(FakeGitHub(), fleet)
+        self.assertEqual(verdict["verdict"], "pass", verdict)
+        self.assertEqual(sum("--release" in c for c in fleet.calls), 2)
+        self.assertEqual(sum("--release" not in c for c in fleet.calls), 1)
+
+    def test_a_red_leg_refuses_at_once_without_a_retry(self):
+        class RedAndNone(Sequenced):
+            def __call__(self, args):
+                with self.lock:
+                    self.calls.append(list(args))
+                return (1, FLEET_73303) if "--release" in args else PUSH_FAILED
+        clock = FakeClock()
+        fleet = RedAndNone()
+        verdict = check(FakeGitHub(), fleet, retry_=retry(clock))
+        self.assertEqual(verdict["verdict"], "fail")
+        self.assertEqual((len(fleet.calls), clock.slept), (2, []))
+
+    def test_no_verdict_after_every_try_is_unknown_within_the_budget(self):
+        clock = FakeClock()
+        fleet = Sequenced(PUSH_FAILED)
+        verdict = check(FakeGitHub(), fleet, retry_=retry(clock))
+        self.assertEqual(verdict["verdict"], "unknown")
+        self.assertEqual(len(fleet.calls), 2 * mcg.NO_VERDICT_ATTEMPTS)
+        self.assertEqual(clock.slept, list(mcg.NO_VERDICT_BACKOFF_S[:mcg.NO_VERDICT_ATTEMPTS - 1]))
+        self.assertEqual(mcg.EXIT[verdict["verdict"]], 75)
+
+    def test_no_retry_starts_past_the_budget(self):
+        clock = FakeClock()
+        fleet = Sequenced(PUSH_FAILED)
+        verdict = check(FakeGitHub(), fleet, retry_=retry(clock, budget=30))
+        self.assertEqual((verdict["verdict"], len(fleet.calls), clock.slept), ("unknown", 2, []))
+
+    def test_a_merge_commit_whose_push_failed_is_made_again(self):
+        merger = FlakyMerger(fails=1)
+        fleet = FakeFleet({OWN: (0, FLEET_PASS)})
+        verdict = check(FakeGitHub(merge=None), fleet, merger=merger)
+        self.assertEqual((verdict["verdict"], verdict["merge"]), ("pass", OWN), verdict)
+        self.assertEqual(len(merger.made), 2)
+        self.assertIn("invalid credentials", verdict["retried"][0])
+        self.assertEqual(merger.dropped, [(73303, OWN)])
+
+    def test_a_failed_github_read_is_read_again(self):
+        gh, reads = FakeGitHub(), []
+
+        def flaky(route):
+            reads.append(route)
+            if len(reads) == 1:
+                raise RuntimeError("gh api: HTTP 502")
+            return gh(route)
+        self.assertEqual(check(flaky, FakeFleet({MERGE: (0, FLEET_PASS)}))["verdict"], "pass")
+
+    def test_a_conflict_stale_head_or_fail_is_never_retried(self):
+        clock = FakeClock()
+        self.assertEqual(check(FakeGitHub(head="0" * 40), FakeFleet({}), retry_=retry(clock))["verdict"], "stale")
+        merger = FakeMerger(raise_=mcg.Conflict(["CONFLICT (content): a.swift"]))
+        self.assertEqual(check(FakeGitHub(merge=None), FakeFleet({}), merger=merger,
+                               retry_=retry(clock))["verdict"], "conflict")
+        self.assertEqual((len(merger.made), clock.slept), (1, []))
+
+    def test_a_retry_that_could_outrun_the_budget_does_not_start(self):
+        # A compiling retry counts COMPILE_TIMEOUT_S: a gate run stays inside NO_VERDICT_BUDGET_S, never 3 x 40 min.
+        clock = FakeClock()
+        fleet = Sequenced(PUSH_FAILED)
+        verdict = check(FakeGitHub(), fleet, retry_=retry(clock, budget=mcg.COMPILE_TIMEOUT_S + 30))
+        self.assertEqual((verdict["verdict"], len(fleet.calls), clock.slept), ("unknown", 2, []))
+        # A first try that timed out (COMPILE_TIMEOUT_S) is not run again: one more would end past the default budget.
+        clock, timed_out = FakeClock(), []
+
+        def slow(args):
+            timed_out.append(args)
+            clock.now += mcg.COMPILE_TIMEOUT_S / 2  # two legs in parallel: one timeout of wall time per try
+            return 124, "cmux-ci compile-check: timed out"
+        verdict = check(FakeGitHub(), slow, retry_=retry(clock))
+        self.assertEqual((verdict["verdict"], len(timed_out), clock.slept), ("unknown", 2, []))
+        self.assertLessEqual(clock.now, mcg.NO_VERDICT_BUDGET_S)
+
+    def test_a_negative_or_non_finite_backoff_is_never_slept(self):
+        self.assertEqual(mcg.Retry(backoff=[-5, float("nan"), float("inf"), 2]).backoff, [0.0, 2.0])
+        self.assertEqual(mcg.retry_from_env({"MERGED_COMPILE_NO_VERDICT_BACKOFF_S": "-1,inf"}).backoff, [0.0])
+        clock = FakeClock()
+        verdict = check(FakeGitHub(), Sequenced(PUSH_FAILED, (0, FLEET_PASS)), retry_=retry(clock, backoff=[-60]))
+        self.assertEqual((verdict["verdict"], clock.slept), ("pass", [0.0]))
+
+    def test_a_failed_read_after_the_compile_reads_the_tip_again_without_compiling_again(self):
+        gh = FakeGitHub()
+
+        def flaky(route):
+            if route.endswith("/branches/feat-cmux-next") and gh.tip_reads == 1:
+                gh.tip_reads += 1  # the read after the compile fails once
+                raise RuntimeError("gh api: HTTP 502")
+            return gh(route)
+        fleet = FakeFleet({MERGE: (0, FLEET_PASS)})
+        verdict = check(flaky, fleet)
+        self.assertEqual(verdict["verdict"], "pass", verdict)
+        self.assertEqual(len(fleet.calls), 2)  # Debug and Release once: the compile is not run again
+        self.assertIn("after the compile", verdict["retried"][0])
+
+    def test_a_fleet_job_that_timed_out_is_not_sent_again(self):
+        # It may still be queued or running: a resend adds load when the fleet has none to spare.
+        for answer in ((124, "cmux-ci compile-check: timed out after 2400 s"), (1, "cmux-ci: queue timeout")):
+            with self.subTest(answer=answer):
+                clock = FakeClock()
+                fleet = Sequenced(answer, (0, FLEET_PASS))
+                verdict = check(FakeGitHub(), fleet, retry_=retry(clock))
+                self.assertEqual((verdict["verdict"], len(fleet.calls), clock.slept), ("unknown", 2, []))
+
+    def test_a_cause_no_new_try_can_change_is_not_retried(self):
+        clock = FakeClock()
+        verdict = check(FakeGitHub(merge=None), FakeFleet({}), merger=mcg.Merger(""), retry_=retry(clock))
+        self.assertEqual((verdict["verdict"], clock.slept), ("unknown", []), verdict)
+        self.assertIn("no cmux checkout", verdict["why"])
+
+        def missing(route):
+            raise RuntimeError(f"gh api {route}: HTTP 404: Not Found")
+        self.assertEqual(check(missing, FakeFleet({}), retry_=retry(clock))["verdict"], "unknown")
+        self.assertEqual(clock.slept, [])
+
+    def test_a_failed_delete_of_the_merge_check_ref_keeps_the_verdict(self):
+        class StuckDrop(FakeMerger):
+            def drop(self, number, commit):
+                super().drop(number, commit)
+                raise subprocess.TimeoutExpired(["git", "push"], 120)
+        merger = StuckDrop()
+        verdict = check(FakeGitHub(merge=None), FakeFleet({OWN: (0, FLEET_PASS)}), merger=merger)
+        self.assertEqual((verdict["verdict"], merger.dropped), ("pass", [(73303, OWN)]))
+
+    def test_the_cli_retries_and_exits_75_only_after_the_last_try(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            gh = FakeGitHub()
+            answers = {r: gh(r) for r in (f"repos/{REPO}/pulls/73303", f"repos/{REPO}/branches/feat-cmux-next",
+                                          f"repos/{REPO}/commits/{MERGE}")}
+            for name, text in (("gh", "#!/usr/bin/env python3\nimport json, sys\n"
+                                      f"answers = json.loads({json.dumps(json.dumps(answers))})\n"
+                                      "print(json.dumps(answers[sys.argv[2]]))\n"),
+                               ("cmux-ci", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FLEET_LOG\"\n"
+                                           "echo 'remote: invalid credentials'; exit 75\n")):
+                (d / name).write_text(text)
+                (d / name).chmod(0o755)
+            env = {**os.environ, "PATH": f"{d}{os.pathsep}{os.environ['PATH']}", "FLEET_LOG": str(d / "fleet.log"),
+                   "MERGED_COMPILE_NO_VERDICT_BACKOFF_S": "0"}
+            done = subprocess.run([sys.executable, str(SCRIPT), "--repo", REPO, "--pr", "73303", "--head", HEAD,
+                                   "--base", "feat-cmux-next", "--changed-files", "-", "--cmux-ci", str(d / "cmux-ci")],
+                                  input="\n".join(FILES_73303) + "\n", env=env, capture_output=True, text=True,
+                                  timeout=60)
+            self.assertEqual(done.returncode, 75, done.stdout + done.stderr)
+            self.assertEqual(len((d / "fleet.log").read_text().splitlines()), 2 * mcg.NO_VERDICT_ATTEMPTS)
+            self.assertIn(f"after {mcg.NO_VERDICT_ATTEMPTS} tries", json.loads(done.stdout.splitlines()[-1])["why"])
 
 
 class Cli(unittest.TestCase):

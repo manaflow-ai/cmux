@@ -49,7 +49,7 @@ namespace="${RUNNER_OS:-$(uname -s)}-${RUNNER_ARCH:-$(uname -m)}"
 say() { echo "toolchain-r2: $*"; }
 
 # bun answers "error: EACCES accessing temporary directory. set $BUN_TMPDIR or $BUN_INSTALL" when the system temp
-# dir is not writable to the runner user: 6 of 22 gallery-health shards of batch run 46058976708 (hetzner-1-14,
+# dir is not writable to the runner user: 6 of 22 gallery-health shards of batch run 46058976708 (a Linux host,
 # -1-21, -1-25, -2-16, -2-19, -2-23; 11-27 20:17Z) failed at their first bun install so, and the bisect's probes
 # chased those legs. Every bun step after this one gets a temp dir under the runner's own $RUNNER_TEMP, which it
 # owns, on every runner and before any early exit below (scripts/cmux-next/build-web-bundles.sh and
@@ -65,7 +65,7 @@ bun_tmpdir() {
 
 # setup-bun runs mkdirSync("$HOME/.bun/bin", {recursive: true}) and fails the job on anything but EEXIST. On a
 # Mac whose ~/.bun (or ~/.bun/bin) is a link to a directory that is gone, that mkdir answers ENOENT: action
-# exports (Mac) of base autofix run 46214877420 (aws-m4pro-4, 11-29 03:05Z) failed so with
+# exports (Mac) of base autofix run 46214877420 (a cloud Mac, 11-29 03:05Z) failed so with
 # "ENOENT: no such file or directory, mkdir '/Users/ec2-user/.bun/bin'" while rustup installed into the same
 # HOME a step earlier. Make the directory setup-bun wants before it runs: a dangling link gets its target back
 # (nothing is removed; the link may be another runner instance's), and what still cannot be made is named.
@@ -87,7 +87,7 @@ scratch=()
 trap 'for d in ${scratch[@]+"${scratch[@]}"}; do rm -rf "$d"; done' EXIT
 
 # restore bun, on any runner (Macs too): the minis share ~/.bun between runner instances and other jobs leave
-# another bun there (cmux7s-mac-mini, 11-26 07:00Z: ~/.bun/bin/bun was 1.4.5), so setup-bun downloaded 1.4.4 from
+# another bun there (a fleet mini, 11-26 07:00Z: ~/.bun/bin/bun was 1.4.5), so setup-bun downloaded 1.4.4 from
 # github.com and failed the nightly on a 403 (run 45771452504). Keep each version seen at ~/.bun/bin/bun in a
 # version-keyed store and put the pinned one back first, so setup-bun downloads nothing.
 bun_store_dir="${TOOLCHAIN_BUN_STORE:-$HOME/.cache/cmux-toolchains/bun}"
