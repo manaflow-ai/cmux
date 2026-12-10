@@ -142,9 +142,22 @@ extension AppActions {
         let sourceID = invocation.target.flatMap { $0.kind == .window ? $0.id : nil }
         let sourceWindow = sourceID.flatMap(windows.controller(for:)) ?? windows.active
         let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
+        // A Space that shows no workspace yet while its first one is still being created in this window (its host's link
+        // dropped under that create): a plain new workspace is that one, never a second (R5: one Cmd-N, one workspace).
+        let space = spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile, window = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
+        if invocation["machine"] == nil, spawn.cwd == nil, spawn.name == nil, spawn.command == nil, spawn.firstChat == nil, spawn.firstBrowser == nil,
+           let first = services.remoteSpaces.coordinator.firstWorkspace(of: space, window: window),
+           WindowProfiles.visible(windows.registry.members(of: window), profile: space, machines: services.machines).isEmpty {
+            services.registry.track(Task { @MainActor () -> ActionWorkFailure? in
+                guard let made = await first.made.value else { newWorkspace(services, invocation, waited: waited); return nil } // it failed: this run makes its own
+                if let state = windows.states[first.windowID] { windows.claim(workspaceID: made, in: state) }
+                return nil
+            })
+            return
+        }
         // `machine` (App machine id; the CLI's `--session`), else a Remote Space's computer: born on
         // that session's daemon (plans/cmux-next/data-model.md 1.3; `RemoteSpaceWiring.newWorkspaceTarget`).
-        let (daemon, remoteSpace, spaceRefusal) = services.remoteSpaces.newWorkspaceTarget(machine: invocation["machine"], space: spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile, windowID: windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id))
+        let (daemon, remoteSpace, spaceRefusal) = services.remoteSpaces.newWorkspaceTarget(machine: invocation["machine"], space: space, windowID: window)
         let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
         // Rust decides (`NewWorkspaceDecision`); Swift reads the facts and acts. Who asked is the run's own origin.
         let decision = NewWorkspaceDecision(spawn, facts: NewWorkspaceDecision.Facts(
