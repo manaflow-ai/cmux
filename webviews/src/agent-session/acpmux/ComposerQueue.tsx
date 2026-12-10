@@ -52,7 +52,7 @@ import { QueuedImages } from "./QueuedImages";
 import type { QueuedVideo } from "./queuedImagesModel";
 import { framesNoteVideo } from "./composer/videoPrompt";
 import type { AcpmuxSnapshot, QueueEdit } from "./model";
-import { resumePausedQueue } from "./queuePause";
+import { activeRateHold, resumePausedQueue } from "./queuePause";
 import type { ComposerAttachment } from "./attachments";
 import { usePaneLanguage, type Translate } from "./i18n";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
@@ -756,9 +756,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     rows.map((entry) => `${entry.id}\u0000${entry.author?.id ?? ""}`).join("\u0001");
   const drawnOwners = useRef("");
   const drawnRows = useRef<readonly QueuedEntry[]>([]);
+  const drawnHold = useRef(heldUntil);
   useLayoutEffect(() => {
     drawnOwners.current = owners(shown);
     drawnRows.current = shown;
+    drawnHold.current = heldUntil;
   });
   // Other agents' messages and inbox notices held by a failed turn go in by themselves (acpmux
   // `goes_in_by_itself`) and acpmux reads that hold as not paused, so no note shows (Leo, 2026-11-05:
@@ -767,11 +769,12 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   // never rows: they list in Session Info's Background tasks (session-info/agentSide.ts; Leo, 2026-11-24).
   const lang = usePaneLanguage();
   const note = paused && !pauseSaid;
-  const holdsUntil = heldUntil !== undefined && heldUntil > Date.now() && shown.length > 0;
+  const holdsUntil = activeRateHold(heldUntil) && shown.length > 0;
   const willStopTurn = running && !canSteer;
-  const firstSendable = onChange
-    ? shown.find((entry) => entry.author === undefined && !entry.next && !entry.held && !sentNow.has(entry.id))
-    : undefined;
+  const firstSendable =
+    onChange && !holdsUntil
+      ? shown.find((entry) => entry.author === undefined && !entry.next && !entry.held && !sentNow.has(entry.id))
+      : undefined;
   const queueActions = useRef<ComposerQueueHandle>({
     stopAndSend: () => false,
     pullAllToComposer: () => false,
@@ -877,16 +880,21 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const sendNow =
     onChange &&
     ((entry: QueuedEntry) => {
-      if (entry.next || sentNow.has(entry.id)) return;
+      if (entry.next || sentNow.has(entry.id) || activeRateHold(drawnHold.current)) return;
       void onChange(entry.id, { op: "steer" })
-        .catch((error: unknown) => (mayHaveReachedAcpmux(error) ? false : onChange(entry.id, { op: "send_now" })))
+        .catch((error: unknown) =>
+          mayHaveReachedAcpmux(error) || activeRateHold(drawnHold.current)
+            ? false
+            : onChange(entry.id, { op: "send_now" }),
+        )
         .then((ok) => {
           if (!ok) return;
           setSentNow((current) => new Set(current).add(entry.id));
         })
         .catch(() => undefined);
     });
-  const canSendNow = (entry: QueuedEntry) => Boolean(sendNow && !entry.next && !entry.held && !sentNow.has(entry.id));
+  const canSendNow = (entry: QueuedEntry) =>
+    Boolean(sendNow && !holdsUntil && !entry.next && !entry.held && !sentNow.has(entry.id));
   queueActions.current = {
     stopAndSend: () => {
       if (!willStopTurn || !firstSendable || !canSendNow(firstSendable) || hasOpenAsk(list.current)) return false;

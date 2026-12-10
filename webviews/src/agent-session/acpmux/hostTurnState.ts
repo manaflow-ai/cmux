@@ -9,6 +9,8 @@
 // sends it, after the record it follows: the summary is never older than the records the pane has
 // folded, so it settles the fold (https://github.com/manaflow-ai/cmux/issues/32727).
 
+import { activeRateHold } from "./queuePause";
+
 type Summary = Record<string, any> | undefined;
 
 /// The turn acpmux holds open, as its summary says: a turn object, null between turns, undefined
@@ -29,8 +31,9 @@ export function hostTurnState(summary: Summary): "runs" | "ended" | "unknown" {
   const turn = hostTurn(summary);
   if (turn === undefined) return "unknown";
   if (turn !== null) return "runs";
-  // A paused queue's "running" with no turn is from before its turn failed (queuePausedState.test.ts,
-  // direct.ts `staleRun`): acpmux runs none.
-  if (summary.status === "running" && summary.queuePaused !== true) return "runs";
+  // A paused or rate-held queue can still report "running" from before its unnamed turn failed
+  // (queuePausedState.test.ts, direct.ts `staleRun`).
+  if (summary.status === "running" && summary.queuePaused !== true && !activeRateHold(summary.rateLimitedUntil))
+    return "runs";
   return "ended";
 }
