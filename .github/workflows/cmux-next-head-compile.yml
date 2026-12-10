@@ -163,6 +163,10 @@ jobs:
     needs: compile-fleet
     if: ${{ !cancelled() && inputs.head == '' && needs.compile-fleet.outputs.verdict != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # A dispatchable job that reads CI_POOL_TOKEN_1/2 and CMUX_CI_POOL_KEYS names an environment (tests/test_supplychain_security.py).
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       issues: write
       pull-requests: write

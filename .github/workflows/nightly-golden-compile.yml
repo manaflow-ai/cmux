@@ -222,6 +222,10 @@ jobs:
       !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' &&
       (needs.compile.outputs.result == 'success' || needs.compile.outputs.result == 'failure')
     runs-on: cmux-need-secret-nightly # owned one-job Linux runner for the GitHub App key
+    # A dispatchable job that reads CMUX_BOT_APP_KEY names an environment (tests/test_supplychain_security.py).
+    environment:
+      name: ci-routing-agent
+      deployment: false
     timeout-minutes: 30
     permissions:
       contents: write # refs/golden/compile

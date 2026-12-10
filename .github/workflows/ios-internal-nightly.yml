@@ -132,6 +132,10 @@ jobs:
     # set anyway (runs 47540729803, 47538464473, 47536600225), so the pick cost a Linux job and its queue for no
     # change (CI v2 R2, RFD 0106 steps 8-9).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","xcode-27.2"]') }}
+    # A dispatchable job that reads CMUX_IOS_SENTRY_AUTH_TOKEN and CMUX_IOS_SENTRY_DSN names an environment (tests/test_supplychain_security.py).
+    environment:
+      name: sentry-dsyms
+      deployment: false
     timeout-minutes: 90
     outputs:
       marketing: ${{ steps.stamp.outputs.marketing }}
