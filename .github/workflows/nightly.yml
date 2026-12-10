@@ -7866,7 +7866,16 @@ jobs:
         id: up_app_retry
         uses: *a-upload
         with: *w-pre
-
+      - name: Publish the prebuilt app handoff to R2
+        if: ${{ !env.LEFT_SLOT }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ACCOUNT_ID: ${{ secrets.CI_CACHE_R2_ACCOUNT_ID }}
+          CI_CACHE_R2_ENDPOINT: https://${{ secrets.CI_CACHE_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET || 'cmux-ci-cache' }}
+          CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
+        run: python3 scripts/ci/nightly_prebuild.py publish --out prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-build-off-signer.md
   # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-build-half-of-the-signer.md
