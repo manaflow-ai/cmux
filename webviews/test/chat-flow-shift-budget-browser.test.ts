@@ -399,8 +399,43 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
       [
         "clear draft",
         async (_pane, page) => {
+          const probe = process.env.FLOW_SHIFT_PROBE === "1";
+          if (probe)
+            await page.evaluate(() => {
+              const w = window as unknown as { __probe?: string[] };
+              w.__probe = [];
+              const t0 = performance.now();
+              const tick = () => {
+                const s = document.querySelector<HTMLElement>(".acpmux-scroll");
+                const th = s?.querySelector<HTMLElement>(".acpmux-thread");
+                const rows = s?.querySelectorAll<HTMLElement>("article.acpmux-row");
+                const last = rows?.[rows.length - 1];
+                const dock = document.querySelector<HTMLElement>(".acpmux-dock");
+                const field = dock?.querySelector<HTMLElement>("[contenteditable]");
+                w.__probe!.push(
+                  [
+                    (performance.now() - t0).toFixed(0),
+                    `top=${s?.scrollTop.toFixed(1)}`,
+                    `sh=${s?.scrollHeight}`,
+                    `ch=${s?.clientHeight}`,
+                    `tr=${th ? getComputedStyle(th).translate : "-"}`,
+                    `anims=${th?.getAnimations().length ?? 0}`,
+                    `last=${last?.getBoundingClientRect().top.toFixed(1)}`,
+                    `dock=${dock?.getBoundingClientRect().height.toFixed(1)}@${dock?.getBoundingClientRect().top.toFixed(1)}`,
+                    `field=${field?.getBoundingClientRect().height.toFixed(1)}`,
+                  ].join(" "),
+                );
+                if (performance.now() - t0 < 1500) requestAnimationFrame(tick);
+              };
+              requestAnimationFrame(tick);
+            });
           await page.keyboard.press("ControlOrMeta+a");
           await page.keyboard.press("Backspace");
+          if (probe) {
+            await page.waitForTimeout(1700);
+            const lines = await page.evaluate(() => (window as unknown as { __probe?: string[] }).__probe ?? []);
+            console.log(`probe clear draft ${page.context().browser()?.browserType().name()}\n${lines.join("\n")}`);
+          }
         },
       ],
       ["turn ends", ends],
