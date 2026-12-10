@@ -1,0 +1,47 @@
+{
+  "envs": [
+    ["light", "none"],
+    ["dark", "none"]
+  ],
+  "shots": [
+    {
+      "name": "connect-chatgpt",
+      "entry": "pages.settings-models",
+      "variant": "connect-chatgpt",
+      "width": 900,
+      "height": 820,
+      "deviceScaleFactor": 2,
+      "clip": ".models-dialog",
+      "arms": {
+        "A-link-under": "",
+        "B-stacked": ".models-dialog .models-footer-buttons{flex-direction:column-reverse;align-items:stretch} .models-dialog .models-footer-buttons .ui-dialog-button[data-variant=subtle]{display:none} .models-dialog .models-footer-secondary{justify-content:center}",
+        "C-link-inline": ".models-dialog .models-form{position:relative} .models-dialog .models-footer-secondary{position:absolute;inset-inline-start:0;bottom:8px;margin:0}"
+      }
+    },
+    {
+      "name": "connect-claude",
+      "entry": "pages.settings-models",
+      "variant": "connect-claude",
+      "width": 900,
+      "height": 820,
+      "deviceScaleFactor": 2,
+      "clip": ".models-dialog",
+      "arms": {
+        "A-link-under": "",
+        "B-stacked": ".models-dialog .models-footer-buttons{flex-direction:column-reverse;align-items:stretch} .models-dialog .models-footer-buttons .ui-dialog-button[data-variant=subtle]{display:none}"
+      }
+    },
+    {
+      "name": "connect-claude-update",
+      "entry": "pages.settings-models",
+      "variant": "connect-claude-update",
+      "width": 900,
+      "height": 820,
+      "deviceScaleFactor": 2,
+      "clip": ".models-dialog",
+      "arms": {
+        "A-link-under": ""
+      }
+    }
+  ]
+}

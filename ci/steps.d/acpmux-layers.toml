@@ -1,16 +1,22 @@
 # The acpmux crate split (RFD 0280): acpmux's modules go to acpmux-base, acpmux-hub and acpmux-cli, and a
 # crate may use only crates below it. layers.toml names each module's layer; this step holds the count of
-# references that point up, so the split's lanes only ever lower it.
+# references that point up to the base's (HEAD^1, the merge commit's first parent), so the split's lanes only
+# ever lower it. No file stores the count: every cut edited the one number and the open cuts conflicted on it
+# (RFD 0212). reuse = false: the verdict reads the base, which the step key does not hash.
 [step.acpmux-layers]
 job = "linux"
 timeout = 120
-title = "acpmux references point up no more than layers.toml allows"
-about = "cmux-tui/crates/acpmux/scripts/acpmux_layers.py check: references from an acpmux module to a module in a higher layer (base < hub < cli < top) stay at or under [ratchet].upward_refs"
+title = "acpmux references point up no more than at the base"
+about = "cmux-tui/crates/acpmux/scripts/acpmux_layers.py check: references from an acpmux module to a module in a higher layer (base < hub < cli < top) are no more than at the base (HEAD^1)"
+reuse = false
 inputs = [
   "cmux-tui/crates/acpmux/src/**",
   "cmux-tui/crates/acpmux/layers.toml",
   "cmux-tui/crates/acpmux/scripts/acpmux_layers.py",
+  "tests/test_acpmux_layers.py",
 ]
 run = '''
-python3 -I cmux-tui/crates/acpmux/scripts/acpmux_layers.py check
+base="$(git rev-parse HEAD^1)"
+git cat-file -e "$base^{commit}"
+python3 -I cmux-tui/crates/acpmux/scripts/acpmux_layers.py check --base-rev "$base"
 '''

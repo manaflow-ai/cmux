@@ -137,6 +137,18 @@ for h in ${harness//,/ }; do
   fi
   echo "CMM harness $h installed: $(tail -n 1 "$out/harness-install-$h.log")"
 done
+# Codex's Cloud sign-in, before the copy's daemon starts: the stub's made-up ChatGPT login imported into the copy's
+# acpmux home as a Cloud-serving connection (codex-stub-home.py cloud-login). Without it run 48257106572 refused 9 of
+# 10 Codex moves to Cloud "team unreachable ... not signed in". A refusal is printed and the rows run on as before.
+if [[ ",$harness," == *",codex,"* && -z "$install_fail" ]]; then
+  # The copy's acpmux home: cli-env names it only for a --fresh copy; otherwise the managed install's path is under it.
+  login_home="${ACPMUX_HOME:-}"
+  if [[ -z "$login_home" ]]; then
+    login_home="$(tail -n 1 "$out/harness-install-codex.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null || true)"
+    [[ "$login_home" == */codex-runtime/* ]] && login_home="${login_home%%/codex-runtime/*}" || login_home=""
+  fi
+  echo "CMM codex Cloud login (home ${login_home:-none}): $(ACPMUX_HOME="$login_home" python3 scripts/measure/codex-stub-home.py cloud-login "$app" 2>&1 | tail -n 1)"
+fi
 launch_env=()
 [[ -n "${CMUX_NEXT_CLOUD_BACKEND:-}" ]] && launch_env=(--env "CMUX_NEXT_CLOUD_BACKEND=$CMUX_NEXT_CLOUD_BACKEND")
 "$side" launch "$name" ${launch_env[@]+"${launch_env[@]}"} -- --skip-onboarding >&2 || exit 3
@@ -189,11 +201,15 @@ claude_stub_arg=()
 # Leo, 2026-12-08: "i have told you all to ffucking stub shit forever". The claude rows answer from the same model stub
 # as the codex rows (Anthropic Messages): a profile whose endpoint is the stub on this Mac, and on the machine the
 # Claude Code settings the python rig writes (--claude-stub). claude-model=real keeps the cmux models profile.
+# The models are Claude Code's own aliases, which the stub answers like any name: a move sets the chat's model on the
+# Cloud machine, and Claude Code checks a name it does not know with a model call there, which went to the team model
+# plane and 403'd ("could not set model stub-sonnet: API error: 403 verify this Mac", runs 48225688660, 48239098361).
+# An alias is taken without a call; the laps run no turn in Cloud.
 if [[ ",$harness," == *",claude,"* && "$claude_model" == stub ]]; then
   if cstub="$(python3 -I scripts/measure/codex-stub-home.py local "$work/claude-home" "$out" 2>"$out/claude-stub.err")"; then
     claude_stub_pid="${cstub##* }"; claude_port="$(printf "%s\n" "$cstub" | sed -n 's/^port \([0-9]*\) .*/\1/p')"
     if printf 'cmm-stub-key\n' | "$cli" acp harness add cmm-claude --example anthropic-endpoint --base-url "http://127.0.0.1:$claude_port" \
-        --model stub-sonnet,stub-sonnet,stub-sonnet --name "Claude (stub)" --key --force >"$out/claude-stub-profile.log" 2>&1; then
+        --model sonnet,sonnet,haiku --name "Claude (stub)" --key --force >"$out/claude-stub-profile.log" 2>&1; then
       claude_profile=(--claude-profile cmm-claude); claude_stub_arg=(--claude-stub)
       echo "CMM claude runs on the model stub (profile cmm-claude, port $claude_port)"
     else
@@ -272,7 +288,25 @@ else
   status=${PIPESTATUS[0]}
 fi
 if [[ "$status" != 0 ]]; then
-  while IFS= read -r log; do [[ -f "$log" ]] && tail -n 400 "$log" >"$out/$(basename "$log")"; done < <("$side" logs "$name")
+  # The app's logs and the copy's agent daemon's (`side-instance.sh logs`): why a turn never ended or a move was
+  # refused. The daemon's keeps more lines: a lap's moves and turns are hundreds of them.
+  kept=" "
+  while IFS= read -r log; do
+    [[ -f "$log" ]] || continue
+    case "$(basename "$log")" in
+      daemon.log*) tail -n 6000 "$log" >"$out/acpmux-$(basename "$log")"; kept+="$log " ;;
+      *) tail -n 400 "$log" >"$out/$(basename "$log")" ;;
+    esac
+  done < <("$side" logs "$name")
+  # A daemon log `logs` did not name: a cmux-ci step's HOME is its own folder, but the app keeps its acpmux home under
+  # the account's (side-instance.sh cli-env): run 48264688618 globbed only "$HOME" and kept no daemon log.
+  account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
+  for log in "$HOME"/.acpmux/builds/*"$name"*/daemon.log "$account"/.acpmux/builds/*"$name"*/daemon.log \
+    ${ACPMUX_HOME:+"$ACPMUX_HOME/daemon.log"}; do
+    if [[ -f "$log" && "$kept" != *" $log "* ]]; then
+      tail -n 6000 "$log" >"$out/acpmux-$(basename "$(dirname "$log")").log"
+    fi
+  done
 fi
 rm -f "$out/token-store-path"
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true
