@@ -41,7 +41,9 @@ pr_router.json lists each routed workflow ("callee") with what used to start it:
              itself skips it unless $CI_MC_HANDOFF_LABEL_SKIP is 0 (handoff_label_skip). Any other head,
              full tier or not, skips it;
   land_affected
-             true to consider the callee's paths on the affected landing tier as well as the full tier;
+             true to consider the callee's paths on the affected landing tier as well as the full tier; or a list
+             of globs: on the affected landing tier the callee starts only when a changed file matches one of them
+             (land_affected_hit), its own paths still deciding every other tier;
   land_ask_only
              with land_affected: on the affected landing tier it starts only on the land handoff (the `labeled`
              event adding ready-to-land or full-ci, which land-judge pulses at the head it lands) and the merge
@@ -203,6 +205,16 @@ def matches_filter(config: dict, files: list[str]) -> bool:
     if "paths-ignore" in config:
         return any(filters.admits("paths-ignore", config["paths-ignore"], f) for f in files)
     return True
+
+
+def land_affected_hit(config: dict, files: list[str] | None) -> bool:
+    """Whether the callee runs on the affected landing tier for FILES: `land_affected` true, or a list of globs one
+    changed file matches (unknown files: it starts). cmux-next-ui-shells.yml's paths are every CmuxNext source, a
+    20 min fleet build; only the UI hosts' own files (cmux-ui-gallery among them) have no other compile before merge."""
+    value = config.get("land_affected")
+    if isinstance(value, list):
+        return files is None or any(filters.admits("paths", value, f) for f in files)
+    return bool(value)
 
 
 def affects(config: dict, files: list[str]) -> bool:
@@ -421,7 +433,7 @@ def route_candidates(event: dict, callees: dict, files: list[str] | None,
         if cheap and fast and not config.get("draft"):
             why[name] = "fast-track: runs after the merge (post-merge batch and push runs)"
             continue
-        if cheap and not config.get("draft") and not (landing_affected and config.get("land_affected")):
+        if cheap and not config.get("draft") and not (landing_affected and land_affected_hit(config, files)):
             why[name] = ("draft: starts when marked ready for review (or with full-ci)" if pr.get("draft") is not False
                          else tier_reason)
             continue
