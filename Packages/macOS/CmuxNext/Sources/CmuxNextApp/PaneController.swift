@@ -502,10 +502,10 @@ final class PaneController: SurfacePresenter, PresentablePane {
         view.stripView.activeTabSiteChromeARGB = pendingBrowser ? nil : (presented?.view as? BrowserChromeView)?.activeSiteChromeARGB
         if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel() } }
         DebugTabSwitch.mark(self, "stripSync")
-        // Pending browser stand-in (cold Chromium or WebKit): keep the pane's toolbar row with an empty address instead of going bare.
+        // Pending browser stand-in (cold Chromium or WebKit): keep the pane's toolbar row with an empty address instead of going bare. A terminal stand-in that waits for its key's frame: the pane keeps what it shows until that terminal's first frame (`PaneStandInPlace`).
         if pendingBrowser, let chrome = view.browserChrome.chrome {
             chrome.awaitNewTab(); if view.content !== chrome { _ = view.show(chrome) }
-        } else { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) } }
+        } else { BenchSpans.measure("switch.view") { _ = view.show(presented?.view ?? PaneStandInPlace.keeping(view.hostsContent, waits: key.map { services.cache.standInTerminals.isWaiting($0) } == true)) } }
         if let shownBefore { services.cache.owedHides.settle(shownBefore, while: { [weak view] in view.map { $0.paintHold.kept != nil && $0.paintHold.kept === $0.browserChrome.chrome } ?? false }) { hide in view.browserChrome.chrome.map { view.paintHold.afterHold(of: $0, hide) } ?? false } } // the hold keeps the chrome: its page goes when the chrome does, not before (the toolbar over an emptied page), through a run of switches that hands the hold on too; else in this turn, as before
         CATransaction.commit()
         morph?.run(in: view); showTerminalHistoryLink(in: presented) // the morph once the next row is in the pane

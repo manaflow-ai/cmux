@@ -13,8 +13,10 @@ import Testing
 /// in about 27 ms p50 and 30 ms p95 on the fleet (cmux19, Release), against the 10 ms action budget. The key's
 /// turn put the stand-in tab in the store and selected it (instant create), and then also made the stand-in's
 /// Ghostty surface, its host view and its terminal session, in that same turn. As Chrome shows a new tab's strip
-/// item before its renderer attaches, the key's frame now shows the stand-in tab selected on its themed pane, and
+/// item before its renderer attaches, the key's frame now shows the stand-in tab selected and makes no terminal, and
 /// its terminal is made right after that frame committed (`AfterFrameCommit`), with no task, timer or wait.
+/// What the pane shows in the key's frame changed since: it showed its themed pane, bare, and now keeps the tab it
+/// showed until the new terminal's first frame (`PaneStandInPlace`); the cost contract above is unchanged.
 @Suite(.closesItsWindows)
 @MainActor struct NewTerminalTabKeyFrameTests {
     private static func tree() -> DaemonTree {
@@ -79,7 +81,7 @@ import Testing
         pane.syncStripFromStore()
         pane.view.layoutSubtreeIfNeeded()
         for _ in 0..<12 where services.cache.existingTerminal(shell.id) == nil { await Self.nextCommittedPass() }
-        try #require(services.cache.existingTerminal(shell.id) != nil, "the shown terminal has no view: the test no longer reaches the case")
+        let before = try #require(services.cache.existingTerminal(shell.id), "the shown terminal has no view: the test no longer reaches the case").session
 
         // The key's turn, as `PaneController.newTerminalTabNow` runs it: the stand-in in the store, then selected.
         let standIn = ProvisionalTab()
@@ -89,14 +91,15 @@ import Testing
         pane.selectWhenReported(surface: standIn.surface)
 
         try #require(pane.stripModel.selectedID?.rawValue == standIn.id, "the key's turn did not select the stand-in")
-        #expect(pane.currentTabKey == standIn.id, "the pane still shows the terminal it showed before the key")
+        #expect(pane.currentTabKey == standIn.id, "the pane's tab is still the one from before the key")
         #expect(services.cache.existingTerminal(standIn.id) == nil,
                 "the key's turn made the stand-in's Ghostty surface, host view and session (15-20 ms of the 10 ms budget)")
-        #expect(pane.view.content == nil, "the key's frame shows another view in the pane than its themed pane")
+        #expect(pane.view.content is PaneStandInPlace && pane.view.paintHold.kept === before.view,
+                "the key's frame does not keep the terminal the pane showed: it shows the pane bare")
 
         // The key's frame commits; the terminal is made right after it (or at the next display frame when a surface was
         // already made in this one: one per frame), and the pane shows it.
-        for _ in 0..<12 where services.cache.existingTerminal(standIn.id) == nil || pane.view.content == nil { await Self.nextCommittedPass() }
+        for _ in 0..<12 where services.cache.existingTerminal(standIn.id).map({ pane.view.content !== $0.session.view }) ?? true { await Self.nextCommittedPass() }
         let entry = try #require(services.cache.existingTerminal(standIn.id), "no terminal for the stand-in after its key's frame")
         #expect(pane.view.content === entry.session.view, "the pane does not show the stand-in's terminal after its key's frame")
         #expect(pane.currentTabKey == standIn.id)
