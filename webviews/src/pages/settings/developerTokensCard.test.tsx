@@ -2,7 +2,7 @@
 // "Checking your tokens…" for good (Leo's NIGHTLY sat on it: a read that gave no state put the card
 // back to Checking, and nothing bounded a read the host never answered).
 import { act } from "react";
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, jest, test } from "bun:test";
 import { installDom } from "./testDom";
 
 const restore = installDom();
@@ -36,6 +36,7 @@ test("a list whose state read fails ends in an error with Retry, and Retry lists
 test("a read the host never answers ends after the bound in an error with Retry; a late answer lists", async () => {
   const bound = tokensReadBound.ms;
   tokensReadBound.ms = 30;
+  jest.useFakeTimers();
   let release: () => void = () => {};
   try {
     const page = await renderCard(<DeveloperTokensCard />, {
@@ -44,7 +45,7 @@ test("a read the host never answers ends after the bound in an error with Retry;
       },
     });
     expect(checking(page)).not.toBeNull();
-    await act(async () => await new Promise((resolve) => setTimeout(resolve, 60)));
+    await act(async () => jest.advanceTimersByTime(60));
     expect(checking(page)).toBeNull();
     expect(problem(page)?.getAttribute("data-tokens-problem")).toBe("tokens.read.timeout");
     expect(retry(page)).not.toBeNull();
@@ -57,6 +58,7 @@ test("a read the host never answers ends after the bound in an error with Retry;
     page.unmount();
   } finally {
     tokensReadBound.ms = bound;
+    jest.useRealTimers();
     release();
   }
 });
@@ -80,18 +82,20 @@ test("a rejected list read ends in an error with Retry", async () => {
 test("a failed read reads again by itself while the card is shown, with no click", async () => {
   const again = tokensReadBound.againMs;
   tokensReadBound.againMs = 20;
+  jest.useFakeTimers();
   try {
     const failing: Record<string, string> = { "cmux.settings.tokens.state": "cmux.page.unavailable" };
     const page = await renderCard(<DeveloperTokensCard />, { mock: { failing } });
     await settle();
     expect(problem(page)).not.toBeNull();
     delete failing["cmux.settings.tokens.state"];
-    await act(async () => await new Promise((resolve) => setTimeout(resolve, 120)));
+    await act(async () => jest.advanceTimersByTime(120));
     await settle();
     expect(problem(page)).toBeNull();
     expect(page.container.querySelector('[data-tokens-group="me"]')).not.toBeNull();
     page.unmount();
   } finally {
     tokensReadBound.againMs = again;
+    jest.useRealTimers();
   }
 });
