@@ -43852,6 +43852,18 @@
             "state": "translated",
             "value": "%@ 不是 agent.chat.drive 的參數。"
           }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is geen parameter van agent.chat.drive."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ är inte en parameter för agent.chat.drive."
+          }
         }
       }
     },
@@ -43983,6 +43995,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "請指定要操控的聊天分頁。"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geef het chattabblad op om te bedienen."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ange chattfliken som ska styras."
           }
         }
       }
@@ -44116,6 +44140,18 @@
             "state": "translated",
             "value": "seconds 必須是 1 到 %lld 之間的整數"
           }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "seconds moet een geheel getal van 1 tot %lld zijn"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "seconds måste vara ett heltal från 1 till %lld"
+          }
         }
       }
     },
@@ -44247,6 +44283,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "hold_ms 必須是 0 到 10000 之間的整數"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "hold_ms moet een geheel getal van 0 tot 10000 zijn"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "hold_ms måste vara ett heltal från 0 till 10000"
           }
         }
       }
@@ -44380,6 +44428,18 @@
             "state": "translated",
             "value": "allow_busy 必須是 true 或 false"
           }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "allow_busy moet true of false zijn"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "allow_busy måste vara true eller false"
+          }
         }
       }
     },
@@ -44511,6 +44571,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "target 只接受以下之一：test_id（1 到 80 個字母、數字、- 或 _）、sent_image 或 tool_screenshot（從 1 起的整數）"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "target accepteert test_id (1 tot 80 letters, cijfers, - of _), sent_image of tool_screenshot (een geheel getal vanaf 1)"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "target tar test_id (1 till 80 bokstäver, siffror, - eller _), sent_image eller tool_screenshot (ett heltal från 1)"
           }
         }
       }
@@ -44644,6 +44716,18 @@
             "state": "translated",
             "value": "wheel 接受 ticks（0 到 200）、delta（-2000 到 2000 之間且不為 0 的整數像素）和 tick_ms（8 到 200）"
           }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "wheel accepteert ticks (0 tot 200), delta (een geheel aantal pixels van -2000 tot 2000, niet 0) en tick_ms (8 tot 200)"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "wheel tar ticks (0 till 200), delta (ett heltal pixlar från -2000 till 2000, inte 0) och tick_ms (8 till 200)"
+          }
         }
       }
     },
@@ -44775,6 +44859,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "滾輪需要一個讓指標停留其上的 target。"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een wiel heeft een doel nodig om de aanwijzer boven te houden."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ett hjul behöver ett mål att hålla pekaren över."
           }
         }
       }
@@ -44908,6 +45004,18 @@
             "state": "translated",
             "value": "type.text 不能包含控制字元或行分隔符，也不能以 ! 開頭"
           }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "type.text mag geen besturingstekens of regelscheidingstekens bevatten en niet beginnen met !"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "type.text får inte innehålla kontrolltecken eller radavgränsare eller börja med !"
+          }
         }
       }
     },
@@ -45039,6 +45147,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "type 接受 text（1 到 500 個字元，最多 2000 個 UTF-16 單元）和 allow_draft（true 或 false）"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "type accepteert text (1 tot 500 tekens, maximaal 2000 UTF-16-eenheden) en allow_draft (true of false)"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "type tar text (1 till 500 tecken, högst 2000 UTF-16-enheter) och allow_draft (true eller false)"
           }
         }
       }
@@ -45172,6 +45292,18 @@
             "state": "translated",
             "value": "滾輪步進和停留的總時長超過了 seconds 允許的時長。"
           }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De wielstappen en het vasthouden duren langer dan seconds toestaat."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hjulstegen och hållningen tar längre tid än seconds tillåter."
+          }
         }
       }
     },
@@ -45303,6 +45435,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "該分頁已不再開啟。"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dat tabblad is niet meer open."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den fliken är inte längre öppen."
           }
         }
       }
@@ -45436,6 +45580,18 @@
             "state": "translated",
             "value": "該分頁不是代理程式聊天。"
           }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dat tabblad is geen agentchat."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den fliken är inte en agentchatt."
+          }
         }
       }
     },
@@ -45567,6 +45723,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "該聊天的頁面尚未載入。請先開啟一次該聊天，然後再操控它。"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De pagina van die chat is niet geladen. Open de chat eenmaal en bedien deze daarna opnieuw."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den chattens sida är inte inläst. Öppna chatten en gång och styr den sedan igen."
           }
         }
       }
@@ -45700,6 +45868,18 @@
             "state": "translated",
             "value": "該聊天的頁面在隱藏時處於休眠狀態，操控不會喚醒它。請顯示該聊天，然後再操控它。"
           }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De pagina van die chat slaapt zolang deze verborgen is. Bediening maakt de pagina niet wakker. Toon de chat en bedien deze daarna opnieuw."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den chattens sida vilar medan den är dold och väcks inte av styrning. Visa chatten och styr den sedan igen."
+          }
         }
       }
     },
@@ -45832,6 +46012,18 @@
             "state": "translated",
             "value": "該聊天不在任何視窗中，因此無法接收指標。"
           }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die chat staat niet in een venster en kan daarom geen aanwijzer ontvangen."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den chatten finns inte i ett fönster och kan därför inte ta emot en pekare."
+          }
         }
       }
     },
@@ -45842,7 +46034,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The person is using that chat. Try again when they're done with it."
+            "value": "The person is using that chat. Wait until they're done."
           }
         },
         "ja": {
@@ -45964,6 +46156,18 @@
             "state": "translated",
             "value": "有人正在使用該聊天。請在對方用完後再試。"
           }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De persoon gebruikt die chat. Wacht tot die klaar is."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personen använder den chatten. Vänta tills personen är klar."
+          }
         }
       }
     },
@@ -45974,7 +46178,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That chat's page can't be driven. Update cmux, then try again."
+            "value": "That chat's page can't be driven. Update cmux to enable driving."
           }
         },
         "ja": {
@@ -46096,6 +46300,18 @@
             "state": "translated",
             "value": "該聊天的頁面無法操控。請更新 cmux，然後再試。"
           }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De pagina van die chat kan niet worden bediend. Werk cmux bij om bediening mogelijk te maken."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den chattens sida kan inte styras. Uppdatera cmux för att aktivera styrning."
+          }
         }
       }
     },
@@ -46106,7 +46322,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That chat is already being driven. Try again when that run ends."
+            "value": "That chat is already being driven. Wait for that run to end."
           }
         },
         "ja": {
@@ -46228,6 +46444,18 @@
             "state": "translated",
             "value": "該聊天已在被操控。請在那次操控結束後再試。"
           }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die chat wordt al bediend. Wacht tot die bediening eindigt."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den chatten styrs redan. Vänta tills den körningen är slut."
+          }
         }
       }
     },
@@ -46238,7 +46466,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That chat is running a turn. Try again when it ends, or allow a busy chat."
+            "value": "That chat is running a turn. Wait, or allow a busy chat."
           }
         },
         "ja": {
@@ -46359,6 +46587,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "該聊天正在執行一輪。請在結束後再試，或允許忙碌中的聊天。"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die chat voert een beurt uit. Wacht of sta een bezette chat toe."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den chatten kör en tur. Vänta eller tillåt en upptagen chatt."
           }
         }
       }
@@ -46492,6 +46732,18 @@
             "state": "translated",
             "value": "該聊天中沒有這樣的元素。"
           }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die chat toont geen dergelijk element."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den chatten visar inget sådant element."
+          }
         }
       }
     },
@@ -46502,7 +46754,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Something covers that element, so the pointer can't reach it."
+            "value": "Something covers that element, blocking the pointer."
           }
         },
         "ja": {
@@ -46624,6 +46876,18 @@
             "state": "translated",
             "value": "有東西遮住了該元素，指標無法到達。"
           }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iets bedekt dat element en blokkeert de aanwijzer."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Något täcker det elementet och blockerar pekaren."
+          }
         }
       }
     },
@@ -46634,7 +46898,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That chat's composer holds a draft. Clear it, or allow typing after the draft."
+            "value": "Clear the draft, or allow typing after it."
           }
         },
         "ja": {
@@ -46755,6 +47019,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "該聊天的輸入框中有草稿。請清除它，或允許在草稿之後輸入。"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wis het concept of sta typen erna toe."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rensa utkastet eller tillåt att skriva efter det."
           }
         }
       }
@@ -46887,6 +47163,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "該聊天沒有可輸入的輸入框。"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die chat heeft geen invoerveld om in te typen."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den chatten har inget inmatningsfält att skriva i."
           }
         }
       }

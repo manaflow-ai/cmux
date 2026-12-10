@@ -12,6 +12,18 @@ import WebKit
 @MainActor
 @Suite(.closesItsWindows, .serialized, .timeLimit(.minutes(2)))
 struct AgentChatDriveInputTests {
+    @Test func engineMetricsKeepOnlyTheReportedLayoutCounters() async {
+        let json = #"{"metrics":[{"name":"LayoutCount","value":12},{"name":"RecalcStyleDuration","value":0.25},{"name":"Timestamp","value":999},{"name":"LayoutDuration","value":"invalid"},{"value":3}]}"#
+        let counters = await AgentChatDriveInput.parseMetrics(json)
+        #expect(counters == ["LayoutCount": 12, "RecalcStyleDuration": 0.25])
+    }
+
+    @Test(arguments: ["not JSON", "{}", #"{"metrics":null}"#])
+    func unavailableEngineMetricsStayUnavailable(json: String) async {
+        let counters = await AgentChatDriveInput.parseMetrics(json)
+        #expect(counters == nil)
+    }
+
     static let html = """
     <!doctype html><html><head><style>
       body { margin: 0; font: 14px sans-serif; }
