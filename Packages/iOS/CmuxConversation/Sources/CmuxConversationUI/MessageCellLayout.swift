@@ -492,11 +492,14 @@ extension MessageCellLayout {
             // Max, iOS 27), up to `replyBalloonMaximumNumberOfLines`, an
             // outline only, with the tail hanging below it on its sender's side.
             let quoteFont = t.quoteFont
-            let quoteString = NSAttributedString(string: quote.text, attributes: [.font: quoteFont])
+            let quoteString = NSAttributedString(string: quote.line, attributes: [.font: quoteFont])
             let inset = Self.quoteTextInset
-            let size = measure(quoteString, maxWidth: maxBubbleWidth - 2 * inset)
+            // The balloon fits the one line it draws (``ReplyQuote/line``), as Messages' does:
+            // the line's own width, up to the widest balloon, where the label ends it in "…".
+            let size = measure(quoteString, maxWidth: .greatestFiniteMagnitude)
+            let textWidth = min(size.width, maxBubbleWidth - 2 * inset)
             let textHeight = min(size.height, ceil(quoteFont.lineHeight))
-            let bodyWidth = min(maxBubbleWidth, max(Self.quoteMinimumWidth, size.width + 2 * inset))
+            let bodyWidth = min(maxBubbleWidth, max(Self.quoteMinimumWidth, textWidth + 2 * inset))
             let h = pixelRound(Self.quoteHeight * quoteFont.pointSize / 11)
             // The quote sits on the original sender's side.
             let quoteLeading = margins.left + (model.isGroup ? t.avatarSize + t.avatarGap : 0)

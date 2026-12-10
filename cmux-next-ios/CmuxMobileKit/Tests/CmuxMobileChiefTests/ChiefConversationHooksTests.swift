@@ -335,6 +335,43 @@ struct ChiefConversationHooksTests {
         container.applyTextZoom()
         #expect(conversation.textSize == nil)
     }
+
+    /// Aziz, 2026-12-09: "Very often the quoted bubbles aren't fitted to the text ... there's a
+    /// large space to the right of the text for no reason. This doesn't match iMessage." The
+    /// quote of a message of several lines was measured whole and drew its first line alone.
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        "out of curiosity, is it possible to\nutilize xcode previews for fast incremental loading in our app the way xcode does?",
+        "my bro\nwill arrive soon",
+        "my bro will arrive soon",
+    ])
+    func aQuoteBalloonFitsTheLineItDraws(text: String) async throws {
+        let asked = ConversationMessage(id: "m1", seq: 1, clientMessageID: nil, senderID: "me", sentAt: Date(), text: text)
+        let between = Self.message("m2", "Nothing needs you right now.", seq: 2)
+        var answer = Self.message("m3", "Not Xcode Previews itself.", seq: 3)
+        answer.replyToID = "m1"
+        let (controller, window) = try await loaded([asked, between, answer])
+        defer { ConversationThemeOwners.disappeared(controller); controller.store.stop(); window.isHidden = true }
+        let path = try #require(controller.indexPath(for: answer.rowID))
+        let cell = try #require(controller.collectionView.cellForItem(at: path) as? MessageCell)
+        #expect(!cell.quoteLabel.isHidden)
+        // One line: a line break reads as a space.
+        let line = try #require(cell.quoteLabel.text)
+        #expect(line == text.replacingOccurrences(of: "\n", with: " "))
+        let font = try #require(cell.quoteLabel.font)
+        let needed = (line as NSString).size(withAttributes: [.font: font]).width
+        let label = cell.quoteLabel.frame.width
+        let widest = controller.collectionView.bounds.width
+        if needed > label + 1 {
+            // Longer than the widest balloon: the line fills it and ends in "…".
+            #expect(label > widest * 0.5)
+        } else {
+            // Shorter: the label is as wide as its words, to the pixel.
+            #expect(abs(label - needed) < 1)
+        }
+        // The balloon is the label plus its insets and the tail, never wider.
+        let balloon = cell.quoteBubble.frame.width
+        #expect(abs(balloon - (label + 2 * MessageCellLayout.quoteTextInset + ConversationTheme.tailWidth)) < 1)
+    }
 }
 
 private final class HooksBackend: ConversationBackend, Sendable {
