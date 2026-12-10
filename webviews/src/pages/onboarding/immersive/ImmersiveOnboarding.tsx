@@ -70,6 +70,7 @@ export interface ImmersiveImporterPayload {
     passwordsSkipped: number;
     passwordsConflicts: number;
     passwordsNotRead: boolean;
+    cookiesNotRead: boolean;
     someFailed: boolean;
   } | null;
   access?: {
@@ -1386,6 +1387,40 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
   const access = phase === "explainingAccess" ? (imp?.access ?? null) : null;
   const consent = phase === "confirmingPasswords" ? (imp?.consent ?? null) : null;
   const summaryText = isFinished ? formatImmersiveCounts(imp?.summary?.counts) : "";
+  const detectedBrowserSummary = (() => {
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      if (row.kind !== "profile") continue;
+      counts.set(row.browserName, (counts.get(row.browserName) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .map(([name, count]) => (count > 1 ? `${name} (${count} profiles)` : name))
+      .join(", ");
+  })();
+  const summary = imp?.summary;
+  const summaryLine = () => {
+    const parts = [summaryText ? `Imported ${summaryText}.` : "Browser import complete."];
+    if (!summary) return parts[0]!;
+    if (summary.passwordsSkipped > 0) parts.push(`Passwords skipped: ${summary.passwordsSkipped}.`);
+    if (summary.passwordsConflicts > 0)
+      parts.push(
+        `Already saved with a different password: ${summary.passwordsConflicts}. cmux kept the saved password.`,
+      );
+    if (summary.passwordsNotRead)
+      parts.push("Some passwords weren’t imported: macOS didn’t allow the key, or the file couldn’t be read.");
+    if (summary.cookiesNotRead) parts.push("Some sign-ins couldn’t be read.");
+    if (summary.someFailed) parts.push("Some profiles couldn’t be read; hover one for why.");
+    return parts.join(" ");
+  };
+  const summaryWarns = () =>
+    Boolean(
+      summary &&
+        (summary.someFailed ||
+          summary.cookiesNotRead ||
+          summary.passwordsNotRead ||
+          summary.passwordsSkipped > 0 ||
+          summary.passwordsConflicts > 0),
+    );
 
   const actions = (
     <>
@@ -1540,7 +1575,8 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
             title: showClassic ? "Import Your Data" : "Import Browser Data",
             subtitle: showClassic
               ? "Bring your cmux Classic workspaces, settings, and browser data into cmux 2.0."
-              : "Bring your history, bookmarks, extensions, and sign-ins into cmux's built-in browser.",
+              : detectedBrowserSummary ||
+                "Bring your history, bookmarks, extensions, and sign-ins into cmux's built-in browser.",
             notSearched: "Checking installed browsers…",
             checking: "Checking installed browsers…",
             emptyTitle: "No browser profiles detected",
@@ -1571,22 +1607,30 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
             kindLabel: (kind) => IMPORT_KIND_LABELS[kind] ?? kind,
             rowDetail: (row, needsFDA) => {
               const rowState = row.state?.kind ?? "idle";
+              if (rowState === "done") {
+                const imported = formatImmersiveCounts(row.state?.counts);
+                return imported
+                  ? { text: imported, tooltip: null }
+                  : { text: "No data imported", tooltip: null, ok: false };
+              }
               const text =
-                rowState === "done"
-                  ? formatImmersiveCounts(row.state?.counts) || "Imported"
-                  : rowState === "importing"
-                    ? `Importing ${IMPORT_KIND_LABELS[row.state?.dataKind ?? ""] ?? "data"}…`
-                    : rowState === "waiting"
-                      ? "Waiting…"
-                      : rowState === "failed"
-                        ? row.state?.reason || "Could not import"
-                        : needsFDA
-                          ? "Needs Full Disk Access"
-                          : row.profileName || "Default profile";
+                rowState === "importing"
+                  ? `Importing ${IMPORT_KIND_LABELS[row.state?.dataKind ?? ""] ?? "data"}…`
+                  : rowState === "waiting"
+                    ? "Waiting…"
+                    : rowState === "failed"
+                      ? row.state?.reason || "Could not import"
+                      : needsFDA
+                        ? "Needs Full Disk Access"
+                        : "";
               return { text, tooltip: rowState === "failed" ? (row.state?.reason ?? null) : null };
             },
-            summaryLine: () => (summaryText ? `Imported ${summaryText}.` : "Browser import complete."),
-            importFromBrowserAria: (browserName) => `Import from ${browserName}`,
+            summaryLine,
+            summaryWarns,
+            importProfileLabel: (browserName, profileName) =>
+              profileName ? `${browserName} · ${profileName}` : browserName,
+            importFromBrowserAria: (browserName, profileName) =>
+              profileName ? `${browserName} · ${profileName}` : browserName,
             dataGroupAria: "Data to import",
           }}
           handlers={{
