@@ -184,9 +184,10 @@ final class PromptBarView: NSView {
             for field in [inputField, userField, passwordField] as [NSTextField] {
                 field.layer?.backgroundColor = Palette.chromeBackground.cgColor
             }
+            // The title reads first by its weight; the message keeps the primary ink: the theme's secondary ink read
+            // too faint on the bar's glass in a light theme (the prompt-external-app scene).
             titleLabel.textColor = Palette.textPrimary
-            // Under a title the message is the detail, in the secondary ink.
-            messageLabel.textColor = titleLabel.isHidden ? Palette.textPrimary : Palette.textSecondary
+            messageLabel.textColor = Palette.textPrimary
             glass?.applyTheme()
         }
     }
