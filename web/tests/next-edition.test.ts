@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  classicEditionHref,
   nextEditionHref,
   nextEditionRoute,
   nextEditionShortName,
@@ -50,14 +51,30 @@ describe("cmux NEXT copy of the site, before launch", () => {
     expect(nextEditionHref("/docs/layout", false)).toBe("/next/docs/layout");
   });
 
-  test("the proxy marks /next responses noindex and serves shared pages there", () => {
-    const shared = request("/next/community");
-    expect(shared.headers.get("x-robots-tag")).toBe("noindex");
-    expect(new URL(shared.headers.get("x-middleware-rewrite") ?? "").pathname).toBe("/en/community");
+  test("the proxy sends /next to the root, serves NEXT at the root and classic under /classic", () => {
+    const next = request("/next/docs/layout");
+    expect(next.status).toBe(308);
+    expect(new URL(next.headers.get("location") ?? "").pathname).toBe("/docs/layout");
 
-    expect(request("/next").headers.get("x-robots-tag")).toBe("noindex");
-    expect(request("/next/docs/layout").headers.get("x-robots-tag")).toBe("noindex");
-    expect(request("/pricing").headers.get("x-robots-tag")).toBeNull();
+    const home = request("/");
+    expect(new URL(home.headers.get("x-middleware-rewrite") ?? "").pathname).toBe("/en/next");
+    expect(home.headers.get("x-robots-tag")).toBeNull();
+
+    const classic = request("/classic");
+    expect(new URL(classic.headers.get("x-middleware-rewrite") ?? "").pathname).toBe("/en");
+    expect(classic.headers.get("x-robots-tag")).toBeNull();
+
+    const classicBlog = request("/classic/blog");
+    expect(new URL(classicBlog.headers.get("x-middleware-rewrite") ?? "").pathname).toBe("/en/blog");
+    expect(classicBlog.headers.get("x-robots-tag")).toBe("noindex");
+
+    // A classic docs page NEXT has no page for moves to its classic copy.
+    const oldDoc = request("/docs/concepts");
+    expect(oldDoc.status).toBe(308);
+    expect(new URL(oldDoc.headers.get("location") ?? "").pathname).toBe("/classic/docs/concepts");
+
+    // Classic docs pass through untouched to next.config.ts's docs zone rewrite.
+    expect(request("/classic/docs/concepts").headers.get("x-middleware-rewrite")).toBeNull();
     expect(request("/next/hero-dark.webp").headers.get("x-robots-tag")).toBeNull();
   });
 });
@@ -86,7 +103,44 @@ describe("cmux NEXT copy of the site, after launch", () => {
       locale: "ja",
       noindex: false,
     });
-    expect(nextEditionRoute("/pricing", locales, "en", true)).toEqual({ kind: "pass", noindex: false });
+    expect(nextEditionRoute("/pricing", locales, "en", true)).toEqual({
+      kind: "rewrite",
+      pathname: "/en/next/pricing",
+      locale: null,
+      noindex: false,
+    });
+    expect(nextEditionRoute("/blog", locales, "en", true)).toEqual({ kind: "pass", noindex: false });
+  });
+
+  test("classic cmux lives under /classic", () => {
+    const slugs = new Set(["layout", "browser"]);
+    const route = (path: string) => nextEditionRoute(path, locales, "en", true, slugs);
+    expect(route("/classic")).toEqual({ kind: "rewrite", pathname: "/en", locale: null, noindex: false });
+    expect(route("/ja/classic/pricing")).toEqual({
+      kind: "rewrite",
+      pathname: "/ja/pricing",
+      locale: "ja",
+      noindex: true,
+    });
+    expect(route("/classic/docs/concepts")).toEqual({ kind: "classic-docs" });
+    expect(route("/ja/classic/docs")).toEqual({ kind: "classic-docs" });
+    expect(route("/docs/concepts")).toEqual({ kind: "redirect", pathname: "/classic/docs/concepts" });
+    expect(route("/ja/docs/ssh/setup")).toEqual({ kind: "redirect", pathname: "/ja/classic/docs/ssh/setup" });
+    expect(route("/docs/getting-started")).toEqual({ kind: "redirect", pathname: "/docs" });
+    expect(route("/docs/changelog")).toEqual({ kind: "pass", noindex: false });
+    expect(route("/docs/browser")).toEqual({
+      kind: "rewrite",
+      pathname: "/en/next/docs/browser",
+      locale: null,
+      noindex: false,
+    });
+  });
+
+  test("classic links carry /classic", () => {
+    expect(classicEditionHref("/", true)).toBe("/classic");
+    expect(classicEditionHref("/pricing", true)).toBe("/classic/pricing");
+    expect(classicEditionHref("/classic/blog", true)).toBe("/classic/blog");
+    expect(classicEditionHref("/pricing", false)).toBe("/pricing");
   });
 
   test("links drop the prefix", () => {

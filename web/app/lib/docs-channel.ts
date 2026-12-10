@@ -1,3 +1,5 @@
+import { nextEditionLaunched } from "./next-edition";
+
 export type DocsChannel = "release" | "nightly";
 
 const productionOrigin = "https://cmux.com";
@@ -63,7 +65,16 @@ export function docsChannelUrl(
   const targetPath = channel === "nightly"
     ? releasePath.replace(/\/docs(?=\/|$)/, "/docs/nightly")
     : releaseFallback;
-  return `${targetPath}${search}${hash}`;
+  return `${classicDocsPath(targetPath)}${search}${hash}`;
+}
+
+/**
+ * After cmux NEXT launches, these docs are classic cmux's and cmux.com serves them under
+ * /classic/docs (after any locale), so their links carry that prefix.
+ */
+function classicDocsPath(path: string, launched: boolean = nextEditionLaunched): string {
+  if (!launched || /\/classic\/docs(?=\/|$)/u.test(path)) return path;
+  return path.replace(/^((?:\/[a-z]{2}(?:-[A-Z]{2})?)?)\/docs(?=\/|$)/u, "$1/classic/docs");
 }
 
 /**
@@ -90,8 +101,20 @@ export function docsNavPath(pathname: string, locale: string): string {
 export function docsZoneSelfRewrites(
   channel: DocsChannel,
 ): { source: string; destination: string }[] {
-  if (channel !== "nightly") return [];
+  // After cmux NEXT launches, the zone's links carry the /classic prefix cmux.com serves it under.
+  const classic = [
+    { source: "/classic/docs/nightly", destination: "/docs/getting-started" },
+    { source: "/classic/docs/nightly/:path*", destination: "/docs/:path*" },
+    { source: "/:locale/classic/docs/nightly", destination: "/:locale/docs/getting-started" },
+    { source: "/:locale/classic/docs/nightly/:path*", destination: "/:locale/docs/:path*" },
+    { source: "/classic/docs", destination: "/docs" },
+    { source: "/classic/docs/:path*", destination: "/docs/:path*" },
+    { source: "/:locale/classic/docs", destination: "/:locale/docs" },
+    { source: "/:locale/classic/docs/:path*", destination: "/:locale/docs/:path*" },
+  ];
+  if (channel !== "nightly") return classic;
   return [
+    ...classic,
     { source: "/docs/nightly", destination: "/docs/getting-started" },
     { source: "/docs/nightly/:path*", destination: "/docs/:path*" },
     { source: "/:locale/docs/nightly", destination: "/:locale/docs/getting-started" },

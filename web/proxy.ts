@@ -5,7 +5,8 @@ import { routing } from "./i18n/routing";
 import { isAgentPageVariantPath } from "./app/lib/agent-page-paths";
 import { isDocsPathname, isDocsZoneDeployment } from "./app/lib/docs-channel";
 import { docsLinkFallback } from "./app/lib/docs-link-fallbacks";
-import { nextEditionRoute } from "./app/lib/next-edition";
+import { nextEditionRoute, nextEditionLaunched } from "./app/lib/next-edition";
+import { nextDocSections } from "./data/next-docs/sections";
 import {
   fallbackContentRequestForPathname,
   featureWorkflowContentLocales,
@@ -38,7 +39,7 @@ export default function middleware(incomingRequest: NextRequest) {
     routing.locales,
     routing.defaultLocale,
   );
-  if (edition.kind !== "redirect" && edition.noindex) {
+  if ((edition.kind === "pass" || edition.kind === "rewrite") && edition.noindex) {
     response.headers.set("X-Robots-Tag", "noindex");
   }
   return response;
@@ -135,11 +136,26 @@ function routeRequest(incomingRequest: NextRequest) {
  * the shared page at <path> until launch, and after launch /next URLs redirect
  * and the root serves cmux NEXT's own pages.
  */
+/** The slugs cmux NEXT has docs pages for; other /docs/<slug> links go to the classic docs. */
+const nextDocSlugs: ReadonlySet<string> = new Set(nextDocSections.flatMap((section) => section.slugs));
+
 function handleNextEditionRoutes(
   request: NextRequest,
   pathname: string,
 ): NextResponse | undefined {
-  const edition = nextEditionRoute(pathname, routing.locales, routing.defaultLocale);
+  // A docs zone deployment serves the classic docs at its own /docs paths: it never takes the
+  // main site's cmux NEXT routes.
+  if (isDocsZoneDeployment()) return undefined;
+  const edition = nextEditionRoute(
+    pathname,
+    routing.locales,
+    routing.defaultLocale,
+    nextEditionLaunched,
+    nextDocSlugs,
+  );
+  // next.config.ts rewrites /classic/docs to the classic docs zone; locale handling belongs to
+  // that zone, as for /docs today.
+  if (edition.kind === "classic-docs") return NextResponse.next();
   if (edition.kind === "redirect") {
     // A plain URL: NextURL would put back the request's trailing slash.
     const url = new URL(request.url);

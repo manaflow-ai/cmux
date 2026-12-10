@@ -2,10 +2,10 @@ import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { SiteFooter } from "@/app/[locale]/components/site-footer";
-import { classicEditionHref } from "@/app/lib/next-edition";
+import { classicEditionHref, nextEditionLaunched } from "@/app/lib/next-edition";
 
 // The cmux NEXT copy of the site stays out of search until it ships (app/lib/next-edition.ts).
-export const metadata = { robots: { index: false, follow: true } };
+export const metadata = nextEditionLaunched ? {} : { robots: { index: false, follow: true } };
 
 const linkClass =
   "text-foreground underline underline-offset-2 decoration-link-underline transition-colors hover:decoration-foreground";

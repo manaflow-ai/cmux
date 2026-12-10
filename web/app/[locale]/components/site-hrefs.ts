@@ -1,0 +1,59 @@
+import {
+  classicEditionHref,
+  isClassicEditionPath,
+  nextEditionHref,
+  nextEditionLaunched,
+} from "@/app/lib/next-edition";
+
+/** The copy of the site a page is on: cmux NEXT's or classic cmux's. */
+export type SiteEdition = "next" | "classic";
+
+/** Where the header's logo and links go on one copy of the site. */
+export interface SiteHrefs {
+  edition: SiteEdition;
+  home: string;
+  docs: string;
+  blog: string;
+  changelog: string;
+  community: string;
+  pricing: string;
+}
+
+/**
+ * The header links for a page. Before launch, cmux NEXT's own pages (edition "next") link to
+ * /next/..., and every other page is classic cmux at the root. After launch cmux NEXT is the root
+ * and classic cmux lives under /classic: a page is classic when it says so or its path is under
+ * /classic, and every classic link stays there (/classic/blog, /classic/pricing, ...).
+ *
+ * @param edition the page's own copy, when it has one.
+ * @param pathname the page's path without its locale, for shared pages.
+ */
+export function siteHrefs(
+  edition: SiteEdition | undefined,
+  pathname: string,
+  launched: boolean = nextEditionLaunched,
+): SiteHrefs {
+  const resolved: SiteEdition =
+    edition ?? (launched && !isClassicEditionPath(pathname, launched) ? "next" : "classic");
+  if (resolved === "next") {
+    return {
+      edition: "next",
+      home: nextEditionHref("/", launched),
+      docs: nextEditionHref("/docs", launched),
+      blog: "/blog",
+      changelog: "/docs/changelog",
+      community: "/community",
+      pricing: nextEditionHref("/pricing", launched),
+    };
+  }
+  const classic = (path: string) => classicEditionHref(path, launched);
+  return {
+    edition: "classic",
+    home: classic("/"),
+    docs: classic("/docs/getting-started"),
+    blog: classic("/blog"),
+    changelog: classic("/docs/changelog"),
+    community: classic("/community"),
+    pricing: classic("/pricing"),
+  };
+}

@@ -11,7 +11,7 @@
  * <path> under the /next URL. Every /next response is kept out of search
  * results (`X-Robots-Tag: noindex`).
  */
-export const nextEditionLaunched = false;
+export const nextEditionLaunched = true;
 
 /**
  * The short edition name the site shows beside "cmux": "NEXT" before launch,
@@ -41,11 +41,16 @@ export const nextEditionPrefix = "/next";
 const ownPathPattern = /^\/(?:docs(?:\/.*)?)?$/u;
 
 /**
- * Before launch, cmux NEXT also has its own /next/pricing ("coming soon"), so the NEXT copy of the
- * site never sells classic cmux's plans. After launch /pricing stays the shared pricing page until
- * cmux NEXT pricing ships.
+ * cmux NEXT also has its own pricing page ("coming soon"), so the NEXT site never sells classic
+ * cmux's plans; classic pricing lives at /classic/pricing after launch.
  */
-const prelaunchOwnPathPattern = /^\/(?:docs(?:\/.*)?|pricing)?$/u;
+const ownOrPricingPattern = /^\/(?:docs(?:\/.*)?|pricing)?$/u;
+
+/** The URL prefix of classic cmux's copy of the site after launch (cmux.com/classic). */
+export const classicEditionPrefix = "/classic";
+
+/** The docs changelog: shared by both sites, served by the classic docs zone. */
+const sharedDocsPattern = /^\/docs\/(?:changelog|nightly)(?:\/.*)?$/u;
 
 const localePrefixPattern = /^\/([a-z]{2}(?:-[A-Z]{2})?)(?=\/|$)/u;
 
@@ -56,7 +61,12 @@ export type NextEditionRoute =
   /** Send the browser to `pathname` (a permanent redirect). */
   | { kind: "redirect"; pathname: string }
   /** Let the normal routes serve the path; `noindex` marks a /next page before launch. */
-  | { kind: "pass"; noindex: boolean };
+  | { kind: "pass"; noindex: boolean }
+  /**
+   * A classic docs page at /classic/docs/...: the classic docs zone serves it (next.config.ts
+   * rewrites it there), so the proxy must hand it on untouched.
+   */
+  | { kind: "classic-docs" };
 
 /**
  * Splits a request path into its locale prefix (when it names one of
@@ -69,6 +79,29 @@ function splitLocale(pathname: string, locales: readonly string[]) {
     return { locale: match[1], rest: rest === "" ? "/" : rest };
   }
   return { locale: null, rest: pathname };
+}
+
+/** The path under `prefix`, or null when `rest` is not under it. */
+function stripPrefix(rest: string, prefix: string): string | null {
+  if (rest === prefix || rest === `${prefix}/`) return "/";
+  if (rest.startsWith(`${prefix}/`)) return rest.slice(prefix.length);
+  return null;
+}
+
+/**
+ * Where a /classic path goes after launch: the classic home and shared pages serve under the
+ * /classic URL (an internal rewrite), and classic docs go to the classic docs zone. Shared pages
+ * (blog, community, pricing) duplicate the root ones, so they stay out of search there.
+ */
+function classicRoute(under: string, locale: string | null, defaultLocale: string): NextEditionRoute {
+  const path = trimTrailingSlash(under);
+  if (path === "/docs" || path.startsWith("/docs/")) return { kind: "classic-docs" };
+  return {
+    kind: "rewrite",
+    pathname: trimTrailingSlash(`/${locale ?? defaultLocale}${path === "/" ? "" : path}`),
+    locale,
+    noindex: path !== "/",
+  };
 }
 
 /** The path under /next, or null when `rest` is not a /next path. */
@@ -91,12 +124,15 @@ function trimTrailingSlash(path: string): string {
  * @param locales every locale the site serves.
  * @param defaultLocale the unprefixed locale.
  * @param launched whether cmux NEXT is the main site (`nextEditionLaunched`).
+ * @param ownDocSlugs the slugs cmux NEXT has docs pages for; after launch another /docs/<slug>
+ *   redirects to /classic/docs/<slug>.
  */
 export function nextEditionRoute(
   pathname: string,
   locales: readonly string[],
   defaultLocale: string,
   launched: boolean = nextEditionLaunched,
+  ownDocSlugs?: ReadonlySet<string>,
 ): NextEditionRoute {
   // Files (public/next/*.webp and the like) are served as they are.
   if (/\.[^/]*$/u.test(pathname)) return { kind: "pass", noindex: false };
@@ -109,7 +145,19 @@ export function nextEditionRoute(
       const target = trimTrailingSlash(`${prefix}${underNext}`);
       return { kind: "redirect", pathname: target === "" ? "/" : target };
     }
-    if (ownPathPattern.test(trimTrailingSlash(rest))) {
+    const underClassic = stripPrefix(rest, classicEditionPrefix);
+    if (underClassic !== null) return classicRoute(underClassic, locale, defaultLocale);
+    const path = trimTrailingSlash(rest);
+    // A classic docs page NEXT has no page for (old links, shipped classic apps) moves to its
+    // classic copy instead of a 404. The changelog stays shared.
+    const docSlug = path.match(/^\/docs\/([^/]+)/u)?.[1];
+    if (sharedDocsPattern.test(path)) return { kind: "pass", noindex: false };
+    // NEXT's Getting started is its docs index.
+    if (docSlug === "getting-started") return { kind: "redirect", pathname: `${prefix}/docs` };
+    if (docSlug && ownDocSlugs && !ownDocSlugs.has(docSlug)) {
+      return { kind: "redirect", pathname: `${prefix}${classicEditionPrefix}${path}` };
+    }
+    if (ownOrPricingPattern.test(path)) {
       const own = trimTrailingSlash(`${nextEditionPrefix}${rest}`);
       return {
         kind: "rewrite",
@@ -122,7 +170,7 @@ export function nextEditionRoute(
   }
 
   if (underNext === null) return { kind: "pass", noindex: false };
-  if (prelaunchOwnPathPattern.test(trimTrailingSlash(underNext))) {
+  if (ownOrPricingPattern.test(trimTrailingSlash(underNext))) {
     return { kind: "pass", noindex: true };
   }
   return {
@@ -143,10 +191,15 @@ export function nextEditionHref(path: string, launched: boolean = nextEditionLau
 }
 
 /**
- * The href of a page on classic cmux's site: the root paths before launch. At launch, classic
- * cmux moves under /classic (cmux.com/classic, cmux.com/classic/pricing) and this is the one place
- * to point there.
+ * The href of a page on classic cmux's site: the root paths before launch, under /classic after it
+ * (cmux.com/classic, cmux.com/classic/pricing, cmux.com/classic/docs/...).
  */
-export function classicEditionHref(path: string): string {
-  return path;
+export function classicEditionHref(path: string, launched: boolean = nextEditionLaunched): string {
+  if (!launched || path.startsWith(`${classicEditionPrefix}/`) || path === classicEditionPrefix) return path;
+  return path === "/" ? classicEditionPrefix : `${classicEditionPrefix}${path}`;
+}
+
+/** Whether a path (without its locale) is on classic cmux's copy of the site. */
+export function isClassicEditionPath(path: string, launched: boolean = nextEditionLaunched): boolean {
+  return launched && (path === classicEditionPrefix || path.startsWith(`${classicEditionPrefix}/`));
 }

@@ -126,8 +126,9 @@ describe("nightly download pages", () => {
       expect(html).toContain(entry.q.replace(/'/g, "&#x27;"));
     }
     // The FAQ and docs links stay in the cmux NEXT copy of the site.
-    expect(html).toContain('href="/next/docs"');
-    expect(html).toContain('href="/next/docs/layout"');
+    // cmux NEXT is the root site now, so its docs live at /docs.
+    expect(html).toContain('href="/docs"');
+    expect(html).toContain('href="/docs/layout"');
     expect(html).toContain('"@type":"FAQPage"');
   });
 
@@ -161,13 +162,13 @@ describe("nightly download pages", () => {
     }
   });
 
-  test("/next titles itself with its own copy and stays out of search", async () => {
+  test("the NEXT home titles itself with its own copy and is the root page", async () => {
     const meta = await nextMetadata({ params: Promise.resolve({ locale: "ja" }) });
     expect(meta.title).toBe(messagesByLocale.ja.next.metaTitle);
     expect(meta.description).toBe(messagesByLocale.ja.next.metaDescription);
     expect(meta.openGraph.title).toBe(messagesByLocale.ja.next.metaTitle);
-    expect(meta.alternates.canonical).toBe("https://cmux.com/ja/next");
-    expect(meta.robots).toEqual({ index: false, follow: true });
+    expect(meta.alternates.canonical).toBe("https://cmux.com/ja/");
+    expect(meta.robots).toBeUndefined();
   });
 
   test("/next is kept out of the sitemap until cmux NEXT ships", () => {

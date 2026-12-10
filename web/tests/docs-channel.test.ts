@@ -22,10 +22,12 @@ afterEach(() => {
 test("channel switching preserves localized path, query, and hash", () => {
   expect(
     docsChannelUrl("nightly", "/ja/docs/base", "?q=base", "#install"),
-  ).toBe("/ja/docs/nightly/base?q=base#install");
+  ).toBe("/ja/classic/docs/nightly/base?q=base#install");
   expect(docsChannelUrl("release", "/ja/docs/nightly/base")).toBe(
-    "/ja/docs/getting-started",
+    "/ja/classic/docs/getting-started",
   );
+  // Links already under /classic keep a single prefix.
+  expect(docsChannelUrl("release", "/classic/docs/concepts")).toBe("/classic/docs/concepts");
 });
 
 test("pager matching removes locale and nightly prefixes", () => {
