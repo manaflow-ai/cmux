@@ -31,3 +31,38 @@ fn a_chief_turns_tool_scope_never_stays_in_a_daemon() {
         assert!(super::daemon_start_scrub(&other, env.clone()).is_empty(), "{other:?}");
     }
 }
+
+/// A test suite's git (cmuxterm-hq `hq-pr-suites.sh` and its fixtures) is that suite's: neither
+/// the daemon its shell starts nor an agent or background task that daemon runs keeps its
+/// repository paths, identity or config files. 2026-12-10, cmux22: a daemon started from such a
+/// shell ran every bg task with `GIT_AUTHOR_NAME=t`, `GIT_INDEX_FILE=.git/index` and a
+/// `GIT_CONFIG_GLOBAL` under a deleted temp dir; commits went out as `t <t@t>` (cmux#79344).
+/// Fails when a GIT_* path, identity or config-file key is let through again.
+#[test]
+fn a_callers_git_environment_never_reaches_a_daemon_agent_or_bg_task() {
+    let leaked = [
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_NOSYSTEM",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_AUTHOR_DATE",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+        "GIT_INDEX_FILE",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+    ];
+    for key in leaked {
+        assert!(super::is_caller_scoped_key(key), "{key} leaks into bg tasks and agents");
+    }
+    // Credential wiring is additive and stays; so do ssh and git's own install path.
+    for key in ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_SSH_COMMAND"] {
+        assert!(!super::is_caller_scoped_key(key), "{key} is the machine's, not a caller's");
+    }
+    // A `daemon run` another launcher started with them starts again without them.
+    let os = |words: &[&str]| words.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+    let run = os(&["daemon", "run", "--ready-fd", "12"]);
+    let env = os(&["PATH", "GIT_AUTHOR_NAME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_COUNT", "HOME"]);
+    assert_eq!(super::daemon_start_scrub(&run, env), os(&["GIT_AUTHOR_NAME", "GIT_CONFIG_GLOBAL"]));
+}

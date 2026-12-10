@@ -141,15 +141,59 @@ pub fn daemon_start_scrub(
         return Vec::new();
     }
     env.into_iter()
-        .filter(|k| CHIEF_TOOL_SCOPE_ENV.iter().any(|only| k.as_os_str() == *only))
+        .filter(|k| {
+            CHIEF_TOOL_SCOPE_ENV.iter().any(|only| k.as_os_str() == *only)
+                || is_caller_git_key(&k.to_string_lossy())
+        })
         .collect()
 }
 
 /// Whether `key` belongs to the daemon starter's turn or session alone: the
 /// prompt-cache switches (`is_prompt_cache_key`) and `TURN_SCOPED_ENV`.
 pub fn is_caller_scoped_key(key: &str) -> bool {
-    is_prompt_cache_key(key) || TURN_SCOPED_ENV.contains(&key)
+    is_prompt_cache_key(key) || TURN_SCOPED_ENV.contains(&key) || is_caller_git_key(key)
 }
+
+/// Git's repository-path, identity and config-file overrides: what one git command, hook or test
+/// fixture sets for itself, never a daemon's that serves every folder and every session. A test
+/// suite's shell (cmuxterm-hq `tools/fleet-gate/hq-pr-suites.sh` and its fixtures:
+/// `GIT_CONFIG_GLOBAL=/tmp/hq-pr-suites-git.XXXX/config`, `GIT_AUTHOR_NAME=t`,
+/// `GIT_INDEX_FILE=.git/index`, `GIT_CONFIG_PARAMETERS`) started cmux22's daemon on 2026-12-10;
+/// every background task and agent it ran then committed as `t <t@t>` with no session trailer
+/// (cmux#79344), read a global config that was gone, and `wt new` failed in linked worktrees.
+/// The additive `GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n` entries stay: they are how a machine wires
+/// git's credential helper (`github_session_env.rs`, cloud-ts `ext/github.ts`), and they never
+/// replace the person's own config. A profile, preset or session env that sets one of these on
+/// purpose still wins: it is applied after the removal.
+pub fn is_caller_git_key(key: &str) -> bool {
+    GIT_CALLER_ENV.contains(&key)
+}
+
+/// [`is_caller_git_key`]'s names.
+pub const GIT_CALLER_ENV: [&str; 19] = [
+    // Which repository, work tree and index: one command's folder.
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+    // Who and when: the person's identity comes from their config, never a fixture's.
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_AUTHOR_DATE",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+    "GIT_COMMITTER_DATE",
+    // Config files that replace the person's own, and `git -c` values of the git that ran us.
+    "GIT_CONFIG",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_CONFIG_PARAMETERS",
+];
 
 /// The caller-scoped keys in this process's own environment
 /// ([`is_caller_scoped_key`]). Neither the daemon nor an agent inherits them,
