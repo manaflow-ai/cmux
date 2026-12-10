@@ -1,34 +1,38 @@
-// Boots the Chief Usage page (`cmux-page://cmux.chief-usage/`). In the app the host installs the
-// `cmuxPage` bridge; in the browser dev loop (`/chief-usage/?mock`) the mock provider stands in.
-// It reads once on mount and then only when the person changes the window or grouping or presses
-// Refresh: no polling, no timers.
+// Boots Usage & Billing (`cmux-page://cmux.chief-usage/`): the plan, model usage (the Chief Usage
+// ledger inside it) and Cloud. In the app the host installs the `cmuxPage` bridge; in the browser dev
+// loop (`/chief-usage/?mock`) the mock provider stands in. It reads once on mount and then only when
+// the person changes the window or grouping, presses Refresh or comes back from the browser: no
+// polling, no timers.
 import "../shared/desktop";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
 import { renderLocalized } from "../shared/localizedRoot";
 import table from "./generated/strings.json";
-import { ChiefUsagePage } from "./ChiefUsagePage";
-import { MockChiefUsageProvider } from "./mockProvider";
+import { BillingStore } from "./billing";
+import { MockUsageBillingProvider } from "./mockProvider";
 import { ChiefUsageStore } from "./store";
+import { UsageBillingPage } from "./UsageBillingPage";
 import "../shared/pageBase.css";
 import "../../ui/ui.css";
 import "./styles.css";
 
 export function mountChiefUsagePage(root: HTMLElement, client: PageClient | null = defaultClient()): ChiefUsageStore {
   const store = new ChiefUsageStore(client);
+  const billing = new BillingStore(client);
   renderLocalized(
     createRoot(root),
     table,
-    (strings) => <ChiefUsagePage store={store} strings={strings} />,
-    (strings) => strings.t("chiefUsage.page.title"),
+    (strings) => <UsageBillingPage billing={billing} chief={store} strings={strings} />,
+    (strings) => strings.t("usage.page.title"),
   );
   void store.start();
+  void billing.load();
   return store;
 }
 
 function defaultClient(): PageClient | null {
   const mock = new URLSearchParams(location.search).has("mock");
-  return createPageClient(mock ? () => new MockChiefUsageProvider() : undefined);
+  return createPageClient(mock ? () => new MockUsageBillingProvider() : undefined);
 }
 
 const root = document.getElementById("root");
