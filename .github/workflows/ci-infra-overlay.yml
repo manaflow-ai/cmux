@@ -30,7 +30,9 @@ jobs:
   fetch:
     name: cmux-infra scripts/ci at ci-stable
     # The one-job secret label, as main's twin (cmux#78539) has it: this job holds the cmux-infra read token, so it
-    # runs on an ephemeral runner, never the shared cmux-linux pool (scripts/ci/workflow_twins.py compares the two).
+    # runs on an ephemeral runner on every attempt, never the shared cmux-linux pool, not even on a re-run (cmux#79265
+    # fell back to cmux-linux after attempt 1). A one-job label also skips the shared pool's queue, which cmux#79265
+    # wanted (scripts/ci/workflow_twins.py compares this label with main's).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds the cmux-infra read token
     timeout-minutes: 5
     permissions: {}
