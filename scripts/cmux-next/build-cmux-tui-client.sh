@@ -55,7 +55,7 @@ extra = {
 }
 inputs = {k: v for k, v in os.environ.items()
           if k.startswith("CARGO_PROFILE_RELEASE_") or k in extra}
-print(hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest())
+print(hashlib.sha256(json.dumps({"schema": 2, "overrides": inputs}, sort_keys=True).encode()).hexdigest())
 PY
 )"
 out="$repo_root/cmux-tui/target/client-local/$key/$profile_key"
@@ -121,12 +121,12 @@ fi
 source "$repo_root/scripts/lib/cargo-heal.sh"
 say "==> building cmux-tui for tree $key ($commit)"
 # CARGO_PROFILE_RELEASE_CODEGEN_UNITS (the pool's fast dev builds) does not reach the crates
-# cmux-tui/Cargo.toml holds at one unit by package (acpmux, cmux-tui-core, cmux-tui): cargo reads no
+# cmux-tui/Cargo.toml holds at one unit by package, plus cmux-tui-lib (the large library): cargo reads no
 # environment variable for a [profile.release.package.NAME] entry. `--config` arguments do
 # (cmuxterm-hq docs/handbook/release-build-is-one-thread.md).
 giant_units_config=()
 if [[ -n "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-}" ]]; then
-  for giant in acpmux cmux-tui-core cmux-tui; do
+  for giant in acpmux cmux-tui-core cmux-tui-lib cmux-tui; do
     giant_units_config+=(--config "profile.release.package.$giant.codegen-units=$CARGO_PROFILE_RELEASE_CODEGEN_UNITS")
   done
 fi

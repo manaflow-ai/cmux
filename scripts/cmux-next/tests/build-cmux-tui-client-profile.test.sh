@@ -21,11 +21,22 @@ EOF
 cat > "$TMP/bin/cargo" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-names=()
+names=(); configs=()
 while [[ $# -gt 0 ]]; do
-  case "$1" in --bin) names+=("$2"); shift ;; esac
+  case "$1" in
+    --bin) names+=("$2"); shift ;;
+    --config) configs+=("$2"); shift ;;
+  esac
   shift
 done
+if [[ -n "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-}" ]]; then
+  [[ "${#configs[@]}" == 4 ]]
+  for pkg in acpmux cmux-tui-core cmux-tui-lib cmux-tui; do
+    printf '%s\n' "${configs[@]}" | grep -Fxq "profile.release.package.$pkg.codegen-units=$CARGO_PROFILE_RELEASE_CODEGEN_UNITS"
+  done
+else
+  [[ "${#configs[@]}" == 0 ]]
+fi
 mkdir -p "$CARGO_TARGET_DIR/release"
 for name in "${names[@]}"; do
   printf '#!/bin/sh\n# %s %s\n' "${CARGO_PROFILE_RELEASE_LTO:-default}" "$(cat a)" > "$CARGO_TARGET_DIR/release/$name"
