@@ -155,6 +155,10 @@ export function CustomizeLibraryView({
   );
   const windowed = layout !== "cards";
   const listing_ = listing !== null && entries.length > 0;
+  // The miniature is illustrative only: it uses the highest enabled layer's existing thumbnail and
+  // never starts a preview or changes the Rust-owned library state. If every layer is off, keep the
+  // stack's top entry visible so the card still gives the person a before/after reference.
+  const previewEntry = useMemo(() => entries.find((entry) => entry.on) ?? entries[0] ?? null, [entries]);
   const confirmTitle = removing ? t("settingsPage.customizeLibrary.removeTitle", removing) : "";
   const card = useRef<HTMLElement>(null);
   const confirm = useRef<HTMLDivElement>(null);
@@ -191,6 +195,7 @@ export function CustomizeLibraryView({
           {t("settingsPage.customizeLibrary.help")}
         </div>
       )}
+      {listing_ && previewEntry && <LibraryPreview entry={previewEntry} />}
       <div
         className="rows"
         ref={windowed ? rowWindow.list : undefined}
@@ -253,6 +258,50 @@ export function CustomizeLibraryView({
         </div>
       )}
     </section>
+  );
+}
+
+/** A read-only before/after miniature for the highest active library layer. It deliberately derives
+ * both states from the engine-provided thumbnail: Before is muted, After keeps the layer's swatches.
+ * This gives the gallery the visual comparison Leo asked for without pretending to run Try/Keep/Revert. */
+function LibraryPreview({ entry }: { entry: LibraryEntry }) {
+  const swatches = entry.thumbnail.swatches.slice(0, 6);
+  const title = entry.code ? codeTitle(entry.code) : entry.name;
+  return (
+    <div
+      className="library-preview"
+      data-library-preview=""
+      aria-label={`${t("settingsPage.rowLayout.preview")}: ${title}`}
+    >
+      <div className="library-preview-heading">
+        <span className="row-title">{t("settingsPage.rowLayout.preview")}</span>
+        <span className="row-help library-preview-entry">{title}</span>
+      </div>
+      <div className="library-preview-states">
+        <div className="library-preview-state" data-library-preview-before="">
+          <span className="row-help">Before</span>
+          <LibraryPreviewSwatches swatches={swatches} muted />
+        </div>
+        <div className="library-preview-state" data-library-preview-after="">
+          <span className="row-help">After</span>
+          <LibraryPreviewSwatches swatches={swatches} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LibraryPreviewSwatches({ swatches, muted = false }: { swatches: string[]; muted?: boolean }) {
+  return (
+    <span className="library-preview-strip" data-muted={muted ? "" : undefined} aria-hidden="true">
+      {swatches.length > 0 ? (
+        swatches.map((color, index) => (
+          <span className="library-preview-swatch" key={`${color}-${index}`} style={{ background: color }} />
+        ))
+      ) : (
+        <span className="library-preview-surface" />
+      )}
+    </span>
   );
 }
 
