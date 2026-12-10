@@ -77,6 +77,7 @@
     "cmux-next-ios/NotificationService/**",
     "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json",
     "cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json",
+    "cmux-next-ios/contract/telemetry/connection_window.json",
     "cmux-next-ios/verify/agent-cli-hybrid/**",
     "schemas/deeplinks/agent-link.json",
     "schemas/notice-timing/notice-timing.json",
@@ -121,6 +122,7 @@
     "cmux-next-ios/NotificationService/**",
     "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json",
     "cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json",
+    "cmux-next-ios/contract/telemetry/connection_window.json",
     "cmux-next-ios/verify/agent-cli-hybrid/**",
     "schemas/deeplinks/agent-link.json",
     "schemas/notice-timing/notice-timing.json",
@@ -543,7 +545,9 @@
     ".github/workflows/transcript-replay-perf-report.yml"
    ],
    "affects_why": "webviews/bench/transcript-replay-ab.sh replays the long chat into the agent pane built from webviews/src/agent-session (and what it imports) at the merge base and the head, with the head's bench and its imports (browsers, godFixture, perfRow, replayLogs, stability, support/sharedBuilds, test/support foldFrameReport and paintedFrames); the duress reading runs scripts/measure/replay-under-load.sh and its bench; the summary is scripts/ci/transcript_replay_report.py. A change touching none of them moves no number in the report.",
-   "skip_docs_only": true
+   "skip_docs_only": true,
+   "post_merge_only": true,
+   "post_merge_only_why": "Report only (it never fails a pull request) and p50 5.3 min, p90 17.6 min on 88 PR runs in 7 days to 2026-12-09, so it held the PR wall for a number nobody gates on. It runs on the feat-cmux-next push for the same paths (its push trigger), comparing the pushed range's base with the tip. $CI_PR_POST_MERGE_ONLY=0 starts it on pull requests again."
   },
   "cmux-next-motion-frames.yml": {
    "types": [
@@ -644,6 +648,7 @@
     "Packages/macOS/CmuxNext/Sources/**",
     "Prototypes/UiLayerHost/**",
     "scripts/ci/ui-shell-shoot.sh",
+    "scripts/ci/ui-gallery-diff.py",
     "scripts/cmux-next/check-ui-shell-scenes.py",
     "scripts/cmux-next/ui-preview-worker.py",
     "tests/test_check_ui_shell_scenes.py",
@@ -653,10 +658,15 @@
     "Packages/macOS/CmuxNext/Sources/**",
     "Prototypes/UiLayerHost/**",
     "scripts/ci/ui-shell-shoot.sh",
+    "scripts/ci/ui-gallery-diff.py",
     "scripts/cmux-next/check-ui-shell-scenes.py",
     "scripts/cmux-next/ui-preview-worker.py",
     "tests/test_check_ui_shell_scenes.py",
     ".github/workflows/cmux-next-ui-shells.yml"
+   ],
+   "land_affected": [
+    "Prototypes/UiLayerHost/**",
+    "scripts/ci/ui-shell-shoot.sh"
    ],
    "affects_why": "The UI shell hosts (Prototypes/UiLayerHost) link the CmuxNext UI modules and draw their scenes; a change to a CmuxNext source, the shell, its shoot script or the worker's scene tables can break a host build or a scene the tables name. A change touching none of them builds the same hosts.",
    "skip_docs_only": true

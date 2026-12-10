@@ -5,6 +5,15 @@ network, no git). Run: python3 -I scripts/cmux-next/tests/test_perf_cron.py (not
 since lifted)."""
 import argparse, contextlib, datetime, hashlib, importlib.util, io, json, os, re, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 from unittest import mock
+
+
+def _gh_expressions():
+    """scripts/ci/gh_expressions.py, loaded by path: `python3 -I` puts no script folder on sys.path."""
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "scripts", "ci"))
+    import gh_expressions
+    return gh_expressions
+
 # tests/git_fixture_env.py, loaded by path (`python3 -I` puts no script folder on sys.path): it drops inherited
 # GIT_DIR / GIT_INDEX_FILE / GIT_CONFIG redirects and turns off git's background maintenance in temp repos.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -2592,6 +2601,49 @@ class IncompleteTests(OneRunRule):
         part = {"stress": {"state": "failed"}, "motion": {"state": "done"}}
         self.assertEqual(self.finish(state, "c" * 40, part, {"t.e2e": row(5.0)}, 2), "recovered")
         self.assertEqual(state["last"]["sha"], "b" * 40)
+
+
+class DeathStageTests(OneRunRule):
+    """death_stage: the one stage an incomplete measurement died in, from its parts' reasons (idea w49-08; the 17
+    incomplete tips behind the 2026-11-29 perf-cron red, replayed: 0 of 17 named one, 17 of 17 after)."""
+
+    def test_a_build_failure_names_the_build_and_its_own_reason(self):
+        e = {"failed_parts": ["build", "chat-anim", "motion", "web-ui"],
+             "failed_why": {"build": "step exited 65", "chat-anim": "build_failed", "motion": "build_failed",
+                            "web-ui": "chat: exit 1"}}
+        self.assertEqual(cron.death_stage(e), {"stage": "build", "parts": 3, "of": 4, "why": "step exited 65"})
+
+    def test_parts_skipped_for_a_missing_tree_die_at_the_tree(self):
+        tree = "no published cmux-tui tree of abc for 2 h"
+        e = {"failed_parts": ["build", "motion", "switch"],
+             "failed_why": {"build": tree, "motion": "build_failed", "switch": tree}}
+        self.assertEqual(cron.death_stage(e)["stage"], "tree")
+
+    def test_the_stage_holding_most_parts_wins_and_a_tie_names_the_earlier_stage(self):
+        e = {"failed_parts": ["a", "b", "c"], "failed_why": {
+            "a": "no measure host took a Mac part for 2 h", "b": f"x {cron.PRODUCT_FIX_MARK} at y", "c": "z: exit 1"}}
+        self.assertEqual(cron.death_stage(e)["stage"], "host")
+        e["failed_parts"].append("d")
+        e["failed_why"]["d"] = f"w {cron.PRODUCT_FIX_MARK} at y"
+        self.assertEqual(cron.death_stage(e)["stage"], "gave-way")
+
+    def test_no_failed_part_is_no_death(self):
+        self.assertIsNone(cron.death_stage({"failed_parts": []}))
+
+    def test_finish_records_it_on_the_history_row_and_the_stale_issue_names_it(self):
+        state = cron.empty_state(T0)
+        state["current"] = cron.new_measurement("a" * 40, "tip", [], at(0))
+        state["current"]["parts"] = {"build": {"state": "failed", "why": "step exited 1"},
+                                     "stress": {"state": "build_failed"}, "diff-viewer": {"state": "done"}}
+        cron.finish_measurement(state, {"diff.stream.p95": row(20.0)}, 8.33, "bench", "r", at(0), budgets_mod)
+        self.assertEqual(state["history"][-1]["died_at"]["stage"], "build")
+        self.assertIn("build 1 (newest: build: step exited 1)", cron.streak_deaths(state["history"][-1:]))
+
+    def test_the_streak_counts_stages_and_reads_entries_stored_before_died_at(self):
+        old = {"failed_parts": ["a"], "failed_why": {"a": "no measure host took a Mac part for 2 h"}}
+        new = {"died_at": {"stage": "tree", "parts": 3, "of": 4, "why": "no published cmux-tui tree of b for 2 h"}}
+        self.assertEqual(cron.streak_deaths([old, new, new]),
+                         "tree 2, host 1 (newest: tree: no published cmux-tui tree of b for 2 h)")
 
 
 class MissingResultTests(unittest.TestCase):
