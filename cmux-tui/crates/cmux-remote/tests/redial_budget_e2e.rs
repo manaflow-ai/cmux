@@ -1268,6 +1268,43 @@ async fn a_persons_act_dials_a_fresh_connection_at_once() {
     assert_eq!(h.group.dials_since(start), 1, "the hung dial on the old connection was redialed");
 }
 
+/// A link of fresh connections that no network change and no act wakes backs off: its waves
+/// slow down to one per 5 s and it parks between bursts, as any redial nobody waits on does. A
+/// network change still dials at once. Before, the source's new group (which opens nothing
+/// until dialed) counted as "the network is back" after every silent round, so the link never
+/// parked and dialed a new connection every 750 ms for as long as the outage lasted.
+#[tokio::test(start_paused = true)]
+async fn a_fresh_route_nobody_waits_on_backs_off_and_parks() {
+    let h = harness_with(policy(), true, true).await;
+    let source = h.source.as_ref().unwrap();
+    source.afresh.store(true, Ordering::Release);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let mut generation = h.client.subscribe_generation();
+    let before = *generation.borrow_and_update();
+    let trace = trace_states(&h.client);
+    h.group.hang.store(true, Ordering::Release);
+    source.fresh_hang.store(true, Ordering::Release);
+    h.group.cut_all();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let parked = lock(&trace).iter().any(|state| state.ends_with("Disconnected"));
+    assert!(parked, "the link never parked in 60 s: {:?}", lock(&trace));
+    let early = lock(&source.fresh).len();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let late = lock(&source.fresh).len() - early;
+    assert!(late <= 20, "{late} fresh dials in the outage's second minute (one per 750 ms: 80)");
+    assert_eq!(*generation.borrow(), before, "nothing answers in the silence");
+    h.group.hang.store(false, Ordering::Release);
+    source.fresh_hang.store(false, Ordering::Release);
+    let changed = Instant::now();
+    h.client.network_changed();
+    tokio::time::timeout(Duration::from_secs(30), generation.wait_for(|g| *g != before))
+        .await
+        .expect("the link was not reconnected")
+        .unwrap();
+    let took = changed.elapsed();
+    assert!(took < Duration::from_millis(500), "reconnected {took:?} after the network change");
+}
+
 /// No act and no network change: waves alone dial afresh, so a one-route link whose network is
 /// back is linked within one wave, not after the hung dial's attempt timeout.
 #[tokio::test(start_paused = true)]

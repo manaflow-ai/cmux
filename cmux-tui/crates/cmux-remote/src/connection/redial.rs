@@ -204,6 +204,9 @@ impl ClientConnection {
     /// handshakes are in flight; the oldest makes room. `CMUX_REMOTE_REDIAL_WAVE_MS=0` turns
     /// waves off.
     ///
+    /// Timed waves slow down while nothing wakes the redial ([`wave_gap`], from `quiet_since`,
+    /// which a network change or an act seen here sets to now).
+    ///
     /// `stagger: None` dials the lead alone (no source, or `CMUX_REMOTE_REDIAL_RACE=0`).
     /// `resolved` gets the last route the source handed over, for the caller's next round.
     pub(super) async fn race_redial<'a>(
@@ -212,6 +215,7 @@ impl ClientConnection {
         lead_bound: Option<Duration>,
         stagger: Option<Duration>,
         resolved: &StdMutex<Option<Arc<dyn LinkGroup>>>,
+        quiet_since: &StdMutex<tokio::time::Instant>,
     ) -> Result<(), ConnectionError> {
         let round = self.begin_redial().await?;
         let source = self.reconnect_groups.as_deref().filter(|_| stagger.is_some());
@@ -252,7 +256,14 @@ impl ClientConnection {
         let mut chain_pending = false;
         let mut sourced_out = source.is_none();
         let mut next_at = Some(tokio::time::Instant::now() + stagger);
-        let mut wave_at = wave.map(|wave| tokio::time::Instant::now() + wave);
+        let quiet = || {
+            quiet_since.lock().unwrap_or_else(std::sync::PoisonError::into_inner).elapsed()
+        };
+        let woke = || {
+            *quiet_since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                tokio::time::Instant::now();
+        };
+        let mut wave_at = wave.map(|wave| tokio::time::Instant::now() + wave_gap(wave, quiet()));
         let mut last_error = None;
         loop {
             let may_start = !sourced_out && !chain_pending && racing.len() < racers;
@@ -347,11 +358,13 @@ impl ClientConnection {
                 // A network change is a wave now, not the end of the round: what is in flight
                 // on the network that stayed keeps going, and a fresh pass dials on the new one.
                 Ok(()) = network.changed(), if wave.is_some() => {
+                    woke();
                     wave_at = Some(tokio::time::Instant::now());
                 }
                 // Acts come in bursts (keys typed into a frozen terminal): at most one fresh
                 // dial per `ACT_WAVE_GAP`, and the cap on dials in flight holds.
                 Ok(()) = actions.changed(), if wave.is_some() => {
+                    woke();
                     let now = tokio::time::Instant::now();
                     let soonest = last_wave.map_or(now, |at| (at + ACT_WAVE_GAP).max(now));
                     wave_at = Some(wave_at.map_or(soonest, |at| at.min(soonest)));
@@ -374,7 +387,7 @@ impl ClientConnection {
                         wave_passes.push_back(handle);
                         passes.push(next);
                         last_wave = Some(tokio::time::Instant::now());
-                        wave_at = Some(tokio::time::Instant::now() + wave);
+                        wave_at = Some(tokio::time::Instant::now() + wave_gap(wave, quiet()));
                     }
                 }
             }

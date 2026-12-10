@@ -1302,6 +1302,9 @@ impl ClientConnection {
         let mut in_burst = 0_u32;
         let mut delay = policy.initial_delay;
         let mut last_cause = None;
+        // Since when nothing woke this recovery (the loss, a network change, a person's act): a
+        // round's waves slow down with it ([`wave_gap`]).
+        let quiet_since = StdMutex::new(tokio::time::Instant::now());
         let mut group = self.group.read().await.clone();
         // The path the link was on: a standby on the same one died with it.
         let failed_path =
@@ -1389,7 +1392,14 @@ impl ClientConnection {
             let dial = tokio::time::timeout(attempt_timeout, async {
                 match stagger {
                     Some(_) => {
-                        self.race_redial(attempt_group, standby_bound, stagger, &resolved).await
+                        self.race_redial(
+                            attempt_group,
+                            standby_bound,
+                            stagger,
+                            &resolved,
+                            &quiet_since,
+                        )
+                        .await
                     }
                     None => self.reconnect_once(attempt_group).await,
                 }
@@ -1504,7 +1514,9 @@ impl ClientConnection {
                         };
                         if let Some(next) = next {
                             group = next;
-                            answered = silent;
+                            // A source whose groups are fresh connections hands one over
+                            // without touching the network: that says nothing about it.
+                            answered = silent && !self.redials_afresh();
                         }
                     }
                     if standby.is_some() && !network_moved {
@@ -1515,6 +1527,8 @@ impl ClientConnection {
                     if answered || network_moved || network.has_changed().unwrap_or(false) {
                         // A new network, or the old one back, starts a new burst at once.
                         network.borrow_and_update();
+                        *quiet_since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            tokio::time::Instant::now();
                         in_burst = 0;
                         delay = policy.initial_delay;
                         continue;
@@ -1528,8 +1542,12 @@ impl ClientConnection {
                     };
                     let wait = remaining(wait);
                     // After a silent round the source keeps looking: a route it opens ends the wait.
+                    // Not a source of fresh connections: its group opens nothing until dialed.
                     let back = async {
-                        let source = self.reconnect_groups.as_ref().filter(|_| silent);
+                        let source = self
+                            .reconnect_groups
+                            .as_ref()
+                            .filter(|_| silent && !self.redials_afresh());
                         if let Some(source) = source
                             && let Some(next) =
                                 resolve_reconnect_group(source.as_ref(), policy.attempt_timeout)
@@ -1553,6 +1571,10 @@ impl ClientConnection {
                         }
                         () = tokio::time::sleep(wait) => false,
                     };
+                    if woken {
+                        *quiet_since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            tokio::time::Instant::now();
+                    }
                     if parking || woken {
                         in_burst = 0;
                         delay = policy.initial_delay;
@@ -1726,6 +1748,20 @@ const REDIAL_WAVE_PASSES: usize = 4;
 const REDIAL_WAVE_RACERS: usize = 6;
 /// The shortest time between two fresh dials a person's acts start in one round.
 const ACT_WAVE_GAP: Duration = Duration::from_millis(200);
+/// The longest gap between two waves of a redial that no network change and no act woke
+/// ([`wave_gap`]).
+const REDIAL_WAVE_SLOWEST: Duration = Duration::from_secs(5);
+/// A quiet redial's wave gap is this fraction of its quiet time ([`wave_gap`]).
+const REDIAL_WAVE_QUIET_SHARE: u32 = 8;
+
+/// The gap to a round's next timed wave, `quiet` after the loss or the last network change or
+/// act: `wave` while the outage is young, then an eighth of `quiet`, up to
+/// [`REDIAL_WAVE_SLOWEST`]. With the default 750 ms a network that comes back with no event is
+/// dialed within 750 ms for the first 6 s and within 5 s after 40 s: the backoff of a link
+/// nobody waits on. A network change or an act dials at once whatever the gap.
+fn wave_gap(wave: Duration, quiet: Duration) -> Duration {
+    (quiet / REDIAL_WAVE_QUIET_SHARE).clamp(wave, REDIAL_WAVE_SLOWEST.max(wave))
+}
 
 /// The wave interval: [`REDIAL_WAVE`], or `CMUX_REMOTE_REDIAL_WAVE_MS` (0: no waves, and a
 /// network change ends the round as before).

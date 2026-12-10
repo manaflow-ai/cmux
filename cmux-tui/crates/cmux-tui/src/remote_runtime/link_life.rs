@@ -114,11 +114,15 @@ impl Link<Lost> {
         &self.state.reason
     }
 
-    /// Start a new session for the lost one. The lost session's connection is closed: nothing
-    /// redials it any more.
+    /// Start a new session for the lost one. The lost session's connection is closed (nothing
+    /// redials it any more), beside the new session's dial: its close says goodbye to a daemon
+    /// that no longer has it and ends its carrier, and the relink does not wait on either.
     pub(super) async fn relink(self) -> Link<Relinking> {
         let Lost { session, published, .. } = self.state;
-        let _ = session.connection.close().await;
+        let connection = session.connection.clone();
+        tokio::spawn(async move {
+            let _ = connection.close().await;
+        });
         Link { state: Relinking { published } }
     }
 }

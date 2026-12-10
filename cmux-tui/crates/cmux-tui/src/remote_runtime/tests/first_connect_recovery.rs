@@ -409,7 +409,8 @@ async fn a_daemon_that_lost_the_session_is_relinked_with_a_new_one() {
 /// Dials the Unix daemon at `unix_path` for scheme `ssh`, as an SSH route whose host runs the
 /// daemon: a host in `down` refuses every connect (retryable), and once `refuse_new` is set any
 /// connect for a session other than the first one seen is refused too (a host that stopped
-/// taking new sessions). `refused` counts those refusals.
+/// taking new sessions). `refused` counts those refusals. While `slow_close` is set, closing
+/// any of its groups takes 5 s (a carrier that waits out its peer before it ends).
 struct GatedSshProvider {
     unix_path: PathBuf,
     unix: UnixProvider,
@@ -417,6 +418,7 @@ struct GatedSshProvider {
     first_session: std::sync::Mutex<Option<SessionId>>,
     refuse_new: AtomicBool,
     refused: watch::Sender<usize>,
+    slow_close: Arc<AtomicBool>,
 }
 
 #[async_trait]
@@ -450,7 +452,7 @@ impl TransportProvider for GatedSshProvider {
         let route = sanitized_route(&request.endpoint);
         request.endpoint = unix_test_route(&self.unix_path);
         let inner = self.unix.connect(request).await?;
-        Ok(Arc::new(SshNamedGroup { route, inner }))
+        Ok(Arc::new(SshNamedGroup { route, inner, slow_close: self.slow_close.clone() }))
     }
 }
 
@@ -459,6 +461,7 @@ impl TransportProvider for GatedSshProvider {
 struct SshNamedGroup {
     route: String,
     inner: Arc<dyn LinkGroup>,
+    slow_close: Arc<AtomicBool>,
 }
 
 #[async_trait]
@@ -483,6 +486,10 @@ impl LinkGroup for SshNamedGroup {
     }
 
     async fn close(&self) -> Result<(), ProviderError> {
+        if self.slow_close.load(Ordering::Acquire) {
+            // A bounded stand-in for a slow carrier end, not synchronization.
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
         self.inner.close().await
     }
 }
@@ -498,6 +505,7 @@ fn gated_ssh_fixture(routes: &[&str]) -> (Fixture, Arc<GatedSshProvider>) {
         first_session: std::sync::Mutex::new(None),
         refuse_new: AtomicBool::new(false),
         refused: watch::channel(0).0,
+        slow_close: Arc::new(AtomicBool::new(false)),
     });
     let mut providers = cmux_remote::provider::ProviderRegistry::default();
     providers.register(provider.clone()).unwrap();
@@ -590,5 +598,34 @@ async fn a_stop_during_a_relink_dial_is_a_clean_stop() {
 
     let stopped = tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap();
     assert!(stopped.is_ok(), "a stop during the relink dial failed: {stopped:?}");
+    server.shutdown().await.unwrap();
+}
+
+/// The relink dials beside the lost session's close, not after it. Closing the lost session
+/// says goodbye to a daemon that no longer has it and ends its carrier; a carrier slow to end
+/// held the new session back by the close's bound (2 s). On the 600 s cut row the close took
+/// 0.1 s of the 1.11 s to a usable terminal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_relink_does_not_wait_on_the_lost_sessions_close() {
+    let (fixture, provider) = gated_ssh_fixture(&["ssh://host-a"]);
+    let (server, clients) = fixture.serve().await;
+    let runtime = start_link(&fixture).await;
+    let mut sessions = runtime.subscribe_sessions();
+
+    // The daemon restarts (the session is gone) and the lost session's carrier is slow to end.
+    provider.slow_close.store(true, Ordering::Release);
+    drop(clients);
+    server.shutdown().await.unwrap();
+    let (server, _clients) = fixture.serve().await;
+    let back = std::time::Instant::now();
+    tokio::time::timeout(HANG_GUARD, sessions.changed())
+        .await
+        .expect("the link did not open a new session")
+        .unwrap();
+    let took = back.elapsed();
+    assert!(took < Duration::from_secs(1), "the new session came {took:?} after the daemon");
+
+    provider.slow_close.store(false, Ordering::Release);
+    tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
     server.shutdown().await.unwrap();
 }

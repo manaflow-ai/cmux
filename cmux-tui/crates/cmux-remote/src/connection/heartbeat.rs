@@ -211,8 +211,11 @@ impl ClientConnection {
         let round = async {
             let lead = resolve_reconnect_group(source.as_ref(), bound).await?;
             let resolved = StdMutex::new(None);
+            let quiet_since = StdMutex::new(tokio::time::Instant::now());
             let result = match self.redial_stagger(None) {
-                Some(stagger) => self.race_redial(lead, None, Some(stagger), &resolved).await,
+                Some(stagger) => {
+                    self.race_redial(lead, None, Some(stagger), &resolved, &quiet_since).await
+                }
                 None => self.reconnect_once(lead).await,
             };
             result.ok()
