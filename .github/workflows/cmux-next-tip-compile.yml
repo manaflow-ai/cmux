@@ -76,9 +76,16 @@ jobs:
       hold_minutes: 30
       no_coalesce: ${{ format('{0}', vars.CMUX_NEXT_TIP_COMPILE_COALESCE) == '0' }}
 
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-tip-compile
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   compile:
     name: tip compile (cmux-tui workspace)
-    needs: coalesce
+    needs: [ci-infra-overlay, coalesce]
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && (github.repository_owner == 'manaflow-ai' && format('{0}', vars.TIP_COMPILE_WATCH) != '0') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # The tip's compile over the seed (about 10 min; 26 min when the seed misses) and at most 6 bisect probes
@@ -127,6 +134,12 @@ jobs:
           echo "last green tip: ${good:-none recorded}; culprit already named: ${culprit:-none}"
           { echo "good=$good"; echo "culprit=$culprit"; } >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install Linux build dependencies
         timeout-minutes: 5
         run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
@@ -278,6 +291,12 @@ jobs:
         with:
           name: tip-compile-result
           path: ${{ runner.temp }}/tip-compile
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Comment on the culprit's pull request, once
         env:
           GH_TOKEN: ${{ github.token }}
