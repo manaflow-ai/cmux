@@ -695,6 +695,11 @@ pub struct DialStages {
     pub noise: Duration,
     /// The service hello and its answer (the far machine's admission included).
     pub answer: Duration,
+    /// The circuit rides a relay later in its dial order than the first: the first (the
+    /// nearest placed relay, or the one that last carried the machine) refused or failed, as it
+    /// does while the far machine's registration there is down. A kept circuit opened so is
+    /// moved back once the first carries again (`hub_carrier_kept_fallback.rs`).
+    pub fell_back: bool,
 }
 
 /// Count a call that got its stream in `gauges.carrier.calls`: a port pipe (ssh, scp, a forwarded
@@ -1851,6 +1856,13 @@ mod kept_hedge_tests;
 #[cfg(test)]
 #[path = "hub_carrier_kept_prune_tests.rs"]
 mod kept_prune_tests;
+
+#[path = "hub_carrier_kept_fallback.rs"]
+mod kept_fallback;
+
+#[cfg(test)]
+#[path = "hub_carrier_kept_fallback_tests.rs"]
+mod kept_fallback_tests;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_by_name_tests.rs"]

@@ -61,10 +61,11 @@ impl HubCarrier {
         );
         let mut last = String::from("the hub named no relay");
         let mut found = None;
-        for relay in order {
+        for (tried, relay) in order.into_iter().enumerate() {
             match self.circuit_on(daemon, &relay, &answer, early, &mut stages).await {
                 Ok(circuit) => {
                     self.homes.carried(daemon, &relay);
+                    stages.fell_back = tried > 0;
                     found = Some(circuit);
                     break;
                 }
