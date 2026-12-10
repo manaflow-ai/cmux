@@ -859,6 +859,8 @@ pub struct HubCarrier {
     iroh: iroh_path::Iroh,
     /// The placed relays' round trips, and which is nearest (`hub_carrier_placed.rs`).
     nearest: Arc<placed::Nearest>,
+    /// Circuits refused at the join on each placed relay's slot (`hub_carrier_slot_faults.rs`).
+    slot_faults: Arc<slot_faults::SlotFaults>,
     /// A take-over's make-before-break (`hub_carrier_handover.rs`).
     handover: handover::Handover,
 }
@@ -906,6 +908,7 @@ impl HubCarrier {
             direct: direct::Direct::default(),
             iroh: iroh_path::Iroh::default(),
             nearest: Arc::default(),
+            slot_faults: Arc::default(),
             handover: handover::Handover::default(),
         })
     }
@@ -950,6 +953,7 @@ impl HubCarrier {
             direct: direct::Direct::default(),
             iroh: iroh_path::Iroh::default(),
             nearest: Arc::default(),
+            slot_faults: Arc::default(),
             handover: handover::Handover::default(),
         })
     }
@@ -1859,6 +1863,9 @@ mod kept_prune_tests;
 
 #[path = "hub_carrier_kept_fallback.rs"]
 mod kept_fallback;
+
+#[path = "hub_carrier_slot_faults.rs"]
+mod slot_faults;
 
 #[cfg(test)]
 #[path = "hub_carrier_kept_fallback_tests.rs"]
