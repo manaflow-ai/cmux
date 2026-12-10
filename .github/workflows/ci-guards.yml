@@ -1075,9 +1075,13 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_scheduled_workflow_gh_retry.py
 
-      - name: Validate scheduled workflows read cmux-infra's scripts/ci at ci-stable (RFD 0284)
+      - name: Validate scheduled workflows use checked-in scripts/ci
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_scheduled_workflows_ci_stable_read.py
+
+      - name: Validate the owned-pool rescue has no remote scripts overlay
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_owned_pool_rescue_overlay_gate.py
 
       - name: Validate a nightly that publishes nothing names why
         if: ${{ matrix.group == 'ci' }}
@@ -1293,6 +1297,10 @@ jobs:
       - name: Validate apt package installation helper
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_apt_ensure.py
+
+      - name: Validate the RFD 0135 gates matrix starts no leg that skips its gate
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_rfd0135_gates_workflow.py
 
       - name: Validate CLA metadata routing
         if: ${{ matrix.group == 'ci' }}
