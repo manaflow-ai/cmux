@@ -28,13 +28,16 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_expressions  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "tests") not in sys.path:
     sys.path.append(str(ROOT / "tests"))
 
 LINUX_LABEL = re.compile(r"^(?:blacksmith-[\w.-]*ubuntu[\w.-]*|ubuntu-[\w.-]+)$")
 STRING = re.compile(r"'(?:[^']|'')*'")
-EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+EXPRESSION = gh_expressions.EXPRESSION
 FORK_ONLY = re.compile(
     r"repository_owner\s*!=\s*'manaflow-ai'"
     r"|github\.repository\s*!=\s*'manaflow-ai/cmux'"

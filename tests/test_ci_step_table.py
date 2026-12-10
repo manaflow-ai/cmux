@@ -43,6 +43,7 @@ LINUX_JOB_CEILING_MINUTES = 2880
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import ci_steps  # noqa: E402
+import gh_expressions  # noqa: E402
 import crate_results  # noqa: E402
 from test_ci_post_merge_checks import BASE, branch_matches, load_workflows, triggers  # noqa: E402
 
@@ -2623,8 +2624,29 @@ class PipelineTest(unittest.TestCase):
                 wf = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
                 self.assertIn("pull_request", wf.get("on", wf.get(True)))
                 # An agent gate (#67787) may wrap it: `${{ (<agent author>) && (<the condition>) }}`.
-                cond = re.sub(r"^\$\{\{ \(!startsWith\(github\.event_name, 'pull_request'\) \|\| \(.*?\)\)\) && \(",
-                              "${{ ", wf["jobs"][job]["if"])
+                cond = wf["jobs"][job]["if"]
+                expression = gh_expressions.STRIPPED.fullmatch(cond)
+                if expression is not None:
+                    inner = expression.group(1)
+                    prefix = "(!startsWith(github.event_name, 'pull_request') || ("
+                    if inner.startswith(prefix):
+                        depth = 0
+                        quoted = False
+                        end = None
+                        for index, char in enumerate(inner):
+                            if char == "'":
+                                if quoted and index + 1 < len(inner) and inner[index + 1] == "'":
+                                    continue
+                                quoted = not quoted
+                            elif not quoted and char == "(":
+                                depth += 1
+                            elif not quoted and char == ")":
+                                depth -= 1
+                                if depth == 0 and inner.startswith(" && (", index + 1):
+                                    end = index + len(") && (")
+                                    break
+                        if end is not None:
+                            cond = "${{ " + inner[end:] + " }}"
                 self.assertTrue(cond.startswith(
                     "${{ (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') && "),
                     wf["jobs"][job]["if"])
