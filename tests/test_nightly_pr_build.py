@@ -137,6 +137,27 @@ class Route(unittest.TestCase):
         for path in ("/.cargo/", "/cmux-tui/", "/cmux-next-ios/rust/", "/Native/OptChat/", "/scripts/"):
             self.assertIn(f"            {path}", checkout)
 
+    def test_helper_sparse_checkout_carries_every_ancestor_gitignore(self) -> None:
+        # Cargo lists a path crate's files through gitoxide, which reads each .gitignore from the root down
+        # to the crate. In a blob:none sparse checkout a .gitignore outside the sparse set has no worktree
+        # file and no local blob, so cargo stops with "Failed to update the excludes stack".
+        text = (ROOT / npb.WORKFLOW).read_text()
+        helpers = text.split("\n  helpers:\n", 1)[1]
+        block = helpers.split("sparse-checkout: |\n", 1)[1].split("\n          submodules:", 1)[0]
+        patterns = [line.strip() for line in block.splitlines() if line.strip() and not line.strip().startswith("#")]
+        dirs = [p for p in patterns if p.endswith("/")]
+        tracked = set(subprocess.run(["git", "ls-files", "--", "*.gitignore", ".gitignore"], cwd=ROOT, check=True,
+                                     capture_output=True, text=True).stdout.split())
+        missing = []
+        for d in dirs:
+            parts = d.strip("/").split("/")
+            for depth in range(len(parts)):
+                ignore = "/".join(parts[:depth] + [".gitignore"])
+                covered = f"/{ignore}" in patterns or any(f"/{ignore}".startswith(o) for o in dirs)
+                if ignore in tracked and not covered and ignore not in missing:
+                    missing.append(ignore)
+        self.assertEqual(missing, [], "add these to the helpers job's sparse-checkout list")
+
     def test_landing_routes_changed_inputs_without_the_full_tier(self) -> None:
         name = "nightly-pr-build.yml"
         # The per-PR path (CI_NIGHTLY_PR_BUILD_PER_PR=1) keeps the land-ask rule below.
