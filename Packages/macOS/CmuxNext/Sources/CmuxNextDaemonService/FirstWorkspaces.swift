@@ -1,5 +1,6 @@
 public import CmuxNextActions
 public import CmuxNextDaemon
+public import CmuxNextLayout
 public import Foundation
 
 /// Each window's first workspace of a Space while its create runs on a remote computer (``RemoteSpaceCoordinator``'s
@@ -7,7 +8,8 @@ public import Foundation
 /// ready, a new workspace there), and the create can sit out a link drop and land after the reconnect. One act makes
 /// one workspace (R5-R7 in scripts/cmux-next/remote-space-ssh-live.py): the first plain new workspace asked for in that
 /// window meanwhile takes the one the window started itself (``take(of:window:stillShown:show:again:)``), and the host's
-/// ready waits for any of them (``ifFailed(of:window:then:)``).
+/// ready waits for any of them (``ifFailed(of:window:then:)``). A record stays until the window lists its workspace
+/// (``claimsChanged(_:)``), its create failed, or a close cancelled it.
 @MainActor
 public final class FirstWorkspaces {
     /// How a first workspace's create ended: its id, a failure, or a close that cancelled it before it started.
@@ -24,9 +26,13 @@ public final class FirstWorkspaces {
         let ended: Task<End, Never>
         let run: UUID
         var takeable: Bool
+        /// The workspace its create made while the window still waits for it (the store does not list it yet).
+        var landing: String?
     }
 
     private var records: [Slot: Record] = [:]
+    /// The windows' claims (`WindowManager.claims`), current with every change (``claimsChanged(_:)``).
+    private var claims = WorkspaceClaims()
 
     public init() {}
 
@@ -78,6 +84,13 @@ public final class FirstWorkspaces {
         }
     }
 
+    /// The windows' claims changed (`WindowManager.claims`): a record whose workspace its window no longer waits for (the
+    /// window lists it now, or its claim went with a close) goes, in the same turn as that change.
+    public func claimsChanged(_ claims: WorkspaceClaims) {
+        self.claims = claims
+        for (slot, record) in records { if let id = record.landing, !claims.awaits(id, in: slot.windowID) { records[slot] = nil } }
+    }
+
     /// Forgets `space`'s records (it was deleted or bound to This Mac).
     public func forget(_ space: ProfileID) {
         records = records.filter { $0.key.space != space }
@@ -90,7 +103,7 @@ public final class FirstWorkspaces {
         records[slot] = Record(ended: Task { for await made in ended { return made }; return .failed }, run: run, takeable: takeable) // task-owner: ends with the create
         return { [weak self] in
             var result = End.failed
-            defer { end.yield(result); end.finish(); if self?.records[slot]?.run == run { self?.records[slot] = nil } }
+            defer { end.yield(result); end.finish(); self?.ended(slot, run, result) }
             do {
                 let id = try await create()
                 result = .made(id)
@@ -100,5 +113,12 @@ public final class FirstWorkspaces {
                 throw CancellationError()
             }
         }
+    }
+
+    /// Run `run`'s create ended: its record goes, unless it made a workspace its window still waits for (that stays
+    /// recorded until the window lists it, ``claimsChanged(_:)``).
+    private func ended(_ slot: Slot, _ run: UUID, _ result: End) {
+        guard records[slot]?.run == run else { return }
+        if case .made(let id) = result, claims.awaits(id, in: slot.windowID) { records[slot]?.landing = id } else { records[slot] = nil }
     }
 }
