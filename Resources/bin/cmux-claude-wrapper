@@ -321,8 +321,9 @@ cmux_claude_wrapper_target_looks_like_reexec_shim() {
     # the real-binary side of the boundary.
     if [[ "$target_is_custom" == true ]]; then
         cmux_claude_wrapper_custom_target_is_direct_absolute_claude "$snippet" && return 1
-        # A configured Node launcher that names no bare `claude` lookup is the
-        # boundary where the real Claude binary starts (issue #79357): it
+        # A configured Node launcher that resolves a platform binary without
+        # naming the bare `claude` command is the boundary where the real Claude
+        # binary starts (issue #79357): it
         # resolves and execs a platform binary itself, so no wrapper pass
         # follows it. It must take the non-shim branch below, which clears the
         # re-entry guard variables before exec. Classified as a shim instead,
@@ -338,7 +339,12 @@ cmux_claude_wrapper_target_looks_like_reexec_shim() {
                 local bare_claude='(^|[^[:alnum:]_-])claude([^[:alnum:]_-]|$)'
                 local launcher_text
                 launcher_text="$(cat "$target" 2>/dev/null || true)"
-                [[ "$launcher_text" =~ $bare_claude ]] || return 1
+                # A token-free launcher is that boundary only when it names the
+                # platform binary it resolves (`process.platform`). One whose
+                # spawn target is an env lookup (`process.env.AGENT`) resolves no
+                # binary and re-enters through PATH; a `spawn` match alone cannot
+                # separate the two, so it keeps the shim checks below.
+                [[ "$launcher_text" =~ $bare_claude || "$launcher_text" != *'process.platform'* ]] || return 1
                 ;;
         esac
         local launcher_line
