@@ -34,9 +34,10 @@ pub const SWITCH_MS: u64 = 30_000;
 pub const ERROR_MS: u64 = 10 * 60_000;
 
 /// One account's state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum State {
+    #[default]
     SignedOut,
     SigningIn,
     SignedIn,
@@ -66,7 +67,7 @@ impl State {
 
 /// A sign-in under way, as its start answered it (what a second surface needs to show the same
 /// card). Never a token.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SignIn {
     pub login_id: String,
@@ -188,7 +189,7 @@ pub fn next(from: State, event: &Event, files: bool) -> Result<State, Refused> {
 }
 
 /// An account's newest mark: the state an event left it in and what goes with it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Mark {
     pub state: State,
     pub family: String,
