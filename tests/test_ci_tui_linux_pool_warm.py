@@ -61,6 +61,47 @@ class LinuxPoolWarmTest(unittest.TestCase):
                         )
                         self.assertEqual(result, expected)
 
+    def test_thin_lookup_checks_the_helper_before_claiming_a_real_pool(self):
+        for mode, namespaced in (("thin", False), ("thin", True), ("fat", False), ("fat", True)):
+            with self.subTest(mode=mode, namespaced=namespaced), tempfile.TemporaryDirectory() as folder:
+                repo = Path(folder)
+                helper = repo / "scripts/ci/machine-channel-warm-target.sh"
+                helper.parent.mkdir(parents=True)
+                helper.write_text(
+                    "#!/bin/bash\n"
+                    "if [[ $1 == pool-dir ]]; then\n"
+                    '  printf "%s\\n" "$RUNNER_NAME" >> calls\n'
+                    '  if [[ $NAMESPACED == true && $MACHINE_CHANNEL_WARM_POOL_NAMESPACE == thin ]]; then\n'
+                    '    echo "/pool/thin/$RUNNER_NAME/$2"\n'
+                    "  else\n"
+                    '    echo "/pool/$RUNNER_NAME/$2"\n'
+                    "  fi\n"
+                    "else\n"
+                    "  echo hit\n"
+                    "fi\n"
+                )
+                helper.chmod(0o755)
+                output = repo / "output"
+                subprocess.run(
+                    ["bash", "-c", named("Locate the persistent Linux target")["run"]],
+                    cwd=repo,
+                    env={**os.environ, "RUNNER_NAME": "actual-runner", "NAMESPACED": str(namespaced).lower(),
+                         "MACHINE_CHANNEL_WARM_POOL_NAMESPACE": mode, "MACHINE_CHANNEL_WARM_TOOLCHAIN": "stamp",
+                         "WARM_TARGET": "x86_64-unknown-linux-musl", "GITHUB_OUTPUT": str(output)},
+                    check=True, capture_output=True, text=True,
+                )
+                lookups = (repo / "calls").read_text().splitlines()
+                if mode == "thin":
+                    self.assertEqual(lookups[:2], ["cmux-runner-pool-namespace-check"] * 2)
+                    lookups = lookups[2:]
+                if mode == "thin" and not namespaced:
+                    self.assertEqual(lookups, [])
+                    self.assertFalse(output.exists())
+                else:
+                    self.assertEqual(lookups, ["actual-runner"])
+                    prefix = "/pool/thin" if mode == "thin" else "/pool"
+                    self.assertIn(f"disk={prefix}/actual-runner/x86_64-unknown-linux-musl\n", output.read_text())
+
     def test_exact_seed_stamp_is_carried_through_build_and_record(self):
         env = named("Build cmux-tui (Linux cross)")["env"]
         self.assertIn("steps.pool-warm-linux.outputs.toolchain", env["MACHINE_CHANNEL_WARM_TOOLCHAIN"])

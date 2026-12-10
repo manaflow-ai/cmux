@@ -896,9 +896,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          disk="$(scripts/ci/machine-channel-warm-target.sh pool-dir "$WARM_TARGET")"
+          warm_target=scripts/ci/machine-channel-warm-target.sh
+          if [[ "$MACHINE_CHANNEL_WARM_POOL_NAMESPACE" == thin ]]; then
+            # The checkout copy may predate namespace support if the overlay was unavailable.
+            # A non-elastic runner name makes these lookups read-only before the real slot claims a tree.
+            thin_path="$(RUNNER_NAME=cmux-runner-pool-namespace-check "$warm_target" pool-dir "$WARM_TARGET")"
+            fat_path="$(RUNNER_NAME=cmux-runner-pool-namespace-check MACHINE_CHANNEL_WARM_POOL_NAMESPACE=fat "$warm_target" pool-dir "$WARM_TARGET")"
+            if [[ -z "$thin_path" || -z "$fat_path" || "$thin_path" == "$fat_path" ]]; then
+              echo "thin persistent target unavailable: the helper did not isolate its path"
+              exit 0
+            fi
+          fi
+          disk="$("$warm_target" pool-dir "$WARM_TARGET")"
           [[ -n "$disk" ]] || exit 0
-          hit="$(scripts/ci/machine-channel-warm-target.sh probe "$disk" "$WARM_TARGET")"
+          hit="$("$warm_target" probe "$disk" "$WARM_TARGET")"
           echo "persistent Linux target: $hit"
           { echo "disk=$disk"; echo "hit=$([[ "$hit" == hit ]] && echo true || echo false)"; echo "toolchain=$MACHINE_CHANNEL_WARM_TOOLCHAIN"; } >> "$GITHUB_OUTPUT"
 
