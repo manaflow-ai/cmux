@@ -409,4 +409,14 @@ fn moved_chat_failures_are_typed_for_their_card() {
     record.insert("errorCode".into(), serde_json::json!("model_not_found"));
     type_failure(&mut record, gateway);
     assert_eq!(record["errorCode"], "model_not_found");
+    for existing in [serde_json::json!(-32603), serde_json::json!({"serverOverloaded": {}})] {
+        let mut record = serde_json::Map::new();
+        record.insert("errorCode".into(), existing.clone());
+        type_failure(&mut record, gateway);
+        assert_eq!(record["errorCode"], existing);
+    }
+    let mut record = serde_json::Map::new();
+    record.insert("errorCode".into(), serde_json::json!(""));
+    type_failure(&mut record, gateway);
+    assert_eq!(record["errorCode"], "gateway.offline");
 }

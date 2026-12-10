@@ -446,8 +446,10 @@ pub(crate) fn untyped_failure_code(error: &str) -> Option<&'static str> {
 
 /// Sets `errorCode` on a failed turn's record from [`untyped_failure_code`] when it has none.
 pub(crate) fn type_failure(record: &mut serde_json::Map<String, serde_json::Value>, error: &str) {
+    // Agent codes may be strings, numeric RPC codes, or structured values such as an overload
+    // object. Preserve every meaningful value; only null and an empty string mean "untyped".
     let typed =
-        record.get("errorCode").is_some_and(|code| code.as_str().is_some_and(|c| !c.is_empty()));
+        record.get("errorCode").is_some_and(|code| !code.is_null() && code.as_str() != Some(""));
     if !typed && let Some(code) = untyped_failure_code(error) {
         record.insert("errorCode".into(), serde_json::json!(code));
     }
