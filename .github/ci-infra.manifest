@@ -292,7 +292,6 @@ ea8dd63835077a1c628a27db0555e5d873cdab1fb1a66d8cb083d925ba01c9d5  scripts/ci/cmu
 3113e517e228ba655add99c74330dfe38b1d34e10dc8addfcdbebd00baea653f  scripts/ci/cmux-next-steps/start-slow-checks.sh
 a88da29211dcf09469abf8b7f0dbfb998a3325c7caf1fe5dd47b3869932565b3  scripts/ci/cmux-next-steps/swift-canary-keep-swift-package-builds-on-this-owned-mac.sh
 77de15b47c4ac463db9954742638b5274bf50c6321f0106f7ebbdf685c4b19c7  scripts/ci/cmux-next-steps/swift-canary-type-check-changed-cmuxnext-targets.sh
-a89bbcab3b014640c997f092933bd1f8fc743a931bc62bc38c8a5407637370b6  scripts/ci/cmux-next-steps/swift-test-cloud-bring-back.sh
 829a98308e5731fa5af121dd5c26dad06437bd4331c13ee9e45bc79436efcb51  scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh
 0ec16da95973d1ce81be9aaee5514f4fcde514977dd347baa3da64ef412c3d51  scripts/ci/cmux-next-steps/swift-test-fleet-step.sh
 cf76c6ce6318d3ca541b806fa189b44a713884136ed419d0dc587fb74c5fdccd  scripts/ci/cmux-next-steps/swift-test-fleet-wait.sh
