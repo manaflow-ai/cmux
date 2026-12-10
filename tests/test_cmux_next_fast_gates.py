@@ -3273,6 +3273,55 @@ class MergedTreeCompile(unittest.TestCase):
                     expected = "false" if relative == "README.md" else "true"
                     self.assertEqual(self.module.compile_route([path])["swift"], expected)
 
+    def test_compile_route_executes_the_overlay_in_both_checkout_layouts(self):
+        steps = self.jobs["compile-route"]["steps"]
+        route = next(s for s in steps if s.get("id") == "route")
+        overlay = next(s for s in reversed(steps[:steps.index(route)])
+                       if s.get("name") == "Lay ci-stable scripts/ci (RFD 0284)")
+
+        def runner_path(value, pool):
+            if not value.startswith("${{"):
+                return value
+            match = re.fullmatch(
+                r"\$\{\{ startsWith\(runner.name, 'cmux-runner-pool-'\) && '([^']+)' \|\| '([^']+)' \}\}",
+                value)
+            self.assertIsNotNone(match, value)
+            return match.group(1 if pool else 2)
+
+        for pool in (False, True):
+            with self.subTest(pool=pool), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                cwd = root / runner_path(route["working-directory"], pool)
+                scripts = cwd / "scripts/ci"
+                scripts.mkdir(parents=True)
+                # The checked-in copy must not win over the downloaded artifact.
+                names = ("compile_test_plan.py", "cmux_next_fast_gates.py", "fast_gate_static_checks.py")
+                for name in names:
+                    (scripts / name).write_text("raise SystemExit('stale checkout script ran')\n", encoding="utf-8")
+                destination = root / runner_path(overlay["with"]["path"], pool)
+                destination.mkdir(parents=True, exist_ok=True)
+                for name, output in zip(names, ("Packages/Shared/OverlayPlan", "ts_workspaces=overlay", "false")):
+                    (destination / name).write_text(f"print({output!r})\n", encoding="utf-8")
+                bin_dir = root / "bin"
+                bin_dir.mkdir()
+                fake_git = bin_dir / "git"
+                fake_git.write_text("#!/bin/sh\ncase $1 in\n"
+                                    "rev-parse) echo base ;;\n"
+                                    "diff) echo Packages/Shared/Example/Sources/Change.swift ;;\n"
+                                    "*) exit 1 ;;\nesac\n", encoding="utf-8")
+                fake_git.chmod(0o755)
+                out = root / "output"
+                env = {**os.environ, "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
+                       "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(out)}
+                result = subprocess.run(["bash", "-c", route["run"]], cwd=cwd, env=env,
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                values = dict(line.split("=", 1) for line in out.read_text().splitlines())
+                self.assertEqual(values["swift"], "true")
+                self.assertEqual(values["swift_test_packages"], "OverlayPlan")
+                self.assertEqual(values["ts_workspaces"], "overlay")
+                self.assertEqual(values["static"], "false")
+
     def test_no_file_list_runs_both_compiles(self):
         self.assertEqual(self.module.compile_route(None),
                          {"swift": "true", "rust": "true", "locks": "true",
