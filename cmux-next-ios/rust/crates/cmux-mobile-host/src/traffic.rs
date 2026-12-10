@@ -254,7 +254,7 @@ pub async fn run_sampler() {
                         .id("service", kind.name())
                         .num("bytes_in", received)
                         .num("bytes_out", sent)
-                        .num("window_ms", 10_000)
+                        .num("ms", 10_000)
                         .emit();
                 }
             }

@@ -14,7 +14,7 @@ public enum TimelineVocabulary {
     ]
     /// Number fields of the catalog (never negative, finite).
     public static let numberKeys: Set<String> = [
-        "seq", "t_ms", "ms", "queued_ms", "sent_ms", "first_byte_ms", "ttfb_ms", "rtt_ms", "retry_in_ms", "window_ms",
+        "seq", "t_ms", "ms", "queued_ms", "first_byte_ms", "ttfb_ms", "rtt_ms", "retry_in_ms",
         "bytes", "bytes_in", "bytes_out", "wire_bytes", "rows", "page", "pages", "total_rows", "rows_per_s",
         "attempt", "status", "channel", "count", "dropped", "max_ms",
     ]

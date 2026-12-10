@@ -146,9 +146,6 @@
     "queued_ms": {
       "type": "number"
     },
-    "sent_ms": {
-      "type": "number"
-    },
     "first_byte_ms": {
       "type": "number"
     },
@@ -159,9 +156,6 @@
       "type": "number"
     },
     "retry_in_ms": {
-      "type": "number"
-    },
-    "window_ms": {
       "type": "number"
     },
     "bytes": {

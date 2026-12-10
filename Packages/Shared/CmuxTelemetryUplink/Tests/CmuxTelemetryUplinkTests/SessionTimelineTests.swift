@@ -216,7 +216,31 @@ private func timeline(file: URL? = nil, limits: SessionTimeline.Limits = .init()
         let chat = try #require(windows.first { $0.fields["service"] == .code("chat") })
         #expect(chat.fields["bytes_in"] == .number(1_500))
         #expect(chat.fields["bytes_out"] == .number(10))
-        #expect(chat.fields["window_ms"] == .number(10_000))
+        #expect(chat.fields["ms"] == .number(10_000))
+    }
+
+    /// The cost on the caller: one lock, no I/O. Printed for the report; the bound is loose on purpose.
+    @Test func emittingCostsMicroseconds() {
+        var limits = SessionTimeline.Limits()
+        limits.burstPerTenSeconds = .max
+        limits.persistEvery = .max
+        limits.dailyUploadBytes = .max
+        let (timeline, _) = timeline(limits: limits)
+        let codes: [String: TimelineWord] = ["service": "daemon", "op": .id("workspace.list"), "mac": .hash("mac-1"), "trace": .hash("p|m")]
+        let clock = ContinuousClock()
+        let count = 20_000
+        let spent = clock.measure {
+            for index in 0..<count {
+                timeline.emit(.request, "done", codes: codes, numbers: ["ms": Double(index), "bytes": 512, "queued_ms": 1], flags: ["ok": true])
+            }
+        }
+        let each = Double(spent.components.attoseconds) / 1e12 / Double(count) + Double(spent.components.seconds) * 1e6 / Double(count)
+        print("TIMELINE_EMIT_MICROSECONDS_EACH=\(String(format: "%.2f", each)) over \(count) events")
+        #expect(each < 200)
+        let off = SessionTimeline(launch: "off")
+        let idle = clock.measure { for _ in 0..<count { off.emit(.request, "done", codes: codes, numbers: ["ms": 1]) } }
+        let idleEach = Double(idle.components.attoseconds) / 1e12 / Double(count) + Double(idle.components.seconds) * 1e6 / Double(count)
+        print("TIMELINE_EMIT_OFF_MICROSECONDS_EACH=\(String(format: "%.3f", idleEach))")
     }
 
     @Test func eventsCarrySequenceAndMonotonicTime() {

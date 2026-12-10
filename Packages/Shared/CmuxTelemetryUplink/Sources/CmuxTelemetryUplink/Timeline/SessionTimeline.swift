@@ -355,7 +355,7 @@ public final class SessionTimeline: Sendable {
             codes["service"] = .made(service)
             append(&state, now: now, tMs: tMs, area: .traffic, name: "window", codes: codes,
                    numbers: ["bytes_in": Double(entry.bytesIn), "bytes_out": Double(entry.bytesOut),
-                             "window_ms": (max(elapsed, 0) * 1000).rounded()],
+                             "ms": (max(elapsed, 0) * 1000).rounded()],
                    flags: [:], volume: .normal, into: &send)
         }
     }
@@ -474,7 +474,12 @@ public final class SessionTimeline: Sendable {
         encoder.dateEncodingStrategy = .millisecondsSince1970
         guard let data = try? encoder.encode(stored) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: file, options: [.atomic])
+        // Readable after the first unlock (a background write), like the outbox; never in a backup.
+        try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var target = file
+        try? target.setResourceValues(values)
     }
 
     /// Reads the ring an earlier launch left, once, when the timeline turns on: its events come before this

@@ -69,7 +69,6 @@ extension DaemonClient {
         var numbers: [String: Double] = ["ms": total.timelineMs, "bytes": Double(bytes), "bytes_out": Double(request.bytesOut)]
         if let sent = request.sent {
             numbers["queued_ms"] = (sent - request.began).timelineMs
-            numbers["sent_ms"] = (sent - request.began).timelineMs
             if let first = request.firstByte, first >= sent { numbers["first_byte_ms"] = (first - sent).timelineMs }
         }
         SessionTimeline.shared.emit(.request, name, codes: codes, numbers: numbers, flags: ["ok": ok],
