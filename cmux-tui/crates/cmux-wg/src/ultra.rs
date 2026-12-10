@@ -72,6 +72,7 @@ use tokio::time::Instant;
 
 use crate::pacing::Priority;
 use crate::ultra_auto::{LossMeter, LossSample};
+use crate::ultra_loss::InboundLoss;
 use crate::underlay::{DueProbes, Origin, Received, Underlay};
 
 /// First byte of a parity datagram. WireGuard messages start with 1 to 4 and
@@ -184,7 +185,7 @@ pub const MEDIA_REPAIR_ENV: &str = "CMUX_WG_ULTRA_MEDIA_REPAIR";
 
 /// Whether media follows its class's repair rule ([`MEDIA_REPAIR_ENV`]). Read
 /// once per process.
-fn media_follows_class() -> bool {
+pub(crate) fn media_follows_class() -> bool {
     static CLASS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *CLASS.get_or_init(|| media_follows_class_from(std::env::var(MEDIA_REPAIR_ENV).ok().as_deref()))
 }
@@ -488,33 +489,6 @@ pub(crate) fn data_id(datagram: &[u8]) -> Option<([u8; 4], u64)> {
 /// handshake, and the responder cannot send until it arrives.
 fn is_idle_keepalive(datagram: &[u8]) -> bool {
     datagram.len() == WG_KEEPALIVE_LEN && data_id(datagram).is_some_and(|(_, counter)| counter > 0)
-}
-
-/// Datagrams the loss window spans before it halves.
-const LOSS_WINDOW: u64 = 2000;
-
-/// Loss on the way in over a recent window of datagrams: `lost` of `total`,
-/// both halved when `total` passes [`LOSS_WINDOW`].
-#[derive(Debug, Default, Clone, Copy)]
-struct LossWindow {
-    lost: u64,
-    total: u64,
-}
-
-impl LossWindow {
-    fn add(&mut self, sample: LossSample) {
-        self.lost += sample.lost;
-        self.total += sample.received + sample.lost;
-        if self.total > LOSS_WINDOW {
-            self.lost /= 2;
-            self.total /= 2;
-        }
-    }
-
-    /// Measured loss is above 1 %.
-    fn above_one_percent(&self) -> bool {
-        self.lost * 100 > self.total
-    }
 }
 
 /// The data datagrams of the group being sent.
@@ -835,7 +809,8 @@ pub(crate) struct UltraUnderlay {
     meter: LossMeter,
     /// Loss on the way in over about the last 1000 datagrams: what the
     /// screen class's repair threshold reads.
-    window: LossWindow,
+    /// It also holds the loss reports each way (RFD 0164 B6).
+    window: InboundLoss,
     /// What the meter saw since Auto last read it (`take_loss`).
     unread: LossSample,
     group: Option<Group>,
@@ -880,7 +855,7 @@ impl UltraUnderlay {
             metered: false,
             floor: false,
             meter: LossMeter::on_carrier(reorders),
-            window: LossWindow::default(),
+            window: InboundLoss::default(),
             unread: LossSample::default(),
             group: None,
             received: Kept::default(),
@@ -948,11 +923,24 @@ impl UltraUnderlay {
             // (49.5 on-time fps) against 2 (59.4) for 1.8x to 2x parity bytes.
             None => true,
             Some(Priority::Media) if !media_follows_class() => true,
-            Some(priority) => priority.braid_class().repairs_at(|| {
-                self.fold_loss();
-                self.window.above_one_percent()
-            }),
+            Some(priority) => priority.braid_class().repairs_at(|| self.class_loss(priority)),
         }
+    }
+
+    /// The loss a class's repair rule reads: above 1 % on the way in, and
+    /// for media (only under [`MEDIA_REPAIR_ENV`]) also the peer's report.
+    fn class_loss(&mut self, priority: Priority) -> bool {
+        self.fold_loss();
+        self.window.lossy_for(priority == Priority::Media)
+    }
+
+    /// Take the peer's latest report of its loss on the way in, and return
+    /// whether to tell the peer this side loses more than 1 % on the way in
+    /// ([`InboundLoss::report`]).
+    pub(crate) fn trade_loss(&mut self, peer_lossy: bool) -> bool {
+        self.fold_loss();
+        self.window.set_peer(peer_lossy);
+        self.window.report()
     }
 
     fn send_with(&mut self, datagram: &[u8], priority: Option<Priority>) {

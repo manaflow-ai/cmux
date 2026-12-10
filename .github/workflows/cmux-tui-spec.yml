@@ -146,6 +146,7 @@ on:
       - "webviews/package.json"
       - ".github/actions/mirror-checkout/**"
       - "schemas/settings/source/agent-pane-display.json"
+      - "scripts/ci/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_call:

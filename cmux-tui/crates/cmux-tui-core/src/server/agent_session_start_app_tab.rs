@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
+use super::super::agent_session_link::AcpmuxSocket;
 use super::super::{MessageWriter, Refusal, SurfaceId, ok, refuse, refuse_with_data};
 use super::{
     AgentSessionStarts, START_PATIENCE, StartParams, StartRefused, StartTimings,
@@ -131,7 +132,7 @@ pub(super) fn start_app_tab(
     mux: &Arc<Mux>,
     client: u64,
     id: Option<Value>,
-    socket: std::path::PathBuf,
+    socket: AcpmuxSocket,
     mut params: StartParams,
     writer: &MessageWriter,
 ) -> bool {
@@ -216,7 +217,7 @@ fn refuse_or_data(
 fn run(
     mux: &Arc<Mux>,
     client: u64,
-    socket: &Path,
+    socket: &AcpmuxSocket,
     params: &StartParams,
     app_host: &str,
     timings: &mut StartTimings,
@@ -242,7 +243,7 @@ fn run(
 fn start_and_bind(
     mux: &Arc<Mux>,
     client: u64,
-    socket: &Path,
+    socket: &AcpmuxSocket,
     link: &mut Arc<super::AcpmuxLink>,
     catalog: &Value,
     params: &StartParams,

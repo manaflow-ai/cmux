@@ -1847,14 +1847,13 @@ def remote_apply(args) -> int:
             if PULL_REF.match(str(args.branch or "")):
                 sha = onto_base(p, state, sha, out)
             out["sha"] = sha
-            # A change to build config (Package.swift, the project, ...) takes the slot's full rebuild, never a refusal:
-            # no subcommand set allow_clean, so `push --rebuild` of a lane that moved Package.swift read "needs a clean
-            # build" and the slot stayed wedged until someone hand-edited it (2026-12-10). Leo (2026-12-06): "stop
-            # needing this ceremony all the time". The JSON keeps mode=clean, the files, and phases.build's seconds.
-            clean = needs_clean([f for _, f in changed_files(p, state["built_sha"], sha)])
-            if clean:
-                out.update(mode="clean", clean_files=clean[:10])
-                log(f"slot-{args.slot}: {', '.join(clean[:3])} changed: a full rebuild")
+            # A change to build config (Package.swift, the project, ...) takes the slot's rebuild rung, never a
+            # refusal. The build still reuses the slot's warm DerivedData and Xcode's incremental planner. Keep the
+            # project files in the result so callers can explain the rung without counting it as a cold/full build.
+            project_files = needs_clean([f for _, f in changed_files(p, state["built_sha"], sha)])
+            if project_files:
+                out["project_files"] = project_files[:10]
+                log(f"slot-{args.slot}: {', '.join(project_files[:3])} changed: rebuilding incrementally")
             if args.background:
                 os.environ["LOOP_BACKGROUND"] = "1"
             old_pins = git(p, "ls-tree", "HEAD", "ghostty", "ghostty-next", "homebrew-cmux", check=False)
@@ -1865,7 +1864,7 @@ def remote_apply(args) -> int:
             out["sha"] = sha
             phases["checkout"] = round(time.monotonic() - t, 2)
             rows = changed_files(p, state["built_sha"], sha)
-            rung = "rebuild" if args.rebuild or out.get("clean_files") else classify(rows)
+            rung = "rebuild" if args.rebuild or out.get("project_files") else classify(rows)
             if rung == "swift-live" and state.get("build") != "live":
                 # A Debug slot has no live code build to patch, so it switches to one, once, and keeps it: this push
                 # builds the live code app, and the next Swift-only push patches it in seconds. Before, a Debug slot
@@ -2176,6 +2175,14 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         return 0
     goal = cap * 0.8
     live = live_since(prof)
+    if live is None:
+        # No cargo build has marked its live units yet: a profile from before touch_live_units, or every build since
+        # skipped cargo because no Rust changed. Oldest-first then drops the dependency units the next build reuses
+        # (a warm Mac 2026-12-10, after the deploy of the live mark: 15.7 GiB dropped from an unmarked profile), so
+        # keep it until the next cargo build marks them; trim_cargo's whole-target cap and the disk floor still bound it.
+        log(f"cargo {prof.name}: {total / GIB:.1f} GiB, over {cap / GIB:g} GiB, but no build marked its live units yet; "
+            f"kept until the next cargo build does")
+        return 0
     aside = prof.with_name(f".{prof.name}-budget-{os.getpid()}")
     freed = moved = 0
     try:
@@ -2183,7 +2190,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         for mtime, path, size in sorted(sized, key=lambda r: r[0]):
             if total - freed <= goal:
                 break
-            if live is not None and mtime >= live - 1:
+            if mtime >= live - 1:
                 continue
             try:
                 os.rename(path, aside / f"{path.parent.name}--{path.name}")

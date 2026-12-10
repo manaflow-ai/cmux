@@ -2995,6 +2995,40 @@ class IsolatedHarnessTest(unittest.TestCase):
             self.assertEqual(seen["env"], env)
             self.assertIs(seen["prepared"], prepared)
 
+    def test_kit_ocr_compiles_the_kits_reader_once_and_hands_it_to_the_runner(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ocr.swift").write_text("print(1)\n")
+            kit = SimpleNamespace(__file__=str(root / "nightly_steps.py"))
+            calls = []
+
+            def run(argv, **_):
+                calls.append(argv)
+                Path(argv[-1]).write_text("#!/bin/sh\n")
+                Path(argv[-1]).chmod(0o755)
+                return SimpleNamespace(returncode=0, stderr="")
+
+            with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(root / "cache")}):
+                first = hv.kit_ocr(kit, run=run)
+                second = hv.kit_ocr(kit, run=run)
+            self.assertNotEqual(first, hv.NO_OCR)
+            self.assertTrue(first.startswith(str(root / "cache" / "ocr-")))
+            self.assertEqual(first, second)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][:2], ["swiftc", "-O"])
+
+    def test_kit_ocr_without_a_source_or_a_compile_is_the_missing_reader(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kit = SimpleNamespace(__file__=str(root / "nightly_steps.py"))
+            with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(root / "cache")}):
+                self.assertEqual(hv.kit_ocr(kit), hv.NO_OCR)
+                (root / "ocr.swift").write_text("x\n")
+                failed = hv.kit_ocr(kit, run=lambda argv, **_: SimpleNamespace(returncode=1, stderr="error: x"))
+            self.assertEqual(failed, hv.NO_OCR)
+
     def test_fake_harness_needs_a_kit_instead_of_silently_using_a_real_model(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp) / "steps.json"
