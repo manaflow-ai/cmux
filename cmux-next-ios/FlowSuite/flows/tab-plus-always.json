@@ -23,11 +23,5 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MultiMacWorkspaceBackend.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MockStripMac.swift",
     "cmux-next-ios/UITests/TabPlusAlwaysUITests.swift"
-  ],
-  "swift": [
-    {
-      "package": "Packages/iOS/CmuxTabsKit",
-      "filter": "StripNewTabAlwaysTests"
-    }
   ]
 }
