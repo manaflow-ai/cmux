@@ -156,8 +156,9 @@ fn cmux_next_persisted_journal_checkpoint_boundary_row_every_older_shape_loads()
     let all = fixtures();
     assert!(
         all.iter().any(|(version, _, _)| *version == JOURNAL_BOUNDARY_VERSION),
-        "no fixture of boundary row version {JOURNAL_BOUNDARY_VERSION} in {FIXTURES.as_str()}: a version \
-         raise ships with a fixture of the new row (and keeps the old ones)"
+        "no fixture of boundary row version {JOURNAL_BOUNDARY_VERSION} in {FIXTURES}: a version \
+         raise ships with a fixture of the new row (and keeps the old ones)",
+        FIXTURES = FIXTURES.as_str()
     );
     for (version, revision, path) in all {
         let (_, row) = fixture(&path);
@@ -239,10 +240,12 @@ fn cmux_next_persisted_journal_checkpoint_boundary_row_writer_shape_has_a_fixtur
     let (version, _, path) = fixtures()
         .into_iter()
         .next_back()
-        .unwrap_or_else(|| panic!("no fixture in {FIXTURES.as_str()}"));
+        .unwrap_or_else(|| panic!("no fixture in {FIXTURES}", FIXTURES = FIXTURES.as_str()));
     assert_eq!(
-        version, JOURNAL_BOUNDARY_VERSION,
-        "the newest fixture in {FIXTURES.as_str()} is not of the version this build writes"
+        version,
+        JOURNAL_BOUNDARY_VERSION,
+        "the newest fixture in {FIXTURES} is not of the version this build writes",
+        FIXTURES = FIXTURES.as_str()
     );
     let (value, newest) = fixture(&path);
 

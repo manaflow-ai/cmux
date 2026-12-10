@@ -66,7 +66,7 @@ fn whole_record() -> WindowFrameRecord {
 #[test]
 fn cmux_next_persisted_window_docks_every_older_shape_loads() {
     let all = fixtures();
-    assert!(!all.is_empty(), "no fixtures in {FIXTURES.as_str()}");
+    assert!(!all.is_empty(), "no fixtures in {FIXTURES}", FIXTURES = FIXTURES.as_str());
     for (version, revision, path) in all {
         assert!(version <= PROJECTION_SCHEMA_VERSION, "{path:?} is newer than this build");
         let value = read(&path);
@@ -99,7 +99,8 @@ fn cmux_next_persisted_window_docks_writer_shape_has_a_fixture() {
     assert_eq!(
         shape(&written),
         shape(&read(&newest)),
-        "the record this build writes changed shape: add it as a new fixture in {FIXTURES.as_str()}"
+        "the record this build writes changed shape: add it as a new fixture in {FIXTURES}",
+        FIXTURES = FIXTURES.as_str()
     );
 }
 

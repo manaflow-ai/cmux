@@ -69,8 +69,9 @@ fn cmux_next_persisted_terminal_host_record_every_older_shape_loads() {
     let all = fixtures();
     assert!(
         all.iter().any(|(v, _, _)| *v == HOST_RECORD_VERSION),
-        "no fixture of terminal-host record version {HOST_RECORD_VERSION} in {FIXTURES.as_str()}: a version \
-         raise ships with a fixture of the new shape (and keeps the old ones)"
+        "no fixture of terminal-host record version {HOST_RECORD_VERSION} in {FIXTURES}: a version \
+         raise ships with a fixture of the new shape (and keeps the old ones)",
+        FIXTURES = FIXTURES.as_str()
     );
     for (version, revision, path) in all {
         let root = std::env::temp_dir().join(format!(
