@@ -121,11 +121,31 @@ pub(super) async fn handle(
                     Ok::<_, RpcError>((on, revision.to_owned()))
                 })
                 .transpose()?;
-            tokio::task::spawn_blocking(move || {
-                set(dir.as_deref(), &state, &id, enabled, name, cloud_use, instance)
+            let id_for_fallback = id.clone();
+            let disable = enabled == Some(false);
+            let (result, was_default_families) = tokio::task::spawn_blocking(move || {
+                let was_default = if disable {
+                    default_families_for(dir.as_deref(), &state, &id)
+                } else {
+                    Vec::new()
+                };
+                let value = set(dir.as_deref(), &state, &id, enabled, name, cloud_use, instance)?;
+                Ok::<_, RpcError>((value, was_default))
             })
             .await
-            .map_err(|e| RpcError::internal(e.to_string()))?
+            .map_err(|e| RpcError::internal(e.to_string()))??;
+            if !was_default_families.is_empty() {
+                for family in was_default_families {
+                    super::account_sign_in::fallback_default_after_disable_or_remove(
+                        hub,
+                        &family,
+                        &id_for_fallback,
+                    )
+                    .await;
+                }
+                super::connections::announce_later(hub);
+            }
+            Ok(result)
         }
     }
 }
@@ -140,6 +160,10 @@ pub(super) fn list(dir: Option<&Path>, state: &Path, bindings: &routes::Bindings
             // Turned off, the CLI's own login is no longer the default by having no binding.
             builtin = claude_login_enabled(bindings);
             account["enabled"] = json!(builtin);
+        } else if builtin && account["enabled"].as_bool() == Some(false) {
+            // A disabled codex-login (materialized with disabled = true) is also no longer
+            // the default merely by having no family binding.
+            builtin = false;
         }
         let family = account["family"].as_str().unwrap_or_default().to_owned();
         let id = account["id"].as_str().unwrap_or_default().to_owned();
@@ -264,6 +288,66 @@ fn view(
         "email": login.email,
         "enabled": !route.file.disabled,
         "builtin": builtin,
+    })
+}
+
+/// Families for which `id` is currently the effective default (explicit family binding,
+/// global binding, or enabled built-in CLI login with no overriding binding).
+pub(super) fn default_families_for(dir: Option<&Path>, state: &Path, id: &str) -> Vec<String> {
+    let bindings = routes::bindings(state);
+    let mut families = Vec::new();
+    if id == CLAUDE_LOGIN_ID {
+        if is_default(&bindings, "claude", id, claude_login_enabled(&bindings)) {
+            families.push("claude".to_owned());
+        }
+        return families;
+    }
+    if id == routes::CODEX_LOGIN_ROUTE_ID {
+        let enabled = routes::find(dir, id).is_ok_and(|r| !r.file.disabled);
+        if is_default(&bindings, "codex", id, enabled) {
+            families.push("codex".to_owned());
+        }
+        return families;
+    }
+    let mut check: Vec<String> = routes::find(dir, id).map(|r| r.file.families).unwrap_or_default();
+    for (family, bound) in &bindings.families {
+        if bound == id && !check.iter().any(|f| f == family) {
+            check.push(family.clone());
+        }
+    }
+    for family in check {
+        if is_default(&bindings, &family, id, false) {
+            families.push(family);
+        }
+    }
+    families
+}
+
+/// Re-enables `id` after a fresh sign-in so signing back into a previously disabled built-in or
+/// route makes it usable immediately.
+pub(super) fn enable_account(dir: Option<&Path>, state: &Path, id: &str) {
+    if id == CLAUDE_LOGIN_ID {
+        let _ = routes::update_bindings(state, |b| {
+            b.disabled_connections.remove(CLAUDE_LOGIN_ID);
+        });
+        return;
+    }
+    let _ = routes::edit(dir, id, |file| {
+        if file.disabled {
+            file.disabled = false;
+        }
+        Ok(())
+    });
+}
+
+/// Whether `family` currently has an enabled, signed-in default account.
+pub(super) fn has_usable_default(dir: Option<&Path>, state: &Path, family: &str) -> bool {
+    let bindings = routes::bindings(state);
+    list(dir, state, &bindings).into_iter().any(|row| {
+        row.get("family").and_then(Value::as_str) == Some(family)
+            && row.get("default").and_then(Value::as_bool) == Some(true)
+            && row.get("enabled").and_then(Value::as_bool) == Some(true)
+            && row.get("signedIn").and_then(Value::as_bool) == Some(true)
     })
 }
 
@@ -400,15 +484,15 @@ fn set(
 }
 
 #[derive(Default)]
-pub(super) struct Login {
-    pub(super) signed_in: bool,
-    pub(super) plan: Option<String>,
-    pub(super) email: Option<String>,
+pub(crate) struct Login {
+    pub(crate) signed_in: bool,
+    pub(crate) plan: Option<String>,
+    pub(crate) email: Option<String>,
 }
 
 /// A Codex login folder's sign-in: its `auth.json`, and the plan and email
 /// its id token names.
-pub(super) fn codex_login(folder: &Path) -> Login {
+pub(crate) fn codex_login(folder: &Path) -> Login {
     let Ok(text) = std::fs::read_to_string(folder.join("auth.json")) else {
         return Login::default();
     };
@@ -439,7 +523,7 @@ pub(super) fn codex_login(folder: &Path) -> Login {
 /// or the OAuth account `.claude.json` names (macOS keeps the token in the
 /// Keychain, so the file is all there is to read). The email comes from
 /// `.claude.json`.
-pub(super) fn claude_login(folder: Option<&Path>) -> Login {
+pub(crate) fn claude_login(folder: Option<&Path>) -> Login {
     let Some(home) = dirs::home_dir() else { return Login::default() };
     let (store, file) = match folder {
         Some(folder) => (folder.to_path_buf(), folder.join(".claude.json")),
@@ -458,9 +542,32 @@ pub(super) fn claude_login(folder: Option<&Path>) -> Login {
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
     };
+    let plan_tier = |obj: Option<&Value>| -> Option<String> {
+        let tier = obj
+            .and_then(|o| {
+                o.get("planTier")
+                    .or_else(|| o.get("rateLimitTier"))
+                    .or_else(|| o.get("subscriptionType"))
+            })
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+        let lower = tier.to_ascii_lowercase();
+        if lower.contains("ultra") || lower.contains("max_20x") || lower.contains("max20x") {
+            Some("ultra".to_owned())
+        } else if lower.contains("max_5x") || lower == "max" || lower.contains("claude_max") {
+            Some("max".to_owned())
+        } else if lower == "pro" || lower.contains("claude_pro") {
+            Some("pro".to_owned())
+        } else if lower == "team" || lower == "enterprise" || lower == "free" {
+            Some(lower)
+        } else {
+            None
+        }
+    };
     Login {
         signed_in: credentials || account.is_some_and(|a| !a.is_null()),
-        plan: None,
+        plan: plan_tier(account).or_else(|| plan_tier(Some(&v))),
         email: text_at("emailAddress"),
     }
 }
