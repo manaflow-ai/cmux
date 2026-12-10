@@ -15,7 +15,7 @@ import { Icon } from "../icons/Icon";
 import { openModelSettings } from "../links";
 import type { AcpmuxSnapshot } from "../model";
 import type { PickerCatalog } from "../modelCatalogData";
-import { HIDDEN_HARNESSES, selectPostOnboardingRows } from "./postOnboardingAgentsModel";
+import { HIDDEN_HARNESSES, indexHealthRows, selectPostOnboardingRows } from "./postOnboardingAgentsModel";
 import { useNt } from "./strings";
 import "./postOnboardingAgents.css";
 
@@ -50,6 +50,7 @@ export function PostOnboardingAgents({
   cwd,
   callNative,
   checking = false,
+  initialHealthRows,
   refreshCatalog,
   onDismiss,
   signInPollMs = 3000,
@@ -59,6 +60,7 @@ export function PostOnboardingAgents({
   cwd?: string;
   callNative: Native;
   checking?: boolean;
+  initialHealthRows?: readonly unknown[];
   refreshCatalog?(): Promise<void>;
   onDismiss(): void;
   signInPollMs?: number;
@@ -91,6 +93,9 @@ export function PostOnboardingAgents({
     return row;
   }, []);
 
+  const seededHealth = useMemo(() => indexHealthRows(initialHealthRows), [initialHealthRows]);
+  const effectiveHealth = useMemo(() => ({ ...seededHealth, ...health }), [seededHealth, health]);
+
   const installedIds = useMemo(
     () =>
       catalog.harnesses
@@ -100,9 +105,14 @@ export function PostOnboardingAgents({
     [catalog],
   );
 
+  const idsToCheck = useMemo(
+    () => (installedIds ? installedIds.split("\n") : []).filter((id) => checks > 0 || !seededHealth[id]).join("\n"),
+    [checks, installedIds, seededHealth],
+  );
+
   useEffect(() => {
     let active = true;
-    for (const id of installedIds ? installedIds.split("\n") : []) {
+    for (const id of idsToCheck ? idsToCheck.split("\n") : []) {
       void callNative("harness.health", { id, ...(checks > 0 ? { refresh: true } : {}) })
         .then((reply) => {
           const row = (reply as { health?: HarnessHealth | null } | null)?.health ?? {
@@ -118,9 +128,12 @@ export function PostOnboardingAgents({
     return () => {
       active = false;
     };
-  }, [callNative, installedIds, checks]);
+  }, [callNative, idsToCheck, checks]);
 
-  const allRows = useMemo(() => harnessRows(catalog, acpmux, health, checking), [acpmux, catalog, checking, health]);
+  const allRows = useMemo(
+    () => harnessRows(catalog, acpmux, effectiveHealth, checking),
+    [acpmux, catalog, checking, effectiveHealth],
+  );
   const rows = useMemo(() => selectPostOnboardingRows(allRows, checking), [allRows, checking]);
 
   const waiting = Object.keys(progress)
