@@ -713,7 +713,20 @@ fn app_requests_wait_for_the_app_to_catch_up_with_the_daemon() {
 fn liveness_probes_do_not_wait_for_the_daemon() {
     assert_eq!(with_read_barrier("system.ping", json!({})), json!({}));
     assert_eq!(with_read_barrier("system.capabilities", json!({})), json!({}));
-    assert_eq!(with_read_barrier("system.identify", json!({})), json!({ "after": "sync" }));
+}
+
+/// `system.identify` reads the daemon's state only for a caller (`caller`, `beside`): one with
+/// no caller answers from the app alone, so a daemon still starting cannot hold it. The signed
+/// canary's `app identify` (no caller) sat 20 s on the barrier while the app's daemon came up
+/// (nightly-next-canary, 2026-12-10: 13 of 21 runs).
+#[test]
+fn identify_waits_for_the_daemon_only_for_a_caller() {
+    assert_eq!(with_read_barrier("system.identify", json!({})), json!({}));
+    let caller = json!({ "caller": { "terminal_id": "term_1" } });
+    assert_eq!(
+        with_read_barrier("system.identify", caller),
+        json!({ "caller": { "terminal_id": "term_1" }, "after": "sync" })
+    );
 }
 
 /// The action catalog and the agent dialogs read nothing a `cmux` call writes
