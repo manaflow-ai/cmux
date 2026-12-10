@@ -331,14 +331,18 @@ extension ListScrollKnob {
         drag = (0, top)
         stay()
         grabbed?()
-        seek?(geometry.place(barTop: top))
+        let at = geometry.place(barTop: top)
+        seek?(at)
         place()
+        // The label a finger on it would show (a list that gives none shows none), so the bench pays for it.
+        showCaption(at: at)
     }
 
     /// That finger lifts.
     public func releaseForBench() {
         guard drag != nil else { return }
         drag = nil
+        hideCaption()
         released?()
         place()
         fadeLater()
