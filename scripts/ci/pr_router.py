@@ -174,8 +174,9 @@ ENTRY = ROOT / ".github" / "workflows" / "pr-router.yml"
 FULL_CI = "full-ci"
 # Workflows pr-router.yml calls that are not routed callees: no `start` gate, each called by a job of its own after
 # another job's result. head-fail-fast.yml: pipeline-fail-fast cancels the head's other heavy runs once pr pipeline
-# fails (scripts/ci/head_fail_fast.py). `check` named it "calls it but pr_router.json does not route it" on every run.
-NOT_ROUTED = frozenset({"head-fail-fast.yml"})
+# fails (scripts/ci/head_fail_fast.py). ci-infra-overlay.yml is shared plumbing that only stages scripts/ci for the
+# router; neither has a route start gate, so `check` must not require either in the callee manifest.
+NOT_ROUTED = frozenset({"head-fail-fast.yml", "ci-infra-overlay.yml"})
 
 
 def load_manifest(path: Path = MANIFEST) -> dict:
