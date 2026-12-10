@@ -528,9 +528,9 @@ impl Hub {
     /// 2026-12-09: a lane started in its home folder was refused at every start, and a restart
     /// could not move it out.
     pub(crate) async fn set_restart_cwd(&self, id: &str, cwd: &str) -> Result<PathBuf, RpcError> {
-        let session = self
-            .session_by_id(id)
-            .ok_or_else(|| RpcError::invalid_params(format!("no session {id:?} on this machine")))?;
+        let session = self.session_by_id(id).ok_or_else(|| {
+            RpcError::invalid_params(format!("no session {id:?} on this machine"))
+        })?;
         let folder = std::fs::canonicalize(cwd).ok().filter(|p| p.is_dir()).ok_or_else(|| {
             RpcError::invalid_params(format!("--cwd {cwd:?} is not a folder on this machine"))
                 .with_data(json!({"reason": "restart.cwd_missing", "cwd": cwd}))
@@ -579,7 +579,9 @@ mod tests {
     #[test]
     fn a_remote_gateway_launcher_is_checked_not_its_codex_path() {
         let dir = tempfile::tempdir().unwrap();
-        let gateway = dir.path().join("gateway");
+        // A launcher is known by its program name (`codex_app_server::is_launcher`): a file named
+        // anything else is no launcher, so its start would be refused `remote.mode_not_asking`.
+        let gateway = dir.path().join(crate::codex_app_server::LAUNCHER_PROGRAMS.first().unwrap());
         std::fs::write(&gateway, "").unwrap();
         let mut profile = HarnessProfile {
             kind: HarnessKind::Acp,
@@ -647,13 +649,8 @@ mod tests {
         // The same refusal through CODEX_PATH, which a Codex app-server launch runs instead.
         let mut codex = acp_profile(&program);
         codex.env.insert("CODEX_PATH".into(), program.to_string_lossy().into_owned());
-        let refused = admit_remote_profile(
-            &cfg,
-            "codex",
-            &mut codex,
-            &Default::default(),
-            Some(home.path()),
-        );
+        let refused =
+            admit_remote_profile(&cfg, "codex", &mut codex, &Default::default(), Some(home.path()));
         if crate::codex_app_server::is_profile_launch(&codex.argv) {
             assert_eq!(refused.unwrap_err().message, spawn.message);
         }
