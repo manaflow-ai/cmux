@@ -95,6 +95,7 @@ class Cli:
         bundle_id = self.info["CFBundleIdentifier"]
         env["CMUX_BUNDLE_ID"] = bundle_id
         # side-instance.sh cli-env pairs the copy's acpmux home with its bundle ID.
+        # Restore that home only for the selected copy so replies reach its daemon.
         copy_home = os.environ.get("ACPMUX_HOME")
         if copy_home and os.environ.get("CMUX_BUNDLE_ID") == bundle_id:
             env["ACPMUX_HOME"] = copy_home

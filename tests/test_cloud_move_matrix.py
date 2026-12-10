@@ -24,7 +24,13 @@ class CloudMoveMatrixTests(unittest.TestCase):
             binary.parent.mkdir(parents=True)
             binary.touch()
             with (contents / "Info.plist").open("wb") as info:
-                plistlib.dump({"CFBundleIdentifier": bundle_id}, info)
+                plistlib.dump(
+                    {
+                        "CFBundleIdentifier": bundle_id,
+                        "LSEnvironment": {"ACPMUX_HOME": str(root / "stale-plist-acpmux")},
+                    },
+                    info,
+                )
 
             copy_home = str(root / "copy-acpmux")
             socket = str(root / "control.sock")
