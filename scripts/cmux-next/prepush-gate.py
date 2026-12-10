@@ -293,9 +293,9 @@ APPKIT_INIT_TRAPS_CHECKER = "scripts/cmux-next/check-appkit-init-traps.py"
 # keeps this list in step with the workflow.
 # The exit codes each scanner's verdicts use (audited 2026-11-11): 0 for none and 1 for findings, all of them. Exit 2
 # is a refusal to judge in check-crash-safety.sh (not a git checkout), check-state-roots.sh, check-no-process-scan.py,
-# check-no-raw-spawn.py, check-no-raw-flock.py and check-visible-only.py (a bad baseline row; for the last also an
-# ast-grep failure); any other code, or a signal, is no verdict either. A scanner whose verdicts use other codes
-# names them here.
+# check-no-raw-spawn.py, check-no-raw-flock.py, check-display-writes.py and check-visible-only.py (a bad baseline row;
+# for the last also an ast-grep failure); any other code, or a signal, is no verdict either. A scanner whose verdicts
+# use other codes names them here.
 SCANNER_VERDICT_CODES: dict[str, tuple[int, ...]] = {}
 DEFAULT_VERDICT_CODES = (0, 1)
 
@@ -342,6 +342,12 @@ SCANNERS = (
      ["python3", "-I", "{s}/check-focus-routes.py", "{root}"], (PKG + "/", "webviews/src/", "scripts/cmux-next/focus-routes-baseline.tsv")),
     ("No raw file locks (cmux_file_lock::FileLock, lane c-agenthost lock audit)",
      ["python3", "-I", "{s}/check-no-raw-flock.py", "{root}"], ("cmux-tui/", "scripts/cmux-next/raw-flock-baseline.tsv")),
+    # The display-pass audit (2026-12-07): a view marked while Core Animation displays the layers (updateLayer,
+    # viewWillDraw, draw) makes AppKit display the window a second time in the same commit and walk every layer of
+    # the app: 28% of the main thread's busy samples in an idle sidebar flick.
+    ("A display hook writes layers only (display-pass audit)",
+     ["python3", "-I", "{s}/check-display-writes.py", "{root}"],
+     (PKG + "/Sources/", "scripts/cmux-next/check-display-writes.py", "scripts/cmux-next/display-writes-baseline.tsv")),
     ("No app id special cases (zero first-party privilege, docs/app-store-platonic-ideal.md 5)",
      ["python3", "-I", "{s}/check-app-id-special-cases.py", "{root}"],
      (PKG + "/", "cmux-tui/", "first-party-apps/", "scripts/cmux-next/app-id-special-cases-baseline.tsv")),
@@ -590,6 +596,7 @@ CRASH_OK = re.compile(r"^Crash-allow-OK:[ \t]*(\S.*)$", re.MULTILINE)
 # system-blue, type-scale, app-size): their CI checks read the pushed tree's own copy.
 RATCHET_BASELINES = {
     "focus-routes-baseline.tsv": ((0,), 1),
+    "display-writes-baseline.tsv": ((0,), 1),
     "process-scan-baseline.tsv": ((0,), 1),
     "keychain-no-prompt-baseline.tsv": ((0,), 1),
     "state-roots-baseline.tsv": ((0,), 1),
@@ -2607,6 +2614,29 @@ INFRA_MANIFEST = ".github/ci-infra.manifest"
 INFRA_PIN = ".github/ci-infra.pin"
 
 
+def _infra_copy_digest(repo: Path, head: str, path: str) -> str | None:
+    """head's copy of path as .github/ci-infra.manifest writes it (sha256, or link:TARGET for a symlink)."""
+    tree = subprocess.run(["git", "-C", str(repo), "ls-tree", head, "--", path], capture_output=True)
+    if tree.returncode != 0 or not tree.stdout:
+        return None
+    mode = tree.stdout.split(b" ", 1)[0]
+    blob = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{path}"], capture_output=True)
+    if blob.returncode != 0:
+        return None
+    if mode == b"120000":
+        return "link:" + blob.stdout.decode(errors="replace")
+    return hashlib.sha256(blob.stdout).hexdigest()
+
+
+def _same_blob(repo: Path, head: str, other: str | None, path: str) -> bool:
+    """head holds the same bytes at path as other does (False when either lacks it or other is None)."""
+    if not other:
+        return False
+    ids = [subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", f"{rev}:{path}"],
+                          capture_output=True, text=True).stdout.strip() for rev in (head, other)]
+    return bool(ids[0]) and ids[0] == ids[1]
+
+
 def infra_copy_drift(repo: Path, base: str, head: str) -> list[str]:
     """What head adds to INFRA_COPY_CHECK: an edit or deletion of a file the manifest lists, or a new file under
     scripts/ci/, when base..head does not also rewrite the manifest or pin (the pin bump itself does)."""
@@ -2618,10 +2648,25 @@ def infra_copy_drift(repo: Path, base: str, head: str) -> list[str]:
     done = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{INFRA_MANIFEST}"], capture_output=True)
     if done.returncode != 0:
         return []
-    listed = {line.partition("  ")[2] for line in done.stdout.decode(errors="replace").splitlines()
-              if line and not line.startswith("#")}
+    listed = {}
+    for line in done.stdout.decode(errors="replace").splitlines():
+        if line and not line.startswith("#"):
+            digest, _, listed_path = line.partition("  ")
+            listed[listed_path] = digest
+    upstream = None
+    for ref in DEFAULT_BASE_REFS:
+        mb = subprocess.run(["git", "-C", str(repo), "merge-base", head, ref], capture_output=True, text=True)
+        if mb.returncode == 0 and mb.stdout.strip():
+            upstream = mb.stdout.strip()
+            break
     problems = []
     for path in changed:
+        if path in listed and (_infra_copy_digest(repo, head, path) == listed[path]
+                               or _same_blob(repo, head, upstream, path)):
+            # Back to the manifest's bytes, or to feat-cmux-next's own copy (a revert of an earlier hand edit on this
+            # branch): test_listed_files_match_their_digest judges only what the pull request changes against its
+            # base, so neither is this push's edit. cmux#77506 restored two edited guard tests and was refused.
+            continue
         if path in listed:
             problems.append(f"{path}: edited here; edit cmux/{path} in manaflow-ai/cmux-infra and land it there, "
                             "the pin bump (cmux/sync_to_cmux.py) brings it here")

@@ -134,7 +134,7 @@
     "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Process/ChildProcess.swift": {"count": 2, "reason": "debt: pre-existing, under audit (send-path limits audit 2026-11-02)"},
     "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Clipboard/TerminalClipboardBroker.swift": {"count": 1, "reason": "debt: pre-existing, under audit (send-path limits audit 2026-11-02)"},
     "Packages/macOS/CmuxNext/Sources/CmuxNextFileGrid/FileGridPasteboard.swift": {"count": 1, "reason": "debt: pre-existing, under audit (send-path limits audit 2026-11-02)"},
-    "Packages/macOS/CmuxNext/Sources/CmuxNextFloating/ChiefPet/ChiefAvatarUploads.swift": {"count": 2, "reason": "safe: the custom pet-avatar image budget, not a chat message or attachment"},
+    "Packages/macOS/CmuxNext/Sources/CmuxNextFloating/Avatars/AvatarUploads.swift": {"count": 2, "reason": "safe: the custom avatar image budget, not a chat message or attachment"},
     "Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/HomeClipboardLog.swift": {"count": 4, "reason": "safe: the clipboard history log's row and total budget; a larger copy is not logged as a row, the paste and send themselves are untouched"},
     "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Core/RemoteRdClipboard.swift": {"count": 2, "reason": "platform: the Screen Sharing clipboard wire limits of cmux-rd-proto (clipboard.rs): MAX_CLIPBOARD_TEXT text, which the host core refuses past it (#53615), and MAX_CLIPBOARD_MEDIA (16 MiB) for an image or files together; the Swift side mirrors them so it does not read what the host would refuse"},
     "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalClipboardRequests.swift": {"count": 1, "reason": "debt: pre-existing, under audit (send-path limits audit 2026-11-02)"},

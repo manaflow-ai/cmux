@@ -4,10 +4,16 @@ name: Post-quantum crypto watch
 # past its deadline fails this job, and so does a post-quantum library pin (aws-lc-rs, rustls, swift-crypto)
 # that has been behind a newer release for more than 30 days (scripts/ci/check_pq_libraries.py). Pull requests
 # run only the no-new-classical check (ci-guards.yml), so a date passing never turns an unrelated PR red.
+# GitHub fires a `schedule:` only from the default branch (main), so this copy carries no cron: a cron here never
+# fired (ci-v2 row R13, dead schedule keys). The weekly run is main's copy of this file (its twin, cmux#75205), which
+# checks out feat-cmux-next below; here it runs by hand (`gh workflow run pq-crypto-watch.yml`).
 on:
-  schedule:
-    - cron: "23 15 * * 1"
   workflow_dispatch:
+  # A dispatch-only file that is only on feat-cmux-next is unknown to GitHub, so `gh workflow run` answers 404
+  # (tests/test_ci_workflows_registered.py). The push that changes this file registers it.
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/pq-crypto-watch.yml]
 
 permissions: {}
 
@@ -21,6 +27,9 @@ env:
 
 jobs:
   watch:
+    # The push only registers this workflow for dispatch (.github/post-merge-checks.json): the watch runs on a
+    # dispatch or from main's weekly twin, never as a post-merge verdict on a change.
+    if: github.event_name != 'push'
     permissions:
       contents: read
     name: Post-quantum deadlines and library pins

@@ -348,9 +348,13 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
     category.id === "cloud"
   )
     reads.push({ options: { queryKey: settingsKeys.accounts }, revalidate: false });
-  if (cards.has("harnesses") || cards.has("models"))
-    reads.push({ options: { queryKey: settingsKeys.harnesses }, revalidate: false });
-  if (cards.has("models") || cards.has("cloudModels") || cards.has("integrationsHub"))
+  if (cards.has("harnesses") || cards.has("models") || cards.has("chiefs"))
+    reads.push({
+      options: { queryKey: settingsKeys.harnesses },
+      revalidate: false,
+      ...(cards.has("chiefs") ? { paintWhileLoading: true } : {}),
+    });
+  if (cards.has("models") || cards.has("cloudModels") || cards.has("integrationsHub") || cards.has("chiefs"))
     reads.push({
       options: { queryKey: settingsKeys.models },
       revalidate: false,

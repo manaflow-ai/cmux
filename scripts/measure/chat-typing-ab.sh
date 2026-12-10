@@ -164,7 +164,7 @@ if (( hz > 0 )); then
       [[ "$vd_main" == "$vd_id" ]] || echo "warning: a new process still sees display ${vd_main:-?} as main, not the virtual display $vd_id, after 15 s" >&2
     fi
   else
-    echo "CHAT-TYPING-AB VDISPLAY-FALLBACK no $hz Hz main display of this step ($display_line); the arms make their own"
+    ( trap '' PIPE; echo "CHAT-TYPING-AB VDISPLAY-FALLBACK no $hz Hz main display of this step ($display_line); the arms make their own" ) || true
     if [ -n "$vdisplay_pid" ]; then kill "$vdisplay_pid" 2>/dev/null; wait "$vdisplay_pid" 2>/dev/null; vdisplay_pid=""; fi
     arm_display=(--vdisplay="$hz")
   fi

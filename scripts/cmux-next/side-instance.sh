@@ -531,6 +531,19 @@ case "$cmd" in
         *) usage 1 ;;
       esac
     done
+    # --from HOST:/path/App.app: a build on another Mac (a warm slot's, a fleet Mac's), copied here first. Only the
+    # files this Mac lacks cross when cmux-infra's app_delta.py is here (content-addressed against the NIGHTLY and
+    # other copies, zstd, the office LAN: a 1.6 GB debug app went from 207 s with tar over ssh to 9-30 s); else rsync.
+    if [[ "$from" =~ ^[A-Za-z0-9._-]+:/ ]]; then
+      fetched="$root/builds/remote-$(printf '%s' "$from" | shasum | cut -c1-12)"
+      delta="${CMUX_APP_DELTA:-$HOME/.local/share/ws-sync/deploy/tools/app_delta.py}"
+      mkdir -p "$fetched"
+      if [[ -f "$delta" ]] && python3 "$delta" pull "$from" "$fetched/${from##*/}" >&2; then :
+      else rsync -a --delete -e "ssh -o BatchMode=yes" "$from" "$fetched/" || die "could not copy $from here"
+      fi
+      from="$fetched/${from##*/}"
+      chosen=1
+    fi
     [[ -f "$from/Contents/Info.plist" ]] || die "no app at $from"
     # The default app is whatever someone once installed: a fleet Mac's /Applications/cmux NEXT.app was a Safari
     # download of a 2026-10-28 build that nothing updates, and each copy of it read inside ~/Downloads at launch
@@ -862,7 +875,7 @@ PY
       # look whose every step passed as failed (cmux#38805, 2 helpers left after TERM).
       left="$(copy_pids)"
       if [[ -n "$left" ]]; then
-        echo "side-instance: $name: $(echo $left | wc -w | tr -d ' ') process(es) ignored TERM for 15 s, sending KILL: $(echo $left)" >&2
+        ( trap '' PIPE; echo "side-instance: $name: $(echo $left | wc -w | tr -d ' ') process(es) ignored TERM for 15 s, sending KILL: $(echo $left)" >&2 ) || true
         # shellcheck disable=SC2086 # one pid per word
         kill -KILL $left 2>/dev/null || true
         for _ in $(seq 1 25); do [[ -z "$(copy_pids)" ]] && break; /bin/sleep 0.2; done
@@ -954,6 +967,22 @@ print("; ".join(bad))
   logs)
     app_of >/dev/null
     printf '%s\n%s\n' "$dir/app.stdout.log" "$dir/app.stderr.log"
+    # The copy's agent daemon log too. The app keeps its acpmux home under the account's home (Swift reads the
+    # account's home, never HOME), so a caller's own "$HOME"/.acpmux glob finds nothing under a --fresh HOME
+    # (cloud-move-matrix runs 48264688618 and 48289103416 kept no daemon log). The account's first, then HOME's.
+    key="$(sed -n 's/^key=//p' "$marker")"
+    if [[ -n "$key" ]]; then
+      account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null || true)"
+      homes=("${account:-$HOME}")
+      if [[ -n "$account" && "$account" != "$HOME" ]]; then homes+=("$HOME"); fi
+      for h in "${homes[@]}"; do
+        for b in ${key:+"$key"} ${bundle:+"$bundle"}; do
+          for f in "$h/.acpmux/builds/$b/daemon.log.1" "$h/.acpmux/builds/$b/daemon.log"; do
+            if [[ -f "$f" ]]; then echo "$f"; fi
+          done
+        done
+      done
+    fi
     ;;
   list)
     [[ -d "$root" ]] || exit 0

@@ -66,7 +66,7 @@ fn the_swap_scroll_and_show_answer_over_the_channel() {
 /// closing tab that runs one is known to ask, so it stays in place through the read. Pins the key.
 #[test]
 fn an_interactive_command_is_known_to_ask_over_the_channel() {
-    let request = |tab: serde_json::Value| {
+    let request = |tab: Value| {
         let reads = serde_json::json!({"agents": [], "others": [0]});
         serde_json::json!({"reads": reads, "tabs": [tab], "warnTab": true, "warnAgent": true})
     };

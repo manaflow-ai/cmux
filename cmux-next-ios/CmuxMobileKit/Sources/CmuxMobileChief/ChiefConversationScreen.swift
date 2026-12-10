@@ -1007,6 +1007,19 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     }
 }
 
+/// The Chief tab's root shares the rightward swipe with the team drawer (``TeamDrawerSwipe``): the
+/// transcript's own drags (the reply swipe on a message, an audio message's scrub) go first away
+/// from the left edge, and a swipe from the edge or from empty space opens Teams. The transcript's
+/// scroll pan, which also reveals the send times on a leftward drag, never holds the drawer back.
+/// A pushed conversation shares nothing: its rightward swipe from the edge is the back swipe.
+extension ChiefConversationContainer: TeamDrawerSwipeSharing {
+    public func takesRightwardDrags(_ recognizer: UIGestureRecognizer) -> Bool {
+        guard root != nil, recognizer is UIPanGestureRecognizer, let view = recognizer.view,
+              view.isDescendant(of: conversation.view) else { return false }
+        return (view as? UIScrollView)?.panGestureRecognizer !== recognizer
+    }
+}
+
 private extension UIView {
     func allGestureRecognizersInSubtree() -> [UIGestureRecognizer] {
         (gestureRecognizers ?? []) + subviews.flatMap { $0.allGestureRecognizersInSubtree() }

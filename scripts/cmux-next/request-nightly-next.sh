@@ -602,8 +602,13 @@ ffi_pin_current() { # <sha>
   # The nightly links the published release of the commit's FFI sources when the committed pin lags, and compiles
   # CCmuxAppFFI from the checkout when that release is not out yet (nightly-app-ffi-tip-pin.sh, #73593). Promotion
   # waits for the published release (--check-only builds nothing), so a tick does not start that compile.
+  # Only a commit whose own app-build-release.sh runs the tip pin: the nightly builds the commit's tree, not this
+  # one. nightly-next run 47252613940 (2026-12-04 02:34Z) promoted 272ee0f9c7f7, from before #73593, on this answer;
+  # its build ran only the op check and failed on its stale-in-pin ops.
   local tip_pin="$repo_root/scripts/cmux-next/nightly-app-ffi-tip-pin.sh" pinned_out
-  if [[ -f "$tip_pin" ]] && pinned_out="$(bash "$tip_pin" --rev "$1" --check-only 2>&1)"; then
+  if [[ -f "$tip_pin" ]] \
+      && git grep -q -F nightly-app-ffi-tip-pin.sh "$1" -- scripts/ci/nightly-steps/app-build-release.sh 2>/dev/null \
+      && pinned_out="$(bash "$tip_pin" --rev "$1" --check-only 2>&1)"; then
     echo "${1:0:12}: $(printf '%s\n' "$pinned_out" | tail -1)" >&2
     return 0
   fi

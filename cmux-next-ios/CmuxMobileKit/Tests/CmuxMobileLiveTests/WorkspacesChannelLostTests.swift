@@ -155,6 +155,14 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
 
     /// The Mac's side ends the channel.
     func closeFromMac() { continuation.finish() }
+
+    private var refusal: LinkError?
+    /// The Mac's host refuses the channel after it opened, with `code`, as a real link does.
+    func refuseFromMac(_ code: String) {
+        lock.withLock { refusal = LinkError(code: code, message: "the Mac refused the daemon channel") }
+        continuation.finish()
+    }
+    var closedBy: LinkError? { lock.withLock { refusal } }
 }
 
 /// Dials links to one Mac with one workspace in a group. Its `daemon` channels can be ended from
@@ -167,6 +175,8 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         var opens: [ObjectIdentifier: Int] = [:]
         var updates: [ObjectIdentifier: Int] = [:]
         var refusesDaemon = false
+        var refusalCode = "refused"
+        var refusesAfterOpen: String?
         var dropsDaemonOpens = false
         var holdsDaemon = false
         var closesNewDaemonChannels = false
@@ -190,6 +200,17 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     var refusesDaemon: Bool {
         get { locked { $0.refusesDaemon } }
         set { locked { $0.refusesDaemon = newValue } }
+    }
+    /// The code the Mac's host refuses a `daemon` channel with (``refusesDaemon``): `unpaired`, `unavailable`, ...
+    var refusalCode: String {
+        get { locked { $0.refusalCode } }
+        set { locked { $0.refusalCode = newValue } }
+    }
+    /// Each new `daemon` channel opens, then the Mac's host refuses it with this code (`closedBy`), as a real link
+    /// does: the refusal comes as the channel's loss, not as a failed open.
+    var refusesAfterOpen: String? {
+        get { locked { $0.refusesAfterOpen } }
+        set { locked { $0.refusesAfterOpen = newValue } }
     }
     /// Each new `daemon` open fails on the way (a timeout), with no word from the Mac.
     var dropsDaemonOpens: Bool {
@@ -313,13 +334,13 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
 
     fileprivate func openDaemon(on link: Link) async throws -> any LinkChannel {
         let key = ObjectIdentifier(link)
-        let (refuses, holds, drops) = locked { state -> (Bool, Bool, Bool) in
+        let (refuses, holds, drops, code) = locked { state -> (Bool, Bool, Bool, String) in
             state.opens[key, default: 0] += 1
-            return (state.refusesDaemon, state.holdsDaemon, state.dropsDaemonOpens)
+            return (state.refusesDaemon, state.holdsDaemon, state.dropsDaemonOpens, state.refusalCode)
         }
         if holds { await withCheckedContinuation { continuation in locked { $0.heldOpens.append(continuation) } } }
         if drops { throw LinkError(code: "timeout", message: "the daemon channel's open timed out") }
-        if refuses { throw LinkError(code: "refused", message: "the Mac refused the daemon channel") }
+        if refuses { throw LinkError(code: code, message: "the Mac refused the daemon channel") }
         let channel = try await link.inner.openChannel(service: "daemon", args: [:])
         let closable = MacClosableChannel(channel, starting: startsDaemon, dripping: dripsDaemon) { [weak self] data in self?.saw(data, on: key) }
         let closes = locked { state -> Bool in
@@ -327,6 +348,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
             return state.closesNewDaemonChannels
         }
         if closes { closable.closeFromMac() }
+        if let code = locked({ $0.refusesAfterOpen }) { closable.refuseFromMac(code) }
         return closable
     }
 
@@ -450,7 +472,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     /// A coordinator linked to one Mac whose list is live on its first link. With `untilLive` false,
     /// returned once the link is up and the Mac's session made, its list still coming; `before` sets
     /// up the Mac's dialer before the first link.
-    func rig(untilLive: Bool = true, before: (ClosingDaemonDialer) -> Void = { _ in }) async throws -> Rig {
+    func rig(untilLive: Bool = true, cached: [Workspace] = [], before: (ClosingDaemonDialer) -> Void = { _ in }) async throws -> Rig {
         let userID = "user-\(UUID().uuidString)"
         let teamID = "t-wslost-\(UUID().uuidString.prefix(8).lowercased())"
         let pick = "cmuxMobile.live.mac.\(teamID)"
@@ -459,7 +481,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         let snapshots = LiveSnapshotStore(directory: directory)
         snapshots.save(LiveSnapshot(
             teamID: teamID, teamName: "One", macs: [Self.mac], linkedMacID: "m1",
-            workspaces: ["m1": .init(workspaces: [], savedAt: Date(timeIntervalSince1970: 1_000))]
+            workspaces: ["m1": .init(workspaces: cached, savedAt: Date(timeIntervalSince1970: 1_000))]
         ), accountID: userID)
         snapshots.flush()
         let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
