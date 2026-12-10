@@ -1,11 +1,12 @@
 // l10n-allow-file: gallery fixture names and messages.
-import type { ComponentProps } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import type { ComposerContext } from "./ComposerContext";
+import type { CloudOptionsState } from "./cloudOptions/types";
 import type { GitHubPicker, GitHubPickerState } from "./githubRepos";
 
-type Props = ComponentProps<typeof ComposerContext>;
+type Props = ComponentProps<typeof ComposerContext> & { environmentFixture?: boolean };
 
 function picker(state: Partial<GitHubPickerState> = {}): GitHubPicker {
   return {
@@ -39,6 +40,12 @@ const base: Props = {
   onCloneRepository: () => new Promise(() => {}),
 };
 const cloud = { ...base, runMode: { mode: "cloud", onMode: () => {} } } satisfies Props;
+const environmentTeams = [
+  { id: "gallery-personal", name: "Personal", personal: true, active: true },
+  { id: "gallery-acme", name: "Acme", personal: false, active: false },
+  { id: "gallery-research", name: "Research", personal: false, active: false },
+];
+const cloudEnvironments = { ...cloud, environmentFixture: true } satisfies Props;
 const cloudFolders = {
   ...cloud,
   peers: ["north", "eu-west"],
@@ -75,6 +82,13 @@ const cloudFolders = {
 const openFolder: Play = async (ctx) => {
   await ctx.click({ role: "button", name: "Folder" });
   await ctx.waitFor(() => ctx.document.querySelector('.acpmux-folder-popover [role="option"]'));
+};
+
+const openEnvironments: Play = async (ctx) => {
+  await openFolder(ctx);
+  await ctx.waitFor(() =>
+    [...ctx.document.querySelectorAll('[role="option"]')].some((row) => row.textContent?.trim() === "Default"),
+  );
 };
 
 const openSources: Play = async (ctx) => {
@@ -119,7 +133,41 @@ export default componentEntry<Props>({
     "agent-session/acpmux/GitHubIcons.tsx#LockIcon",
   ],
   styles: () => Promise.all([import("./styles.css"), import("./composerLocation.css")]),
-  load: () => import("./ComposerContext").then((module) => module.ComposerContext),
+  load: async () => {
+    const { ComposerContext } = await import("./ComposerContext");
+    const { setCloudTeamsForTest } = await import("./cloudMachines");
+    const { setNativeHost } = await import("./native");
+    return function GallerySourcePicker({ environmentFixture, ...props }: Props) {
+      const [value, setValue] = useState<CloudOptionsState>({});
+      useEffect(() => {
+        if (!environmentFixture) return;
+        setNativeHost(async (method, { team }) => {
+          if (method !== "cloud.environment.list") return undefined;
+          if (team === "gallery-personal") return [{ id: "env-default", name: "Default", is_default: true }];
+          if (team === "gallery-acme") return [{ id: "env-web", name: "Web development" }];
+          return [];
+        });
+        setCloudTeamsForTest(environmentTeams);
+        return () => {
+          setNativeHost(undefined);
+          setCloudTeamsForTest([]);
+        };
+      }, [environmentFixture]);
+      return (
+        <ComposerContext
+          {...props}
+          runMode={
+            environmentFixture
+              ? {
+                  ...cloud.runMode,
+                  cloudOptions: { value, onChange: (patch) => setValue((row) => ({ ...row, ...patch })) },
+                }
+              : props.runMode
+          }
+        />
+      );
+    };
+  },
   widths: { narrow: 400, normal: 620, wide: 760 },
   height: 420,
   anchors: [{ selector: ".acpmux-composer-context" }],
@@ -261,6 +309,41 @@ export default componentEntry<Props>({
     "cloud-repositories": {
       ...entry("Cloud lists available GitHub repositories.", picker({ status: ready, repos }), cloud),
       play: openFolder,
+    },
+    "cloud-environments-personal": {
+      ...entry(
+        "Personal shows Auto and the explicit Default environment.",
+        picker({ status: ready, repos }),
+        cloudEnvironments,
+      ),
+      play: openEnvironments,
+    },
+    "cloud-environments-team": {
+      ...entry(
+        "Switching to Acme shows its own environments alongside this Mac’s folders.",
+        picker({ status: ready, repos }),
+        cloudEnvironments,
+      ),
+      play: async (ctx) => {
+        await openEnvironments(ctx);
+        await ctx.click({ role: "option", name: "Acme" });
+        await ctx.waitFor(() => ctx.document.body.textContent?.includes("Web development"));
+      },
+    },
+    "cloud-environments-empty": {
+      ...entry(
+        "Research has no custom environments, and Auto is still available.",
+        picker({ status: ready, repos }),
+        cloudEnvironments,
+      ),
+      play: async (ctx) => {
+        await openEnvironments(ctx);
+        await ctx.click({ role: "option", name: "Research" });
+        await ctx.waitFor(
+          () =>
+            ![...ctx.document.querySelectorAll('[role="option"]')].some((row) => row.textContent?.trim() === "Default"),
+        );
+      },
     },
     "cloud-folders": {
       ...entry("Known Cloud folders are grouped by machine.", picker({ status: ready, repos }), cloudFolders),

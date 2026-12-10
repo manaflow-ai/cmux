@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { CloudEnvironment } from "../../pages/cloud/environmentModel";
-import { AUTO_ENVIRONMENT, autoEnvironment } from "./cloudEnvironmentChoice";
+import { AUTO_ENVIRONMENT } from "./cloudEnvironmentChoice";
 import type { CloudTeamRow } from "./cloudMachines";
-import { publishCloudEnvironments } from "./cloudOptions/envQuick";
+import { refreshCloudEnvironments } from "./cloudOptions/envQuick";
 import { postNative } from "./native";
 
 export type CloudEnvironmentSource = {
@@ -20,19 +20,9 @@ export function useTeamEnvironments(team: string | undefined, open: boolean) {
   useEffect(() => {
     if (!team || !open) return;
     let current = true;
-    void postNative("cloud.environment.list", { team }).then(
-      (result) => {
-        if (!current) return;
-        const environments = Array.isArray(result) ? (result as CloudEnvironment[]) : EMPTY;
-        publishCloudEnvironments(environments, team);
-        setList({ team, environments });
-      },
-      () => {
-        if (!current) return;
-        publishCloudEnvironments(EMPTY, team);
-        setList({ team, environments: EMPTY });
-      },
-    );
+    void refreshCloudEnvironments(postNative, 10_000, team).then((environments) => {
+      if (current) setList({ team, environments });
+    });
     return () => {
       current = false;
     };
@@ -41,12 +31,8 @@ export function useTeamEnvironments(team: string | undefined, open: boolean) {
 }
 
 export function environmentRows(environments: readonly CloudEnvironment[], autoLabel: string) {
-  const defaultEnvironment = autoEnvironment(environments);
   return [
-    { id: AUTO_ENVIRONMENT, name: defaultEnvironment?.name ?? autoLabel },
-    ...environments
-      .filter((environment) => environment.id !== defaultEnvironment?.id)
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .map(({ id, name }) => ({ id, name })),
+    { id: AUTO_ENVIRONMENT, name: autoLabel },
+    ...environments.map(({ id, name }) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
   ];
 }

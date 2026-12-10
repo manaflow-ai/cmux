@@ -63,9 +63,12 @@ export type CloudV2Port = {
   /// Whether Cloud let the opened chat's start in (App.tsx reads the chat's `_meta["cmux.cloud"]`): the bridge's
   /// refusal (no sign-in, no plan, a size or a limit of the plan), or undefined once it is let in. Absent: never asked.
   admitted?(sessionId: string): Promise<CloudV2Refusal | undefined>;
-  /// Resolves the Cloud environment id synchronously from the pane's preloaded cache when the start
-  /// didn't pin an explicit environment (matches the chat's folder/repo to Settings > Environments).
-  resolveEnvironment?(cwd: string | undefined, repo: string | undefined, team?: string): string | undefined;
+  /// Resolves the environment for the chat's team and folder if the start didn't pin one.
+  resolveEnvironment?(
+    cwd: string | undefined,
+    repo: string | undefined,
+    team?: string,
+  ): string | undefined | Promise<string | undefined>;
   /// Starts a new chat on `harness`, shows it and sends `prompt` there (HarnessSwitch `switchTo`, `pickMode`, then
   /// `send`: the switch holds the prompt and sends it to the chat it opened, after the picks). The chat's session
   /// once open, else why not, in the switch's words.
@@ -118,13 +121,13 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
   // and this computer's acpmux put a chat with none in its highest mode (Bypass permissions).
   const mode = request.mode ?? cloudV2StartMode(model, request.cwd);
   const folder = request.cwd && !isCloneFolder(request.cwd) && !machine?.folder && !machine?.home ? request.cwd : null;
-  if (!options[CLOUD_V2_OPTION.environment] && port.resolveEnvironment) {
-    const resolved = port.resolveEnvironment(folder ?? undefined, options[CLOUD_V2_OPTION.repo], request.team);
-    if (resolved) options[CLOUD_V2_OPTION.environment] = resolved;
-  }
   // No folder picked (`null`): the port opens the chat in no project (the host's agent-home folder), which the
   // bridge never brings. No option says so: the app asks the person to confirm every option but model and effort.
   try {
+    if (!options[CLOUD_V2_OPTION.environment] && port.resolveEnvironment) {
+      const resolved = await port.resolveEnvironment(folder ?? undefined, options[CLOUD_V2_OPTION.repo], request.team);
+      if (resolved) options[CLOUD_V2_OPTION.environment] = resolved;
+    }
     const opened = await port.open(
       CLOUD_V2_HARNESS,
       // The chat's folder on this Mac: the bridge brings it to the machine (its git state, uncommitted work and
@@ -132,7 +135,12 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
       // (githubRepos.ts) has no way to the bridge (composer-integration.md, "needs from v2"): that chat starts in
       // the machine's own folder.
       folder,
-      { ...(model ? { model } : {}), ...(mode ? { mode } : {}), ...(team ? { team } : {}), options },
+      {
+        ...(model ? { model } : {}),
+        ...(mode ? { mode } : {}),
+        ...(team ? { team } : {}),
+        options,
+      },
       { text: request.task, attachments: request.attachments ?? [] },
     );
     if (!("sessionId" in opened))

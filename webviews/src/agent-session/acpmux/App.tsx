@@ -5317,7 +5317,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   cloudV2DraftTarget.current =
     cloudPicked && cloudOfferable && !cloudV2MachinePick()
       ? (() => {
-          const size = cloudOptions.forSend().size ?? hostDefaultCloudSize;
+          const { options, usesActiveTeam } = cloudOptions.prepareSend();
+          // The draft prewarm RPC uses the active team's bridge credentials.
+          if (!usesActiveTeam) return false;
+          const size = options.size ?? hostDefaultCloudSize;
           const harness = cloudAgentPicked?.harness ?? heldPick(snapshot).harness ?? switchView.intent?.harness;
           const agent = cloudV2Agent(
             cloudV2Model(
@@ -5533,7 +5536,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       on: () => cloudV2On(catalogRef.current),
       family: (harness) => catalogRef.current.find((entry) => entry.id === harness)?.family,
       admitted: (sessionId) => directClient.current?.cloudV2Admitted(sessionId) ?? Promise.resolve(undefined),
-      resolveEnvironment: (cwd, repo, team) => {
+      resolveEnvironment: async (cwd, repo, team) => {
+        if (team) await refreshCloudEnvironments(postNative, 10_000, team);
         const knownRepo = cwd ? directProjectsRef.current.find((project) => project.cwd === cwd)?.repo : undefined;
         return cachedCloudEnvironmentForStart(cwd, repo ?? knownRepo?.github ?? knownRepo?.name, team);
       },

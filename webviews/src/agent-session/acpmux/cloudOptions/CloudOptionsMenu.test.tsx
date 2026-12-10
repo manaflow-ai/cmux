@@ -10,6 +10,7 @@ import { translate } from "../i18n";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { CloudOptionsMenu } from "./CloudOptionsMenu";
 import { publishHostDefaultSize, resetCloudDefaultSizeForTest } from "./defaultSize";
+import { resetCloudEnvironmentCacheForTest } from "./envQuick";
 import type { CloudOptionsState } from "./types";
 import { setLinkScheme } from "../links";
 
@@ -61,6 +62,7 @@ afterEach(async () => {
   setCloudTeamsForTest([]);
   setCloudPlanForTest();
   resetCloudDefaultSizeForTest();
+  resetCloudEnvironmentCacheForTest();
   await new Promise((resolve) => setTimeout(resolve, 0));
   await settleReact();
   dom?.window.close();
@@ -137,7 +139,12 @@ const sizeRow = (size: string) => menuItems().find((row) => row.querySelector(`[
 // cmux#74552's icon-only fix never landed. It is the icon only in every state: nothing picked, a size, a team, a
 // snapshot, all of them, and the plan lock. What is overridden is in its accessible name and tooltip, never drawn.
 // A snapshot's name is known once the Snapshot submenu has listed them, so those states open it and check again.
-const triggerStates: { name: string; value: CloudOptionsState; plan?: CloudPlanView; summary?: string }[] = [
+const triggerStates: {
+  name: string;
+  value: CloudOptionsState;
+  plan?: CloudPlanView;
+  summary?: string;
+}[] = [
   { name: "nothing picked", value: {} },
   { name: "a size", value: { size: "sm" }, summary: "S" },
   { name: "a team", value: { team: "acme" }, summary: "Acme" },
@@ -294,6 +301,22 @@ test("Environment variables opens Settings > Environments directly on the chat's
     { id: "openSettings", section: "projects", environment: "env_default-variables" },
   ]);
   expect(clicked).toEqual([]);
+});
+
+test("the picked team can configure its environments when the active team has no Cloud plan", async () => {
+  const { calls, container } = await openMenu({ team: "acme" }, { state: "none", id: null, maxSize: null });
+  expect(container.querySelector("[data-plan-locked]")).toBeNull();
+  expect(calls).toContainEqual({ method: "cloud.environment.list", params: { team: "acme" } });
+  await clickCapturingLinks(() => document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!);
+  expect(calls).toContainEqual({
+    method: "action.run",
+    params: {
+      id: "openSettings",
+      section: "projects",
+      team: "acme",
+      environment: "env_default-variables",
+    },
+  });
 });
 
 for (const [valueAttr, suffix] of [
