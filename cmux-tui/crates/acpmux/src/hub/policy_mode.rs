@@ -320,7 +320,8 @@ impl Hub {
     /// Every such chat, whichever machine moved it; another machine that still has the setting
     /// may move its chat again. Also once at daemon start (`daemon.rs`), after the agent hosts
     /// are adopted: which machine moved a chat is not kept, so a restart puts every such chat
-    /// back (fail closed). Returns how many chats it put back.
+    /// back (fail closed). The work of the phone served as the app ends too
+    /// (`Hub::sweep_phone_work`). Returns how many chats it put back.
     pub(crate) async fn hold_policies_again(self: &Arc<Self>) -> usize {
         let default = self.config.read().await.permission_policy;
         let table = self.web_modes();
@@ -357,6 +358,9 @@ impl Hub {
             tracing::warn!(session = %s.id, "a phone's Full access ended: its turn in a mode that does not ask ends");
             self.remote_floor_cancel(s, "remote.full_access_ended");
         }
+        // The phone served as the app: its turn in any mode, and all it sent that has not run
+        // yet, refused now (`phone_sweep.rs`).
+        self.sweep_phone_work();
         futures::future::join_all(held.iter().map(|s| self.follow_policy(s))).await;
         // After the move: a turn that began before it ran in the wider mode.
         for s in &held {
