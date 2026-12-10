@@ -1079,6 +1079,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_scheduled_workflows_ci_stable_read.py
 
+      - name: Validate a nightly that publishes nothing names why
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_publication_outcome.py
+
       - name: Validate the nightly-next tick re-runs a cancelled tip
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_nightly_next_cancelled_tip.py
