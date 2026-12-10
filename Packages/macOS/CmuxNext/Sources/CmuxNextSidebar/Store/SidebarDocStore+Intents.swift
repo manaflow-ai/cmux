@@ -97,21 +97,29 @@ extension SidebarDocStore {
     }
 
     /// Pin (`pinned`) or Unpin `items`. With `sameTurn` (a person's press, the window it was made in), the change shows
-    /// as soon as the document's projection is made: the mirror already holds it, so the projection starts off the main
-    /// actor now, and when it is in, the document is shown again and that window's rows pass runs. Without it the mark
-    /// and the row's move waited for the document's follower, then the observed rows pass, then the render: each a later
-    /// turn. Made in the press's turn, the projection of a long sidebar stopped every frame until the change drew. The
-    /// daemon's answer still confirms the change or takes it back. Nil `sameTurn` (automation) keeps the follower's pace.
+    /// in the press's turn and waits on nothing. A group member's pin or unpin is laid on the rows already shown
+    /// (`SidebarDocProjection.pinningInGroup`: its mark and its slot, the reducer's rule) and that window's rows pass
+    /// runs now, with no projection made. The mirror's projection, made off the main actor, then confirms it and draws
+    /// the same rows; a change the slot rule does not place (a pin to the band, a sorted group) shows only then.
+    /// Without `sameTurn` the mark and the row's move waited for the document's follower, then the observed rows pass,
+    /// then the render. The daemon's answer still confirms the change or takes it back. Nil `sameTurn` (automation)
+    /// keeps the follower's pace.
     public func setPinned(_ items: [String], pinned: Bool, title: String, showingNowIn sameTurn: SidebarSameTurn?,
                           live: @autoclosure () -> [SidebarDocWorkspaceRef]) {
+        let before = version
         pinned ? pin(items, title: title) : unpin(items, title: title)
-        guard let sameTurn, !items.isEmpty else { return }
-        let live = live()
-        // task-owner: one Pin or Unpin's show; ends when its projection is in (a closed window's turn is gone: weak)
+        // Refused at once (the mirror holds nothing new): nothing to show.
+        guard let sameTurn, !items.isEmpty, version != before else { return }
+        if items.count == 1, let item = items.first, let now = shown?.pinningInGroup(item: item, pinned: pinned) {
+            shown = now
+            sameTurn.syncNow(rows: true)
+        }
+        let live = live(), drawn = shownChanges
+        // task-owner: one Pin or Unpin's confirming show; ends when its projection is in (a closed window: weak)
         Task { [weak self, weak sameTurn] in
             guard let self else { return }
             await self.reshowOffMain(live: live)
-            sameTurn?.syncNow(rows: true)
+            if self.shownChanges != drawn { sameTurn?.syncNow(rows: true) }
         }
     }
 
