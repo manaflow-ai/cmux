@@ -43,8 +43,15 @@ if [[ "${CMUX_LIVE_CODE_SEED:-1}" != 0 ]]; then
     bash scripts/live-code/seed.sh restore "$seed_dd" "${CMUX_LIVE_CODE_SEED_REVISION:-HEAD}" "$tag" "$config" >&2 || true
   fi
 fi
-# 1. Build and link, nothing interposable yet.
-app="$(reload "$out/reload.log" "$@")"
+# The last interposable list of this tag and DerivedData, kept by content (a changed list is a changed link flag), so
+# the next build's first pass links with it and the second pass runs only when the CmuxNext symbols changed: a warm
+# one-file edit then links once, not twice (swift-rebuild-delta 2026-12-09: 185 s + 106 s for one edit).
+list_dir="${CMUX_LIVE_CODE_DERIVED_DATA:-${XDG_CACHE_HOME:-$HOME/Library/Caches}/cmux-live-code/$tag-$config}"
+prev_list="$(cat "$list_dir/live-code-interposable.path" 2>/dev/null || true)"
+first_env=()
+[[ -n "$prev_list" && -s "$prev_list" ]] && first_env=(CMUX_LIVE_CODE_INTERPOSABLE_LIST="$prev_list") || prev_list=""
+# 1. Build and link, with the last list when there is one, else nothing interposable yet.
+app="$(reload "$out/reload.log" "$@" ${first_env[@]+"${first_env[@]}"})"
 [[ -n "$app" && -d "$app" ]] || fail_build "$out/reload.log"
 # The full build's xcodebuild log holds the frontend commands a patch compiles with; the relink
 # below writes a new one.
@@ -68,8 +75,15 @@ if [[ -d "$dd/Build" ]]; then
     "-module-name (CmuxNext[A-Za-z0-9_]*|$(live_code_shared_modules | paste -sd '|' -)) " >&2 || true
 fi
 live_code_list "$bin" "$out"
-app="$(reload "$out/reload-2.log" "$@" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$out/interposable.txt")"
-[[ -n "$app" && -d "$app" ]] || fail_build "$out/reload-2.log"
+list="$list_dir/live-code-interposable-$(shasum "$out/interposable.txt" | cut -c1-12).txt"
+if [[ -n "$prev_list" && "$list" == "$prev_list" ]]; then
+  echo "live-code build: the CmuxNext symbols are unchanged; the first pass linked with their list, no second link" >&2
+else
+  mkdir -p "$list_dir" && cp "$out/interposable.txt" "$list"
+  app="$(reload "$out/reload-2.log" "$@" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$list")"
+  [[ -n "$app" && -d "$app" ]] || fail_build "$out/reload-2.log"
+  printf '%s\n' "$list" > "$list_dir/live-code-interposable.path"
+fi
 # Whether the CmuxNext modules compiled a file at a time, unoptimized and testable, as the live build
 # asks; printed before the check, which a whole-module module can fail.
 # One line for CmuxNextApp, and the other modules named only when one is not as asked.
