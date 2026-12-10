@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextCompat
+public import Foundation
 
 /// Opens a model/account sign-in page in the user's macOS default browser (never inside cmux
 /// unless cmux itself is their default browser). Returns `nil` when opening the default browser fails.

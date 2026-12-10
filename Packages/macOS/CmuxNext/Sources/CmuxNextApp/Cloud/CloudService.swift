@@ -160,25 +160,20 @@ final class CloudService {
             await auth.awaitRestored()
             var lastScope: String?
             for await accountScope in ObservationStream({ self.auth.isSignedIn ? "\(self.auth.user?.id ?? "")\u{0}\(self.auth.teamID ?? "")" : nil }) {
-                let switched = lastScope != nil && lastScope != accountScope
-                let wasSignedIn = lastScope != nil
+                let transition = CloudSessionTransition(from: lastScope, to: accountScope)
                 lastScope = accountScope
                 if accountScope != nil {
-                    self.signOutHooks.signedIn()
                     AgentPaneTailCache.shared.resume()
-                    await self.shareInstalls.began(switched: switched, except: self.installIdentity)
+                    await self.shareInstalls.began(switched: transition == .switched, except: self.installIdentity)
                     await self.installSignedIn()
                     self.hands.start()
                     self.readPlan(account: self.account)
                 } else {
-                    // An expired session, a remote sign-out or a cleared keychain ends the session
-                    // without signOut(): run its hooks here too, so no chat tails, device hub state
-                    // or peer tails of the account that left stay on screen.
-                    if self.signOutHooks.observedSignedOut(wasSignedIn: wasSignedIn) {
-                        for hook in self.willSignOut { hook() }
-                        do { try await self.clearPeerTails(LaunchIdentity.current().build, self.work) } catch {
-                            logger.error("clear peer tails on session end: \(String(describing: error), privacy: .public)")
-                        }
+                    // An expired or remotely ended session never runs signOut(): clear the account's
+                    // chat tails and peer tails here too (idempotent after signOut()).
+                    if transition == .ended {
+                        AgentPaneTailCache.shared.clear()
+                        try? await self.clearPeerTails(LaunchIdentity.current().build, self.work)
                     }
                     self.machines.cloudLimits = nil
                     self.planReadError = nil
@@ -281,14 +276,11 @@ final class CloudService {
 
     var willSignOut: [@MainActor () -> Void] = [{ AgentPaneTailCache.shared.clear() }]
     private(set) var isSigningOut = false
-    /// Runs the sign-out hooks once per session end, whichever way it ended.
-    private(set) var signOutHooks = CloudSignOutHookGate()
 
     func signOut() async {
         guard !isSigningOut else { return }
         isSigningOut = true
         defer { isSigningOut = false }
-        signOutHooks.explicitSignOut()
         for hook in willSignOut { hook() }
         machines.cloudLimits = nil
         if let stackUser = auth.user?.id {
