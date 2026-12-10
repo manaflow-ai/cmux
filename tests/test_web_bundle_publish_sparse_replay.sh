@@ -2,7 +2,7 @@
 # Run: bash tests/test_web_bundle_publish_sparse_replay.sh (from the repo root, after a commit: it clones HEAD).
 # Detector for run 48499994555 (gen-github-refs-wasm.mjs ENOENT: the crate was outside the sparse set).
 # Replays cmux-next-web-bundle-publish.yml's build checkout (sparse patterns + "Add the rest" step) at HEAD in a
-# blobless clone, then checks the crate gen-github-refs-wasm.mjs reads and every cargo workspace member are present.
+# shared local clone, then checks the crate gen-github-refs-wasm.mjs reads and every cargo workspace member are present.
 set -euo pipefail
 src=$(git rev-parse --show-toplevel); cd "$src"; W=.github/workflows/cmux-next-web-bundle-publish.yml
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
