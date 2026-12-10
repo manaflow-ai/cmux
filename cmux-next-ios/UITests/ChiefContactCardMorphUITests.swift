@@ -29,7 +29,24 @@ final class ChiefContactCardMorphUITests: XCTestCase {
         pause(2)
         attach(app, "\(look)-root-1-conversation")
 
-        // From the Chief root: Teams and "…" morph into the info page's Back and Edit.
+        // From the Chief root: Teams and "…" morph into the info page's Back and Edit, and back on a
+        // tap of Back: the bar's items stay the card's as the pop begins (Aziz, 2026-12-09: the
+        // root's ☰ and … were on the bar at once and the pop ran in about 3 frames).
+        let name = app.buttons["conversation.header.name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 10), "\(look): the header's name\n\(app.debugDescription)")
+        name.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chief.settings"].firstMatch.waitForExistence(timeout: 10),
+                      "\(look): Chief's info page\n\(app.debugDescription)")
+        pause(1.5)
+        let tapBack = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(tapBack.exists, "\(look): no Back on the info page")
+        tapBack.tap()
+        let rightAfter = app.navigationBars.buttons.element(boundBy: 0).label
+        attach(app, "\(look)-root-tapback-0 first=\(rightAfter)")
+        XCTAssertTrue(teams.waitForExistence(timeout: 10), "\(look): Back did not reach the root\n\(app.debugDescription)")
+        pause(1.5)
+        attachTrace(app, "\(look)-root-tapback-trace")
+
         openCard(app, "\(look)-root")
         let back = app.navigationBars.buttons.element(boundBy: 0)
         if back.exists { back.tap() } else { app.buttons["BackButton"].firstMatch.tap() }

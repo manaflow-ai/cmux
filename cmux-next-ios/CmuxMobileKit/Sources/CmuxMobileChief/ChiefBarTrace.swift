@@ -59,6 +59,17 @@ enum ChiefBarTrace {
             link = nil
         }
 
+        /// A short name for an object, the same while it is the same object.
+        private func id(_ object: AnyObject?) -> String {
+            guard let object else { return "-" }
+            return String(UInt(bitPattern: ObjectIdentifier(object).hashValue) & 0xFFFF, radix: 16)
+        }
+
+        private func ids(_ items: [UIBarButtonItem]?) -> String {
+            guard let items else { return "nil" }
+            return "[" + items.map { id($0) + ($0.customView != nil ? "c" : "") }.joined(separator: ",") + "]"
+        }
+
         @objc func tick() {
             guard let navigation, CACurrentMediaTime() < until else {
                 stop()
@@ -74,7 +85,8 @@ enum ChiefBarTrace {
             let coordinator = navigation.transitionCoordinator
             let state = "pages=\(pages.count) top=\(page(of: navigation.topViewController?.navigationItem)) "
                 + "barItems=\(bar.items?.map { page(of: $0) }.joined(separator: ",") ?? "-") barTop=\(page(of: top)) "
-                + "L=\(top?.leftBarButtonItems?.count ?? -1) R=\(top?.rightBarButtonItems?.count ?? -1) "
+                + "L=\(ids(top?.leftBarButtonItems)) R=\(ids(top?.rightBarButtonItems)) T=\(id(top?.titleView)) "
+                + "rootL=\(ids(pages.first?.navigationItem.leftBarButtonItems)) rootR=\(ids(pages.first?.navigationItem.rightBarButtonItems)) "
                 + "back=\(top?.hidesBackButton == true ? "hidden" : "shown") "
                 + (coordinator.map { "tx \(Int($0.percentComplete * 100))% interactive=\($0.isInteractive) cancelled=\($0.isCancelled)" } ?? "idle")
             guard state != last else { return }
