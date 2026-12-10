@@ -166,6 +166,16 @@ test("the adapter reads each way of finishing and checks the page", () => {
   expect(adapter.parseSignInStart({ ...base, url: auto, autoUrl: auto, callbackPort: 54545 })?.way).toEqual({
     kind: "approve",
   });
+  // Real Claude daemon replies set needsCode: true (for the manual fallback url) alongside autoUrl + callbackPort.
+  expect(
+    adapter.parseSignInStart({
+      ...base,
+      url: "https://claude.ai/oauth/authorize",
+      autoUrl: auto,
+      callbackPort: 54545,
+      needsCode: true,
+    })?.way,
+  ).toEqual({ kind: "approve" });
   // The port must match the daemon's, or the person pastes the code.
   expect(adapter.parseSignInStart({ ...base, url: auto, autoUrl: auto, callbackPort: 1 })?.way).toEqual({
     kind: "paste",
