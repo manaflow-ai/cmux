@@ -55,9 +55,6 @@ def asset_path(directory, name):
     return path
 
 
-FEED_RELEASE_URL = r"https://files-next\.cmux\.com/nightly-next/cmuxd-remote/([0-9]+)"
-
-
 def suffixed_channel(release_tag):
     """The version channel of a release whose daemon assets carry a build suffix.
 
@@ -68,15 +65,19 @@ def suffixed_channel(release_tag):
     return {"nightly": "nightly", "nightly-next": "nightly", "rc": "rc"}.get(release_tag)
 
 
+# The NIGHTLY download host: one folder per build number, for a NIGHTLY with no GitHub release upload.
+DOWNLOAD_HOST_RELEASE_URL = r"https://files-next\.cmux\.com/nightly-next/cmuxd-remote/([0-9]+)"
+
+
 def verify_assets(manifest_path, directory):
     manifest = json.loads(manifest_path.read_text())
     require(manifest["schemaVersion"] == 1, "unsupported daemon manifest schema")
     require(isinstance(manifest["appVersion"], str) and manifest["appVersion"], "missing app version")
     require(isinstance(manifest["releaseTag"], str) and manifest["releaseTag"], "missing release tag")
     release_url = manifest["releaseURL"]
-    # The GitHub release, or our own feed host's per-build directory (RFD 0265, GitHub Zero; the build is checked
+    # The GitHub release, or the NIGHTLY download host's per-build folder (RFD 0265; the build is checked
     # against the asset suffix below). Every entry is pinned by sha256 either way.
-    feed_build = re.fullmatch(FEED_RELEASE_URL, release_url) if isinstance(release_url, str) else None
+    feed_build = re.fullmatch(DOWNLOAD_HOST_RELEASE_URL, release_url) if isinstance(release_url, str) else None
     require(isinstance(release_url, str) and (feed_build or re.fullmatch(
         r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/download/"
         + re.escape(quote(manifest["releaseTag"], safe="")), release_url)),

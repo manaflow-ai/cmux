@@ -21,20 +21,22 @@ def main() -> None:
     ) = sys.argv[1:]
 
     quoted_tag = urllib.parse.quote(release_tag, safe="")
-    # CMUXD_REMOTE_RELEASE_BASE_URL (e.g. https://files-next.cmux.com/nightly-next) names our own feed host as
-    # the download base, so a build published there needs no GitHub release (RFD 0265, GitHub Zero). Every
-    # entry stays pinned by sha256 in this signed manifest, so the host is not trusted for content. Unset: the
-    # GitHub release, as before. A `{build}` in it becomes the build suffix of the asset names (the feed host keeps
-    # each build's set under cmuxd-remote/<build>/), so one static setting serves every build.
-    base_override = os.environ.get("CMUXD_REMOTE_RELEASE_BASE_URL", "").strip().rstrip("/")
-    if base_override and not base_override.startswith("https://"):
-        raise SystemExit("CMUXD_REMOTE_RELEASE_BASE_URL must be an https:// URL")
-    if "{build}" in base_override:
+    release_url = f"https://github.com/{repo}/releases/download/{quoted_tag}"
+    # A NIGHTLY with no GitHub release upload serves the assets from the NIGHTLY download host:
+    # CMUX_REMOTE_DAEMON_RELEASE_BASE names that folder (verify_remote_daemon_release.py: DOWNLOAD_HOST_RELEASE_URL).
+    # Every entry stays pinned by sha256 in this signed manifest, so the host is not trusted for content.
+    # A `{build}` in it becomes the build suffix of the asset names (the host keeps each build's set under
+    # cmuxd-remote/<build>/), so one static setting serves every build (RFD 0265).
+    base = os.environ.get("CMUX_REMOTE_DAEMON_RELEASE_BASE", "").strip().rstrip("/")
+    if base and not base.startswith("https://"):
+        raise SystemExit("CMUX_REMOTE_DAEMON_RELEASE_BASE must be an https:// URL")
+    if "{build}" in base:
         m = re.fullmatch(r"cmuxd-remote-checksums-([0-9]+)\.txt", checksums_asset_name)
         if not m:
-            raise SystemExit(f"CMUXD_REMOTE_RELEASE_BASE_URL has {{build}} but {checksums_asset_name} has no build suffix")
-        base_override = base_override.replace("{build}", m.group(1))
-    release_url = base_override or f"https://github.com/{repo}/releases/download/{quoted_tag}"
+            raise SystemExit(f"CMUX_REMOTE_DAEMON_RELEASE_BASE has {{build}} but {checksums_asset_name} has no build suffix")
+        base = base.replace("{build}", m.group(1))
+    if base:
+        release_url = base
     checksums_url = (
         f"{release_url}/{urllib.parse.quote(checksums_asset_name, safe='')}"
     )

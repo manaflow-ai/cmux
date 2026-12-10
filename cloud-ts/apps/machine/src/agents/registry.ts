@@ -1,5 +1,6 @@
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import type { AgentKind } from "@cloud-ts/protocol";
 import { MODEL_ROUTE_THREAD_ENV, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 
@@ -54,9 +55,30 @@ export const CODEX_ROUTE_PROVIDER = "cmux-model-route";
  * login is behind it, on the control plane) is pointed at that route instead, by `-c` overrides. The base URL is not
  * a secret; the token stays in the env, named by `env_key`.
  */
-export function codexRouteArgs(env: Record<string, string>): string[] {
+/**
+ * The Cloud chat proof's model stub on this machine (acpmux key_check.rs `CI_MODEL_STUB_FILE`, under the agent-auth
+ * choice folder): while it names a loopback base, the machine's own Codex config, pointed at the stub, decides the
+ * provider, as acpmux already does for its own launches. Without it the route's `-c model_provider` outranked the
+ * stub's config.toml once staging routed every session (CLOUD_TS_MODEL_ROUTE on): the proof's made-up ChatGPT login
+ * went to the route, Codex failed "Your access token could not be refreshed" and the stub logged no request
+ * (run 48545134288). Only `http://127.0.0.1:PORT` or `http://localhost:PORT` counts, so no route leaves the machine.
+ */
+export const CI_MODEL_STUB_FILE = ".config/cmux/agent-auth/ci-model-stub";
+
+export function ciModelStubBase(home: string): string | null {
+  let value: string;
+  try {
+    value = readFileSync(join(home, CI_MODEL_STUB_FILE), "utf8").trim().replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+  return /^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}$/.test(value) ? value : null;
+}
+
+export function codexRouteArgs(env: Record<string, string>, home: string = env.HOME || homedir()): string[] {
   const base = env.OPENAI_BASE_URL;
   if (!base || !env.OPENAI_API_KEY || !/^https?:\/\/[A-Za-z0-9.:\[\]_\/-]+$/.test(base)) return [];
+  if (ciModelStubBase(home)) return [];
   const t = `model_providers.${CODEX_ROUTE_PROVIDER}`;
   return [
     `model_provider="${CODEX_ROUTE_PROVIDER}"`,
@@ -100,7 +122,7 @@ export const HARNESSES: Record<AcpKind, Harness> = {
       bypassPermissions: ["agent-full-access", "full-access"],
       plan: [{ config: "collaboration_mode", value: "plan" }, "read-only"],
     },
-    sessionArgs: codexRouteArgs,
+    sessionArgs: (env) => codexRouteArgs(env),
   },
   gemini: {
     id: "gemini",
