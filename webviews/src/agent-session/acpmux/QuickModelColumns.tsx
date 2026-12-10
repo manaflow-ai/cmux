@@ -8,7 +8,7 @@
 //   keyed by stable ModelKey (`family\0id`) and a single discriminated PickOverride union.
 // - Each column is its own compound component (HarnessRail, ModelListColumn, ModelSettingsColumn,
 //   AccountCardCorner); layout measurement lives in usePickerLayout.ts; no imperative FLIP transforms.
-import React, { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useReducer } from "react";
+import React, { useCallback, useContext, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Button } from "../../ui/Button";
 import { focusRoute } from "../../ui/focusRoute";
 import type { ListCommand } from "../../ui/keyStyle";
@@ -24,7 +24,6 @@ import { modelIdName } from "./defaultChoice";
 import { HarnessUpdatesSection } from "./HarnessUpdates";
 import { useT } from "./i18n";
 import { droppedOrder, orderTabs, setModelPickerOrder, useModelPickerOrder } from "./modelPickerOrder";
-import { heldRanks, inHeldOrder, mergedLadder } from "./pickerHeldOrder";
 import { OnNewTab } from "./newTabComposer";
 import { QuickModelMenu } from "./QuickModelMenu";
 import {
@@ -92,57 +91,7 @@ function InstantTitleSpan({
   );
 }
 
-<<<<<<< ours
-const CheckIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-    <path
-      d="M2.5 6.2 5 8.6l4.6-5.2"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);
-
-const PlusIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-    <path d="M6 2v8M2 6h8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-  </svg>
-);
-
-/// Marks a scrolling column with `data-fade-top`/`data-fade-bottom` for edges with more rows past them,
-/// so CSS fades that edge.
-function markFades(list: HTMLElement) {
-  const more = list.scrollHeight - list.clientHeight > 1;
-  list.toggleAttribute("data-fade-top", more && list.scrollTop > 1);
-  list.toggleAttribute("data-fade-bottom", more && list.scrollTop + list.clientHeight < list.scrollHeight - 1);
-}
-
-/// Keeps the rail's highlighted tab in view as the keyboard moves it. The models column keeps its own
-/// (ModelRowWindow), from the rows' heights, not the row's drawn place: a row gliding up from far below
-/// scrolled the list down to its old place and it stayed there (Lucas 2026-11-25, a search for "pi").
-/// The effect returns nothing: Chromium's scroll methods return a Promise (Chrome 158, CEF 159), and React
-/// calls a returned value as the effect's cleanup. The Promise threw on the next tab or on unmount, and the
-/// pane's boundary reloaded the page (a New Tab Send unmounts the picker).
-function useRowInView(list: React.RefObject<HTMLDivElement | null>, key: unknown) {
-  useLayoutEffect(() => {
-    list.current?.querySelector<HTMLElement>("[data-hl]")?.scrollIntoView?.({ block: "nearest" });
-  }, [list, key]);
-}
-
-type QuickSurfaceProps = React.ComponentProps<typeof QuickModelMenu>;
-
-/// The model button's menu: columns where it has a rail, else the list menu. A chat on the Chief (which
-/// picks its own model) keeps the columns, its tab saying so (Lucas 2026-11-25: a click on Chief "takes
-/// you back to the other design").
-/// A model row's identity, as its `data-flip` names it.
-const rowKey = (model: QuickModel) => `${model.family}\u0000${model.id}`;
-
-=======
 /// The model button's menu: columns where it has a rail, else the list menu.
->>>>>>> theirs
 export function QuickModelColumns(props: QuickSurfaceProps) {
   const { families } = props.menu;
   if (!families) return <QuickModelMenu {...props} />;
@@ -217,230 +166,12 @@ function ColumnsShell({
   // Kept in the always-mounted shell so cached accounts, `picked`, and `switchFailed` survive close/reopen.
   // Does zero work while `open === false` (quickModelMenuModel.ts).
   const accounts = useAccountList(open, account);
-<<<<<<< ours
-
-  const [tab, setTab] = useState(families.current);
-  const [query, setQuery] = useState("");
-  const [col, setCol] = useState<Column>(1);
-  // The rail's focus ring shows only when arrows moved there, never after a click on a tab.
-  const [railKeys, setRailKeys] = useState(false);
-  // The model whose settings show: the arrows' or pointer's row, by list index.
-  const [modelHl, setModelHl] = useState(-1);
-  const [tuneHl, setTuneHl] = useState(0);
-  // Return runs the settings row the arrows reached; after a click on one it only closes, so it never
-  // turns a just-enabled Fast off.
-  // The last level picked this opening, on any model: the next model clicked carries it.
-  const [chosenLevel, setChosenLevel] = useState<string>();
-  const [tuneKeys, setTuneKeys] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
-  const profileButton = useRef<HTMLButtonElement | null>(null);
-  // The running model's level or Fast shows at once, until the session reports its own.
-  const [held, setHeld] = useState<{ key: string; effort?: string; fast?: boolean }>();
-  // A pick of another model (with level, Fast or provider) lands at once; its check shows until the
-  // session reports the model (the Fast switch keeps the menu open on it).
-  type Pending = { model: QuickModel; viaSearch: boolean };
-  const [pending, setPendingState] = useState<Pending>();
-  const pendingRef = useRef<Pending | undefined>(undefined);
-  const setPending = (next: Pending | undefined) => {
-    pendingRef.current = next;
-    setPendingState(next);
-  };
-  // The row and query a level or Fast was picked by hand under: that pick, not the query's level or Fast, shows.
-  const [handPicked, setHandPicked] = useState<{ query: string; key: string; level?: true; fast?: true }>();
-  // A shown, unpicked model whose Fast was switched off here lands without Fast, and a click on the
-  // switch lands nothing (#48444: one click changed the model and left Fast on).
-  const [fastOffFor, setFastOffFor] = useState<string>();
-  const [seen, setSeen] = useState({ effort: effort?.current, fast: fast?.checked });
-  if (seen.effort !== effort?.current || seen.fast !== fast?.checked) {
-    setSeen({ effort: effort?.current, fast: fast?.checked });
-    setHeld(undefined);
-  }
-  const field = useRef<HTMLInputElement | null>(null);
-  // The field takes the keyboard on mount, not a frame later, so a menu reopened at once (⌘⌃M right
-  // after a pick) has its first key. Stable, so a re-render never takes the keyboard back from another
-  // chip's just-opened menu.
-  const fieldRef = useCallback((node: HTMLInputElement | null) => {
-    field.current = node;
-    if (node && !node.ownerDocument.activeElement?.closest(".acpmux-cols")) node.focus({ preventScroll: true });
-  }, []);
-  // A reopen while the closed popup is still mounted (its fade) keeps the same field, so the ref above
-  // never reruns: take the keyboard as the menu opens.
-  useLayoutEffect(() => {
-    const node = field.current;
-    const active = node?.ownerDocument.activeElement;
-    if (open && node && !active?.closest(".acpmux-cols")) node.focus({ preventScroll: true });
-  }, [open]);
-  const updateAction = useRef<HTMLButtonElement | null>(null);
-  // The menu never shrinks while open, so the edge away from the chip stays put. The floor is the largest
-  // size since opening; the observer goes with the frame, which unmounts on close.
-  const sizeHold = useRef<ResizeObserver | null>(null);
-  const popupRef = useRef<HTMLElement | null>(null);
-  const [popupNode, setPopupNode] = useState<HTMLElement | null>(null);
-  // Column fades follow scroll, size (menu grows, window shrinks) and rows (tab or search). Observers go
-  // with the body on close.
-  const fadeWatch = useRef<(() => void) | null>(null);
-  const bodyRef = useCallback((body: HTMLDivElement | null) => {
-    fadeWatch.current?.();
-    fadeWatch.current = null;
-    if (!body || typeof ResizeObserver === "undefined" || typeof MutationObserver === "undefined") return;
-    const lists = [...body.querySelectorAll<HTMLElement>(".acpmux-cols-list, .acpmux-cols-tune-scroll")];
-    const all = () => lists.forEach(markFades);
-    const sized = new ResizeObserver(all);
-    const rows = new MutationObserver(all);
-    for (const list of lists) {
-      sized.observe(list);
-      rows.observe(list, { childList: true });
-    }
-    all();
-    fadeWatch.current = () => {
-      sized.disconnect();
-      rows.disconnect();
-    };
-  }, []);
-  const frameRef = useCallback((frame: HTMLDivElement | null) => {
-    sizeHold.current?.disconnect();
-    sizeHold.current = null;
-    const popup = frame?.parentElement;
-    popupRef.current = popup ?? null;
-    // The portal mounts after the open render's effects: measure and size it now.
-    setPopupNode(popup ?? null);
-    if (!frame || !popup || typeof ResizeObserver === "undefined") return;
-    // Width is set elsewhere (longest name of every tab, or the person's own, modelMenuWidth.ts); only
-    // height is held here.
-    let height = 0;
-    const observer = new ResizeObserver(() => {
-      // A person's height (heightOf) or a drag in progress sets it: nothing to hold.
-      if (frame.style.height) return;
-      const box = frame.getBoundingClientRect();
-      if (box.height > height) {
-        height = box.height;
-        // Never past the frame's own cap: min-height beats max-height.
-        frame.style.minHeight = `min(${height}px, var(--acpmux-cols-max-height), var(--available-height, var(--acpmux-cols-max-height)))`;
-      }
-    });
-    observer.observe(frame);
-    sizeHold.current = observer;
-  }, []);
-  const modelsList = useRef<HTMLDivElement | null>(null);
-  // A search removes rows, which would jump to their new slots in one frame. A row moving at most two
-  // rows keeps its old place for the landing frame and glides on one clock (CSS keyframe, see
-  // quickModelColumns.css). A farther row would fly across the list under non-gliding headings and leave
-  // frames with no rows (Lucas 2026-11-25: "make the searching less snappy"), so after a keystroke it
-  // fades in at its new slot, like a row the search just found. A tab is another list: rows are there at
-  // once. A keystroke that only removes rows glides the rest up; one that adds fades them in. Nothing else glides.
-  const flipSlots = useRef<Map<string, number>>(new Map());
-  const flipQuery = useRef(query);
-  useLayoutEffect(() => {
-    const list = modelsList.current;
-    if (!list) {
-      flipSlots.current = new Map();
-      flipQuery.current = query;
-      return;
-    }
-    // Another tab is another list: a model it shares (a starred one under its harness) is there at once,
-    // never gliding from its slot in the old list; only a keystroke glides (below).
-    const typed = flipQuery.current !== query;
-    flipQuery.current = query;
-    // Each keystroke shows its matches from the top, the first heading too (ModelRowWindow scrolls there).
-    // Only the drawn rows glide or fade in: a keystroke that moves hundreds of rows animates a view's worth.
-    const top = list.getBoundingClientRect().top - list.scrollTop;
-    const slots = new Map<string, number>();
-    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const rows = [...list.querySelectorAll<HTMLElement>("[data-flip]")];
-    // Read every row's slot first, then write: one layout, not one per row.
-    const places = rows.map((row) => {
-      const box = row.getBoundingClientRect();
-      return { slot: box.top - top, height: box.height };
-    });
-    const moved: [HTMLElement, number][] = [];
-    const entering: HTMLElement[] = [];
-    const before = flipSlots.current;
-    // A row drawn past the view's edges (ModelRowWindow's overscan) is not one the keystroke brought in.
-    const shownTop = list.scrollTop;
-    const offView = (slot: number, height: number) =>
-      list.clientHeight > 0 && (slot + height <= shownTop || slot >= shownTop + list.clientHeight);
-    rows.forEach((row, at) => {
-      const key = row.dataset.flip ?? "";
-      const { slot, height } = places[at]!;
-      slots.set(key, slot);
-      // Only a keystroke glides rows: a pick or late data never moves a row in an open list (the list
-      // holds its order, pickerHeldOrder.ts), and a glide there drew two rows in one slot.
-      if (reduced || !typed || before.size === 0) return;
-      const was = before.get(key);
-      if (was === undefined && offView(slot, height)) return;
-      const dy = was === undefined ? Number.POSITIVE_INFINITY : was - slot;
-      if (Math.abs(dy) < 0.5) return;
-      if (Math.abs(dy) <= height * 2) moved.push([row, dy]);
-      else if (typed) entering.push(row);
-    });
-    // A row fading in where another glides out draws one over the other (a just-found heading over the
-    // first model), so when a keystroke brings rows in, the others take their slots at once.
-    if (entering.length > 0) moved.length = 0;
-    for (const [row, dy] of moved) {
-      row.style.setProperty("--flip-dy", `${dy}px`);
-      row.removeAttribute("data-flipping");
-    }
-    for (const row of entering) row.removeAttribute("data-entering");
-    if (moved.length > 0 || entering.length > 0) void list.offsetWidth;
-    for (const [row] of moved) {
-      row.setAttribute("data-flipping", "");
-      row.addEventListener("animationend", () => row.removeAttribute("data-flipping"), { once: true });
-    }
-    for (const row of entering) {
-      row.setAttribute("data-entering", "");
-      row.addEventListener("animationend", () => row.removeAttribute("data-entering"), { once: true });
-    }
-    flipSlots.current = slots;
-  });
-  // A commit of the models window alone (a scroll, rows measured) draws or moves rows: the next keystroke
-  // glides them from where they draw now, read as the glide above reads them.
-  const recordFlipSlots = useCallback((list: HTMLElement) => {
-    const top = list.getBoundingClientRect().top - list.scrollTop;
-    const slots = new Map<string, number>();
-    for (const row of list.querySelectorAll<HTMLElement>("[data-flip]"))
-      slots.set(row.dataset.flip ?? "", row.getBoundingClientRect().top - top);
-    flipSlots.current = slots;
-  }, []);
-  // The list as state too: the popup draws it after `open` turns true, so an effect keyed on `open` ran
-  // before it existed and never watched its width (the star sat on the check in a narrowed menu, Lucas
-  // 2026-11-11).
-  const [modelsListElement, setModelsListElement] = useState<HTMLDivElement | null>(null);
-  const holdModelsList = useCallback((element: HTMLDivElement | null) => {
-    modelsList.current = element;
-    setModelsListElement(element);
-  }, []);
-  const railList = useRef<HTMLDivElement | null>(null);
-  // Menu width: the person's own (edge drag), else the longest model name of every tab, so it never
-  // changes between tabs; a narrower menu wraps a longer name.
-  const ownWidth = useModelMenuWidth();
-  const [natural, setNatural] = useState<{ key: string; width: number; effort?: number; height?: number }>();
-  // A drag in progress owns the width: a render meanwhile (a streaming reply) never resets it.
-  const dragging = useRef(false);
-  const widthOf = useCallback(
-    (popup: HTMLElement | null | undefined) => {
-      if (!popup || dragging.current) return;
-      const available = "var(--available-width, calc(100vw - 24px))";
-      const column = popup.ownerDocument.querySelector(CHAT_COLUMN)?.getBoundingClientRect();
-      const room = column ? `min(${Math.max(0, column.width - 10)}px, ${available})` : available;
-      popup.style.minWidth = `min(${ownWidth ? `${MODEL_MENU_MIN_WIDTH}px` : "var(--acpmux-cols-min-width)"}, ${room})`;
-      if (ownWidth) {
-        // A dragged width is the person's, from the drag's floor up to the window.
-        popup.style.width = `min(${ownWidth}px, ${room})`;
-        popup.style.maxWidth = room;
-        return;
-      }
-      // Default: the longest name's width in em of the menu's type, so it scales with interface scale and
-      // chrome text size. The stylesheet's floor (28.5em) and cap (40em) hold; a longer name wraps.
-      popup.style.width = natural ? `min(${natural.width}em, ${room})` : "";
-      popup.style.maxWidth = `min(40em, ${room})`;
-=======
   const setButtonNode = useCallback(
     (node: HTMLButtonElement | HTMLAnchorElement | null) => {
       const el = node && node.tagName === "BUTTON" ? (node as HTMLButtonElement) : null;
       buttonRef.current = el;
       setChipElement(el);
       setRefCurrent(trigger, el);
->>>>>>> theirs
     },
     [trigger],
   );
@@ -610,49 +341,18 @@ function ColumnsPopoverSession({
     () => (found ? searchGroups(found, list, currentFamily) : undefined),
     [found, list, currentFamily],
   );
-<<<<<<< ours
-  // The list: a search's matches under their family's name, else the tab's models, then Legacy ones.
-  const fresh: QuickModel[] = groups
-=======
 
   // Flat model list for the active tab (order is invariant to selection).
   const rows: QuickModel[] = groups
->>>>>>> theirs
     ? groups.flatMap((group) => group.rows)
     : shown
       ? [...shown.models, ...shown.more]
       : [];
-<<<<<<< ours
-  const isRunning = (model: QuickModel) =>
-    model.family === families.current && (model.id === current || runsOffers(model, current));
-  // Only beside other rows: a tab listing none (a harness that picks its own model) keeps its note.
-  if (!query && current && shown?.id && shown.id === families.current && fresh.length > 0 && !fresh.some(isRunning)) {
-    // Named as the chip names it ("Fable 5.2 · 1M context"), not by its id ("claude-fable-5-2[1m]").
-    fresh.unshift({ id: current, name: modelIdName(current, t), family: shown.id });
-  }
-  // A tab keeps the order it first drew in this opening (pickerHeldOrder.ts): a pick, or data landing
-  // late, re-sorts the tab's models (the running model leads its line), and the open list shuffled under
-  // the pointer (Leo 2026-12-08: "weird shuffle aniation behaviour"). The next opening sorts afresh.
-  const heldOrders = useRef(new Map<string, Map<string, number>>());
-  if (!open && heldOrders.current.size > 0) heldOrders.current = new Map();
-  const heldTabId = !groups && open && shown ? shown.id : undefined;
-  let heldOrder = heldTabId !== undefined ? heldOrders.current.get(heldTabId) : undefined;
-  if (heldTabId !== undefined && !heldOrder && fresh.length > 0) {
-    heldOrder = heldRanks(fresh, rowKey);
-    heldOrders.current.set(heldTabId, heldOrder);
-=======
   const isRunning = (model: QuickModel) => isModelRunning(model, currentFamily, current);
   if (!state.query && current && shown?.id && shown.id === currentFamily && rows.length > 0 && !rows.some(isRunning)) {
     rows.unshift({ id: current, name: modelIdName(current, t), family: shown.id });
->>>>>>> theirs
   }
-<<<<<<< ours
-  const rows: QuickModel[] = heldOrder ? inHeldOrder(fresh, heldOrder, rowKey) : fresh;
-  // Rows listed twice under one name (two routes of one model) show their model id under the name, so
-  // variants read apart (Lawrence 2026-11-05). One pass; `rows` is rebuilt each render.
-=======
 
->>>>>>> theirs
   const twins = twinRows(groups ?? [{ id: "", name: "", rows }]);
   const runningIndex = rows.findIndex(isRunning);
   const heldFor = families.held;
@@ -692,119 +392,6 @@ function ColumnsPopoverSession({
       sessionLevels,
       ultracodeFamilies,
       t,
-<<<<<<< ours
-    );
-    return ultracodeFamilies.has(model.family) && levels.some((choice) => choice.id === "xhigh")
-      ? [...levels, { id: "ultracode", name: t("effort.level.ultracode") }]
-      : levels;
-  };
-  /// The level another model carries: the chat's if that model has it, else the nearest (#48444: Medium onto a Low/High model keeps a neighbor, not its far default), else the recommended one. Ultracode carries as Extra High. None when the model has no levels.
-  const carriedLevel = (model: QuickModel) => {
-    const choices = levelsOf(model);
-    if (!choices.length) return undefined;
-    // Another harness's model comes back on that harness's own last level (cmux#74125: Antigravity's
-    // Extra High never carries onto Claude Code), unless a level was picked in this opening.
-    const own =
-      model.family !== families.current && heldFor?.family !== model.family
-        ? families.list.find((family) => family.id === model.family)?.startEffort
-        : undefined;
-    const now = chosenLevel ?? own ?? held?.effort ?? effort?.current;
-    if (now === "ultracode" && choices.some((choice) => choice.id === "xhigh")) return "xhigh";
-    return nearestLevel(now, choices) ?? model.defaultEffort ?? choices.find((choice) => choice.recommended)?.id;
-  };
-  /// Fast as another model lands it: its own (a search's "fast"), else the chat's where that model runs Fast (#48444).
-  const carriedFast = (model: QuickModel) =>
-    fastOffFor !== `${model.family}\u0000${model.id}` &&
-    (!!model.fast || (!!(held?.fast ?? fast?.checked) && !!model.canFast));
-  // Lowest first: Low up to Max, then Ultracode (Lucas 2026-11-12).
-  const ownLadder = focus ? levelsOf(focus) : [];
-  // Every level of the tab's rows, the shown model's own enabled and the rest disabled, so the column
-  // keeps its rows as the highlight or a pick moves between models (Max and Ultra came and went). A
-  // search mixes harnesses' ladders and keeps the shown model's own.
-  const ownLevelIds = new Set(ownLadder.map((choice) => choice.id));
-  const ladder =
-    ownLadder.length > 0 && !groups
-      ? mergedLadder([ownLadder, ...rows.map(levelsOf)]).map(
-          (choice) => ownLadder.find((own) => own.id === choice.id) ?? choice,
-        )
-      : ownLadder;
-  const levelOff = (id: string) => !ownLevelIds.has(id);
-  // The key includes the names' font, so density, Text Size or font changes re-measure on next open; a loading web font re-measures once loaded.
-  // The effort column is measured from a level row: with none shown, the width is kept and re-measured when one draws.
-  const tuneHasLevels = ladder.length > 0;
-  // One fixed default height in every chat (Lucas 2026-11-12: "we should have a default fixed height"): search row, six levels (Low to Ultracode) and Fast, measured from drawn rows so it follows density and text size. More levels scroll between heading and Fast; providers scroll under the levels. An edge drag sets the person's own height.
-  useLayoutEffect(() => {
-    if (!open) return;
-    const key = `${namesKey}\u0001${effortKey}\u0001${menuNameFont(modelsList.current)}`;
-    if (natural?.key === key) return;
-    const tune = modelsList.current
-      ?.closest(".acpmux-cols-body")
-      ?.querySelector<HTMLElement>(":scope > .acpmux-cols-tune");
-    const effortWidth = effortColumnWidth(effortLabels, tune);
-    const width = naturalMenuWidth(names, modelsList.current, effortWidth);
-    const metrics = tuneMetrics(tune);
-    const height = metrics ? fitMenuHeight(DEFAULT_TUNE_SHAPE, metrics) : undefined;
-    const settled = (effortWidth !== undefined && height !== undefined) || effortLabels.length === 0;
-    const menu = modelsList.current?.closest<HTMLElement>(".acpmux-cols");
-    const em = menu ? Number.parseFloat(getComputedStyle(menu).fontSize) : NaN;
-    // Kept in em of the menu's type (widthOf), not px; the effort column's fit stays in px.
-    if (width && em > 0)
-      setNatural({
-        key: settled ? key : `${key}\u0002`,
-        width: width / em,
-        ...(effortWidth ? { effort: effortWidth } : {}),
-        ...(height ? { height } : {}),
-      });
-  }, [open, names, namesKey, effortLabels, effortKey, natural?.key, popupNode, tuneHasLevels]);
-  const keyOf = (model: QuickModel) => `${model.family}\u0000${model.id}`;
-  const focusKey = focus ? keyOf(focus) : "";
-  type Shown = {
-    model: QuickModel;
-    effort?: string;
-    fast: boolean;
-    chosen: boolean;
-    picked?: QuickModel;
-    named?: QuickModel;
-  };
-  /// What the settings column shows for `row` and a pick of it lands (model or provider, level, Fast): one
-  /// set by hand on this row under this query, else the search's ("neon xhigh" over Neon held at Medium, user
-  /// report 2026-12-06), else a pick here or a held fork pick, else the session's, else the carried one.
-  const shownFor = (row: QuickModel): Shown => {
-    const key = keyOf(row);
-    const runsRow = runs(row);
-    const picked =
-      pending && (keyOf(pending.model) === key || row.offers?.some((o) => keyOf(o) === keyOf(pending.model)))
-        ? pending.model
-        : !pending && heldFor && isHeld(row)
-          ? {
-              ...withoutChoice(row),
-              ...(heldFor.effort ? { effort: heldFor.effort } : {}),
-              ...(heldFor.fast ? { fast: true } : {}),
-            }
-          : undefined;
-    const hand = handPicked?.key === key && handPicked.query === typedKey(query) ? handPicked : undefined;
-    const typed = query ? { effort: hand?.level ? undefined : row.effort, fast: !hand?.fast && !!row.fast } : undefined;
-    const named = typed && (typed.effort || typed.fast) ? { ...withoutChoice(row), ...typed } : undefined;
-    const mine = runsRow && held?.key === key ? held : undefined;
-    return {
-      model: picked ?? row,
-      effort:
-        named?.effort ??
-        picked?.effort ??
-        mine?.effort ??
-        (runsRow ? effort?.current : (row.effort ?? carriedLevel(row))),
-      fast: named?.fast
-        ? true
-        : picked
-          ? !!picked.fast
-          : (mine?.fast ?? (runsRow ? !!fast?.checked : carriedFast(row))),
-      // A level shows a check when really chosen: the session's, or picked here, or named.
-      chosen: runsRow || !!picked?.effort || !!named?.effort,
-      ...(picked ? { picked } : {}),
-      ...(named ? { named } : {}),
-    };
-  };
-=======
     });
 
   const ladder = focus ? levelsOf(focus) : [];
@@ -831,7 +418,6 @@ function ColumnsPopoverSession({
     });
 
   const focusKey = focus ? modelKeyOf(focus) : "";
->>>>>>> theirs
   const setting = focus ? shownFor(focus) : undefined;
   const picked = setting?.picked;
   const canLandEffort = focusRuns ? !!effort : menu.inlineEffort === true;
@@ -962,7 +548,7 @@ function ColumnsPopoverSession({
   const runTune = (index: number) => {
     const row = tuneRows[index];
     if (!row) return;
-    if (row.kind === "level") return levelOff(row.choice.id) ? undefined : pickLevel(row.choice.id);
+    if (row.kind === "level") return pickLevel(row.choice.id);
     if (row.kind === "offer") return pickOffer(row.offer);
     return toggleFast();
   };
@@ -1174,388 +760,6 @@ function ColumnsPopoverSession({
           }
           data-tune-fit={natural?.effort}
         >
-<<<<<<< ours
-          {/* The search row, its strips and the rail and models sit on the left; the effort column
-              runs the whole height on the right, up to the search row (standup 2026-11-12, as T3 Code
-              does it), so its Effort caption sits level with the search field. */}
-          <div
-            ref={bodyRef}
-            className="acpmux-cols-body"
-            style={
-              natural?.effort ? ({ "--acpmux-cols-tune-fit": `${natural.effort}px` } as React.CSSProperties) : undefined
-            }
-            data-tune-fit={natural?.effort}
-          >
-            <div className="acpmux-cols-search">
-              <span className="acpmux-cols-corner">
-                {avatarShown && (
-                  <button
-                    ref={profileButton}
-                    type="button"
-                    className="acpmux-cols-profile"
-                    aria-haspopup="dialog"
-                    aria-expanded={profileOpen}
-                    aria-label={`${ownerName} · ${t("picker.account")}: ${faceName}`}
-                    title={`${ownerName} · ${faceName}`}
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() => setProfileOpen((was) => !was)}
-                  >
-                    <Avatar face={face} size={24} {...(badge ? { badge } : {})} />
-                  </button>
-                )}
-                {/* No model on Starred (nothing starred, nothing picked): no account, so a plain person
-                    ring, not a button (Lucas 2026-11-28: an empty corner read as missing). */}
-                {!owner && (
-                  <span className="acpmux-cols-profile" data-placeholder="">
-                    <Avatar size={24} />
-                  </span>
-                )}
-                {card}
-              </span>
-              <SearchIcon size={14} />
-              <input
-                ref={fieldRef}
-                type="search"
-                aria-label={t("picker.search")}
-                placeholder={t("picker.search")}
-                autoComplete="off"
-                spellCheck={false}
-                value={query}
-                aria-activedescendant={col === 1 && hl >= 0 ? `acpmux-cols-model-${hl}` : undefined}
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  setModelHl(event.target.value ? 0 : -1);
-                  setCol(1);
-                  setTuneHl(0);
-                  setProfileOpen(false);
-                }}
-              />
-            </div>
-            <div className="acpmux-cols-strips">
-              <hr className="acpmux-cols-sep" />
-            </div>
-            <div className="acpmux-cols-lists">
-              <DrivenList
-                ref={railList}
-                kind="tablist"
-                label={t("picker.harness")}
-                className="acpmux-cols-list acpmux-cols-rail"
-                onScroll={(event) => markFades(event.currentTarget)}
-                data-col-focus={col === 0 && railKeys ? "" : undefined}
-              >
-                {tabs.map((entry, index) => {
-                  const family = entry === shownTab && shown ? shown : leadRoute(entry, families.current);
-                  const selected = !query && entry === shownTab;
-                  // A started chat's own tab: the "used here" mark (UsedMark), drawn by the tab.
-                  const ownTab = !!used && entry.routes.some((route) => route.id === families.current);
-                  return (
-                    <DrivenRow
-                      key={entry.key}
-                      kind="tab"
-                      aria-selected={selected}
-                      aria-label={entry.name}
-                      // tooltip-allow: tab shows only the mark; title names the family and whether this chat ran it.
-                      title={[entry.name, family.note, ownTab ? t("picker.usedHere") : undefined]
-                        .filter(Boolean)
-                        .join(" · ")}
-                      data-used={ownTab ? used : undefined}
-                      data-tooltip-side="left"
-                      className="acpmux-cols-tab"
-                      data-hl={selected ? "" : undefined}
-                      data-off={
-                        family.setUp || family.notInstalled || family.unavailable || (family.note && family.logInLabel)
-                          ? ""
-                          : undefined
-                      }
-                      // Starred stays first; other tabs move (railReorder.ts).
-                      data-tab-key={entry.key}
-                      data-movable={entry.starred ? undefined : ""}
-                      onPointerDown={entry.starred ? undefined : (event) => startRailDrag(event, "y", dropTab)}
-                      onPick={() => {
-                        setCol(1);
-                        showTab(index);
-                      }}
-                    >
-                      {family.starred ? (
-                        <StarIcon filled={selected} />
-                      ) : symbolOf({ mark: entry.mark ?? family.mark }) ? (
-                        <AgentMark agent={entry.mark ?? family.mark} size={16} />
-                      ) : (
-                        <span className="acpmux-cols-initial" aria-hidden="true">
-                          {initialOf(entry.name)}
-                        </span>
-                      )}
-                      {ownTab && used !== "glyph" && <UsedMark look={used} />}
-                    </DrivenRow>
-                  );
-                })}
-                {families.onAddHarness && (
-                  <DrivenRow
-                    tabbable
-                    kind="button"
-                    className="acpmux-cols-tab acpmux-cols-tab-add"
-                    aria-label={t("modelPicker.addHarness")}
-                    title={t("modelPicker.addHarness")}
-                    data-tooltip-side="left"
-                    onPick={() => {
-                      close();
-                      families.onAddHarness?.();
-                    }}
-                  >
-                    <PlusIcon />
-                  </DrivenRow>
-                )}
-              </DrivenList>
-
-              {/* A picked model's harness being set up (harnessSetup.ts): aligned with the models
-              column, never cutting across the left harness rail. */}
-              {setup && (
-                <div className="acpmux-cols-setup-wrap">
-                  <output className="acpmux-cols-setup" data-busy={setup.busy ? "" : undefined}>
-                    {setup.busy && <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />}
-                    <span className="acpmux-cols-setup-text">
-                      <span>{setup.text}</span>
-                      {setup.detail && (
-                        // tooltip-allow: the installer's last line can run long; the strip shows one line
-                        <span className="acpmux-cols-setup-detail" title={setup.detail}>
-                          {setup.detail}
-                        </span>
-                      )}
-                    </span>
-                    {setup.actions.map((action) => (
-                      <button
-                        key={action.label}
-                        type="button"
-                        className="acpmux-cols-update-action"
-                        onClick={action.run}
-                      >
-                        {action.label}
-                      </button>
-                    ))}
-                  </output>
-                  <hr className="acpmux-cols-sep" />
-                </div>
-              )}
-
-              <DrivenList
-                ref={holdModelsList}
-                onListCommand={modelListCommand}
-                kind="listbox"
-                label={t("picker.model")}
-                className="acpmux-cols-list"
-                data-cmux-card-scroll=""
-                data-cmux-scroll-only=""
-                onScroll={(event) => markFades(event.currentTarget)}
-                data-col-focus={col === 1 ? "" : undefined}
-                data-locked={locked ? "" : undefined}
-              >
-                {/* A Cloud Connect row leads with the action and shows a reason when the picker has one. */}
-                {!query && shown?.logIn && (locked || shown.cloudSoon || (shown.logInLabel && !shown.note)) && (
-                  <DrivenRow
-                    kind="button"
-                    className="acpmux-cols-row acpmux-cols-unlock"
-                    data-cloud-connect=""
-                    onPick={() => {
-                      close();
-                      shown.logIn?.();
-                    }}
-                  >
-                    <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
-                    {shown.cloudSoon ? (
-                      <span className="acpmux-cols-detail" data-cloud-coming-soon="">
-                        {t("picker.cloud.comingSoon")}
-                      </span>
-                    ) : (
-                      (shown.cloudReason ?? shown.note) && (
-                        <span className="acpmux-cols-detail">{shown.cloudReason ?? shown.note}</span>
-                      )
-                    )}
-                  </DrivenRow>
-                )}
-                {/* The connection row for a Cloud start already waiting for setup. */}
-                {!query && shown?.connect && (
-                  <DrivenRow
-                    kind="button"
-                    className="acpmux-cols-row acpmux-cols-connect"
-                    aria-disabled={shown.connect.connected || undefined}
-                    onPick={() => {
-                      if (shown.connect?.connected) return;
-                      close();
-                      shown.connect?.onConnect();
-                    }}
-                  >
-                    <ClaudeConnectRow
-                      name={shown.name}
-                      {...(shown.mark ? { mark: shown.mark } : {})}
-                      connected={shown.connect.connected}
-                    />
-                  </DrivenRow>
-                )}
-                {/* A harness this Mac lacks (or a signed-out one) leads its list with its note and its
-                  Install or Log In row, above its catalog models, where the eye lands first. */}
-                {tabEmpty && (
-                  <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
-                    <span className="acpmux-cols-name">
-                      {shown.setUp
-                        ? t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })
-                        : (shown.note ?? (shown.starred ? t("picker.starredNone") : t("picker.noModelsYet")))}
-                    </span>
-                  </div>
-                )}
-                {!query && shown?.note && rows.length > 0 && shown.setUp && (
-                  <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
-                    <span className="acpmux-cols-name">
-                      {t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })}
-                    </span>
-                  </div>
-                )}
-                {!query && !locked && !shown?.cloudSoon && shown?.note && shown.logIn && (
-                  <DrivenRow
-                    kind="button"
-                    className="acpmux-cols-row"
-                    onPick={() => {
-                      close();
-                      shown.logIn?.();
-                    }}
-                  >
-                    <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
-                  </DrivenRow>
-                )}
-                {!query && shown?.cloudSoon && !shown.logIn && (
-                  <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true" data-cloud-coming-soon="">
-                    <span className="acpmux-cols-name">{t("picker.cloud.comingSoon")}</span>
-                  </div>
-                )}
-                {!query && shown?.note && shown.setUp && (
-                  <DrivenRow
-                    kind="button"
-                    className="acpmux-cols-row"
-                    onPick={() => {
-                      close();
-                      shown.setUp?.();
-                    }}
-                  >
-                    <span className="acpmux-cols-name">{t("harnesses.install")}</span>
-                  </DrivenRow>
-                )}
-                <ModelRowWindow
-                  list={modelsListElement}
-                  items={items}
-                  focus={focusItem}
-                  followKey={`${tab}:${query}:${hl}`}
-                  resetKey={query}
-                  marksKey={marksKey}
-                  renderItem={renderEntry}
-                  onShown={markStarRooms}
-                  onOwnCommit={recordFlipSlots}
-                />
-                {query && rows.length === 0 && (
-                  <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
-                    <span className="acpmux-cols-name">{t("picker.noMatches")}</span>
-                  </div>
-                )}
-              </DrivenList>
-            </div>
-
-            {/* The effort column always heads with Reasoning (Lucas 2026-11-12), in the search row: the line under that row
-                runs on under it (Lucas 2026-11-12), and its text starts where the levels' does. The
-                column's own label names it for assistive tech. */}
-            <div className="acpmux-cols-caption acpmux-cols-tune-head" aria-hidden="true">
-              {t("picker.reasoning")}
-            </div>
-            {/* The column's levels and providers scroll on their own, between the Reasoning heading and
-                Fast, which stays fixed at the column's bottom (Lucas 2026-11-12). */}
-            <div
-              className="acpmux-cols-list acpmux-cols-tune"
-              data-col-focus={col === 2 ? "" : undefined}
-              data-locked={locked ? "" : undefined}
-              aria-label={t("picker.reasoning")}
-            >
-              <div
-                className="acpmux-cols-tune-scroll"
-                data-cmux-card-scroll=""
-                data-cmux-scroll-only=""
-                onScroll={(event) => markFades(event.currentTarget)}
-              >
-                {/* A model with no levels says None, also one whose harness names its levels only once a
-                  chat runs it (OpenCode, before a chat). */}
-                {focus && (
-                  <>
-                    {ladder.length === 0 && (
-                      <div className="acpmux-cols-row acpmux-cols-none" aria-disabled="true">
-                        <span className="acpmux-cols-name">{t("picker.effortNone")}</span>
-                      </div>
-                    )}
-                    {ladder.map((choice) =>
-                      tuneRow(
-                        choice.id,
-                        levelChosen && choice.id === level,
-                        focusOff || !canLandEffort || levelOff(choice.id),
-                        () => pickLevel(choice.id),
-                        <>
-                          <span className="acpmux-cols-name">{choice.name}</span>
-                          <span className="acpmux-cols-check">
-                            {levelChosen && choice.id === level && <CheckIcon />}
-                          </span>
-                        </>,
-                        "radio",
-                        undefined,
-                        !!named?.effort && choice.id === named.effort,
-                      ),
-                    )}
-                    {offers.length > 0 && <div className="acpmux-cols-caption">{t("picker.provider")}</div>}
-                    {offers.map((offer) =>
-                      tuneRow(
-                        offer.id,
-                        offer === runningOffer,
-                        focusOff || !!offer.disabled,
-                        () => pickOffer(offer),
-                        <>
-                          <span className="acpmux-cols-name acpmux-cols-provider">{offer.provider}</span>
-                          <span className="acpmux-cols-check">
-                            {offer === runningOffer ? (
-                              <CheckIcon />
-                            ) : used && offer.id === current && focus.family === families.current ? (
-                              <UsedMark look={used} />
-                            ) : null}
-                          </span>
-                        </>,
-                        "radio",
-                        `${offer.provider} · ${offer.id}`,
-                      ),
-                    )}
-                  </>
-                )}
-              </div>
-              {focus && fastShown && (
-                <div className="acpmux-cols-tune-foot">
-                  {tuneRow(
-                    "fast",
-                    fastOn,
-                    focusOff,
-                    toggleFast,
-                    <>
-                      <span className="acpmux-cols-name">{t("picker.chipFast")}</span>
-                      <span className="acpmux-cols-switch" data-on={fastOn ? "" : undefined} aria-hidden="true" />
-                    </>,
-                    "switch",
-                    undefined,
-                    !!named?.fast,
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-          {menu.updates ? (
-            <HarnessUpdatesSection
-              updates={menu.updates}
-              onOwnUpdate={close}
-              firstAction={updateAction}
-              onFirstKeyDown={(event) => {
-                if (event.key !== "ArrowUp") return;
-                event.preventDefault();
-                field.current?.focus();
-=======
           <div className="acpmux-cols-search">
             <AccountCardCorner
               profileOpen={state.profileOpen}
@@ -1591,7 +795,6 @@ function ColumnsPopoverSession({
               aria-activedescendant={state.col === 1 && hl >= 0 ? `acpmux-cols-model-${hl}` : undefined}
               onChange={(event) => {
                 dispatch({ type: "setQuery", query: event.target.value });
->>>>>>> theirs
               }}
             />
           </div>
