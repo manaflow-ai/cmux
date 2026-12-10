@@ -1900,6 +1900,14 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     return env, prepared
 
 
+# The app's own arguments for a kit look's copy. A kit look launches the copy shown on a fresh defaults domain, so
+# cmux 2.0's first-launch walk opened full screen over the app and every click of the look landed on it (cmux#79121's
+# look, 2026-12-10: "Load video" never clicked, every step ok). --skip-onboarding is the app's switch that shows no
+# first-run walk (AppEnvironment.launchSteps); a look of the onboarding itself opens it from the palette
+# (Immersive Onboarding).
+KIT_APP_ARGS = ("--skip-onboarding",)
+
+
 def kit_launch_args(env: dict) -> list[str]:
     """Only the isolated runtime's explicit settings cross Launch Services, never arbitrary worker variables."""
     return [part for key in ("HOME", "CFFIXED_USER_HOME", "PATH", "CMUX_NEXT_CONFIG_FILE", "ACPMUX_HOME",
@@ -3098,7 +3106,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             receipt["ffi_baseline"] = apply_ffi_baseline(rules, planned, side)
         # The kit's Recorder records the main display (Video), so a kit look shows the copy there; else the copy
         # is parked on a display no person looks at (side-instance.sh launch, "parked") and shot by its window.
-        launch_args = ["--shown", *kit_launch_args(step_env)] if kit is not None else []
+        launch_args = ["--shown", *kit_launch_args(step_env), "--", *KIT_APP_ARGS] if kit is not None else []
         launched = side.run("launch", *launch_args, timeout=launch_seconds())
         found = re.search(r"pid (\d+)", launched)
         if not found:
