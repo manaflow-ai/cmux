@@ -53,11 +53,6 @@ public enum AgentStartCopy {
         String(localized: "mobile.agentChat.start.trustNotRecorded \(mac)", bundle: .module)
     }
 
-    /// The Mac didn't record Trust Folder because this iPhone's Full access is off there.
-    public static func trustNotRecordedFullAccess(_ mac: String) -> String {
-        String(localized: "mobile.agentChat.start.trustNotRecordedFullAccess \(mac)", bundle: .module)
-    }
-
     /// Trust Folder for the home folder itself, which the phone doesn't record without the person's
     /// own "Start in your home folder?" there (and the Mac's own home rule refuses): the person
     /// tapped Trust Folder, so never "the chat didn't start in your home folder".

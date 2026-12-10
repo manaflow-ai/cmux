@@ -41,14 +41,14 @@ extension LiveWorkspaceCreationBackend {
     /// The person's words for the Mac's refusal of their Trust Folder (acpmux `acp.trust.set`, or
     /// the daemon's `agent-session-trust` for an app tab): above the home folder and an unchosen
     /// home folder as the phone says them itself (the Mac's own home rule, which can know a folder
-    /// the phone can't place), Full access off (`trust.remote`), else that the Mac didn't record it.
+    /// the phone can't place), else (Full access off, `trust.remote`, among them) that the Mac
+    /// didn't record it, worded as the Mac would say it to anyone.
     /// Never the Mac's own words, which name internal parts.
     func trustRefused(_ reason: String?, folder: String) -> String {
         let mac = link.target?.name ?? "Mac"
         switch reason {
         case "trust.above_home", "agent_session.above_home": return AgentStartCopy.aboveHome(folder)
         case "trust.home_unconfirmed", "agent_session.home_unconfirmed": return AgentStartCopy.homeTrustNotRecorded
-        case "trust.remote": return AgentStartCopy.trustNotRecordedFullAccess(mac)
         default: return AgentStartCopy.trustNotRecorded(mac)
         }
     }

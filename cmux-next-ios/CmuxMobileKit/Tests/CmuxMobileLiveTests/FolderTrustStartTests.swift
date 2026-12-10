@@ -335,12 +335,13 @@ import Testing
         #expect(set.1["cwd"] as? String == "/Users/me" && set.1["homeConfirmed"] as? Bool == true)
     }
 
-    /// Review of #75803 at bb223349: with this iPhone's Full access off, the Mac serves it as a web
-    /// page and refuses `acp.trust.set` (`trust.remote`). The person reads what happened and what to
-    /// do, in their words, never "Something went wrong" or an internal name; the same on a tab's
-    /// chat started from its first message (the acpmux channel of a Mac without the app tab's trust).
+    /// Review of #75803 at bb223349: a Trust Folder the Mac refuses (Full access off, `trust.remote`,
+    /// or any other) reads what happened and what to do, in the person's words, never "Something
+    /// went wrong" or an internal name; the same on a tab's chat started from its first message
+    /// (the acpmux channel of a Mac without the app tab's trust). No phone-only wording: the Mac's
+    /// refusal is worded as it would be for anyone.
     @Test func aTrustFolderTheMacWontRecordSaysWhy() async throws {
-        for (refusal, words) in [("trust.remote", AgentStartCopy.trustNotRecordedFullAccess("Mac")),
+        for (refusal, words) in [("trust.remote", AgentStartCopy.trustNotRecorded("Mac")),
                                  ("path.invalid", AgentStartCopy.trustNotRecorded("Mac")),
                                  // The Mac's own home rule (cmux#78002), for a folder the phone placed otherwise.
                                  ("trust.above_home", AgentStartCopy.aboveHome("/Users/me/app")),
@@ -365,8 +366,7 @@ import Testing
                 }
             }
         }
-        #expect(AgentStartCopy.trustNotRecordedFullAccess("Mac")
-                == "Mac didn't record Trust Folder. Trust the folder on the Mac, or turn on Full access for this iPhone in the Mac's Settings > Devices.")
+        #expect(AgentStartCopy.trustNotRecorded("Mac") == "Mac didn't record Trust Folder for this iPhone. Trust the folder on the Mac.")
     }
 
     /// Review of #75803 at f0457a8a: Trust Folder the phone doesn't record for the home folder (no
