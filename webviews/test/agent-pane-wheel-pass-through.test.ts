@@ -190,7 +190,20 @@ await requireBrowserLane("agent-pane-wheel-pass-through.test.ts", async () => {
 
         // Keep room in both directions: a transcript already at its end would hide downward
         // wheel leakage from the draft. Moving history must leave the composer in place.
-        expect(await wheelOver(page, ".acpmux-scroll", -1200)).toBeLessThan(-400);
+        // The expanded composer can cover the transcript's center; wheel its exposed area.
+        const transcriptPoint = await page.evaluate(() => {
+          const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+          const viewport = scroller.getBoundingClientRect();
+          const card = document.querySelector(".acpmux-composer-box")!.getBoundingClientRect();
+          const exposedHeight = Math.min(viewport.bottom, card.top) - viewport.top;
+          const x = viewport.left + viewport.width / 2;
+          const y = viewport.top + exposedHeight / 2;
+          const hit = document.elementFromPoint(x, y);
+          return { x, y, exposedHeight, isTranscript: hit !== null && scroller.contains(hit) };
+        });
+        expect(transcriptPoint.exposedHeight).toBeGreaterThan(0);
+        expect(transcriptPoint.isTranscript).toBe(true);
+        expect(await wheelAt(page, transcriptPoint.x, transcriptPoint.y, -1200)).toBeLessThan(-400);
         const history = await page.evaluate(() => {
           const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
           return {
