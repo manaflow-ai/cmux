@@ -244,8 +244,12 @@ public struct AgentChatDriveInput {
     }
 
     private static func metrics(_ page: any PageChromiumPage) async -> [String: Double]? {
-        guard let json = try? await page.devTools("Performance.getMetrics", params: [:]),
-              let data = json.data(using: .utf8),
+        guard let json = try? await page.devTools("Performance.getMetrics", params: [:]) else { return nil }
+        return metricValues(from: json)
+    }
+
+    private nonisolated static func metricValues(from json: String) -> [String: Double]? {
+        guard let data = json.data(using: .utf8),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let metrics = object["metrics"] as? [[String: Any]] else { return nil }
         var values: [String: Double] = [:]

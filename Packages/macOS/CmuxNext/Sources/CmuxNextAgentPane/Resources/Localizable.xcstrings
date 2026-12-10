@@ -45842,7 +45842,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The person is using that chat. Try again when they're done with it."
+            "value": "Wait until they finish using that chat."
           }
         },
         "ja": {
@@ -45974,7 +45974,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That chat's page can't be driven. Update cmux, then try again."
+            "value": "Update cmux before driving that chat."
           }
         },
         "ja": {
@@ -46106,7 +46106,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That chat is already being driven. Try again when that run ends."
+            "value": "Wait for that drive to end."
           }
         },
         "ja": {
@@ -46238,7 +46238,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That chat is running a turn. Try again when it ends, or allow a busy chat."
+            "value": "Wait for it to end, or allow a busy chat."
           }
         },
         "ja": {
@@ -46634,7 +46634,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That chat's composer holds a draft. Clear it, or allow typing after the draft."
+            "value": "Clear the draft, or allow typing after it."
           }
         },
         "ja": {
