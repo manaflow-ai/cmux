@@ -728,10 +728,16 @@ pub(super) fn subscribed_event_json(event: &MuxEvent) -> Value {
             "origin": origin,
             "mutation_id": mutation_id,
         }),
-        MuxEvent::PersonalChanged { personal_revision } => json!({
-            "event": "personal-changed",
-            "personal_revision": personal_revision,
-        }),
+        MuxEvent::PersonalChanged { personal_revision, delta } => {
+            let mut event = json!({
+                "event": "personal-changed",
+                "personal_revision": personal_revision,
+            });
+            if let Some(delta) = delta {
+                event["delta"] = Value::clone(delta);
+            }
+            event
+        }
         MuxEvent::Conversation(event) => event.wire_json(),
         MuxEvent::CloudConversation(event) => event.wire_json(),
         MuxEvent::BookmarksChanged(change) => json!({

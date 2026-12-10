@@ -94,7 +94,7 @@ fn closing_a_spaces_last_workspace_deletes_the_space_in_the_same_commit() {
     assert!(
         events.try_iter().any(|event| matches!(
             event,
-            MuxEvent::PersonalChanged { personal_revision } if personal_revision > personal_before
+            MuxEvent::PersonalChanged { personal_revision, .. } if personal_revision > personal_before
         )),
         "clients hear the space go (personal-changed)"
     );

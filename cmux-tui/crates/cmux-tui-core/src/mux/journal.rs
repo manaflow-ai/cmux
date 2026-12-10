@@ -17,7 +17,7 @@ impl Mux {
         if let Ok(Some(personal_revision)) =
             self.read_registry_state(crate::state::room_emptied::take_cascaded_personal_revision)
         {
-            self.emit(MuxEvent::PersonalChanged { personal_revision });
+            self.emit_personal_changed(personal_revision);
         }
         // A terminal's first cwd report can precede its registration, and its
         // shell may then stay quiet. Each committed graph change is where such

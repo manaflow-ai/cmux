@@ -58,7 +58,7 @@ fn rooms_round_trip_over_the_wire() {
     let revision_after_create = revision(&mux);
     assert!(events.try_iter().any(|event| matches!(
         event,
-        MuxEvent::PersonalChanged { personal_revision } if personal_revision == revision_after_create
+        MuxEvent::PersonalChanged { personal_revision, .. } if personal_revision == revision_after_create
     )));
     // A retry with the same id and name changes nothing.
     let retried =

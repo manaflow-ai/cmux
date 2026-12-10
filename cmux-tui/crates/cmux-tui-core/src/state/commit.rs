@@ -122,7 +122,7 @@ impl Mux {
         if !commit.replayed {
             self.publish_resource_event();
             if let Some(personal_revision) = commit.personal_revision {
-                self.emit(MuxEvent::PersonalChanged { personal_revision });
+                self.emit_personal_changed(personal_revision);
             }
             if tree {
                 self.emit(MuxEvent::TreeChanged);

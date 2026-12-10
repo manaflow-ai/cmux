@@ -294,6 +294,7 @@ extension DaemonStore {
     public var supportsPersonalMixedOrder: Bool { identity?.supports(DaemonCapability.personalMixedOrder.rawValue) ?? false }
 
     func applyPersonal(_ state: PersonalState?) {
+        personalRefetch.base = state
         guard let state else {
             if personal.isLoaded { personal = PersonalStore() }
             if !profiles.isEmpty { profiles = [] }

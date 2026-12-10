@@ -16,6 +16,12 @@ struct PersonalRefetch {
     var inFlight = false
     /// Another personal change came during the fetch: one more fetch follows it.
     var again = false
+    /// The personal state the store applied last (a snapshot's, a refetch's or a delta's): the base a
+    /// `personal-changed` delta applies to.
+    var base: PersonalState?
+    /// No personal change waits for a refetch: a delta may apply now. While one waits, a refetch reply
+    /// older than the delta could land after it, so the delta refetches too.
+    var settled: Bool { pending == nil && !inFlight }
 
     /// A `personal-changed` at `sequence` was received.
     mutating func saw(_ sequence: UInt64) {

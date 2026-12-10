@@ -618,6 +618,9 @@ pub struct Mux {
     /// per-client memory; they never move the live shared focus, so other
     /// attached clients stay where they are.
     last_reported_focus: Mutex<Option<(PaneId, Option<usize>)>>,
+    /// The personal rows the last `personal-changed` stated, which the next
+    /// one's `delta` is taken against (`personal/delta.rs`).
+    personal_stated: Mutex<Option<personal::StatedPersonal>>,
     conversations: crate::conversation_store::ConversationHost,
     /// The Chief registry (chief_registry.rs), opened on first use.
     chiefs: crate::chief_registry::ChiefHost,

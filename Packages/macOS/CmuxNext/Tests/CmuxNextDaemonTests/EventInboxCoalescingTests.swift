@@ -37,8 +37,8 @@ import Testing
         let inbox = EventInbox()
         _ = inbox.append(DaemonEventEnvelope(sequence: 1, event: .treeChanged(transaction: nil)))
         _ = inbox.append(DaemonEventEnvelope(sequence: 2, event: .treeChanged(transaction: nil)))
-        _ = inbox.append(DaemonEventEnvelope(sequence: 3, event: .personalChanged))
-        _ = inbox.append(DaemonEventEnvelope(sequence: 4, event: .personalChanged))
+        _ = inbox.append(DaemonEventEnvelope(sequence: 3, event: .personalChanged(nil)))
+        _ = inbox.append(DaemonEventEnvelope(sequence: 4, event: .personalChanged(nil)))
         #expect(inbox.take().map(\.sequence) == [1, 2, 3, 4])
     }
 
