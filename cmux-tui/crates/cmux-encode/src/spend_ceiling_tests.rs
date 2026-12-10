@@ -167,7 +167,12 @@ fn a_step_up_that_underspends_goes_back_and_holds() {
     }
     assert!(seen.iter().all(|&c| c == Some(20)), "held at 20: {:?}", &seen[..8]);
     assert!(sessions <= 14, "{sessions} new sessions");
-    // A larger overshoot (the budget fell) still raises it, and slow frames do.
+    // A larger overshoot (the budget fell) still raises it, and slow frames do, each from a
+    // whole window of its own.
+    s.rebuilt();
+    for _ in 0..SETTLE {
+        s.observe(1, budget, false);
+    }
     let mut held = s.clone();
     window(&mut held, (budget as f64 * 1.4) as usize, budget, false);
     assert_eq!(held.ceiling(), Some(21));
