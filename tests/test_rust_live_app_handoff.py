@@ -128,7 +128,7 @@ class AppHandoffTests(unittest.TestCase):
         state_dir = str(self.tmp / "side app state")
         swapper = rust_live.Swapper(None, socket, env={"CMUX_TUI_STATE_DIR": "/caller/state"}, state=self.state)
         swapper.owner = lambda _cli, **_kwargs: app.status()
-        swapper.owner_takes_over = lambda: True
+        swapper.owner_takes_over = lambda _pid: True
         initial_pid = app.owner.pid
         initial = self.tmp / "rollback"
         initial.write_text(app.file.read_text())
