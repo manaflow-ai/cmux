@@ -241,7 +241,10 @@ def daemon_hops(since, path_prefix=""):
     """The host server's hops since `since` on paths starting with `path_prefix`, and whether a cmux-tui owns each."""
     hops = [h for h in hop_log() if h.get("t", 0) >= since - 2 and str(h.get("path", "")).startswith(path_prefix)
             and h.get("path") != "/healthz"]
-    return hops, bool(hops) and all([is_host_daemon(h.get("owner")) for h in hops])
+    # An owner the server could not read (null: the peer closed before the lookup, runs 19 and 20) proves nothing
+    # either way; every owner it did read must be the host's daemon, and at least one must be read.
+    known = [h for h in hops if h.get("owner")]
+    return hops, bool(known) and all([is_host_daemon(h.get("owner")) for h in known])
 
 
 def mac_listeners():
