@@ -5,7 +5,7 @@ import Testing
 
 /// Leo's screenshot of the Chief Settings card (2026-10-20): a Chief whose face is an emoji showed
 /// it small on a large grey disc, beside the header's full-size face. An emoji fills the card's
-/// disc with nothing behind it; letters stay a monogram on the disc.
+/// disc with nothing behind it; letters draw the header's monogram.
 @MainActor @Suite struct HomeChiefSettingsAvatarFaceTests {
     static func view() -> HomeChiefSettingsView {
         HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: AvatarOfflineChief())
@@ -21,13 +21,16 @@ import Testing
         #expect(button.layer?.backgroundColor == nil, "a grey disc behind the emoji")
     }
 
-    @Test func lettersStayAMonogramOnTheDisc() throws {
+    /// Lucas 2026-12-08: the card's BU was a flat disc beside the header's grey gradient BU.
+    @Test func lettersDrawTheHeadersMonogram() throws {
         let view = Self.view()
         view.setAvatar(picture: nil, text: "LL")
         let button = view.avatarButton
         #expect(!button.showsEmoji)
-        #expect(try #require(button.font).pointSize == TypeScale.heading)
-        #expect(button.layer?.backgroundColor != nil)
+        #expect(button.monogram == "LL")
+        #expect(button.image != nil, "the header's monogram image")
+        #expect(button.title.isEmpty)
+        #expect(button.layer?.backgroundColor == nil, "a theme disc behind the monogram's own disc")
     }
 
     @Test func aPictureHasNoDiscAndNoText() {

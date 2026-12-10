@@ -132,7 +132,8 @@ import Testing
         var place: Place
         var tree = false
         var selected = Selected.lead
-        /// The Leads group is closed: it draws its header, and its selected member if it has one.
+        /// The Leads group is closed: it draws its header alone, a selected member's row neither (its header then
+        /// stands for the selection), and a row created inside it is not drawn.
         var groupClosed = false
         var intent = true
         var newWorkspace = false
@@ -255,7 +256,13 @@ import Testing
 
         // The create, as + makes it: the new row listed and selected in one set.
         let before = sample(list, flipped: flipped)
-        if before.selected != (selected.map { [name(.workspace($0))] } ?? []) { failures.append("\(label): before the create the selection draws on \(before.selected)") }
+        // A closed Leads group hides its members: its header stands for a selection inside it.
+        func marked(_ id: WorkspaceID?) -> [String] {
+            guard let id else { return [] }
+            return [name(run.groupClosed && (members.contains(id) || (id == new && run.place == .inGroup)) ? .group(leads) : .workspace(id))]
+        }
+        let hidden = run.groupClosed && run.place == .inGroup
+        if before.selected != marked(selected) { failures.append("\(label): before the create the selection draws on \(before.selected)") }
         show({
             model.setSections(sections(new: run.placedLater ? .bottom : run.place, closed: run.groupClosed))
             model.activeWorkspaceID = new
@@ -265,10 +272,12 @@ import Testing
         trace("create", traced)
         check("\(label), create", before: before, frames: frames, applies: applies, after: created, skip: key,
               turn: run.placedLater ? 1 : nil, failures: &failures)
-        if created.rows[key]?.shown != true || (created.rows[key]?.alpha ?? 0) < 0.99 {
+        if hidden {
+            if created.rows[key] != nil { failures.append("\(label), create: the closed group draws the row created inside it") }
+        } else if created.rows[key]?.shown != true || (created.rows[key]?.alpha ?? 0) < 0.99 {
             failures.append("\(label), create: the new row is not drawn once settled (\(created.rows[key] ?? Piece()))")
         }
-        if created.selected != [name(key)] { failures.append("\(label), create: once settled the selection draws on \(created.selected)") }
+        if created.selected != marked(new) { failures.append("\(label), create: once settled the selection draws on \(created.selected)") }
         // The new row, once it shows, never goes away again and moves one way to its slot.
         if let end = created.rows[key], end.shown, !run.placedLater {
             let first = frames.firstIndex { $0.rows[key]?.shown == true }

@@ -125,7 +125,7 @@ thread_local! {
 
 /// A hold of [`ForkView`]'s `dropping`, or none when this thread holds it already.
 enum Held<'a> {
-    Shared(#[allow(dead_code)] std::sync::RwLockReadGuard<'a, ()>),
+    Shared(#[allow(dead_code)] crate::worker_lock::ReadHold<'a, ()>),
     Exclusive(#[allow(dead_code)] std::sync::RwLockWriteGuard<'a, ()>),
     Nested,
 }
@@ -188,7 +188,7 @@ impl ForkView {
         if HELD.with(|h| h.replace(true)) {
             return Held::Nested;
         }
-        Held::Shared(self.dropping.read().unwrap_or_else(|e| e.into_inner()))
+        Held::Shared(self.dropping.read_held())
     }
 
     /// `f` under `dropping` ([`Self::exclusive`]), run again while a fork it must write is still
@@ -244,7 +244,7 @@ impl ForkView {
         if self.dropping.write_would_wait() {
             super::log_sync::note(&NOTE_DROPPING_WAIT, "waits");
         }
-        Held::Exclusive(self.dropping.write().unwrap_or_else(|e| e.into_inner()))
+        Held::Exclusive(self.dropping.write_unless_slow().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// [`Self::exclusive`] if `dropping` is free now, else None: never waits. A writer that
