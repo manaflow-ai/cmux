@@ -355,7 +355,11 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          head="$(bash scripts/ci/gh_budget_wait.sh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feat-cmux-next" -q .object.sha)"
+          # The head is read over git, not REST: on 2026-12-09 12:26Z this step died on "API rate limit exceeded for
+          # installation" at the GET git/ref call (run 48300204324, job 148294980032) while the installation's REST budget
+          # was spent, so the head that landed during the build was never started. git ls-remote spends none of it.
+          head="$(git ls-remote "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" refs/heads/feat-cmux-next | awk 'NR == 1 { print $1 }' || true)"
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]] || head="$(bash scripts/ci/gh_budget_wait.sh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feat-cmux-next" -q .object.sha)"
           [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=next feat-cmux-next build::unreadable head: $head"; exit 1; }
           if [[ "$head" == "$SHA" ]]; then
             echo "feat-cmux-next is still at ${SHA:0:12}: no newer push to build"
