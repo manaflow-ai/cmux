@@ -443,7 +443,8 @@ def test_lint_is_one_required_job_and_os_matrix_only_runs_behavior_tests() -> No
     test_commands = "\n".join(str(step.get("run", "")) for step in test["steps"])
     gate_commands = "\n".join(str(step.get("run", "")) for step in gate["steps"])
 
-    assert lint["needs"] == "validate-inputs"
+    # ci-infra-overlay lays cmux-infra scripts/ci before lint reads it (RFD 0284).
+    assert sorted([lint["needs"]] if isinstance(lint["needs"], str) else lint["needs"]) == ["ci-infra-overlay", "validate-inputs"], lint["needs"]
     assert lint["name"] == "lint (${{ matrix.os }})"
     assert lint["strategy"]["fail-fast"] is False
     [row] = lint["strategy"]["matrix"]["include"]

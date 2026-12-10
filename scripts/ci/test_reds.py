@@ -307,6 +307,14 @@ BUN_FILE = re.compile(r"^(?:##\[group\]|::group::)?(\S+\.(?:test|spec)\.[cm]?[jt
 BUN_PACKAGE = re.compile(r"^(?:\./)*(?:\S*?/)?(?:webviews|web)/|^(?:\./)+")
 BUN_ABSOLUTE = re.compile(r"(?<![\w.])/[^\s'\"()]*?/(?:webviews|web)/")
 BUN_RUN = re.compile(r"^bun test v\d")
+# run-step-table.sh's note on a step it stops once a blocking step failed: a bun run in that step was cut short by
+# the table, not by the tests (pr pipeline / linux of manaflow-ai/cmux#76036, run 48442231927: overflow-memory-floor
+# failed and web-tests-affected's bun run was stopped mid-file; the judge read "printed no summary" as its own red).
+STEP_STOPPED = re.compile(r"^##\[notice\]step (\S+) stopped: blocking step (\S+) failed \(fail-fast\)")
+STEP_GROUP = re.compile(r"^##\[group\]([\w.-]+)$")  # a step table step's group; a bun file's group has a path
+# What killed a run that printed no summary, when its step said: a signal, the OOM killer, a shell's 128+N exit.
+RUN_KILLED = re.compile(r"\b(?:Killed|Segmentation fault|Bus error|Aborted|[Oo]ut of memory|oom[- ]kill\w*|"
+                        r"SIG(?:KILL|TERM|SEGV|ABRT|BUS|INT)|signal \d+|(?:exited|exit code|exit status) 1(?:3[4-9]|4[0-3]))\b")
 BUN_TEST = re.compile(r"^\((pass|fail)\) (.+?)(?: \[[0-9.]+m?s\])?$")
 # A stack frame of the failure: `at <anonymous> (/abs/webviews/test/x.test.ts:12:5)`.
 BUN_AT = re.compile(r"^\s*at .*?\(?(\S+\.[cm]?[jt]sx?):(\d+):\d+\)?$")
@@ -1192,6 +1200,10 @@ def _read_bun_step(lines: list[str], step: int, attempts: list, result: Result) 
     run_file = ""  # the file of the run that just ended, for run-webviews-tests.sh's retry
     added = None  # the diagnostic the last result line added, which its timeout note replaces
     pending = False  # an unhandled error whose block is being read: recorded when it ends
+    stop_note = None  # (step, blocker) of the newest fail-fast stop note, until its step's group opens
+    step_stop = None  # (step, blocker) when the step table step being read was stopped by fail-fast
+    run_stop = None  # step_stop when the open bun run started
+    killed = ""  # the newest line naming a signal, OOM or 128+N exit since the open run started
     mine: list[BunAttempt] = []
 
     def begin() -> BunAttempt:
@@ -1232,14 +1244,24 @@ def _read_bun_step(lines: list[str], step: int, attempts: list, result: Result) 
         recapped.clear()
 
     def end_run(why: str) -> None:
-        nonlocal open_run
-        if open_run:
-            result.truncated.append(f"a bun test run printed no ` N pass` / ` N fail` summary before {why}")
-        open_run = False
+        nonlocal open_run, killed
+        if open_run and run_stop is None:
+            cause = f" ({killed[:160]})" if killed else ""
+            result.truncated.append(f"a bun test run printed no ` N pass` / ` N fail` summary before {why}{cause}")
+        # A run the step table stopped once a blocking step failed is not cut short by its tests: that blocking step
+        # is the job's red and is judged by itself, so the run adds no truncated reason (STEP_STOPPED).
+        open_run, killed = False, ""
 
     for text in lines:
         if SWIFT_TEST_SUMMARY_FIXTURE.search(text):
             continue
+        if match := STEP_STOPPED.match(text):
+            stop_note = (match.group(1), match.group(2))
+        elif match := STEP_GROUP.match(text):
+            step_stop = stop_note if stop_note and stop_note[0] == match.group(1) else None
+            stop_note = None
+        elif open_run and RUN_KILLED.search(text):
+            killed = text.strip()
         if BUN_RUN.match(text) or text == WEB_RETRY:
             recap_failures()
         if BUN_RUN.match(text) or BUN_FILE.match(text) or text == WEB_RETRY or BUN_TEST.match(text) or \
@@ -1248,6 +1270,7 @@ def _read_bun_step(lines: list[str], step: int, attempts: list, result: Result) 
         if BUN_RUN.match(text):
             end_run("the next bun test run started")
             begin()
+            run_stop = step_stop
             open_run = result.ran = True  # a started run is tests, whatever the job is named
             kept = 0
         elif BUN_RECAP.match(text):
@@ -1497,6 +1520,13 @@ def parse_log(log: str | None, bun: bool = True) -> Result:
 # re-run (ci-failure-attribution.yml re-runs it once; cmuxterm-hq's next-autoland rerun_infra once a head).
 LOST_RUNNER = re.compile(r"lost communication with the server|The runner has received a shutdown signal|"
                          r"The hosted runner encountered an error")
+# The owned runner hook's own refusals while a job starts (hq#53221 at 8c147aef, 2026-12-10: seven non-required checks
+# red on `Initialize containers`: "the controller refused the job's lease: controller answered 503 ... try again", and
+# "no machine took the job within N s"). No step of the PR's ran: infra, a re-run, never its red.
+RUNNER_HOOK_START = re.compile(
+    r"cmux runner-hook: the controller refused the job's lease: controller answered 50[0-4]\b|"
+    r"cmux runner-hook: no machine took the job within \d+ s")
+RUNNER_HOOK_STEPS = re.compile(r"^(?:set up job|initialize containers)$", re.I)
 BLOB_NOT_FOUND = re.compile(r"\bBlobNotFound\b|The specified blob does not exist")
 
 # The same shutdown, seen from the log instead of an annotation. GitHub sends the job's process group SIGTERM and
@@ -1678,6 +1708,11 @@ def lost_runner(job, annotations=(), log=None):
         return why
     if why := checkout_infra(job, log):
         return why
+    if isinstance(log, str) and (hit := RUNNER_HOOK_START.search(log)):
+        failed = [str(step.get("name") or "") for step in (job or {}).get("steps") or []  # step-name: classify
+                  if isinstance(step, dict) and step.get("conclusion") == "failure"]
+        if failed and all(RUNNER_HOOK_STEPS.match(name.strip()) for name in failed):
+            return f"the runner hook could not start it: {hit.group(0)[:200]!r}"
     steps = [step for step in (job or {}).get("steps") or [] if isinstance(step, dict)]
     if any(step.get("conclusion") == "failure" for step in steps):
         return None

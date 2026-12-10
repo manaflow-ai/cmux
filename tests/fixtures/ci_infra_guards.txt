@@ -66,8 +66,10 @@ tests/test_ci_base_linux_failed_twice.py
 tests/test_ci_base_red_skip.py
 tests/test_ci_blacksmith_linux_failover.py
 tests/test_ci_blacksmith_linux_sizes.py
+tests/test_ci_build_result_pack_args.py
 tests/test_ci_branch_history_fetch.py
 tests/test_ci_browser_data_import_guard.sh
+tests/test_ci_build_result_reuse_by_tree.py
 tests/test_ci_bun_cache_warm.py
 tests/test_ci_cache_restore_receipt.py
 tests/test_ci_canonical_build_root.py
@@ -185,7 +187,6 @@ tests/test_ci_nightly_labels_reserved.py
 tests/test_ci_nightly_network_fetch_retry.py
 tests/test_ci_nightly_no_hosted_mac.py
 tests/test_ci_nightly_off_blacksmith.py
-tests/test_ci_nightly_tree_match_says_why.py
 tests/test_ci_nightly_tree_wait_follows_owner.py
 tests/test_ci_nightly_warm_checkout_mirror.sh
 tests/test_ci_no_bare_shallow_fetch.py
@@ -278,7 +279,6 @@ tests/test_ci_self_hosted_downloads_are_fresh.py
 tests/test_ci_session_label_routing.py
 tests/test_ci_settings_catalog_keys.py
 tests/test_ci_setup_bun_cache_layout.py
-tests/test_ci_shadow_digest_budget.py
 tests/test_ci_shadow_release_publisher.py
 tests/test_ci_shard1_background.py
 tests/test_ci_shed_superseded_runs.py
@@ -320,6 +320,7 @@ tests/test_ci_universal_release_settings.sh
 tests/test_ci_upload_artifact_retention.py
 tests/test_ci_visual_baseline.py
 tests/test_ci_vm_image_qcow2.py
+tests/test_ci_web_bundle_matrix_prepared.py
 tests/test_ci_web_bundles_compiler_cache.py
 tests/test_ci_web_test_verdict.py
 tests/test_ci_why.py
@@ -414,6 +415,7 @@ tests/test_download_run_artifact_retries.py
 tests/test_edge_feed.py
 tests/test_ensure_setup_node.py
 tests/test_fast_checks_concurrency.py
+tests/test_fast_gate_webviews_temp_keys.py
 tests/test_fast_tier_cargo_key.py
 tests/test_fetch_ghostty_zig_packages.sh
 tests/test_fetch_previous_nightly_dmgs.sh
@@ -444,7 +446,6 @@ tests/test_ios_appstore_upload_marker.py
 tests/test_ios_ci_profiles.py
 tests/test_ios_fast_verdict_seed.py
 tests/test_ios_gate_screen_diff.py
-tests/test_ios_beta_testflight.py
 tests/test_ios_internal_wait_handoff.py
 tests/test_ios_kit_step_inputs_cover_its_scripts.py
 tests/test_ios_screen_sharing_proof.py
@@ -670,7 +671,6 @@ tests/test_xcode_build_timeline.py
 tests/test_zig_free_step_lockfiles.py
 tests/test_zig_package_mirror.py
 tests/test_nightly_golden.py
-tests/test_nightly_step_script_paths.py
 tests/test_ci_routers_ratchet.py
 tests/test_ci_step_key_ignore.py
 tests/test_test_reds_go_timeout.py

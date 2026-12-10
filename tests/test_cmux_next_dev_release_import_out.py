@@ -32,8 +32,8 @@ SCRIPT = (ROOT / "scripts/cmux-next/check-cmux-scheme-compile.sh").read_text()
 DEV_STEP = "Compile the cmux NEXT DEV Release app"
 
 
-def is_dev_step(step) -> bool:
-    # The DEV run's step name carries its compile-cache receipt, "(warm compile cache)" and the like (#76621).
+def is_dev_step(step):
+    # #76621 appends the cache state, "(warm|seeded|cold compile cache)", to the name of the DEV compile step.
     name = step.get("name") or ""
     return name == DEV_STEP or name.startswith(DEV_STEP + " (")
 

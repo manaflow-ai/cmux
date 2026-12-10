@@ -365,7 +365,8 @@ exit 0
 
 class PreCheckoutGitInstall(unittest.TestCase):
     """ios-link-ffi-linux.yml installs git before its checkout, so not through apt-retry.sh: its own loop finishes a
-    dpkg run its 40 s bound cut before the retry, and every bound in the loop fits the step's timeout-minutes."""
+    dpkg run its 40 s bound cut before the retry, and every bound in the loop fits the step's timeout-minutes.
+    Since #77235 the job runs on plain cmux-linux, not as root in a container, so each call goes through `sudo -n`."""
 
     def test_the_retry_finishes_dpkg_and_both_tries_fit_the_step(self) -> None:
         text = (ROOT / ".github" / "workflows" / "ios-link-ffi-linux.yml").read_text(encoding="utf-8")
