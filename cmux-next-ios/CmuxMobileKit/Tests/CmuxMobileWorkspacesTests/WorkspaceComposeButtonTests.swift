@@ -75,6 +75,42 @@ import Testing
         #expect(ComposePillLabel.hidden > 0, "a view at opacity 0 leaves the render tree and joins the morph late")
     }
 
+    /// Aziz, 2026-12-10: with Open Recent open the panel filled the list up to the top bar, so no tap
+    /// could close it. It stops short of the top by a quarter of the room, at least 120 pt, on every
+    /// height (a small phone, a large one, the Duo's inner screen, a short landscape room).
+    @Test func theOpenPanelLeavesRoomToTapOut() {
+        for height: CGFloat in [400, 560, 640, 700, 760, 1100] {
+            let panel = WorkspaceComposeButton.maxPanelHeight(in: height)
+            let above = height - WorkspaceComposeButton.gap - panel
+            #expect(above >= WorkspaceComposeButton.tapOutMin, "\(height): \(above) pt above the panel")
+            #expect(above >= height * WorkspaceComposeButton.tapOutShare - 0.5, "\(height)")
+        }
+        // A room too short for both still shows the circle.
+        #expect(WorkspaceComposeButton.maxPanelHeight(in: 100) == WorkspaceComposeButton.size)
+    }
+
+    /// Past its tallest the panel scrolls with no indicator ("ideally no scroll knob"), and a row
+    /// opened in place scrolls up to show its choices.
+    @Test func thePanelScrollsWithNoKnob() throws {
+        let button = try Self.source("CmuxMobileWorkspaces/WorkspaceComposeButton.swift")
+        #expect(button.contains(".scrollIndicators(.hidden)"))
+        #expect(button.contains("reader.scrollTo(section, anchor: .top)"))
+        for section in ["agentChat", "agentWorkspace", "recent", "mac"] {
+            #expect(button.contains(".id(ComposeSection.\(section))"), "\(section)")
+        }
+    }
+
+    /// Open Folder… is Browse Folders…'s Go to Folder…, not a row of its own; the row stays only where
+    /// the Mac's folders can't be browsed, so a typed path is never out of reach.
+    @Test func openFolderLivesInBrowseFolders() throws {
+        let button = try Self.source("CmuxMobileWorkspaces/WorkspaceComposeButton.swift")
+        #expect(button.contains("if options.directories, !browsesFolders {"))
+        let browser = try Self.source("CmuxMobileWorkspaces/MacFolderBrowser.swift")
+        #expect(browser.contains("Button(\"Go to Folder…\""))
+        #expect(browser.contains(".accessibilityIdentifier(\"folders.goTo\")"))
+        #expect(browser.contains("path.append(folder.path)"))
+    }
+
     @Test func namesFoldersAndAgentsAsTheMenuDid() {
         #expect(WorkspaceComposeButton.folderName("~") == "Home")
         #expect(WorkspaceComposeButton.folderName("/Users/a/code/cmux") == "cmux")
