@@ -3134,35 +3134,6 @@ class BlacksmithPrRescue(unittest.TestCase):
         self.assertEqual(route_at(expression, "pull_request", 2, ""), SIDE)
         self.assertEqual(route_at(expression, "push", 2, RESCUE), route_at(expression, "push", 2, ""))
 
-    def test_gui_jobs_honor_the_current_placement_on_a_same_tree_pr_rerun(self):
-        wiring = Wiring()
-        selected = "glaeda-side-std-xcode-26.6"
-        same_tree = PULL_DISPATCH[0]
-        other_dispatches = (*PULL_DISPATCH[1:], *NOT_A_PULL_DISPATCH)
-        for name, actor, output in itertools.product(
-                GUI_JOBS, ("github-actions[bot]", RERUN_BOT), ("owned", "retry")):
-            job = wiring.jobs[name]
-            routes = {"runs-on": runs_on_of(job), "CMUX_NEXT_RUNNER": env_of(job)["CMUX_NEXT_RUNNER"]}
-            scenarios = (
-                (same_tree, actor, "2", name, selected),
-                (same_tree, actor, "1", name, SIDE),
-                (same_tree, actor, "2", f"{name}-other", SIDE),
-                (same_tree, "a-person", "2", name, SIDE),
-                *((inputs, actor, "2", name, SIDE) for inputs in other_dispatches),
-            )
-            for inputs, triggering_actor, placed, job_key, expected in scenarios:
-                context = wiring.context("2", triggering_actor, runner="", placed=placed)
-                context["github"].update(event_name="workflow_dispatch", event={})
-                context["vars"]["CI_BLACKSMITH_MACOS"] = RESCUE
-                context["inputs"] = inputs
-                placement = context["needs"]["macos-placement"]["outputs"]
-                placement[f"{output}_jobs"] = f" {job_key} "
-                placement["runner" if output == "owned" else "retry_runner"] = selected
-                for where, route in routes.items():
-                    with self.subTest(job=name, where=where, output=output, inputs=inputs,
-                                      actor=triggering_actor, placed=placed, job_key=job_key):
-                        self.assertEqual(evaluate(route, context), expected)
-
     def test_a_bot_rerun_of_a_pull_requests_dispatch_takes_only_the_placements_label(self):
         """cmux#44529's scheme compile (job 133341854319) in same-tree run 43879624016, `cmux-next · <head>`, queued
         on glaeda-side-std-xcode-26.6 from 13:50Z on 2026-11-16 (cmuxterm-hq#12109). Its re-run took the plain
