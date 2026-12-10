@@ -1,96 +1,139 @@
 public import CmuxNextActions
 public import CmuxNextDaemon
-public import CmuxNextLayout
 public import Foundation
 
 /// Each window's first workspace of a Space while its create runs on a remote computer (``RemoteSpaceCoordinator``'s
 /// ``RemoteSpaceCoordinator/firstWorkspaces``): made while the window showed none of the Space (entering it, the host's
 /// ready, a new workspace there), and the create can sit out a link drop and land after the reconnect. One act makes
-/// one workspace (R5-R7 in scripts/cmux-next/remote-space-ssh-live.py): the first plain new workspace asked for in that
+/// one workspace (R5-R8 in scripts/cmux-next/remote-space-ssh-live.py): the first plain new workspace asked for in that
 /// window meanwhile takes the one the window started itself (``take(of:window:stillShown:show:again:)``), and the host's
-/// ready waits for any of them (``ifFailed(of:window:then:)``). A record stays until the window lists its workspace
-/// (``claimsChanged(awaits:)``), its create failed, or a close cancelled it.
+/// ready waits for any of them (``ifFailed(of:window:then:)``).
+///
+/// A record's life cycle (``Phase``), each transition in one method:
+///
+///     starting(takeable) --take--> taken
+///     starting | taken --closed(key:)--> closing          a close pressed on its create; never taken after
+///     any --its create ends (ended)--> landing(id)          made, and its window still waits for it
+///                                    | gone               failed, closed, or made and listed (or its claim went)
+///     landing(id) --claimsChanged(awaits:)--> gone        the window lists it, or its claim went (a failure, a close,
+///                                                         a workspace closed on its host before this Mac listed it)
 @MainActor
 public final class FirstWorkspaces {
-    /// How a first workspace's create ended: its id, its failure, or a close that cancelled it before it started.
-    private enum End { case made(String), failed(ActionWorkFailure), closed }
+    /// How a first workspace's create ended, as its taker and the host's ready read it. `closed(byPress: true)`: a close
+    /// was pressed on it (``closed(key:)``), whatever the lane returned; false: its create was cancelled otherwise.
+    private enum End { case made(String), failed(ActionWorkFailure), closed(byPress: Bool) }
+
+    private enum Phase: Equatable {
+        /// Its create runs. `takeable`: the window started it itself (``start(space:windowID:on:start:)``); a person's or
+        /// a script's own new workspace (``create(of:window:on:_:)``) is theirs and only holds off the ready.
+        case starting(takeable: Bool)
+        /// A new workspace took it (``take(of:window:stillShown:show:again:)``): that act's result.
+        case taken
+        /// A close was pressed on it: nobody takes it; a new workspace in the window makes its own and replaces it.
+        case closing
+        /// Made; the window waits for the store to list it.
+        case landing(String)
+    }
 
     private struct Slot: Hashable {
         let space: ProfileID
-        let windowID: String
+        var windowID: String
     }
 
-    /// `takeable`: the window started it itself (``start(space:windowID:on:start:)``) and no new workspace took it yet. A
-    /// person's or a script's own new workspace (``create(of:window:on:_:)``) is theirs: it only holds off the ready.
     private struct Record {
-        let ended: Task<End, Never>
+        /// Its create's key (a window-started one; nil for a new workspace's own create, which no close names here).
+        let key: String?
         let run: UUID
-        var takeable: Bool
-        /// The workspace its create made while the window still waits for it (the store does not list it yet).
-        var landing: String?
+        let ended: Task<End, Never>
+        var phase: Phase
     }
 
     private var records: [Slot: Record] = [:]
+    /// Runs whose create a close was pressed on (``closed(key:)``), read once when they end.
+    private var pressedCloses: Set<UUID> = []
     /// Whether window `$1` still waits for workspace `$0` (`WindowManager.claims`, ``claimsChanged(awaits:)``).
     private var awaits: @MainActor (String, String) -> Bool = { _, _ in false }
 
     public init() {}
 
-    /// Starts the first workspace of `space` in window `windowID` (`start` claims it and returns its create): the window
-    /// entered the Space while it showed none, or its host came up for it. While one is on its way there, a second is
-    /// never started (the window left the Space and came back, or the host's ready came meanwhile).
-    public func start(space: ProfileID, windowID: String, on daemon: DaemonService, start: () -> () async throws -> String) {
-        guard records[Slot(space: space, windowID: windowID)] == nil else { return }
-        let create = kept(Slot(space: space, windowID: windowID), on: daemon, takeable: true, start())
+    /// Starts the first workspace of `space` in window `windowID` (`start(key)` claims a workspace of that key, or of its
+    /// own key for nil, and returns its create): the window entered the Space while it showed none, or its host came up
+    /// for it. While one is on its way there, a second is never started (the window left the Space and came back, or the
+    /// host's ready came meanwhile).
+    public func start(space: ProfileID, windowID: String, on daemon: DaemonService,
+                      start: (WorkspaceKey?) -> () async throws -> String) {
+        let slot = Slot(space: space, windowID: windowID)
+        guard records[slot] == nil else { return }
+        let key = daemon.isLocal ? nil : WorkspaceKey.generate()
+        let create = kept(slot, key: key?.rawValue, on: daemon, phase: .starting(takeable: true), start(key))
         Task { _ = try? await create() } // task-owner: the create's own deadlines bound it; a failure releases the window's claim
     }
 
     /// `create`, a new workspace of `space` in window `window` (nil `space`: the window shows one of it already), kept
     /// until it ends as that window's first workspace of the Space when it runs on a remote computer, unless one is on
-    /// its way there already. Never taken by a later new workspace: it is the asker's own.
+    /// its way there already (one a close was pressed on gives way to it).
     public func create(of space: ProfileID?, window: String?, on daemon: DaemonService?,
                        _ create: @escaping () async throws -> String) -> () async throws -> String {
-        guard let space, let window, let daemon, records[Slot(space: space, windowID: window)] == nil else { return create }
-        return kept(Slot(space: space, windowID: window), on: daemon, takeable: false, create)
+        guard let space, let window, let daemon else { return create }
+        let slot = Slot(space: space, windowID: window)
+        guard records[slot].map({ $0.phase == .closing }) ?? true else { return create }
+        return kept(slot, key: nil, on: daemon, phase: .starting(takeable: false), create)
     }
 
     /// The host's ready while a first workspace of `space` is on its way to window `windowID`: `then` (a re-check that
-    /// makes one) runs only if that create failed. One that was made is the Space's first (still arriving, or closed
-    /// by the person); one a close cancelled was the person's act. False when none is on its way.
+    /// makes one) runs only if that create failed. One that was made is the Space's first (still arriving, or closed by
+    /// the person); one a close cancelled was the person's act. False when none is on its way.
     public func ifFailed(of space: ProfileID, window windowID: String, then: @escaping @MainActor () -> Void) -> Bool {
         guard let first = records[Slot(space: space, windowID: windowID)] else { return false }
         Task { if case .failed = await first.ended.value { then() } } // task-owner: ends with that create (its own deadlines bound it)
         return true
     }
 
-    /// A plain new workspace in window `windowID` while `space` shows none there and the window's own first one is on
-    /// its way: that one, never a second. Only one new workspace takes it. Once it ends, while `stillShown()` (the window
-    /// still shows the Space), it `show`s it, or, if it failed, runs `again` (the new workspace itself) and answers its
-    /// failure. A failure after the window left the Space (its failed claim gave the window back its earlier Space) is
-    /// the answer itself: the act is never silent. Nil: none to take.
+    /// A plain new workspace in window `windowID` while `space` shows none there and the window's own first one is on its
+    /// way: that one, never a second (`starting(takeable: true)` -> `taken`). Once it ends: made, it `show`s it while
+    /// `stillShown()` (the window still shows the Space); a close pressed on it after the take was the person's own, so
+    /// nothing more. Else (it failed, was cancelled, or made a workspace `show` finds neither listed nor waited for) the
+    /// act makes its own: `again` (the new workspace itself, in the window and the Space it was asked for) runs, and the
+    /// take answers its first failure. Nil: none to take.
     public func take(of space: ProfileID, window windowID: String, stillShown: @escaping @MainActor () -> Bool,
-                     show: @escaping @MainActor (String) -> Void, again: @escaping @MainActor () -> [ActionWork]) -> ActionWork? {
+                     show: @escaping @MainActor (String) -> Bool, again: @escaping @MainActor () -> [ActionWork]) -> ActionWork? {
         let slot = Slot(space: space, windowID: windowID)
-        guard let first = records[slot], first.takeable else { return nil }
-        records[slot]?.takeable = false
+        guard let first = records[slot], first.phase == .starting(takeable: true) else { return nil }
+        records[slot]?.phase = .taken
         return Task { () -> ActionWorkFailure? in
             switch await first.ended.value {
-            case .made(let id): if stillShown() { show(id) }
-            case .failed(let failure):
-                guard stillShown() else { return failure }
+            case .closed(byPress: true): return nil
+            case .made(let id) where !stillShown() || show(id): return nil
+            case .made, .closed(byPress: false), .failed:
                 for work in again() { if let failure = await work.value { return failure } }
-            case .closed: break
+                return nil
             }
-            return nil
         }
     }
 
-    /// The windows' claims changed (`WindowManager.claims`; `awaits(id, window)` reads them): a record whose workspace
-    /// its window no longer waits for (the window lists it now, or its claim went with a failure or a close) goes, in
-    /// the same turn as that change.
+    /// A close was pressed on the create of key `key` (Cmd-W while it is on its way, `WorkspaceLanes.closeNewestCreate`):
+    /// its record becomes `closing`, so no new workspace takes it.
+    public func closed(key: String) {
+        guard let found = records.first(where: { $0.value.key == key }) else { return }
+        switch found.value.phase {
+        case .starting, .taken: records[found.key]?.phase = .closing; pressedCloses.insert(found.value.run)
+        case .closing, .landing: break
+        }
+    }
+
+    /// The windows' claims changed (`WindowManager.claims`; `awaits(id, window)` reads them): a `landing` record whose
+    /// workspace its window no longer waits for goes, in the same turn as that change.
     public func claimsChanged(awaits: @escaping @MainActor (String, String) -> Bool) {
         self.awaits = awaits
-        for (slot, record) in records { if let id = record.landing, !awaits(id, slot.windowID) { records[slot] = nil } }
+        for (slot, record) in records { if case .landing(let id) = record.phase, !awaits(id, slot.windowID) { records[slot] = nil } }
+    }
+
+    /// Window `old` took the id `new` (the launch window adopted its saved window's): its records go with it.
+    public func windowRenamed(from old: String, to new: String) {
+        for (slot, record) in records where slot.windowID == old {
+            records[slot] = nil
+            records[Slot(space: slot.space, windowID: new)] = record
+        }
     }
 
     /// Forgets `space`'s records (it was deleted or bound to This Mac).
@@ -98,20 +141,21 @@ public final class FirstWorkspaces {
         records = records.filter { $0.key.space != space }
     }
 
-    private func kept(_ slot: Slot, on daemon: DaemonService, takeable: Bool,
+    private func kept(_ slot: Slot, key: String?, on daemon: DaemonService, phase: Phase,
                       _ create: @escaping () async throws -> String) -> () async throws -> String {
         guard !daemon.isLocal else { return create }
         let run = UUID(), (ended, end) = AsyncStream<End>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        records[slot] = Record(ended: Task { for await made in ended { return made }; return .failed("new workspace") }, run: run, takeable: takeable) // task-owner: ends with the create
+        // task-owner: ends with the create.
+        records[slot] = Record(key: key, run: run, ended: Task { for await made in ended { return made }; return .failed("new workspace") }, phase: phase)
         return { [weak self] in
             var result = End.failed("new workspace")
-            defer { end.yield(result); end.finish(); self?.ended(slot, run, result) }
+            defer { end.yield(self?.ended(run, result) ?? result); end.finish() }
             do {
                 let id = try await create()
                 result = .made(id)
                 return id
             } catch is CancellationError {
-                result = .closed
+                result = .closed(byPress: false)
                 throw CancellationError()
             } catch {
                 result = .failed(ActionWorkFailure("new workspace", error))
@@ -120,10 +164,12 @@ public final class FirstWorkspaces {
         }
     }
 
-    /// Run `run`'s create ended: its record goes, unless it made a workspace its window still waits for (that stays
-    /// recorded until the window lists it, ``claimsChanged(awaits:)``).
-    private func ended(_ slot: Slot, _ run: UUID, _ result: End) {
-        guard records[slot]?.run == run else { return }
-        if case .made(let id) = result, awaits(id, slot.windowID) { records[slot]?.landing = id } else { records[slot] = nil }
+    /// Run `run`'s create ended with `raw`: what its taker and the ready read (a close pressed on it makes it
+    /// `closed(byPress: true)`), and its record becomes `landing` while its window waits for the workspace, else goes.
+    private func ended(_ run: UUID, _ raw: End) -> End {
+        let end: End = pressedCloses.remove(run) != nil ? .closed(byPress: true) : raw
+        guard let current = records.first(where: { $0.value.run == run })?.key else { return end } // replaced or forgotten
+        if case .made(let id) = end, awaits(id, current.windowID) { records[current]?.phase = .landing(id) } else { records[current] = nil }
+        return end
     }
 }

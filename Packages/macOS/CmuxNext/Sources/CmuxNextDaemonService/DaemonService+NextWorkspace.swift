@@ -7,6 +7,13 @@ extension DaemonService {
     /// not paused by the chat renderer recycle (memory pressure is the app's check: `MemoryPressureEvents.allowsWarming`).
     public var reservesWorkspace: Bool { connection != nil && store.isLoaded && !store.reservationPaused }
 
+    /// Waits until this daemon's store applied every event before now (a create's reply) and says whether it did
+    /// (``DaemonStore/appliedThrough(_:since:)``): false when the connection changed first.
+    public func settled() async -> Bool {
+        let epoch = store.connectionEpoch
+        return await store.appliedThrough(await connection?.eventSequence(), since: epoch)
+    }
+
     /// The check that this daemon's store has applied every event before now (a create's reply): a write barrier
     /// taken without waiting for it.
     public func settledCheck() async -> @MainActor () -> Bool {
