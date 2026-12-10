@@ -441,6 +441,10 @@ export function fieldGrowth(external: () => boolean): Plugin {
         if (from < 0 || Math.abs(to - from) < 0.5) return;
         // A value set from outside that shrinks the field (a send clearing it) is offered to the
         // transcript below, which may take it into the send's one motion; else it lands at once.
+        // Landed in the frame its edit draws because the page is busy: the transcript takes the room in
+        // this frame too, not on the dock's next resize a frame or two later (the rows over the field).
+        if (busy && full && !outside)
+          field.dispatchEvent(new CustomEvent(FIELD_GROWTH_LANDED_EVENT, { bubbles: true }));
         if (!moves && !(full && outside && to < from)) return;
         const capped = field.scrollHeight > field.clientHeight + 1;
         const reveal = capped || (running?.reveal ?? false);
