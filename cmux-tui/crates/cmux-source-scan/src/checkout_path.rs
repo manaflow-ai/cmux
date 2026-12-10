@@ -70,6 +70,8 @@ pub fn build_script_findings(source: &str) -> Result<Vec<usize>, String> {
 fn walk_build_script(tokens: TokenStream, out: &mut Vec<usize>) {
     for tree in tokens {
         match tree {
+            // A doc comment (`#[doc = "..."]`) describes generated text; it writes none.
+            TokenTree::Group(group) if is_doc(&group) => {}
             TokenTree::Group(group) => walk_build_script(group.stream(), out),
             TokenTree::Literal(lit) => {
                 let Ok(text) = syn::parse_str::<syn::LitStr>(&lit.to_string()) else { continue };
@@ -80,6 +82,11 @@ fn walk_build_script(tokens: TokenStream, out: &mut Vec<usize>) {
             _ => {}
         }
     }
+}
+
+/// Whether `group` is a doc attribute's body: `doc = "..."`.
+fn is_doc(group: &proc_macro2::Group) -> bool {
+    matches!(group.stream().into_iter().next(), Some(TokenTree::Ident(ident)) if ident == "doc")
 }
 
 /// Whether generated text `text` names a path the build script put in: see

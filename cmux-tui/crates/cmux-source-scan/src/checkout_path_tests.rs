@@ -26,6 +26,7 @@ fn d() -> &'static str { env!("CARGO_PKG_NAME") }
 #[test]
 fn a_build_script_that_writes_a_path_is_named() {
     let source = r##"
+/// Writes `include_str!("{name}")`: a doc, not a write.
 fn main() {
     let _ = writeln!(out, "#[path = {path:?}]\nmod {name};");
     let _ = writeln!(out, "pub const A: &str = include_str!({:?});", p.display().to_string());
@@ -40,7 +41,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", p.display());
 }
 "##;
-    assert_eq!(build_script_findings(source).unwrap(), vec![3, 4, 5, 6]);
+    assert_eq!(build_script_findings(source).unwrap(), vec![4, 5, 6, 7]);
 }
 
 #[test]
