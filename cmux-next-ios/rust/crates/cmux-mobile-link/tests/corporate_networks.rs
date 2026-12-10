@@ -255,3 +255,31 @@ async fn a_firewall_that_drops_wireguard_still_links_over_turn_tls() {
     );
     assert!(turn.stream_connections() >= 1, "TURN over TLS never opened");
 }
+
+/// A phone whose TURN allocation missed the dial (it offers no relayed
+/// address) behind a NAT no direct path crosses, as a carrier's: plain UDP
+/// between the two sides is lost both ways, and the Mac's UDP looks open, so
+/// it took no allocation either. Only the Mac's TURN over TLS can carry the
+/// tunnel, and the phone has no TURN server to take one of its own. The Mac
+/// takes it after 1.5 s (`SILENT_TUNNEL_ANSWER_NO_RELAYED`), not its 6 s, so
+/// the link is up within `WITHIN` of the dial's start (2026-12-10: 6.9 s on
+/// a phone in a moving car).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dial_with_no_relayed_address_links_soon_over_the_macs_turn_tls() {
+    const WITHIN: Duration = Duration::from_secs(4);
+    let turn = TestTurn::start().await;
+    let direct_lost: fn(&std::net::SocketAddr) -> bool =
+        |addr| !cmux_mobile_link::testing::is_test_relay(addr);
+    let phone = DialOptions { ice_servers: vec![turn.stun()], drop_udp_to: Some(direct_lost), ..options() };
+    let mac = DialOptions {
+        ice_servers: vec![turn.ice.clone()],
+        turn_tls_roots: Some(std::sync::Arc::clone(&turn.roots)),
+        drop_udp_to: Some(direct_lost),
+        ..options()
+    };
+    let run = link(phone, mac, &Egress::default()).await.expect("a link over the Mac's TURN over TLS");
+    eprintln!("no relayed address at the dial: {run:?}");
+    assert_eq!(run.mac, Some(LinkPath::TurnTls), "{run:?}");
+    assert!(turn.stream_connections() >= 1, "TURN over TLS never opened");
+    assert!(run.took < WITHIN, "linked after {:?}, not within {WITHIN:?}", run.took);
+}

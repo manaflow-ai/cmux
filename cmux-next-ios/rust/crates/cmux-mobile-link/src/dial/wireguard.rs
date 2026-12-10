@@ -2394,6 +2394,8 @@ fn start_tunnel(
     let (control_tx, control_rx) = mpsc::unbounded_channel();
     let (reach_tx, reach_rx) = mpsc::unbounded_channel();
     let (relayed, relayed_tls) = relayed_of(spec.turn.as_ref());
+    // Whether either side brought a TURN relayed address to the dial.
+    let any_relayed = !relayed.is_empty() || !spec.peer_relayed.is_empty();
     let turn_dead = spec.turn.as_ref().map(TurnCarrier::dead);
     let relay_shared = Arc::new(roam::RelayShared::default());
     let underlay = HybridUnderlay::new(
@@ -2448,9 +2450,11 @@ fn start_tunnel(
         relay: spec.relay,
         relay_shared,
     });
+    let silent_after = if spec.dialer { roam::SILENT_TUNNEL_DIALER } else { roam::SILENT_TUNNEL_ANSWER };
     session.escalate_when_silent(
         path_rx.clone(),
-        if spec.dialer { roam::SILENT_TUNNEL_DIALER } else { roam::SILENT_TUNNEL_ANSWER },
+        roam::silent_tunnel_first_wait(spec.dialer, any_relayed),
+        silent_after,
     );
     Ok(Tunnel { session, path: path_rx, peer, route })
 }
