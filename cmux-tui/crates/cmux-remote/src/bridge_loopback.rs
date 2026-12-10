@@ -125,7 +125,7 @@ impl Credit {
                 let mut available = self.available.lock().unwrap_or_else(PoisonError::into_inner);
                 if *available > 0 {
                     let taken = want.min(*available);
-                    *available -= taken;
+                    *available = available.saturating_sub(taken);
                     return taken;
                 }
             }
@@ -226,7 +226,9 @@ impl Splicer {
                         let upload = match decoded {
                             Ok(bytes) if bytes.len() <= FRAME_BYTES => {
                                 let queued = handle.queued.fetch_add(bytes.len(), Ordering::AcqRel);
-                                if queued + bytes.len() > RECEIVE_WINDOW + FRAME_BYTES {
+                                if queued.saturating_add(bytes.len())
+                                    > RECEIVE_WINDOW.saturating_add(FRAME_BYTES)
+                                {
                                     Upload::Fail("window-exceeded")
                                 } else {
                                     Upload::Data(Bytes::from(bytes))
