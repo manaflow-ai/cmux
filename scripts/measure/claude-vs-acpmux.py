@@ -40,6 +40,9 @@ Output: a Markdown table (median and p90 per arm and metric), one `CLAUDE-VS-ACP
 `scripts/bench/benches/claude_vs_acpmux.py` ingests it). Failed or incomplete cells always exit 1; `--guard` also
 fails when a guarded p50 is over its limit (GUARDS below).
 
+Fleet: use `scripts/measure/claude-vs-acpmux.sh` at a commit already merged into main or feat-cmux-next;
+the controller's reviewed measurement entry points are shell scripts. The Python CLI stays available locally.
+
   python3 scripts/measure/claude-vs-acpmux.py --runs 5
   python3 scripts/measure/claude-vs-acpmux.py --arms mcp --mcp-runs 8 --guard
   python3 scripts/measure/claude-vs-acpmux.py --arms mcp --mcp-command cmux-tui/target/debug/cmux-tui   # a build's
