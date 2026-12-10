@@ -56,7 +56,7 @@ jobs:
     with:
       name: cmux-rd-windows
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   host:
     name: Windows capture and encode selftest${{ github.event_name == 'pull_request' && ' (advisory)' || '' }}
