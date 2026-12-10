@@ -25,14 +25,14 @@ struct AgentPaneCloudSettingsActionTests {
         let model = AgentPaneModel(host: NoHost())
         var arguments: [[String: String]] = []
         model.onRunAction = { _, args in arguments.append(args); return .ran }
-        for section in ["projects", "connections", "machineSize", "cloud", "#/settings/developer", "../projects"] {
+        for section in ["projects", "connections", "machineSize", "cloud", "unknown"] {
             model.transport.gestures.record()
             let request = AgentPaneRequest(body: ["method": "action.run", "params": ["id": "openSettings", "section": section]])
             #expect(await model.respond(to: request)["ok"] as? Bool == true)
         }
         #expect(arguments.map { $0["route"] } == [
             "#/settings/projects", "#/settings/integrations", "#/settings/machines?focus=cloud.defaultMachineSize",
-            "#/settings/cloud", "#/settings/cloud", "#/settings/cloud",
+            "#/settings/cloud", "#/settings/cloud",
         ])
     }
 
@@ -41,22 +41,31 @@ struct AgentPaneCloudSettingsActionTests {
         let model = AgentPaneModel(host: NoHost())
         var routes: [String?] = []
         model.onRunAction = { _, args in routes.append(args["route"]); return .ran }
-        for (section, environment, team) in [
-            ("projects", "env_01JABC-x", "team-12"),
-            ("projects", "env?focus=x", "team-12"),
-            ("projects", "../cloud", "team&focus=x"),
-            ("cloud", "env_01JABC", "team-12"),
-            ("projects", String(repeating: "a", count: 129), ""),
+        for params in [
+            ["id": "openSettings", "section": "projects", "environment": "env_01JABC-x", "team": "team-12"],
+            ["id": "openSettings", "section": "projects", "team": "team-12"],
         ] {
             model.transport.gestures.record()
-            let request = AgentPaneRequest(body: ["method": "action.run", "params": [
-                "id": "openSettings", "section": section, "environment": environment, "team": team,
-            ]])
+            let request = AgentPaneRequest(body: ["method": "action.run", "params": params])
             #expect(await model.respond(to: request)["ok"] as? Bool == true)
         }
         #expect(routes == [
             "#/settings/projects?focus=env_01JABC-x&team=team-12", "#/settings/projects?team=team-12",
-            "#/settings/projects", "#/settings/cloud", "#/settings/projects",
         ])
+    }
+
+    @Test func rejectsAnUntrustedSettingsRoute() async {
+        let model = AgentPaneModel(host: NoHost())
+        var ran = false
+        model.onRunAction = { _, _ in ran = true; return .ran }
+        for params in [
+            ["id": "openSettings", "section": "#/settings/developer"],
+            ["id": "openSettings", "section": "projects", "team": "team&focus=x"],
+        ] {
+            model.transport.gestures.record()
+            let request = AgentPaneRequest(body: ["method": "action.run", "params": params])
+            #expect(await model.respond(to: request)["ok"] as? Bool == false)
+        }
+        #expect(!ran)
     }
 }
