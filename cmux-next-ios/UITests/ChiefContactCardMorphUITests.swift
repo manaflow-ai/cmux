@@ -95,6 +95,21 @@ final class ChiefContactCardMorphUITests: XCTestCase {
         attach(app, "\(step)-4-card-scrolled")
         app.swipeDown()
         pause(0.8)
+        // An edge swipe let go a quarter of the way: the pop is cancelled and the card's own bar stays
+        // (its Back), not the conversation's Teams and "…" over the card.
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        pause(1.2)
+        let stillCard = card.exists && card.isHittable
+        let cancelBack = app.navigationBars.firstMatch.buttons.element(boundBy: 0)
+        let cancelTeams = app.buttons["chief.teams"].exists && app.buttons["chief.teams"].isHittable
+        let cancelReading = "card=\(stillCard) back=\(cancelBack.exists ? cancelBack.label : "none") teams=\(cancelTeams)"
+        attach(app, "\(step)-4b-cancelled-swipe \(cancelReading)")
+        if stillCard {
+            XCTAssertFalse(cancelTeams, "\(step): a cancelled edge swipe left the conversation's bar over the card: \(cancelReading)")
+            XCTAssertTrue(cancelBack.exists && cancelBack.isHittable, "\(step): no Back after a cancelled edge swipe: \(cancelReading)")
+        }
     }
 
     @MainActor
