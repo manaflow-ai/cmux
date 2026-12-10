@@ -49,6 +49,25 @@ class CollectFloorGuard(unittest.TestCase):
         self.assertEqual(calls, [], "a search page was sent although the floor was already reached")
         self.assertIn("stopping: GraphQL quota near the floor", err)
 
+    def test_preflight_cost_does_not_predict_a_search_page(self):
+        # The 1-point preflight leaves 6 - 1 >= floor 5, but a search page costs 5 and would leave 1.
+        quota = {"remaining": 7}  # the preflight reports 6 left
+
+        def fake_graphql(query, variables):
+            cost = 5 if "search(" in query else 1
+            quota["remaining"] -= cost
+            rate = {"cost": cost, "remaining": quota["remaining"], "resetAt": "2026-01-01T00:00:00Z"}
+            return {**page(quota["remaining"], cost), "rateLimit": rate} if cost == 5 else {"rateLimit": rate}
+
+        with tempfile.TemporaryDirectory() as directory:
+            args = argparse.Namespace(
+                repo="manaflow-ai/cmux", since="2026-08-01", until="2026-08-02", window_days=2,
+                cache=str(Path(directory) / "cache.jsonl"), page=20, max_pages=5, floor=5, restart=False, command="collect",
+            )
+            with mock.patch.object(review_history, "graphql", fake_graphql), contextlib.redirect_stderr(io.StringIO()):
+                review_history.collect(args)
+        self.assertGreaterEqual(quota["remaining"], 5, "a search page took the quota below the floor")
+
 
 if __name__ == "__main__":
     unittest.main()
