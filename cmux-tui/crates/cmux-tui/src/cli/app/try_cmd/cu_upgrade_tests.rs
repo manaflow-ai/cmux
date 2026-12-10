@@ -171,6 +171,51 @@ fn computer_use_upgrade_swaps_the_helper_restages_and_restarts_the_worker() {
     assert_eq!(names, vec![HELPER_NAME.to_owned()], "no staging folder is left in the app");
 }
 
+/// `--from nightly` never puts an older helper over a newer one (2026-12-10, two fleet Macs: the
+/// channel lagged a fresh NIGHTLY install, the swap broke the app's seal and its `cmux` stalled in
+/// Gatekeeper). A named build still swaps.
+#[test]
+fn computer_use_upgrade_from_nightly_never_downgrades_the_helper() {
+    let (fixture, unpacked) = helper_fixture();
+    let signing = signing(unpacked, true);
+    let host = host(&[100, 200, 300]);
+    let installed = fixture
+        .app
+        .join(helper::LIBRARY)
+        .join(HELPER_NAME)
+        .join("Contents/MacOS")
+        .join(helper::EXECUTABLE);
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    fs::File::options().write(true).open(&installed).unwrap().set_modified(later).unwrap();
+    let receipt = cu_upgrade::upgrade_with(
+        &fixture.app,
+        &wanted(&fixture),
+        &fixture.store,
+        &signing,
+        &host,
+        false,
+        build(),
+    )
+    .unwrap();
+    assert_eq!(receipt["did"], "untouched", "{receipt}");
+    assert!(receipt["why"].as_str().unwrap().contains("never downgraded"), "{receipt}");
+    assert_eq!(helper_bytes(&fixture.app).as_deref(), Some(OLD_HELPER));
+    assert!(host.restaged.borrow().is_empty(), "nothing was restaged");
+    assert!(!fixture.store.root.join(RECEIPT).exists(), "no upgrade to undo");
+
+    let named = cu_upgrade::upgrade_with(
+        &fixture.app,
+        &wanted(&fixture),
+        &fixture.store,
+        &signing,
+        &host,
+        false,
+        json!({ "from": COMMIT, "commit": COMMIT }),
+    )
+    .unwrap();
+    assert_eq!(named["did"], "swapped", "a named build may go back: {named}");
+}
+
 /// `--undo` puts the helper from before back and restages it, once.
 #[test]
 fn computer_use_upgrade_undo_restores_the_helper_once() {
