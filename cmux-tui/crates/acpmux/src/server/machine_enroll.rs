@@ -382,11 +382,30 @@ async fn start_carrier(hub: &Arc<Hub>, carrier: Option<std::net::SocketAddr>) {
         if hub.hub_carrier_serve.lock_or_recover().is_some()
             && let Some(owners) = hub.config.read().await.lane_gh_carrier.clone()
         {
-            crate::cli::host_broker_forward::hold(
+            crate::host_broker_forward::hold(
                 &hub.scope,
                 &owners,
-                crate::cli::host_broker_forward::held_socket_path(),
+                crate::host_broker_forward::held_socket_path(),
             );
+        }
+        // Broker fallback: serve lane-gh's own `broker.sock` over this carrier while no
+        // one else does (`cli/host_broker_forward.rs`, `fallback`); on only on a broker client.
+        #[cfg(unix)]
+        if hub.hub_carrier_serve.lock_or_recover().is_some() {
+            let config = hub.config.read().await;
+            let configured = config.lane_gh_carrier.clone();
+            let enabled = config.lane_gh_fallback;
+            drop(config);
+            let slot = hub.hub_carrier.clone();
+            let owners: std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync> =
+                std::sync::Arc::new(move || {
+                    crate::host_broker_forward::fallback_owners(configured.as_deref(), &|| {
+                        slot.get()
+                            .map(|c| c.peers_serving(crate::hub_carrier::LANE_GH_BROKER_SERVICE))
+                            .unwrap_or_default()
+                    })
+                });
+            crate::host_broker_forward::start_fallback(&hub.scope, enabled, owners);
         }
     }
     // A joined machine whose build left the carrier out says so: the app's and the packages'

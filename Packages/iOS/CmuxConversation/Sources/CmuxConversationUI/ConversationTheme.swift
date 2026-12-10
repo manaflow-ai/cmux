@@ -527,10 +527,7 @@ enum ConversationTheme {
 func makeGlassView(cornerRadius: CGFloat, interactive: Bool = false, tint: UIColor? = nil, clipsContent: Bool = true) -> UIVisualEffectView {
     let view: UIVisualEffectView
     if #available(iOS 26.0, *) {
-        let effect = UIGlassEffect(style: .regular)
-        effect.isInteractive = interactive
-        effect.tintColor = tint
-        view = UIVisualEffectView(effect: effect)
+        view = UIVisualEffectView(effect: makeGlassEffect(interactive: interactive, tint: tint))
     } else {
         view = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
     }
@@ -542,6 +539,16 @@ func makeGlassView(cornerRadius: CGFloat, interactive: Bool = false, tint: UICol
         view.clipsToBounds = ConversationGlassClipping.clipsToBounds(liquidGlass: false, contentReachesCorners: clipsContent)
     }
     return view
+}
+
+/// `makeGlassView`'s regular glass: a field that drew its own surface puts it back with this.
+@available(iOS 26.0, *)
+@MainActor
+func makeGlassEffect(interactive: Bool, tint: UIColor? = nil) -> UIGlassEffect {
+    let effect = UIGlassEffect(style: .regular)
+    effect.isInteractive = interactive
+    effect.tintColor = tint
+    return effect
 }
 #endif
 
