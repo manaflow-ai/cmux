@@ -510,6 +510,14 @@ fn a_kept_list_is_reconciled_by_digests_across_a_real_restart() {
         .map(|id| read.get(id).or_else(|| by_id.get(id)).cloned().unwrap_or(Value::Null))
         .collect::<Vec<_>>();
     let (now, _, _, _) = PhoneLine::open(&fixture).list();
+    // Which fields a restart changes in a row nobody touched.
+    if let (Some(before), Some(after)) =
+        (kept.get(2), now.iter().find(|row| id(row) == id(&kept[2])))
+    {
+        let mut paths = Vec::new();
+        differing(before, after, String::new(), &mut paths);
+        eprintln!("LIST-RESTART-FIELDS | {} |", paths.join(" ; "));
+    }
     eprintln!(
         "LIST-RESTART | workspaces {} | rows that differ after a real restart {} (1 renamed) | digest reply {} bytes | rows reply {} bytes | whole list {} bytes |",
         now.len(),
@@ -523,4 +531,28 @@ fn a_kept_list_is_reconciled_by_digests_across_a_real_restart() {
         "the kept rows whose digest matched and the rows read are the daemon's list"
     );
     assert!(differ.contains(&id(&kept[1])), "the renamed row is read: {differ:?}");
+}
+
+/// The paths at which two JSON values differ, with both values (cut short).
+fn differing(before: &Value, after: &Value, path: String, out: &mut Vec<String>) {
+    match (before, after) {
+        (Value::Object(a), Value::Object(b)) => {
+            let keys = a.keys().chain(b.keys()).collect::<std::collections::BTreeSet<_>>();
+            for key in keys {
+                let (x, y) =
+                    (a.get(key).unwrap_or(&Value::Null), b.get(key).unwrap_or(&Value::Null));
+                differing(x, y, format!("{path}.{key}"), out);
+            }
+        }
+        (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
+            for (index, (x, y)) in a.iter().zip(b).enumerate() {
+                differing(x, y, format!("{path}[{index}]"), out);
+            }
+        }
+        _ if before != after => {
+            let cut = |value: &Value| value.to_string().chars().take(40).collect::<String>();
+            out.push(format!("{path}: {} -> {}", cut(before), cut(after)));
+        }
+        _ => {}
+    }
 }
