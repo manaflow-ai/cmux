@@ -19,6 +19,9 @@
 //!   Opt-in ([`saturated_hold_on`], off by default): past the cap with the host
 //!   saturated too, a create that is no person's, not forced, and that no peer took is
 //!   refused, naming where to start it ([`holds_saturated`]).
+//! - `lanes.max_live_lanes` of this machine, a light host's hard cap (lane-place's
+//!   `light_cap_why`): at or over it, a create no person asked for, that no peer took,
+//!   is refused ([`holds_light`]), `--force-admit` or not; the person's own start passes.
 //!   The registry is `FLEET_REGISTRY` when set,
 //!   else the first that exists of `~/.ssh/config.d/fleet-registry.json` (the
 //!   copy `reach --install` renders) and leo-workspace's own
@@ -33,7 +36,7 @@
 //! for a moment, keeps its last good copy; with none the cap is unknown, which
 //! is logged and admitted, and a `FLEET_REGISTRY` that is missing counts as one
 //! that cannot be read. `_meta.acpmux.forceAdmit` (`acpmux new --force-admit`)
-//! remains accepted for compatibility; floors and host caps never refuse a session. The one cap that refuses is an agent lane's fan-out cap (`lane_fanout.rs`), which `--force-admit` passes with a warning. `session/new` (with no adopt, or an adopt that may fork), `session/fork`,
+//! remains accepted for compatibility; floors and `max_lanes` never refuse a session. The caps that refuse are a light host's `lanes.max_live_lanes` (above), which `--force-admit` does not pass, and an agent lane's fan-out cap (`lane_fanout.rs`), which it passes with a warning. `session/new` (with no adopt, or an adopt that may fork), `session/fork`,
 //! the composer's aside (`_acpmux/ask`) and sub-session starts are checked; a
 //! send, a resume, a restart, an adopt that never forks, a side chat (`btw.rs`)
 //! and a handoff target never are. A Claude create while the sr2 model pool is short starts with a
@@ -204,6 +207,58 @@ fn saturated_refusal(
     super::subsession_guard::refusal(REASON, message, data)
 }
 
+/// A create at or over this host's `lanes.max_live_lanes`, the one registry count that
+/// refuses (a light host): lane-place's `light_cap_why` in leo-workspace, here too, so a
+/// direct `acpmux new` on a light host is held as a placed lane is. 2026-12-08: a direct
+/// create on the light Mac started a lane at 17 live against its hard cap of 8, as only
+/// lane-place read the cap. Detector: `admission_tests.rs`
+/// `a_light_host_refuses_a_lane_at_its_hard_cap`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LightCap {
+    pub live: usize,
+    pub max: u64,
+    /// `lanes.max_live_lanes_why`: why the registry keeps the host light.
+    pub why: Option<String>,
+}
+
+/// `machine`'s `lanes.max_live_lanes` in `registry` and its `max_live_lanes_why`;
+/// `None`: no hard cap (lane-place's `light_cap_why` reads the same keys).
+pub(crate) fn max_live_lanes(registry: &Value, machine: &str) -> Option<(u64, Option<String>)> {
+    let lanes = registry.get("machines")?.get(machine)?.get("lanes")?;
+    let max = lanes.get("max_live_lanes").and_then(Value::as_u64)?;
+    let why = lanes.get("max_live_lanes_why").and_then(Value::as_str).map(str::to_owned);
+    Some((max, why))
+}
+
+/// Whether the hard cap refuses this create: it is no person's own start, and no peer
+/// or filler's room took it. `--force-admit` does not pass it, as lane-place's explicit
+/// host overrides do not; a send, a resume and an adopt that never forks are never
+/// admitted at all (module docs).
+pub(crate) fn holds_light(ask: &Ask<'_>, moved: bool) -> bool {
+    !ask.person && !moved
+}
+
+/// The refusal of [`holds_light`]: the count, the cap, why the host is light, where to
+/// start instead, and the override.
+fn light_refusal(cap: &LightCap, local: bool, suggested: Option<&str>) -> RpcError {
+    let host = if local { super::start_gate::host_label() } else { "this machine" };
+    let why = cap.why.as_deref().filter(|_| local).unwrap_or("its registry entry keeps it light");
+    let next = match suggested {
+        Some(peer) => format!(
+            "Next: start it on {peer} (`acpmux new --machine {peer}`), or `--machine auto`."
+        ),
+        None => {
+            "Next: start it with `acpmux new --machine auto`, or here once its lanes finish.".into()
+        }
+    };
+    let message = format!(
+        "new session refused: {host} has {} live sessions, at or over its hard cap lanes.max_live_lanes {} (a light host: {why}); no new lane starts here until its lanes finish. {next} Override: the person's own start passes, or raise lanes.max_live_lanes in the fleet registry.",
+        cap.live, cap.max
+    );
+    let data = json!({"live": cap.live, "maxLiveLanes": cap.max, "suggestedHost": suggested});
+    super::subsession_guard::refusal(REASON, message, data)
+}
+
 /// What the checks read, so a test can give its own.
 pub(crate) struct Inputs<'a> {
     pub flag: Option<&'a Path>,
@@ -225,6 +280,8 @@ pub(crate) struct Verdict {
     /// where a warm spare is asked for (`admission_scale_up::wants_warm_spare`).
     pub last_slot: Option<OverCap>,
     pub uncapped: Option<String>,
+    /// At or over the hard cap `lanes.max_live_lanes`, which refuses ([`holds_light`]).
+    pub light: Option<LightCap>,
 }
 
 /// The verdict for `inputs`.
@@ -233,9 +290,17 @@ pub(crate) fn check(inputs: &Inputs<'_>) -> Verdict {
         .flag
         .filter(|f| f.try_exists().unwrap_or(true))
         .map(|flag| UnderFloor { flag: flag.to_path_buf() });
+    // The hard cap is read whether or not `max_lanes` is set: a light host may set only it.
+    let light = inputs
+        .registry
+        .zip(inputs.machine)
+        .and_then(|(registry, machine)| max_live_lanes(registry, machine))
+        .filter(|(max, _)| inputs.live as u64 >= *max)
+        .map(|(max, why)| LightCap { live: inputs.live, max, why });
     let uncapped = |why: String| Verdict {
         under_floor: under_floor.clone(),
         uncapped: Some(why),
+        light: light.clone(),
         ..Verdict::default()
     };
     let Some(registry) = inputs.registry else {
@@ -261,7 +326,7 @@ pub(crate) fn check(inputs: &Inputs<'_>) -> Verdict {
     };
     let over = (inputs.live as u64 >= max).then(at);
     let last_slot = (over.is_none() && inputs.live as u64 + 1 >= max).then(at);
-    Verdict { under_floor, over, last_slot, uncapped: None }
+    Verdict { under_floor, over, last_slot, uncapped: None, light }
 }
 
 /// `machine`'s `lanes.max_lanes` in `registry`, at most 1 with one lane per machine
@@ -640,10 +705,11 @@ impl Hub {
             &here.health,
             crate::placement::disk_floor(registry.as_deref(), &here.name),
         );
+        // At the hard cap a create that may move is moved, as one over `max_lanes` is.
         let reason = super::admission_redirect::considered(
             &ask,
-            verdict.uncapped.is_none(),
-            verdict.over.is_some(),
+            verdict.uncapped.is_none() || verdict.light.is_some(),
+            verdict.over.is_some() || verdict.light.is_some(),
             busy,
             low_disk,
         );
@@ -654,6 +720,7 @@ impl Hub {
         });
         let mut peers = (reason.is_some()
             || verdict.over.is_some()
+            || verdict.light.is_some()
             || (warm_spare && verdict.last_slot.is_some()))
         .then(|| self.peer_verdict(registry.as_deref()));
         let peer_room = peers
@@ -740,8 +807,14 @@ impl Hub {
             );
             admitted.freed = Some((filler.clone(), reason));
         } else if let (Some(reason), Some(peers)) = (reason, &peers) {
-            let live = verdict.over.as_ref().map_or(0, |o| o.live);
-            let max = verdict.over.as_ref().map(|o| o.max);
+            let live = verdict
+                .over
+                .as_ref()
+                .map(|o| o.live)
+                .or(verdict.light.as_ref().map(|l| l.live))
+                .unwrap_or(0);
+            let max =
+                verdict.over.as_ref().map(|o| o.max).or(verdict.light.as_ref().map(|l| l.max));
             admitted.placed = super::admission_redirect::pick(peers, reason, live, max);
             // A placed one is logged by its create once it started there, or failed.
             if admitted.placed.is_none() {
@@ -778,6 +851,24 @@ impl Hub {
             // a peer's or a Web caller) starts here as before.
             let reason = super::admission_redirect::Reason::OverCap;
             super::admission_redirect::log("local_not_asked", reason, None, Some(ask.who));
+        }
+        // At a light host's hard cap (`lanes.max_live_lanes`), a create nobody here asked for in
+        // person starts nowhere here: it went to a peer above, or it is refused (`holds_light`).
+        if let Some(light) = verdict.light.as_ref()
+            && holds_light(&ask, admitted.placed.is_some() || admitted.freed.is_some())
+        {
+            let suggested = peers
+                .as_ref()
+                .filter(|_| ask.peers)
+                .filter(|p| super::admission_scale_up::room_elsewhere(p).is_some())
+                .and_then(|p| p.get("pick").and_then(Value::as_str).map(str::to_owned));
+            tracing::warn!(
+                caller = ask.who,
+                live = light.live,
+                max = light.max,
+                "session/new refused: at the hard cap lanes.max_live_lanes"
+            );
+            return Err(light_refusal(light, ask.local, suggested.as_deref()));
         }
         // Opted in, past its cap and saturated (the host-budget verdict, not a count alone), a
         // create nobody here asked for in person starts nowhere here: it went to a peer above,

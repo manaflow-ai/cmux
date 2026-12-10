@@ -542,3 +542,67 @@ fn an_idle_session_whose_lane_failed_holds_no_lane() {
     assert!(!lane_failed(&asking));
     assert!(!idle_dead_lane(SessionStatus::Ready, || lane_failed(&asking)));
 }
+
+/// A light host's `lanes.max_live_lanes` refuses a lane at or over it, as lane-place's
+/// `light_cap_why` does; `max_lanes` beside it still only warns. 2026-12-08: a direct
+/// `acpmux new` on the light Mac started a lane at 17 live against its hard cap of 8.
+#[test]
+fn a_light_host_refuses_a_lane_at_its_hard_cap() {
+    let r = json!({
+        "machines": {
+            "light": {"lanes": {"max_lanes": 12, "max_live_lanes": 8,
+                                "max_live_lanes_why": "agents, no CI; light"}},
+            "only-hard": {"lanes": {"max_live_lanes": 2}},
+            "roomy": {"lanes": {"max_lanes": 12}},
+        },
+    });
+    let source = Path::new("/r/fleet-registry.json");
+    let at = |machine: &str, live| {
+        check(&Inputs {
+            flag: None,
+            registry: Some(&r),
+            unreadable: false,
+            source,
+            machine: Some(machine),
+            live,
+        })
+    };
+    assert_eq!(at("light", 7).light, None, "under the hard cap");
+    let full = at("light", 8).light.expect("at the hard cap");
+    assert_eq!((full.live, full.max), (8, 8));
+    assert_eq!(full.why.as_deref(), Some("agents, no CI; light"));
+    assert_eq!(at("light", 17).light.map(|l| l.live), Some(17), "over it");
+    assert_eq!(at("light", 17).over, None, "max_lanes 12 not reached: no warning");
+    // A host with only the hard cap is capped by it, with no max_lanes.
+    let only = at("only-hard", 2);
+    assert!(only.light.is_some() && only.uncapped.is_some(), "{only:?}");
+    assert_eq!(at("roomy", 40).light, None, "no max_live_lanes: no hard cap");
+    assert_eq!(max_live_lanes(&r, "nowhere"), None);
+    // Who passes: the person's own start, and one a peer or a filler's room took;
+    // `--force-admit` does not.
+    assert!(holds_light(&agent_ask(false, false), false));
+    assert!(holds_light(&agent_ask(false, true), false), "force does not pass a hard cap");
+    assert!(!holds_light(&agent_ask(true, false), false), "the person's own start passes");
+    assert!(!holds_light(&agent_ask(false, false), true), "moved to a peer");
+}
+
+/// The refusal names the count, the cap, why the host is light, where to start instead and
+/// the override; a Web caller learns no host or registry reason.
+#[test]
+fn the_light_cap_refusal_names_the_next_step() {
+    let cap = LightCap { live: 17, max: 8, why: Some("agents, no CI; light".into()) };
+    let e = light_refusal(&cap, true, Some("peer-3"));
+    let text = e.message.clone();
+    assert!(text.contains("17 live sessions"), "{text}");
+    assert!(text.contains("hard cap lanes.max_live_lanes 8"), "{text}");
+    assert!(text.contains("a light host: agents, no CI; light"), "{text}");
+    assert!(text.contains("acpmux new --machine peer-3"), "{text}");
+    assert!(text.contains("Override: the person's own start passes"), "{text}");
+    let data = e.data.clone().unwrap();
+    assert_eq!(data["reason"], json!(REASON));
+    assert_eq!(data["maxLiveLanes"], json!(8));
+    let web = light_refusal(&cap, false, None).message;
+    assert!(web.starts_with("new session refused: this machine has 17"), "{web}");
+    assert!(!web.contains("agents, no CI"), "{web}");
+    assert!(web.contains("--machine auto"), "{web}");
+}
