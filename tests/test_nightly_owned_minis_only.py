@@ -504,6 +504,9 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
 
     def test_claim_gate_first_then_claim_and_clean_workdir_before_any_secret(self) -> None:
         for name in EXCLUSIVE_PUBLISHERS:
+            if name == REPUBLISH_ON_NIGHTLY_LINUX:
+                # It runs on the one-job JIT VM on every route (#75351): no Mac to claim, so no claim gate.
+                continue
             with self.subTest(job=name):
                 job_steps = steps(name)
                 gate = job_steps[0]
