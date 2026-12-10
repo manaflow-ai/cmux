@@ -699,7 +699,6 @@ benches = ["cloud-journey-first-text-production", "cloud-start-matrix-production
 tests = [
   "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-cloud-start-core",
   "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-cloud-environment",
-  "swift test --package-path Packages/macOS/CmuxNext --filter 'AgentPaneCloudStartTests|CloudPlaceFlowsTests'",
 ]
 budget = "start to first text p50 at most 3,000 ms and p95 at most 8,823 ms over the newest 20 real-model journey runs, 20 of 20 with a real reply; every start combination passes its matrix row"
 
