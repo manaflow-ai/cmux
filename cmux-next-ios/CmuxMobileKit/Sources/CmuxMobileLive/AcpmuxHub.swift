@@ -1833,12 +1833,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     }
 
     public func races() async throws -> [AgentModelRace] {
-        let reply = try await call("_acpmux/race/list", ["parent": .string(sessionID)])
+        let reply = try await raceCall("_acpmux/race/list", ["parent": .string(sessionID)])
         return try AcpmuxRecords.decode([AgentModelRace].self, reply["races"] ?? .array([]))
     }
 
     public func startRace(prompt: String, candidates: [AgentRaceTarget], reviewer: AgentRaceTarget) async throws -> AgentModelRace {
-        let reply = try await call("_acpmux/race/start", [
+        let reply = try await raceCall("_acpmux/race/start", [
             "parent": .string(sessionID), "prompt": .string(prompt),
             "candidates": try AcpmuxRecords.convert(candidates, to: JSONValue.self),
             "reviewer": try AcpmuxRecords.convert(reviewer, to: JSONValue.self)
@@ -1847,8 +1847,45 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     }
 
     public func cancelRace(_ id: String) async throws -> AgentModelRace {
-        let reply = try await call("_acpmux/race/cancel", ["parent": .string(sessionID), "raceId": .string(id)])
+        let reply = try await raceCall("_acpmux/race/cancel", ["parent": .string(sessionID), "raceId": .string(id)])
         return try AcpmuxRecords.decode(AgentModelRace.self, reply)
+    }
+
+    /// Readiness, list recovery, and the reply share one budget. Mutations use a single send.
+    nonisolated static let raceOperationTimeout: Duration = .seconds(30)
+
+    private func raceCall(_ method: String, _ params: [String: JSONValue]) async throws -> JSONValue {
+        let offline = LinkError(code: "offline", message: "Not connected to the Mac")
+        guard let hub else {
+            throw AgentFeatureUnavailable(Self.message(offline, macName: summary.macName))
+        }
+        do {
+            let clock = hub.steadyClock
+            return try await LinkDeadline.run(
+                timeout: Self.raceOperationTimeout,
+                clock: clock,
+                timeoutError: LinkError(code: "timeout", message: "no reply to \(method)"),
+                operation: { @MainActor in
+                    if !hub.isReady, hub.connection == nil { hub.onDown?() }
+                    if !hub.isReady {
+                        let ready = await hub.waitUntilReady(
+                            timeout: max(hub.readyGrace, LiveWorkspaceCreationBackend.agentsWait), clock: clock)
+                        try Task.checkCancellation()
+                        guard ready else { throw offline }
+                    }
+                    if method == "_acpmux/race/list" {
+                        return try await hub.request(method, .object(params))
+                    }
+                    return try await hub.requestOnce(method, .object(params), timeout: Self.raceOperationTimeout)
+                }
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as AcpmuxConnection.RPCError {
+            throw AgentFeatureUnavailable(error.message)
+        } catch {
+            throw AgentFeatureUnavailable(Self.message(error, macName: summary.macName))
+        }
     }
 
     public func raceEvents() -> AsyncStream<AgentRaceEvent> { hub?.raceEvents(parent: sessionID) ?? AsyncStream { $0.finish() } }

@@ -153,6 +153,66 @@ import Testing
         }
     }
 
+    @Test func listRecoversOnceWhenItsChannelCloses() async throws {
+        let hub = AcpmuxHub()
+        let source = Self.parentSource(hub)
+        let calls = Requests()
+        let (sent, notice) = AsyncStream<Void>.makeStream()
+        let first = try await Self.mac(calls, drop: ["_acpmux/race/list"]) { _ in notice.yield(()) }
+            .openChannel(service: "acpmux", args: [:])
+        let replacement = try await Self.mac(calls).openChannel(service: "acpmux", args: [:])
+        await hub.bind(first)
+        try #require(hub.isReady)
+        hub.onStall = { [weak hub] in await hub?.bind(replacement) }
+
+        let list = Task { try await source.races() }
+        defer { list.cancel() }
+        var requests = sent.makeAsyncIterator()
+        _ = await requests.next()
+        await first.close(code: "eof", reason: "test channel closed")
+
+        let races = try await list.value
+        #expect(races.map(\.id) == ["race-a"])
+        #expect(calls.raceMethods == ["_acpmux/race/list", "_acpmux/race/list"])
+        await hub.bind(nil)
+    }
+
+    @Test func startTimesOutWithoutSendingAgainOrRecoveringTheChannel() async throws {
+        let hub = AcpmuxHub()
+        let clock = LinkTestClock()
+        defer { clock.stop() }
+        hub.steadyClock = clock
+        let source = Self.parentSource(hub)
+        let calls = Requests()
+        let (sent, notice) = AsyncStream<Void>.makeStream()
+        let mac = Self.mac(calls, drop: ["_acpmux/race/start"]) { _ in notice.yield(()) }
+        await hub.bind(try await mac.openChannel(service: "acpmux", args: [:]))
+        let original = try #require(hub.connection)
+        hub.onStall = { Issue.record("a race mutation tried to recover the channel") }
+
+        let start = Task {
+            let target = AgentRaceTarget(harness: "codex", model: "model-a")
+            return try await source.startRace(prompt: "verify the task", candidates: [target, target], reviewer: target)
+        }
+        defer { start.cancel() }
+        var requests = sent.makeAsyncIterator()
+        _ = await requests.next()
+        clock.advance(by: AcpmuxSessionSource.raceOperationTimeout)
+
+        await #expect(throws: AgentFeatureUnavailable.self) { try await start.value }
+        let races = try await source.races()
+        #expect(races.map(\.id) == ["race-a"])
+        #expect(calls.raceMethods == ["_acpmux/race/start", "_acpmux/race/list"])
+        #expect(hub.connection === original)
+        await hub.bind(nil)
+    }
+
+    private static func parentSource(_ hub: AcpmuxHub) -> AcpmuxSessionSource {
+        let summary = AgentSessionSummary(id: "parent-a", name: "Parent", harness: "codex", agentName: "Codex",
+                                         cwd: "/repo", workspaceTitle: "w", macName: "Mac")
+        return hub.source(sessionID: "parent-a", summary: summary)
+    }
+
     private static func isRefresh(_ event: AgentRaceEvent?) -> Bool {
         if case .refresh? = event { true } else { false }
     }
@@ -195,13 +255,22 @@ import Testing
 
         func append(_ request: JSONValue) { lock.withLock { calls.append(request) } }
         var all: [JSONValue] { lock.withLock { calls } }
+        var raceMethods: [String] {
+            all.compactMap { $0["method"]?.stringValue }.filter { $0.hasPrefix("_acpmux/race/") }
+        }
     }
 
-    private nonisolated static func mac(_ requests: Requests? = nil) -> MockMacLink {
+    private nonisolated static func mac(
+        _ requests: Requests? = nil, drop: Set<String> = [], onDrop: @escaping @Sendable (String) -> Void = { _ in }
+    ) -> MockMacLink {
         MockMacLink { _, data in
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let method = object["method"] as? String else { return [] }
             if let request = try? JSONDecoder().decode(JSONValue.self, from: data) { requests?.append(request) }
+            if drop.contains(method) {
+                onDrop(method)
+                return []
+            }
             let id = object["id"].map { "\($0)" } ?? "null"
             func reply(_ result: String) -> Data {
                 Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8)
