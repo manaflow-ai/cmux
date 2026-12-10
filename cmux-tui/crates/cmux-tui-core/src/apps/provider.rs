@@ -83,6 +83,10 @@ pub const FAMILIES: &[&str] = &[
     // holds the calendar permission; the daemon has none. Not `calendar.*`,
     // the Cloud's Google Calendar ops.
     "system_calendar",
+    // Short visual effects the Mac app plays for an extension (`effect.sparks` at a terminal's
+    // cursor, `effect.shake` of the front window; EffectAppOps): rate-limited there, nothing under
+    // Reduce Motion, no layer or timer left once one ends.
+    "effect",
 ];
 
 /// Ops that wait for the user (a file panel) get the long deadline.

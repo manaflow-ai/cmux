@@ -186,6 +186,41 @@ fn rollback_keeps_an_earlier_bundle() {
 }
 
 #[test]
+fn replaying_an_earlier_bundle_after_a_newer_one_never_overwrites() {
+    let pair = key_pair();
+    let scratch = Scratch::new();
+    let mut p1 = payload("fix-1", vec![file("app.js", b"v1")]);
+    p1["issued_at"] = json!(NOW - 20);
+    let b1 = verify(&envelope(&pair, &p1), &trust(&pair), "acpmux", BASE, NOW).unwrap();
+    let mut p2 = payload("fix-2", vec![file("app.js", b"v2")]);
+    p2["issued_at"] = json!(NOW - 10);
+    let b2 = verify(&envelope(&pair, &p2), &trust(&pair), "acpmux", BASE, NOW).unwrap();
+    assert_eq!(
+        apply(&b1, &scratch.root(), &scratch.state(), &mut || Ok(())).unwrap(),
+        Outcome::Applied { id: "fix-1".into(), files: 1 }
+    );
+    assert_eq!(
+        apply(&b2, &scratch.root(), &scratch.state(), &mut || Ok(())).unwrap(),
+        Outcome::Applied { id: "fix-2".into(), files: 1 }
+    );
+    // Replaying fix-1 must not roll back app.js from v2 to v1.
+    let replayed = apply(&b1, &scratch.root(), &scratch.state(), &mut || panic!("no probe"));
+    assert!(
+        matches!(replayed, Ok(Outcome::AlreadyApplied { .. }) | Err(_)),
+        "expected refusal or AlreadyApplied, got {replayed:?}"
+    );
+    assert_eq!(read(&scratch.root().join("app.js")).unwrap(), b"v2");
+
+    // An unseen older bundle (lower issued_at on the same base) must also be refused.
+    let mut p0 = payload("fix-0", vec![file("app.js", b"v0")]);
+    p0["issued_at"] = json!(NOW - 30);
+    let b0 = verify(&envelope(&pair, &p0), &trust(&pair), "acpmux", BASE, NOW).unwrap();
+    let older = apply(&b0, &scratch.root(), &scratch.state(), &mut || panic!("no probe"));
+    assert!(older.is_err(), "expected older bundle to be refused, got {older:?}");
+    assert_eq!(read(&scratch.root().join("app.js")).unwrap(), b"v2");
+}
+
+#[test]
 fn refuses_other_targets_builds_expiry_and_hashes() {
     let pair = key_pair();
     let keys = trust(&pair);
@@ -246,4 +281,38 @@ fn command_probe_passes_fails_and_times_out() {
     assert!(err.contains("did not pass within"), "{err}");
     assert!(started.elapsed() < Duration::from_secs(3));
     assert!(command_probe(&[], HEALTH_BOUND).is_err());
+}
+
+#[test]
+fn apply_reused_id_on_new_base_applies_and_dangling_applied_symlink_fails_closed() {
+    let pair = key_pair();
+    let scratch = Scratch::new();
+    std::fs::create_dir_all(scratch.root().join("web")).unwrap();
+    let b1 = bundle(&pair, "fix-1", vec![file("web/app.js", b"v1")]);
+    assert_eq!(
+        apply(&b1, &scratch.root(), &scratch.state(), &mut || Ok(())).unwrap(),
+        Outcome::Applied { id: "fix-1".into(), files: 1 }
+    );
+    // A new base commit with the same bundle id ("fix-1") must apply rather than skip as AlreadyApplied.
+    let base2 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let mut p2 = payload("fix-1", vec![file("web/app.js", b"v2")]);
+    p2["base"] = json!(base2);
+    let b2 = verify(&envelope(&pair, &p2), &trust(&pair), "acpmux", base2, NOW).unwrap();
+    assert_eq!(
+        apply(&b2, &scratch.root(), &scratch.state(), &mut || Ok(())).unwrap(),
+        Outcome::Applied { id: "fix-1".into(), files: 1 }
+    );
+    assert_eq!(read(&scratch.root().join("web/app.js")).as_deref(), Some(b"v2".as_slice()));
+
+    #[cfg(unix)]
+    {
+        let scratch2 = Scratch::new();
+        std::fs::create_dir_all(scratch2.state()).unwrap();
+        std::os::unix::fs::symlink(
+            scratch2.state().join("missing-target.json"),
+            scratch2.state().join("applied.json"),
+        )
+        .unwrap();
+        assert!(apply(&b1, &scratch2.root(), &scratch2.state(), &mut || Ok(())).is_err());
+    }
 }

@@ -71,7 +71,7 @@ const SWITCHES: &[&str] = &[
     "--yes",
 ];
 /// Options that take a value, as acpmux spells them (`--to` is ours: acpmux's `--machine`).
-const VALUED: &[&str] = &["--to", "--cwd", "--from"];
+const VALUED: &[&str] = &["--to", "--cwd", "--from", "--via"];
 /// Other spellings that mean one of the options above.
 const SPELLINGS: &[(&str, &str)] = &[
     ("--machine", "--to"),
@@ -141,6 +141,8 @@ OPTIONS
   --carry-changes         Take a checkout's uncommitted changes along
   --cwd PATH              Run the sessions in this folder there; no worktree is made
   --dry-run               Say where each session would go and change nothing
+  --via handoff|app       For --to cloud|here: the store handoff (`cmux chat move`), or
+                          the app's move; default: the setting cloud.moveViaHandoff
   --timings               Add how long each step took to the answer
   --json                  Print one JSON result
 
@@ -155,6 +157,16 @@ EXAMPLES
   cmux move my-chat --from build-box --to here
 "
     )
+}
+
+/// Whether `flag` is one of the move verbs' value-less switches once `command` names the verb.
+/// The global scan reads an unknown `--flag` as taking the next word, so
+/// `cmux move S --to cloud --timings --json` handed `--json` to `--timings` and was refused
+/// "unknown option --json" (a NIGHTLY, 2026-12-03), while `--json --timings` ran.
+pub(super) fn own_switch(command: &[String], flag: &str) -> bool {
+    verb_of(command).is_some()
+        && !flag.contains('=')
+        && canonical(flag).is_some_and(|option| SWITCHES.contains(&option))
 }
 
 /// The verb's name when `command` runs it: `move …`, or `agent move …`.
@@ -190,6 +202,10 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         timings: request.options.iter().any(|option| option == "--timings"),
         yes: request.options.iter().any(|option| option == "--yes"),
     };
+    // Cloud v2 first: the app verbs agent_move_cloud routes `--to cloud|here` through went with Cloud v1 (#76577).
+    if let Some(code) = super::agent_move_v2::run_if_routed(&global, &ask) {
+        return Some(code);
+    }
     if let Some(code) = super::agent_move_cloud::run_if_routed(&global, &ask) {
         return Some(code);
     }
@@ -234,12 +250,28 @@ fn acpmux_words(request: MoveRequest) -> Vec<String> {
     }
     // `--timings` is this verb's: acpmux's move times nothing itself.
     words.extend(
-        request.options.into_iter().filter(|option| option != "--timings" && option != "--yes"),
+        without_via(request.options)
+            .into_iter()
+            .filter(|option| option != "--timings" && option != "--yes"),
     );
     // run_acp parses the final JSON value, but acpmux otherwise defaults to a
     // human report with no JSON to return to this command.
     words.push("--json".to_owned());
     words
+}
+
+/// `options` without `--via VALUE`: the verb's own, acpmux has no such option.
+fn without_via(options: Vec<String>) -> Vec<String> {
+    let mut kept = Vec::with_capacity(options.len());
+    let mut options = options.into_iter();
+    while let Some(option) = options.next() {
+        if option == "--via" {
+            options.next();
+        } else {
+            kept.push(option);
+        }
+    }
+    kept
 }
 
 /// The option `word` means: an exact spelling, another spelling of it, or a

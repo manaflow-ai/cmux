@@ -49,6 +49,8 @@ mod codex_full_access_pending;
 mod cursor_requests;
 #[path = "hub_integration/drafts.rs"]
 mod drafts;
+#[path = "hub_integration/elicitation_requests.rs"]
+mod elicitation_requests;
 #[path = "hub_integration/full_access_guards.rs"]
 mod full_access_guards;
 #[path = "hub_integration/held_queue.rs"]
@@ -84,8 +86,6 @@ mod prompt_approval;
 mod prompt_attribution;
 #[path = "hub_integration/prompt_class.rs"]
 mod prompt_class;
-#[path = "hub_integration/prompt_coach.rs"]
-mod prompt_coach;
 #[path = "hub_integration/prompt_context.rs"]
 mod prompt_context;
 #[cfg(unix)]
@@ -812,7 +812,7 @@ async fn a_fork_keeps_a_model_picked_by_option_when_the_harness_reports_models_t
                 (c["params"]["configId"] == "model").then(|| c["params"]["value"].clone())
             }
         })
-        .last();
+        .next_back();
     assert_eq!(
         last_model,
         Some(json!("claude-haiku-5-5")),

@@ -22,8 +22,8 @@ import Testing
         var out: [Int: Set<CGFloat>] = [:]
         for row in list.displayed.rows {
             switch row.key {
-            // A header's frame reaches left over its rail (`railReach`, Lawrence 2026-10-23); its level's x is its members'.
-            case .group, .workspace: out[row.indentLevel, default: []].insert(list.frame(for: row).minX + list.railReach(for: row))
+            // A header shares its members' pill edge (Lawrence 2026-12-06): its level's x is its members'.
+            case .group, .workspace: out[row.indentLevel, default: []].insert(list.frame(for: row).minX)
             default: continue
             }
         }
@@ -76,14 +76,13 @@ import Testing
         let panesMember = try #require(list.displayed.row(for: .workspace(WorkspaceID("w-split-spring"))))
         #expect(list.frame(for: perfMember).minX == list.frame(for: panesMember).minX + list.indent.step,
                 "a subgroup's members step in one level from its parent's")
-        // A top-level header keeps its edge padding (`groupEdgePadding`, b5400e7e342), so the gap between the
-        // two headers can be less than one step; the subgroup's header is still right of its parent's.
+        // A header shares its members' pill edge, so the subgroup's header steps in one level from its parent's.
         #expect(list.frame(for: perfHeader).minX > list.frame(for: panesHeader).minX,
                 "a subgroup's header steps in: it can never read as a sibling")
-        #expect(list.frame(for: perfHeader).minX + list.railReach(for: perfHeader) == list.frame(for: perfMember).minX,
-                "a header sits at its members' x, its bar reaching left over their rail")
-        #expect(perf.frame.minX == list.frame(for: perfHeader).minX + SidebarStyle.groupRailInset,
-                "the subgroup's rail sits centred in its lane, just in from its header bar's left edge")
+        #expect(list.frame(for: perfHeader).minX == list.frame(for: perfMember).minX,
+                "a header sits at its members' x: one pill edge for the bar and the rows")
+        #expect(perf.frame.minX == list.frame(for: perfHeader).minX + SidebarStyle.groupRailOffset(),
+                "the subgroup's rail sits just in from its header bar's left edge")
         #expect(perf.level == 1 && panes.level == 0)
         #expect(SidebarGroupLine.opacity(level: 1) < SidebarGroupLine.opacity(level: 0), "a nested rail is fainter")
     }
@@ -170,7 +169,7 @@ import Testing
         #expect(!deepest.isEmpty)
         for row in deepest {
             let frame = list.frame(for: row)
-            #expect(frame.minX + list.railReach(for: row) == list.inset + CGFloat(cap) * list.indent.step, "\(row.key) draws at the cap")
+            #expect(frame.minX == list.inset + CGFloat(cap) * list.indent.step, "\(row.key) draws at the cap")
             #expect(frame.width >= list.indent.minimumLabelWidth - 1, "\(row.key) keeps \(frame.width) pt for its label")
         }
         Self.expectAligned(list, "narrow")

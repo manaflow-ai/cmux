@@ -12,6 +12,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 
 def load(name: str, rel: str):
@@ -150,7 +154,7 @@ class Submodules(unittest.TestCase):
         second = g(sub, "rev-parse", "HEAD")
         mirrors = root / "mirrors"
         mirrors.mkdir()
-        g(root, "clone", "-q", "--mirror", str(sub), str(mirrors / "ghostty-next.git"))
+        git_fixture_env.clone_repo(sub, mirrors / "ghostty-next.git", "--mirror", "-c", "protocol.file.allow=always")
 
         src = root / "src"
         init(src)

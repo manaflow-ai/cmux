@@ -19,4 +19,17 @@ import Testing
         #expect(WindowActivation.plan(.present, noActivate: true, testScreen: false, startsBehind: true)
             == WindowActivation.plan(.present, noActivate: true, testScreen: false))
     }
+
+    @Test func foregroundUpdateRelaunchActivatesOnPresentAndRaiseButNeverUnderNoActivateOrStayBehind() {
+        for intent: WindowActivation.Intent in [.present, .raise] {
+            #expect(WindowActivation.plan(intent, noActivate: false, testScreen: false, startsBehind: false, relaunchToFront: true)
+                == .init(order: .makeKeyAndOrderFront, activatesApp: true))
+            #expect(WindowActivation.plan(intent, noActivate: true, testScreen: false, startsBehind: false, relaunchToFront: true)
+                == WindowActivation.plan(intent, noActivate: true, testScreen: false))
+            #expect(WindowActivation.plan(intent, noActivate: false, testScreen: false, startsBehind: true, relaunchToFront: true)
+                == .init(order: .orderFront, activatesApp: false))
+        }
+        #expect(WindowActivation.plan(.presentBehind, noActivate: false, testScreen: false, startsBehind: false, relaunchToFront: true)
+            == .init(order: .orderBack, activatesApp: false))
+    }
 }

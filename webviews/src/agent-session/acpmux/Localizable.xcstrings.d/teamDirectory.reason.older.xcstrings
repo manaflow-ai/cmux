@@ -2,133 +2,133 @@
   "sourceLanguage" : "en",
   "strings" : {
     "teamDirectory.reason.older" : {
-      "comment" : "Agent pane: team directory with an older acpmux",
+      "comment" : "Agent pane: team directory when this Mac runs a cmux too old for it",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This Mac's acpmux predates the team directory."
+            "value" : "cmux on this Mac is too old for the team directory."
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "acpmux على هذا الـ Mac أقدم من دليل الفريق."
+            "value" : "إصدار cmux على هذا الـ Mac أقدم من أن يدعم دليل الفريق."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "acpmux na ovom Macu je stariji od imenika tima."
+            "value" : "cmux na ovom Macu je prestar za imenik tima."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Denne Macs acpmux er ældre end teamkataloget."
+            "value" : "cmux på denne Mac er for gammel til teamkataloget."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Das acpmux dieses Macs ist älter als das Teamverzeichnis."
+            "value" : "cmux auf diesem Mac ist zu alt für das Teamverzeichnis."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El acpmux de este Mac es anterior al directorio del equipo."
+            "value" : "cmux en este Mac es demasiado antiguo para el directorio del equipo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "L'acpmux de ce Mac est antérieur à l'annuaire de l'équipe."
+            "value" : "cmux sur ce Mac est trop ancien pour l'annuaire de l'équipe."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "L'acpmux di questo Mac è precedente alla directory del team."
+            "value" : "cmux su questo Mac è troppo vecchio per la directory del team."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この Mac の acpmux はチームディレクトリより古いバージョンです。"
+            "value" : "この Mac の cmux は古いため、チームディレクトリを使えません。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "acpmux របស់ Mac នេះចាស់ជាងបញ្ជីក្រុម។"
+            "value" : "cmux នៅលើ Mac នេះចាស់ពេកសម្រាប់បញ្ជីក្រុម។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 Mac의 acpmux는 팀 디렉터리 이전 버전입니다."
+            "value" : "이 Mac의 cmux는 팀 디렉터리를 사용하기에 너무 오래된 버전입니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Denne Macens acpmux er eldre enn teamkatalogen."
+            "value" : "cmux på denne Macen er for gammel for teamkatalogen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "acpmux tego Maca jest starszy niż katalog zespołu."
+            "value" : "cmux na tym Macu jest zbyt stary, by obsłużyć katalog zespołu."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O acpmux deste Mac é anterior ao diretório da equipe."
+            "value" : "O cmux deste Mac é antigo demais para o diretório da equipe."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "acpmux этого Mac старше каталога команды."
+            "value" : "cmux на этом Mac слишком старый для каталога команды."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "acpmux ของ Mac เครื่องนี้เก่ากว่าไดเรกทอรีของทีม"
+            "value" : "cmux บน Mac เครื่องนี้เก่าเกินไปสำหรับไดเรกทอรีของทีม"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu Mac'in acpmux'u ekip dizininden eski."
+            "value" : "Bu Mac'teki cmux, ekip dizini için çok eski."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "acpmux цього Mac старіший за каталог команди."
+            "value" : "cmux на цьому Mac застарий для каталогу команди."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "acpmux của máy Mac này cũ hơn danh bạ nhóm."
+            "value" : "cmux trên máy Mac này quá cũ để dùng danh bạ nhóm."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此 Mac 的 acpmux 早于团队目录。"
+            "value" : "此 Mac 上的 cmux 版本过旧，无法使用团队目录。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此 Mac 的 acpmux 早於團隊目錄。"
+            "value" : "此 Mac 上的 cmux 版本過舊，無法使用團隊目錄。"
           }
         }
       }

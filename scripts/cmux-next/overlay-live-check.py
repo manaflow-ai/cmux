@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Live check: the overlay host panel stays above Chromium page windows, without reorder churn.
+"""Live check: overlays and Chromium pages stay in order without reorder churn, in-tree or in page windows.
 
   scripts/cmux-next/overlay-live-check.py --tag <tag> [--idle 10] [--out DIR]
 
 Launches the tagged app (no activation, automation socket), opens a Chromium
 tab on a local page, and reads `debug.layers` right after the load and again
-after --idle seconds: the overlay must be above every page window, the layers
-consistent, the reorder count flat while idle, and no child-window violation
-recorded. Also saves `debug.window_list` and a window snapshot. Fleet GUI host only.
+after --idle seconds. Also saves `debug.window_list` and a window snapshot. Fleet GUI host only.
 
---in-tree on checks in-tree pages instead (plans/cmux-next/in-tree-pages.md): no overlay panel and no page child
-window at all (placement inWindow), the page listed in page_views with widget_drawing 0, reorders and divider catcher
-updates flat while idle, no child-window violation. --in-tree off runs today's check with the switch off.
+The check follows the mode the app reports (`--in-tree`, default keep: the build's own, which is on unless the file
+or CMUX_IN_TREE_PAGES=0 turns it off; plans/cmux-next/in-tree-pages.md):
+- in-tree: no overlay panel and no page child window at all (placement inWindow), the page listed in page_views with
+  widget_drawing 0, reorders and divider catcher updates flat while idle, no child-window violation;
+- off (`--in-tree off`): the overlay panel above every page window, the layers consistent, the reorder count flat
+  while idle, and no child-window violation recorded.
 """
 import argparse, glob, http.server, json, os, plistlib, signal, socket, subprocess, sys, tempfile, threading, time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -22,7 +24,7 @@ parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_names  # noqa: E402
 import in_tree_mode  # noqa: E402
-in_tree_mode.add_argument(parser)
+in_tree_mode.add_arguments(parser)
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
 APP = next(iter(glob.glob(os.path.expanduser(

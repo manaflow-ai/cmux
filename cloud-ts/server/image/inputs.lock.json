@@ -1,0 +1,18 @@
+{
+  "$comment": "Every input of the v2 machine image. build.ts reads only this; a change here is a reviewed diff. The base is pinned by the snapshot id the provider resolved for the slug: a bake refuses to run when they differ, unless run with --update-lock.",
+  "base": {
+    "slug": "freestyle/ubuntu-sm",
+    "snapshotId": "sh-29b6fb8d33f745968ed665183696c6c4",
+    "kernel": "6.1.102",
+    "os": "Ubuntu 24.04.5 LTS"
+  },
+  "agent": {
+    "entry": "apps/machine/src/entry.ts",
+    "bunTarget": "bun-linux-x64"
+  },
+  "adapters": {
+    "@agentclientprotocol/claude-agent-acp": "0.114.0",
+    "@zed-industries/codex-acp": "0.16.0"
+  },
+  "warm": "claude:1"
+}

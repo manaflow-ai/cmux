@@ -20,21 +20,26 @@ public final class SidebarModel {
             access(keyPath: \.sections)
             return storedSections
         }
-        set {
-            // A group's indent comes only from the groups this list holds (`resolvingGroupDepths`).
-            let newValue = newValue.map { $0.resolvingGroupDepths() }
-            // An unchanged set is no structural change (an intent that edits nothing).
-            guard newValue != storedSections else { return }
-            if !isReprojecting { sourceSections = newValue; sourceRowPatches.removeAll(keepingCapacity: true) }
-            let paths = Self.groupPaths(in: newValue)
-            withMutation(keyPath: \.sections) {
-                storedSections = newValue
-                groupPaths = paths
-                sectionsRevision &+= 1
-                structureRevision = sectionsRevision
-            }
-            rowIndex = nil
+        set { store(newValue, change: nil) }
+    }
+
+    /// Stores `newValue` as a structural set. `change`: the set's differences from the stored sections when the
+    /// caller found them already (`reprojectSections`), so the rows are not read a second time.
+    private func store(_ newValue: [SidebarSection], change: RustSidebarSections.Pair?) {
+        // A group's indent comes only from the groups this list holds (`resolvingGroupDepths`).
+        let newValue = newValue.map { $0.resolvingGroupDepths() }
+        // An unchanged set is no structural change (an intent that edits nothing). Found by each section's changed
+        // window: a row that is a copy of the stored one is not compared field by field.
+        guard !(change ?? RustSidebarSections.Pair(from: storedSections, to: newValue)).isSame else { return }
+        if !isReprojecting { sourceSections = newValue; sourceRowPatches.removeAll(keepingCapacity: true) }
+        let paths = Self.groupPaths(in: newValue)
+        withMutation(keyPath: \.sections) {
+            storedSections = newValue
+            groupPaths = paths
+            sectionsRevision &+= 1
+            structureRevision = sectionsRevision
         }
+        rowIndex = nil
     }
     /// Rust-owned projection settings. The document remains the placement owner.
     public var sectionCustomization = SidebarProjectionCustomization.defaults {
@@ -95,7 +100,6 @@ public final class SidebarModel {
     @ObservationIgnored private var groupPaths: [GroupID: (section: Int, node: Int)] = [:]
     /// Told each group `setGroupCollapsed` folded or opened (the list splices that group's rows).
     @ObservationIgnored public var onGroupFolded: ((GroupID) -> Void)?
-
     /// Folds (`collapsed`) or opens group `id` at once, as view state (state-ownership-DESIGN.md): the one group in
     /// place, no structural set, then `onGroupFolded`, so it costs the group's rows. False when no listed group has `id`.
     @discardableResult
@@ -103,13 +107,11 @@ public final class SidebarModel {
         guard let (s, n) = groupPaths[id], case var .group(group) = storedSections[s].nodes[n] else { return false }
         guard group.isCollapsed != collapsed else { return true }
         group.isCollapsed = collapsed
-        revealedMembers[id] = nil
         storedSections[s].nodes[n] = .group(group)
         sectionsRevision &+= 1
         onGroupFolded?(id)
         return true
     }
-
     /// The section that lists group `id`, using the lookup prepared with the sections.
     func groupSection(_ id: GroupID) -> SidebarSection? {
         groupPaths[id].map { storedSections[$0.section] }
@@ -117,8 +119,7 @@ public final class SidebarModel {
     /// `sectionsRevision` at the user's last keyboard move (never a drop): the next structural set may scroll to the
     /// moved active row; nil, none waits. Others' changes never move the view (DESIGN.md scroll reveal, cx-ml98q).
     @ObservationIgnored public private(set) var userMoveRevision: UInt64?
-    /// Rows the selection left that keep drawing: a collapsed group's members, shown agent sessions (``keptStartedRows``).
-    @ObservationIgnored var revealedMembers: [GroupID: Set<WorkspaceID>] = [:]
+    /// Rows the selection left that keep drawing: shown agent sessions (``keptStartedRows``). A collapsed group keeps none.
     @ObservationIgnored var lookedStarted: Set<WorkspaceID> = []
     /// The user moved rows: the structural set that shows the move may reveal the active row.
     public func noteUserMove() {
@@ -186,9 +187,10 @@ public final class SidebarModel {
     /// workspace. The App derives it from the window state; the one
     /// highlight, stepping and numbering read it.
     ///
-    /// The focused workspace is always listed (sidebar-focused-visible): a
-    /// new workspace selection opens the collapsed sections that hide it
-    /// (`expandSections(hiding:)`), and the list scrolls it into view
+    /// The focused workspace is listed (sidebar-focused-visible) unless a
+    /// collapsed group holds it: a new workspace selection opens the
+    /// collapsed sections that hide it (`expandSections(hiding:)`), never a
+    /// collapsed group, and the list scrolls a row it draws into view
     /// (`ListViewportChange.settle`). Every selection path (a click, Cmd-P, a link,
     /// the CLI, an agent's focus, a new workspace) sets this one property.
     public var selectedItem: SidebarItem? {
@@ -212,9 +214,11 @@ public final class SidebarModel {
     public var profiles: [SidebarProfile] = []
     /// The profile this window shows.
     public var activeProfileID: ProfileKey?
-    /// The section layout to draw (plans/cmux-next/sidebar-sections.md):
-    /// the App fills it with the store's document plus pending intents.
-    public var layout: SidebarLayoutDocument = .defaults
+    /// The section layout to draw (plans/cmux-next/sidebar-sections.md): the App fills it with the store's document
+    /// plus pending intents. A whole read wakes on every document batch (its revision moves): read ``layoutRefs``.
+    public var layout: SidebarLayoutDocument = .defaults { didSet { layoutRefs.note(layout) } }
+    /// Whether `layout` holds an item of a ref, one observed cell per ref read (Chief, Home): a batch that places no such item wakes no reader.
+    @ObservationIgnored public let layoutRefs = SidebarLayoutRefs()
     /// References hidden from list rows after the document arranges machine and group items.
     @ObservationIgnored public var hiddenItemRefs: Set<LayoutItemRef> = []
     /// How layout items draw, by item id. Built-ins without an entry draw
@@ -289,7 +293,7 @@ public final class SidebarModel {
     public var settlesFinished = false
     /// `sidebar.showColors` (off: no workspace or group color) and `workspaceColors.indicatorStyle`.
     public var showsColors = true
-    public var colorIndicator: WorkspaceColorIndicatorStyle = .leftRail
+    public var colorIndicator: WorkspaceColorIndicatorStyle = .glass
     /// This Mac's rows carry its machine mark too (`sidebar.showLocalMachine`, off by default).
     public var showsLocalMachine = false
     /// What a collapsed group header shows beside its loading spinner (`sidebar.groupHeader.*`,
@@ -345,8 +349,8 @@ public final class SidebarModel {
     /// The machines a workspace row's chat can move to (its Move to… targets; none for a row that is no lone chat),
     /// from the App: a drag of that one row may drop on them, which moves the chat (`SidebarChatMove`).
     @ObservationIgnored public var chatMoveTargets: ((WorkspaceID) -> [MachineID])?
-    /// A workspace's pin state and Pin/Unpin Workspace from the App (a row's hover pin); `workspaceSetPinned` runs it in a named direction (a row drawn pinned only unpins).
-    @ObservationIgnored public var workspacePin: (isPinned: (WorkspaceID) -> Bool, toggle: (WorkspaceID) -> Void)?
+    /// A workspace's pin state (nil: a workspace the App does not have, a closed one) and Pin/Unpin Workspace from the App (a row's hover pin); `workspaceSetPinned` runs it in a named direction (a row drawn pinned only unpins).
+    @ObservationIgnored public var workspacePin: (isPinned: (WorkspaceID) -> Bool?, toggle: (WorkspaceID) -> Void)?
     @ObservationIgnored public var workspaceSetPinned: ((WorkspaceID, Bool) -> Void)?
     /// The sections another space shows (R99: the page beside the current
     /// one during a horizontal swipe). Read when a swipe reaches that page.
@@ -415,25 +419,16 @@ public final class SidebarModel {
         collapsedSections = Set((saved?.sidebarSections ?? []).filter(\.isCollapsed).map(\.id))
         awaitsDocument = saved?.drawsDocument == true && !documentShown
     }
-    /// The document's group sorts the last `setSections` arranged its groups in.
-    @ObservationIgnored private var arrangedSorts: [String: SidebarGroupSort] = [:]
-    /// The document's archived items the last `setSections` marked its rows by.
-    @ObservationIgnored private var arrangedArchived: Set<String> = []
-    /// The document's sections the last `setSections` arranged by: one added with no rows of its own (an app section
-    /// the daemon placed) changes no live row, so it makes the arrangement stale by itself.
-    @ObservationIgnored private var arrangedSectionIDs: [LayoutSectionID] = []
-    /// Settings are part of the projection cache key: a live cmux.json
-    /// reload must redraw even when the daemon document and live rows did not
-    /// change.
+    /// The document state the last `setSections` arranged by (sorts, archived, sections, band groups, pins inside groups).
+    @ObservationIgnored private var arrangedDoc: (sorts: [String: SidebarGroupSort], archived: Set<String>, sections: [LayoutSectionID], bandGroups: [SidebarDocProjection.Group], pinned: Set<String>) = ([:], [], [], [], [])
+    /// Settings are part of the projection cache key: a live cmux.json reload must redraw even when live rows match.
     @ObservationIgnored private var arrangedCustomization = SidebarProjectionCustomization.defaults
-    /// Whether the document lists the same sections, each group in the sort, and marks the rows archived, as the
-    /// sections were arranged: a section-only, sort-only or archive-only change (an app section placed, Archive
-    /// Workspaces Below archives the last rows) leaves the App's live rows as they were, so a pass that would skip
-    /// them sets them again when this is false.
+    /// Whether the document and settings match the last `setSections` arrangement (pins inside groups too: a Pin or Unpin may move no row).
     public var arrangementIsCurrent: Bool {
         let shown = docDrag?.document?.shown
-        return (shown?.groupSorts ?? [:]) == arrangedSorts && (shown?.archived ?? []) == arrangedArchived
-            && (shown?.layout.sections.map(\.id) ?? []) == arrangedSectionIDs
+        return (shown?.groupSorts ?? [:]) == arrangedDoc.sorts && (shown?.archived ?? []) == arrangedDoc.archived
+            && (shown?.layout.sections.map(\.id) ?? []) == arrangedDoc.sections && (shown?.bandGroups ?? []) == arrangedDoc.bandGroups
+            && (shown?.pinnedInGroup ?? []) == arrangedDoc.pinned
             && arrangedCustomization == sectionCustomization
     }
     /// The favicon at a page icon address, when the App has it (it fetches a missing one); link rows draw it. Set by
@@ -575,78 +570,50 @@ public final class SidebarModel {
         let projection = SidebarCustomizationPlanner.apply(projected, customization: sectionCustomization, selected: activeWorkspaceID)
         let shown = projection.sections
         selectionSpared = projection.selectionSpared
-        arrangedSorts = docDrag?.document?.shown?.groupSorts ?? [:]
-        arrangedArchived = docDrag?.document?.shown?.archived ?? []
-        arrangedSectionIDs = docDrag?.document?.shown?.layout.sections.map(\.id) ?? []
+        arrangedDoc = (docDrag?.document?.shown?.groupSorts ?? [:], docDrag?.document?.shown?.archived ?? [],
+                       docDrag?.document?.shown?.layout.sections.map(\.id) ?? [], docDrag?.document?.shown?.bandGroups ?? [], docDrag?.document?.shown?.pinnedInGroup ?? [])
         arrangedCustomization = sectionCustomization
         let next = holdingLaunchOrder(Self.folding(Self.hidingItems(hiddenItemRefs, in: shown), collapsedSections).map { $0.resolvingGroupDepths() })
-        if writesRowsInPlace(next) { return }
+        // How the set differs from the stored sections, found once (each section's changed window): the in-place row
+        // write, the loose-row rules and the store all read it, and none compares or hashes the rows again.
+        let from = sectionsRevision, pair = RustSidebarSections.Pair(from: storedSections, to: next) // one skeleton per set
+        if writesRowsInPlace(pair) { return }
         // A set that only adds one loose workspace row (Cmd-N's stand-in, a scripted create): the list splices that row
         // into the layout it shows (`rowInsertion`, SIDEBAR INSERT 2), no layout of every row.
-        let from = sectionsRevision
-        let added = filterText.isEmpty ? SidebarSection.looseInsertion(from: storedSections, to: next) : nil
+        let added = filterText.isEmpty ? SidebarSection.looseInsertion(pair) : nil
         // A set that only closes or moves one loose workspace row: the list takes it out (and puts it back) the same way.
-        let removal = splicesRemovals && filterText.isEmpty && added == nil ? looseRemoval(to: next) : nil
+        let removal = splicesRemovals && filterText.isEmpty && added == nil ? looseRemoval(pair) : nil
         // A set that adds and closes several loose rows (a batch of sessions started and ended, a row moved to another
         // computer's list): the list takes each out and splices each in the same way (cmuxterm-hq#13493).
-        let edits = splicesEdits && filterText.isEmpty && added == nil && removal == nil ? looseEdits(to: next) : nil
-        setDisplayedSections(next) // the setter skips an unchanged list
+        let edits = splicesEdits && filterText.isEmpty && added == nil && removal == nil ? looseEdits(pair) : nil
+        setDisplayedSections(next, change: pair) // the store skips an unchanged list
         rowEdits = edits.map { SidebarLooseEdits(from: from, to: sectionsRevision, content: contentRevision, sections: $0) }
-        rowInsertion = added.map { SidebarRowInsertion(from: from, to: sectionsRevision, content: contentRevision, section: storedSections[$0.section], node: $0.node) }
+        rowInsertion = added.map {
+            SidebarRowInsertion(from: from, to: sectionsRevision, content: contentRevision, section: storedSections[$0.section], node: $0.node,
+                                before: pair.old[$0.section])
+        }
         rowRemoval = removal.map { removal in
             let insertion = removal.insertion.map {
-                SidebarRowInsertion(from: from, to: sectionsRevision, content: contentRevision, section: $0.section, node: $0.node)
+                SidebarRowInsertion(from: from, to: sectionsRevision, content: contentRevision, section: $0.section, node: $0.node, before: $0.before)
             }
             return SidebarRowRemoval(from: from, to: sectionsRevision, content: contentRevision, section: removal.section,
-                                     node: removal.node, workspace: removal.workspace, insertion: insertion)
+                                     node: removal.node, workspace: removal.workspace, insertion: insertion, before: removal.before)
         }
     }
 
     /// Applies a derived display update without replacing the unfiltered
     /// document source used by a later settings re-projection.
-    func setDisplayedSections(_ next: [SidebarSection]) {
+    func setDisplayedSections(_ next: [SidebarSection], change: RustSidebarSections.Pair? = nil) {
         isReprojecting = true
         defer { isReprojecting = false }
-        sections = next
-    }
-
-    /// Whether `sections` list workspace `id` once (a scan that stops at a second listing; no index is built).
-    private static func listsOnce(_ id: WorkspaceID, in sections: [SidebarSection]) -> Bool {
-        var seen = 0
-        for section in sections {
-            for node in section.nodes {
-                switch node {
-                case let .workspace(ws): if ws.id == id { seen += 1 }
-                case let .group(group): seen += group.workspaces.lazy.filter { $0.id == id }.count
-                case .item: break
-                }
-                if seen > 1 { return false }
-            }
-        }
-        return seen == 1
-    }
-
-    /// The one loose workspace row `next` takes out of the stored sections, or moves, with nothing else changed: the
-    /// section the removal leaves, the row's old node index, its workspace, and for a move its section and node in
-    /// `next`. Nil for any other change, or for a workspace listed more than once (another listing would take its row).
-    private func looseRemoval(to next: [SidebarSection])
-        -> (section: SidebarSection, node: Int, workspace: SidebarWorkspace, insertion: (section: SidebarSection, node: Int)?)? {
-        let old = storedSections
-        if let gone = SidebarSection.looseRemoval(from: old, to: next), case let .workspace(ws) = old[gone.section].nodes[gone.node],
-           Self.listsOnce(ws.id, in: old) {
-            return (next[gone.section], gone.node, ws, nil)
-        }
-        guard let move = SidebarSection.looseMove(from: old, to: next),
-              case let .workspace(ws) = old[move.removal.section].nodes[move.removal.node],
-              Self.listsOnce(ws.id, in: old) else { return nil }
-        return (move.middle[move.removal.section], move.removal.node, ws, (next[move.insertion.section], move.insertion.node))
+        store(next, change: change)
     }
 
     /// The last structural set when it only added one loose workspace row (`setSections`); the list reads it at the
     /// reload that shows that set (its `to` is the current `sectionsRevision`).
     @ObservationIgnored public private(set) var rowInsertion: SidebarRowInsertion?
     /// The last structural set when it only closed or moved one loose workspace row (`setSections`), read as `rowInsertion`.
-    @ObservationIgnored public private(set) var rowRemoval: SidebarRowRemoval?
+    @ObservationIgnored public internal(set) var rowRemoval: SidebarRowRemoval?
     /// Off, a close or a move lays the list out in full as before the removal splice (a bench's before numbers).
     @ObservationIgnored var splicesRemovals = true
     /// The last structural set when it only added and closed loose workspace rows, several or across sections
@@ -655,44 +622,21 @@ public final class SidebarModel {
     /// Off, a batch of adds and closes lays the list out in full as before the batch splice (a bench's before numbers).
     @ObservationIgnored var splicesEdits = true
 
-    /// The loose rows `next` takes out of the stored sections and adds, per changed section, when nothing else changed
-    /// and each such workspace is listed once: taken out where it was listed, added where it was not, or both for a
-    /// move to another section. Nil for any other change. A walk of the changed sections' nodes and the row index.
-    private func looseEdits(to next: [SidebarSection]) -> [SidebarLooseEdits.Section]? {
-        let old = storedSections
-        guard let edits = SidebarSection.looseEdits(from: old, to: next) else { return nil }
-        var gone: Set<WorkspaceID> = [], added: Set<WorkspaceID> = []
-        var sections: [SidebarLooseEdits.Section] = []
-        for edit in edits {
-            var removed: [SidebarWorkspace] = []
-            for k in edit.removed {
-                guard case let .workspace(ws) = old[edit.section].nodes[k], listedPaths(of: ws.id).count == 1,
-                      gone.insert(ws.id).inserted else { return nil }
-                removed.append(ws)
-            }
-            for k in edit.inserted {
-                guard case let .workspace(ws) = next[edit.section].nodes[k], added.insert(ws.id).inserted else { return nil }
-            }
-            sections.append(SidebarLooseEdits.Section(section: next[edit.section], removedNodes: edit.removed, removed: removed,
-                                                    insertedNodes: edit.inserted))
-        }
-        // An added workspace is new to the list, or one this set takes out of its other place (a move).
-        for id in added where !gone.contains(id) { guard listedPaths(of: id).isEmpty else { return nil } }
-        return sections
-    }
-
     /// Writes `next` when it changes only listed rows' content, every row in its place (a create's stand-in row
     /// becoming its workspace's row, SIDEBAR INSERT): in place and told to `onRowsPatched`, as `patchWorkspaces` does,
     /// so the list lays out no row and the cost is the changed rows', never every row's. False, writing nothing, for a
     /// structural change, a filter, a row that moves (`movesRows`) or a workspace listed twice.
-    private func writesRowsInPlace(_ next: [SidebarSection]) -> Bool {
-        guard filterText.isEmpty, let changes = SidebarSection.rowContentChanges(from: storedSections, to: next) else { return false }
+    private func writesRowsInPlace(_ pair: RustSidebarSections.Pair) -> Bool {
+        let next = pair.new
+        guard filterText.isEmpty, let changes = SidebarSection.rowContentChanges(pair) else { return false }
         guard !changes.isEmpty else { return true } // nothing changed
         for change in changes {
             guard listedPaths(of: change.new.id).count == 1, !movesRows(from: change.old, to: change.new),
                   change.path.member == nil || !renamesSoleMember(at: change.path, to: change.new.title) else { return false }
         }
+        let before = contentRevision
         storedSections = next // the same rows in the same places: `rowIndex` and `groupPaths` hold
+        carryRowRemoval(from: before, in: storedSections)
         onRowsPatched?(changes.map(\.new))
         if onRowsPatchedWithPrevious != nil { onRowsPatchedWithPrevious?(changes.map { (before: $0.old, after: $0.new) }) }
         return true
@@ -737,7 +681,9 @@ public final class SidebarModel {
             patched.append(row)
             if onRowsPatchedWithPrevious != nil { previousPatches.append((before: old, after: row)) }
         }
+        let before = contentRevision
         for (path, row) in writes { SidebarRowIndex.set(row, at: path, in: &storedSections) }
+        if !writes.isEmpty { carryRowRemoval(from: before, in: storedSections) }
         for row in rows { sourceRowPatches[row.id] = row }
         if !patched.isEmpty {
             onRowsPatched?(patched)
@@ -768,7 +714,7 @@ public final class SidebarModel {
         return !sectionCustomization.hiddenSections.isEmpty && !lists(id)
     }
 
-    /// Whether `id` sits in a collapsed group: the list draws its row only while it is active or revealed.
+    /// Whether `id` sits in a collapsed group: the list draws no row for it, active or not, until the group opens.
     func isInCollapsedGroup(_ id: WorkspaceID) -> Bool { collapsedGroup(of: id) != nil }
     func collapsedGroup(of id: WorkspaceID) -> GroupID? {
         for path in listedPaths(of: id) where path.member != nil {
@@ -779,8 +725,9 @@ public final class SidebarModel {
 
     /// Opens the collapsed sections that hide workspace `id` (a machine or
     /// Pinned section, a document section), so the focused workspace has a
-    /// row. A collapsed group stays closed: it draws its active member as its
-    /// one row (`SidebarLayout.make`). Called on a selection change only, so
+    /// row. A collapsed group stays closed and draws its header alone, the
+    /// active member too (`SidebarLayout.make`); Reveal Workspace in Sidebar
+    /// opens it (`collapsedGroups(holding:)`). Called on a selection change only, so
     /// the user can still collapse the section the focused workspace is in.
     func expandSections(hiding id: WorkspaceID) {
         var sectionIDs: Set<SectionID> = [], layoutIDs: Set<LayoutSectionID> = []
@@ -875,9 +822,6 @@ public final class SidebarModel {
     func listOptions() -> SidebarLayoutOptions {
         var o = rowOptions()
         o.activeWorkspaceID = activeWorkspaceID
-        // A group opened by a structural set (another client) forgets its revealed members.
-        revealedMembers = revealedMembers.filter { group($0.key)?.isCollapsed == true }
-        o.revealedWorkspaces = revealedMembers
         o.workspaceRow = workspaceRow
         o.expanded = expanded
         o.detailedStatus = detailedStatus

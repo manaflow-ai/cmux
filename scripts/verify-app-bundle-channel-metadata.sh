@@ -81,6 +81,7 @@ expect_plist_value() {
 expect_plist_value CFBundleName "$EXPECTED_NAME"
 expect_plist_value CFBundleDisplayName "$EXPECTED_NAME"
 expect_plist_value CFBundleIdentifier "$EXPECTED_BUNDLE_ID"
+expect_plist_value CrProductDirName "${EXPECTED_BUNDLE_ID}/Chromium"
 expect_plist_value CFBundleIconFile "$EXPECTED_ICON_NAME"
 expect_plist_value CFBundleIconName "$EXPECTED_ICON_NAME"
 

@@ -35,7 +35,7 @@ pub const TOOL: &str = "github_status";
 
 /// What a chat with the tool is told, in the server's instructions and `cmux_exec`'s description.
 pub const STEER: &str = "For the person's GitHub, call github_status instead of running gh or \
-reading git config (it covers Cloud machines too); an org login is their cmux team's, not theirs.";
+reading git config (Cloud machines too); an org login is their cmux team's, not theirs.";
 
 /// The Cloud agent's socket (`cmux_host::cloud::wire::AGENT_SOCKET`).
 pub const CLOUD_AGENT_SOCKET: &str = "/run/cmux-vm-agent/agent.sock";

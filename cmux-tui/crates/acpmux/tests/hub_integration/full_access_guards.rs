@@ -607,8 +607,10 @@ async fn a_harness_with_no_full_access_mode_starts_in_its_standin_and_approves()
     let session = hub.resolve(&id).unwrap();
     assert_eq!(hub.session_summary(&session)["preview"], "chose yes");
     // `_acpmux/start_mode` predicts synthetic `full-access` ("Full access"), never raw `auto`.
-    let start =
-        c.request("_acpmux/start_mode", json!({"harness": "antigravity", "cwd": cwd()})).await.unwrap();
+    let start = c
+        .request("_acpmux/start_mode", json!({"harness": "antigravity", "cwd": cwd()}))
+        .await
+        .unwrap();
     assert_eq!(start["modeId"], "full-access", "{start}");
     assert_eq!(start["name"], "Full access", "{start}");
 }

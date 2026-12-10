@@ -7,7 +7,7 @@ import Testing
 /// In-tree pages: dividers are plain views with no catcher panels, and a scroll on a divider's grab strip goes to the
 /// pane on the pointer's side of its line (plans/cmux-next/in-tree-pages.md, Dividers). With the mode off the handle
 /// keeps today's behavior.
-@MainActor @Suite(.closesItsWindows, .serialized) struct DividerHandleScrollTests {
+@MainActor @Suite(.closesItsWindows, .serialized, .inTreePagesHeld) struct DividerHandleScrollTests {
     /// A pane that records the scrolls it gets and where.
     final class Pane: NSView {
         var scrolls: [NSPoint] = []

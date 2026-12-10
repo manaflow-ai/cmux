@@ -79,7 +79,7 @@ xcrun swiftc -O -module-cache-path "$work/module-cache" -o "$drv" scripts/measur
 status=0
 results="$out/results.jsonl"
 : >"$results"
-IFS=, read -r -a probes <<<"$only"
+IFS=, read -r -a probes < <(printf '%s\n' "$only")
 for probe in "${probes[@]}"; do
   log="$out/$probe.log"
   "$side" stop "$name" >/dev/null 2>&1 || true

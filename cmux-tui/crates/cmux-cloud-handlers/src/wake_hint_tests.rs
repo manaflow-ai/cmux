@@ -13,7 +13,7 @@ fn focus(machine: &str) -> Hint {
 }
 
 #[test]
-fn a_hint_wakes_only_a_paused_machine_and_only_when_enabled() {
+fn a_hint_starts_the_machine_whatever_status_the_app_saw_and_only_when_enabled() {
     let mut hints = WakeHints::default();
     assert_eq!(hints.hint(&focus("m"), 0), HintDecision::Resume);
 
@@ -21,20 +21,38 @@ fn a_hint_wakes_only_a_paused_machine_and_only_when_enabled() {
     off.enabled = false;
     assert_eq!(hints.hint(&off, 0), HintDecision::Skip("disabled"));
 
-    // An awake machine is never touched, so its idle timer is never extended.
-    for status in ["running", "starting", "pausing"] {
-        let mut awake = focus("b");
+    // The app's status lags the platform's: an "awake" machine is started too (a no-op if it is).
+    // It is not this ledger's wake: no cap, no re-pause.
+    for (i, status) in ["running", "starting", "pausing"].into_iter().enumerate() {
+        let id = format!("b{i}");
+        let mut awake = focus(&id);
         awake.status = Some(status.into());
-        assert_eq!(hints.hint(&awake, 0), HintDecision::Skip("notPaused"), "{status}");
+        assert_eq!(hints.hint(&awake, 0), HintDecision::Resume, "{status}");
+        assert_eq!(hints.resumed(&id, true, 10), None, "{status}: no idle check");
+        assert_eq!(hints.idle(&id, Some("running"), IDLE_BOUND_MS + 10), IdleDecision::Done);
+        assert_eq!(hints.hint(&awake, 1), HintDecision::Skip("debounced"), "{status}");
     }
     let mut unloaded = focus("c");
     unloaded.loaded = false;
-    assert_eq!(hints.hint(&unloaded, 0), HintDecision::Skip("notLoaded"));
+    assert_eq!(hints.hint(&unloaded, 0), HintDecision::Resume);
+    let mut gone = focus("d");
+    gone.status = Some("deleting".into());
+    assert_eq!(hints.hint(&gone, 0), HintDecision::Skip("gone"));
+}
+
+/// A keystroke in a paused chat (never handshaken) used to send `focus`, which a chat read from
+/// the daemon's copy skips as a read: the first key never woke the machine. `typing` is work.
+#[test]
+fn a_keystroke_is_work_never_a_read() {
+    let mut hints = WakeHints::default();
+    let typing = hint(json!({"v": 1, "machine": "m", "signal": "typing", "enabled": true,
+        "allowed": true, "loaded": true, "status": "paused", "readsWithoutWake": true}));
+    assert_eq!(hints.hint(&typing, 0), HintDecision::Resume);
 }
 
 #[test]
 fn every_raw_signal_counts_and_an_unknown_one_is_skipped() {
-    for signal in ["focus", "composerFocus", "terminal", "unlock"] {
+    for signal in ["focus", "composerFocus", "terminal", "unlock", "typing"] {
         let mut hints = WakeHints::default();
         let h = hint(json!({"v": 1, "machine": "m", "signal": signal, "enabled": true,
             "allowed": true, "loaded": true, "status": "paused"}));

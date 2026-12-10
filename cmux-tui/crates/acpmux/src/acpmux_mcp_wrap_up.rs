@@ -6,7 +6,7 @@
 //! the cmux NEXT agent pane draws its question as the next-step box under the answer (webviews
 //! `conversation/wrapUp.ts`); a click sends that answer as the person's next prompt. The tool itself only checks the input and says so: nothing is
 //! sent and no daemon request is made, so it works the same on every harness and host.
-//! Leo, 2026-11-03, watching Claude Code Desktop's next-step box: "yo wtf i want this kind of
+//! Leo, 2026-11-03, watching Claude Code Desktop's next-step box: "yo i want this kind of
 //! feature in cmux-next too".
 
 use super::{error_result, ok};
@@ -17,8 +17,8 @@ pub(crate) mod ask_gate;
 
 pub(super) const NAME: &str = "wrap_up";
 /// What every chat with the tool is told: when to call it and how.
-pub(super) const STEER: &str = "When a turn did work, end your answer with a two or three \
-sentence recap with what is not done or verified. Call wrap_up as your last step only when a \
+pub(super) const STEER: &str = "When a turn did work, end your answer with a 2-3 sentence \
+recap of what is not done or verified. Call wrap_up as your last step only when a \
 decision waits on the person (ask and actions) or after a correction or a failed then working \
 command (learned); its recap is one line and is not shown. Then end the turn.";
 /// The most answers the box draws.
@@ -35,8 +35,9 @@ const MAX_RECAP: usize = 600;
 const RECAP_CEILING: usize = 1200;
 const MAX_ASK: usize = 200;
 /// The most facts a turn offers (`memory_inbox.rs`), and the longest one.
-pub(crate) const MAX_LEARNED: usize = 3;
-pub(crate) const MAX_FACT: usize = 200;
+pub(crate) use crate::memory_inbox::{
+    WRAP_UP_MAX_FACT as MAX_FACT, WRAP_UP_MAX_LEARNED as MAX_LEARNED,
+};
 
 pub(super) fn tool() -> Value {
     json!({

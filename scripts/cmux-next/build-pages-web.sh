@@ -26,6 +26,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 PAGES="
+add-device
 apps
 artifacts
 bookmarks
@@ -34,7 +35,7 @@ chief-inspector
 chief-usage
 chief-views
 cloud
-cloud-progress
+cloud-pricing
 debug-settings
 feed
 files
@@ -59,8 +60,6 @@ terminal-history
 "
 # The browser chrome's pages (CmuxNextPages BrowserChromeWebHost).
 PAGES="$PAGES site-settings site-data certificate"
-# The Import Cookies card (BrowserCookieImportCard, through BrowserChromeWebHost).
-PAGES="$PAGES cookie-import"
 # The sidebar's chat history blocks (CmuxNextSidebar SidebarChatHistoryHost: one page per block shown).
 PAGES="$PAGES sidebar-chats"
 # Pages whose string table ships as one script per locale (locales/<locale>.js), loaded before the

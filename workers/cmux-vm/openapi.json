@@ -270,6 +270,133 @@
         "summary": "Retire a VM permanently"
       }
     },
+    "/v1/vms/{vmId}/idle-timeout": {
+      "post": {
+        "tags": [
+          "vms"
+        ],
+        "operationId": "vms.setVmIdleTimeout",
+        "parameters": [
+          {
+            "name": "vmId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "x-cmux-team-id",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "description": "a string at most 128 character(s) long",
+              "title": "maxLength(128)",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "required": false,
+            "description": "a string at most 128 character(s) long"
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "VmIdleTimeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VmIdleTimeout"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request did not match the expected schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HttpApiDecodeError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BadRequest"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unauthorized"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Forbidden"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFound"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "QuotaExceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaExceeded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailable"
+                }
+              }
+            }
+          }
+        },
+        "description": "Set an existing VM's idle timeout. Requires the vm:write scope. Sets the provider idle timeout of a VM that already exists, under the same rules as a create's idleTimeoutSeconds (dev/test tenants 1 to 300; -1 is never). Never starts, wakes or pauses the VM: a running VM keeps running until it has had no network traffic for that long. Retrying is safe; 503 can mean the change applied but was not confirmed. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.",
+        "summary": "Set an existing VM's idle timeout",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetIdleTimeoutRequest"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/v1/vms/{vmId}/resize": {
       "post": {
         "tags": [
@@ -11155,6 +11282,67 @@
         },
         "additionalProperties": false
       },
+      "SetIdleTimeoutRequest": {
+        "type": "object",
+        "required": [
+          "idleTimeoutSeconds"
+        ],
+        "properties": {
+          "idleTimeoutSeconds": {
+            "$ref": "#/components/schemas/Int",
+            "description": "Seconds without network activity before the VM pauses itself (memory kept; start or resume continues it). Only network traffic to or from the VM counts as activity: CPU work and disk I/O alone do not keep it awake. A long job without traffic needs -1 or a larger value. -1 never pauses for idleness. Dev/test tenants: 1 to 300, default 300. Other tenants: default -1 (the cmux app pauses product machines itself).",
+            "title": "between(-1, 604800)",
+            "minimum": -1,
+            "maximum": 604800
+          }
+        },
+        "additionalProperties": false
+      },
+      "VmIdleTimeout": {
+        "type": "object",
+        "required": [
+          "id",
+          "idleTimeoutSeconds"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "a string matching the pattern ^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$",
+            "pattern": "^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$"
+          },
+          "idleTimeoutSeconds": {
+            "$ref": "#/components/schemas/Int"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BadRequest": {
+        "type": "object",
+        "required": [
+          "message",
+          "_tag"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "creationKey": {
+            "$ref": "#/components/schemas/VmCreationKey"
+          },
+          "pendingSnapshotId": {
+            "type": "string",
+            "description": "a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$",
+            "pattern": "^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$"
+          },
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "BadRequest"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "ResizeVmRequest": {
         "type": "object",
         "required": [
@@ -11334,33 +11522,6 @@
           },
           "diskMib": {
             "type": "number"
-          }
-        },
-        "additionalProperties": false
-      },
-      "BadRequest": {
-        "type": "object",
-        "required": [
-          "message",
-          "_tag"
-        ],
-        "properties": {
-          "message": {
-            "type": "string"
-          },
-          "creationKey": {
-            "$ref": "#/components/schemas/VmCreationKey"
-          },
-          "pendingSnapshotId": {
-            "type": "string",
-            "description": "a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$",
-            "pattern": "^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$"
-          },
-          "_tag": {
-            "type": "string",
-            "enum": [
-              "BadRequest"
-            ]
           }
         },
         "additionalProperties": false

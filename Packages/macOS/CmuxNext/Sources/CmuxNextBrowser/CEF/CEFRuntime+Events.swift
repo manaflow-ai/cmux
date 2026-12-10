@@ -102,6 +102,8 @@ extension CEFRuntime {
             // AFTER_CREATED of the popup's tab carries its URL, disposition
             // and gesture (the shim's pending popups).
             break
+        case .linkTabCreatedBy(let browser, let created):
+            orphans.linkOpened(browser: browser, created: created)
         case .chromeCommand(let browser, let command):
             chromeWindowCommandBlocked(command, browser: browser)
         case .beforeClose(let browser):
@@ -127,9 +129,9 @@ extension CEFRuntime {
             } else {
                 _ = shim?.jsDialogReply(token, 0, nil)
             }
-        case .fileDialog(let browser, let dialogID, let mode, _, let defaultPath):
-            // Only while an agent's file offer stands (`CEFRuntime+FileDialogs`).
-            answerFileDialog(dialogID, mode: mode, defaultPath: defaultPath, tab: tabsByBrowser[browser])
+        case .fileDialog(let browser, let dialogID, let mode, let acceptTypes, let defaultPath):
+            // Only while an agent's file offer stands or in-tree pages are on (`CEFRuntime+FileDialogs`).
+            answerFileDialog(dialogID, mode: mode, acceptTypes: acceptTypes, defaultPath: defaultPath, tab: tabsByBrowser[browser])
         case .devToolsResult(let browser, let messageID, let success, let json):
             let key = CEFDevToolsKey(browser: browser, message: messageID)
             let result: Result<String, any Error> = success ? .success(json) : .failure(BrowserTabError.javaScript(json))
@@ -268,6 +270,7 @@ extension CEFRuntime {
         if shutdownSequence == nil { spareWindow.webPagesChanged(runtime: self) }
         devToolsCalls.failAll(where: { $0.browser == browser }, with: BrowserTabError.closed)
         unawaitedDevTools = unawaitedDevTools.filter { $0.key.browser != browser }
+        devToolsFreezes[browser] = nil
         siteReplies.failAll(where: { siteReplyBrowsers[$0] == browser }, with: BrowserTabError.closed)
         failEvaluations(of: browser)
         // The fork counts a browser's window until its destructor, after this close.
@@ -457,7 +460,7 @@ extension CEFShimEvent {
         switch self {
         case .address(let b, _), .title(let b, _), .favicon(let b, _), .loadingState(let b, _, _, _, _),
              .loadStart(let b, _, _), .loadEnd(let b, _), .loadError(let b, _, _, _, _), .progress(let b, _),
-             .fullscreen(let b, _), .findResult(let b, _, _, _), .closeRequested(let b), .popup(let b, _, _, _),
+             .fullscreen(let b, _), .findResult(let b, _, _, _), .closeRequested(let b), .popup(let b, _, _, _), .linkTabCreatedBy(let b, _),
              .afterCreated(let b, _, _, _), .beforeClose(let b), .chromeCommand(let b, _), .devToolsResult(let b, _, _, _), .tab(_, let b, _, _),
              .reply(let b, _, _, _), .contextMenu(let b, _, _, _, _, _),
              .devToolsWillOpen(let b), .devToolsOpened(let b, _, _), .devToolsClosed(let b, _),

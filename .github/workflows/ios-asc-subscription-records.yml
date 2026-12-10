@@ -50,7 +50,7 @@ jobs:
   route:
     name: Run from a ref the release environment serves
     if: github.repository == 'manaflow-ai/cmux'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       actions: write
@@ -86,7 +86,7 @@ jobs:
     environment: release
     # It holds the App Store Connect key, so it takes an ephemeral Linux
     # machine, as the readiness workflow's key-holding job does.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds the App Store Connect key
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }} # ephemeral-required: holds the App Store Connect key
     timeout-minutes: 15
     env:
       ASC_APP_ID: ${{ vars.IOS_APPSTORE_APP_ID }}

@@ -19,6 +19,35 @@ use crate::tools::SendCall;
 impl Brain {
     /// The `send` tool.
     pub(super) fn send(&mut self, call: SendCall) -> Result<String, String> {
+        let result = self.send_now(call.clone());
+        if result.is_ok() {
+            self.length_refused_send = None;
+        }
+        result
+    }
+
+    /// The send the length gate refused this turn, when no send posted
+    /// after it: posted as is when the turn ends. A turn that stopped right
+    /// after the refusal (or was cut short by a new message) lost the
+    /// message whole, a workspace link included (issue 73987: "Starting a
+    /// Claude chat ... now." and never the link).
+    pub(super) fn post_refused_send(&mut self) {
+        let Some(call) = self.length_refused_send.take() else {
+            return;
+        };
+        // `length_refused` is still set for this turn, so the gate lets it post.
+        self.length_refused = true;
+        match self.send_now(call) {
+            Ok(_) => (self.log)(
+                "posted the send the length gate refused: the turn ended without sending it again",
+            ),
+            Err(e) => (self.log)(&format!(
+                "the send the length gate refused could not post at the turn's end: {e}"
+            )),
+        }
+    }
+
+    fn send_now(&mut self, call: SendCall) -> Result<String, String> {
         // The length gate: the first long send of a turn comes back for
         // Chief to cut; the next one posts (chief_kernel::replies). A send
         // marked `long` (a list the person asked for) posts the first time.
@@ -28,6 +57,7 @@ impl Brain {
             self.length_refused || call.long,
         ) {
             self.length_refused = true;
+            self.length_refused_send = Some(call.clone());
             self.trace.emit(
                 "chief.reply_too_long",
                 serde_json::json!({"words": chief_kernel::replies::reply_words(call.text.as_deref().unwrap_or(""))}),
@@ -80,6 +110,12 @@ impl Brain {
                 let root = message
                     .thread_root
                     .clone()
+                    .or_else(|| {
+                        message
+                            .reply_to
+                            .as_ref()
+                            .map(|r| self.state.root_of(&r.message_id))
+                    })
                     .unwrap_or_else(|| message.id.clone());
                 Some((message.conversation.clone(), message.id.clone(), root))
             }
@@ -95,7 +131,23 @@ impl Brain {
                 });
                 thread
             }
-            None => None,
+            // When answering a message that is itself inside a thread (user
+            // inline reply or group thread), a `send` without explicit
+            // `reply_to` stays in that thread instead of breaking to top-level.
+            None => self.state.turn.as_ref().and_then(|turn| {
+                let conversation = turn
+                    .conversation
+                    .as_deref()
+                    .or(self.state.conversation.as_deref())?;
+                let last = turn.answers.last()?;
+                let in_thread = self.reply_threads.contains_key(last)
+                    || self.state.root_of(last) != *last;
+                if !in_thread {
+                    return None;
+                }
+                let (root, parent) = self.reply_thread(conversation, &turn.answers)?;
+                Some((conversation.to_owned(), parent, root))
+            }),
         };
         let conversation = match &thread {
             Some((c, _, _)) => c.clone(),

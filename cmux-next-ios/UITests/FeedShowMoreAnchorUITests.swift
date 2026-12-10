@@ -50,7 +50,7 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         // A fixed Feed with long bodies and no live traffic: only the test moves anything.
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = stress
-        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore"]
         app.launch()
         _ = feedChipsAfterSetup(app)
 
@@ -68,10 +68,8 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
                                           scan: (() -> Void)? = nil) -> (XCUIElement, CGFloat)? {
         let barBottom = app.navigationBars["Feed"].frame.maxY
         let tabBarTop = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame.minY : list.frame.maxY
-        // The floating New Task button sits at the bottom trailing corner, above the tab bar: the list's
-        // usable bottom is its top (as #66553 has it), so a Show more under it is never the one tapped.
-        let newTask = app.buttons["workspaces.newTask"].firstMatch
-        let listBottom = newTask.exists ? min(tabBarTop, newTask.frame.minY) : tabBarTop
+        // Feed has no floating button since New Task left (2026-12-07): the list's usable bottom is the tab bar.
+        let listBottom = tabBarTop
         let under: CGFloat = 30
         // One snapshot of the table per look (frames for every cell in one query).
         func pick() -> (id: String, top: CGFloat)? {
@@ -99,8 +97,8 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
         }
         let row = list.cells[found.id]
         // A held drag has no fling: the list stops where the finger does. It starts in the rows' avatar
-        // gutter: on a button (Show more spans the text column, the footer's buttons, the New Task button
-        // over the list's corner) the list does not scroll, and a release there taps it.
+        // gutter: on a button (Show more spans the text column, the footer's buttons) the list does not
+        // scroll, and a release there taps it.
         for _ in 0..<3 {
             let drag = row.frame.minY - (barBottom - under)
             if abs(drag) < 3 { break }

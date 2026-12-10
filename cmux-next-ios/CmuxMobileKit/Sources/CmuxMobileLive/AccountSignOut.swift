@@ -33,21 +33,24 @@ extension LiveCoordinator: SignOutSession {}
 /// (`willSignOut`), so a signed-out phone gets no notifications.
 @MainActor
 public struct AccountSignOut {
-    public var lastKnownLists: LastKnownListStore
     public var snapshots: LiveSnapshotStore
     public var feedStore: FeedStore
-    public var removeFeedArchives: (String) -> Void
+    public var feedArchive: (String) -> FeedArchive
     public var readMarks: (String) -> FeedReadMarks
     public var preferences: AccountPreferences
+    /// The last tab per workspace, kept under each account: a deleted account's goes.
+    public var tabMemory: TabMemory
+    /// This phone's group folds (`WorkspaceGroupFolds`): a deleted account's Macs go, and their folds with them.
+    public var groupFolds: WorkspaceGroupFolds
     public var discardChiefTranscripts: @MainActor () -> Void
     /// The lists and chats kept so they show at once (each Mac's Home rows, its Agent Chats
     /// list, every agent chat's newest messages): none of them stays for the next account.
     public var discardKeptChats: @MainActor () -> Void
 
-    public init(lastKnownLists: LastKnownListStore = .standard, snapshots: LiveSnapshotStore = .standard, feedStore: FeedStore = .shared,
-                removeFeedArchives: @escaping (String) -> Void = FeedArchive.removeAll,
+    public init(snapshots: LiveSnapshotStore = .standard, feedStore: FeedStore = .shared,
+                feedArchive: @escaping (String) -> FeedArchive = FeedArchive.forAccount,
                 readMarks: @escaping (String) -> FeedReadMarks = FeedReadMarks.forAccount,
-                preferences: AccountPreferences = .standard,
+                preferences: AccountPreferences = .standard, tabMemory: TabMemory = .standard, groupFolds: WorkspaceGroupFolds = .standard,
                 discardChiefTranscripts: @escaping @MainActor () -> Void = {
                     // Every kept Chief conversation goes, and neither session shows one.
                     ChiefSession.shared.discardTranscripts()
@@ -56,15 +59,17 @@ public struct AccountSignOut {
                 discardKeptChats: @escaping @MainActor () -> Void = {
                     MacHomeFeed.shared.discardForSignOut()
                     AgentChatsMemory.shared.removeAll()
-                    AgentCatalogCache.shared.removeAll()
                     AgentTranscriptCache.standard.removeAll()
+                    // Each Mac's agents, models and modes kept for a new chat's picker.
+                    AgentCatalogCache.standard.removeAll()
                 }) {
-        self.lastKnownLists = lastKnownLists
         self.snapshots = snapshots
         self.feedStore = feedStore
-        self.removeFeedArchives = removeFeedArchives
+        self.feedArchive = feedArchive
         self.readMarks = readMarks
         self.preferences = preferences
+        self.tabMemory = tabMemory
+        self.groupFolds = groupFolds
         self.discardChiefTranscripts = discardChiefTranscripts
         self.discardKeptChats = discardKeptChats
     }
@@ -92,15 +97,17 @@ public struct AccountSignOut {
         session?.stop()
         feedStore.clearForSignOut()
         if let userID {
-            removeFeedArchives(userID)
+            feedArchive(userID).remove()
             preferences.stash(userID: userID)
             if session?.accountDeleted == true {
                 preferences.forget(userID: userID)
+                tabMemory.forget(account: userID)
+                groupFolds.forget()
                 readMarks(userID).remove()
             }
         }
-        lastKnownLists.removeAll()
         snapshots.removeAll()
+        WorkspaceSync.forgetAllPages()
         discardChiefTranscripts()
         discardKeptChats()
     }

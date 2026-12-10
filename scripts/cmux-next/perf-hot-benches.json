@@ -245,6 +245,11 @@
       "what": "one display frame of a transcript scroll (webviews acpmux/VirtualTranscript.tsx scrollDrawsAt): the scroll pacer's frame works out what the offset draws (mounted rows, view, Jump to latest, soft edges) in a few layout searches and renders the transcript only when that changed",
       "bench": "cd webviews && bun bench/transcript-scroll-frame.bench.ts [rows=3000] (frame intervals and vt.renders per frame, fling and wheel)",
       "owner": "agent chat"
+    },
+    "settings-search-key": {
+      "what": "one key typed into a search field of a page (Settings above all; Keyboard Shortcuts, History, Passwords, Bookmarks): the field's own update, then the results it shows. Settings: filter the schema, show and hide each row's slot in place, draw the matching rows near the viewport only, no route write and no motion per key",
+      "bench": "cd webviews && CMUX_BROWSER_TESTS=1 bun test ./bench/search-field-keystroke.bench.ts (busy_ms, block_ms, results_ms p50/p95 per page and engine; 8 ms busy p95 on an Apple-silicon Mac)",
+      "owner": "settings"
     }
   }
 }

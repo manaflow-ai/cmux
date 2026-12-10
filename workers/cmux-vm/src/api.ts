@@ -128,6 +128,18 @@ const IdleTimeoutSeconds = Schema.Int.pipe(Schema.between(-1, 7 * 24 * 60 * 60))
   description: `${IDLE_DEFINITION} Dev/test tenants: 1 to 300, default 300. Other tenants: default -1 (the cmux app pauses product machines itself).`,
 });
 const DisplayName = Schema.String.pipe(Schema.minLength(1), Schema.maxLength(100));
+
+export class SetIdleTimeoutRequest extends Schema.Class<SetIdleTimeoutRequest>("SetIdleTimeoutRequest")({
+  idleTimeoutSeconds: IdleTimeoutSeconds,
+}, {
+  parseOptions: { onExcessProperty: "error" },
+}) {}
+
+/** The idle timeout the provider confirmed for this VM; -1 is never. */
+export class VmIdleTimeout extends Schema.Class<VmIdleTimeout>("VmIdleTimeout")({
+  id: VmId,
+  idleTimeoutSeconds: Schema.Int,
+}) {}
 const MaxRunSeconds = Schema.Int.pipe(Schema.between(-1, 30 * 24 * 60 * 60)).annotations({
   description: "Pause the VM once a single run has lasted this many seconds, however busy it is; each start gives a fresh budget. -1 or omitted: no cap.",
 });
@@ -396,6 +408,12 @@ export class VmsGroup extends HttpApiGroup.make("vms")
       .setPath(VmPath).setHeaders(TeamHeaders).addSuccess(RetiredVm)
       .addError(NotFound).addError(QuotaExceeded).addError(ServiceUnavailable)
       .annotateContext(describe("Retire a VM permanently", "vm:write", "Confirms a zero lifetime run budget and a paused or stopped VM. Later starts, inbound wakes, exec and file writes are refused. File reads and deletion remain available, subject to existing deletion deadlines. Syncs an already running guest first, best effort and bounded; never starts a paused guest. There is no unretire operation. Retrying is safe; 503 can mean the fence applied but its final state is unconfirmed. No active VM plan is required to retire an existing VM.")),
+  )
+  .add(
+    HttpApiEndpoint.post("setVmIdleTimeout", "/v1/vms/:vmId/idle-timeout")
+      .setPath(VmPath).setHeaders(TeamHeaders).setPayload(SetIdleTimeoutRequest).addSuccess(VmIdleTimeout)
+      .addError(BadRequest).addError(NotFound).addError(QuotaExceeded).addError(ServiceUnavailable)
+      .annotateContext(describe("Set an existing VM's idle timeout", "vm:write", "Sets the provider idle timeout of a VM that already exists, under the same rules as a create's idleTimeoutSeconds (dev/test tenants 1 to 300; -1 is never). Never starts, wakes or pauses the VM: a running VM keeps running until it has had no network traffic for that long. Retrying is safe; 503 can mean the change applied but was not confirmed.")),
   )
   .add(
     HttpApiEndpoint.post("resizeVm", "/v1/vms/:vmId/resize")

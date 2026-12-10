@@ -2,7 +2,7 @@ import Foundation
 @testable import CmuxNextBrowser
 import Testing
 
-/// Leo 2026-11-22 ("constant rerenders on every fucking page still"): a restored tab whose address is a file (a
+/// Leo 2026-11-22 ("constant rerenders on every page still"): a restored tab whose address is a file (a
 /// raw.githubusercontent .mp4) downloaded that file again at every relaunch. A restored page's own load, with no
 /// gesture, starts no download; a download the user starts, or cmux itself, still does.
 @MainActor @Suite(.serialized) struct CEFRestoredPageDownloadTests {
