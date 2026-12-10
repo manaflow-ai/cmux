@@ -20,11 +20,19 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
 
     @MainActor func testSnapshotPath3500() { matrix("snapshot", rows: 3500, gated: true) }
     @MainActor func testLivePath3500() { matrix("live", rows: 3500, gated: false) }
+    /// The progressive list (rows live from the first page): the snapshot path with each page after the
+    /// batch held 1.5 s, so the phone has read the batch's events before the next page comes. Besides
+    /// the end state, the list between the batch and that page is checked against the Mac's list then
+    /// (`mid`: closed, stale, duplicate, missing and out-of-order rows), and the rows must have been live.
+    @MainActor func testProgressive3500() { matrix("snapshot", rows: 3500, gated: true, hold: 1.5) }
+    @MainActor func testProgressive1488() { matrix("snapshot", rows: 1488, gated: true, hold: 1.5) }
+    @MainActor func testProgressive600() { matrix("snapshot", rows: 600, gated: true, hold: 1.5) }
 
     @MainActor
-    private func matrix(_ path: String, rows: Int, gated: Bool) {
-        let changes = ["far-reorder", "close-delivered", "close-undelivered", "bulk-create", "resizing-renames", "needs-you",
+    private func matrix(_ path: String, rows: Int, gated: Bool, hold: Double = 0) {
+        var changes = ["far-reorder", "close-delivered", "close-undelivered", "bulk-create", "resizing-renames", "needs-you",
                        "group-moves", "mixed"]
+        if hold > 0 { changes.append("seam-moves") }
         let points = ["after-page-1", "middle", "before-last"]
         let cells = changes.flatMap { change in points.map { "\(change):\($0):\(path)" } }
         XCUIDevice.shared.orientation = .portrait
@@ -32,6 +40,7 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_PAGING_MATRIX"] = cells.joined(separator: ",")
         app.launchEnvironment["CMUX_MOBILE_LIST_COUNT"] = "\(rows)"
+        if hold > 0 { app.launchEnvironment["CMUX_MOBILE_PAGING_HOLD"] = "\(hold)" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
         let done = XCTDarwinNotificationExpectation(notificationName: "dev.cmux.mobile.paging-matrix.done")
         app.launch()
@@ -57,6 +66,14 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
             // A zero jump count means something only if the probe counted frames with the reader parked.
             XCTAssertGreaterThan(result["jumpSamples"] as? Int ?? 0, 30, "\(path) \(name): the jump probe counted no frames")
             guard gated else { continue }
+            if hold > 0 {
+                let mid = result["mid"] as? [String: Any]
+                XCTAssertNotNil(mid, "\(path) \(name): the list was not looked at between the batch and the next page")
+                XCTAssertEqual(mid?["live"] as? Bool, true, "\(path) \(name): the rows were not live while the pages were read")
+                for key in ["closed", "stale", "duplicates", "missing", "orderErrors"] {
+                    XCTAssertEqual(mid?[key] as? Int, 0, "\(path) \(name): mid-read \(key)")
+                }
+            }
             for key in ["gaps", "duplicates", "orderErrors", "stale", "mismatch", "viewportJumps", "flashes"] {
                 XCTAssertEqual(result[key] as? Int, 0, "\(path) \(name): \(key) \(result["detail"] ?? "")")
             }
