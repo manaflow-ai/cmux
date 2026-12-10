@@ -221,6 +221,16 @@ public enum TabsKitMenuSurface: Hashable, Sendable {
     case pageMenu(besideDrawer: Bool)
 }
 
+public extension TabsKitMenuItem {
+    /// The tab drawer's bar for a menu, by the drawer's own rule: the first three rows of the
+    /// menu's leading two groups whose titles are short enough for a third of the card; none when
+    /// fewer than two are. A source whose page menu is a part of a longer list gives the drawer
+    /// the longer list's bar with this (`TabsDataSource.drawerBar(for:)`).
+    static func drawerBar(of groups: [[TabsKitMenuItem]]) -> [TabsKitMenuItem] {
+        TabDrawerLayout.split(groups, title: \.title, id: \.id).quick
+    }
+}
+
 /// Direction of a back/forward history list.
 public enum TabsKitHistoryDirection: Hashable, Sendable {
     case back

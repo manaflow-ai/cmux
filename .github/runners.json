@@ -292,7 +292,7 @@
       "picker_followup": "Kept in the maintainers' notes."
     },
     "auto-resume-nightly-notarization.yml#generate-deltas": {
-      "class": "apple-signing-release",
+      "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."
     },
     "auto-resume-nightly-notarization.yml#staple-outer": {

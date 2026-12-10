@@ -75,11 +75,8 @@ def route(name: str, context: dict) -> object:
 
 class SigningOnCmux15Test(unittest.TestCase):
     def test_a_nightly_next_push_takes_the_pick_then_the_signer(self) -> None:
-        # Ten since #57000 moved post-feed deltas into their own signing job; nine since #62030 moved
-        # keep-published-dsyms off the signer to the one-job JIT VM;
-        # ten again since #63757 added nightly-next-hedge.
-        self.assertEqual(len(JOBS), 10)
-        self.assertIn(REPUBLISH, JOBS)
+        self.assertEqual(len(JOBS), 8)
+        self.assertNotIn(REPUBLISH, JOBS)
         rng = random.Random(15)
         for name in JOBS:
             source = manaflow_route(name)
@@ -195,8 +192,7 @@ class SigningOnCmux15Test(unittest.TestCase):
                         self.assertTrue(label == LABEL or str(label).startswith(("glaeda-runner-cmux15-",
                                                                                   "glaeda-runner-ultra1-")), label)
 
-    def test_nightly_next_one_uses_only_the_current_trusted_signer_pick(self) -> None:
-        """Keep the runner and its per-signer concurrency group on the same host (#76367)."""
+    def test_nightly_next_and_deltas_use_only_the_current_trusted_signer_pick(self) -> None:
         pick = "needs.pick-nightly-next-signer.outputs"
         ultra1 = '["glaeda-trusted-next-signing","glaeda-runner-ultra1-glaeda"]'
         cases = (
@@ -209,8 +205,9 @@ class SigningOnCmux15Test(unittest.TestCase):
         for case, pin, attempt, expected in cases:
             context = {"github.repository_owner": "manaflow-ai", "github.run_attempt": 2,
                        f"{pick}.pin": pin, f"{pick}.attempt": attempt}
-            with self.subTest(case=case):
-                self.assertEqual(route("nightly-next-one", context), expected)
+            for job in ("nightly-next-one", "nightly-next-deltas"):
+                with self.subTest(case=case, job=job):
+                    self.assertEqual(route(job, context), expected)
 
     def test_promote_keeps_its_earlier_route(self) -> None:
         # #75070 folded the one-mini arm (vars.CI_NIGHTLY_MINI, set nowhere) out; the rest is the earlier route.

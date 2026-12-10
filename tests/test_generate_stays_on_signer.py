@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
 """Every nightly.yml job that holds a Sparkle EdDSA private key signs on the trusted signer label, whole-Mac claimed.
 
-#78425 (2026-12-09) moved generate-nightly-deltas and nightly-next-deltas, which sign deltas with the Sparkle private
-key, onto the shared nightly-only Mac pool with no whole-Mac claim. The key must not reach a host other jobs share:
-cmuxterm-hq docs/design/signer-service.md ("the signing keys leave every build host") takes keys off build hosts, never
-onto more of them. Until its signer service ships, a keyed job runs on `glaeda-trusted-next-signing` (forks: hosted
-macOS), holds the whole Mac (claim-gate) and runs scripts/ci/signing-runner-claim.sh. The keyless BinaryDelta prebuild
-(build-nightly-deltas) may use the shared pool and holds no Sparkle key.
+The keyed delta jobs run on the trusted signer (hosted macOS for forks). They hold the whole Mac and run
+scripts/ci/signing-runner-claim.sh before credentials are used. The keyless BinaryDelta prebuild uses the shared pool.
 """
 from __future__ import annotations
 
