@@ -1782,6 +1782,11 @@ class HostEnv(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vs.checked_env([bad])
 
+    def test_ultra_spend_is_allowed(self):
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_SPEND=off"]), {"CMUX_RD_VT_ULTRA_SPEND": "off"})
+        with self.assertRaises(ValueError):
+            vs.checked_env(["CMUX_RD_VT_ULTRA_SPEND=0"])
+
     def test_ultra_guard_and_min_qp_are_allowed(self):
         self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_GUARD=off"]), {"CMUX_RD_VT_ULTRA_GUARD": "off"})
         self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_MIN_QP=51"]), {"CMUX_RD_VT_ULTRA_MIN_QP": "51"})
