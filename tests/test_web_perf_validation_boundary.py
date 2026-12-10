@@ -46,9 +46,9 @@ class WebPerfValidationBoundaryTests(unittest.TestCase):
         )
         jobs = workflow["jobs"]
         measuring = [(key, job) for key, job in jobs.items()
-                     if any("scripts/latency/run.ts" in step.get("run", "") for step in job["steps"])]
+                     if any("scripts/latency/run.ts" in step.get("run", "") for step in job.get("steps", []))]
         validating = [(key, job) for key, job in jobs.items()
-                      if any("scripts/latency/validate.ts" in step.get("run", "") for step in job["steps"])]
+                      if any("scripts/latency/validate.ts" in step.get("run", "") for step in job.get("steps", []))]
         self.assertEqual(len(measuring), 1)
         self.assertEqual(len(validating), 1)
         measure_id, _ = measuring[0]

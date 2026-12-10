@@ -1,92 +1,9 @@
 name: cmux-tui artifacts
 
-# Publishes raw cmux-tui (the Rust TUI multiplexer), cmux-relay, and
-# chatmux-relay (the machine agent) binaries to the cmux-binaries R2 bucket
-# (public under https://files.cmux.com/<prefix>/...) so cloud VM snapshot
-# builders and install scripts can curl a binary directly, without npm or
-# PyPI. Binary building is shared with the npm/uvx distribution lane
-# (cmux-tui-build-package.yml); this workflow only adds the R2 raw-binary
-# publish.
-#
-# Layout in R2:
-#   cmux-tui/<commit-sha>/cmux-tui-<rust-target>   immutable, commit-addressed
-#   cmux-tui/<commit-sha>/cmux-tui-app-host-<rust-target>  app host; install as
-#                                                  cmux-app-host next to cmux-tui
-#   cmux-tui/<commit-sha>/cmux-tui-cloud-server-<rust-target>  Cloud app server;
-#                                                  install as cmux-cloud beside it
-#   cmux-tui/<commit-sha>/cmux-tui-browser-host-<rust-target>  browser host (macOS);
-#                                                  install as cmux-browser-host beside cmux-tui
-#   cmux-tui/<commit-sha>/cmux-tui-host-<rust-target>  slim terminal host (macOS, Linux);
-#                                                  install as cmux-tui-host beside cmux-tui
-#   cmux-tui/<commit-sha>/cmux-tui-holder-<rust-target>  terminal holder (macOS);
-#                                                  install as cmux-holder beside cmux-tui
-#   cmux-tui/<commit-sha>/cmux-tui-agent-screen-detection-<rust-target>  agent screen
-#                                                  detector (macOS and Linux); install as
-#                                                  cmux-agent-screen-detection beside cmux-tui;
-#                                                  required (a failed build fails the publish)
-#   cmux-tui/<commit-sha>/manifest.json
-#   cmux-tui/tree/<tree-key>/cmux-tui-aarch64-apple-darwin  immutable, source-addressed
-#   cmux-tui/tree/<tree-key>/cmux-tui-aarch64-apple-darwin.sha256
-#   cmux-tui/tree/<tree-key>/source.json           the commit and run that built it
-#   cmux-tui/tree/<tree-key>/cmux-tui-acpmux-<musl or darwin target>(.sha256)
-#                                                  acpmux for GPUI, listed in completion.json
-#                                                  (trees published after hq-1f only)
-#   cmux-tui/tree/<tree-key>/cmux-tui-x86_64-pc-windows-gnu.exe(.sha256)  the
-#                                                  Windows daemon (unsigned) for GPUI;
-#                                                  completion-windows.json names its commit
-#   cmux-tui-windows/<commit-sha>/cmux-tui-x86_64-pc-windows-gnu.exe  immutable, its
-#                                                  own prefix: never in cmux-tui/latest
-#   cmux-tui-windows/<commit-sha>/manifest.json
-#   cmux-tui-windows/latest/cmux-tui-x86_64-pc-windows-gnu.exe  rolling, main
-#   cmux-tui-windows/latest/manifest.json          dispatches with Windows, forward only
-#                                                  Windows objects publish only from a
-#                                                  dispatch with include_windows (no
-#                                                  Windows release ships; build-windows)
-#   cmux-tui/latest/cmux-tui-<rust-target>         rolling, every main push
-#   cmux-tui/latest/manifest.json
-#   cmux-relay/<commit-sha>/cmux-relay-<rust-target> immutable, commit-addressed
-#   cmux-relay/<commit-sha>/manifest.json
-#   cmux-relay/latest/cmux-relay-<rust-target>       rolling, manual publishes only
-#   cmux-relay/latest/manifest.json
-#   chatmux-relay/<commit-sha>/chatmux-relay-<rust-target> immutable, commit-addressed
-#   chatmux-relay/<commit-sha>/manifest.json
-# The chatmux-relay manifest also records immutable URLs and SHA-256 values for
-# the matching cmux-tui runtime binaries. Consumers must install both; a
-# relay-only install is not a supported PTY configuration.
-#   chatmux-relay/latest/chatmux-relay-<rust-target>       rolling, manual publishes only
-#   chatmux-relay/latest/manifest.json
+# Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-10-publishes-raw-cmuxtui-the-rust-tui.md
 
 on:
-  # Every main push that can change the binaries republishes the immutable
-  # commit-addressed artifacts and the rolling latest/ manifest: cmux Cloud
-  # machines install the daemon from latest/manifest.json and the macOS app
-  # bundles the matching client from it (scripts/install-cmux-tui-client.sh),
-  # so latest must track main. Manual dispatch stays for re-publishing.
-  #
-  # cmux-next dogfood, tagged and nightly builds bundle the daemon built from
-  # their own cmux-tui source (scripts/cmux-next/pin-cmux-tui.sh --help): the
-  # tree key is the git tree hash of the cmux-tui tree and the ghostty
-  # gitlink. Trusted pushes to the cmux-next branches publish
-  # cmux-tui/tree/<key>/ after the build and the cmux_next_ daemon tests pass.
-  #
-  # Every non-lane branch of this repository publishes its tree on request only
-  # (ci-min-per-pr-30; a pull request head's push was 29.8k runner-min a day,
-  # 25.8 per merged PR, 11-22 21Z..11-23 21Z): a dispatch of this workflow on
-  # the branch (the hot verify rust look sends one), a cmux-next dispatch, or
-  # the Cmux-Daemon-Tests: run trailer asks for it, so a same-repository branch
-  # can still repair its own tree without a hand-pushed cmux-tui-pin-* ref. A
-  # dispatch on any branch, lane/ included, publishes what a push would: the
-  # commit manifest, the tree and the commit's mac-live.json (`cmux app try PR`).
-  # vars.CMUX_TUI_BRANCH_ON_REQUEST=0 restores "any open pull request head"
-  # (cx-r2is). tree-preflight's superseded step skips the rest before any build
-  # (scripts/ci/cmux_tui_superseded_push.py). Lane branches are excluded from
-  # this push trigger entirely because their trees have no nightly or release
-  # consumer. The feat-cmux-next tree-request workflow remains the repair path
-  # for a missing tree. Forks never push here. Pull requests do not publish
-  # synthetic merge trees: path routing skips a cold own tree with a named
-  # reason until a trusted feat-cmux-next publication exists. A branch push
-  # whose tree key is already published spends no macOS time (run_macos=false)
-  # and publishes nothing.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-10-every-main-push-that-can-change.md
   push:
     branches:
       - "**"
@@ -141,33 +58,7 @@ on:
         type: boolean
 
 concurrency:
-  # One group per feat-cmux-next or nightly-next push (cx-73f2), per other
-  # pushed branch, and per commit for a manual dispatch. Pin refs are refused before preflight.
-  # cancel-in-progress stays false: a started run is never cancelled, so no
-  # publish of immutable objects stops mid-upload. Only the build job of a
-  # branch push cancels an older push's build (BRANCH_BUILD_SUPERSEDED, build).
-  # feat-cmux-next pushes do not share a workflow group (the group cannot read
-  # the tree key, which a job computes): GitHub replaces the pending run of a
-  # group with the newer one, and that dropped every intermediate merge train
-  # tip (3db7b6626864, nxdog88-v1, 2026-10-10: cancelled while pending, its
-  # tree never published, and the app could not install cmux-tui on an SSH
-  # host). Every dev and dogfood build of a feat-cmux-next tip needs its tree.
-  # The shared group came from #18175's 67-run queue on 2026-10-07, when the
-  # macOS targets built on macOS; they now build on Linux
-  # (scripts/ci/cmux-tui-darwin-builder), and a run whose key is published
-  # stops after the 3 min tree-preflight. Same-key pushes share one build
-  # through the owner election, not a key concurrency group (a key group
-  # replaced pending builds; see the build job).
-  # nightly-next pushes get the same per-commit group: every nightly build waits
-  # (await-tree-client.sh, 45 min) for its own commit's tree. In a shared
-  # branch group, run 44154640719 queued on a dead Linux pool held the group for
-  # 8 hours, the newer commits' runs stayed pending, and every nightly in that
-  # window failed at "Bundle the cmux-tui client" (#45792).
-  # Its group is its own, not feat-cmux-next's push group for the same commit: in one
-  # shared push-<sha> group, nightly-next run 44410790075 sat pending behind feat-cmux-next
-  # run 44404420100, whose preflight never got a runner, until nightly 44410790376 timed out
-  # (2026-11-18). The same-key owner claim keeps the two runs from building the tree twice.
-  # cmux-tui-tree-request.yml republishes a commit's tree on demand.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-10-one-group-per-featcmuxnext-or-nightlynext.md
   group: cmux-tui-artifacts-${{ github.ref == 'refs/heads/main' && 'main' || github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && format('push-{0}', github.sha) || github.ref == 'refs/heads/nightly-next' && github.event_name == 'push' && format('nightly-push-{0}', github.sha) || github.event_name == 'push' && format('ref-{0}', github.ref) || format('sha-{0}', github.sha) }}
   cancel-in-progress: false
 
@@ -335,27 +226,7 @@ jobs:
           gh workflow run cmux-tui-artifacts.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f queue=true
           echo "::notice title=next feat-cmux-next build::this build of ${SHA:0:12} ended; the next build runs at the head, ${head:0:12}"
 
-  # A superseded lane-branch push stops here, before it takes a preflight-sized runner.
-  # On 2026-11-18 at 06:35Z 418 runs of this workflow sat queued, the oldest since
-  # 11-17 22:00Z, each waiting for a Blacksmith Linux runner only to run tree-preflight.
-  # 164 of them (39%) were already superseded: 77 at a branch head that had moved, 62 of
-  # a deleted branch, 25 at a head no open pull request had. tree-preflight's own stale
-  # step found that only after its runner came. The same check runs here first, on the
-  # one-minute control pool (RUNNER_POOLS.linux_2: the 2 vCPU size started its jobs in a
-  # median 23 s while GitHub-hosted Ubuntu waited a median 3 h, scripts/ci/linux_pool_spill.py);
-  # it reads branch heads over git and holds no secret. Trunk and integration pushes (but
-  # feat-cmux-next-*, for the branch-inputs step), which the check never supersedes, skip this job and go straight to tree-preflight. A failed
-  # or slow gate answers "not superseded": tree-preflight then runs and checks again.
-  # UNASKED_PUSH_NO_RUNNER (GitHub Zero phase 0, 2026-12-04): a branch push nobody asked to build takes no runner at
-  # all. With CMUX_TUI_BRANCH_ON_REQUEST on (the default), cmux_tui_superseded_push.py keeps an ordinary branch's push
-  # only for the trailer Cmux-Daemon-Tests: run or an earlier cmux-next dispatch of the same commit; every other push
-  # answered stale on this gate's runner and the run ended; most runs of this workflow were only that gate. The
-  # trailer is in the push event, so the decision
-  # moves into `if:` here and in tree-preflight: such a run is created with every job skipped. A re-run (attempt > 1),
-  # a feat-cmux-next-* integration push, the trailer, or vars.CMUX_TUI_BRANCH_ON_REQUEST = '0' still take the gate as
-  # before; a cmux-next dispatch made before the push no longer keeps it (dispatch this workflow on the branch, or
-  # add the trailer). Leo, 2026-12-04: "make sure it runs on our scheduler, which has far more capabilities than
-  # github actions". Undo: vars.CMUX_TUI_UNASKED_PUSH_NO_RUNNER = '0'. (tests/test_cmux_tui_superseded_gate.py)
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-10-a-superseded-lanebranch-push-stops-here.md
   push-gate:
     name: cmux-tui superseded push gate
     if: ${{ github.event_name == 'push' && github.repository == 'manaflow-ai/cmux' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/next-batch/') && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') && (startsWith(github.ref, 'refs/heads/feat-cmux-next-') || github.run_attempt != 1 || format('{0}', vars.CMUX_TUI_BRANCH_ON_REQUEST) == '0' || format('{0}', vars.CMUX_TUI_UNASKED_PUSH_NO_RUNNER) == '0' || contains(github.event.head_commit.message, 'Cmux-Daemon-Tests:')) }}
@@ -2234,36 +2105,7 @@ jobs:
           needs.tree-preflight.outputs.run_macos == 'true' &&
           (needs.tree-owner-wait.outputs.takeover == 'true' || needs.tree-preflight.outputs.owns_key == 'true') }}
     needs: [tree-preflight, tree-owner-wait]
-    # RUN_TO_COMPLETION: a feat-cmux-next push's build has a group of its own (it shared feat-push, where a newer
-    # push replaced the pending build, a cancelled build). One build runs at a time through the queue (coalesce,
-    # until_done) instead, and next-feat-build builds the head after it.
-    # One group per run (cx-73f2). With one group per tree key (7eb3671d1832)
-    # GitHub kept one running and one pending build per key and replaced the
-    # pending one with each newer same-key build: on 2026-10-11 the pending
-    # builds of runs 38126073200 (358d010c4e8f) and 38126198087, whose daemon
-    # tests passed, were cancelled at 08:50:25 and 08:53:06, and run
-    # 38126360971, whose daemon tests failed, was kept. A replaced build is a
-    # lost publish. Same-key dedupe is the owner election (tree-preflight,
-    # tree-owner-wait).
-    #
-    # BRANCH_BUILD_SUPERSEDED: a push to any other branch (the push-gate's
-    # branches: not main, feat-cmux-next, nightly-next, release-next,
-    # feat-cmux-next-*, next-batch/*, rc/* or a pin) shares one build group per
-    # branch, and a newer push's build cancels the older push's running build.
-    # Only the build: it writes nothing to R2 (publish and publish-tree, which
-    # write the write-once prefixes, keep their per-run groups, so no upload
-    # stops halfway), and the cancelled run's notify-unpublished-tree hands the
-    # key to a run that deferred to it. A newer push with the same tree key
-    # defers to the older run in tree-owner-wait and never reaches this group,
-    # so that build keeps running. On 2026-11-13..19 the builds of these
-    # branches ran 622 min/day after their branch had a newer push. Undo: set
-    # cancel-in-progress back to false.
-    # A dispatch on such a branch shares the same group (DISPATCH_SUPERSEDED):
-    # since #53129 a pull request head's tree is built by the hot verify rust
-    # look's dispatch, not its push, and on 2026-11-24 05:10-10:00Z 5,991 of
-    # the 12,606 runner-min of those dispatch runs went to a head its branch
-    # had already moved past (a newer head's dispatch on the same branch). The
-    # look of an older head is stale anyway: the newer head gets its own look.
+    # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-10-runtocompletion-a-featcmuxnext-pushs-build-has.md
     concurrency:
       group: cmux-tui-build-${{ (((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/feat-cmux-next-') && !startsWith(github.ref, 'refs/heads/next-batch/') && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && format('ref-{0}', github.ref) || format('{0}-{1}', needs.tree-preflight.outputs.key, github.run_id)) }}
       cancel-in-progress: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/feat-cmux-next-') && !startsWith(github.ref, 'refs/heads/next-batch/') && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') }}
