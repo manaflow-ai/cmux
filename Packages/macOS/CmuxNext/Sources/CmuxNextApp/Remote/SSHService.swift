@@ -416,10 +416,7 @@ final class SSHService {
         guard installing.insert(session.machineID).inserted else { throw ActionFailure(message: RemoteStrings.installFailure(RemoteInstallError.remote(status: RemoteInstallError.busyStatus, message: "another install runs"))) }
         defer { installing.remove(session.machineID) }
         var lockedPlan: RemoteInstallPlan?
-        if automatic == nil {
-            await link.handle(.installStarted)
-            session.lastError = nil
-        }
+        if automatic == nil { session.lastError = nil }
         do {
             session.installPhase = .manifest
             var plan = try await installer.plan(commit: commit, treeKey: BundledCmuxTUI.treeKey(binary: binary), platform: platform,
@@ -427,6 +424,7 @@ final class SSHService {
             var check = check
             if check == nil, case .installed? = report?.binary { check = await host.updateCheck(binary: binary, environment: environment) }
             if let check, let refusal = plan.refusal(on: check.probe, need: check.need, own: commit) { throw refusal }
+            if automatic == nil { await link.handle(.installStarted) } // after the refusal: a refused Install keeps the link's state
             if let automatic {
                 session.installPhase = nil
                 guard plan.commit != automatic.lowercased() else {
@@ -454,9 +452,11 @@ final class SSHService {
         } catch {
             if let lockedPlan { await installer.releaseLock(lockedPlan, on: host, environment: environment) }
             session.installPhase = nil
-            if automatic != nil, case .publishedBuildBehind? = error as? RemoteInstallError {
-                // Nothing ran on the machine: say why it stays behind (the status detail), keep the link.
-                session.lastError = RemoteStrings.installFailure(error)
+            if case .publishedBuildBehind? = error as? RemoteInstallError {
+                // Nothing ran on the machine: say why it stays behind (the status detail), keep the link; a person's Install is refused.
+                let message = RemoteStrings.installFailure(error)
+                session.lastError = message
+                if automatic == nil { throw ActionFailure(message: message) }
                 throw error
             }
             if automatic != nil {
