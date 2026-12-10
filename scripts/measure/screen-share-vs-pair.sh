@@ -74,8 +74,6 @@
 #             hint off or on (cmux-encode videotoolbox.rs; unset: the shipping default). The label gains `-pw0`/`-pw1`.
 # ultra-guard=on|off  CMUX_RD_VT_ULTRA_GUARD on the host's serve: ultra's frame-size guard (frame_guard.rs) on or off
 #             (unset: the shipping default, on). The label gains `-guardon`/`-guardoff`.
-# ultra-spend=on|off  CMUX_RD_VT_ULTRA_SPEND on the host's serve: ultra's spend ceiling (spend_ceiling.rs) on or off
-#             (unset: the shipping default, on). The label gains `-spendon`/`-spendoff`.
 # ultra-min-qp=N  CMUX_RD_VT_ULTRA_MIN_QP=N (1-51) on the host's serve: a fixed ultra QP floor. The label gains `-mqpN`.
 # ultra-max-qp=N  CMUX_RD_VT_ULTRA_MAX_QP=N (1-51) on the host's serve: an ultra QP ceiling. The label gains `-xqpN`.
 # ultra-speed=0|1  CMUX_RD_VT_ULTRA_SPEED on the host's serve: 0 builds the ultra session without speed over quality.
@@ -92,7 +90,7 @@
 # Exit: 0 measured, 1 the run failed, 2 bad arguments, 3 the partner is unreachable or the tools did not build.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
-mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0 vt_power="" ultra_guard="" ultra_spend="" ultra_min_qp="" ultra_max_qp="" ultra_speed="" ultra_quality="" timing_log=0 vdisplay_hz="" suffix_vd=""
+mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0 vt_power="" ultra_guard="" ultra_min_qp="" ultra_max_qp="" ultra_speed="" ultra_quality="" timing_log=0 vdisplay_hz="" suffix_vd=""
 for arg in "$@"; do
   case "$arg" in
     mode=probe|mode=run|mode=encode-ab) mode="${arg#mode=}" ;;
@@ -119,7 +117,6 @@ for arg in "$@"; do
     marker-log=0|marker-log=1) marker_log="${arg#marker-log=}" ;;
     vt-power-efficient=0|vt-power-efficient=1) vt_power="${arg#vt-power-efficient=}" ;;
     ultra-guard=on|ultra-guard=off) ultra_guard="${arg#ultra-guard=}" ;;
-    ultra-spend=on|ultra-spend=off) ultra_spend="${arg#ultra-spend=}" ;;
     ultra-min-qp=[1-9]|ultra-min-qp=[1-4][0-9]|ultra-min-qp=5[01]) ultra_min_qp="${arg#ultra-min-qp=}" ;;
     ultra-max-qp=[1-9]|ultra-max-qp=[1-4][0-9]|ultra-max-qp=5[01]) ultra_max_qp="${arg#ultra-max-qp=}" ;;
     ultra-speed=0|ultra-speed=1) ultra_speed="${arg#ultra-speed=}" ;;
@@ -458,7 +455,6 @@ env_args=() rate_args=()
 suffix+="$suffix_vd"
 [[ -n "$vt_power" ]] && { env_args+=(--host-env "CMUX_RD_VT_POWER_EFFICIENT=$vt_power"); suffix+="-pw$vt_power"; }
 [[ -n "$ultra_guard" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_GUARD=$ultra_guard"); suffix+="-guard$ultra_guard"; }
-[[ -n "$ultra_spend" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_SPEND=$ultra_spend"); suffix+="-spend$ultra_spend"; }
 [[ -n "$ultra_min_qp" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_MIN_QP=$ultra_min_qp"); suffix+="-mqp$ultra_min_qp"; }
 [[ -n "$ultra_max_qp" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_MAX_QP=$ultra_max_qp"); suffix+="-xqp$ultra_max_qp"; }
 [[ -n "$ultra_speed" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_SPEED=$ultra_speed"); suffix+="-spd$ultra_speed"; }
