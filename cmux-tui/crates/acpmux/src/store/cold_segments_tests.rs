@@ -1074,14 +1074,12 @@ fn an_unread_pass_keeps_the_first_init_after_a_cold_gap_whole() {
     let sessions = home.path().join("sessions");
     let store = store(&sessions);
     let commands: Vec<String> = (0..9000).map(|i| format!("/command-{i}")).collect();
-    let init = |seq: u64, tools: &[&str]| EventRecord {
-        seq,
-        at: seq,
-        dir: "in".into(),
-        kind: "claude.system.init".into(),
-        msg: serde_json::json!({"type": "system", "subtype": "init", "session_id": "s",
-            "uuid": format!("u{seq}"), "model": "m", "tools": tools, "slash_commands": commands}),
-        host_seq: None,
+    let init = |seq: u64, tools: &[&str]| {
+        let mut init = record(seq);
+        init.kind = "claude.system.init".into();
+        init.msg = serde_json::json!({"type": "system", "subtype": "init", "session_id": "s",
+            "uuid": format!("u{seq}"), "model": "m", "tools": tools, "slash_commands": commands});
+        init
     };
     let meta = serde_json::json!({
         "schema": META_SCHEMA, "id": ID, "name": "old chat", "harness": "claude",
