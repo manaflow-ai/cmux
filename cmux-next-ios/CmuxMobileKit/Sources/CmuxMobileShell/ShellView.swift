@@ -242,7 +242,7 @@ struct ShellView: View {
             // Settings > Developer > Performance: the monitor, its dashboard and the stress bench.
             PerfHub.attach(shell)
             // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
-            MockStripMac.start(shell.store)
+            MockStripMac.start(shell.store, creation: shell.mockCreation)
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
