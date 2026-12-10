@@ -21,6 +21,13 @@ on:
           (tests/test_supplychain_security.py), and the public copy needs none.
         type: boolean
         default: false
+      runner:
+        description: >-
+          The label fetch-public runs on, for a control-plane caller (a janitor) whose own job runs off the Linux
+          pool: on the pool's overflow label its overlay queued behind the backlog the janitor cancels, so no sweep
+          started (ci-shed-superseded-runs, 2026-12-10). Empty: the overflow switch, else cmux-linux.
+        type: string
+        default: ""
     secrets:
       CI_INFRA_READ_TOKEN:
         required: false
@@ -40,7 +47,7 @@ jobs:
   fetch-public:
     name: cmux-infra scripts/ci at ci-infra/stable (public)
     if: ${{ inputs.public }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }} # no secret: the public copy
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.runner || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }} # no secret: the public copy
     timeout-minutes: 6
     permissions: {}
     steps:

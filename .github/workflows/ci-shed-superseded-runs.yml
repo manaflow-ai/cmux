@@ -44,6 +44,8 @@ jobs:
     with:
       name: ci-shed-superseded-runs
       public: true
+      # The shed job's own label: on the overflow label this queued behind the backlog it sheds (2026-12-10).
+      runner: cmux-need-gate-queue
 
   shed:
     name: Shed queued runs on superseded heads
