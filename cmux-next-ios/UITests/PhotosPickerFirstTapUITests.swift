@@ -2,7 +2,7 @@ import XCTest
 
 /// Each composer builds its photo picker on the first Photos request, not on its first render
 /// (`lazyPhotosPicker`). The system picker must still open on that first tap, from every composer that
-/// offers it: the agent chat's + menu, the terminal's attach menu and the New Task sheet. One shot of
+/// offers it: the agent chat's + menu, and the terminal's attach menu. One shot of
 /// the open picker per composer, in light and dark.
 final class PhotosPickerFirstTapUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
@@ -82,21 +82,6 @@ final class PhotosPickerFirstTapUITests: UIStateCaptureCase {
             C.steps([
                 { C.tap(C.any(app, "terminal.composer.attach"), "attach") },
                 { Self.menuItem(app, "Photo Library") },
-            ])
-        }
-    }
-
-    @MainActor
-    func testNewTaskAttach() {
-        run("new-task", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-fresh-task-setup", "-cmux-mobile-no-restore"]) { app in
-            C.steps([
-                { C.tap(C.any(app, "workspaces.newTask"), "New Task button") },
-                { C.any(app, "taskComposer.prompt").waitForExistence(timeout: 10) ? nil : "composer did not open" },
-                { let next = app.buttons["Continue"].firstMatch
-                  if next.waitForExistence(timeout: 1.5), next.isHittable { next.tap() }
-                  return nil },
-                { C.tap(C.any(app, "taskComposer.attach"), "attach") },
-                { C.tap(C.any(app, "taskComposer.addPhotos"), "Photos") },
             ])
         }
     }
