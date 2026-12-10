@@ -1152,7 +1152,9 @@ python3() {
             self.assertFalse(ok)
             self.assertIn("Resource not accessible by integration", why)
 
-    def test_refused_record_post_is_a_failure_not_a_silent_pending(self) -> None:
+    def test_refused_record_post_is_a_pending_the_sweep_reposts(self) -> None:
+        # The CI copy (cmux-infra) now leaves a refused post pending with a warning: the proof was built, GitHub only
+        # refused the comment, and the sweep reposts it (POST_REFUSED).
         posts = []
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "proof-record.md"
@@ -1165,10 +1167,10 @@ python3() {
                     mock.patch.object(u, "post_status", lambda *a: posts.append(a) or True), \
                     contextlib.redirect_stdout(out):
                 rc = u.main(["post-record", "--file", str(f), "--pr", "7"])
-        self.assertEqual(rc, 1)
-        self.assertIn("::error", out.getvalue())
+        self.assertEqual(rc, 0)
+        self.assertIn("::warning", out.getvalue())
         state, desc, repo, sha, tokens = posts[0][:5]
-        self.assertEqual((state, repo, sha, tokens), ("failure", "o/r", HEAD, ["gh"]))
+        self.assertEqual((state, repo, sha, tokens), ("pending", "o/r", HEAD, ["gh"]))
         self.assertTrue(desc.startswith(u.POST_REFUSED + ": HTTPError"))
 
     def test_workflow_posts_the_record_on_trusted_apps_in_turn(self) -> None:
