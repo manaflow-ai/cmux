@@ -2781,6 +2781,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/chat/select",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/connections",
       "params": true,
       "result": true

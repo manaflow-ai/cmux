@@ -122,3 +122,38 @@ fn a_model_the_account_does_not_list_is_unavailable_for_it() {
     assert!(m[2].get("unavailable").is_none());
     assert_eq!(m[3]["unavailable"], "already");
 }
+
+#[test]
+fn an_own_login_puts_the_chat_back_on_its_default_route() {
+    assert_eq!(route_of_account("claude-login"), None);
+    assert_eq!(route_of_account(crate::routes::CODEX_LOGIN_ROUTE_ID), None);
+    assert_eq!(route_of_account("opencode"), None);
+    assert_eq!(route_of_account("claude-2"), Some("claude-2".into()));
+}
+
+#[test]
+fn select_reads_an_account_a_model_and_a_level() {
+    let s = select_params(&json!({"sessionId": "S", "account": "codex-2", "model": "gpt-6.2-sol", "effort": "high", "when": "now"})).unwrap();
+    assert_eq!(
+        s,
+        Select {
+            session: "S".into(),
+            account: Some(Some("codex-2".into())),
+            model: Some("gpt-6.2-sol".into()),
+            effort: Some("high".into()),
+            now: true,
+        }
+    );
+    assert_eq!(
+        select_params(&json!({"sessionId": "S", "account": null})).unwrap().account,
+        Some(None)
+    );
+    assert_eq!(
+        select_params(&json!({"sessionId": "S", "account": "claude-login"})).unwrap().account,
+        Some(None)
+    );
+    assert!(select_params(&json!({"sessionId": "S"})).is_err(), "nothing to set");
+    assert!(select_params(&json!({"model": "m"})).is_err(), "no chat");
+    assert!(select_params(&json!({"sessionId": "S", "model": "m", "when": "later"})).is_err());
+    assert!(select_params(&json!({"sessionId": "S", "account": 3})).is_err());
+}

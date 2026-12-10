@@ -792,6 +792,7 @@
     "accounts-events-v1": [
       "method:_acpmux/accounts/models",
       "method:_acpmux/accounts/state",
+      "method:_acpmux/chat/select",
       "notify:_acpmux/accounts_changed"
     ],
     "acp.session.fork.subagent.v1": [

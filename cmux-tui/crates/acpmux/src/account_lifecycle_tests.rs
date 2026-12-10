@@ -179,3 +179,26 @@ fn the_wire_names_are_camel_case() {
         assert_eq!(serde_json::to_value(s).unwrap(), s.as_str());
     }
 }
+
+#[test]
+fn a_change_outside_cmux_moves_a_settled_account_but_not_a_running_sign_in() {
+    for from in [State::SignedOut, State::Expired, State::Error, State::Switching] {
+        assert_eq!(next(from, &Event::ExternalSignIn, true), Ok(State::SignedIn), "{from:?}");
+    }
+    assert_eq!(next(State::SignedIn, &Event::ExternalSignOut, false), Ok(State::SignedOut));
+    assert_eq!(next(State::SigningIn, &Event::ExternalSignIn, true).unwrap_err().reason, "busy");
+    assert_eq!(next(State::SigningIn, &Event::ExternalSignOut, false).unwrap_err().reason, "busy");
+}
+
+#[test]
+fn the_registry_remembers_what_the_files_said_at_each_change() {
+    let r = Registry::default();
+    assert_eq!(r.files("claude-login"), None);
+    r.record("claude-login", "claude", Event::SignedOut, false, 1).unwrap();
+    assert_eq!(r.files("claude-login"), Some(false));
+    r.record("claude-login", "claude", Event::ExternalSignIn, true, 2).unwrap();
+    assert_eq!(r.files("claude-login"), Some(true));
+    // A running sign-in says nothing yet of the files.
+    r.record("claude-login", "claude", start("L", 100), true, 3).unwrap();
+    assert_eq!(r.files("claude-login"), Some(true));
+}
