@@ -1415,6 +1415,7 @@ impl Tap {
                     let breakdown = p
                         .pointer("/session/timeBreakdown")
                         .map_or(0, |b| b.to_string().len() as u64);
+                    let body = t.capture.then(|| text.to_owned());
                     t.notices.push(Notice {
                         at: Instant::now(),
                         key: key.clone(),
@@ -1423,7 +1424,7 @@ impl Tap {
                         text: text.len() as u64,
                         link,
                         breakdown,
-                        body: t.capture.then(|| text.to_owned()),
+                        body,
                     });
                 }
                 (key, len as u64, link)
