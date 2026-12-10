@@ -52,11 +52,22 @@ jobs:
           sparse-checkout: |
             scripts/ci/gh_budget_wait.sh
             scripts/ci/gh_budget_wait.cjs
+            scripts/ci/job_token_floor.py
           sparse-checkout-cone-mode: false
       - name: Wait through GitHub API rate limits in the comparison
         run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
+      # The repository GITHUB_TOKEN hour is shared by every recurring workflow. Keep a reserve for the next nightly
+      # tick when this comparison has spent the hour (scripts/ci/job_token_floor.py; GET /rate_limit is free).
+      - name: Read the GITHUB_TOKEN floor
+        id: job-floor
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        run: python3 .gh-budget-tooling/scripts/ci/job_token_floor.py nightly-next-release-follow/check
       - name: Compare the tag and release with the feed's newest build
         id: compare
+        if: steps.job-floor.outputs.held != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -78,7 +89,7 @@ jobs:
     if: needs.check.outputs.behind == 'true'
     environment: release
     # our JIT VMs are ephemeral labels for key-holding jobs (tests/test_ci_secret_jobs_secret_jit.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }}
     timeout-minutes: 15
     env:
       # Leave five minutes after the bounded budget wait for the tag/release writes and read-back.
