@@ -137,7 +137,8 @@ struct ChiefComposerFieldSurfaceTests {
             let grows = drawn && !UIAccessibility.isReduceMotionEnabled
             #expect(composer.fieldSurface.isGrown == grows)
             let grown = ComposerFieldSurfaceView.pixelAligned(field.insetBy(dx: -ComposerFieldLook.touchGrow, dy: -ComposerFieldLook.touchGrow), scale: scale)
-            #expect(composer.fieldSurface.frame == (grows ? grown : ComposerFieldSurfaceView.pixelAligned(field, scale: scale)),
+            // UIKit keeps a frame as center and bounds, so it reads back within a rounding error of what was set.
+            #expect(Self.same(composer.fieldSurface.frame, grows ? grown : ComposerFieldSurfaceView.pixelAligned(field, scale: scale)),
                     "under a finger the drawn surface stands out by \(ComposerFieldLook.touchGrow) pt: \(composer.fieldSurface.frame) on \(field)")
             // A relayout while the finger is down keeps it grown.
             composer.setNeedsLayout()
@@ -146,7 +147,7 @@ struct ChiefComposerFieldSurfaceTests {
             // UIKit resets the watcher once the finger lifts: the light and the grow end.
             watcher.reset()
             #expect(!composer.fieldSurface.press.isDown && !composer.fieldSurface.isGrown)
-            #expect(composer.fieldSurface.frame == ComposerFieldSurfaceView.pixelAligned(field, scale: scale))
+            #expect(Self.same(composer.fieldSurface.frame, ComposerFieldSurfaceView.pixelAligned(field, scale: scale)))
             window.isHidden = true
             controller.store.stop()
         }
@@ -184,6 +185,11 @@ struct ChiefComposerFieldSurfaceTests {
         #expect(!composer.glassFollow.isRunning)
         window.isHidden = true
         controller.store.stop()
+    }
+
+    /// Two frames equal within a thousandth of a point (far under a 3x pixel's third).
+    static func same(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 0.001 && abs(a.minY - b.minY) < 0.001 && abs(a.width - b.width) < 0.001 && abs(a.height - b.height) < 0.001
     }
 
     /// The drawn rings are a pixel each, so the surface's edges sit on the pixel grid.
