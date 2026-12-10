@@ -671,7 +671,7 @@ def chat_lane():
     new_pane = wait(lambda: next((t["pane"] for t in tabs(workspaces().get(S["ws"])) if t["pane"] not in panes_before), None),
                     "the split's new pane", 30)
     opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "pane", "id": new_pane})
-    pane, shown = chat_pane_of(opened, S["ws"], set())
+    pane, shown = chat_pane_of(opened, S["ws"], set(S.get("other_chat_panes") or ()))
     S["chat_pane"] = pane
     if not shown:
         raise RuntimeError("no pane shows the chat's agent view: debug.agent_pane cannot drive it")
@@ -859,10 +859,15 @@ def host_terminal_here(why):
     pane = next((t["pane"] for t in tabs(workspaces().get(ws)) if t["id"] == S["local_term"]), None)
     here = act("remote.openTerminalHere", {"machine": (machine() or {}).get("id"), "direction": "right"},
                target={"kind": "pane", "id": pane}, focus=False)
+    # The split shows the reference tab in the source pane first and then in its new pane on the right (design 4.8):
+    # the tab counts once it is in a pane other than the source (rs-chatp-diag aimed New Chat at the source pane).
     remote_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
-                                    and t.get("kind") == "remote-terminal"), None), f"the host's terminal tab here ({why})", 30) or {}
+                                    and t.get("kind") == "remote-terminal" and t.get("pane") != pane), None),
+                      f"the host's terminal tab in its own pane ({why})", 30) or {}
     if not remote_tab.get("pane"):
-        raise RuntimeError(f"the host's terminal tab did not show in This Mac's workspace ({why}): {json.dumps(here)[:300]}")
+        seen = [t for t in tabs(workspaces().get(ws)) if t["id"] not in before]
+        raise RuntimeError(f"the host's terminal tab is not in a pane of its own in This Mac's workspace ({why}): "
+                           f"{json.dumps(here)[:300]} {json.dumps(seen)[:400]}")
     act("tab.focus", target={"kind": "tab", "id": remote_tab["id"]})
     selected = wait(lambda: (lambda p: p if p and p.get("selected_tab") == remote_tab["id"] else None)(
         next((p for sc in (workspaces().get(ws) or {}).get("screens") or [] for p in sc.get("panes") or []
@@ -907,6 +912,7 @@ def new_chat_beside_host(cid, why):
     # A chat tab: the agent must run on the host. Select it so its agent view mounts, and drive that view only.
     act("tab.focus", target={"kind": "tab", "id": chat_tab["id"]})
     cpane = chat_tab["pane"]
+    S.setdefault("other_chat_panes", set()).add(cpane)
     state = wait(lambda: (lambda r: r if "error" not in r and r.get("connection") else None)(chat_state(cpane)), "the chat page", 60) or {}
     if not state:
         check("chat", cid, False, why="the new chat tab shows no agent view in its own pane", state=chat("chat_state", pane=cpane), **evidence)
@@ -928,7 +934,11 @@ def new_chat_beside_host(cid, why):
 
 @owns("C6")
 def mixed_chat_before():
-    new_chat_beside_host("C6", "before the link drop")
+    try:
+        new_chat_beside_host("C6", "before the link drop")
+    finally:
+        # No agent view keeps the focus: C1 finds its own chat's pane, never C6's (rs-chatp-diag drove C6's chat as C1's).
+        act("tab.focus", target={"kind": "tab", "id": S["local_term"]})
 
 
 @owns("C6b", "T8")
@@ -941,7 +951,7 @@ def mixed_chat_after():
     origin = rpc("debug.remote.origin", {"pane": remote_tab["pane"]})
     before = {t["id"] for t in tabs(workspaces().get(ws))}
     local_before = local_terminals()
-    made = act("newSurface", {}, target={"kind": "pane", "id": remote_tab["pane"]})
+    made = act("newSurface", {}, target={"kind": "tab", "id": remote_tab["id"]})
     new_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
                                  and t.get("kind") in ("terminal", "pty", "remote-terminal")), None), "the new terminal tab", 30) or {}
     marker = f"RSPROOF-T8-{random.randint(10**5, 10**6)}"
@@ -1264,6 +1274,7 @@ try:
     only_reconnect = opts.lanes == "reconnect"
     if only_reconnect:
         ssh(f"mkdir -p {REMOTE_DIR}")  # the probe file's folder (the browser lane makes it otherwise)
+    # C6 before C1 (C4 needs C1's turn still working at the link drop); C1 never drives C6's pane. C6b after the drop.
     chat_steps = (setup_and_terminal, browser_lane, mixed_chat_before, chat_lane, outage, browser_after, chat_after, mixed_chat_after,
                   chat_in_mac_workspace)
     for step in ((setup_and_terminal, carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, empty_space_close_then_new,
