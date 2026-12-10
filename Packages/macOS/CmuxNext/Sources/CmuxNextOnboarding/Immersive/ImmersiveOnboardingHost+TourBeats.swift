@@ -718,18 +718,21 @@ extension ImmersiveOnboardingHostImpl {
             performInternalAction("splitRight")
         case "focusLocation":
             didSplitBrowserForTour = true
-            let chatPaneID = adapter.agentChatPaneID()
-            let rightPaneID = chatPaneID.flatMap { adapter.firstOtherPaneID(excluding: $0) }
-                ?? adapter.focusedOrFirstPaneID()
             adapter.focusRealWindow()
-            if let rightPaneID {
+            if let rightPaneID = rightTourPaneID() {
                 adapter.focusPane(rightPaneID, refreshAttention: false)
+                performInternalAction("focusLocation", paneTargetID: rightPaneID)
             }
-            performInternalAction("focusLocation", paneTargetID: rightPaneID)
-            Task { [weak self] in
-                await OnboardingClock.pause(milliseconds: 60)
-                guard let self, !self.isClosingForExit else { return }
-                self.performInternalAction("focusLocation", paneTargetID: rightPaneID)
+            shortcutTask = Task { [weak self] in
+                for _ in 0..<12 {
+                    await OnboardingClock.pause(milliseconds: 50, reason: "focus-location-retry")
+                    guard let self, !Task.isCancelled, !self.isClosingForExit else { return }
+                    if self.isOmnibarFocusedInRealWindow() { return }
+                    guard let rightPaneID = self.rightTourPaneID() else { continue }
+                    self.adapter.focusRealWindow()
+                    self.adapter.focusPane(rightPaneID, refreshAttention: false)
+                    self.performInternalAction("focusLocation", paneTargetID: rightPaneID)
+                }
             }
         case "visitWebsite":
             if let url = URL(string: "https://cmux.com") {
@@ -738,9 +741,7 @@ extension ImmersiveOnboardingHostImpl {
                     tourBrowserTabID = match.tabID
                     if let s = match.surfaceID { tourBrowserSurface = s }
                 } else {
-                    let chatPaneID = adapter.agentChatPaneID()
-                    let rightPaneID = chatPaneID.flatMap { adapter.firstOtherPaneID(excluding: $0) }
-                        ?? adapter.focusedOrFirstPaneID()
+                    let rightPaneID = rightTourPaneID() ?? adapter.focusedOrFirstPaneID()
                     if let rightPaneID {
                         adapter.focusPane(rightPaneID, refreshAttention: false)
                     }
@@ -799,6 +800,13 @@ extension ImmersiveOnboardingHostImpl {
         default:
             performInternalAction(actionID)
         }
+    }
+
+    private func rightTourPaneID() -> String? {
+        if let chatPaneID = adapter.agentChatPaneID() {
+            return adapter.firstOtherPaneID(excluding: chatPaneID)
+        }
+        return adapter.mountedPaneIDs().dropFirst().first
     }
 
     private func isOmnibarFocusedInRealWindow() -> Bool {

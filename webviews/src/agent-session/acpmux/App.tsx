@@ -819,6 +819,7 @@ import {
 import { experimentArm } from "../../experiments/experiment";
 import { usePaneView } from "./paneViewStore";
 import { useExperimentSwitch } from "../../experiments/switches";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 import { afterSwapRestored } from "../../pages/shared/swapHandoff";
 import { holdWebSwap } from "../../pages/shared/webSwap";
 import { useWebSwapHold } from "../../pages/shared/useWebSwapHold";
@@ -4941,7 +4942,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Run as is a new chat's choice, in a tab pane (not the floating chat).
   /// Not once a chat is starting here (harness pick, deferred start): its session would replace the sandbox result; the host refuses `sandbox.run` then too (AcpmuxPaneReplacements). Not before the host reports what this tab already sent (`sandbox.checked`): a held run takes the chat view, so an earlier send would be refused with its prompt.
   /// Excludes the host check: the New Tab project pick goes to the host under this, so a pick before `sandbox.checked` still goes with a Cloud start (newTabProjectPick).
+  /// cmux Cloud off by release flag: neither Cloud nor Sandboxed (a Cloud VM) is ever this chat's choice.
+  const cloudRelease = useReleaseFlag("cloudRelease");
   const sandboxOfferable =
+    cloudRelease &&
     freshChat &&
     !snapshot.sessionId &&
     !snapshot.summary?.sessionId &&
@@ -4974,7 +4978,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     quick: surface === "quick",
   });
   /// Cloud as where this new chat runs: wherever Sandboxed is, in an empty local chat, or on a pick-only page.
-  const cloudOfferable = !onOtherMachinePage && (sandboxOfferable || emptyLocalChat || pickOnlyChat);
+  const cloudOfferable = cloudRelease && !onOtherMachinePage && (sandboxOfferable || emptyLocalChat || pickOnlyChat);
   const cloudOffered = sandbox.checked && cloudOfferable;
   /// The tab's Sandboxed result (sandboxRun.ts SandboxTab): its run (running, receipt, or an answer that may hide a live Run) or a refusal before any Run.
   const sandboxView = sandbox.view();
@@ -5046,6 +5050,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     runModePicked.current = true;
     sandbox.setMode(mode);
   };
+  // cmux Cloud off by release flag: a Cloud or Sandboxed mode kept from an earlier chat (or picked before the flag
+  // turned off) is This Mac again, so no new chat starts on a Cloud machine.
+  useEffect(() => {
+    if (cloudRelease || snapshot.sessionId) return;
+    if (sandbox.mode === "cloud" || sandbox.mode === "sandboxed") sandbox.setMode("persistent");
+  }, [cloudRelease, sandbox, sandbox.mode, snapshot.sessionId]);
   /// Auto (autoWhereModel.ts), this new chat's no-place pick: Send asks this Mac's daemon where it runs (`_acpmux/place_chat`), then starts it there as the explicit pick would. Remembered like other Where picks (lastNewChatPlace.ts), reread per new chat.
   const [autoPick, setAutoPick] = useState<{ page: number; on: boolean }>();
   const autoRemembered = useMemo(
@@ -5342,8 +5352,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const newTabRunMode = newTabRunModeRows(sandboxModeRows, {
     sandbox: sandboxOffered,
     cloud: cloudOfferable,
-    sandboxPicked: sandboxPickedNotOffered,
-    cloudPicked: cloudPickedNotOffered,
+    sandboxPicked: cloudRelease && sandboxPickedNotOffered,
+    cloudPicked: cloudRelease && cloudPickedNotOffered,
   });
   /// Cloud v2 behind Add project's GitHub repository picker (cloudV2GitHub.ts): this Mac's gh login, read by the bridge.
   useEffect(() => {
@@ -9782,9 +9792,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     lit: litSplits,
   } = useHeaderState();
   // The moves the chat's right-click menu offers now; the composer's picker offers the same.
+  // cmux Cloud off by release flag: no Move to Cloud; Bring Back Local stays, so a chat already on Cloud can come home.
   const offloads = useMemo(
-    () => (["move", "bringBack"] as const).filter((kind) => moves.includes(CONNECT_ACTIONS[kind])),
-    [moves],
+    () =>
+      (["move", "bringBack"] as const).filter(
+        (kind) => moves.includes(CONNECT_ACTIONS[kind]) && (cloudRelease || kind !== "move"),
+      ),
+    [moves, cloudRelease],
   );
   // Auto's arrival line, for the page it was decided on; its move only while the chat offers it.
   const autoArrivalShown =
@@ -12818,6 +12832,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         {...(harnessFolder ? { cwd: harnessFolder } : {})}
         callNative={harnessesNative}
         checking={harnessesChecking}
+        initialHealthRows={healthRows}
         refreshCatalog={pickerState.refresh}
         onDismiss={() => setPostOnboardingAgentsOpen(false)}
       />
