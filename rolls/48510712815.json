@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48510712815",
+  "recorded_at": "2026-12-10T09:50:19Z",
+  "reason": "cmux-tui 2a378edcf763 changes the image's cmux-tui (pinned e1d1e0d259e2)",
+  "dry_run": false,
+  "cmux_tui": "2a378edcf7636ff01c5816bc38962988ef831639",
+  "fixes": [
+    {
+      "sha": "2a378edcf7636ff01c5816bc38962988ef831639",
+      "mergedAt": "2026-12-10T08:11:16Z",
+      "subject": "test(acpmux): configure Claude transcript store (#79006)"
+    },
+    {
+      "sha": "196e3d5dae501a3bfaaee93fdf0aca886f1b08d3",
+      "mergedAt": "2026-12-10T08:03:35Z",
+      "subject": "cmux-action-catalog: connectedTabSheet's re-pin landed, delete its marker (#79130)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T09:50:19Z",
+    "snapshot_id": "sh-3e52d73302a64299a799ea3c16a99262",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48510712815): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "18e5499c9b932e188322a1076c3e9356d6969d3e",
+    "image": "cloud-native-auto-2a378edc-48510712815-1",
+    "revision": "ci-48510712815-1",
+    "at": "2026-12-10T09:50:19Z"
+  },
+  "rolled_back": false
+}
