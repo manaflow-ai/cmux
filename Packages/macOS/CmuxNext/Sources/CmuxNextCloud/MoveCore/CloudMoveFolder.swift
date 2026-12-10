@@ -117,9 +117,14 @@ public nonisolated struct CloudMoveFolder: Sendable, Equatable, Decodable {
         var last = CloudMoveCLI.Answer(ok: false)
         for workRoot in roots {
             let remote = remote(under: workRoot, suffix: suffix)
-            last = try await SeedProgress.feed({ [root, to = remote.folder] in
-                try await cli.seedPush(socket: socket, local: root, remote: to, stderrLine: $0)
-            }, each: each)
+            do {
+                last = try await SeedProgress.feed({ [root, to = remote.folder] in
+                    try await cli.seedPush(socket: socket, local: root, remote: to, stderrLine: $0)
+                }, each: each)
+            } catch {
+                await cli.projectStop(remote: remote.folder)
+                throw error
+            }
             if last.ok { return (remote, last) }
             // Not this machine's home (an image without the work user): the next root.
             guard last.errorCode == "fs.permission_denied" else { break }
