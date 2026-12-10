@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""app-pointer-shadow.yml: the publisher stops itself inside its step's timeout, so the shadow never goes red.
+"""app-pointer-shadow.yml: the publisher has enough time to publish before its step timeout.
 
 The shadow is continue-on-error and its script exits 0 on every error, but an Actions step timeout is not an error
-the script sees: on 2026-12-10 the pick ran 264 s of its 300 s step on one runner (run 48471679116) and past it on
-others (runs 48470337297, 48479441619: "has timed out after 5 minutes"), and each such job is a red base check.
-The step runs the script under `timeout --signal=INT` with a budget below the step's own timeout: SIGINT raises
-KeyboardInterrupt, which main() catches ("skipped: ..."), and a timeout's 124 exit is a warning, not a failure.
+the script sees. The merged-head run on 2026-12-10 needed just over nine minutes to scan 200 commits and emit its
+row. The step runs the script under `timeout --signal=INT` with a measured ten-minute minimum budget and room below
+the step's own timeout: SIGINT raises KeyboardInterrupt, which main() catches ("skipped: ..."), and a timeout's 124
+exit is a warning, not a failure.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from pathlib import Path
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/app-pointer-shadow.yml"
 SCRIPT = "scripts/ci/app_pointer_publisher.py"
+MIN_PUBLISHER_BUDGET_SECONDS = 600
 
 
 def publisher_step(text: str) -> str:
@@ -33,6 +34,8 @@ def budget_problems(step: str) -> list[str]:
     if not wrap:
         return [f"the publisher step does not run {SCRIPT} under `timeout --signal=INT --kill-after=K N`"]
     problems = []
+    if int(wrap.group(2)) < MIN_PUBLISHER_BUDGET_SECONDS:
+        problems.append(f"publisher budget {wrap.group(2)} s is below the measured {MIN_PUBLISHER_BUDGET_SECONDS} s minimum")
     if int(wrap.group(1)) + int(wrap.group(2)) + 15 > int(limit.group(1)) * 60:
         problems.append(f"budget {wrap.group(2)} s + kill-after {wrap.group(1)} s leaves under 15 s of the "
                         f"{limit.group(1)}-minute step")

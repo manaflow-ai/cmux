@@ -33,7 +33,7 @@ jobs:
       name: artifacts
       deployment: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
-    timeout-minutes: 12
+    timeout-minutes: 20
     continue-on-error: true
     permissions:
       contents: read
@@ -50,7 +50,7 @@ jobs:
             /scripts/ci/
             /scripts/cmux-next/
       - name: Pick the newest landed commit with a notarized build and write the shadow feed and the row
-        timeout-minutes: 9
+        timeout-minutes: 12
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
@@ -61,14 +61,14 @@ jobs:
           # 200, not the script default 60: a DEV tip build is recorded hours after its commit lands, so the newest
           # recorded build was always past 60 commits and every row picked nothing.
           POINTER_DEPTH: "200"
-        # The step's 9 minutes is not an error the script sees: it stops itself first. SIGINT is KeyboardInterrupt,
-        # which main() logs as "skipped" (exit 0); timeout then exits 124, a warning here (no row for this landing).
+        # The merged-head run needed just over 9 minutes to scan 200 commits and emit its row. Give the publisher
+        # a 12-minute step and start the self-stop 60 seconds early, leaving 40 seconds after kill-after for cleanup.
         run: |
           set +e
-          timeout --signal=INT --kill-after=20 480 python3 scripts/ci/app_pointer_publisher.py
+          timeout --signal=INT --kill-after=20 660 python3 scripts/ci/app_pointer_publisher.py
           code=$?
           if [ "$code" -eq 124 ]; then
-            echo "::warning title=NIGHTLY pointer (shadow)::the pick passed its 480 s budget; this landing has no row"
+            echo "::warning title=NIGHTLY pointer (shadow)::the pick passed its 660 s budget; this landing has no row"
             exit 0
           fi
           exit "$code"
