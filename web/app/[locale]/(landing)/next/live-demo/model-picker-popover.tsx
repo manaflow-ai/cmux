@@ -16,6 +16,7 @@ import {
   type ReasoningLevel,
 } from "./interactive-data";
 import { Search } from "./icons";
+import { showsComposerCaret } from "./typing-focus";
 
 type Props = {
   open: boolean;
@@ -75,6 +76,8 @@ export function ModelPickerPopover({
 }: Props) {
   const [localProvider, setLocalProvider] = useState<ProviderId>("claude");
   const [query, setQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const tourDriven = forcedProvider !== null;
   const provider = forcedProvider ?? localProvider;
 
   if (!open) return null;
@@ -171,10 +174,15 @@ export function ModelPickerPopover({
         <div className="mp-search">
           <Search size={14} strokeWidth={1.6} className="mp-search-ic" />
           <div className="mp-search-input-wrap">
-            {!query && <span className="nt-amber-caret mp-caret" aria-hidden="true" />}
+            {showsComposerCaret({ empty: !query, focused: searchFocused, tourDriven }) && (
+              <span className="nt-amber-caret mp-caret" aria-hidden="true" />
+            )}
             <input
               type="text"
               value={query}
+              autoFocus={!tourDriven}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Type to search models"
               className="mp-search-input"

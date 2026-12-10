@@ -12,6 +12,7 @@ import {
 } from "./interactive-data";
 import { ModelPickerPopover } from "./model-picker-popover";
 import { PermissionMenuButton } from "./permission-popover";
+import { mayTakeTypingFocus, showsComposerCaret } from "./typing-focus";
 
 type Props = {
   embedded?: boolean;
@@ -286,6 +287,9 @@ export function NewTabPane({
   const [localInput, setLocalInput] = useState("");
   const [localUrlInput, setLocalUrlInput] = useState("");
   const [localOmniOpen, setLocalOmniOpen] = useState(false);
+  const [composerFocused, setComposerFocused] = useState(false);
+  const composerRef = useRef<HTMLInputElement>(null);
+  const tourDriven = tourInput !== null;
 
   const input = tourInput !== null ? tourInput : localInput;
   const omniValue = tourOmnibarInput !== null ? tourOmnibarInput : localUrlInput;
@@ -297,6 +301,13 @@ export function NewTabPane({
     onSubmitPrompt(trimmed);
     setLocalInput("");
   };
+
+  // A New Tab opens with its composer taking the keyboard, as in cmux, so the caret it shows is
+  // where typed keys go. The tour types for itself and keeps the visitor's focus where it is.
+  useEffect(() => {
+    if (tourDriven || !mayTakeTypingFocus(document.activeElement)) return;
+    composerRef.current?.focus({ preventScroll: true });
+  }, [tourDriven]);
 
   const navigateOmni = (url: string) => {
     setLocalOmniOpen(false);
@@ -343,11 +354,20 @@ export function NewTabPane({
           </div>
 
           <div className="cm-nt-card">
-            <div className="cm-nt-input-row" data-tour="nt-input">
-              {!input && !omniOpen && <span className="nt-amber-caret" aria-hidden="true" />}
+            <div
+              className="cm-nt-input-row"
+              data-tour="nt-input"
+              onClick={() => composerRef.current?.focus({ preventScroll: true })}
+            >
+              {!omniOpen && showsComposerCaret({ empty: !input, focused: composerFocused, tourDriven }) && (
+                <span className="nt-amber-caret" aria-hidden="true" />
+              )}
               <input
+                ref={composerRef}
                 type="text"
                 value={input}
+                onFocus={() => setComposerFocused(true)}
+                onBlur={() => setComposerFocused(false)}
                 onChange={(e) => setLocalInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
