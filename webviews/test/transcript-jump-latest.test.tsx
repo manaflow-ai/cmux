@@ -181,6 +181,7 @@ test("a parked reader's processed or non-upward input does not double-apply a ro
         draw(short);
       });
       const row = [...scroller.querySelectorAll<HTMLElement>(".acpmux-row")].find((el) => el.dataset.rowId === id)!;
+      console.log("DEBUG TARGET", { id, lapse, click, scrollTop: scroller.scrollTop, seen, rendered: [...scroller.querySelectorAll<HTMLElement>(".acpmux-row")].map((el) => [el.dataset.rowId, el.style.top]), spacer: scroller.querySelector<HTMLElement>(".acpmux-spacer")?.style.height });
       // The scroller keeps whole pixels while the shrink is fractional: at most a pixel of rounding.
       expect(Math.abs(parseFloat(row.style.top) - scroller.scrollTop - seen)).toBeLessThanOrEqual(1);
     } finally {

@@ -288,7 +288,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     scrollToIndex: (index, opts) => latestRef.current.scrollToIndex(index, opts),
     scrollToEnd: (opts) => latestRef.current.scrollToEnd(opts),
     syncOffset: (offset) => syncOffsetRef.current?.(offset),
-    refreshItemSizes: (changes) => refreshItemSizesInInstance(latestRef.current, changes),
+    refreshItemSizes: (changes) => {
+      const instance = latestRef.current;
+      readOffsetIn(instance, readOffsetRef.current);
+      refreshItemSizesInInstance(instance, changes);
+    },
     cancelScroll: () => latestRef.current.cancelScroll(),
     measure: () => latestRef.current.measure(),
   }));
