@@ -3678,6 +3678,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: ./tests/test_ci_release_ios_screenshots_decoupled.sh
 
+      - name: Validate release runs only on release refs
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: ./tests/test_ci_release_ref_guard.sh
+
       - name: Validate Sparkle monotonic guard modes
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: ./tests/test_sparkle_build_monotonic_modes.sh

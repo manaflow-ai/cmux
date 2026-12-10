@@ -5,6 +5,15 @@ network, no git). Run: python3 -I scripts/cmux-next/tests/test_perf_cron.py (not
 since lifted)."""
 import argparse, contextlib, datetime, hashlib, importlib.util, io, json, os, re, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 from unittest import mock
+
+
+def _gh_expressions():
+    """scripts/ci/gh_expressions.py, loaded by path: `python3 -I` puts no script folder on sys.path."""
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "scripts", "ci"))
+    import gh_expressions
+    return gh_expressions
+
 # tests/git_fixture_env.py, loaded by path (`python3 -I` puts no script folder on sys.path): it drops inherited
 # GIT_DIR / GIT_INDEX_FILE / GIT_CONFIG redirects and turns off git's background maintenance in temp repos.
 import importlib.util as _git_fixture_importlib  # noqa: E402

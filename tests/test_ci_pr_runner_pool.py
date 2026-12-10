@@ -366,9 +366,6 @@ class TrustedArtifact(unittest.TestCase):
         self.assertIsNone(pool.newest_snapshot_artifact([], now=NOW))
 
 
-class JanitorSnapshot(unittest.TestCase):
-    def job(self, label, status, created="2026-09-24T09:00:00Z"):
-        return {"labels": [label], "status": status, "created_at": created, "name": "x"}
 
 # The pull-request lane, wherever its event condition puts it: compile admission
 # also takes it for main's full-suite dispatch (#14158), where the inputs are empty. Groups inside
@@ -1033,28 +1030,28 @@ class OwnedPools(unittest.TestCase):
         # Slots with no gui or session label say nothing about those roles.
         self.assertEqual(pool.slot_problems(json.dumps({"glaeda-std-xcode-27.2": 4}), "/Applications/Xcode_27.2.app"), [])
 
-    def test_routable_xcode_follows_the_slots_when_the_pin_names_no_pool(self):
-        # 2026-11-28 23:18Z on: the pin was 27.2, every slot 26.6, and owned PR capacity was 0.
+    def test_routable_xcode_keeps_the_pin_when_no_pool_names_it(self):
+        # 2026-11-28 23:18Z on: the pin was 27.2, every slot 26.6, and owned PR capacity was 0. Rewriting the pin
+        # to the slots' 26.6 let a job that asked for 27.2 build with 26.6, so the pin stays and the drift is named.
         raw = json.dumps({"glaeda-std-xcode-26.6": 60, "glaeda-gui-std-xcode-26.6": 10, "glaeda-ios-sim": 36})
         routed, drift = pool.routable_xcode_app("/Applications/Xcode_27.2.app", raw)
-        self.assertEqual(routed, "/Applications/Xcode_26.6.app")
+        self.assertEqual(routed, "/Applications/Xcode_27.2.app")
+        self.assertIn("xcode-pin-missing", drift)
         self.assertIn("pins Xcode 27.2", drift)
-        self.assertIn("glaeda-std-xcode-26.6", pool.owned_pools(routed))
-        # The variable's own check still fails, so the drift is fixed at the source.
+        self.assertIn("only for Xcode 26.6", drift)
+        # The variable's own check fails too, so the drift is fixed at the source.
         self.assertTrue(pool.slot_problems(raw, "/Applications/Xcode_27.2.app"))
-        # A pin that some slot matches, no slots, capability-only slots or a class-only entry: unchanged.
+        # A pin that some slot matches, no slots, capability-only slots or a class-only entry: no drift.
         for pin, slots_raw in (("/Applications/Xcode_26.6.app", raw), ("/Applications/Xcode_27.2.app", ""),
                                ("/Applications/Xcode_27.2.app", json.dumps({"glaeda-ios-sim": 36})),
                                ("/Applications/Xcode_27.2.app", json.dumps({"std": 40})),
                                ("", raw)):
             self.assertEqual(pool.routable_xcode_app(pin, slots_raw), (pin, ""), (pin, slots_raw))
-        # Mid-migration slots for two versions, neither the pin: the most machines win, the newest on a tie.
+        # Mid-migration slots for two versions, neither the pin: the pin stays, the drift names both.
         mixed = {"glaeda-std-xcode-26.6": 10, "glaeda-std-xcode-27.2": 30}
-        self.assertEqual(pool.routable_xcode_app("/Applications/Xcode_27.0.app", json.dumps(mixed))[0],
-                         "/Applications/Xcode_27.2.app")
-        tie = {"glaeda-std-xcode-26.6": 10, "glaeda-std-xcode-27.2": 10}
-        self.assertEqual(pool.routable_xcode_app("/Applications/Xcode_27.0.app", json.dumps(tie))[0],
-                         "/Applications/Xcode_27.2.app")
+        routed, drift = pool.routable_xcode_app("/Applications/Xcode_27.0.app", json.dumps(mixed))
+        self.assertEqual(routed, "/Applications/Xcode_27.0.app")
+        self.assertIn("only for Xcode 26.6, 27.2", drift)
 
     def test_slots_ignore_anything_malformed(self):
         self.assertEqual(pool.slots('{"%s": 11, "blacksmith-6vcpu-macos-26": 5, "glaeda-std-xcode-26.3": 0,'
@@ -1552,6 +1549,12 @@ class QueueBehindBusyRunners(unittest.TestCase):
             outputs = dict(line.split("=", 1) for line in out.read_text().splitlines())
         self.assertEqual((outputs["runner"], outputs["owned_jobs"]), (MINI, " admission "))
         self.assertNotIn("queued", outputs)
+
+    def test_workflows_pass_the_variable(self):
+        ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())
+        step = next(step for step in ci["jobs"]["changes"]["steps"] if step.get("id") == "macos-pool")
+        self.assertEqual(step["env"]["POOL_QUEUE_ROUNDS"], "${{ vars.CI_PR_POOL_QUEUE_ROUNDS }}")
+
 
 # What upstream main's picker (2d844cb43f8, with CI_PR_POOL_QUEUE_ROUNDS unset,
 # so 0 rounds) chose over KillSwitchMatchesUpstream's grid, one code per
@@ -2511,6 +2514,27 @@ class Wiring(unittest.TestCase):
         self.assertEqual(upload["with"]["name"], "owned-warm-keys")
         self.assertIs(upload["with"]["overwrite"], True)
         self.assertIn("steps.owned-warm-keys.outputs.path != ''", upload["if"])
+
+    def test_warm_state_is_read_never_written_as_labels(self):
+        self.assertFalse((WORKFLOWS / "ci-owned-warm-labels.yml").exists())
+        step = next(step for step in self.workflow("ci.yml")["jobs"]["changes"]["steps"]
+                    if step.get("id") == "macos-pool")
+        self.assertEqual(step["env"]["OWNED_WARM"], "${{ vars.CI_OWNED_WARM }}")
+        self.assertEqual(step["env"]["OWNED_WARM_DISTANCE"], "${{ vars.CI_OWNED_WARM_DISTANCE }}")
+        self.assertEqual(step["env"]["PR_NUMBER"], "${{ github.event.pull_request.number }}")
+        # The picker's route costs reach admission's record, attempt 1 only (the attempt it placed).
+        ci = self.workflow("ci.yml")
+        self.assertEqual(ci["jobs"]["changes"]["outputs"]["macos_pr_admission_route"],
+                         "${{ steps.macos-pool.outputs.admission_route }}")
+        self.assertEqual(ci["jobs"]["macos"]["with"]["pr_admission_route"],
+                         "${{ needs.changes.outputs.macos_pr_admission_route }}")
+        record = next(step for step in self.workflow("ci-macos.yml")["jobs"]["macos-compile-admission"]["steps"]
+                      if step.get("name") == "Record warm-state distance")
+        self.assertEqual(record["env"]["PICKER_ROUTE"], "${{ github.run_attempt == 1 && inputs.pr_admission_route || '' }}")
+        # No workflow asks the routing App for more than reading runners.
+        for path in WORKFLOWS.glob("*.yml"):
+            text = path.read_text()
+            self.assertNotIn("permission-organization-self-hosted-runners: write", text, path.name)
 
     def test_package_tests_take_an_owned_mac_only_where_the_picker_placed_them(self):
         # swift-package-tests builds the SDK 15 helper on a full suite with
@@ -4289,6 +4313,19 @@ class IOSWiring(unittest.TestCase):
         self.assertEqual(capture["env"]["SNAPSHOT_DERIVED_DATA_PATH"],
                          "${{ runner.temp }}/cmux-ios-snapshot-derived-data")
 
+    def test_a_persistent_pick_publishes_the_rescue_marker(self):
+        for name in ("test-ios.yml",):
+            steps = self.workflow(name)["jobs"]["runner"]["steps"]
+            mark = next(step for step in steps if step.get("id") == "marker")
+            self.assertEqual(mark["if"], "${{ steps.pool.outputs.persistent == 'true' && github.run_attempt == 1 }}")
+            upload = next(step for step in steps if step.get("name") == "Upload the persistent pool marker")
+            self.assertEqual(upload["with"]["name"], "macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}"
+                                                     "-${{ steps.pool.outputs.jobs }}-${{ steps.pool.outputs.label }}")
+            sim = next(step for step in steps if step.get("name") == "Upload the simulator capacity marker")
+            self.assertEqual(sim["if"], "${{ steps.marker.outputs.path != '' && steps.pool.outputs.sim_jobs != '0' }}")
+            self.assertEqual(sim["with"]["name"], "macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}"
+                                                  "-${{ steps.pool.outputs.sim_jobs }}-glaeda-ios-sim")
+
     def test_streamed_validation_and_signing_stay_on_blacksmith(self):
         for name in ("ios-streamed-validate.yml", *SIGNING_WORKFLOWS):
             text = (WORKFLOWS / name).read_text()
@@ -4793,7 +4830,7 @@ class SharedRunnerStateTests(unittest.TestCase):
         # it onto an unrelated appcast/build/test step.
         picker_scripts = {
             "simple_pool_picker.py", "side_lane_placement.py",
-            "e2e_runner_pool.py", "ios_runner_pool.py", "owned_pool_rescue.py",
+            "e2e_runner_pool.py", "ios_runner_pool.py",
             "signing_runner.py", "nightly_build_runner.py", "nightly_sign_runner.py",
             "cmux_next_media_runner.py",
             "dev_landing_place.py",
