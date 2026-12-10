@@ -70,3 +70,29 @@ it("leaves start and resume as they were with the flag off", async () => {
   expect(f.h.upstreamRequests.slice(before).filter((c) => c.path.endsWith("/networks"))).toEqual([]);
   expect(f.upstream.vpcs).toEqual([]);
 });
+
+it("reads the provider for the network once: a held VM's next start sends no read before its start", async () => {
+  const f = await released(true);
+  expect((await f.h.request(`/v1/vms/${f.vm.vmId}/start`, bearer(f.key), { method: "POST" })).status).toBe(200);
+  expect(f.h.mesh.store.members.find((m) => m.vmId === f.vm.vmId)?.networkHeld).toBe(true);
+  f.upstream.state = "paused";
+  const before = f.h.upstreamRequests.length;
+  expect((await f.h.request(`/v1/vms/${f.vm.vmId}/start`, bearer(f.key), { method: "POST" })).status).toBe(200);
+  const calls = f.h.upstreamRequests.slice(before).map((c) => `${c.method} ${c.path}`);
+  expect(calls.filter((c) => c === `GET /v5/vms/${f.vm.upstreamId}` || c.endsWith("/networks"))).toEqual([]);
+  expect(calls.some((c) => c.startsWith(`POST /v5/vms/${f.vm.upstreamId}/start`))).toBe(true);
+});
+
+it("re-attaches again once the release sweep cleared the held mark", async () => {
+  const f = await released(true);
+  expect((await f.h.request(`/v1/vms/${f.vm.vmId}/start`, bearer(f.key), { method: "POST" })).status).toBe(200);
+  const row = f.h.mesh.store.members.find((m) => m.vmId === f.vm.vmId)!;
+  row.networkHeld = false;
+  f.upstream.state = "paused";
+  f.upstream.vpcs = [];
+  f.h.mesh.vmNetworks.delete(f.vm.upstreamId);
+  const before = f.h.upstreamRequests.length;
+  expect((await f.h.request(`/v1/vms/${f.vm.vmId}/start`, bearer(f.key), { method: "POST" })).status).toBe(200);
+  expect(f.h.upstreamRequests.slice(before).some((c) => c.method === "PUT" && c.path === `/v5/vms/${f.vm.upstreamId}/networks`)).toBe(true);
+  expect(f.upstream.vpcs).toEqual([{ vpc: f.vpc, vpcId: f.vpc, ipv4: f.recorded }]);
+});
