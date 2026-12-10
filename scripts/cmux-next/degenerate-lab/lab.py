@@ -317,12 +317,143 @@ def cargo_test(args, part: str) -> list[str]:
     return [*cargo, "--lib", "stress::god_chat"]
 
 
+# --- the build, once per commit ------------------------------------------------------------------
+# Every daemon and chat cell compiled the same acpmux release test build: about 19 of a smoke cell's ~33 min, twice
+# a pull request run (one daemon, one chat cell) and 12 times a night. The workflow's `build` job runs `lab.py build
+# --export DIR` once per run (one commit) and uploads DIR; each cell passes it as `--prebuilt DIR` and runs the
+# test binaries as cargo would, with no cargo and no compile. The binaries hold absolute paths (CARGO_BIN_EXE_acpmux,
+# CARGO_MANIFEST_DIR, CARGO_TARGET_TMPDIR), so a cell takes them only from a build at its own checkout path and
+# commit; anything else (another path, a --heap build, a missing file) builds as before.
+# Leo, 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period."
+PREBUILT_MANIFEST = "prebuilt.json"
+CRATE = TUI / "crates/acpmux"
+# What cargo test sets for a test binary it runs, beyond the build's own environment.
+CRATE_ENV = {"CARGO_MANIFEST_DIR": str(CRATE), "CARGO_PKG_NAME": "acpmux", "CARGO_CRATE_NAME": "acpmux"}
+
+
+def head_commit() -> str:
+    try:
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
+                              check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+
+
+def built_executables(args, part: str) -> list[str] | None:
+    """The executables `part`'s test build made (its test binary first, then acpmux's bins), from cargo's own
+    report of a build that is already fresh. None when cargo does not answer."""
+    env = cargo_env(args)
+    env.setdefault("CARGO_BUILD_JOBS", str(args.build_jobs))
+    proc = subprocess.run([*cargo_test(args, part), "--no-run", "--message-format=json"], cwd=TUI, env=env,
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        return None
+    tests, bins = [], []
+    for line in proc.stdout.splitlines():
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        exe = msg.get("executable") if msg.get("reason") == "compiler-artifact" else None
+        if not exe:
+            continue
+        if msg.get("profile", {}).get("test"):
+            tests.append(exe)
+        elif "bin" in (msg.get("target") or {}).get("kind", []):
+            bins.append(exe)
+    return tests[:1] + bins if len(tests) == 1 else None
+
+
+def export_build(args, export: Path) -> str | None:
+    """Copies the daemon and chat test binaries and acpmux's bins into `export`, keyed by this checkout's path and
+    commit (prebuilt.json). The reason when it could not, else None."""
+    parts: dict[str, list[str]] = {}
+    for part in ("daemon", "chat"):
+        exes = built_executables(args, part)
+        if not exes:
+            return f"cargo named no single {part} test binary"
+        parts[part] = exes
+    export.mkdir(parents=True, exist_ok=True)
+    files = sorted({exe for exes in parts.values() for exe in exes})
+    for exe in files:
+        rel = Path(exe).resolve().relative_to(ROOT.resolve())
+        dest = export / "files" / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(exe, dest)
+    manifest = {"root": str(ROOT.resolve()), "commit": head_commit(),
+                "parts": {part: [str(Path(e).resolve().relative_to(ROOT.resolve())) for e in exes]
+                          for part, exes in parts.items()}}
+    (export / PREBUILT_MANIFEST).write_text(json.dumps(manifest, indent=1))
+    log(f"exported {len(files)} binaries to {export}")
+    return None
+
+
+def prebuilt_refused(args, prebuilt: Path) -> str | None:
+    """Why the cells cannot run `prebuilt`'s binaries here, else None."""
+    if args.heap:
+        return "a --heap run needs the dhat-heap build"
+    try:
+        manifest = json.loads((prebuilt / PREBUILT_MANIFEST).read_text())
+    except (OSError, ValueError) as e:
+        return f"no build manifest ({e.__class__.__name__})"
+    if manifest.get("root") != str(ROOT.resolve()):
+        return f"built at {manifest.get('root')}, this checkout is {ROOT.resolve()}"
+    commit = head_commit()
+    if not commit or manifest.get("commit") != commit:
+        return f"built from {manifest.get('commit') or '?'}, this checkout is {commit or '?'}"
+    for part in ("daemon", "chat"):
+        exes = (manifest.get("parts") or {}).get(part) or []
+        if not exes:
+            return f"no {part} binary in the build"
+        for rel in exes:
+            if not (prebuilt / "files" / rel).is_file():
+                return f"{rel} is missing from the build"
+    return None
+
+
+def install_prebuilt(args, prebuilt: Path) -> dict | None:
+    """Puts `prebuilt`'s binaries where they were built (their absolute paths are compiled in) and returns each
+    part's test binary; None, with the reason logged, when the cell builds its own."""
+    why = prebuilt_refused(args, prebuilt)
+    if why:
+        log(f"prebuilt build not used: {why}; building here")
+        return None
+    manifest = json.loads((prebuilt / PREBUILT_MANIFEST).read_text())
+    for exes in manifest["parts"].values():
+        for rel in exes:
+            dest = ROOT / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(prebuilt / "files" / rel, dest)
+            dest.chmod(0o755)
+    target = Path(args.target_dir) if args.target_dir else TUI / "target"
+    (target / "tmp").mkdir(parents=True, exist_ok=True)  # CARGO_TARGET_TMPDIR
+    log(f"prebuilt build used: {prebuilt} ({manifest['commit'][:12]})")
+    return {part: str(ROOT / exes[0]) for part, exes in manifest["parts"].items()}
+
+
+def test_command(args, part: str, harness: list[str]) -> tuple[list[str], Path]:
+    """The command and working folder that run `part`'s test with `harness`: its prebuilt binary run as cargo test
+    runs it (from the package folder), else `cargo test`."""
+    exe = (getattr(args, "prebuilt_bins", None) or {}).get(part)
+    if exe:
+        filters = [] if part == "daemon" else ["stress::god_chat"]
+        return [exe, *filters, *harness], CRATE
+    return [*cargo_test(args, part), "--", *harness], TUI
+
+
+def test_env(args) -> dict:
+    env = cargo_env(args)
+    if getattr(args, "prebuilt_bins", None):
+        env.update(CRATE_ENV)
+    return env
+
+
 def prebuild(args, part: str, out_root: Path) -> dict | None:
     """Builds `part`'s test binary before any load starts and outside its run's timeout. A cold
     release build of acpmux on a loaded runner took most of the hour `--timeout` gives one run, so
     the nightly's x1 jobs died at exit 124 still compiling, the god run never started. The run
     after this finds the build fresh (same command, same env) and its timeout times the test."""
-    if part not in ("daemon", "chat"):
+    if part not in ("daemon", "chat") or (getattr(args, "prebuilt_bins", None) or {}).get(part):
         return None
     out = out_root / f"{part}-build"
     out.mkdir(parents=True, exist_ok=True)
@@ -347,21 +478,22 @@ def daemon_command(args) -> list[str]:
     benches: nightly-next run 46312553805 read 4290 ms there (socket ready 507 ms against 7 ms on
     the same home's first start), while the sweep's own restart, the same path, read 220 ms. Each
     bench measures its own run, not its neighbours'."""
-    return [*cargo_test(args, "daemon"), "--", "--ignored", "--nocapture", "--test-threads=1"]
+    return test_command(args, "daemon", ["--ignored", "--nocapture", "--test-threads=1"])[0]
 
 
 def part_daemon(args, scale: float, load: str, out: Path) -> dict:
     why = missing(TUI / "crates/acpmux/tests/god_daemon.rs", "the daemon god bench")
     if why:
         return {"part": "daemon", "scale": scale, "load": load, "exit": 0, "skipped": why}
-    env = cargo_env(args)
+    env = test_env(args)
     env.update({"ACPMUX_GOD_SHAPES": "small,god", "ACPMUX_GOD_SCALE": str(min(scale, 1.0)),
                 "ACPMUX_GOD_CHURN_SECS": str(args.churn), "ACPMUX_GOD_FLAP_SECS": str(args.flap),
                 "ACPMUX_GOD_STREAMS": str(args.streams)})
     if args.heap:
         env["ACPMUX_GOD_DHAT"] = "1"
     perf = start_perf_watch(args, out) if args.profile else None
-    code, text = run_logged(daemon_command(args), env, TUI, out / "daemon.log", args.timeout)
+    code, text = run_logged(daemon_command(args), env, test_command(args, "daemon", [])[1], out / "daemon.log",
+                            args.timeout)
     if perf:
         perf.stop()
     runs = [json.loads(m) for m in re.findall(r"^GOD-BASELINE (\{.*\})$", text, re.M)]
@@ -376,10 +508,10 @@ def part_chat(args, scale: float, load: str, out: Path) -> dict:
     why = missing(TUI / "crates/acpmux/src/stress/god_chat.rs", "the god chat stress")
     if why:
         return {"part": "chat", "scale": scale, "load": load, "exit": 0, "skipped": why}
-    env = cargo_env(args)
+    env = test_env(args)
     env["ACPMUX_STRESS_GOD_MB"] = str(max(8, int(1024 * scale)))
-    cmd = [*cargo_test(args, "chat"), "--", "--ignored", "--nocapture"]
-    code, text = run_logged(cmd, env, TUI, out / "chat.log", args.timeout)
+    cmd, cwd = test_command(args, "chat", ["--ignored", "--nocapture"])
+    code, text = run_logged(cmd, env, cwd, out / "chat.log", args.timeout)
     rows = [line for line in text.splitlines() if line.startswith("STRESS")]
     return {"part": "chat", "scale": scale, "load": load, "exit": code, "stress": rows,
             "failure": failure_lines(code, text)}
@@ -581,7 +713,8 @@ def write_outputs(results: list[dict], out_root: Path) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["matrix", "fixtures", "daemon", "chat", "webview", "plan", "merge", "build"])
+    ap.add_argument("command", choices=["matrix", "fixtures", "daemon", "chat", "webview", "plan", "merge", "build",
+                                        "prebuilt-ok"])
     ap.add_argument("dirs", nargs="*", help="merge: folders holding each job's results.json")
     ap.add_argument("--out", help="output folder (every command but plan)")
     ap.add_argument("--preset", choices=sorted(PRESETS), default="nightly")
@@ -600,12 +733,21 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=3600, help="seconds any one run may take")
     ap.add_argument("--build-timeout", type=int, default=3600, help="seconds a part's test build may take")
     ap.add_argument("--build-jobs", type=int, default=2, help="cargo jobs a part's test build may use")
+    ap.add_argument("--export", help="build: copy the daemon and chat test binaries here for the cells")
+    ap.add_argument("--prebuilt", help="a `build --export` folder: run its binaries instead of building")
     args = ap.parse_intermixed_args()
     # acpmux refuses a state folder under a group- or world-writable one, and tempfile folders take the umask.
     os.umask(0o022)
     preset = PRESETS[args.preset]
     if args.command == "plan":
         print(json.dumps({"include": plan(preset)}, separators=(",", ":")))
+        return 0
+    if args.command == "prebuilt-ok":
+        # The workflow's gate on the toolchain and R2 restore: a cell that runs the prebuilt binaries needs neither.
+        why = prebuilt_refused(args, Path(args.prebuilt)) if args.prebuilt else "no --prebuilt"
+        print("true" if why is None else "false")
+        if why:
+            log(f"prebuilt build not usable: {why}")
         return 0
     if not args.out:
         ap.error("--out is required")
@@ -630,8 +772,14 @@ def main() -> int:
         failed = [f for part in ("daemon", "chat") if (f := prebuild(args, part, out_root))]
         for f in failed:
             print_result(f)
+        if not failed and args.export:
+            # A failed export is no failed build: the cells then build their own, as before.
+            if why := export_build(args, Path(args.export)):
+                log(f"no export: {why}")
         return 1 if failed else 0
     Path(args.fixtures).mkdir(parents=True, exist_ok=True)
+    if args.prebuilt and args.command in ("matrix", "daemon", "chat"):
+        args.prebuilt_bins = install_prebuilt(args, Path(args.prebuilt))
 
     parts = ["daemon", "chat", "webview"] if args.command == "matrix" else [args.command]
     results: list[dict] = []
