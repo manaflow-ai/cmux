@@ -765,6 +765,7 @@ jobs:
           python3 tests/test_nightly_next_signer_pick.py
           python3 tests/test_macos_cross_builds_have_go.py
           python3 tests/test_nightly_job_sdkroot.py
+          python3 tests/test_nightly_job_budget_covers_overlay.py
 
       - name: Validate the CEF shim C++ tests run without a Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
