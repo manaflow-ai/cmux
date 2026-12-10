@@ -44,8 +44,10 @@ ACPMUX_CODEX_CLIENT_RS = ROOT / "cmux-tui/crates/acpmux/src/chatgpt/mod.rs"
 CLAUDE_LOGIN_PREFIX = "sk-ant-oat01-proofstub"
 ACPMUX_KEY_CHECK_RS = ROOT / "cmux-tui/crates/acpmux/src/key_check.rs"
 # Where a Cloud machine records each agent's own-or-team choice (acpmux codex_cloud_auth.rs CHOICE_DIR under the
-# guest's home; cloud-journey.ts GUEST_AGENT_AUTH_DIR; a test pins the three).
-CLAUDE_CHOICE_DIR = "/home/cmux/.config/cmux/agent-auth"
+# guest's home; cloud-journey.ts GUEST_AGENT_AUTH_DIR; a test pins the three). Named once, so set_guest_home
+# moves it without a second literal (check-state-roots.sh counts each).
+CHOICE_UNDER_HOME = ".config/cmux/agent-auth"
+CLAUDE_CHOICE_DIR = f"/home/cmux/{CHOICE_UNDER_HOME}"
 
 
 def claude_login() -> str:
@@ -177,7 +179,7 @@ def set_guest_home(home: str) -> None:
     SCRIPT_FILE = f"{GUEST_DIR}/proof-model-stub.json"
     LOG_FILE = f"{GUEST_DIR}/proof-model-stub.log"
     READY_FILE = f"{GUEST_DIR}/proof-model-stub.ready"
-    CLAUDE_CHOICE_DIR = f"{home}/.config/cmux/agent-auth"
+    CLAUDE_CHOICE_DIR = f"{home}/{CHOICE_UNDER_HOME}"
     LOG_COMMAND = f"cat {shlex.quote(LOG_FILE)} 2>/dev/null; true"
 
 
