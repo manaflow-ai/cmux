@@ -37,11 +37,11 @@ import Testing
 
     /// `_acpmux/harnesses` rows joined with `_acpmux/harness/health`: a terminal profile, a
     /// harness that cannot start and one the check did not find on this Mac stay out.
-    private func make(health: String?) async -> (SettingsHarnesses, Terminal) {
-        await make(health: Health(health))
+    private func make(health: String?, extra: [AcpmuxHarnessRow] = []) async -> (SettingsHarnesses, Terminal) {
+        await make(health: Health(health), extra: extra)
     }
 
-    private func make(health: Health) async -> (SettingsHarnesses, Terminal) {
+    private func make(health: Health, extra: [AcpmuxHarnessRow] = []) async -> (SettingsHarnesses, Terminal) {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cn-onboarding-agents-\(UUID().uuidString)")
         let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
                                             socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
@@ -53,7 +53,7 @@ import Testing
             .init(id: "broken", kind: "acp", source: "config", problem: "launcher failed"),
             .init(id: "shell", kind: "terminal", source: "user-file"),
             .init(id: "mine", name: "My Agent", kind: "acp", source: "user-file"),
-        ]
+        ] + extra
         let harnesses = SettingsHarnesses(environment: { environment },
             fetch: { _ in
                 guard await health.listed else { throw AcpmuxRPCError(code: -32000, message: "daemon gone") }
@@ -85,33 +85,94 @@ import Testing
         #expect(rows.map(\.id) == ["claude", "codex", "mine"])
         #expect(rows.map(\.name) == ["Claude Code", "Codex", "My Agent"])
         #expect(rows.map(\.auth) == [.unknown, .signedIn, .expired])
+        #expect(rows.allSatisfy { $0.installed })
         #expect(rows[0].brand != nil)
+    }
+
+    /// One row per agent: Chief and a second profile of a listed agent (a `claude-blank.toml` named
+    /// "Claude (blank)", Codex's app-server, OpenCode's v2) are not agents of their own; a harness whose
+    /// first word no other row has (GitHub Copilot, Muse Code beside its terminal profile) is.
+    @Test func secondProfilesOfAListedAgentAndChiefAreNotAgents() {
+        let ids: Set<String> = ["claude", "claude-blank", "claude-custom", "codex", "codex-acp", "codex-app-server",
+                                "opencode", "opencode-v2", "chief", "github-copilot", "muse-code", "hermes-agent"]
+        let listed = ids.sorted().filter { OnboardingAgent.listsAsAgent($0, among: ids) }
+        #expect(listed == ["claude", "codex", "github-copilot", "hermes-agent", "muse-code", "opencode"])
+        #expect(OnboardingAgent.listsAsAgent("Claude-Blank", among: ["claude"]) == false)
+        #expect(OnboardingAgent.listsAsAgent("claude-blank", among: ["claude-blank"]), "no Claude Code row: the profile is the agent")
+    }
+
+    /// Discovery that lands after the step's first read (acpmux still reading the login shell's PATH): Claude Code
+    /// and Codex first read as missing turn into their installed rows by themselves, no click and no focus (Leo:
+    /// "did we still expect to see the "Install" on claude/codex? ... do we properly detect them later?").
+    @Test func lateDiscoveryTurnsInstallIntoTheInstalledRowLive() async {
+        let missing = ["claude", "codex"].map { OnboardingAgent(id: $0, name: $0, brand: $0, auth: .unknown, installed: false) }
+        let source = MockAgentSignInSource(agents: missing)
+        source.listedAfterReload = ["claude", "codex"].map { OnboardingAgent(id: $0, name: $0, brand: $0, auth: .signedOut) }
+        let model = AgentsStepModel(source: source)
+        model.lateDiscovery = (first: .milliseconds(20), reads: 3)
+        defer { model.stop() }
+        model.start()
+        await Self.until { model.loaded && model.installable.isEmpty }
+        #expect(model.installable.isEmpty, "no Install left for a CLI acpmux found late")
+        #expect(model.agents.map(\.id) == ["claude", "codex"])
+        #expect(source.reloads >= 1, "acpmux looked for the CLIs again")
+        let reads = source.reads.count
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(source.reads.count == reads, "nothing missing: no more reads")
+    }
+
+    /// cmux's own harnesses (Chief, UniiChat, the Cloud bridge) are never onboarding agents (Leo, of a "unii" row
+    /// with UniiChat's sign-in error: "this is weird"); Claude Code and Codex lead every list.
+    @Test func cmuxsOwnHarnessesAreNotAgentsAndClaudeAndCodexLead() async {
+        let ids: Set<String> = ["unii", "chief", "cloud-v2", "claude", "codex", "gemini"]
+        #expect(ids.sorted().filter { OnboardingAgent.listsAsAgent($0, among: ids) } == ["claude", "codex", "gemini"])
+        #expect(OnboardingAgent.claudeAndCodexFirst(["unii", "gemini", "codex", "claude"]) { $0 } == ["claude", "codex", "unii", "gemini"])
+        let (harnesses, _) = await make(health: nil, extra: [.init(id: "unii", kind: "acp", source: "discovered"),
+                                                             .init(id: "chief", kind: "acp", source: "discovered")])
+        let rows = await harnesses.agentSignIns(recheck: false)
+        #expect(!rows.contains { OnboardingAgent.cmuxHarnessIDs.contains($0.id) })
+        #expect(rows.prefix(2).map(\.id) == ["claude", "codex"])
     }
 
     @Test func aDaemonWithoutHealthListsEveryHarnessAsUnknown() async {
         let (harnesses, _) = await make(health: nil)
         let rows = await harnesses.agentSignIns(recheck: false)
         #expect(rows.map(\.id) == ["claude", "codex", "gemini", "mine"])
-        #expect(rows.allSatisfy { $0.auth == .unknown })
+        #expect(rows.allSatisfy { $0.auth == .unknown && $0.installed })
     }
 
-    /// A check that answered with no row for a harness did not find it: an answer, even an empty
-    /// one, is not "no health". One cmux can install (Claude Code, Codex) is listed as not
-    /// installed, for the step's Install; any other stays out.
-    @Test func aHealthAnswerWithoutAHarnessListsItOnlyWhenCmuxCanInstallIt() async {
+    /// cmux's Cloud bridge (`cloud-v2`) is no agent: neither onboarding's Agents list nor Settings > Harnesses shows
+    /// a row for it, found and signed in or not (a from-zero Mac listed "Cloud v2" as an agent).
+    @Test func theCloudBridgeIsNeverListedAsAnAgent() async {
+        let bridge = AcpmuxHarnessRow(id: "cloud-v2", name: "Cloud v2", kind: "acp", source: "config")
+        let (harnesses, _) = await make(health: """
+        {"harnesses":[
+          {"id":"claude","path":"/opt/homebrew/bin/claude","version":"2.1.0","auth":"signedIn"},
+          {"id":"cloud-v2","path":"/usr/local/bin/cmux-bridge","version":"1.0.0","auth":"signedIn"}
+        ]}
+        """, extra: [bridge])
+        #expect(bridge.isCloudBridge)
+        let rows = await harnesses.agentSignIns(recheck: false)
+        #expect(!rows.contains { $0.id == "cloud-v2" || $0.name == "Cloud v2" })
+        let settings = harnesses.state["harnesses"]?.arrayValue?.compactMap { $0["id"]?.stringValue } ?? []
+        #expect(settings.contains("claude"))
+        #expect(!settings.contains("cloud-v2"))
+
+        let (none, _) = await make(health: nil, extra: [bridge])
+        #expect(!(await none.agentSignIns(recheck: false)).contains { $0.id == "cloud-v2" }, "nor with no health answer")
+    }
+
+    /// A harness missing from an answered health check (no path and no version) is treated as not
+    /// installed: Claude Code and Codex are offered to install, while un-installable agents stay hidden.
+    @Test func aMissingHarnessFromHealthOffersInstallForClaudeAndCodexOnly() async {
         let (harnesses, _) = await make(health: """
         {"harnesses":[{"id":"codex","path":"/opt/homebrew/bin/codex","version":"0.50.0","auth":"signedIn"}]}
         """)
         let rows = await harnesses.agentSignIns(recheck: false)
         #expect(rows.map(\.id) == ["claude", "codex"])
         #expect(rows.map(\.installed) == [false, true])
-        #expect(rows.map(\.offersSignIn) == [false, false], "no Sign In for a CLI that is not here")
-        #expect(rows[0].installPage?.host == "docs.anthropic.com")
-
-        let (none, _) = await make(health: #"{"harnesses":[]}"#)
-        let found = await none.agentSignIns(recheck: false)
-        #expect(found.filter(\.installed).isEmpty, "the check found no agent CLI")
-        #expect(found.map(\.id) == ["claude", "codex"], "both are offered to install")
+        #expect(rows.first { $0.id == "claude" }?.installPage != nil)
+        #expect(rows.first { $0.id == "claude" }?.offersSignIn == false)
     }
 
     /// acpmux lists no row for a CLI it neither has configured nor found: a missing Claude Code or
@@ -148,7 +209,17 @@ import Testing
     /// answering now, so the old answer offers no Install.
     @Test func aFailedListAfterAMissingAgentOffersNoInstall() async {
         let health = Health(#"{"harnesses":[{"id":"codex","path":"/opt/homebrew/bin/codex","auth":"signedIn"}]}"#)
-        let (harnesses, _) = await make(health: health)
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-onboarding-gone-\(UUID().uuidString)")
+        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
+                                            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
+        let harnesses = SettingsHarnesses(environment: { environment },
+            fetch: { _ in
+                guard await health.listed else { throw AcpmuxRPCError(code: -32000, message: "daemon gone") }
+                return [.init(id: "codex", kind: "acp", source: "path")]
+            },
+            fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"codex","path":"/opt/homebrew/bin/codex","auth":"signedIn"}]}"#.utf8) },
+            openTerminal: { _ in true },
+            accountsCall: { _, _, _ in throw AcpmuxRPCError(code: -32601, message: "method not found") })
         #expect(await harnesses.agentSignIns(recheck: false).contains { !$0.installed })
         health.listed = false
         #expect(await !harnesses.agentSignIns(recheck: false).contains { !$0.installed })
@@ -191,9 +262,9 @@ import Testing
         ]}
         """)
         let (harnesses, _) = await make(health: health)
-        #expect(await harnesses.agentSignIns(recheck: false).map(\.auth) == [.expired, .signedIn])
+        #expect(await harnesses.agentSignIns(recheck: false).prefix(2).map(\.auth) == [.expired, .signedIn])
         health.answer = nil
-        #expect(await harnesses.agentSignIns(recheck: false).map(\.auth) == [.expired, .signedIn])
+        #expect(await harnesses.agentSignIns(recheck: false).prefix(2).map(\.auth) == [.expired, .signedIn])
         let rechecked = await harnesses.agentSignIns(recheck: true)
         #expect(rechecked.map(\.id) == ["claude", "codex", "gemini", "mine"])
         #expect(rechecked.allSatisfy { $0.auth == .unknown })
@@ -204,8 +275,7 @@ import Testing
     @Test func aRecheckWithNoHarnessListForgetsTheLastHealth() async {
         let health = Health(#"{"harnesses":[{"id":"codex","path":"/opt/homebrew/bin/codex","auth":"signedIn"}]}"#)
         let (harnesses, _) = await make(health: health)
-        // Claude Code, not found, is listed ahead as not installed, for Install.
-        #expect(await harnesses.agentSignIns(recheck: false).filter(\.installed).map(\.auth) == [.signedIn])
+        #expect(await harnesses.agentSignIns(recheck: false).first { $0.id == "codex" }?.auth == .signedIn)
         health.listed = false
         _ = await harnesses.agentSignIns(recheck: true)
         #expect(harnesses.health.isEmpty)

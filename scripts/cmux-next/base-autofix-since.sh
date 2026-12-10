@@ -30,5 +30,12 @@ repo="${GITHUB_REPOSITORY:-manaflow-ai/cmux}"
 marker="base-autofix-own-exports"
 
 # Newest first. An expired marker still names its run: the proof is that it was written, not its files.
-gh api "repos/$repo/actions/artifacts?name=$marker&per_page=100" \
-  --jq "[.artifacts[] | select(.workflow_run.head_branch == \"$branch\") | .workflow_run.head_sha][0] // empty" 2>/dev/null || true
+# A refused call (rate limit, 403) still writes its JSON error body to stdout and exits 1; printing that
+# handed it to git as a commit ("fatal: invalid refspec '{'", run 48434772571). Only a read that succeeded
+# prints, and only one token.
+if head="$(gh api "repos/$repo/actions/artifacts?name=$marker&per_page=100" \
+  --jq "[.artifacts[] | select(.workflow_run.head_branch == \"$branch\") | .workflow_run.head_sha][0] // empty" 2>/dev/null)" \
+  && [[ "$head" =~ ^[[:alnum:]]+$ ]]; then
+  printf '%s\n' "$head"
+fi
+exit 0
