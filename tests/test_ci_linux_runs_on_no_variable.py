@@ -38,7 +38,7 @@ VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|needs\.|'))", re.
 # A measured job takes its size class's overflow pool while the switch is on (.github/runner-vocabulary.json; Leo,
 # 2026-12-08: "do we have normalized labels etc that jobs expect or at least have good sizing for each"): the pool's
 # members are derived shapes (tests/test_ci_runner_vocabulary.py); the switch still decides on or off.
-OVERFLOW_SWITCH = re.compile(r"\|\|\s*(?:vars\.CI_OVERFLOW_LINUX\s*&&\s*fromJSON\(vars\.RUNNER_POOLS\)\.overflow_linux_[a-z0-9]+"
+OVERFLOW_SWITCH = re.compile(r"\|\|\s*(?:vars\.CI_OVERFLOW_LINUX\s*&&\s*(?:\(\s*vars\.CI_GATE_LINUX\s*\|\|\s*)?fromJSON\(vars\.RUNNER_POOLS\)\.overflow_linux_[a-z0-9]+(?:\s*\))?"
                              r"\s*\|\|\s*)?vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'cmux-linux'|'cmux-fleet-linux-x64'|fromJSON\('\[[^\]']*\"(?:cmux-linux|cmux-fleet-linux-x64)\"[^\]']*\]'\))\s*}}\s*$", re.I)
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
