@@ -31663,10 +31663,22 @@
       "/_meta/acpmux/worktree": {
         "ty": "json"
       },
+      "/endsOwner": {
+        "ty": "json"
+      },
+      "/endsTerminal": {
+        "ty": "json"
+      },
       "/ifLive": {
         "ty": "json"
       },
       "/sessionId": {
+        "ty": "json"
+      },
+      "/stopsWork": {
+        "ty": "json"
+      },
+      "/waitWhileLive": {
         "ty": "json"
       }
     },

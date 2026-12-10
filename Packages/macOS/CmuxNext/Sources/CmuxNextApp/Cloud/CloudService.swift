@@ -155,25 +155,22 @@ final class CloudService {
         installIDs.preload(localStore: machines.local.store)
         auth.start()
         startCredentialProvider()
-        observers.append(CloudSessionNotice(source: auth).start())  // "Your cmux session expired" / offline, with Sign In or Retry
         observers.append(Task { [weak self] in
             guard let self else { return }
             await auth.awaitRestored()
             var lastScope: String?
             for await accountScope in ObservationStream({ self.auth.isSignedIn ? "\(self.auth.user?.id ?? "")\u{0}\(self.auth.teamID ?? "")" : nil }) {
-                let transition = CloudSessionTransition(from: lastScope, to: accountScope)
+                let switched = lastScope != nil && lastScope != accountScope
                 lastScope = accountScope
                 if accountScope != nil {
                     AgentPaneTailCache.shared.resume()
-                    await self.shareInstalls.began(switched: transition == .switched, except: self.installIdentity)
+                    await self.shareInstalls.began(switched: switched, except: self.installIdentity)
                     await self.installSignedIn()
                     self.hands.start()
                     self.readPlan(account: self.account)
                 } else {
-                    // An expired or remotely ended session never runs signOut(): clear the account's
-                    // chat tails and peer tails here too (idempotent after signOut()).
-                    if transition == .ended { AgentPaneTailCache.shared.clear(); try? await self.clearPeerTails(LaunchIdentity.current().build, self.work) }
-                    (self.machines.cloudLimits, self.planReadError) = (nil, nil)
+                    self.machines.cloudLimits = nil
+                    self.planReadError = nil
                     await self.installIdentity.unbind()
                     for share in await self.shareInstalls.ended(except: self.installIdentity) { await share.unbind() }
                     self.hands.stop()
@@ -276,9 +273,10 @@ final class CloudService {
 
     func signOut() async {
         guard !isSigningOut else { return }
-        isSigningOut = true; defer { isSigningOut = false }
+        isSigningOut = true
+        defer { isSigningOut = false }
         for hook in willSignOut { hook() }
-        // cloudLimits: the account observer clears it on every session end.
+        machines.cloudLimits = nil
         if let stackUser = auth.user?.id {
             let auth = auth
             await installIdentity.signOut(stackUser: stackUser, session: { try await auth.tokens().access })
