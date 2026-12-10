@@ -38,8 +38,8 @@ export class RailRows<T extends MinimapTick> {
     const heldEnd = this.heldStart + this.items.length;
     if (at < heldEnd) return this.items[at - this.heldStart];
     const laterPrefix = PromptHeads.total(this.later) - this.later.length;
-    if (at < this.laterStart + laterPrefix) return this.pending(this.sessionId, at);
-    return indexedTurn(this.later, this.sessionId, at - this.laterStart - laterPrefix) as unknown as T;
+    if (at < this.laterStart) return this.pending(this.sessionId, at);
+    return indexedTurn(this.later, this.sessionId, at - this.laterStart) as unknown as T;
   }
 
   keyIndex(key: string): number | undefined {
@@ -47,11 +47,10 @@ export class RailRows<T extends MinimapTick> {
     if (key.startsWith(prefix)) {
       const at = Number(key.slice(prefix.length));
       const earlierPrefix = PromptHeads.total(this.earlier) - this.earlier.length;
-      const laterPrefix = PromptHeads.total(this.later) - this.later.length;
       const inCountOnly =
         Number.isInteger(at) &&
         ((at >= 0 && at < this.pendingCount + earlierPrefix) ||
-          (at >= this.laterStart && at < this.laterStart + laterPrefix));
+          (at >= this.heldStart + this.items.length && at < this.laterStart));
       if (inCountOnly && key === `${prefix}${at}`) return at;
     }
     this.keys ??= new Map(this.items.map((tick, index) => [tick.key, index + this.heldStart]));
@@ -63,7 +62,7 @@ export class RailRows<T extends MinimapTick> {
     const later = indexedKeyIndex(this.later, this.sessionId, key);
     return later === undefined
       ? undefined
-      : later + this.laterStart + (PromptHeads.total(this.later) - this.later.length);
+      : later + this.laterStart;
   }
 
   /// Search held prompts only; pending and indexed rows have no row of their own to find.
