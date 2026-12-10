@@ -131,11 +131,11 @@ class CopyOfCmuxInfra(unittest.TestCase):
         self.assertEqual(bad, [], "\n".join(bad))
 
     def test_manifest_lists_only_ci_paths(self) -> None:
-        other = [p for p in self.listed if not re.match(r"^scripts/ci/", p)]
-        self.assertEqual(other, [], f"{GUARD} the manifest owns scripts/ci/** only; tests/ are edited here")
+        other = [p for p in self.listed if not re.match(r"^(scripts/ci|tests)/", p)]
+        self.assertEqual(other, [], f"{GUARD} the manifest owns scripts/ci/** and tests/** (cmux-infra syncs both); nothing else")
 
     def test_a_listed_test_is_refused(self) -> None:
-        self.listed = {"scripts/ci/example.py": "0" * 64, "tests/test_ci_example.py": "0" * 64}
+        self.listed = {"scripts/ci/example.py": "0" * 64, "web/example.ts": "0" * 64}
         with self.assertRaises(AssertionError):
             self.test_manifest_lists_only_ci_paths()
 
