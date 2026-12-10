@@ -19,6 +19,7 @@ use super::super::VIEW_ATTACHMENT_LEASE_CAPABILITY;
 #[cfg(unix)]
 use super::super::agent_session_attach;
 use super::super::conversation_tabs_wire;
+use super::super::loopback_forward::REMOTE_EGRESS_CAPABILITY;
 use super::{ClientRegistry, ClientTransport, clamp_client_label};
 use crate::mux::ClientSizingIdentity;
 use crate::panic_free::RecoverPoison;
@@ -129,6 +130,7 @@ impl ClientRegistry {
                     || capability == CREATION_ATTEMPT_KEYS_CAPABILITY
                     || capability == CREATION_SELECTOR_FALLBACKS_CAPABILITY
                     || capability == LOOPBACK_FORWARD_CAPABILITY
+                    || capability == REMOTE_EGRESS_CAPABILITY
                     || browser_runtime_capability(capability)
                     || capability == TERMINAL_FRONTEND_SHELL_INTEGRATION_CAPABILITY
                     || conversation_tabs_wire::negotiable(capability)
@@ -163,6 +165,7 @@ impl ClientRegistry {
                     || capability == super::super::phone_link::CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_SLIM_CAPABILITY
+                    || capability == super::super::LIST_WORKSPACES_SNAPSHOT_CAPABILITY
             }));
             record.writer.negotiate_conversation_tabs(record.capabilities.iter());
             let declared =
@@ -176,6 +179,9 @@ impl ClientRegistry {
                     super::super::tree_json::RowShape::Full
                 },
             );
+            record
+                .writer
+                .set_whole_list_capped(declared(super::super::LIST_WORKSPACES_SNAPSHOT_CAPABILITY));
         }
         Ok((record.name.clone(), record.kind.clone()))
     }
