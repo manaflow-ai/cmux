@@ -939,24 +939,20 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     }
 
     /// The navigation bar shows over the header's top row (``ConversationHeaderPresentation/systemBar``):
-    /// its height comes off the conversation's top safe area, so the header and the transcript lay
-    /// out from the status bar as they did with the bar hidden: the avatar on the bar's row, between
-    /// its Teams (or Back) and "…". The conversation's own (`additionalSafeAreaInsets` of the child):
-    /// SwiftUI owns the safe area of the view it hosts.
+    /// the header rises by the bar's height (``ConversationViewController/headerLift``), so the
+    /// avatar and name sit on the bar's row, between its Teams (or Back) and "…", as they sat
+    /// between the header's own circles.
     private func liftOverBar() {
         guard conversation.isViewLoaded, let window = view.window else { return }
-        let lift = Self.barLift(current: conversation.additionalSafeAreaInsets.top,
-                                shownTop: conversation.view.safeAreaInsets.top, windowTop: window.safeAreaInsets.top)
-        if abs(conversation.additionalSafeAreaInsets.top - lift) > 0.5 { conversation.additionalSafeAreaInsets.top = lift }
+        conversation.headerLift = Self.barLift(shownTop: view.safeAreaInsets.top, windowTop: window.safeAreaInsets.top)
     }
 
-    /// The conversation's extra top safe area that puts its top at the window's (the status bar's
-    /// bottom), from what its view shows now (`shownTop`, `current` included). Measured on the
-    /// conversation itself: this container's own top safe area is SwiftUI's (`ignoresSafeArea`), the
-    /// window's, so measuring the bar there found nothing to take off and the header sat a bar
-    /// lower, under Teams and "…" (2026-12-10). Never more than nothing: a hidden bar gives it back.
-    static func barLift(current: CGFloat, shownTop: CGFloat, windowTop: CGFloat) -> CGFloat {
-        min(0, current - (shownTop - windowTop))
+    /// The bar's height over the header: this container's top safe area past the window's (the
+    /// status bar's bottom). Taken off the conversation's own safe area with a negative top
+    /// `additionalSafeAreaInsets` before, it never moved: UIKit keeps a child's safe area at least
+    /// its parent's, and the header sat a bar lower, under Teams and "…" (2026-12-10).
+    static func barLift(shownTop: CGFloat, windowTop: CGFloat) -> CGFloat {
+        max(0, shownTop - windowTop)
     }
 
     public override func viewDidLayoutSubviews() {
@@ -1003,7 +999,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
             + "safeBottom=\(Int(base)) height=\(Int(content.bounds.height)) width=\(Int(content.bounds.width)) "
             + "bar=\(barFrame.map { "\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width))x\(Int($0.height))" } ?? "-") "
             + "safe=\(Int(safe.top)),\(Int(safe.left)),\(Int(safe.bottom)),\(Int(safe.right)) "
-            + "top=\(Int(view.window?.safeAreaInsets.top ?? -1)),\(Int(view.safeAreaInsets.top)),\(Int(conversation.additionalSafeAreaInsets.top))"
+            + "top=\(Int(view.window?.safeAreaInsets.top ?? -1)),\(Int(view.safeAreaInsets.top)),\(Int(conversation.headerLift))"
         #endif
     }
 
