@@ -181,7 +181,7 @@ pub(crate) fn names_subagent(line: &[u8]) -> bool {
 
 /// The folder of a chat's copies, beside its `events`.
 pub const DIR: &str = "events-index";
-const SCHEMA: &str = "acpmux.kind-index.v6";
+const SCHEMA: &str = "acpmux.kind-index.v7";
 
 /// A copy's first line, its header, padded with spaces to this many bytes and a newline, so an
 /// addition writes it again in place ([`LocalStore::append_kind_index`]).
@@ -524,11 +524,31 @@ pub(super) fn birth_ns(file: &std::fs::File) -> Option<u64> {
     cmux_tui_platform::file_birth::birth_ns(file)
 }
 
-/// Whether a line belongs in a copy: its kind is indexed, or its head does not say (it is parsed
-/// where it is read, as the segment's would be), or it is a tool call that names a subagent.
+/// Whether a line belongs in a copy: its kind is indexed, or it is a possible transcript record,
+/// or its head does not say (it is parsed where it is read, as the segment's would be), or it is a
+/// tool call that names a subagent.
 pub(super) fn indexed(line: &[u8]) -> bool {
     record_kind(line).is_none_or(|kind| INDEXED_KINDS.iter().any(|k| k.as_bytes() == kind))
+        || transcript_candidate(line)
         || names_subagent(line)
+}
+
+/// A conservative superset of records a `transcript` page may match. The hub applies the exact
+/// `session/update` and mux-kind filter after reading a copied line, so keeping a few extra `in`
+/// records here preserves correctness while covering provider-specific update kinds.
+fn transcript_candidate(line: &[u8]) -> bool {
+    let Some(dir) = record_dir(line) else { return false };
+    let Some(kind) = record_kind(line) else { return false };
+    match dir {
+        b"mux" => true,
+        b"in" => {
+            !kind.ends_with(b".replay")
+                && !kind.starts_with(b"claude.")
+                && !kind.starts_with(b"codex.")
+                && kind != b"response"
+        }
+        _ => false,
+    }
 }
 
 /// Debug builds only: `ACPMUX_TEST_SCAN_DELAY_MS` holds each log scan, as a slow disk or a long

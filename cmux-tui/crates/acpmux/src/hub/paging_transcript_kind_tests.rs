@@ -110,3 +110,22 @@ fn a_subagent_filter_keeps_only_that_subagents_records() {
     let all = EventFilter::parse(Some(&json!(["transcript"]))).unwrap().of_subagent(Some(""));
     assert!(all.matches(&chat));
 }
+
+#[test]
+fn transcript_pages_use_the_kind_index_but_forward_scans_keep_dynamic_kinds() {
+    let transcript = EventFilter::parse(Some(&json!(["transcript"]))).unwrap();
+    assert!(transcript.reads_indexed_kinds());
+    assert!(transcript.indexed_kinds().is_none());
+
+    let mixed = EventFilter::parse(Some(&json!(["transcript", "queued"]))).unwrap();
+    assert!(mixed.reads_indexed_kinds());
+    assert!(mixed.indexed_kinds().is_none());
+
+    let exact = EventFilter::parse(Some(&json!(["queued"]))).unwrap();
+    assert!(exact.reads_indexed_kinds());
+    assert_eq!(exact.indexed_kinds(), Some(vec!["queued"]));
+
+    let all = EventFilter::all();
+    assert!(!all.reads_indexed_kinds());
+    assert!(all.indexed_kinds().is_none());
+}
