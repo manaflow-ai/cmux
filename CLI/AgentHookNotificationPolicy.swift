@@ -413,7 +413,9 @@ enum AgentHookNotificationClassifier {
                     break
                 }
                 if partialResolutionModifiers.contains(token)
-                    || (token == "one" && pos + 1 < index && tokens[pos + 1] == "of") {
+                    || (token == "one" && pos + 1 < index && tokens[pos + 1] == "of")
+                    || (token == "not" && pos + 1 < index
+                        && (tokens[pos + 1] == "all" || tokens[pos + 1] == "every" || tokens[pos + 1] == "both")) {
                     hasPartialPrefix = true
                     break
                 }
@@ -475,6 +477,7 @@ enum AgentHookNotificationClassifier {
     private static func directFailureResolution(_ tokens: [Substring], at index: Int) -> FailureResolution {
         guard index + 1 < tokens.count else { return .none }
         var auxiliaryNumber: FailureResolution = .none
+        var inRelativeClause = false
         for pos in (index + 1)..<tokens.count {
             let token = tokens[pos]
             if resolutionClauseConjunctions.contains(token)
@@ -483,6 +486,9 @@ enum AgentHookNotificationClassifier {
                 || resolutionNegators.contains(token)
                 || isContractionNegator(tokens, at: pos) {
                 return .none
+            }
+            if token == "that" || token == "which" || token == "who" {
+                inRelativeClause = true
             }
             if token == "are" || token == "were" || token == "have" || token == "had" {
                 auxiliaryNumber = .plural
@@ -494,6 +500,9 @@ enum AgentHookNotificationClassifier {
                 let partiallyFixedAfter = pos + 1 < tokens.count
                     && partialResolutionModifiers.contains(tokens[pos + 1])
                 if !partiallyFixedAfter {
+                    if inRelativeClause {
+                        return .singular
+                    }
                     let qualifier = tokens[pos - 1]
                     if qualifier == "are" || qualifier == "were" {
                         return .plural
