@@ -19,7 +19,7 @@ use cmux_mobile_link::{
 
 async fn headless_dial(base_url: &str, token: &str, team: &str, device: &str, mac: &str) {
     let api = ApiClient::new(base_url, token);
-    let registration = DeviceRegistration {
+    let registration = DeviceRegistration /* struct-literal-ok: contract covers all fields */ {
         device_id: device.to_owned(),
         kind: "phone".to_owned(),
         name: "phone".to_owned(),
