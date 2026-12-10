@@ -24,6 +24,27 @@ import Testing
         #expect(ChiefBenchStackSampler().takeHarnessShare() == 0)
     }
 
+    /// A UI test turns accessibility on, and the app then broadcasts every change to the runner:
+    /// that framework's time is the harness's, only while the harness's library is loaded.
+    /// Without a UI test, accessibility on is an assistive technology and its time is the app's.
+    @Test func accessibilityCountsAsTheHarnessOnlyUnderAUITest() {
+        let loaded: [String: Range<UInt>] = ["XCTAutomationSupport": 100..<200, "UIAccessibility": 500..<600, "UIKitCore": 900..<1000]
+        #expect(ChiefBenchStackSampler.harnessRanges { loaded[$0] } == [100..<200, 500..<600])
+        let noTest: [String: Range<UInt>] = ["UIAccessibility": 500..<600, "UIKitCore": 900..<1000]
+        #expect(ChiefBenchStackSampler.harnessRanges { noTest[$0] }.isEmpty)
+    }
+
+    @Test func aStackWithTheHarnessOnItCountsAsItsTime() {
+        let ranges: [Range<UInt>] = [100..<200, 500..<600]
+        func isHarness(_ frames: [UInt]) -> Bool {
+            frames.withUnsafeBufferPointer { ChiefBenchStackSampler.isHarness($0, in: ranges) }
+        }
+        #expect(isHarness([950, 150, 910]))
+        #expect(isHarness([950, 599]))
+        #expect(!isHarness([950, 600, 99, 200]))
+        #expect(!isHarness([]))
+    }
+
     /// A traced frame says where its time went: its longest sections, longest first.
     @Test func aTracedFramesSectionsAreItsLongestInMilliseconds() {
         let line = ChiefBenchRecorder.traceSections([

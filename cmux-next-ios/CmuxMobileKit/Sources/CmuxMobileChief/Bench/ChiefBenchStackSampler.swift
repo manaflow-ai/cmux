@@ -23,6 +23,16 @@ import MachO
 /// on the stack in 35 to 48% of the busy samples, and it was most of the one late frame at the
 /// end of the keyboard's dismissal (2026-12-10).
 ///
+/// A UI test also turns accessibility on in the app, as an assistive technology does: every
+/// change to the transcript is then broadcast to the test runner (UIAccessibility's
+/// notification broadcast, which also writes to the log stream the runner follows). With no
+/// assistive technology and no test attached nothing is broadcast. That framework on the
+/// stack is the harness's time too, only while the harness's library is loaded: 2 to 12% of
+/// the busy samples of the phases that land messages or pages (38 of 518 ms while following
+/// under pressure, 2026-12-10). The app's own calls that set a label pass through the same
+/// framework and count with it (about 50 ms in 14.7 s of busy samples). A VoiceOver user
+/// pays for the broadcast; the bench does not measure that.
+///
 /// arm64 only (every simulator host and phone the bench runs on); elsewhere it records nothing.
 final class ChiefBenchStackSampler: @unchecked Sendable {
     /// Frames kept per sample, from the innermost out.
@@ -42,9 +52,9 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
     private var done: DispatchSemaphore?
     /// Samples end to end: a count, then that many addresses, innermost first.
     private var samples: [UInt] = []
-    /// The UI test harness's library in this process, as its code's address range; nil when
-    /// no UI test drives the app.
-    private let harness: Range<UInt>?
+    /// The UI test harness's code in this process, as address ranges: its library, and the
+    /// accessibility framework that broadcasts to it. Empty when no UI test drives the app.
+    private let harness: [Range<UInt>]
     /// Samples since `takeHarnessShare()` was last asked, and those with the harness on the stack.
     private var samplesSinceAsked = 0
     private var harnessSamplesSinceAsked = 0
@@ -57,7 +67,27 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
         let top = UInt(bitPattern: pthread_get_stackaddr_np(me))
         stackHigh = top
         stackLow = top - UInt(pthread_get_stacksize_np(me))
-        harness = Self.codeRange(ofImageNamed: "XCTAutomationSupport")
+        harness = Self.harnessRanges(codeRange: Self.codeRange(ofImageNamed:))
+    }
+
+    /// The harness's library, and what it switches on in the app.
+    static let harnessLibrary = "XCTAutomationSupport"
+    static let harnessDriven = ["UIAccessibility"]
+
+    /// The address ranges that are the harness's time, given each loaded image's code range:
+    /// none unless the harness's library is loaded (without a UI test, accessibility on is an
+    /// assistive technology, and its time is the app's).
+    static func harnessRanges(codeRange: (String) -> Range<UInt>?) -> [Range<UInt>] {
+        guard let library = codeRange(harnessLibrary) else { return [] }
+        return [library] + harnessDriven.compactMap(codeRange)
+    }
+
+    /// Whether a sampled stack (return addresses) has the harness on it.
+    static func isHarness(_ frames: UnsafeBufferPointer<UInt>, in ranges: [Range<UInt>]) -> Bool {
+        for range in ranges {
+            for frame in frames where range.contains(frame) { return true }
+        }
+        return false
     }
 
     /// The address range of a loaded image's code (its `__TEXT` segment), by the image's file name.
@@ -129,12 +159,8 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
         var taken = 0
         while taken < Self.capacity {
             let count = frames.withUnsafeMutableBufferPointer { capture(into: $0) }
-            var inHarness = false
-            if let harness {
-                for index in 0..<count where harness.contains(frames[index]) {
-                    inHarness = true
-                    break
-                }
+            let inHarness = !harness.isEmpty && frames.withUnsafeBufferPointer {
+                Self.isHarness(UnsafeBufferPointer(rebasing: $0[..<count]), in: harness)
             }
             lock.lock()
             let go = isRunning

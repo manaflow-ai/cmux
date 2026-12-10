@@ -143,6 +143,11 @@ Per phase:
   is the share of its samples with the library on the stack, of the time since the last frame.
   Before this (2026-12-10) that library was on the stack in 35 to 48% of a fling's busy samples, and
   16 of the 23 ms of the frame that ended the keyboard's dismissal were its animation-ended hook.
+  A UI test also turns accessibility on in the app, and every change to the transcript is then
+  broadcast to the runner: the accessibility framework on the stack counts as the harness's time
+  too, only while the harness's library is loaded (2 to 12% of the busy samples of the phases that
+  land messages or pages). No assistive technology and no test: nothing is broadcast. A VoiceOver
+  user pays for that broadcast, and the bench does not measure it.
 - **Response** (`cpuLeadMs`, `cpuLeadLate60Ms`, `cpuLeadOver60Frames`): the phase's frames up to the
   first one that shows something moved (a row, the offset, the composer, an update; in a phase that
   opens the conversation, the first frame that shows it), at most the phase's first second. A traced
