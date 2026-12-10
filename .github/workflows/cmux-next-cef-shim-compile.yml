@@ -34,6 +34,8 @@ on:
       - scripts/cmux-next/ensure-cef.sh
       - scripts/cmux-next/cef-manifest.json
       - scripts/cmux-next/cef-shim-compile-step.sh
+      - scripts/cmux-next/cef-cache-root.sh
+      - scripts/cmux-next/cef_build_flags.py
       - .github/workflows/cmux-next-cef-shim-compile.yml
 
 permissions:
