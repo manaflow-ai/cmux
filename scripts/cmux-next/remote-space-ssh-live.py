@@ -390,8 +390,15 @@ def trust_then_session(pane, seconds=60):
         return any("Trust folder" in str(e.get("text") or e.get("label") or "") for e in (found.get("elements") or []))
     got = wait(lambda: chat_state(pane).get("sessionId") or ("trust" if trust_shown() else None), "session or trust", seconds)
     if got == "trust" or not got:
-        note("the host folder's trust question; answering Trust folder", click=chat("click", pane=pane, text="Trust folder"))
-        got = wait(lambda: chat_state(pane).get("sessionId"), "the chat session", seconds)
+        # The card can come after the first look (run 18: a fresh tag asked later): click until a click lands.
+        clicks = []
+
+        def answered():
+            if trust_shown():
+                clicks.append(chat("click", pane=pane, text="Trust folder"))
+            return chat_state(pane).get("sessionId")
+        got = wait(answered, "the chat session", seconds)
+        note("the host folder's trust question; answering Trust folder", clicks=clicks[:3], session=got)
     return got
 
 
