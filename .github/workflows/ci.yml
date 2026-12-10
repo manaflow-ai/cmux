@@ -17,7 +17,9 @@ on:
   # dev-build is added to a docs-only pull request.
   pull_request:
     # ready_for_review: a draft head runs only the cheap tier (scripts/ci/head_tier.py); marking it ready runs the rest.
-    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+    # No unlabeled (RFD 0272 phase 0): into feat-cmux-next every job skips on it, since removing a label asks for
+    # less than the run at that head already did, so it only bought zero-job runs (about 1,050 a day, 2026-12-09).
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     # docs-only paths: BEGIN (scripts/ci/docs_only_paths.py --sync writes this block; edit DOCS_ONLY_PATHS there)
     paths:
       - "**"
