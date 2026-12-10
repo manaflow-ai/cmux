@@ -159,13 +159,6 @@ jobs:
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Plan the pull from the live feed
         id: plan
         env:
@@ -338,13 +331,6 @@ jobs:
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Record the pulled builds (pulled.json)
         id: record
         env:
@@ -440,13 +426,6 @@ jobs:
             scripts/ci/nightly_next_fix_forward.py
             .gitmodules
           sparse-checkout-cone-mode: false
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Start the fix-forward
         env:
           GH_TOKEN: ${{ github.token }}
