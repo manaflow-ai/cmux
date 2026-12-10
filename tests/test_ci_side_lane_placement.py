@@ -52,6 +52,32 @@ SESSION = "glaeda-session-std-xcode-26.6"
 SESSION_JOBS = ("daemon-test", "generated-files")
 
 
+# No test here reaches GitHub. Tests that call placement.main with ROUTE_TOKEN="t" and leave cascade.read
+# unpatched sent the fake token to GET /orgs/manaflow-ai/actions/runner-groups and waited out each read's budget
+# on its 401s: minutes of python-tests-reading-changes, which hit its 900 s limit with no test failing
+# (cmux#77571, run 48105426440, 2026-12-08). A real request now fails at once as the same 401, and a test
+# that patches urlopen itself still wins (its patch is the inner one).
+_OFFLINE = None
+
+
+def _refuse_network(request, *args, **kwargs):
+    import email.message
+    import urllib.error
+    url = getattr(request, "full_url", request)
+    raise urllib.error.HTTPError(url, 401, "unit tests make no network calls", email.message.Message(), io.BytesIO(b"{}"))
+
+
+def setUpModule() -> None:
+    global _OFFLINE
+    _OFFLINE = mock.patch("urllib.request.urlopen", side_effect=_refuse_network)
+    _OFFLINE.start()
+
+
+def tearDownModule() -> None:
+    if _OFFLINE is not None:
+        _OFFLINE.stop()
+
+
 def on(name: str, label: str) -> str:
     """The label a job takes where the compile jobs take an owned side or std label."""
     return GUI if name in GUI_JOBS and label in (SIDE, STD) else label
