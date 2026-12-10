@@ -471,7 +471,8 @@ public final class ConversationViewController: UIViewController {
 
     /// The conversation draws its own header, so it hides its navigation
     /// controller's bar. False when it is shown inside another screen that
-    /// keeps its bar (New Message's existing conversation under To:).
+    /// keeps its bar (New Message's existing conversation under To:). Never
+    /// with ``ConversationHeaderPresentation/systemBar``: the bar is the host's.
     public var hidesNavigationBar = true
     /// Gives the store's updates back, for a screen shown inside another one and removed before
     /// the next screen over the same store takes them; a newer screen's claim is left alone.
@@ -510,7 +511,11 @@ public final class ConversationViewController: UIViewController {
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         configureHeaderPlaceholder()
-        if hidesNavigationBar { navigationController?.setNavigationBarHidden(true, animated: animated) }
+        // A host whose bar carries the header's items (``ConversationHeaderPresentation/systemBar``)
+        // owns that bar: hiding it here as the page comes back in a pop (then the host showing it
+        // again) cut the bar loose from the pop, so its items swapped at once on Back and a
+        // cancelled back swipe left this page's items over the page that stayed (2026-12-10).
+        if hidesNavigationBar, !options.header.systemBar { navigationController?.setNavigationBarHidden(true, animated: animated) }
         // In front: the theme takes this conversation's text size.
         ConversationThemeOwners.appeared(self)
     }
