@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48594922925",
+  "recorded_at": "2026-12-10T17:33:20Z",
+  "reason": "cmux-tui a7746ed66b19 changes the image's cmux-tui (pinned 5de5b258c036)",
+  "dry_run": false,
+  "cmux_tui": "a7746ed66b199ccb8be52180a511488b3e955a31",
+  "fixes": [
+    {
+      "sha": "a8626f901191aa49442623e1ea5d3d4467922278",
+      "mergedAt": "2026-12-10T07:01:56-08:00",
+      "subject": "acpmux: a capacity wait ends for every watcher when the model answers (#78847)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T17:33:20Z",
+    "snapshot_id": "sh-893996d7aa654f5889961605bfe7fc94",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48594922925): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "df60beba7dd702314baccc6e82cd8ef71ef639d7",
+    "image": "cloud-native-auto-a7746ed6-48594922925-1",
+    "revision": "ci-48594922925-1",
+    "at": "2026-12-10T17:33:20Z"
+  },
+  "rolled_back": false
+}
