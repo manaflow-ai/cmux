@@ -269,9 +269,10 @@ pub(in crate::server) fn catch_up_order(
     });
     let digest_now = order_digest(&ids);
     let of_mux = std::ptr::from_ref(mux) as usize;
-    let as_paged = HELD.lock().recover_poison().orders.iter().rev().any(|(held_mux, cursor, digest)| {
-        *held_mux == of_mux && cursor == since && *digest == digest_now
-    });
+    let as_paged =
+        HELD.lock().recover_poison().orders.iter().rev().any(|(held_mux, cursor, digest)| {
+            *held_mux == of_mux && cursor == since && *digest == digest_now
+        });
     if as_paged {
         fields.remove("order");
     } else {
