@@ -189,6 +189,7 @@ jobs:
   # artifact holds its head, base and diff. A visual change is information, not a red; a gallery that draws nothing
   # is a red. No display worker, or no record of the step, is no verdict (a warning), as in build-fleet.
   gallery-shots-fleet:
+    needs: ci-infra-overlay
     name: ui gallery shots
     if: ${{ github.repository == 'manaflow-ai/cmux' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
@@ -216,6 +217,12 @@ jobs:
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Shoot every gallery state on a display Mac
         id: shoot
         env:
