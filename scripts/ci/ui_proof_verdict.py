@@ -1111,7 +1111,10 @@ def look_reason(env) -> str:
     if env.get("NO_RECEIPT") == "true":
         return "the look's pictures came without a receipt"
     if env.get("STAGE_OUTCOME") == "failure":
-        return "the look's pictures were not unpacked"
+        # Why the stage stopped, when it said (`hot-verify-ci.py`'s worker_stop: e.g. the fleet refused to build a
+        # head that does not compile, #78469 2026-12-09); the pictures were never made, so "not unpacked" misled.
+        stop = " ".join(env.get("STOP", "").split()).removeprefix("hot-verify-ci: ")
+        return stop[:400] if stop else "the look's pictures were not unpacked"
     return reason or "the look made no record"
 
 

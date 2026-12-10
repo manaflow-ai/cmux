@@ -116,6 +116,28 @@ class Take(unittest.TestCase):
                 self.assertEqual(list(workdir.iterdir()), [])
 
 
+    def test_sign_only_download_gets_the_long_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            seen = []
+
+            def stall(command, *, check, timeout, env):
+                seen.append(timeout)
+                raise subprocess.TimeoutExpired(command, timeout)
+
+            with (
+                patch.dict(os.environ, GITHUB_OUTPUT=str(root / "output"), GITHUB_ENV=str(root / "env")),
+                patch.object(pb, "STAGING", root / "staging"),
+                patch.object(pb, "take_wait", return_value=("ready", "")),
+                patch.object(pb, "sign_only", return_value=True),
+                patch.object(pb.subprocess, "run", side_effect=stall),
+                contextlib.redirect_stdout(io.StringIO()) as log,
+            ):
+                self.assertEqual(pb.main(["take", "--workdir", str(root / "downloads")]), 1)
+            self.assertEqual(seen, [pb.SIGN_ONLY_DOWNLOAD_WAIT_SECONDS])
+            self.assertGreater(pb.SIGN_ONLY_DOWNLOAD_WAIT_SECONDS, pb.DOWNLOAD_WAIT_SECONDS)
+            self.assertIn("the signer does not compile", log.getvalue())
+
 class SignerOnly(unittest.TestCase):
     """Leo, 2026-12-08: signer Macs do nothing but sign; builds and compiles go elsewhere."""
 
