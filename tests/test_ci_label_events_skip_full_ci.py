@@ -194,8 +194,9 @@ def top_level_and_terms(condition: str) -> list[str]:
 
 
 PUSH_OR_DISPATCH_ONLY = re.compile(r"github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'")
-# A top-level `github.event_name == 'push'` (or 'workflow_dispatch', 'schedule') term: never true on a pull request.
-NON_PR_EVENT = re.compile(r"github\.event_name == '(push|workflow_dispatch|schedule)'")
+# A top-level `github.event_name == 'push'` (or dispatch, schedule, check_run, check_suite, workflow_run) term: never
+# true on a pull request (cmux-next-ios-verify-auto.yml resume runs on check_run only).
+NON_PR_EVENT = re.compile(r"github\.event_name == '(push|workflow_dispatch|schedule|check_run|check_suite|workflow_run)'")
 # `needs.X.result == 'failure'` or `needs.X.outputs.Y == 'value'`: false while X skipped.
 NEEDS_RESULT = re.compile(r"^needs\.([A-Za-z0-9_-]+)\.(result == '(failure|success)'|outputs\.[A-Za-z0-9_-]+ == '[^']+')$")
 
@@ -242,6 +243,57 @@ def label_triggered(doc: dict) -> bool:
         if types and ({"labeled", "unlabeled"} & set(types)):
             return True
     return False
+
+
+# A label event never cancels a run (cmux#78727, 2026-12-09 21:58Z: the land queue removed ready-to-land and re-added it
+# 2 s later; the `labeled` run took cmux-next-78727 with cancel-in-progress and cancelled the 13-minute-old run
+# 48412715122 at the same head, posting ~20 cancelled checks). Only a push moves the head, so only a push or another
+# non-label event may cancel: a label event's run joins the group and waits (its pending slot is still replaced by
+# the next event). ci.yml had this since its own cancel; every label-triggered workflow now ends each non-false
+# cancel-in-progress with this term (docs/handbook pattern: label-event-cancels-ci).
+NO_LABEL_CANCEL = "github.event.action != 'labeled' && github.event.action != 'unlabeled'"
+
+
+# Label-triggered workflows that keep a label event's cancel, and why; every other one is ratcheted.
+LABEL_CANCEL_EXEMPT: dict[str, str] = {
+    "language-boundaries.yml": "changing the boundary check needs Leo",
+}
+
+
+def concurrency_blocks(doc: dict) -> list[tuple[str, object]]:
+    """(job or '<workflow>', cancel-in-progress) for every concurrency block of DOC."""
+    blocks = []
+    for where, body in [("<workflow>", doc)] + list((doc.get("jobs") or {}).items()):
+        config = (body or {}).get("concurrency") if isinstance(body, dict) else None
+        if isinstance(config, dict):
+            blocks.append((where, config.get("cancel-in-progress", False)))
+    return blocks
+
+
+def label_cancel_failures(name: str, doc: dict) -> list[str]:
+    sys.path.insert(0, str(ROOT / "tests"))
+    import cmux_next_expr  # noqa: PLC0415
+
+    failures = []
+    for where, cancel in concurrency_blocks(doc):
+        if cancel is False:
+            continue
+        text = str(cancel).strip()
+        inner = text[3:-2].strip() if text.startswith("${{") and text.endswith("}}") else text
+        terms = top_level_and_terms(" ".join(inner.split()))
+        if not all(term.strip() in terms for term in NO_LABEL_CANCEL.split("&&")):
+            failures.append(f"{name} {where}: a label event may cancel a run at the same head; end its "
+                            f"cancel-in-progress with `&& {NO_LABEL_CANCEL}`")
+            continue
+        for event in ("pull_request", "pull_request_target"):
+            for action in ("labeled", "unlabeled"):
+                for label in ("ready-to-land", "full-ci", "risk:high"):
+                    context = {"github.event_name": event, "github.event.action": action,
+                               "github.event.label.name": label, "github.event.pull_request.number": 78727,
+                               "github.event.pull_request.base.ref": "feat-cmux-next", "github.run_id": "1"}
+                    if cmux_next_expr.evaluate(text if text.startswith("${{") else "${{ " + text + " }}", context):
+                        failures.append(f"{name} {where}: cancel-in-progress is true for {action} {label} ({event})")
+    return failures
 
 
 def main() -> int:
@@ -313,6 +365,23 @@ def main() -> int:
         for event, want in cases:
             if evaluate(expected, event) is not want:
                 failures.append(f"{name}: guard gives {not want} for {event}, want {want}")
+
+    # cmux#78727's own run: the ready-to-land re-add waits behind the run at its head; a push still cancels it.
+    next_doc = yaml.safe_load((WORKFLOWS / "cmux-next.yml").read_text(encoding="utf-8"))
+    sys.path.insert(0, str(ROOT / "tests"))
+    import cmux_next_expr  # noqa: PLC0415
+    cancel = next_doc["concurrency"]["cancel-in-progress"]
+    pr = {"github.event_name": "pull_request", "github.event.pull_request.number": 78727,
+          "github.event.pull_request.base.ref": "feat-cmux-next", "github.run_id": "48415072111"}
+    if cmux_next_expr.evaluate(cancel, {**pr, "github.event.action": "labeled", "github.event.label.name": "ready-to-land"}):
+        failures.append("cmux-next.yml: adding ready-to-land cancels the run at the same head (cmux#78727)")
+    if not cmux_next_expr.evaluate(cancel, {**pr, "github.event.action": "synchronize"}):
+        failures.append("cmux-next.yml: a push no longer cancels the older head's run")
+    if not label_cancel_failures("selftest.yml", {"concurrency": {"group": "g", "cancel-in-progress": True}}):
+        failures.append("label_cancel_failures: a bare cancel-in-progress: true reads as safe")
+    for name in sorted(found - set(LABEL_CANCEL_EXEMPT)):
+        doc = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+        failures.extend(label_cancel_failures(name, doc))
 
     for failure in failures:
         print(f"FAIL: {failure}", file=sys.stderr)

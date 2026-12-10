@@ -1880,24 +1880,49 @@ pr_concurrency_cancels_superseded_runs() {
   ' "$file" || return 1
   for event in $events; do
     EVENT="$event" awk '
+      function cancels(value, ev) {
+        if (value == "true") return 1
+        if (value == "${{ github.event_name == \047" ev "\047 }}") return 1
+        # A base-branch push run is never cancelled (#75068); every other event is.
+        if (ev != "push" && value == "${{ github.event_name != \047push\047 }}") return 1
+        # `event == X || more` is true for every X event whatever `more` says:
+        # `||` binds loosest, so extra disjuncts only add cancellation.
+        if (index(value, "${{ github.event_name == \047" ev "\047 || ") == 1 &&
+            gsub(/\$\{\{/, "&", value) == 1 && value ~ /\}\}$/) return 1
+        return 0
+      }
+      # Whether the whole of S is one parenthesized group, as in `(a || b)` and not `(a) && (b)`.
+      function wrapped(s,    i, c, depth) {
+        if (substr(s, 1, 1) != "(" || substr(s, length(s), 1) != ")") return 0
+        depth = 0
+        for (i = 1; i <= length(s); i++) {
+          c = substr(s, i, 1)
+          if (c == "(") depth++
+          else if (c == ")") { depth--; if (depth == 0 && i < length(s)) return 0 }
+        }
+        return depth == 0
+      }
       /^concurrency:/ { in_block=1; next }
       in_block && /^[^[:space:]]/ { in_block=0 }
-      in_block && /^[[:space:]]+cancel-in-progress:[[:space:]]*true[[:space:]]*$/ { ok=1 }
       in_block && /^[[:space:]]+cancel-in-progress:/ {
         value=$0
         sub(/^[[:space:]]+cancel-in-progress:[[:space:]]*/, "", value)
         sub(/[[:space:]]+$/, "", value)
-        if (value == "${{ github.event_name == \047" ENVIRON["EVENT"] "\047 }}") ok=1
-        # A base-branch push run is never cancelled (#75068); every other event is.
-        if (ENVIRON["EVENT"] != "push" && value == "${{ github.event_name != \047push\047 }}") ok=1
-        # `event == X || more` is true for every X event whatever `more` says:
-        # `||` binds loosest, so extra disjuncts only add cancellation.
-        if (index(value, "${{ github.event_name == \047" ENVIRON["EVENT"] "\047 || ") == 1 &&
-            gsub(/\$\{\{/, "&", value) == 1 && value ~ /\}\}$/) ok=1
-        # Recognize only the CI workflow label exception: synchronize still
-        # cancels the old head. Extra clauses could suppress that cancellation.
-        if (ENVIRON["EVENT"] == "pull_request" &&
-            value == "${{ github.event_name == \047pull_request\047 && github.event.action != \047labeled\047 && github.event.action != \047unlabeled\047 }}") ok=1
+        if (cancels(value, ENVIRON["EVENT"])) ok=1
+        # Recognize only the label exception (#78846): a labeled or unlabeled
+        # event joins the group without cancelling, while synchronize still
+        # cancels the old head. `A && <exception>` cancels a push exactly when
+        # A does (`A` may be one parenthesized group); with no A it is `true`.
+        # Any other clause could suppress that cancellation.
+        labels = "github.event.action != \047labeled\047 && github.event.action != \047unlabeled\047 }}"
+        if (value == "${{ " labels) ok=1
+        suffix = " && " labels
+        if (index(value, "${{ ") == 1 && length(value) > length(suffix) + 4 &&
+            substr(value, length(value) - length(suffix) + 1) == suffix) {
+          inner = substr(value, 5, length(value) - 4 - length(suffix))
+          if (wrapped(inner)) inner = substr(inner, 2, length(inner) - 2)
+          if (cancels("${{ " inner " }}", ENVIRON["EVENT"])) ok=1
+        }
       }
       END { exit !ok }
     ' "$file" || return 1
@@ -1985,6 +2010,15 @@ on: pull_request~ci-${{ github.ref }}~${{ github.event_name == 'pull_request_tar
 on:\n  pull_request:\n  push:~ci-${{ github.ref }}~${{ github.event_name != 'push' }}~accept
 on: pull_request~ci-${{ github.ref }}~${{ github.event_name != 'pull_request' }}~reject
 on: pull_request~ci-${{ github.ref }}~${{ github.event_name != 'push' && false }}~reject
+on:\n  pull_request:~ci-${{ github.ref }}~${{ github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~accept
+on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'pull_request') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~accept
+on:\n  pull_request:\n  push:~ci-${{ github.ref }}~${{ (github.event_name != 'push') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~accept
+on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'pull_request' || inputs.x == 'y' && github.ref != 'refs/heads/main') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~accept
+on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'push') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'pull_request') && (false) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ github.event.action != 'labeled' && github.event.action != 'unlabeled' && false }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ false && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ github.event.action != 'synchronize' && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
 CASES
   rm -f "$probe"
 
