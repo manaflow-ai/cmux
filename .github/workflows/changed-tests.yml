@@ -58,6 +58,8 @@ on:
       - "**/notices/**"
       - "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md"
       - "cmux-tui/README.md"
+      - "cmux-next-ios/FlowSuite/README.md"
+      - "cmux-next-ios/verify/public-beta.md"
       - "cmux-tui/spec/**"
       - "cmux-tui/docs/**"
       - "cmux-tui/bindings/**"
