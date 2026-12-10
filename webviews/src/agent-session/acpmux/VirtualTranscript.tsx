@@ -2152,7 +2152,10 @@ function TranscriptView({
     registry,
     heights: new WeakMap(),
   });
-  const measurementSession = useRef(sessionId);
+  // Start empty so a render seed adopted before mount is consumed by the first transcript layout.
+  // A restored chat already has its session id on the first render, so initializing this ref from
+  // `sessionId` would skip `keptLayouts.show` and fall back to fresh estimates for that frame.
+  const measurementSession = useRef<string | undefined>(undefined);
   if (measurementSession.current !== sessionId) {
     // Row ids and versions are local to an acpmux session and a new session can reuse both, so old prepared markdown and DOM heights must never place the new one.
     // A chat shown takes the layout it left in this page, if any: rows place at their drawn heights and estimates re-measure none (conversation/keptLayouts.ts).
