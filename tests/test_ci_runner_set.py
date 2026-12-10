@@ -18,6 +18,13 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import workflow_jobs  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+# A re-run rung (`github.run_attempt == 1 && 'OWNED' || 'nscloud-...'`, #77009) is judged by
+# tests/test_ci_owned_linux_spill.py; these tests read the attempt-1 label.
+from owned_linux_spill import unrung  # noqa: E402
+
+# The owned pool's light slice (#78407): short routing jobs stop queueing behind long ones and stay on our runners.
+OWNED_LIGHT_TAIL = "|| 'cmux-fleet-linux-x64-light' }}"
 from owned_linux_spill import spills_on_rerun, unrung  # noqa: E402
 
 
@@ -64,7 +71,7 @@ class RunnerSetTests(unittest.TestCase):
         self.assertNotIn("needs.", runs_on)
         self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runs_on)
         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
-        self.assertTrue(runs_on.rstrip().endswith("|| 'cmux-linux' }}"), runs_on)
+        self.assertTrue(runs_on.rstrip().endswith(OWNED_LIGHT_TAIL), runs_on)
         self.assertNotIn("needs", job)
         self.assertNotIn("portable-placement", jobs)
 
@@ -80,7 +87,7 @@ class RunnerSetTests(unittest.TestCase):
         # scripts, retries only on ephemeral Blacksmith; the rest may take the reconciled pool.
         ephemeral = "|| vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_16 || fromJSON(vars.RUNNER_POOLS).linux_8 }}"
         cases = {
-            ("cmux-next.yml", "path_route"): "|| 'cmux-linux' }}",
+            ("cmux-next.yml", "path_route"): OWNED_LIGHT_TAIL,
             # #70563 moved this Python-only rollup to the owned lane-host pool (a pool runner takes the label
             # once it has queued a while): docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md.
             ("ci-guards.yml", "guard-status"): "|| 'cmux-lane-host-linux' }}",
@@ -94,7 +101,7 @@ class RunnerSetTests(unittest.TestCase):
                                  r" != github\.repository && 'blacksmith-\d+vcpu-ubuntu-2404' \|\| (fromJSON\(vars\.RUNNER_POOLS\)\.[a-z0-9_]+)\)", r"\1", runs_on)
                 self.assertNotIn(hosted, runs_on)
                 self.assertTrue(runs_on.rstrip().endswith(tail), runs_on)
-                self.assertNotIn("cmux-fleet-linux-x64", runs_on)
+                self.assertNotIn("'cmux-fleet-linux-x64'", runs_on)
 
     def test_no_light_job_takes_hosted_ubuntu_on_attempt_one(self) -> None:
         # On 2026-11-18 jobs that finished on GitHub-hosted had waited a median 10,768 s, so every pull request's
@@ -144,7 +151,7 @@ class RunnerSetTests(unittest.TestCase):
         # reads RUNNER_POOLS (whose x64 pools lead with persistent machines) and never a shared persistent label:
         # a fork takes ubuntu-24.04 (#68244), any other run CI_TRUSTED_RUNNER; not the PR control JIT label, which backed up.
         job = yaml.safe_load((WORKFLOWS / "pr-checks.yml").read_text(encoding="utf-8"))["jobs"]["advisory"]
-        runs_on = runs_on_text(job, "pr-checks.yml#advisory")
+        runs_on = unrung(runs_on_text(job, "pr-checks.yml#advisory"))
         self.assertNotIn("cmux-need-gate-control", runs_on)
         # A re-run spills off the one-job owned label to Namespace (#77009, tests/test_ci_owned_linux_spill.py);
         # attempt 1 still takes CI_TRUSTED_RUNNER's frozen label (cmux-need-secret since #68244).

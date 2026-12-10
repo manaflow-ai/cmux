@@ -72,6 +72,12 @@ NS_GATE_JOBS: dict[str, tuple[str, ...]] = {
 }
 
 
+# A lane-host job that re-runs on the vendor gate (#78052): attempt 1 keeps the owned lane host, a re-run reads
+# vars.CI_GATE_LINUX. tests/test_lane_host_attempt_spill.py judges these (and keeps credentialed jobs off the spill).
+LANE_HOST_SPILL = ("github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) "
+                   "|| 'cmux-lane-host-linux' }}")
+
+
 def job_runs_on(text: str, job: str) -> str | None:
     body = re.search(rf"^  {re.escape(job)}:\n(.*?)(?=^  [\w-]+:\n|\Z)", text, re.S | re.M)
     if body is None:
@@ -109,7 +115,7 @@ class LinuxOverflowNamespaceRead(unittest.TestCase):
                 continue
             for job in re.findall(r"^  ([\w-]+):\n", text, re.M):
                 runs_on = job_runs_on(text, job) or ""
-                if "CI_GATE_LINUX" in runs_on:
+                if "CI_GATE_LINUX" in runs_on and not runs_on.endswith(LANE_HOST_SPILL):
                     with self.subTest(workflow=path.name, job=job):
                         self.assertIn((path.name, job), listed, "a new job reads CI_GATE_LINUX: read it for "
                                       "owned-host needs (netem, KVM, /var/lib/cmux-git with no fallback, host cache) "
@@ -139,6 +145,12 @@ class LinuxOverflowNamespaceRead(unittest.TestCase):
         rung = "runs-on: ${{ github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}"
         self.assertIsNone(NS_LITERAL.search(unrung(rung)))
         self.assertIsNotNone(NS_LITERAL.search(unrung("runs-on: ${{ 'nscloud-ubuntu-24.04-amd64-2x4' || 'x' }}")))
+
+    def test_a_lane_host_spill_is_left_to_its_own_test(self) -> None:
+        sys.path.insert(0, str(ROOT / "tests"))
+        import test_lane_host_attempt_spill as spill
+        self.assertEqual(LANE_HOST_SPILL, spill.SPILL)
+        self.assertNotRegex(LANE_HOST_SPILL, NS_SWITCH)
 
     def test_the_rule_sees_what_it_claims(self) -> None:
         self.assertIsNotNone(NS_LITERAL.search("runs-on: nscloud-ubuntu-24.04-amd64-4x8"))
