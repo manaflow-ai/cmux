@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
+from collections import deque
 import importlib.util
+import json
 from pathlib import Path
+from queue import Queue
+from threading import Event
 import unittest
 from unittest.mock import Mock, call, patch
 
@@ -9,6 +13,27 @@ SCRIPT = Path(__file__).resolve().parents[1] / "workspace-open-nightly.py"
 SPEC = importlib.util.spec_from_file_location("workspace_open_nightly", SCRIPT)
 bench = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bench)
+
+
+class RelaunchLogTest(unittest.TestCase):
+    def test_handoff_reasons_stay_out_of_the_transcript_paint_queue(self):
+        messages = [
+            "acpmux 41 runs agent launch deny; this app's is allow",
+            "acpmux 41 runs in login session 100; this app's is 101",
+            "acpmux 41 runs build abc from a replaced bundle; handing off to def",
+        ]
+        paint = {"category": "chat-open", "eventMessage": "chat-open painted ms=1 seen=true session=fixture"}
+        records = [{"category": "agent-pane.acpmux", "eventMessage": message} for message in messages]
+        records.append({"category": "agent-pane.acpmux", "eventMessage": "unrelated daemon event"})
+        process = Mock(stdout=[json.dumps(record) for record in [*records, paint]])
+        events, ready, handoffs = Queue(), Event(), deque(maxlen=12)
+
+        bench.read_log(process, events, ready, handoffs)
+
+        self.assertEqual(list(handoffs), messages)
+        self.assertEqual(events.get_nowait(), paint)
+        self.assertTrue(events.empty())
+        self.assertTrue(ready.is_set())
 
 
 class NativeWorkspaceFrameTest(unittest.TestCase):
