@@ -274,8 +274,9 @@ class Wiring(unittest.TestCase):
         self.jobs = jobs_text()
 
     def test_two_jobs(self) -> None:
-        # Two jobs only: every job a pull request starts costs a runner.
-        self.assertEqual(set(self.jobs), {"billing", "ios-billing"})
+        # Two jobs only: every job a pull request starts costs a runner. ci-infra-overlay is the shared RFD 0284 call
+        # (ci-infra-overlay.yml) every job that reads scripts/ci needs; it lays cmux-infra's ci-stable copy (#78543).
+        self.assertEqual(set(self.jobs), {"ci-infra-overlay", "billing", "ios-billing"})
 
     def test_route_outputs_match_the_script(self) -> None:
         outputs = set(re.findall(r"^      ([a-z_]+): \$\{\{ steps\.route\.outputs\.\1 \}\}",
