@@ -232,9 +232,6 @@ public struct LinkMachine: Sendable {
                 // A dial a surface asked for (``Event/open``) is left to finish:
                 // its own failure says whether the Mac is offline.
                 if sameMac, case .connecting = phase { return [] }
-                // Already offline for this Mac: nothing new, and a link kept beside it
-                // (``standby``, below) goes on being probed.
-                if sameMac, case .macOffline = phase { return [] }
                 return reset(to: .macOffline)
             }
             if sameMac, isActive { return [] }
@@ -268,8 +265,7 @@ public struct LinkMachine: Sendable {
             guard gen == standby else { return [] }
             standby = nil
             switch phase {
-            // `.macOffline`: the link kept while presence called its Mac offline answered.
-            case .connecting, .waiting, .macOffline:
+            case .connecting, .waiting:
                 generation += 1
                 racing = nil
                 networkBlock = nil
@@ -324,29 +320,8 @@ public struct LinkMachine: Sendable {
             return []
         case .linkDropped(let gen, _), .probeFailed(let gen, _):
             guard gen == generation, case .connected = phase else { return [] }
-            if target?.isOnline == false {
-                // Presence says offline and the probe went unanswered, but the link has not
-                // closed. Presence is the Mac's signaling socket, which resets on its own a few
-                // times an hour and is back in a second or two; the probe that follows has
-                // 1.5 s, less than one round trip on a slow relay (2026-12-10 07:43:54Z: a 1.0 s
-                // signaling reset, the link at 1.5 to 3.8 s RTT, and this closed a link the Mac
-                // was still serving: "peer closed the link", then "Reconnecting"). Nothing is
-                // dialed while presence says offline, and the link is kept and probed: if it
-                // answers it is the link again with every channel as it was; if it is really
-                // dead it closes or runs out its standby limit.
-                if case .probeFailed = event, keepsStandby, !isBackgrounded {
-                    let kept = generation
-                    let effects = dropStandby()
-                    generation += 1
-                    racing = nil
-                    media = .off
-                    phase = .macOffline
-                    standby = kept
-                    return effects + [.keepStandby]
-                }
-                // The link closed: nothing to dial until presence brings the Mac back.
-                return reset(to: .macOffline)
-            }
+            // The Mac is offline: nothing to dial until presence brings it back.
+            if target?.isOnline == false { return reset(to: .macOffline) }
             // A probe went unanswered on a link that has not closed: the path
             // may only be dark for a while (an elevator, a cell handover, a
             // NAT mapping that died). Keep it beside the redial and keep
@@ -419,14 +394,12 @@ public struct LinkMachine: Sendable {
 
     private mutating func reset(to next: Phase) -> [Effect] {
         let wasActive = isActive
-        // A link kept beside `.macOffline` (not an active phase) still has to close.
-        let keptOnly = !wasActive && standby != nil
         generation += 1
         media = .off
         phase = next
         standby = nil
         racing = nil
-        return wasActive ? [.close] : (keptOnly ? [.closeStandby] : [])
+        return wasActive ? [.close] : []
     }
 
     /// Forget the standby link; the effect that closes it, if there was one.
