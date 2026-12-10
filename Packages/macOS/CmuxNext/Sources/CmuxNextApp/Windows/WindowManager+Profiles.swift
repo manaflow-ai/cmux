@@ -51,12 +51,8 @@ extension WindowManager {
             // It is claimed in this turn, so the window waits there for it (#31502) and the switch shows it once mirrored.
             state.enterProfile(profile)
             recordSaver.stateDidChange(state)
-            let coordinator = services.remoteSpaces.coordinator
-            guard let daemon = coordinator.daemonOrWait(for: profile, windowID: state.id) else { return }
-            // The Space's first workspace: a host link that drops under its create holds it until the reconnect, and a
-            // new workspace asked for meanwhile takes this one (`RemoteSpaceCoordinator.firstWorkspace`).
-            let create = startWorkspace(WorkspaceSpawn(newTabPage: opensNewTabPage), on: daemon, into: state.id)
-            coordinator.startFirstWorkspace(space: profile, windowID: state.id, on: daemon, create: create)
+            guard let daemon = services.remoteSpaces.coordinator.daemonOrWait(for: profile, windowID: state.id) else { return }
+            services.remoteSpaces.coordinator.startFirstWorkspace(space: profile, windowID: state.id, on: daemon) { startWorkspace(WorkspaceSpawn(newTabPage: opensNewTabPage), on: daemon, into: state.id) }
             return
         }
         let remembered = state.profileWorkspaces[profile].flatMap { visible.contains($0) ? $0 : nil }

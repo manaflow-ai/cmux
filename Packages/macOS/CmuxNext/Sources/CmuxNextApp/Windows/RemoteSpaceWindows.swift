@@ -24,11 +24,8 @@ struct RemoteSpaceWindows {
             windows.select(pick, in: windowState)
             return
         }
-        // The window already waits for a workspace it asked for (a Cmd-N that ran once the host was live, before this
-        // ready): that one is the space's first.
-        guard !windows.claims.pending.values.contains(windowState.id) else { return }
-        let create = windows.startWorkspace(WorkspaceSpawn(profile: space, newTabPage: false), on: daemon, into: windowState.id)
-        windows.services.remoteSpaces.coordinator.startFirstWorkspace(space: space, windowID: windowState.id, on: daemon, create: create)
+        guard !windows.claims.pending.values.contains(windowState.id) else { return } // a Cmd-N's workspace on its way is the space's first
+        windows.services.remoteSpaces.coordinator.startFirstWorkspace(space: space, windowID: windowState.id, on: daemon) { windows.startWorkspace(WorkspaceSpawn(profile: space, newTabPage: false), on: daemon, into: windowState.id) }
     }
 
     /// Closes an untouched provisional local workspace created while the Create a Space page was open,

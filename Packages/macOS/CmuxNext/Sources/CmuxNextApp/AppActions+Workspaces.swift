@@ -141,24 +141,14 @@ extension AppActions {
         let windows = services.windows
         let sourceID = invocation.target.flatMap { $0.kind == .window ? $0.id : nil }
         let sourceWindow = sourceID.flatMap(windows.controller(for:)) ?? windows.active
-        let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
-        // A Space that shows no workspace yet while its first one is still being created in this window (its host's link
-        // dropped under that create): a plain new workspace is that one, never a second (R5: one Cmd-N, one workspace).
-        let space = spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile, window = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
-        if invocation["machine"] == nil, spawn.cwd == nil, spawn.name == nil, spawn.command == nil, spawn.firstChat == nil, spawn.firstBrowser == nil,
-           let first = services.remoteSpaces.coordinator.firstWorkspace(of: space, window: window),
-           WindowProfiles.visible(windows.registry.members(of: window), profile: space, machines: services.machines).isEmpty {
-            services.registry.track(Task { @MainActor () -> ActionWorkFailure? in
-                guard let made = await first.made.value else { newWorkspace(services, invocation, waited: waited); return nil } // it failed: this run makes its own
-                if let state = windows.states[first.windowID] { windows.claim(workspaceID: made, in: state) }
-                return nil
-            })
-            return
-        }
+        let hasOpenWindow = !windows.registry.value.openWindows.isEmpty, space = spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
+        // A plain one in a Space that shows none here while its first workspace is on its way here: that one (`takeFirstWorkspace`).
+        if invocation["machine"] == nil, spawn.cwd == nil, spawn.name == nil, spawn.command == nil, spawn.env.isEmpty, !spawn.keep, spawn.firstChat == nil, spawn.firstBrowser == nil, WindowProfiles.visible(windows.registry.members(of: pick), profile: space, machines: services.machines).isEmpty,
+           let take = services.remoteSpaces.coordinator.takeFirstWorkspace(of: space, window: pick, stillShown: { windows.states[pick]?.profileID == space }, show: { made in if let state = windows.states[pick], services.workspace(id: made) != nil || windows.claims.pending[made] == pick { windows.claim(workspaceID: made, in: state) } }, again: { newWorkspace(services, invocation, waited: waited) }) { return services.registry.track(take) }
         // `machine` (App machine id; the CLI's `--session`), else a Remote Space's computer: born on
         // that session's daemon (plans/cmux-next/data-model.md 1.3; `RemoteSpaceWiring.newWorkspaceTarget`).
-        let (daemon, remoteSpace, spaceRefusal) = services.remoteSpaces.newWorkspaceTarget(machine: invocation["machine"], space: space, windowID: window)
-        let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
+        let (daemon, remoteSpace, spaceRefusal) = services.remoteSpaces.newWorkspaceTarget(machine: invocation["machine"], space: space, windowID: pick)
+        let focused = sourceWindow?.focusedPane
         // Rust decides (`NewWorkspaceDecision`); Swift reads the facts and acts. Who asked is the run's own origin.
         let decision = NewWorkspaceDecision(spawn, facts: NewWorkspaceDecision.Facts(
             origin: invocation.origin.rawValue, runOrigin: ActionRunScope.current?.origin.rawValue,
@@ -181,12 +171,9 @@ extension AppActions {
         // window when none is open (a workspace never lives in no window).
         let target: String? = decision.picksTarget ? pick : nil
         if decision.refusal != nil { // the app's own words for Rust's refusal
-            if let spaceRefusal { // a Cloud Space's reason, shown to a person too (S26: with its fix, Sign In when signed out)
-                services.registry.refuse(spaceRefusal)
-                return
-            }
-            if services.remoteSpaces.startCloudWorkspace(spawn, space: spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile, window: pick) { return }
-            services.registry.track(services.remoteSpaces.coordinator.refusal(remoteSpace && invocation["machine"] == nil ? spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile : nil, waits: !waited, onItsWay: RemoteStrings.notConnected, offline: WorkspaceVerbStrings.machineNotConnected) { newWorkspace(services, invocation, waited: true) }) // the Space's host on its way: run again once it is up, in this run's scope
+            if let spaceRefusal { return services.registry.refuse(spaceRefusal) } // a Cloud Space's reason, shown to a person too (S26: with its fix, Sign In when signed out)
+            if services.remoteSpaces.startCloudWorkspace(spawn, space: space, window: pick) { return }
+            services.registry.track(services.remoteSpaces.coordinator.refusal(remoteSpace && invocation["machine"] == nil ? space : nil, waits: !waited, onItsWay: RemoteStrings.notConnected, offline: WorkspaceVerbStrings.machineNotConnected) { newWorkspace(services, invocation, waited: true) }) // the Space's host on its way: run again once it is up, in this run's scope
             return
         }
         // A person's Cmd-N onto the New Tab page in the window they type in: every key from this
