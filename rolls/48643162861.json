@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48643162861",
+  "recorded_at": "2026-12-10T21:21:09Z",
+  "reason": "cmux-tui dac2a12fbca2 changes the image's cmux-tui (pinned 6493046483b0)",
+  "dry_run": false,
+  "cmux_tui": "dac2a12fbca2fcd8b1761625767c710a6bc89043",
+  "fixes": [
+    {
+      "sha": "917cfb80518f1b752f52fdf61e33a8a1aa602dea",
+      "mergedAt": "2026-12-10T19:59:32Z",
+      "subject": "acpmux: session.reply_to names a short-lived session's answering session (stamps, resolve, kept names); Chief turns set it (#78740)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T21:21:09Z",
+    "snapshot_id": "sh-e0f0383535624d89b5fabad0b32f7fbe",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48643162861): 34 checks passed"
+  },
+  "promotion": {
+    "result": "failed",
+    "job": "failure",
+    "commit": "",
+    "image": "",
+    "revision": "ci-48643162861-1",
+    "at": null
+  },
+  "rolled_back": false
+}
