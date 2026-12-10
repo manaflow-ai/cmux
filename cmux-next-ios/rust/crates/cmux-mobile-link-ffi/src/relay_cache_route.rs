@@ -1,6 +1,5 @@
 //! Which server the phone reads its sealed session cache from (RFD 0142 R2): the cmux service
-//! (Cloudflare, `mobile-api.cmux.dev`), or one of our own hosts that runs the same cache
-//! (cmux-platform `src/session-cache`) nearer the person.
+//! or a configured cache server that can answer faster.
 //!
 //! Swift times a few unauthenticated pings to each (`GET /v1/relay-cache/ping` on our host,
 //! `GET /v1/health` on the service) and asks [`relay_cache_route`] which to use. Our host wins
