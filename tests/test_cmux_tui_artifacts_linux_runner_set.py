@@ -11,7 +11,6 @@ import unittest
 from pathlib import Path
 
 import yaml
-sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -151,13 +150,6 @@ MAC_JOBS = frozenset(key.split("#", 1)[1] for key in json.loads(RUNNERS.read_tex
                      if key.startswith(f"{WORKFLOW.name}#"))
 
 
-def nightly_label(name: str, runs_on: str) -> str:
-    # The export precedes the workflow switch, so the marker can still use its previous trusted route.
-    if name == "mark-tree-commits" and NIGHTLY_JIT_ARM not in runs_on:
-        return NIGHTLY
-    return NIGHTLY_JIT if name in NIGHTLY_JIT_JOBS else NIGHTLY
-
-
 def linux_routes() -> list[tuple[str, str]]:
     """(job, route) for every Linux route: each matrix cell of a runs-on (`${{ matrix.runner }}` read as its
     values) is a route of its own. A runs-on with a matrix value nothing resolves fails, never drops out."""
@@ -228,8 +220,10 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
                 with self.subTest(job=name):
                     # A nightly tree job's nightly pin keeps its place before the one label.
                     expected = {"cmux-linux"}
-                    if name in NIGHTLY_PINNED_JOBS or name in NIGHTLY_JIT_JOBS:
-                        expected.add(nightly_label(name, runs_on))
+                    if name in NIGHTLY_PINNED_JOBS:
+                        expected.add(NIGHTLY)
+                    if name in NIGHTLY_JIT_JOBS:
+                        expected.add(NIGHTLY_JIT)
                     self.assertEqual(labels, expected)
                 continue
             allowed = (blacksmith_set(name) | ({linux_runner} if linux_runner in (POOL, HOSTED) else set())
@@ -325,7 +319,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
                         "LINUX_RUNNER": [linux_runner], "CI_CLOUD_OVERFLOW_SAVED": [""], **UNSET_ROUTE_VARIABLES})
                     with self.subTest(workflow=workflow, job=name, case=case, linux_runner=linux_runner):
                         if owned:
-                            expected = nightly_label(name, runs_on) if workflow == WORKFLOW.name else owned
+                            expected = NIGHTLY_JIT if workflow == WORKFLOW.name and name in NIGHTLY_JIT_JOBS else owned
                             self.assertEqual(labels, {expected})
                         else:
                             self.assertFalse(labels & {"cmux-need-l", NIGHTLY, NIGHTLY_JIT}, labels)
@@ -339,8 +333,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
                 if name in SHARED_POOL_DIAGNOSTICS:
                     self.assertEqual(resolved(runs_on, "manaflow-ai", "", "", ""), {"cmux-linux"})
                 elif name in NIGHTLY_JIT_JOBS:
-                    arm = NIGHTLY_JIT_ARM if nightly_label(name, runs_on) == NIGHTLY_JIT else NIGHTLY_ARM
-                    self.assertIn(arm, runs_on)
+                    self.assertIn(NIGHTLY_JIT_ARM, runs_on)
                 else:
                     self.assertIn(NIGHTLY_ARM, runs_on)
                     self.assertIn(name, NIGHTLY_PINNED_JOBS)
