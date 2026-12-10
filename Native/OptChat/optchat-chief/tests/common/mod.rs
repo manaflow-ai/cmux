@@ -41,6 +41,17 @@ impl CompactModel for Model {
     }
 }
 
+/// The compactor's slots for a test: never over budget. `Slots::new` reads
+/// the machine's own load, so on a busy test runner no warm session started
+/// and the warm assertions failed (rust workspaces at 77ceb142, cmux#77196).
+pub fn slots() -> Arc<optchat_chief::compactor::Slots> {
+    optchat_chief::compactor::Slots::with_budget(
+        optchat_chief::compactor::COMPACTOR_SESSIONS,
+        optchat_chief::compactor::WARM_SESSIONS,
+        Box::new(|| false),
+    )
+}
+
 pub fn open_chat(dir: &Path) -> Arc<OptChat> {
     let config = Config {
         reporter: Arc::new(|_| {}),

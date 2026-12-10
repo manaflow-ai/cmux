@@ -969,9 +969,11 @@ jobs:
       group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-swift-linux-packages-${{ needs.route.outputs.qkey || github.run_id }}
       cancel-in-progress: false
     # A called workflow may ask no more than its caller job grants; with none granted here, every run
-    # ended startup_failure with 0 jobs (swift-linux-packages.yml asks contents: read).
+    # ended startup_failure with 0 jobs (swift-linux-packages.yml asks contents: read, and id-token: write for its
+    # fleet submits from the owned cmux-linux slots: tests/test_ci_linux_controller_jobs_oidc.py).
     permissions:
       contents: read
+      id-token: write
 
   ios-link-ffi-linux:
     name: iOS link FFI on Linux
