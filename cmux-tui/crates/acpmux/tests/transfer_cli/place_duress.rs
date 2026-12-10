@@ -95,6 +95,12 @@ pub(super) fn fake_cmux(
         r#"#!/usr/bin/env python3
 import json, os, subprocess, sys, time
 args = sys.argv[1:]
+control = os.path.join(os.environ.get('ACPMUX_HOME', ''), 'duress-control.py')
+if args[:1] == ['--duress-owned']:
+    args = args[1:]
+elif os.path.isfile(control):
+    os.execv(sys.executable, [sys.executable, control, 'cmux', sys.executable,
+                            sys.argv[0], '--duress-owned'] + args)
 with open({log}, 'a') as f:
     f.write(json.dumps([int(time.time() * 1000), args]) + '\n')
 mode = {mode}
@@ -114,6 +120,8 @@ if args[:1] == ['move'] and args[2:4] == ['--to', 'vm:m-fake']:
     argv = [{bin}, '--json', 'session', 'move', args[1], '--machine', 'target', '--carry-changes']
     if mode != 'carry':
         argv += ['--cwd', {arrive}]
+    if os.path.isfile(control):
+        argv = [sys.executable, control, 'move-cli'] + argv
     done = subprocess.run(argv, capture_output=True, text=True, env=env)
     with open({log} + '.move', 'a') as f:
         f.write(json.dumps({{"rc": done.returncode, "out": done.stdout[-4000:], "err": done.stderr[-4000:]}}) + '\n')
@@ -158,60 +166,14 @@ fn move_log(dir: &Path) -> String {
     std::fs::read_to_string(dir.join("calls.log.move")).unwrap_or_default()
 }
 
-/// The daemon's pid and every descendant's (the agent, a running `cmux` step).
-fn tree(root: u32) -> Vec<u32> {
-    let mut parent = BTreeMap::new();
-    for entry in std::fs::read_dir("/proc").unwrap().flatten() {
-        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else { continue };
-        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else { continue };
-        let Some(after) = stat.rfind(')').map(|i| &stat[i + 2..]) else { continue };
-        if let Some(ppid) = after.split(' ').nth(1).and_then(|p| p.parse::<u32>().ok()) {
-            parent.insert(pid, ppid);
-        }
-    }
-    let mut out = vec![root];
-    let mut i = 0;
-    while i < out.len() {
-        let p = out[i];
-        out.extend(parent.iter().filter(|(_, pp)| **pp == p).map(|(c, _)| *c));
-        i += 1;
-    }
-    out
-}
-
-/// `sig` to each of `pids` (a [`tree`] snapshot). A descendant that exited between the snapshot
-/// and the signal (the `cmux vm new` step ending, a short helper the agent ran) is gone, not a
-/// failure: `kill -STOP` of the whole list exited 1 for that one pid and failed the test
-/// (`place_duress.rs:182`, jobs 140712197510 and the `_carrying_changes` runs, 2026-11-27),
-/// though every live process was stopped. The daemon itself, `pids[0]`, must take it.
-fn signal(pids: &[u32], sig: &str) {
-    let number = match sig {
-        "STOP" => libc::SIGSTOP,
-        "CONT" => libc::SIGCONT,
-        "KILL" => libc::SIGKILL,
-        other => panic!("no signal {other}"),
-    };
-    for (i, pid) in pids.iter().enumerate() {
-        let pid = libc::pid_t::try_from(*pid).expect("a pid");
-        // SAFETY: kill(2) with a pid from /proc and a valid signal number reads no memory.
-        if unsafe { libc::kill(pid, number) } == 0 {
-            continue;
-        }
-        let error = std::io::Error::last_os_error();
-        let gone = error.raw_os_error() == Some(libc::ESRCH);
-        assert!(gone && (i > 0 || sig == "KILL"), "kill -{sig} {pid} of {pids:?}: {error}");
-    }
-}
-
 /// The source machine dies: its daemon and everything under it, SIGKILL; then it starts again
 /// on the same home (the machine back, the app relaunched).
 pub(super) async fn die_and_restart(d: &mut Daemon, vars: &[(&str, &str)]) -> Vec<u32> {
-    let pids = tree(d.child.id());
-    signal(&pids, "KILL");
+    let pids = super::place_process_control::signal(&d.home, "KILL");
     let _ = d.child.wait();
     tokio::time::sleep(Duration::from_millis(500)).await;
     let path = format!("{}:{}", d.home.join("bin").display(), daemon_env::bare_path(&[]));
-    let mut command = daemon_env::command(&d.home, daemon_env::Agents::StandIn, &[]);
+    let mut command = super::place_process_control::command(&d.home);
     command
         .env("PATH", path)
         .args(["daemon", "run", "--log", "warn"])
@@ -386,11 +348,10 @@ async fn sleep_case(n: &str, tag: &str, mode: &str) {
     }
     report(n, "vm_new_started_after_ms", asked.elapsed().as_millis());
 
-    let pids = tree(rig.source.child.id());
+    let pids = super::place_process_control::signal(&rig.source.home, "STOP");
     report(n, "stopped_pids", pids.len());
-    signal(&pids, "STOP");
     tokio::time::sleep(Duration::from_secs(20)).await;
-    signal(&pids, "CONT");
+    super::place_process_control::signal(&rig.source.home, "RUN");
     tokio::time::sleep(Duration::from_secs(1)).await;
     let got = src.call("_acpmux/place_get", json!({"sessionId": id})).await;
     report(n, "state_after_wake", &got["state"]);
@@ -516,11 +477,11 @@ async fn duress_b_offline_during_the_move() {
     assert_ne!(info["status"], "closed");
     assert_eq!(dirty_after, dirty_before);
     // A failed move leaves the mode as it was, and its Undo pins nothing.
-    assert_eq!(got["mode"]["mode"], "auto", "{got}");
+    assert_eq!(got["mode"]["mode"], "machine", "{got}");
     assert_eq!(undo["chats"][0]["state"], "refused", "{undo}");
     assert_eq!(undo["chats"][0]["reason"], "this chat has no move to undo", "{undo}");
     let got = src.call("_acpmux/place_get", json!({"sessionId": id})).await;
-    assert_eq!(got["mode"]["mode"], "auto", "after undo: {got}");
+    assert_eq!(got["mode"]["mode"], "machine", "after undo: {got}");
 }
 
 /// (b, death) The source dies 2 s into the move (power off, the app killed) and comes back.
@@ -585,7 +546,7 @@ async fn duress_b_source_dies_during_the_move() {
         let failed: Vec<_> = lines.iter().filter(|l| l["failed"] == json!(true)).collect();
         assert_eq!(failed.len(), 1, "{lines:?}");
         assert!(verbs(rig.scratch.path()).iter().any(|v| v == "cloud pause-machine"));
-        assert_eq!(got["mode"]["mode"], "auto", "{got}");
+        assert_eq!(got["mode"]["mode"], "machine", "{got}");
     }
 }
 

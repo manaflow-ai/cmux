@@ -115,7 +115,9 @@ test("every machine asleep: a new chat's models and levels are the ones this com
   expect(file).not.toContain("tok-test");
   expect(Object.values(JSON.parse(file) as Record<string, HarnessInfo[]>)[0]!.map((h) => h.id)).toEqual(["claude"]);
 
-  // The machines go to sleep: the control plane lists nothing, as the hosted one does with no link up.
+  // The machines go to sleep: the control plane lists nothing, as the hosted one does with no link up. The list
+  // another chat's bridge read a moment ago (harness-cache.ts, kept five minutes) has aged out by then.
+  rmSync(`${dir}/heard/harnesses.json`, { force: true });
   listed = [];
   const asleep = await pickers("heard");
   expect(asleep.models).toEqual({

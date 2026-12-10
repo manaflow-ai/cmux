@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextTerminal
@@ -58,7 +59,11 @@ enum TerminalTabContent {
         // A stand-in's surface follows its key's frame, then this pane shows it again while it still shows it (one surface per frame).
         guard !ProvisionalTab.isProvisional(surface: tab.surface) || !services.cache.standInTerminals.waits(tab.id, standIn: true, exists: services.cache.existingTerminal(tab.id) != nil,
                                                                                                             showAgain: { [weak pane] in pane?.showsAgain(tab.id) ?? false }) else { return nil }
-        let entry = BenchSpans.measure("terminal.surface") { services.cache.terminal(for: tab, daemon: daemon) }
+        let targetFrame = paneTargetTerminalContentSize(pane, addingTab: false).map { NSRect(origin: .zero, size: $0) }
+        let entry = BenchSpans.measure("terminal.surface") {
+            services.cache.terminal(for: tab, daemon: daemon, targetSize: pane.existingTerminalSize,
+                                    initialFrame: targetFrame, initialScale: pane.view.targetBackingScale)
+        }
         services.themes.catchUp(entry, fresh: true)
         TabRestart.offer(on: entry, tab: tab, daemon: daemon, registry: services.registry)
         ConnectedDevicesAction.offer(on: entry.session.view, tab: tab.id, registry: services.registry)

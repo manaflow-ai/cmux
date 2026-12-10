@@ -44,8 +44,11 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
     struct Target: Sendable {
         var attachment: TerminalAttachment.Target
         var initialSize: CellSize
-        /// The user's Ghostty cursor: a replay's cursor restore never overrides it.
+        var targetSize: CellSize?
         var cursorDefault: TerminalCursorDefault = .ghostty
+        init(attachment: TerminalAttachment.Target, initialSize: CellSize, targetSize: CellSize? = nil, cursorDefault: TerminalCursorDefault = .ghostty) {
+            (self.attachment, self.initialSize, self.targetSize, self.cursorDefault) = (attachment, initialSize, targetSize, cursorDefault)
+        }
     }
 
     let events: AsyncStream<TerminalIOEvent>
@@ -83,20 +86,23 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
         probeSurface = target.attachment.surface.rawValue
         let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.terminal")
         let surface = target.attachment.surface.rawValue
+        let claimsOnAttach = target.targetSize != nil && target.attachment.surface != TerminalAttachment.unresolvedSurface
         let driver = TerminalAttachDriver<TerminalAttachment>(
-            initialSize: target.initialSize,
+            initialSize: target.targetSize ?? target.initialSize,
+            targetSize: target.targetSize,
             visible: visible,
             // A view with no gate attaches to a terminal that already runs: a restore. One with a
             // gate waits for a terminal the daemon has not confirmed: it says `starting` until its first replay.
             restoring: gate == nil,
             creating: gate != nil,
+            claimsOnAttach: claimsOnAttach,
             opener: { size in
                 let attachment = try await fileTransfer.target()
                 #if DEBUG
                 try await DebugSlowAttach.shared.beforeAttach(surface: String(surface))
                 #endif
                 return try await TerminalAttachment.attach(endpoint: try await endpoint(), target: attachment,
-                                                    size: size, claimGeometry: false,
+                                                    size: size, claimGeometry: claimsOnAttach && size != nil,
                                                     snapshotVersion: Self.attachSnapshotVersion,
                                                     localHistory: Self.attachLocalHistory,
                                                     device: await TerminalSharingMap.sizingDevice.value)
@@ -297,6 +303,7 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
         case .connectionLost: .connectionLost
         case .attachFailed: .attachFailed
         case .fellBehind: .fellBehind
+        case .terminalClosed: .terminalClosed
         }
     }
 

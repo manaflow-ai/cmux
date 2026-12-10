@@ -309,6 +309,7 @@ fn tab_split_again(
         ratio,
         around: None,
         reopen_chain: reopen_chain.map(Box::new),
+        sizing: None,
     })
 }
 

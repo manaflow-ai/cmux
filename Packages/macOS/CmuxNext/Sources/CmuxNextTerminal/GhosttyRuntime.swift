@@ -65,6 +65,8 @@ public final class GhosttyRuntime {
     let hostKeybindCache = HostKeybindCache()
     private var observers: [any NSObjectProtocol] = []
     private var appearanceObservation: NSKeyValueObservation?
+    var paddingObservation: Task<Void, Never>?
+    var loadedChromePaddingFloor: Int?
 
     private init() {
         var phase = ContinuousClock.now
@@ -85,7 +87,9 @@ public final class GhosttyRuntime {
             return
         }
         mark("ghostty_init")
+        let initialPaddingFloor = Int(Metrics.terminalChromePaddingFloor)
         guard let config = Self.loadConfig(diagnostics: &configDiagnostics, opacity: &configuredBackgroundOpacity) else { return }
+        loadedChromePaddingFloor = initialPaddingFloor
         mark("config_load")
         self.config = config
         refreshConfiguredWorkingDirectory()
@@ -122,7 +126,9 @@ public final class GhosttyRuntime {
         guard let app else { return }
         var diagnostics: [String] = []
         var opacity: Double = 1
+        let nextPaddingFloor = Int(Metrics.terminalChromePaddingFloor)
         guard let fresh = Self.loadConfig(diagnostics: &diagnostics, opacity: &opacity) else { return }
+        loadedChromePaddingFloor = nextPaddingFloor
         configuredBackgroundOpacity = opacity
         adoptedDuringReload = false
         applyColorTransitionToSurfaces()
@@ -279,6 +285,7 @@ public final class GhosttyRuntime {
                                                                     ownerPaintsBackground: ownerPaintsBackground) {
             line.withCString { ghostty_config_load_string(config, $0, UInt(line.utf8.count), "cmux-next") }
         }
+        applyChromePaddingFloor(to: config)
         ghostty_config_finalize(config)
         loadImageStorageDefaultIfUnset(into: config)
         let count = ghostty_config_diagnostics_count(config)
@@ -362,6 +369,7 @@ public final class GhosttyRuntime {
                 MainDelivery().run { self?.applyColorScheme(application.effectiveAppearance) }
             }
         }
+        installPaddingObserver()
     }
 
     /// Forward app activation so Ghostty can dim unfocused cursors.

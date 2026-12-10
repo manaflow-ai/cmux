@@ -315,9 +315,10 @@ test("through the bridge: the chat's folder is the machine's working folder, wit
   const t = app.control.getThread(threadId)!;
   expect(t.repo).toBeNull();
   expect(basename(t.cwd!)).toBe("site");
-  // The start card saw the folder stage between the machine and the harness.
+  // The start card saw the folder stage between the machine and the harness, and never before the machine: its steps
+  // only go forward, so a folder stage said while this computer read the folder showed the machine's wait as the folder's.
   const stages = b.updates.filter((u) => u.sessionUpdate === "session_info_update").map((u) => ((u._meta as Json)["cmux.cloud"] as { stage: string | null }).stage);
-  expect(stages.filter((s, i) => s && s !== stages[i - 1])).toEqual(["folder", "machine", "folder", "harness"]);
+  expect(stages.filter((s, i) => s && s !== stages[i - 1])).toEqual(["prepare", "machine", "folder", "harness"]);
   const sh = async (...cmd: string[]) => (await app.control.exec(t.machineId!, cmd, t.cwd!)).stdout.trim();
   expect((await app.control.exec(t.machineId!, ["git", "status", "--porcelain=v1", "--untracked-files=all"], t.cwd!)).stdout.replace(/\n$/, "")).toBe(status(repo).split("\n").filter((l) => !l.endsWith("deploy.pem")).join("\n"));
   expect(await sh("git", "rev-parse", "--abbrev-ref", "HEAD")).toBe("feat/x");

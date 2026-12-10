@@ -31,7 +31,7 @@ private final class RecoveryLink: MacLink, @unchecked Sendable {
     func ping() async throws -> UInt32 { 1 }
     func probe(timeout: Duration) async throws -> UInt32? {
         let isSilent = lock.withLock { probes += 1; return silent }
-        if isSilent { try await Task.sleep(for: .seconds(60)) }
+        if isSilent { try await Task.sleep(for: .seconds(60)) } // test: a silent peer that never answers within the test
         return 1
     }
     func close() async {
@@ -74,11 +74,9 @@ private final class RecoveryDialer: MacLinkDialer, @unchecked Sendable {
         return controller
     }
 
-    private func eventually(_ condition: () -> Bool, within: Duration = .seconds(20),
+    private func eventually(_ condition: @MainActor () -> Bool,
                             sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        var deadline = AwakeDeadline(within)
-        while !condition(), deadline.hasTimeLeft() { try await Task.sleep(for: .milliseconds(5)) }
-        try #require(condition(), "Timed out waiting for test setup or transition", sourceLocation: sourceLocation)
+        try await waitUntil("test setup or transition", sourceLocation: sourceLocation, condition)
     }
 
     @Test(arguments: [true, false]) func firstProbeWaitsForConnectedState(immediate: Bool) async throws {

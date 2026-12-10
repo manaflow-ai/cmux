@@ -80,7 +80,7 @@ Nothing here has a config of its own. It is the bridge's (`config.ts`, `auth.ts`
 
 | Environment | Meaning |
 | --- | --- |
-| `CMUX_CLOUD_V2_URL` | The backend. Without it a dev build (`CMUX_BUILD_SPACE` set) uses `CMUX_CLOUD_V2_DEV_URL` or `http://127.0.0.1:4780`; any other build uses production. `--url` names it for one command. |
+| `CMUX_CLOUD_V2_URL` | The backend. Without it, it is Cloud on the API the cmux account is signed in to (`<api origin>/v1/cloud/v2`, read from the token command's `api_origin`); signed out or with no token command, `http://127.0.0.1:4780`. `--url` names it for one command. |
 | `CMUX_CLOUD_V2_TOKEN` | A fixed bearer token. |
 | `CMUX_CLOUD_V2_TOKEN_COMMAND` | With no token: a JSON argv that prints the account's token. Default here: `cmux --json auth token`, with the `cmux` beside the program when there is one. |
 | `CMUX_CLOUD_V2_TEAM` | The team to act in (`--team` for one command). Default: the one the token command names. |

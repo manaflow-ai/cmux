@@ -92,7 +92,7 @@ extension PageWebView {
         // Console errors, uncaught errors and rejections go to the error journal (`cmux errors`).
         ConsoleErrorCapture(page: descriptor.id).install(in: madeWebView.configuration.userContentController)
         PagePaintProbe.install(in: madeWebView.configuration.userContentController) { [weak self] in
-            self?.notePainted()
+            self?.drawn.confirmPaint() // painted once a frame at the size it shows at is on screen (PageDrawnSize)
         }
         // A page the router serves no host ops (an app page) gets no title row press either: its report
         // would move, zoom or minimize the window, a host op outside its namespace.

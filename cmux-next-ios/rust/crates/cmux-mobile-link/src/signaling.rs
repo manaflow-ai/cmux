@@ -509,6 +509,14 @@ async fn open_socket(
 ) -> Result<Socket, SignalingError> {
     // Through the egress gate (docs/privacy.md) before any dial, proxy or direct.
     let request = cmux_egress::ws::checked(request, "cmux_mobile_link::signaling").map_err(connect_error)?;
+    if let Some(captured) = crate::egress::capture_stream(&request).await {
+        let (tcp, connector) = captured.map_err(|error| SignalingError::Connect(error.to_string()))?;
+        let (socket, _) =
+            tokio_tungstenite::client_async_tls_with_config(request, tcp, None, Some(connector))
+                .await
+                .map_err(connect_error)?;
+        return Ok(socket);
+    }
     let uri = request.uri().clone();
     let secure = uri.scheme_str() == Some("wss");
     let host = uri.host().ok_or_else(|| SignalingError::BadUrl(uri.to_string()))?;
@@ -521,6 +529,10 @@ async fn open_socket(
     if let crate::egress::Via::Proxy(hop) = via {
         tracing::info!(%hop, host, "signaling through the proxy");
     }
+    // Nagle off: offers, answers and candidates are small messages sent in
+    // bursts, and each one behind an unacknowledged one waited for its ACK,
+    // which stretches the dial.
+    let _ = tcp.set_nodelay(true);
     let connector = if secure {
         let config = crate::egress::tls::client_config(&egress.trust).map_err(SignalingError::Connect)?;
         tokio_tungstenite::Connector::Rustls(config)
@@ -531,6 +543,42 @@ async fn open_socket(
         .await
         .map(|(socket, _)| socket)
         .map_err(connect_error)
+}
+
+/// The Mac helper's standby socket (PROTOCOL.md "Starting cmux from a phone"):
+/// `GET /v1/standby?deviceId=<id>` with `X-Cmux-Standby: <header>` and no Stack token,
+/// through the same egress gate, proxy and trust store as the signaling socket.
+pub async fn connect_standby(
+    base_url: &str,
+    device_id: &str,
+    header: &str,
+    build_space: Option<&str>,
+) -> Result<
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    SignalingError,
+> {
+    crate::install_crypto_provider();
+    let base = base_url.trim_end_matches('/');
+    let ws = if let Some(rest) = base.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if let Some(rest) = base.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else {
+        return Err(SignalingError::BadUrl(base_url.to_owned()));
+    };
+    let url = format!("{ws}/v1/standby?deviceId={}", encode_segment(device_id));
+    let mut request = url.into_client_request().map_err(|e| SignalingError::BadUrl(e.to_string()))?;
+    request.headers_mut().insert(
+        "x-cmux-standby",
+        header.parse().map_err(|_| SignalingError::BadUrl("standby header is not a header value".into()))?,
+    );
+    if let Some(space) = build_space {
+        request.headers_mut().insert(
+            crate::build_space::HEADER,
+            space.parse().map_err(|_| SignalingError::BadUrl("build space is not a header value".into()))?,
+        );
+    }
+    open_socket(request, crate::egress::Egress::default()).await
 }
 
 impl SignalingClient {

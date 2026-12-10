@@ -147,9 +147,7 @@ impl Hub {
                 .cmux_context
                 .as_deref()
                 .is_some_and(|parts| parts.iter().any(|p| p.source == crate::agent_card::SOURCE));
-            (has && !m.remote_origin).then(|| {
-                (m.harness.clone(), m.cwd.clone(), m.auto_session.as_ref().is_some_and(|a| a.auto))
-            })
+            (has && !m.remote_origin).then(|| (m.harness.clone(), m.cwd.clone(), false))
         }) else {
             return;
         };
@@ -285,7 +283,13 @@ impl Hub {
         }
         if meta.remote_origin {
             let cfg = self.config.read().await;
-            super::resolve::admit_remote_profile(&cfg, &meta.harness, &mut p, defaults_env)?;
+            super::resolve::admit_remote_profile(
+                &cfg,
+                &meta.harness,
+                &mut p,
+                defaults_env,
+                Some(meta.cwd.as_path()),
+            )?;
         }
         let home = dirs::home_dir().unwrap_or_default();
         let model = meta.model_request.clone().unwrap_or_default();
@@ -299,7 +303,13 @@ impl Hub {
         meta.apply_chat_store(&mut p.env);
         // The session's own env last, over the preset, never expanded: its
         // values were checked as given (session_env.rs).
-        let requested_claude_team = launch_requires_claude_team(meta);
+        // The Cloud chat proof's model stub on this machine (key_check.rs CI_MODEL_STUB_FILE): the
+        // machine's own choice, pointed at the stub, decides the route over the start's.
+        let ci_model_stub = crate::key_check::ci_model_stub_base(&home);
+        if let Some(base) = ci_model_stub.as_deref() {
+            tracing::warn!(session = %meta.id, %base, code = "credentials.ci_model_stub", "a CI model stub on this machine's loopback: the start's team route and delivered credential are set aside");
+        }
+        let requested_claude_team = launch_requires_claude_team(meta) && ci_model_stub.is_none();
         for (k, v) in &meta.session_env {
             if requested_claude_team && k == "CMUX_CLAUDE_AUTH" {
                 continue;
@@ -421,8 +431,8 @@ impl Hub {
         }
         // The owner's Cloud credential: straight to the provider, no coderouter route
         // (`agent_credentials.rs`). Its names only are logged, never a value.
-        let direct = if let Some(c) =
-            credential.filter(|_| !requested_claude_team && !requires_claude_login)
+        let direct = if let Some(c) = credential
+            .filter(|_| !requested_claude_team && !requires_claude_login && ci_model_stub.is_none())
         {
             c.check_launch_destination()?;
             let family = crate::config::derive_family(&meta.harness, &p);
@@ -458,9 +468,11 @@ impl Hub {
             self.apply_route(meta, forking, profile, &mut p.env).await?
         };
         // Codex on a cmux Cloud machine: the image's own-or-team rule, as its launcher applies it
-        // (codex_cloud_auth.rs). A bound route or the owner's credential owns the provider instead.
+        // (codex_cloud_auth.rs). A bound route or the owner's credential owns the provider instead,
+        // and so does a gateway launcher (`sr2 codex app-server`): it signs in and routes itself.
         if !direct
             && crate::codex_app_server::is_profile_launch(&p.argv)
+            && !crate::codex_app_server::is_profile_launcher(&p.argv)
             && !p.env.contains_key(crate::routes::NAME_KEY)
         {
             let env = p.env.clone();
@@ -874,7 +886,10 @@ impl Hub {
             // Validate every executable after expansion and launcher
             // substitution. The Codex bridge replaces argv0 with CODEX_PATH
             // inside `harness_command`, so freeze that final program too.
-            if crate::codex_app_server::is_profile_launch(&p.argv) {
+            // A gateway launcher (`sr2 codex app-server`) runs as itself: `CODEX_PATH` is unused.
+            if crate::codex_app_server::is_profile_launch(&p.argv)
+                && !crate::codex_app_server::is_profile_launcher(&p.argv)
+            {
                 if let Some(program) = p.env.get_mut("CODEX_PATH").filter(|p| !p.is_empty()) {
                     *program = super::resolve::remote_executable(program)?;
                     super::resolve::refuse_remote_cwd_executable(program, &meta.cwd)?;

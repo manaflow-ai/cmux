@@ -22,20 +22,29 @@ import UIKit
 private let theme = CmuxMobileTheme.standard
 private let shellLog = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 
-/// Root tabs: Home, Workspaces, Feed, Settings; there is no Search tab. The Feed shows only
+/// Root tabs: Chief, Workspaces, Feed, Settings; there is no Search tab. The Feed shows only
 /// while ``FeedGate`` allows it (a DEV build's `features.feed` switch); otherwise the other three.
+/// Chief is the conversation with the person's main Chief, the tab's root (Aziz, 2026-12-06:
+/// "home tab on iOS will turn into Chief and it will simply be a single conversation of the main
+/// chief"); it was Home, a list of the Mac's conversations.
 enum RootTab: String, Hashable, CaseIterable {
-    case home, workspaces, feed, settings
+    case chief, workspaces, feed, settings
+
+    /// The tab a launch argument names (`-cmux-mobile-tab`). `home`, the Chief tab's name before it
+    /// became Chief's conversation, still opens it: older scripts and capture scenes say it.
+    init?(launchName: String) {
+        self.init(rawValue: launchName == "home" ? RootTab.chief.rawValue : launchName)
+    }
 
     /// The tabs the bar shows, in order.
     static func shown(feedEnabled: Bool) -> [RootTab] {
         feedEnabled ? allCases : allCases.filter { $0 != .feed }
     }
 
-    /// `tab`, or Home (the first tab) where the bar has no such tab: a saved or requested Feed
+    /// `tab`, or Chief (the first tab) where the bar has no such tab: a saved or requested Feed
     /// while it is hidden.
     static func available(_ tab: RootTab, feedEnabled: Bool) -> RootTab {
-        tab == .feed && !feedEnabled ? .home : tab
+        tab == .feed && !feedEnabled ? .chief : tab
     }
 }
 
@@ -47,7 +56,7 @@ final class ShellModel {
     let auth: CmuxMobileAuthModel
     let settings: SettingsStore
     @ObservationIgnored let terminalTabs = GhosttyTerminalTabContent()
-    /// The Mac filter Workspaces and Home share (remembered per team).
+    /// The Mac filter Workspaces and Chief's Mac choice share (remembered per team).
     @ObservationIgnored let macFilter = MacFilter()
     let sidebar: SidebarModel
     /// New workspaces: the linked Mac's daemon once live data starts; before
@@ -63,25 +72,27 @@ final class ShellModel {
     private let offlineCreation: any WorkspaceCreationBackend
 
     /// Whether the Feed tab shows (``FeedGate``; `ShellTabs` follows the DEV switch live, a test
-    /// names it). Turned off while on the Feed: Home, and no chat is kept on the Feed's stack.
+    /// names it). Turned off while on the Feed: Chief, and no chat is kept on the Feed's stack.
     var feedEnabled: Bool {
         didSet {
             guard !feedEnabled else { return }
             feedPath.removeAll()
-            if tab == .feed { tab = .home }
+            if tab == .feed { tab = .chief }
         }
     }
 
-    var tab: RootTab = .home {
+    var tab: RootTab = .chief {
         didSet {
             // With the Feed hidden it is never selected, whoever asks (a notification, a demo,
-            // a saved or launch tab): Home instead, so the screen is never blank.
-            if !feedEnabled, tab == .feed { tab = .home; return }
+            // a saved or launch tab): Chief instead, so the screen is never blank.
+            if !feedEnabled, tab == .feed { tab = .chief; return }
             updateInteractiveOpen()
             updateShownMacs()
         }
     }
-    var homePath = NavigationPath() { didSet { updateInteractiveOpen() } }
+    /// What is pushed over the main Chief's conversation (Chief's tab root): another Chief's
+    /// conversation, an agent chat a link or New Message opened.
+    var chiefPath = NavigationPath() { didSet { updateInteractiveOpen() } }
     /// Typed: a workspace page must not nest a SwiftUI NavigationStack (the
     /// terminal tab hosts its own page), or SwiftUI traps with
     /// `comparisonTypeMismatch` when the nested stack joins this path.
@@ -91,6 +102,30 @@ final class ShellModel {
             updateShownMacs()
         }
     }
+    /// The Workspaces tab shows the list beside the open workspace (a regular-width window:
+    /// iPhone Duo's inner display) instead of pushing it over the list. `ShellTabs` sets it from
+    /// the layout class, an update after the layout changes. The list stays on screen there, so
+    /// the drawer pan stays too. The tab bar reads the layout itself (``showsTabBar(on:layout:)``),
+    /// in the update that swaps the container.
+    var workspacesSplit = false {
+        didSet {
+            guard workspacesSplit != oldValue else { return }
+            // A fold: the stack takes over with the open workspace pushed (workspacesStackWrote).
+            workspacesStackSettling = workspacesSplit || workspacesPath.isEmpty
+                ? nil : ContinuousClock.now + workspacesStackSettleTime
+            updateInteractiveOpen()
+        }
+    }
+    /// From a fold until the stack's top page comes on screen, at most
+    /// ``workspacesStackSettleTime``: the stack's writes that drop the page are refused
+    /// (``workspacesStackWrote(_:)``).
+    @ObservationIgnored private var workspacesStackSettling: ContinuousClock.Instant?
+    /// How long a fold holds the stack at most. Stacks that settled showed their page 0.18 to
+    /// 0.47 s after the fold (28 dumped folds).
+    @ObservationIgnored var workspacesStackSettleTime: Duration = .seconds(2)
+    /// The stack reads it, so a write it refuses (``workspacesStackWrote(_:)``) hands it the path
+    /// again.
+    private(set) var workspacesStackSync = 0
     /// Which build of the workspace page is up: the page's identity (`WorkspacesScreen`), bumped
     /// when code shows a workspace over a page (`navigate`'s `.workspaces` step), so that page is
     /// built again in place.
@@ -223,7 +258,7 @@ final class ShellModel {
         if mockMode {
             let base = AgentSessionDirectory.shared.makeSource
             AgentSessionDirectory.shared.makeSource = { [weak store] summary in
-                if let store, store.pendingWorkspaceIDs.contains(where: { store.workspace(id: $0)?.tabs.contains { $0.id == summary.id } == true }) {
+                if let store, store.pendingWorkspaceIDs.contains(where: { store.workspace(id: $0)?.tabStubs.contains { $0.id == summary.id } == true }) {
                     return StartingAgentSource(summary: summary)
                 }
                 return base(summary)
@@ -388,12 +423,12 @@ final class ShellModel {
             self?.taskNotDelivered(workspace, task: task, failure: failure)
         }
         creator.onManageFailure = { [weak self] _, what, message in
-            self?.toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: what)
+            self?.toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: what)
             theme.haptics.error()
             shellLog.error("\(what, privacy: .public): \(message, privacy: .public)")
         }
         creator.onGroupFailure = { [weak self] _, what, message in
-            self?.toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: what)
+            self?.toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: what)
             theme.haptics.error()
             shellLog.error("\(what, privacy: .public): \(message, privacy: .public)")
         }
@@ -474,7 +509,7 @@ final class ShellModel {
     private func createAgentChat(on mac: MacDevice, prompt: String?) {
         guard creator.options(on: mac.id).agents.contains(""),
               let workspace = creator.create(start: .agent(""), directory: creator.recentDirectories(on: mac.id).first, macID: mac.id) else {
-            toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "\(mac.name) can't start an agent chat from here")
+            toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "\(mac.name) can't start an agent chat from here")
             return
         }
         AgentSessionDirectory.shared.newChatDraft = prompt.map {
@@ -487,7 +522,7 @@ final class ShellModel {
     /// terminal tab (as a tap on the workspace row with that tab does).
     func openTerminal(_ item: FeedItem) {
         guard let workspace = store.workspace(id: item.workspaceID) else {
-            toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "That workspace is no longer open")
+            toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "That workspace is no longer open")
             return
         }
         store.markSeen(workspace.id)
@@ -644,7 +679,7 @@ final class ShellModel {
 
     /// Tells the coordinator which Macs' data is on screen: one workspace's
     /// Mac inside it, every Mac on the Workspaces list and the Feed, none on
-    /// Home and Settings (their links close after `MacLinkPolicy.idleAfter`).
+    /// Chief and Settings (their links close after `MacLinkPolicy.idleAfter`).
     func updateShownMacs() {
         if cloudChats != nil {
             // The Cloud sheet may be opened while Workspaces or the Feed has
@@ -664,7 +699,7 @@ final class ShellModel {
             }
         case .feed:
             live.showing(macIDs: nil)
-        case .home, .settings:
+        case .chief, .settings:
             live.showing(macIDs: [])
         }
     }
@@ -682,7 +717,7 @@ final class ShellModel {
         MacFolderAccess.shared.forget(macID: macID)
     }
 
-    /// Opens a tapped notification: Chief's reply on Home, an agent's event in
+    /// Opens a tapped notification: Chief's reply on the Chief tab, an agent's event in
     /// its chat. Returns false while the tab is not known yet (the Mac's tree
     /// has not arrived), so the shell tries again when it does.
     @discardableResult
@@ -692,9 +727,9 @@ final class ShellModel {
 
     /// Whether the route's chat is on screen now (its notification shows no banner).
     func isShowing(_ route: NotificationRoute) -> Bool {
-        // Chief lives on Home: its conversation on screen there shows the message itself.
+        // Chief lives on the Chief tab: its conversation on screen there shows the message itself.
         if route.kind == "chief" {
-            guard UIApplication.shared.applicationState == .active, tab == .home, let id = route.conversationID else { return false }
+            guard UIApplication.shared.applicationState == .active, tab == .chief, let id = route.conversationID else { return false }
             return ChiefSession.conversationOnScreen == id
         }
         guard UIApplication.shared.applicationState == .active, tab == .feed, let shown = feedPath.last,
@@ -718,7 +753,7 @@ final class ShellModel {
         let retry = notice.offersRetry ? CmuxMobileToast.Action(String(localized: "Retry")) { [weak self] in
             self?.retryWorkspaceCreation(placeholder.id)
         } : nil
-        toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: notice.title, detail: notice.detail, action: retry)
+        toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: notice.title, detail: notice.detail, action: retry)
         theme.haptics.error()
         shellLog.error("new workspace on \(mac, privacy: .public) refused: \(message, privacy: .public)")
     }
@@ -727,7 +762,7 @@ final class ShellModel {
     /// Mac answers with the workspace a first try made), its row back and opened.
     private func retryWorkspaceCreation(_ placeholderID: String) {
         guard let placeholder = creator.retry(placeholderID) else {
-            toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: WorkspaceCreationNotice.retryUnavailable)
+            toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: WorkspaceCreationNotice.retryUnavailable)
             return
         }
         show(workspace: placeholder)
@@ -756,7 +791,7 @@ final class ShellModel {
             // The agent's answer to the task (its turn may have run): said as its words, not a refusal.
             text = "\(agent) reported a problem with your task: \(reason)"
         }
-        toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: text)
+        toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: text)
         theme.haptics.error()
         shellLog.error("task not delivered to \(workspace.id, privacy: .public): \(failure.reason, privacy: .public)")
     }
@@ -844,11 +879,12 @@ final class ShellModel {
     }
     #endif
 
-    /// How many screens are pushed on `tab`'s stack.
-    private func depth(of tab: RootTab) -> Int {
+    /// How many screens are pushed on `tab`'s stack. A workspace open beside the list (`split`)
+    /// is not pushed.
+    private func depth(of tab: RootTab, split: Bool) -> Int {
         switch tab {
-        case .home: homePath.count
-        case .workspaces: workspacesPath.count
+        case .chief: chiefPath.count
+        case .workspaces: split ? 0 : workspacesPath.count
         case .feed: feedPath.count
         case .settings: settingsPath.count
         }
@@ -856,7 +892,7 @@ final class ShellModel {
 
     /// Whether the root tab bar shows while `tab` is selected: the only place
     /// that decides it (`ShellTabs` applies it to each tab). A screen pushed on
-    /// Home, Workspaces or the Feed (a workspace and its pages, a chat, a
+    /// Chief, Workspaces or the Feed (a workspace and its pages, a chat, a
     /// conversation) owns the bottom edge (SPEC 3.1), so the bar hides while
     /// that stack is not at its root; Settings pages keep it.
     ///
@@ -866,17 +902,58 @@ final class ShellModel {
     /// one update (a link, a notification, the Feed, the launch restore)
     /// showed over the bar, and a screen that hid it in some branches only
     /// (a conversation still loading) showed it in the others.
-    func showsTabBar(on tab: RootTab) -> Bool {
-        tab == .settings || depth(of: tab) == 0
+    ///
+    /// `layout` is the layout the Workspaces tab picks its container from (`WorkspacesScreen`),
+    /// read in the same update, so the container and the bar change together. ``workspacesSplit``
+    /// follows the layout an update later.
+    ///
+    /// A finger on the bar keeps it (``tabBarPressed``) until it lifts and the bar settles.
+    func showsTabBar(on tab: RootTab, layout: CmuxMobileLayoutClass) -> Bool {
+        tabBarPressed || tab == .settings || depth(of: tab, split: layout == .wide) == 0
     }
 
-    /// The drawer pan only opens from a tab root (stack depth 1).
+    /// A finger is down on the root tab bar, or lifted under ``TabBarHold/settleTime`` ago
+    /// (``TabBarHold/holds``), so the bar stays. iOS 26 draws a pressed tab item larger,
+    /// and hiding the bar under the press left the selected item drawn 1.16x its size, clipped by
+    /// its pill, once the bar came back, until another tab was picked (Aziz, 2026-12-06:
+    /// Workspaces, after a page opened while his finger was on the bar).
+    var tabBarPressed = false
+
+    /// A workspace page in the phone layout's stack came on screen (UIKit's appearance,
+    /// ``StackPageAppearance``): once it is the top page, the stack has settled after a fold.
+    func workspacesStackShowed(_ id: String) {
+        if workspacesPath.last?.id == id { workspacesStackSettling = nil }
+    }
+
+    /// The phone layout's stack writes its path here: a back tap or swipe, or the back button's
+    /// menu. The app's own opens and closes set ``workspacesPath`` directly.
+    ///
+    /// On iPhone Duo's fold the stack takes over from the split view with the open workspace in
+    /// its path, inside the window's turn. In 28 of 32 dumped folds SwiftUI pushed the page and
+    /// UIKit showed it 0.18 to 0.47 s later. In the other 4 it never pushed the page, and wrote an
+    /// empty path 0.2 to 0.5 s after the fold, so the fold ended on the list. The person can only
+    /// go back from a page on screen, so until the page shows (at most
+    /// ``workspacesStackSettleTime``) a write that drops it is refused, and the stack is handed
+    /// the path again. On an iPhone the container never changes, so nothing is ever refused.
+    func workspacesStackWrote(_ path: [Workspace]) {
+        if path.count < workspacesPath.count, let until = workspacesStackSettling, ContinuousClock.now < until {
+            shellLog.info("the Workspaces stack dropped the open page before showing it after a fold; kept")
+            workspacesStackSync += 1
+            return
+        }
+        workspacesStackSettling = nil
+        workspacesPath = path
+    }
+
+    /// The drawer pan only opens from a tab root (stack depth 1), Chief's conversation included: there
+    /// a rightward drag on a message still replies to it and a leftward one shows the send times, as
+    /// in Messages, and a swipe from the left edge or from empty space opens Teams (``TeamDrawerSwipe``).
     private func updateInteractiveOpen() {
-        sidebar.allowsInteractiveOpen = depth(of: tab) == 0
+        sidebar.allowsInteractiveOpen = depth(of: tab, split: workspacesSplit) == 0
     }
 
     /// A team switch (a tap or a follow): screens that show the old team's Macs close (an
-    /// open workspace and a chat opened from the Feed); Home and Settings stay.
+    /// open workspace and a chat opened from the Feed); Chief and Settings stay.
     func closeTeamScreens() {
         workspacesPath.removeAll()
         feedPath.removeAll()
@@ -962,7 +1039,7 @@ final class ShellModel {
             do {
                 try await live.saveAppearance(appearance, teamID: team.id)
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Saved on this iPhone only")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Saved on this iPhone only")
             }
         }
     }
@@ -979,7 +1056,7 @@ final class ShellModel {
                 toast = CmuxMobileToast(symbol: "envelope", text: "Invitation sent to \(address)")
                 theme.haptics.success()
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Couldn't send the invitation")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Couldn't send the invitation")
                 theme.haptics.error()
             }
         }
@@ -994,7 +1071,7 @@ final class ShellModel {
         openChiefCallSettings()
     }
 
-    /// Send Message… on a workspace or a tab (the Mac's `home.messageAbout`): the Chief of the
+    /// Mention in Chief… on a workspace or a tab (the Mac's `home.messageAbout`): the Chief of the
     /// workspace's Mac opens with the link to it in its message box and the keyboard up, as the
     /// Mac's Home message box gets the link chip. Chief follows the focused Mac, so that Mac
     /// becomes the focus first. No sheet (I37, Aziz 2026-12-03: the Message Chief sheet goes).
@@ -1012,11 +1089,12 @@ final class ShellModel {
         openChiefComposer(with: text)
     }
 
-    /// Home's Chief conversation, its message box holding `text` (the screen takes it as it
-    /// opens, ``ChiefSession/carryComposerText(_:focused:)``) with the keyboard up.
+    /// The main Chief's conversation (the Chief tab's root), its message box holding `text` with
+    /// the keyboard up: in the field now when that screen is up, else as it shows
+    /// (``ChiefSession/openComposer(with:)``). Whatever was pushed over it goes.
     private func openChiefComposer(with text: String) {
-        ChiefSources.shared.mac.carryComposerText(text, focused: true)
-        navigate([.tab(.home), .home(NavigationPath(chiefConversation: nil))])
+        ChiefSources.shared.primary.openComposer(with: text)
+        navigate([.tab(.chief), .chief(NavigationPath())])
     }
 
     func openChiefCallSettings() {
@@ -1040,9 +1118,9 @@ final class ShellModel {
                 let url = try await auth.inviteLink(teamID: team.id)
                 shareURL = ShareItem(url: url)
             } catch CmuxMobileAuthModel.InviteError.serviceUnavailable {
-                toast = CmuxMobileToast(symbol: "link", text: "Invite links need the cmux service")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Invite links need the cmux service")
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Couldn't create an invite link")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Couldn't create an invite link")
                 theme.haptics.error()
             }
         }
@@ -1064,13 +1142,13 @@ final class ShellModel {
                 theme.haptics.success()
                 switchTeam(to: team.id)
             } catch ServiceTeamCreation.Failure.unavailable {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Your account can't create teams")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Your account can't create teams")
                 theme.haptics.error()
             } catch ServiceTeamCreation.Failure.invalidName {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Team names are 1 to 120 characters")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Team names are 1 to 120 characters")
                 theme.haptics.error()
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Couldn't create the team")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Couldn't create the team")
                 theme.haptics.error()
             }
         }
@@ -1083,7 +1161,7 @@ final class ShellModel {
                 toast = CmuxMobileToast(symbol: "checkmark", text: "Joined the team")
                 theme.haptics.success()
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "That invite link didn't work")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "That invite link didn't work")
                 theme.haptics.error()
             }
         }

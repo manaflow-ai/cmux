@@ -328,7 +328,7 @@ class Workflow(unittest.TestCase):
 
     def test_every_internal_build_starts_it_never_for_app_review(self):
         """Inside INTERNAL's builder run, so a plan's build, a dispatch by hand and a YOLO stack all start it."""
-        twin = self.INTERNAL.split("\n  cmux-testflight:\n", 1)[1].split("\n  pick-archive-runner:\n", 1)[0]
+        twin = self.INTERNAL.split("\n  cmux-testflight:\n", 1)[1].split("\n  archive:\n", 1)[0]
         self.assertIn("ios_internal_builder.py twin --sha \"$SHA\" --base \"$BASE\"", twin)
         self.assertIn("inputs.submittable != true", twin)
         self.assertIn("continue-on-error: true", twin)
@@ -342,13 +342,10 @@ class Workflow(unittest.TestCase):
     def test_runs_on_internals_runners(self):
         for name in ("archive", "upload"):
             self.assertEqual(self.runs_on(self.WORKFLOW, name), self.runs_on(self.INTERNAL, name), name)
-        for name in ("pick-archive-runner", "notes"):
-            self.assertEqual(self.runs_on(self.WORKFLOW, name), self.OVERFLOW_LINUX, name)
-        def pick(text: str) -> str:  # the job's own lines, up to the next comment or job, runs-on and its comments aside
-            body = text.split("\n  pick-archive-runner:\n", 1)[1]
-            body = re.split(r"\n(?=  [#a-z])", body, maxsplit=1)[0].rstrip()
-            return "\n".join(line for line in body.splitlines() if not re.match(r"    (runs-on:|# )", line))
-        self.assertEqual(pick(self.WORKFLOW), pick(self.INTERNAL))
+        self.assertEqual(self.runs_on(self.WORKFLOW, "notes"), self.OVERFLOW_LINUX)
+        # No picker job: the archive states cmux-mac + xcode-27.2 and the fleet scheduler places it (Kumquat, CI v2).
+        for text in (self.WORKFLOW, self.INTERNAL):
+            self.assertNotIn("pick-archive-runner", text)
         self.assertNotIn("'blacksmith-6vcpu-macos-26'", self.runs_on(self.WORKFLOW, "upload"))
 
 

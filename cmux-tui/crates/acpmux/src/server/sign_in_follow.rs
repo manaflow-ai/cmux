@@ -32,7 +32,7 @@ use tokio::sync::{Notify, watch};
 use zeroize::Zeroizing;
 
 use super::Conn;
-use crate::cli::cloud_join::{EnrollOutcome, EnrollRequest};
+use crate::cloud_join::{EnrollOutcome, EnrollRequest};
 use crate::hub::Hub;
 use crate::no_panic::LockExt;
 use crate::rpc::RpcError;
@@ -285,7 +285,7 @@ impl Port for Daemon {
     fn record(&self, account: String) -> Boxed<'_, bool> {
         Box::pin(async move {
             // Signed out now: this change is the newest the app sent.
-            let recorded = crate::cli::cloud_join::record_leave_intent(&account, None).await;
+            let recorded = crate::cloud_join::record_leave_intent(&account, None).await;
             if let Err(e) = &recorded {
                 tracing::info!("sign-out: the account was not recorded: {e:#}");
             }
@@ -295,7 +295,7 @@ impl Port for Daemon {
 
     fn leave(&self, account: Option<String>) -> Boxed<'_, ()> {
         Box::pin(async move {
-            let leave = crate::cli::cloud_join::leave_if_auto(account.as_deref());
+            let leave = crate::cloud_join::leave_if_auto(account.as_deref());
             super::machine_enroll::leave_transition(&self.hub, leave).await;
         })
     }
@@ -303,7 +303,7 @@ impl Port for Daemon {
     fn enroll(&self, user: String, access: Zeroizing<String>) -> Boxed<'_, EnrollOutcome> {
         Box::pin(async move {
             let request = EnrollRequest { user_id: Some(user), ..self.request.clone() };
-            let enroll = crate::cli::cloud_join::enroll_self(request, access);
+            let enroll = crate::cloud_join::enroll_self(request, access);
             let hub = &self.hub;
             super::machine_enroll::enroll_transition(hub, enroll, || {
                 super::machine_enroll::relay_on_disk(hub)
@@ -327,7 +327,7 @@ pub(super) async fn signed_in(
     let id = |key: &str| -> Result<Option<String>, RpcError> {
         text(key)
             .map(|value| {
-                crate::cli::cloud_join::safe_id(value)
+                crate::cloud_join::safe_id(value)
                     .ok_or_else(|| RpcError::invalid_params(format!("{key} is malformed")))
             })
             .transpose()

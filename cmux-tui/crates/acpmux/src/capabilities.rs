@@ -350,6 +350,17 @@ pub const CAPABILITIES: &[Capability] = &[
         id: "machine-consent-v1",
         wire: &[method::MUX_MACHINE_CONSENT_SET, method::MUX_MACHINE_CONSENT_GET],
     },
+    // Another of the person's machines reads one folder here; a read no grant covers, or a call
+    // only the owner may allow, asks the person here as a card (`server/read_grant.rs`).
+    Capability {
+        id: "read-grants-v1",
+        wire: &[
+            method::MUX_READ_GRANTS_GET,
+            method::MUX_READ_GRANT_SET,
+            method::MUX_READ_GRANT_ANSWER,
+            method::MUX_READ_GRANT_REVOKE,
+        ],
+    },
     // Control and Screen switched from the owner's app on another machine, by a grant a key
     // pinned here signed (`cli/consent_grant.rs`).
     Capability {
@@ -372,7 +383,7 @@ pub const CAPABILITIES: &[Capability] = &[
     // Door A: a machine this computer reaches by ssh joins through the hub in one call, and the
     // ones it reaches but has not added are listed (`server/machine_join_ssh.rs`).
     Capability {
-        id: crate::cli::ssh_join::CAPABILITY,
+        id: crate::ssh_join::CAPABILITY,
         wire: &[method::MUX_MACHINE_JOIN_SSH, method::MUX_MACHINE_CANDIDATES],
     },
     // The app reports only who is signed in; acpmux decides the enroll, its retry and the leave
@@ -654,8 +665,6 @@ pub const CAPABILITIES: &[Capability] = &[
         id: "agent-home-v1",
         wire: &[method::MUX_AGENT_HOME, method::MUX_AGENT_HOME_RESOLVE],
     },
-    // The rewrite a chat that took several corrections offers (`server/prompt_coach.rs`).
-    Capability { id: "prompt-coach-v1", wire: &[method::MUX_PROMPT_COACH] },
     // Pre-copy for a chat move (`hub/transfer_precopy.rs`): `transfer_prepare` exports the log
     // without a freeze, a target stages it (`transfer_stage`, `transfer_stage_finish`), and
     // `transfer_begin {prepareId, afterSeq}` freezes the chat for only what followed. A client

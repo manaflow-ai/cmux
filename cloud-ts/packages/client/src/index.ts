@@ -30,7 +30,8 @@ export type ClientOpts = {
  * upgrade: `?token=`, `?team=` and `?space=` (the hosted backend reads exactly these).
  */
 export function liveUrl(o: Pick<ClientOpts, "baseUrl" | "token" | "team" | "space">, path = "/v1/live"): URL {
-  const u = new URL(path, o.baseUrl.replace(/^http/, "ws"));
+  // Appended, never resolved: the base may be an origin with a path before `/v1` (the hosted backend's mount).
+  const u = new URL(`${o.baseUrl.replace(/\/+$/, "").replace(/^http/, "ws")}${path}`);
   if (o.token) u.searchParams.set("token", o.token);
   if (o.team) u.searchParams.set("team", o.team);
   if (o.space) u.searchParams.set("space", o.space);
@@ -48,11 +49,11 @@ export class CloudClient {
     return h;
   }
 
-  /** Any HTTP route: `call("POST", "/v1/machines/m_1/pause")`. Throws on a non-2xx answer. */
-  async call<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+  /** Any HTTP route: `call("POST", "/v1/machines/m_1/pause")`. `extra`: headers for this call only. Throws on a non-2xx answer. */
+  async call<T = unknown>(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
     const r = await (this.o.fetch ?? fetch)(`${this.o.baseUrl}${path}`, {
       method,
-      headers: this.headers(),
+      headers: extra ? { ...this.headers(), ...extra } : this.headers(),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const j = (await r.json().catch(() => null)) as (T & { error?: string; code?: unknown; details?: unknown }) | null;
@@ -105,9 +106,22 @@ export class CloudClient {
   cancel(id: string) {
     return this.call("POST", `/v1/threads/${id}/cancel`);
   }
+  /** The person is writing this chat's next prompt: a sleeping machine is woken now. Answers at once. */
+  wake(id: string) {
+    return this.call<{ machineId?: string; asked: boolean }>("POST", `/v1/threads/${id}/wake`);
+  }
+  /** Removes a chat and its log for good (its machine stays). Refused while it starts or runs. */
+  deleteThread(id: string) {
+    return this.call("DELETE", `/v1/threads/${id}`);
+  }
   /** Every harness with its pickers (models, efforts, modes) and slash commands, as machines report them. */
-  harnesses(machineId?: string) {
-    return this.call<{ harnesses: HarnessInfo[] }>("GET", `/v1/harnesses${machineId ? `?machineId=${machineId}` : ""}`).then((r) => r.harnesses);
+  harnesses(machineId?: string, size?: MachineSize) {
+    const query = machineId
+      ? `?machineId=${encodeURIComponent(machineId)}`
+      : size
+        ? `?size=${encodeURIComponent(size)}`
+        : "";
+    return this.call<{ harnesses: HarnessInfo[] }>("GET", `/v1/harnesses${query}`).then((r) => r.harnesses);
   }
   /** Change a thread's model, effort, mode or another harness setting mid-thread. */
   configure(id: string, patch: { model?: string; effort?: string; mode?: string; config?: Record<string, string> }) {
@@ -124,8 +138,8 @@ export class CloudClient {
   }
 
   /** One live socket; reconnects and re-subscribes with `since` so nothing is lost. */
-  live(onMessage: (m: FromControl) => void): LiveSocket {
-    return new LiveSocket(this.o, onMessage);
+  live(onMessage: (m: FromControl) => void, onState?: (state: "open" | "closed") => void): LiveSocket {
+    return new LiveSocket(this.o, onMessage, onState);
   }
 }
 
@@ -159,6 +173,8 @@ export class LiveSocket {
   constructor(
     private readonly o: ClientOpts,
     private readonly onMessage: (m: FromControl) => void,
+    /** Told each time the socket opens and each time it closes without `close()`: what rode on it alone (a terminal) is gone. */
+    private readonly onState?: (state: "open" | "closed") => void,
   ) {
     this.open();
   }
@@ -170,11 +186,16 @@ export class LiveSocket {
     ws.onopen = () => {
       for (const [threadId, since] of this.subs) ws.send(JSON.stringify({ op: "sub", threadId, since } satisfies ToControl));
       for (const q of this.queue.splice(0)) ws.send(q);
+      this.onState?.("open");
     };
     ws.onmessage = (e) => {
       const m = JSON.parse(String(e.data)) as FromControl;
-      if (m.op === "event") this.subs.set(m.threadId, m.e.seq);
-      if (m.op === "snapshot") this.subs.set(m.threadId, m.events.at(-1)?.seq ?? this.subs.get(m.threadId) ?? 0);
+      // Only advance seq for threads we are still subscribed to: an in-flight frame arriving after
+      // `unsub` must not re-subscribe this thread on the next reconnect.
+      if (m.op === "event" && this.subs.has(m.threadId)) this.subs.set(m.threadId, m.e.seq);
+      if (m.op === "snapshot" && this.subs.has(m.threadId)) {
+        this.subs.set(m.threadId, m.events.at(-1)?.seq ?? m.thread.lastSeq ?? this.subs.get(m.threadId) ?? 0);
+      }
       if (m.op === "ext" && m.id && this.extWaiters.has(m.id)) {
         this.extWaiters.get(m.id)!(m);
         this.extWaiters.delete(m.id);
@@ -183,7 +204,9 @@ export class LiveSocket {
       this.onMessage(m);
     };
     ws.onclose = () => {
-      if (!this.closed) setTimeout(() => this.open(), 300);
+      if (this.closed) return;
+      this.onState?.("closed");
+      setTimeout(() => this.open(), 300);
     };
   }
 
@@ -193,8 +216,9 @@ export class LiveSocket {
     const s = JSON.stringify(m);
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(s);
     // A sub made before the socket opened goes out from `subs` on open; queueing it too
-    // would subscribe twice and deliver the snapshot twice.
-    else if (m.op !== "sub") this.queue.push(s);
+    // would subscribe twice and deliver the snapshot twice. An unsub before open already removed
+    // the thread from `subs`, so nothing needs to be queued.
+    else if (m.op !== "sub" && m.op !== "unsub") this.queue.push(s);
   }
 
   /** Ext request over the socket, resolved by the reply with the same id. */

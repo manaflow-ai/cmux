@@ -40,7 +40,7 @@
   "browser.omnibar.glassTintStrength": 0.5,
 
   // Outlined cards and trays on the Mac's own materials.
-  "appearance.chromeStyle": "card-outlined",
+  "appearance.chromeStyle": "shell",
   "sidebar.border": true,
   "sidebar.borderWidth": 0.5,
   "sidebar.sectionLook": "tray",

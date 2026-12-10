@@ -310,10 +310,13 @@ struct ChiefConversationHooksTests {
         container.loadViewIfNeeded()
         defer { session.store.stop(); ChiefTextZoom.shared.actualSize() }
         let menu = try #require(conversation.headerActionMenu)
-        #expect((menu.children.first as? UIAction)?.title == "Invite to cmux")
-        // #51834 (App Review 1.2 / 4.7.1) added Report as an inline section after the deferred
-        // Chat Colors / zoom element, on purpose: three children, in that order.
-        #expect(menu.children.count == 3 && menu.children[1] is UIDeferredMenuElement)
+        // The Chief tab's root items come first (2026-12-06), read when the menu opens: a deferred
+        // element that gives nothing on a pushed Chief like this one. Then Invite, the deferred Chat
+        // Colors / zoom element, and Report as an inline section after it (#51834, App Review 1.2 /
+        // 4.7.1), on purpose: four children, in that order.
+        #expect(menu.children.count == 4 && menu.children[0] is UIDeferredMenuElement && menu.children[2] is UIDeferredMenuElement)
+        #expect((menu.children[1] as? UIAction)?.title == "Invite to cmux")
+        #expect(container.root == nil)
         let reportSection = try #require(menu.children.last as? UIMenu)
         #expect(reportSection.options.contains(.displayInline))
         #expect(reportSection.children.compactMap { ($0 as? UIAction)?.title } == [ChiefReport.title])

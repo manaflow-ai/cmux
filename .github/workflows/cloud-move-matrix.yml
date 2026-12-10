@@ -6,12 +6,12 @@ name: Cloud move matrix (signed in)
 # from cmux16 refused with "no agent account on this Mac". As in cloud-mvp-nightly-readback.yml, the client reads
 # the production agent Stack pair from this job's environment (cmux-next-cloud-journey, limited to feat-cmux-next by
 # GitHub's branch policy), signs in on this runner, seals the session to the leasing worker's key and revokes it when
-# the step ends. Nothing secret is printed or uploaded. The script itself always runs from this workflow's own
-# feat-cmux-next commit; only the app under test is built at build_at.
+# the step ends. Nothing secret is printed or uploaded.
+# Leo, 2026-12-06: "but why run a script FROM THERE / A SCRIPT IS A SCRIPT".
 # Leo, 2026-12-05: "can we test thru cli and whatnot? to keep testing out various scenarios without needing to wait
 # for nightly/build?" and "SO? WHERE'S MOVE TO CLOUD AND BACK".
-#   gh workflow run cloud-move-matrix.yml --ref feat-cmux-next -f build_at=<40-char sha> -f harness=claude,codex
-# Empty build_at and build test the newest NIGHTLY.
+#   gh workflow run cloud-move-matrix.yml --ref feat-cmux-next -f build=<NIGHTLY number> -f harness=claude,codex
+# Empty build tests the newest NIGHTLY.
 
 on:
   # GitHub dispatches a workflow only once it is registered: from the default branch (main), or by a run of
@@ -25,10 +25,14 @@ on:
   workflow_dispatch:
     inputs:
       build_at:
-        description: "Build the app (daemon and acpmux too) at this 40-character commit sha, e.g. an unmerged PR's head; empty = a NIGHTLY"
+        description: "Refused: the fleet signs in only a published NIGHTLY (use build); kept so old dispatches get a clear answer"
         required: false
         default: ""
         type: string
+      script_at:
+        description: "Run scripts/measure at this 40-character commit sha (an unmerged PR's head); empty = build_at, else this workflow's commit"
+        required: false
+        default: ""
       build:
         description: "NIGHTLY build number when build_at is empty; empty = the newest"
         required: false
@@ -57,6 +61,21 @@ on:
           - default
           - prod
           - staging
+      machine:
+        description: "An existing Cloud machine name to run on (a dedicated test machine, not deleted); empty = make one"
+        required: false
+        default: ""
+        type: string
+      laps:
+        description: "Round trips per harness and direction for the p50/p95 table (1-100); empty = 5"
+        required: false
+        default: ""
+        type: string
+      large_mib:
+        description: "The large scenario's folder size in MiB (1-360); empty = 360"
+        required: false
+        default: ""
+        type: string
       worker:
         description: "Run only on this fleet worker (a name from cmux-ci status); empty = any display Mac"
         required: false
@@ -83,9 +102,19 @@ jobs:
       name: cmux-next-cloud-journey
       deployment: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
-    # Up to 3 h for a display Mac, then the step's 90 min (a build at build_at plus the scenarios).
-    timeout-minutes: 290
+    # Bounded at 2x the measured p95 of this job (110 min over 14 runs, 2026-12): a hung step stops here, not at 290 min.
+    timeout-minutes: 220
     steps:
+      # This runner's workspace is reused: run 47583277018's checkout found a full tree with changed files a job
+      # left and git refused 8 of them ("not uptodate; will not remove from working tree"). Back to the last commit
+      # with nothing extra before the checkout, so it starts clean every time. (The matrix script itself runs on the
+      # display Mac at this run's commit, --ref below, not from this tree.)
+      - name: Start from a clean checkout
+        run: |
+          if git -C "$GITHUB_WORKSPACE" rev-parse --git-dir >/dev/null 2>&1; then
+            git -C "$GITHUB_WORKSPACE" reset -q --hard
+            git -C "$GITHUB_WORKSPACE" clean -ffdxq
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
@@ -102,11 +131,15 @@ jobs:
       - name: Run the move matrix on a display Mac
         env:
           BUILD_AT: ${{ inputs.build_at }}
+          SCRIPT_AT: ${{ inputs.script_at }}
           BUILD: ${{ inputs.build }}
           SCENARIOS: ${{ inputs.scenarios }}
           HARNESS: ${{ inputs.harness }}
           BACKEND: ${{ inputs.backend }}
           WORKER: ${{ inputs.worker }}
+          LARGE_MIB: ${{ inputs.large_mib }}
+          MACHINE: ${{ inputs.machine }}
+          LAPS: ${{ inputs.laps }}
           REF_SHA: ${{ github.sha }}
           CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
@@ -114,9 +147,14 @@ jobs:
           CMUX_SIGNIN_STACK_CLIENT_KEY: pck_kzj80gx4mh2jrzn1cx6y5e8jk0kwa01vkevh2p9zd4twr
         run: |
           set -uo pipefail
-          if [ -n "$BUILD_AT" ] && ! printf '%s' "$BUILD_AT" | grep -Eqx '[0-9a-f]{40}'; then
-            echo "::error::build_at must be a 40-character commit sha"; exit 1
+          if [ -n "$BUILD_AT" ]; then
+            echo "::error::build_at is refused: the fleet controller signs in only a published NIGHTLY (build=NUMBER), never a build of a commit (an unlanded build must not hold the session). Dispatch with -f build=NUMBER."
+            exit 2
           fi
+          if [ -n "$SCRIPT_AT" ] && ! printf '%s' "$SCRIPT_AT" | grep -Eqx '[0-9a-f]{40}'; then
+            echo "::error::script_at must be a 40-character commit sha"; exit 1
+          fi
+          script_ref="${SCRIPT_AT:-${BUILD_AT:-$REF_SHA}}"
           if [ -n "$BUILD" ] && ! printf '%s' "$BUILD" | grep -Eqx '[0-9]{1,20}'; then
             echo "::error::build must be a NIGHTLY build number (digits only)"; exit 1
           fi
@@ -128,7 +166,8 @@ jobs:
           fi
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
           if ! [[ -x "$client" ]]; then
-            echo "::error::$client is not installed on runner $RUNNER_NAME; nothing ran."; exit 1
+            echo "::error::$client is not installed on runner $RUNNER_NAME; nothing ran."
+            exit 1
           fi
           out="$RUNNER_TEMP/cloud-move-matrix"
           mkdir -p "$out"
@@ -136,14 +175,27 @@ jobs:
             echo "::error::worker takes one fleet worker name"; exit 1
           fi
           args=("--arg=scenarios=$SCENARIOS" "--arg=harness=$HARNESS" "--arg=backend=$BACKEND")
+          if [ -n "$LARGE_MIB" ]; then
+            if ! printf '%s' "$LARGE_MIB" | grep -Eqx '[0-9]{1,3}'; then echo "::error::large_mib takes a number of MiB"; exit 1; fi
+            args+=("--arg=large-mib=$LARGE_MIB")
+          fi
+          if [ -n "$MACHINE" ]; then
+            if ! printf '%s' "$MACHINE" | grep -Eqx '[A-Za-z0-9._-]{1,64}'; then echo "::error::machine takes a Cloud machine name"; exit 1; fi
+            args+=("--arg=machine=$MACHINE")
+          fi
+          if [ -n "$LAPS" ]; then
+            if ! printf '%s' "$LAPS" | grep -Eqx '[0-9]{1,3}'; then echo "::error::laps takes a number"; exit 1; fi
+            args+=("--arg=laps=$LAPS")
+          fi
           # A pinned worker never moves: the run measures that Mac or waits for it (cmux-ci --pin-strict).
           if [ -n "$WORKER" ]; then args+=(--target-worker "$WORKER" --pin-strict); fi
-          if [ -n "$BUILD_AT" ]; then args+=("--arg=build-at=$BUILD_AT")
-          elif [ -n "$BUILD" ]; then args+=("--arg=build=$BUILD"); fi
-          args+=(--urgent --reason "Cloud move matrix (${BUILD_AT:-${BUILD:-newest NIGHTLY}}): a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")
+          if [ -n "$BUILD" ]; then args+=("--arg=build=$BUILD"); fi
+          args+=(--urgent --reason "Cloud move matrix (${BUILD:-newest NIGHTLY}): a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")
+          # --measurement: the timing hosts (CMUX_CI_TIMING_HOSTS, the display minis that take measurements only) take
+          # it too; without it the controller refused a pin to one (HTTP 422, run 47712481996) and their idle sessions sat out.
           status=0
-          "$client" run --class light --display --sign-in agent \
-            --script scripts/measure/cloud-move-matrix.sh --ref "$REF_SHA" --repo manaflow-ai/cmux \
+          "$client" run --class light --measurement --display --sign-in agent \
+            --script scripts/measure/cloud-move-matrix.sh --ref "$script_ref" --repo manaflow-ai/cmux \
             --key "cloud-move-matrix-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "${args[@]}" \
             --artifact .build/cloud-move-matrix/report.tgz \
             --timeout 5400 --queue-timeout 10800 2>&1 | tee "$out/step.log" || status=${PIPESTATUS[0]}

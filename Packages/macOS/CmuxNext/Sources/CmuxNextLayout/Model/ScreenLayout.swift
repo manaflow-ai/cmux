@@ -250,15 +250,19 @@ public nonisolated struct LayoutScreen: Hashable, Sendable, Identifiable {
     public var hiddenDividers: Set<SplitID>
     /// The screen's floating panes, back to front. `layout` is the tiled layout: it has none of them.
     public var floating: [LayoutFloatingPane]
+    /// Daemon-live panes hidden behind a zoom (`zoomed == true`); nil when unzoomed or in synthetic tests.
+    /// Used to evict retired zoom-covered hosts immediately if a covered pane closes while zoomed.
+    public var coveredPanes: Set<PaneID>?
 
     public init(id: ScreenID, name: String, layout: ScreenLayout, zoomed: Bool = false, hiddenDividers: Set<SplitID> = [],
-                floating: [LayoutFloatingPane] = []) {
+                floating: [LayoutFloatingPane] = [], coveredPanes: Set<PaneID>? = nil) {
         self.id = id
         self.name = name
         self.layout = layout
         self.zoomed = zoomed
         self.hiddenDividers = hiddenDividers
         self.floating = floating
+        self.coveredPanes = coveredPanes
     }
 
     /// Every pane of the screen: the tiled panes, then the floating panes back to front.

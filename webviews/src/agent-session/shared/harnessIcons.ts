@@ -68,6 +68,14 @@ export function parseSessionIcon(value: unknown): HarnessIconSpec | undefined {
   return spec && spec.kind !== "glyph" && spec.kind !== "monogram" ? spec : undefined;
 }
 
+/**
+ * The mark id of a model provider's brand ("provider:particle"), for a picker entry or chip that shows the provider
+ * and not a harness. A bare brand id is also a harness id a person may have made ("particle", a profile of their
+ * own with `icon = "opencode"`), and a profile's icon wins over the brand its id suggests (AgentMark): the Cloud
+ * picker's Particle entry then drew that profile's icon. This id names no harness, so only the brand answers it.
+ */
+export const providerMarkId = (brand: string): string => `provider:${brand}`;
+
 /** A `data:` URL of an image icon (the pages' CSP allows `data:` images only). */
 export function harnessIconImageURL(spec: Extract<HarnessIconSpec, { kind: "image" }>): string {
   return `data:${spec.mime};base64,${spec.data}`;

@@ -1,4 +1,5 @@
 import type { HarnessInfo, MachineSize } from "../index.ts";
+import type { InferenceStatus } from "./model-route.ts";
 
 // Capabilities: what this backend offers the person asking, in one answer (`GET /v1/capabilities`).
 // A client draws its pickers, limits and refusals from it instead of carrying a table of its own,
@@ -38,6 +39,11 @@ export type Capabilities = {
   features: Record<string, boolean | string | string[]>;
   /** Every `code` a refusal of this backend may carry. */
   refusalCodes: string[];
+  /**
+   * Included models and their data tiers for this person, where the model route serves them (as
+   * `GET /v1/model-route/inference`): which tier a call uses now, the quotas of both, the providers of the retained one.
+   */
+  inference?: InferenceStatus;
   /** The machine agent this backend installs, where it serves one. */
   agent?: { sha256: string; path: string };
 };

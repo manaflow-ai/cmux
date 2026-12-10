@@ -469,23 +469,36 @@ struct AgentChatsList: View {
     let macName: String
     let openHere: (AgentChatListing) async -> String?
     let openNew: (AgentChatListing) async -> String?
+    /// Holds "Updating…" until the newest page has been read for ``QuietStatusGate/threshold``: it
+    /// has nothing to tap, so a quick read says nothing.
+    @State private var updatingGate = QuietStatusGate()
+
+    /// The list's one status line, in the same top toast as every connection line (Aziz,
+    /// 2026-12-05: "we already have a toast in the app that's also used in chief and says
+    /// "Reconnecting", so we should use that same toast as well when updating is happening"; it
+    /// was the rows' section header). Showing chats from earlier wins over Reconnecting, which wins
+    /// over Updating. Reconnecting and the rows from earlier wait their own bounds in the model
+    /// (``ConnectionPatience``); a pull to refresh shows only its wheel (it sets no `refreshing`).
+    private var statusToast: ConnectionBannerState? {
+        guard model.refreshing || model.reconnecting else { return nil }
+        if model.stale {
+            return .page(String(localized: "Can't reach your Mac. Showing chats from earlier."),
+                         symbol: ToastSymbol.warning, id: "agentChats.stale")
+        }
+        if model.reconnecting {
+            return .page(String(localized: "Reconnecting to your Mac…"), spinner: true, id: "agentChats.reconnecting")
+        }
+        return updatingGate.isShown ? .updating(id: "agentChats.updating") : nil
+    }
 
     var body: some View {
         let rows = model.visible
         List {
-            // The kept rows show while the Mac's newest page loads (a pull to refresh has its own).
-            // The line is the rows' section header, not a row: it sits a header's spacing under the
-            // search field, and the rows' rounded group starts at the first chat (a row above it
-            // made a tall gap and squared the group's top corners, Aziz 2026-12-04).
+            // The kept rows show while the Mac's newest page loads, with no line over them: the top
+            // toast says it (``statusToast``). Their explicit section keeps the rounded group.
             Section {
                 ForEach(rows) { chat in
                     row(chat)
-                }
-            } header: {
-                if model.refreshing || model.reconnecting {
-                    ListStatusRow(model.stale ? .stale : model.reconnecting ? .reconnecting : .updating)
-                        .accessibilityIdentifier(model.stale ? "agentChats.stale"
-                                                 : model.reconnecting ? "agentChats.reconnecting" : "agentChats.updating")
                 }
             }
             if model.nextCursor != nil {
@@ -515,6 +528,8 @@ struct AgentChatsList: View {
         }
         .cmuxRefreshable { await model.load(pulled: true) }
         .accessibilityIdentifier("agentChats.list")
+        .cmuxMobileBanner(statusToast)
+        .onChange(of: model.refreshing, initial: true) { _, on in updatingGate.update(down: on) }
         // CHATS-LIVE: the rows take what the Mac tells this phone while the list is open.
         .background { AgentChatsLiveFollower(model: model) }
     }

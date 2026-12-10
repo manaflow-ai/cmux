@@ -140,7 +140,7 @@ test("cmux signed out: the chat says to sign in, in words", async () => {
     const sessionId = await b.open();
     // The chat's answer, in words (and `not_signed_in` on the chat for the page's card: plans.test.ts).
     expect((await b.prompt(sessionId, "anyone there")).stopReason).toBe("end_turn");
-    expect(b.text()).toContain("Sign in to cmux to use Cloud v2");
+    expect(b.text()).toContain("Sign in to cmux to use Cloud");
   } finally {
     b.stop();
   }
@@ -152,7 +152,7 @@ test("an account the control plane does not know is told so, not asked for a tok
   try {
     const sessionId = await b.open();
     expect((await b.prompt(sessionId, "anyone there")).stopReason).toBe("end_turn");
-    expect(b.text()).toContain("Cloud v2 did not accept this cmux account");
+    expect(b.text()).toContain("Cloud did not accept this cmux account");
   } finally {
     b.stop();
   }
@@ -228,6 +228,33 @@ test("a fixed token wins and is left alone; a command's token is asked for once 
   await opts.fetch!("http://x/c");
   expect(seen.at(-1)).toBe("Bearer t2");
   expect(opts.token).toBe("t2");
+  auth.close();
+});
+
+test("a seed token (what `cmux move` minted while it started the bridge) signs the first call: no mint until it runs out or is refused", async () => {
+  let runs = 0;
+  let clock = 1_000_000;
+  let refuse = false;
+  const seen: (string | null)[] = [];
+  const opts: { baseUrl: string; token?: string; team?: string; fetch?: typeof fetch } = {
+    baseUrl: "http://x",
+    fetch: (async (_input: unknown, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get("authorization"));
+      return new Response("{}", { status: refuse && seen.length === 3 ? 401 : 200 });
+    }) as unknown as typeof fetch,
+  };
+  const seed = parseMinted(JSON.stringify({ access_token: "seed", expires_in: 600, team: "team_0123456789abcdef0123" }));
+  const auth = accountAuth(opts, ["mint"], { run: async () => JSON.stringify({ access_token: `t${++runs}`, expires_in: 600 }), now: () => clock, seed: seed! });
+  expect(opts.token).toBe("seed");
+  await opts.fetch!("http://x/a");
+  expect(seen).toEqual(["Bearer seed"]);
+  expect(runs).toBe(0);
+  clock += 541_000;
+  await opts.fetch!("http://x/b");
+  expect(seen.at(-1)).toBe("Bearer t1");
+  refuse = true;
+  await opts.fetch!("http://x/c");
+  expect(seen.slice(2)).toEqual(["Bearer t1", "Bearer t2"]);
   auth.close();
 });
 

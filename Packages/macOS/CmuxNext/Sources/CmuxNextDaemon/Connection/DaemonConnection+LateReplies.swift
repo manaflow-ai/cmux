@@ -54,8 +54,8 @@ extension DaemonConnection {
     /// (`DaemonError.terminalStartTimedOut`), so the terminal the daemon starts late is the one
     /// returned and none is started twice (``requestWaitingForStart(_:)``).
     @discardableResult
-    public func createTerminalWaitingForStart(in key: WorkspaceKey, cwd: String?) async throws -> CreateTerminalResult {
-        try await createTerminalWaitingForStart(await createTerminalRequest(in: key, cwd: cwd))
+    public func createTerminalWaitingForStart(in key: WorkspaceKey, cwd: String?, size: CellSize? = nil) async throws -> CreateTerminalResult {
+        try await createTerminalWaitingForStart(await createTerminalRequest(in: key, cwd: cwd, size: size))
     }
 
     /// Whether `create-terminal` can make its workspace (`create-terminal-workspace-v1`): a new terminal workspace
