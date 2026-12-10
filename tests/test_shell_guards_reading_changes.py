@@ -78,6 +78,20 @@ class SelectTests(unittest.TestCase):
                       "tests/test_b.sh": "true\n", "scripts/ci/new_check.py": "x"})
         self.assertEqual(step.render(before), step.render(after))
 
+    def test_a_submodule_a_reader_declares_is_initialized_for_the_guard_that_reaches_it(self) -> None:
+        # toolchain_notices.py reads ghostty-next/build.zig.zon through toolchains.json, so no guard spells it:
+        # the guard reached the reader with ghostty-next empty and failed "ghostty-next/build.zig.zon: missing".
+        root = tree({".github/workflows/ci-guards.yml": WORKFLOW, ".gitmodules": '[submodule "sub"]\n\tpath = sub\n',
+                     "tests/test_a.sh": 'bash "$ROOT/scripts/check.sh"\n',
+                     "scripts/check.sh": 'python3 "$ROOT/tools/notices.py"\n',
+                     "tools/notices.py": "# reads-submodule: sub (its manifest names it, no path spells it)\n",
+                     "tests/test_b.sh": "true\n"})
+        self.assertEqual(step.needed_submodules("tests/test_a.sh", root), ["sub"])
+        self.assertEqual(step.needed_submodules("tests/test_b.sh", root), [])
+
+    def test_the_license_guard_initializes_ghostty_next(self) -> None:
+        self.assertIn("ghostty-next", step.submodules_read("tests/test_app_bundle_license_compliance.sh"))
+
     def test_the_real_tree(self) -> None:
         got = dict(step.select([".github/workflows/nightly.yml", "scripts/install-zig-ci.sh"]))
         self.assertIn("tests/test_ci_universal_release_settings.sh", got)
