@@ -16,13 +16,17 @@ extension RemoteTerminalService {
         return screen.defaultPane.flatMap(screen.pane) ?? screen.panes.first
     }
 
-    /// True when an agent tab whose record names `host` cannot reopen on `destination`: `host` is a machine's own store
-    /// (`registry:<id>`, cmux-tui `store_host`) and that machine is not `destination`, whose daemon would refuse to bind
-    /// the session (only that machine's `agent-session-start` or a chat landed there binds one).
-    @MainActor static func chatStaysOnItsMachine(host: String, destination: DaemonService) -> Bool {
-        guard host.hasPrefix(MachineRegistry.registryHostPrefix) else { return false }
-        let named = host.dropFirst(MachineRegistry.registryHostPrefix.count).lowercased()
-        return (destination.store.registryID ?? destination.identity?.sessionID)?.lowercased() != named
+    /// True when `tab` cannot reopen on `destination` (another session) without losing its chat or meeting the
+    /// daemon's refusal (cmux-tui `conversation_tab.machine_mismatch`):
+    /// - a reference to another computer's detached conversation (`remote` of kind conversation): reopening it there
+    ///   would start an empty chat and drop the reference; moving the conversation itself is later work;
+    /// - an agent tab whose record names a machine's own store (`registry:<id>`, cmux-tui `store_host`) that is not
+    ///   `destination`, or that already has a session: only that machine's `agent-session-start` binds a session there.
+    @MainActor static func chatStaysOnItsMachine(_ tab: TabModel, destination: DaemonService) -> Bool {
+        if tab.remote?.kind == .conversation { return true }
+        guard let record = tab.agentSession, record.host.hasPrefix(MachineRegistry.registryHostPrefix) else { return false }
+        let named = record.host.dropFirst(MachineRegistry.registryHostPrefix.count).lowercased()
+        return record.session != nil || (destination.store.registryID ?? destination.identity?.sessionID)?.lowercased() != named
     }
 
     /// Moves `tab` from `source` into `workspace` on `destination` (another
@@ -43,7 +47,7 @@ extension RemoteTerminalService {
         guard tab.kind == .pty || tab.kind == .remoteTerminal else {
             // A chat of a machine's own store never leaves that machine (cmux-tui `conversation_tab.machine_mismatch`;
             // remote-spaces-DESIGN.md rules 1 and 2, D8): refused here with the person's message, not the daemon's error.
-            if let host = tab.agentSession?.host, Self.chatStaysOnItsMachine(host: host, destination: destination) {
+            if Self.chatStaysOnItsMachine(tab, destination: destination) {
                 registry.refuse(RemoteStrings.moveTabAcrossMachines)
                 return completion(false)
             }
