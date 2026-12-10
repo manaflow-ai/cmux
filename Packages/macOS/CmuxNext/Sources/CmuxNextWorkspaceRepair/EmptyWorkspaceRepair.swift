@@ -59,15 +59,8 @@ public final class EmptyWorkspaceRepair {
     @ObservationIgnored public var cause: @MainActor (WorkspaceKey) async -> EmptiedWorkspaceCause
     /// Whether commands can run now. Tests replace it.
     @ObservationIgnored public var canCreate: @MainActor () -> Bool
-    /// Whether `key` stays empty on purpose: a window's dock, which shows its empty Dock page instead of closing
-    /// or getting a tab by itself (Austin 2026-12-10). The App sets it; nothing stays empty by default.
+    /// Whether `key` stays empty on purpose: a dock, on its empty Dock page (Austin 2026-12-10); the App sets it.
     @ObservationIgnored public var keepsEmpty: @MainActor (WorkspaceKey) -> Bool = { _ in false }
-
-    /// This repair with ``keepsEmpty`` set (for a stored property's initializer).
-    public func keepingEmpty(_ rule: @escaping @MainActor (WorkspaceKey) -> Bool) -> EmptyWorkspaceRepair {
-        keepsEmpty = rule
-        return self
-    }
     public private(set) var states: [WorkspaceKey: FirstTerminal] = [:]
     /// Why a workspace's first terminal failed, until a pane shows or New.
     private(set) var failures: [WorkspaceKey: String] = [:]
@@ -265,8 +258,7 @@ public final class EmptyWorkspaceRepair {
     /// else owns it. Returns whether `key` is (being) closed.
     @discardableResult
     private func closeIfEmptied(_ key: WorkspaceKey) -> Bool {
-        // A dock kept empty: neither closed nor filled (`check` reads true as "owned", so it opens no tab either).
-        if keepsEmpty(key) { populated[key] = nil; return true }
+        if keepsEmpty(key) { populated[key] = nil; return true } // a dock kept empty: neither closed nor filled, no tab opened
         guard populated[key] == epoch(), states[key] == nil else { return states[key] == .closing }
         // Disconnected: the next change this repair sees tries again.
         guard canCreate() else { retries.insert(key); return false }
@@ -344,7 +336,6 @@ public final class EmptyWorkspaceRepair {
     /// Creates the first tab after an explicit New action.
     /// The state claim makes repeated key presses idempotent while the daemon
     /// delta is still in flight.
-    /// `terminal`: a terminal (the empty Dock page's New Terminal), not the chat page.
     public func createFirstTab(_ key: WorkspaceKey, terminal: Bool = false, created: @escaping @MainActor (SurfaceID) -> Void = { _ in }) {
         guard states[key] == nil, canCreate() else { return }
         clearFailure(key)
@@ -365,14 +356,6 @@ public final class EmptyWorkspaceRepair {
             }
         }
     }
-
-    /// Whether `key` is about to change by itself: its first terminal is on
-    /// its way (this app's create, or a repair) or it is being closed. An
-    /// empty workspace that is settling is not waiting for the user.
-    public func isSettling(_ key: WorkspaceKey) -> Bool { states[key] != nil }
-
-    /// Why `key`'s first terminal did not start, while it is still empty.
-    public func failure(_ key: WorkspaceKey) -> String? { failures[key] }
 
     /// `key` is emptied on purpose (its tabs are moving to another
     /// workspace) and will close: no repair until `endClosing`.
