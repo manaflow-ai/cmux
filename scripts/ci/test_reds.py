@@ -1358,6 +1358,28 @@ RUNNER_SHUTDOWN = re.compile(r"The runner has received a shutdown signal")
 SENT_SIGNAL_EXITS = {129: 1, 130: 2, 131: 3, 137: 9, 143: 15}
 
 
+# The container hook that runs a job's steps on a leased machine fails the job itself when it gets no machine: the
+# controller refused the lease (a 503 while it prepares the source), no machine took the job in time, the runner sent
+# no session state, or the worker went silent mid-step. Each is printed as the hook's own `##[error]` line, never a
+# test's, and no step of the change ran to a verdict, so the red is the infrastructure's and the job gets a re-run.
+# 2026-12-10: two pull requests were stopped as their own red on such lines ("the controller refused the job's
+# lease: controller answered 503: ci-step source not ready", "no machine took the job within 60 s") because their
+# logs did not map onto steps.
+RUNNER_HOOK_INFRA = re.compile(
+    r"^##\[error\]cmux runner-hook: (?:the controller refused the job's lease|no machine took the job within|"
+    r"the runner sent no session state|worker lost: |cannot open a step channel on the controller|"
+    r"the step channel was lost while waiting for a machine|the lease-holding step \S+ ended)")
+
+
+def runner_hook_infra(log: str) -> str | None:
+    """Why LOG says the runner hook got no machine for the job (RUNNER_HOOK_INFRA), or None. Only the hook's own
+    `##[error]` line counts, anchored at the line's start (log_lines), so a test quoting the words cannot match."""
+    for text in log_lines(log):
+        if RUNNER_HOOK_INFRA.match(text):
+            return "its runner hook got no machine for it: " + text[len("##[error]"):][:200]
+    return None
+
+
 def runner_shut_down(log: str) -> str | None:
     """Why LOG says the runner was shut down under this job, rather than the job failing, or None.
 
@@ -1520,6 +1542,8 @@ def lost_runner(job, annotations=(), log=None):
     if why := runner_worker_crashed(job, annotations):
         return why
     if isinstance(log, str) and (why := runner_shut_down(log)):
+        return why
+    if isinstance(log, str) and (why := runner_hook_infra(log)):
         return why
     if why := checkout_infra(job, log):
         return why
