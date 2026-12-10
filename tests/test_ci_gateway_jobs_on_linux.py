@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """A job that only drives the build fleet runs on Linux, not on a gateway Mac.
 
-A gateway job runs the fleet client (`cmux-ci run ... --script ...`) and waits while a fleet Mac does the work;
+A gateway job runs the fleet client from an RFD 0030 packed controller slot (`cmux-ci run ... --script ...`) and waits while a fleet Mac does the work;
 holding a Mac mini for that wait buys nothing (Leo, 2026-11-26: "How about freeing up the Mac's from doing things
 that don't need Mac's asap?"). The moved jobs fetch the controller's client with .github/actions/fleet-client
 (sha256-checked against the controller's manifest) and keep the same "no client, no verdict" path.
 
-GATEWAY_MAC is the jobs still on a glaeda-gateway label. It only shrinks: a new job on a gateway label fails here,
-and a listed job that left the label must leave the list.
+GATEWAY_CLIENTS is the thin-client set. Every one uses the packed controller slot; a raw gateway Mac is forbidden.
 """
 
 from __future__ import annotations
@@ -25,7 +24,7 @@ ACTION = ROOT / ".github" / "actions" / "fleet-client" / "action.yml"
 # The owned Linux pool, overflowing through the switch when it is full (#75392, tests/test_ci_linux_overflow_switch_read.py).
 LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
 
-GATEWAY_MAC = frozenset({
+GATEWAY_CLIENTS = frozenset({
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
     "cmux-next-head-compile.yml#compile-fleet",
     # linux-pickers-gone froze these to the label, as release-compile-fleet below (#68646: they took the gateway by
@@ -170,7 +169,7 @@ def jobs():
 
 def on_gateway(job: dict) -> bool:
     runs_on = yaml.safe_dump(job.get("runs-on", ""))
-    return "glaeda-gateway" in runs_on or "mac-gateway" in runs_on
+    return any(label in runs_on for label in ("glaeda-gateway", "mac-gateway", "cmux-ctl-linux-x64", "CI_EVAL_STEP_GATEWAY"))
 
 
 # The overflow switches (vars.CI_OVERFLOW_LINUX, vars.CI_GATE_LINUX) put a job on a hosted overflow VM, which is no
@@ -202,10 +201,20 @@ def overflow_jobs_that_need_the_controller() -> list[str]:
 class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_no_new_job_holds_a_gateway_mac_and_the_list_only_shrinks(self) -> None:
         gateway = {key for key, job in jobs() if on_gateway(job)}
-        self.assertEqual(sorted(gateway - GATEWAY_MAC), [],
+        self.assertEqual(sorted(gateway - GATEWAY_CLIENTS), [],
                          "a new job on a glaeda-gateway label: a job that only runs the fleet client runs on cmux-linux "
                          "with .github/actions/fleet-client")
-        self.assertEqual(sorted(GATEWAY_MAC - gateway), [], "left the gateway label: drop it from GATEWAY_MAC")
+        self.assertEqual(sorted(GATEWAY_CLIENTS - gateway), [], "left the gateway label: drop it from GATEWAY_CLIENTS")
+
+    def test_gateway_clients_use_the_packed_slot_and_container_hook(self) -> None:
+        for key, job in jobs():
+            if not on_gateway(job):
+                continue
+            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            with self.subTest(job=key):
+                self.assertIn("cmux-ctl-linux-x64", runs_on, "gateway clients use the packed controller slot")
+                self.assertNotIn("mac-gateway", runs_on, "a thin client must not reserve a raw Mac runner")
+                self.assertIn("container", job, "RFD 0030 slots require the container hook")
 
     def test_a_new_gateway_job_is_one_the_hook_takes(self) -> None:
         refused = set(gateway_jobs_the_hook_refuses())
@@ -287,7 +296,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertIn("Packages/**/Tests/**/*.swift", fallback)
         self.assertIn("scripts/ci/display-suites.txt", fallback)
         self.assertEqual(report["runs-on"], "${{ needs.swift-results.outputs.verdict == 'unavailable' "
-                         "&& 'mac-gateway' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
+                         "&& 'cmux-ctl-linux-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
         self.assertEqual(report["steps"][-1]["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
 
     def test_a_gate_renamed_to_fleet_keeps_the_name_its_slack_lane_reads(self) -> None:
