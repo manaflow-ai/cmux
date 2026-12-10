@@ -1,13 +1,23 @@
 import type { KeyboardEvent } from "react";
 import { nextRate, playbackKey, steppedTime, type PlaybackKey } from "./videoPlaybackModel";
 
+/// Plays `video`; one the page may not start with sound (no user activation reached it) starts
+/// muted, as the poster's Play does, so Play never silently does nothing. Its Mute gives the sound.
+function playOrMuted(video: HTMLVideoElement) {
+  void video.play()?.catch((error: unknown) => {
+    if ((error as { name?: unknown } | undefined)?.name !== "NotAllowedError") return;
+    video.muted = true;
+    void video.play()?.catch(() => {});
+  });
+}
+
 /// Applies a viewer key to `videos` (the first leads); true when it was the viewer's.
 export function applyPlaybackKey(key: PlaybackKey, videos: HTMLVideoElement[]): boolean {
   const lead = videos[0];
   if (!lead) return false;
   switch (key.kind) {
     case "toggle":
-      if (lead.paused) for (const video of videos) void video.play()?.catch(() => {});
+      if (lead.paused) for (const video of videos) playOrMuted(video);
       else for (const video of videos) video.pause();
       return true;
     case "step": {

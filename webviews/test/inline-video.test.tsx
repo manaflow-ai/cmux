@@ -403,6 +403,27 @@ describe("the inline player", () => {
     expect(large.dataset.played).toBe("sound");
   });
 
+  // The inline poster behind the viewer is also named "Play video": the viewer's Play carries the
+  // one fixed id, so a reader (and a look) can name it; a play refused sound still starts muted.
+  test("the viewer's Play has a unique id and starts muted when sound is refused", async () => {
+    const { container } = await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>("button.cv-media__expand")!.click());
+    const document = dom!.window.document;
+    expect(document.querySelectorAll("#cv-viewer-play")).toHaveLength(1);
+    const large = document.querySelector(".cv-media-stage")!.querySelector("video")!;
+    let tries = 0;
+    large.play = () => {
+      tries += 1;
+      if (!large.muted) return Promise.reject(Object.assign(new Error("refused"), { name: "NotAllowedError" }));
+      large.dataset.played = "muted";
+      return Promise.resolve();
+    };
+    await act(async () => document.querySelector<HTMLButtonElement>("#cv-viewer-play")!.click());
+    expect(tries).toBe(2);
+    expect(large.muted).toBe(true);
+    expect(large.dataset.played).toBe("muted");
+  });
+
   test("expanded playback takes over the inline player at its current position", async () => {
     const { container, video } = await mount();
     video.pause = () => {

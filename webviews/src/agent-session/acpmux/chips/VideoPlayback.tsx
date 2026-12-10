@@ -87,6 +87,9 @@ function useVideoState(videos: () => HTMLVideoElement[]): VideoSnapshot {
 /// viewer). The scrub seeks on a click or a drag; Left and Right on it move a frame's worth of the
 /// range's step (the dialog's own Left and Right move five seconds). `videos` changes identity when
 /// its elements do.
+/// The viewer row's Play button id, unique while a viewer is open (one at a time).
+export const VIEWER_PLAY_ID = "cv-viewer-play";
+
 export function PlaybackBar({ videos, transport = false }: { videos: () => HTMLVideoElement[]; transport?: boolean }) {
   const t = useT();
   const state = useVideoState(videos);
@@ -103,6 +106,9 @@ export function PlaybackBar({ videos, transport = false }: { videos: () => HTMLV
           <button
             type="button"
             className="cv-playback__button cv-playback__play"
+            // One viewer is open at a time, so its Play has one fixed accessibility id (AXIdentifier):
+            // its name "Play video" is also the inline poster's, still in the tree behind the viewer.
+            id={VIEWER_PLAY_ID}
             aria-label={playing ? t("media.pause") : t("media.play")}
             title={playing ? t("media.pause") : t("media.play")}
             disabled={!lead}
