@@ -5,7 +5,8 @@
 #
 # Run from the repo root on Linux or macOS. It builds cmux-tui-core's test binary (the daemon's
 # real Mux and socket server holding ROWS workspaces) and link_list_bench, then prints one
-# `CELL name {json}` line per run. ROWS (default 3000), LIMIT seconds per run (default 240).
+# `CELL name {json}` line per run. ROWS (default 3000), LIMIT seconds per run (default 240),
+# CELLS (a regex of cell names; default all), RUNS (times each cell runs; default 1).
 set -uo pipefail
 root="$(pwd)"
 rows="${ROWS:-3000}"
@@ -28,21 +29,24 @@ serve() { # name rows [name bytes]
   echo "daemon $1 did not start"; tail -20 "$work/$1.log"; return 1
 }
 serve big "$rows" || exit 1
-serve small 300 || exit 1
+[ -n "${CELLS:-}" ] || serve small 300 || exit 1
 # A list as heavy on the wire as a Mac whose workspaces have tabs: the rig's rows are empty, so
 # each name is padded (about 2.3 MB, some 36 pages of 64 KiB).
 serve heavy "$rows" "${HEAVY_NAME_BYTES:-600}" || exit 1
 
 cell() { # name sock policies... -- flags
   local name="$1" sock="$2"; shift 2
+  [[ "$name" =~ ^(${CELLS:-.*})$ ]] || return 0
   local policies=()
   while [ "$1" != "--" ]; do policies+=("$1"); shift; done
   shift
+  for run in $(seq 1 "${RUNS:-1}"); do
   for policy in "${policies[@]}"; do
     ( out="$("$bench" --daemon-sock "$work/$sock.sock" --policy "$policy" --limit "$limit" "$@" 2>"$work/$name-$policy.err" | tail -1)"
       echo "CELL $name $policy ${out:-FAILED $(tail -2 "$work/$name-$policy.err" | tr '\n' ' ')}" ) &
   done
   wait
+  done
 }
 all=(before snapshot after)
 cell cellular            big "${all[@]}" -- --row turn --relay-rtt 60 --mbit 8
