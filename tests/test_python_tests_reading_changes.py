@@ -82,11 +82,14 @@ class ReadsSelectTests(unittest.TestCase):
         self.assertIn("tests/test_ci_step_table.py", got)
         self.assertIn("tests/test_egress_gate.py", got)
 
-    def test_the_step_inputs_are_exactly_the_derived_reads(self) -> None:
+    def test_the_step_inputs_are_built_never_committed(self) -> None:
+        import subprocess
         import python_tests_reading_changes as step
-        self.assertEqual((ROOT / step.INPUTS).read_text(), step.render(),
-                         "ci/test-reads.txt drifted from what the tests read: python3 scripts/ci/python_tests_reading_changes.py --write")
-
+        tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", step.INPUTS],
+                                 capture_output=True, text=True, check=True).stdout
+        self.assertEqual(tracked, "", f"{step.INPUTS} is built by ci_steps.load (RFD 0048); take it out of git")
+        ignored = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", step.INPUTS])
+        self.assertEqual(ignored.returncode, 0, f"{step.INPUTS} belongs in .gitignore")
     def test_a_step_with_no_inputs_of_its_own_still_routes_by_the_file(self) -> None:
         import ci_steps
         table = ci_steps.load()
