@@ -218,6 +218,9 @@ extension AgentPaneView {
     /// Asks the page of `wait` for its frame at `size`, the size the wait is for from now. The answer for a size the
     /// wait left is dropped.
     private func askFrame(of wait: ChromiumMoveWait, at size: CGSize) {
+        // A size of nothing (a pane not laid out yet, as the daemon's pane's first layout of a tab it took over) is no
+        // size the page draws at: the wait keeps what it knows of the size it had, and goes back there next.
+        guard size.width >= 2, size.height >= 2 else { return }
         if !Self.near(wait.size, size, within: 1) { wait.drewAtSize = false }
         (wait.size, wait.drewAtRest) = (size, false)
         page?.afterFrame(at: size) { [weak self, weak wait] in
@@ -247,6 +250,15 @@ extension AgentPaneView {
     /// of "No folder", one refresh of the page with the folder it waited in, then "No folder").
     private func owesFrame(_ wait: ChromiumMoveWait) -> Bool {
         wait.move.requiresFrame && !(wait.keepsDrawnFrame && wait.holdEnded) && owesNewTabFrame
+    }
+
+    /// A New Workspace key's page in its create's stand-in pane: the window waits for its owed frame, and at that wait's
+    /// end (the hold's limit) the page shows what it drew at its pane's size rather than its pane's bare ground. Its
+    /// move, waiting or still to come, keeps its drawn frame as a takeover's does.
+    func keepsDrawnFrameWhileOwing() {
+        if let wait = chromiumMoveWait { wait.keepsDrawnFrame = true }
+        guard let move = chromiumMove else { return }
+        chromiumMove = ChromiumMove(parkedSize: move.parkedSize, requiresFrame: move.requiresFrame, keepsDrawnFrame: true, moved: move.moved)
     }
 
     /// The page drew the frame it owed: a move that kept it out for that frame asks for its frame at its pane's size

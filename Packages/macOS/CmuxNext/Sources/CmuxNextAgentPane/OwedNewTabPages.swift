@@ -86,6 +86,9 @@ public struct OwedNewTabPages {
     /// the hold, whichever way it ends. Nothing when no hold keeps a view.
     public func drawUnseen(while hold: PanePaintHold) {
         guard let kept = hold.kept else { return }
+        // Each page shows what it drew when the hold ends before its frame (its limit under load), as a page the daemon's
+        // pane took over does: the screen before, not its stand-in pane's bare ground until its debt is paid.
+        pages.forEach { $0.keepsDrawnFrameWhileOwing() }
         let unseen = pages.filter { $0.drawUnseenForPaintHold() }
         guard !unseen.isEmpty else { return }
         let back = { for page in unseen { page.endDrawingUnseen() } }
