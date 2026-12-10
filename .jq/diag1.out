@@ -1,0 +1,10 @@
+cmux-ci test: no open PR in manaflow-ai/cmux has head lane/jq-flow-shift-rest; the fleet's Linux pool tests d2d0ac6724e1e806107a1cc5748a3c88046c827a itself, its source sent from this checkout (no PR, no push, no Actions dispatch)
+cmux-ci test (fleet): the controller did not say whether this ran before
+cmux-ci test (fleet): request key lane-test-manaflow-ai-cmux-d2d0ac6724e1-215fad95 (saved in /Users/cmux/.cache/cmux-ci-fleet/request-keys/lane-test-manaflow-ai-cmux-tff0dddf0a57-cc9ead255d35ba6e.key before the submit); if this run loses the controller's answer, cmux-ci status --request-key lane-test-manaflow-ai-cmux-d2d0ac6724e1-215fad95 reads the job and a rerun reuses the key
+cmux-ci test (fleet): base 5d8f80ceffd8 as 730 tree part(s) (731 MiB; 0 put --public, 730 already put)
+cmux-ci test (fleet): warning: the build controller gave no answer to the put of src.000 (job with `cmux-ci status ID` and the queue at http://100.89.225.106:18765/status before you submit or cancel again. (controller unavailable, no verdict (infra))); putting it again in 1 s (try 2, same sha256)
+cmux-ci test (fleet): warning: the build controller gave no answer to the put of src.000 (job with `cmux-ci status ID` and the queue at http://100.89.225.106:18765/status before you submit or cancel again. (controller unavailable, no verdict (infra))); putting it again in 3 s (try 3, same sha256)
+cmux-ci test (fleet): warning: the build controller gave no answer to the put of src.000 (job with `cmux-ci status ID` and the queue at http://100.89.225.106:18765/status before you submit or cancel again. (controller unavailable, no verdict (infra))); putting it again in 6 s (try 4, same sha256)
+cmux-ci test (fleet): source d2d0ac6724e1e806107a1cc5748a3c88046c827a (9 MiB in 1 part(s) past 730 shared base part(s)) uploaded; submitting to the Linux pool
+cmux-ci test (fleet): client source prep 3.1 s (the commit's objects past base 730 part(s)), upload 128.1 s; the worker's phases (input_restore): cmux-ci status JOB
+cmux-ci test (fleet): job 0c696a9781f81c5be648cdac (route fleet-linux-pool); log: cmux-ci log 0c696a9781f81c5be648cdac
