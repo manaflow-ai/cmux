@@ -249,10 +249,17 @@ await requireBrowserLane("bgtask-open-no-shift.browser.test.ts", async () => {
           await page.evaluate(() => document.querySelector<HTMLElement>("button.cv-bgtask")!.click());
           await page.waitForSelector(".cv-shell, .cv-bgtask__details", { timeout: 10_000 });
           await watch(page, 6);
-          await page.screenshot({ path: `${process.env.FAST_CHECKS_OUT}/bgtask-${name}-loading.png` });
+          console.log(
+            `BGTASK-SHOT ${name} ${await page.evaluate(() => {
+              const box = document.getElementById("root")!.getBoundingClientRect();
+              const style = getComputedStyle(document.body);
+              return JSON.stringify({ box, color: style.color, bg: style.backgroundColor, html: document.getElementById("root")!.innerHTML.slice(0, 1500) });
+            })}`,
+          );
+          await page.screenshot({ path: `${process.env.FAST_CHECKS_OUT}/bgtask-${name}-loading.png`, fullPage: true });
           await page.evaluate(() => (window as unknown as { __bg: { answer(): void } }).__bg.answer());
           await watch(page, 12);
-          await page.screenshot({ path: `${process.env.FAST_CHECKS_OUT}/bgtask-${name}-loaded.png` });
+          await page.screenshot({ path: `${process.env.FAST_CHECKS_OUT}/bgtask-${name}-loaded.png`, fullPage: true });
         }
         await page.close();
         if (REPORT_ONLY) return;
