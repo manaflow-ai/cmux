@@ -13,8 +13,8 @@ import Foundation
 /// Open Terminal as Chat (`palette.openTerminalChatView`; the palette and `cmux agent
 /// open-terminal-as-chat`, so MCP's action run too): the Claude Code or Codex session the focused
 /// terminal runs (`TabModel.agent`, from the daemon's agent state) opens as an agent chat tab
-/// beside the terminal, resuming the same session over ACP (acpmux adopt, as Open Chat and the
-/// classic import resume an outside chat). The terminal stays open: closing it would end the
+/// beside the terminal, resuming the same session over ACP (acpmux adopt, as Open Chat does for
+/// an outside chat). The terminal stays open: closing it would end the
 /// running agent. A tab that already resumes the session is shown instead of a second one.
 /// Toggle Terminal and Chat (`palette.toggleTerminalChat`) does that from the terminal (View Only:
 /// the terminal keeps running it), and from the chat shows the terminal running the session it
