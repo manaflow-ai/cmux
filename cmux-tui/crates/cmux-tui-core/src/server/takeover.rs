@@ -68,6 +68,10 @@ const FIRST_LINE_WITHIN: Duration = Duration::from_secs(5);
 
 /// How long the handed shutdown waits for the first requests this owner is
 /// answering before it tells their connections.
+/// How long the handed shutdown waits for connections the accept loop took
+/// while serving and that have not yet registered (a refused one never does).
+const ARRIVING_WITHIN: Duration = Duration::from_millis(100);
+
 const ASKED_WITHIN: Duration = Duration::from_secs(1);
 
 /// How long an owner that handed its listener stays, at its exit, for the
@@ -145,10 +149,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl ListenerHandover {
     /// Whether a connection accepted while serving is not yet registered
-    /// (those older than `ASKED_WITHIN` never will be, and are dropped).
+    /// (those older than `ARRIVING_WITHIN` never will be, and are dropped).
     fn arriving(&self) -> bool {
         let mut arriving = lock(&self.arriving);
-        arriving.retain(|_, since| since.elapsed() < ASKED_WITHIN);
+        arriving.retain(|_, since| since.elapsed() < ARRIVING_WITHIN);
         !arriving.is_empty()
     }
 }

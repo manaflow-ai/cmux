@@ -13,7 +13,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::{ASKED_WITHIN, Phase, entry, lock};
+use super::{ARRIVING_WITHIN, ASKED_WITHIN, Phase, entry, lock};
 use crate::mux::Mux;
 
 /// Before the handoff reservation: hold what the accept loop takes and what
@@ -36,7 +36,7 @@ pub(in crate::server) fn reserve(mux: &Mux, requesting_client: u64, target: Opti
     }
     // Connections this owner accepted while serving and has not yet
     // registered would be closed with the process: let them register.
-    let deadline = Instant::now() + ASKED_WITHIN;
+    let deadline = Instant::now() + ARRIVING_WITHIN;
     while handover.arriving() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(1));
     }
