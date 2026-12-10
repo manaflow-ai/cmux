@@ -316,3 +316,5 @@ try {
   if (staged !== undefined) closeSync(staged);
   rmSync(dir, { recursive: true, force: true });
 }
+// The final simulator run can fail after the last sample's check, while cleanup awaits it.
+if (simulationFailure) throw new Error(simulationFailure);
