@@ -24,7 +24,7 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
     /// batch held 1.5 s, so the phone has read the batch's events before the next page comes. Besides
     /// the end state, the list between the batch and that page is checked against the Mac's list then
     /// (`mid`: closed, stale, duplicate, missing and out-of-order rows), and the rows must have been live.
-    @MainActor func testProgressive3500() { matrix("snapshot", rows: 3500, gated: true, hold: 2.5) }
+    @MainActor func testProgressive3500() { matrix("snapshot", rows: 3500, gated: true, hold: 5) }
     @MainActor func testProgressive1488() { matrix("snapshot", rows: 1488, gated: true, hold: 2.5) }
     @MainActor func testProgressive600() { matrix("snapshot", rows: 600, gated: true, hold: 2.5) }
 

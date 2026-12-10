@@ -220,6 +220,8 @@ public final class WorkspaceSync {
     @ObservationIgnored private var queued = EventQueue()
     /// Events waiting for the drain, and titles dropped for a newer one (tests, the bench).
     public var backlog: Int { queued.count }
+    /// Whether rows that changed wait for the next frame to go out (tests, the paging matrix).
+    public var publicationPending: Bool { pendingPublication != nil }
     public var supersededTitles: Int { queued.superseded }
     /// Events received before the latest snapshot request are covered by it.
     /// Events received during capture must replay, even before its reply:

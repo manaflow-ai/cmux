@@ -526,6 +526,8 @@ public final class PagingMatrixRun {
         /// until that page comes).
         public var short = 0
         public var ghosts = 0
+        /// Milliseconds from the batch to the look: the batch's rows were on screen by then (the look waits out pages on their way, so this is an upper bound).
+        public var afterMs = 0
         public var duplicates = 0
         /// Rows of the pages read that the Mac still had and the list did not show.
         public var missing = 0
@@ -535,6 +537,7 @@ public final class PagingMatrixRun {
     }
     /// Nil when the read ended before it could be looked at.
     public private(set) var mid: Mid?
+    private var shownAfter: Double?
     private var midWatch: Task<Void, Never>?
 
     public init(store: AppStore, macID: String, count: Int, snapshots: Bool, change: PagingMatrix.Change,
@@ -578,14 +581,17 @@ public final class PagingMatrixRun {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(40))
                 guard let self, self.mid == nil else { return }
-                // Once the phone has had the batch's events for a while and has none waiting.
-                guard let fired = await self.mac.firedAt, Date().timeIntervalSince(fired) > 0.7, self.sync.backlog == 0 else { continue }
+                // Once the phone has had the batch's events, has none waiting, and no page is on its
+                // way (one that just went may not be drawn yet).
+                guard let fired = await self.mac.firedAt, Date().timeIntervalSince(fired) > 0.3, self.sync.backlog == 0 else { continue }
                 await self.sync.waitForUpdates()
+                guard await self.mac.steady(), self.sync.backlog == 0, !self.sync.publicationPending else { continue }
                 let truth = await self.mac.truth()
-                guard !truth.over else { return }
-                // (Only while no page is on its way: one that just went may not be drawn yet.)
-                guard await self.mac.steady(), self.sync.backlog == 0 else { continue }
-                self.mid = self.look(truth.rows, known: truth.known, ghosts: truth.ghosts)
+                guard !truth.over, self.sync.backlog == 0, !self.sync.publicationPending else { continue }
+                self.shownAfter = Date().timeIntervalSince(fired)
+                var mid = self.look(truth.rows, known: truth.known, ghosts: truth.ghosts)
+                mid.afterMs = Int((self.shownAfter ?? 0) * 1000)
+                self.mid = mid
                 return
             }
         }
