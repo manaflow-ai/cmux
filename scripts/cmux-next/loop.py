@@ -1454,6 +1454,15 @@ def web_keep_log(p, state) -> str | None:
         return None
 
 
+def web_stop(p, state) -> None:
+    """Stops the slot's dev server for a restart (`web-overlay.sh server off`: kills its process group). `web_off`'s
+    `web-overlay.sh off` only sets web-dev.json's enabled to false and leaves the server running, so a start after it
+    found the same tree on the port and reused the stale server ("already running")."""
+    run([str(p["checkout"] / "scripts/cmux-next/web-overlay.sh"), "server", "off"], check=False,
+        env=web_env(p, state), cwd=p["checkout"], timeout=120)
+    state["web"] = None
+
+
 def web_ensure_fresh(p, state, sha: str, out: dict, phases: dict) -> None:
     """After every push on a slot whose dev server runs: the server must serve the pushed commit. A stale one is
     restarted from the checkout and checked again; still stale, the push fails with why. A stale build is never shown
@@ -1468,7 +1477,7 @@ def web_ensure_fresh(p, state, sha: str, out: dict, phases: dict) -> None:
         out["web_restarted"] = f"stale: served {first.get('served')!r}"[:300]
         if kept := web_keep_log(p, state):
             out["web_stale_log"] = kept
-        web_off(p, state)
+        web_stop(p, state)
         w = web_server(p, state)
         if not w["ok"]:
             phases["web_fresh"] = round(time.monotonic() - t, 2)

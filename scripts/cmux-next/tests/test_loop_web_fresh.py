@@ -73,11 +73,11 @@ class WebFresh(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(self.p["checkout"])], check=True)
         self.server = FakeDevServer(self.p["checkout"])
         self.state = {"slot": "a", "web": {"port": self.server.port, "ok": True}}
-        names = ("web_off", "web_server", "WEB_FRESH_S", "side_env")
+        names = ("web_stop", "web_server", "WEB_FRESH_S", "side_env")
         self.saved = {k: getattr(loop, k) for k in names}
         self.restarts: list[str] = []
         loop.WEB_FRESH_S = 1.0
-        loop.web_off = lambda p, state: self.restarts.append("off")
+        loop.web_stop = lambda p, state: self.restarts.append("off")
         self.slot_state = self.home / "web-slot"
         self.slot_state.mkdir()
         (self.slot_state / "dev-server.log").write_text("9:23:59 AM [vite+] (client) hmr update /src/App.tsx\n")
@@ -153,6 +153,24 @@ class WebFresh(unittest.TestCase):
         out, phases = self.ensure()
         self.assertEqual(out, {})
         self.assertEqual(phases, {})
+
+
+class WebStopStopsTheServer(unittest.TestCase):
+    """The restart must stop the server: `web-overlay.sh off` alone leaves it running, and a start on the same tree
+    then reuses the stale one."""
+
+    def test_stop_runs_server_off(self):
+        calls = []
+        saved = loop.run, loop.web_env
+        loop.run = lambda argv, **k: calls.append([str(a) for a in argv]) or None
+        loop.web_env = lambda p, state: {}
+        try:
+            state = {"slot": "a", "web": {"port": 1}}
+            loop.web_stop({"checkout": Path("/c")}, state)
+        finally:
+            loop.run, loop.web_env = saved
+        self.assertEqual(calls, [["/c/scripts/cmux-next/web-overlay.sh", "server", "off"]])
+        self.assertIsNone(state["web"])
 
 
 class RemoteApplyChecksFreshness(unittest.TestCase):
