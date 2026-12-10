@@ -466,23 +466,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
 
-      - name: Generate verified Sparkle feed
-        env:
-          NIGHTLY_SPARKLE_KEY: ${{ vars.NIGHTLY_SPARKLE_KEY }}
-          SHARED_SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-          NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ secrets.NIGHTLY_SPARKLE_PRIVATE_KEY }}
+      # Keyless: the Sparkle key signs the feed in sign-recovery-feeds, on the trusted signer held whole, so this
+      # job's notarization wait (up to 40 min a variant) never holds the signer Mac.
+      - name: Stage the stapled variant for the signer's feed
         run: |
           set -euo pipefail
-          feed="appcast-${VARIANT}.xml"
-          [ "$VARIANT" = universal ] && feed=appcast.xml
-          SPARKLE_PRIVATE_KEY="$(./scripts/ci/nightly-sparkle-key.sh)"
-          export SPARKLE_PRIVATE_KEY
-          SPARKLE_DELTA_NAME_PREFIX="${DMG_PREFIX}-${VARIANT}-" \
-            ./scripts/sparkle_generate_appcast.sh "verified/$IMMUTABLE_NAME" "$RELEASE_TAG" "$feed"
-          if grep -q 'sparkle:deltas' "$feed"; then
-            echo "recovery feeds must contain full archives only" >&2
-            exit 1
-          fi
           final_sha256="$(shasum -a 256 "verified/$IMMUTABLE_NAME" | awk '{print $1}')"
           python3 - "recovery/cmux-nightly-notarization-recovery.json" "$final_sha256" <<'PY'
           import json
@@ -494,7 +482,6 @@ jobs:
           manifest["final_dmg_sha256"] = sys.argv[2]
           path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
           PY
-          cp "$feed" verified/
           cp recovery/cmux-nightly-notarization-recovery.json verified/
           if [ -e "verified/$ALIAS_NAME" ]; then
             echo "verified recovery artifact must not contain a duplicate DMG alias" >&2
@@ -504,7 +491,7 @@ jobs:
       - name: Upload accepted variant
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: cmux-${{ needs.preflight.outputs.channel }}-notarization-verified-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
+          name: cmux-${{ needs.preflight.outputs.channel }}-notarization-stapled-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
           path: verified/*
           # The accepted DMG is already compressed with LZMA.
           compression-level: 0
@@ -769,20 +756,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
 
-      - name: Generate verified Sparkle feed
-        env:
-          NIGHTLY_SPARKLE_KEY: ${{ vars.NIGHTLY_SPARKLE_KEY }}
-          SHARED_SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-          NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ secrets.NIGHTLY_SPARKLE_PRIVATE_KEY }}
+      # Keyless: sign-recovery-feeds signs the feed on the trusted signer held whole, so this job's 30 min stapled-app wait never holds the signer Mac.
+      - name: Stage the stapled variant for the signer's feed
         run: |
           set -euo pipefail
-          feed="appcast-${VARIANT}.xml"
-          [ "$VARIANT" = universal ] && feed=appcast.xml
-          SPARKLE_PRIVATE_KEY="$(./scripts/ci/nightly-sparkle-key.sh)"
-          export SPARKLE_PRIVATE_KEY
-          SPARKLE_DELTA_NAME_PREFIX="${DMG_PREFIX}-${VARIANT}-" \
-            ./scripts/sparkle_generate_appcast.sh "verified/$IMMUTABLE_NAME" "$RELEASE_TAG" "$feed"
-          grep -q 'sparkle:deltas' "$feed" && { echo "recovery feeds must contain full archives only" >&2; exit 1; } || true
           final_sha256="$(shasum -a 256 "verified/$IMMUTABLE_NAME" | awk '{print $1}')"
           python3 - "recovery/cmux-nightly-notarization-recovery.json" "$final_sha256" <<'PY'
           import json
@@ -793,13 +770,12 @@ jobs:
           manifest["final_dmg_sha256"] = sys.argv[2]
           path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
           PY
-          cp "$feed" verified/
           cp recovery/cmux-nightly-notarization-recovery.json verified/
 
       - name: Upload accepted outer variant
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: cmux-${{ needs.preflight.outputs.channel }}-notarization-verified-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
+          name: cmux-${{ needs.preflight.outputs.channel }}-notarization-stapled-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
           path: verified/*
           compression-level: 0
           if-no-files-found: error
@@ -946,20 +922,10 @@ jobs:
             "$STATE_FILE" "$APP_PATH" "$DMG_RELEASE" "verified/$IMMUTABLE_NAME" \
             "${APP_ENTITLEMENTS:-cmux.$CHANNEL.entitlements}" "$RUNNER_TEMP/cmux-stapled-app-notarization.state"
 
-      - name: Generate verified Sparkle feed
-        env:
-          NIGHTLY_SPARKLE_KEY: ${{ vars.NIGHTLY_SPARKLE_KEY }}
-          SHARED_SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-          NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ secrets.NIGHTLY_SPARKLE_PRIVATE_KEY }}
+      # Keyless: sign-recovery-feeds signs the feed on the trusted signer held whole.
+      - name: Stage the stapled variant for the signer's feed
         run: |
           set -euo pipefail
-          feed="appcast-${VARIANT}.xml"
-          [ "$VARIANT" = universal ] && feed=appcast.xml
-          SPARKLE_PRIVATE_KEY="$(./scripts/ci/nightly-sparkle-key.sh)"
-          export SPARKLE_PRIVATE_KEY
-          SPARKLE_DELTA_NAME_PREFIX="${DMG_PREFIX}-${VARIANT}-" \
-            ./scripts/sparkle_generate_appcast.sh "verified/$IMMUTABLE_NAME" "$RELEASE_TAG" "$feed"
-          grep -q 'sparkle:deltas' "$feed" && { echo "recovery feeds must contain full archives only" >&2; exit 1; } || true
           final_sha256="$(shasum -a 256 "verified/$IMMUTABLE_NAME" | awk '{print $1}')"
           python3 - "recovery/cmux-nightly-notarization-recovery.json" "$final_sha256" <<'PY'
           import json
@@ -970,14 +936,125 @@ jobs:
           manifest["final_dmg_sha256"] = sys.argv[2]
           path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
           PY
-          cp "$feed" verified/
           cp recovery/cmux-nightly-notarization-recovery.json verified/
 
       - name: Upload accepted stapled-app variant
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
+          name: cmux-${{ needs.preflight.outputs.channel }}-notarization-stapled-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
+          path: verified/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7  # retention-class: publish
+
+  # The only job here that holds a Sparkle private key: it signs each stapled variant's feed on the trusted signer
+  # (docs/design/signer-service.md), whole Mac claimed, for minutes. The staple jobs before it wait on Apple
+  # without the key, off the signer (tests/test_generate_stays_on_signer.py).
+  sign-recovery-feeds:
+    needs: [preflight, wait-and-staple, staple-outer, staple-stapled]
+    if: >-
+      always() && needs.preflight.outputs.ready == 'true' &&
+      (needs.wait-and-staple.result == 'success' || needs.staple-outer.result == 'success' ||
+       needs.staple-stapled.result == 'success')
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [arm64, x86_64, universal]
+    environment: release
+    permissions:
+      actions: read
+      contents: read
+    # Holds the Sparkle EdDSA private key: the trusted signer, whole Mac (docs/design/signer-service.md), never the shared pool.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}
+    timeout-minutes: 20
+    env:
+      CHANNEL: ${{ needs.preflight.outputs.channel }}
+      RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
+      DMG_PREFIX: ${{ needs.preflight.outputs.dmg_prefix }}
+      SHORT_SHA: ${{ needs.preflight.outputs.short_sha }}
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - name: Hold the whole Mac before any credential
+        id: claim-gate
+        shell: bash
+        run: |
+          owned=""
+          case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) owned=1 ;; esac
+          if [ "${RUNNER_OS:-}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ]; then owned=1; fi
+          if [ -n "$owned" ]; then
+            if [ "${GLAEDA_JOB_CLAIM:-}" != exclusive ] && [ "${GLAEDA_JOB_CLAIM:-}" != reserved ]; then
+              echo "::error title=Signing runner::This owned Mac did not give the job the whole mini, so this job fails; Sparkle signing runs only on a trusted signing runner."
+              exit 1
+            fi
+          fi
+
+      - name: Checkout trusted continuation tools
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: refs/heads/main
+
+      - name: Claim the whole Mac for signing
+        run: bash scripts/ci/signing-runner-claim.sh
+
+      # A variant that no staple job finished has no stapled artifact: nothing to sign (verify-stapled names it).
+      # A staple job that failed uploads nothing: that variant has no feed to sign, the others still do.
+      - name: Download the stapled variant
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-${{ needs.preflight.outputs.channel }}-notarization-stapled-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
+          path: verified
+
+      - name: Note whether the variant was stapled
+        id: stapled
+        env:
+          DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "$DOWNLOAD_OUTCOME" = success ] && [ -f verified/cmux-nightly-notarization-recovery.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::no stapled ${VARIANT} artifact in this run; no feed to sign"
+          fi
+
+      - name: Select pinned Xcode
+        if: steps.stapled.outputs.present == 'true'
+        run: ./scripts/select-ci-xcode.sh
+
+      - name: Generate verified Sparkle feed
+        if: steps.stapled.outputs.present == 'true'
+        env:
+          NIGHTLY_SPARKLE_KEY: ${{ vars.NIGHTLY_SPARKLE_KEY }}
+          SHARED_SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ secrets.NIGHTLY_SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          manifest=verified/cmux-nightly-notarization-recovery.json
+          immutable="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["immutable_path"].split("/")[-1])' "$manifest")"
+          expected="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["final_dmg_sha256"])' "$manifest")"
+          case "$immutable" in ""|*/*|.*) echo "bad immutable name in the manifest: $immutable" >&2; exit 1 ;; esac
+          test "$(shasum -a 256 "verified/$immutable" | awk '{print $1}')" = "$expected"
+          feed="appcast-${VARIANT}.xml"
+          [ "$VARIANT" = universal ] && feed=appcast.xml
+          SPARKLE_PRIVATE_KEY="$(./scripts/ci/nightly-sparkle-key.sh)"
+          export SPARKLE_PRIVATE_KEY
+          SPARKLE_DELTA_NAME_PREFIX="${DMG_PREFIX}-${VARIANT}-" \
+            ./scripts/sparkle_generate_appcast.sh "verified/$immutable" "$RELEASE_TAG" "$feed"
+          if grep -q 'sparkle:deltas' "$feed"; then
+            echo "recovery feeds must contain full archives only" >&2
+            exit 1
+          fi
+          cp "$feed" verified/
+
+      - name: Upload accepted variant
+        if: steps.stapled.outputs.present == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
           name: cmux-${{ needs.preflight.outputs.channel }}-notarization-verified-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
           path: verified/*
+          # The accepted DMG is already compressed with LZMA.
           compression-level: 0
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
@@ -987,11 +1064,12 @@ jobs:
     # No environment and no secrets: this job statically verifies each exact
     # stapled DMG and records the digest it verified. publish accepts only
     # those bytes.
-    needs: [preflight, wait-and-staple, staple-outer, staple-stapled]
+    needs: [preflight, wait-and-staple, staple-outer, staple-stapled, sign-recovery-feeds]
     if: >-
       always() && needs.preflight.outputs.ready == 'true' &&
       (needs.wait-and-staple.result == 'success' || needs.staple-outer.result == 'success' ||
-       needs.staple-stapled.result == 'success')
+       needs.staple-stapled.result == 'success') &&
+      needs.sign-recovery-feeds.result == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -1047,7 +1125,7 @@ jobs:
           retention-days: 7  # retention-class: publish
 
   publish:
-    needs: [preflight, wait-and-staple, staple-outer, staple-stapled, verify-stapled]
+    needs: [preflight, wait-and-staple, staple-outer, staple-stapled, sign-recovery-feeds, verify-stapled]
     if: >-
       always() && needs.preflight.outputs.ready == 'true' &&
       (needs.wait-and-staple.result == 'success' || needs.staple-outer.result == 'success' ||

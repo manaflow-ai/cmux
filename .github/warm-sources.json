@@ -103,6 +103,7 @@
     "app-ffi-release.yml:macos-cross-shadow": {"class": "linux-swift", "warm": ["actions-cache"]},
     "auth-refresh-tests.yml:auth-refresh-tests": {"class": "mac-test", "warm": [], "exempt": "cold: swift build or test into a fresh .build; no warm source wired yet"},
     "auto-resume-nightly-notarization.yml:generate-deltas": {"class": "mac-sign", "warm": [], "exempt": "Sparkle deltas from DMGs earlier jobs built and published; compiles nothing"},
+    "auto-resume-nightly-notarization.yml:sign-recovery-feeds": {"class": "mac-sign", "warm": [], "exempt": "signing only: signs the Sparkle feed of a DMG an earlier job stapled, compiles nothing"},
     "auto-resume-nightly-notarization.yml:staple-outer": {"class": "mac-sign", "warm": [], "exempt": "signing and notarization only: consumes the app or DMG an earlier job built, compiles nothing"},
     "auto-resume-nightly-notarization.yml:staple-stapled": {"class": "mac-sign", "warm": [], "exempt": "signing and notarization only: consumes the app or DMG an earlier job built, compiles nothing"},
     "auto-resume-nightly-notarization.yml:verify-stapled": {"class": "mac-sign", "warm": [], "exempt": "verification only: checks a signed app or DMG an earlier job built, compiles nothing"},

@@ -32,14 +32,16 @@ SPARKLE_KEY = re.compile(r"secrets\.[A-Z0-9_]*SPARKLE[A-Z0-9_]*(?:PRIVATE_KEY|_K
 MUST_BE_KEYED = ("generate-nightly-deltas", "nightly-next-deltas")
 KEYLESS = ("build-nightly-deltas",)
 # auto-resume-nightly-notarization.yml generate-deltas predates #78425 and ran the key on the shared macOS pool.
+# release.yml and stable-next.yml build the app in the keyed job (40-180 min); on the one signer Mac that hold would
+# stall nightly signing, so they wait for the same split as auto-resume (a short keyed feed job after the build).
 # Jobs OUTSIDE nightly.yml that still read a Sparkle key off the signer today. Each is a known open item (the
 # signer-service design, RFD 0284 step 2), listed so a NEW one fails this test; shrink this list, never grow it.
 KNOWN_OFF_SIGNER = {
-    "auto-resume-nightly-notarization.yml": ("wait-and-staple", "staple-outer", "staple-stapled"),
     "release.yml": ("build-sign-notarize", "build-sign-notarize-blacksmith"),
     "stable-next.yml": ("sign",),
 }
-MUST_BE_KEYED_BY_FILE = {"auto-resume-nightly-notarization.yml": ("generate-deltas",)}
+# The auto-resume staple jobs wait on Apple without the key; sign-recovery-feeds signs their feeds on the signer.
+MUST_BE_KEYED_BY_FILE = {"auto-resume-nightly-notarization.yml": ("generate-deltas", "sign-recovery-feeds")}
 
 
 def holds_sparkle_key(job: dict) -> bool:
