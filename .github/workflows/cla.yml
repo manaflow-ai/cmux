@@ -79,9 +79,14 @@ jobs:
           set -euo pipefail
           echo "::error::CLA policy requires a GitHub-hosted, Blacksmith, gate JIT or one-job container runner"
           exit 1
+      # A fork head's run (and a comment, whose head the event does not name)
+      # mints only on a GitHub-hosted runner: no App token on a box we own for
+      # an outsider's event (Leo: "For these approvals, I mostly want to just
+      # make sure no outsiders can somehow hijack the things"). A skipped mint
+      # leaves GITHUB_TOKEN, as before.
       - name: Mint the glaeda-route read token
         id: glaeda-token
-        if: vars.GLAEDA_ROUTE_APP_ID != ''
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && (runner.environment == 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -111,8 +116,11 @@ jobs:
           custom-pr-sign-comment: 'I have read the CLA Document v2.2 and I hereby sign the CLA'
           lock-pullrequest-aftermerge: 'false'
           # Numeric GitHub IDs of maintainers who never sign, as opener or as
-          # commit author: @lawrencecchen, @austinywang, @azooz2003-bit.
-          allowlist-ids: '54008264,38676809,67667005'
+          # commit author: @lawrencecchen, @austinywang, @azooz2003-bit, and
+          # 358218193, cmux-agents-lander[bot], whose merge-main-into-head
+          # commits the land queue makes before it lands a PR (cmux#77193 on
+          # 2026-12-08 went red on CLA for that commit alone).
+          allowlist-ids: '54008264,38676809,67667005,358218193'
           # pr-catch-up.yml's merge commits, vouched for by a status that
           # only a token with statuses write in this repository can post.
           # 41898282 is github-actions[bot], the Actions token that posts it.

@@ -48,6 +48,7 @@ import email.utils
 import http.client
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -61,6 +62,9 @@ import urllib.request
 # one of those on 2026-10-26 was two guards away from taking the whole check
 # down. Feed read failures warn; GitHub failures mark health unavailable.
 TRANSPORT = (OSError, http.client.HTTPException)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import github_api  # noqa: E402
 
 # Exit status is part of the workflow's durable health signal.  A stale feed
 # is an expected alarm (1); an API outage means this run could not assess
@@ -101,7 +105,12 @@ TICK_WORKFLOW = "nightly-next-tick.yml"
 # daemon tests gate the promotion (no daemon-tests.json, no request), and the
 # nightly-next run's sign job gates publication. A job queued this long has no
 # runner on its label; the alarm names it with that label.
-GATE_RUNS = (("cmux-tui-artifacts.yml", "feat-cmux-next"), ("nightly.yml", "nightly-next"))
+# The golden compile's verdict (it writes the status the promote needs) and the tick itself (it moves nightly-next)
+# gate too: on 2026-12-08 the verdict waited 31 min on cmux-need-secret-nightly and the tick sat queued on the
+# starved cmux-need-secret-nightly from 04:02Z, nightly-next stood still for 2 hours, and nothing paged (Leo:
+# "apparently the nightlies are stuck again? let's unstick this one and keep unsticking as things go").
+GATE_RUNS = (("cmux-tui-artifacts.yml", "feat-cmux-next"), ("nightly.yml", "nightly-next"),
+             ("nightly-golden-compile.yml", "feat-cmux-next"), ("nightly-next-tick.yml", "main"))
 GATE_QUEUED_MINUTES = 10.0
 # A gate job queued this long pages the coordinator (alarm_due()) without waiting FEED_ALARM_AFTER: on 2026-11-18
 # the tree publication jobs of cmux-tui artifacts run 44289517882 sat queued on blacksmith-4vcpu-ubuntu-2404 while
@@ -116,6 +125,10 @@ PUBLISHED_MARKER = re.compile(r"<!--\s*cmux-published-sha:\s*([0-9a-f]{40})\s*--
 RESUME_TITLE = re.compile(r"^Resume nightly-next run ([1-9][0-9]*) attempt ([1-9][0-9]?)$")
 # nightly.yml's run-name for the loop's own retry of a failed run, which takes the push group's place.
 RETRY_TITLE = re.compile(r"^Retry nightly-next \([1-9][0-9]* of [1-9][0-9]*\)$")
+# The feed-writing run dispatches this advisory tail only after publication.
+# It builds/signs no app, so it must never make the starvation guard wait while
+# a newer landing still needs an installable build.
+FINISH_TITLE = "Finish a published nightly-next build"
 # The coordinator alarm (feed_alarm). cmuxterm-hq's base-red-watch reads ALARM_MARKER and the ALARM_HEAD line
 # from the open nightly-next-feed-stale issue's body and pages the coordinator once per marker: keep the three
 # in step with its nightly_alarm_pass.
@@ -412,13 +425,9 @@ class GitHub:
         if self.dry_run and method != "GET":
             print(f"dry run: {method} {path} {json.dumps(body)[:200] if body else ''}")
             return {}
-        request = urllib.request.Request(
-            self.base + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-            headers={"Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
-                     "X-GitHub-Api-Version": "2022-11-28"})
-        with urllib.request.urlopen(request, timeout=30) as response:
-            data = response.read()
-        return json.loads(data) if data else None
+        return github_api.request_json(
+            self.base + path, self.token, method=method, body=body,
+            user_agent="cmux-nightly-next-feed-watch")
 
     def runs_page(self, workflow: str, branch: str, created: str | None = None, per_page: int = 100, page: int = 1, **extra) -> dict:
         query = {"branch": branch, "event": "push", "per_page": per_page, "page": page, **extra}
@@ -644,6 +653,8 @@ def run_is_building(run: dict, jobs: list[dict], now: dt.datetime,
     `queued_minutes`). A job `waiting` on an environment is gated, not stuck,
     so it keeps the run.
     """
+    if run.get("event") == "workflow_dispatch" and str(run.get("display_title") or "").startswith(FINISH_TITLE):
+        return False
     if any(job.get("name") == PUBLISH_JOB and job.get("status") == "completed" for job in jobs):
         return False
     return run_holds_group(run, jobs, now, unstarted_minutes)

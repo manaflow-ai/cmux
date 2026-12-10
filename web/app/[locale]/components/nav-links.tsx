@@ -6,13 +6,21 @@ import { fallbackContentLocales } from "../../../i18n/locale-availability";
 import posthog from "posthog-js";
 import { ContentLocaleLink } from "./content-locale-link";
 
-export function NavLinks() {
+export function NavLinks({
+  docsHref = "/docs/getting-started",
+  pricingHref = "/pricing",
+}: {
+  /** Where Docs goes: the cmux NEXT copy of the site passes /next/docs. */
+  docsHref?: string;
+  /** Where Pricing goes: the cmux NEXT copy of the site passes /next/pricing. */
+  pricingHref?: string;
+} = {}) {
   const t = useTranslations("nav");
   const locale = useLocale();
   return (
     <>
       <Link
-        href="/docs/getting-started"
+        href={docsHref}
         className="hover:text-foreground transition-colors"
       >
         {t("docs")}
@@ -36,7 +44,7 @@ export function NavLinks() {
         {t("community")}
       </Link>
       <ContentLocaleLink
-        href="/pricing"
+        href={pricingHref}
         currentLocale={locale}
         contentLocales={fallbackContentLocales}
         onClick={() =>

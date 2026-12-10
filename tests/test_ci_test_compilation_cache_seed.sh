@@ -90,7 +90,7 @@ if grep -Fq 'xcode-compilation-test-' "$NIGHTLY_FILE" \
 fi
 echo "PASS: the seeder writes only the DerivedData seed, not the unread test compilation cache"
 
-if ! grep -Eq "if: github\.event_name == 'schedule'" <<<"$SEEDER"; then
+if ! grep -Eq "^    if: .*github\.event_name == 'schedule'" <<<"$SEEDER"; then
   echo "FAIL: refresh-test-compilation-cache must stay on the cache-warming schedule so it does not take a macOS slot per merge"
   exit 1
 fi
@@ -175,6 +175,9 @@ for expected in \
   -showBuildTimingSummary \
   'COMPILATION_CACHE_ENABLE_CACHING=$(CMUX_CI_COMPILATION_CACHE_$(TARGET_NAME):default=YES)' \
   CMUX_CI_COMPILATION_CACHE_cmuxTests=NO \
+  'SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))' \
+  CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO \
+  CMUX_CI_SWIFT_BATCH_WHEN_CACHE_NO=YES \
   'SWIFT_USE_INTEGRATED_DRIVER=$(CMUX_CI_INTEGRATED_DRIVER_$(TARGET_NAME):default=YES)' \
   CMUX_CI_INTEGRATED_DRIVER_cmuxTests=NO \
   "$prefix_map_flags" \

@@ -369,6 +369,18 @@ class Findings(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
+    def test_reconciles_the_required_web_status(self) -> None:
+        live = checks.contexts_from_rules(rules(
+            "CLA Assistant", "CLA policy guard", "backend migrations applied", "web / Web status"
+        ))
+        reported = checks.reported_contexts(check_runs(*live), statuses())
+        found = checks.findings(
+            live=live,
+            committed=checks.REQUIRED_CHECKS,
+            reported_by_commit={"merged-head": reported},
+        )
+        self.assertTrue(found.ok(), found.report())
+
     def test_the_merge_queue_guard_reads_this_tuple(self) -> None:
         # One copy. If the guard declares REQUIRED_CHECKS itself again, the
         # reconciliation above verifies a tuple nothing else consumes.

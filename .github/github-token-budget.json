@@ -57,7 +57,7 @@
     "ci-macos.yml: Stop before compiling after a declined fast Linux gate": "baseline 2026-11-04",
     "ci-macos.yml: Try parallel GitHub artifact transport": "polls (tests/test_ci_no_github_token_polling.py): retry only: an artifact download is retried after a failure, at most 4 tries, 1-8 s apart",
     "ci-macos.yml: Try shared R2 artifact transport": "baseline 2026-11-04",
-    "ci-macos.yml: Wait for routed Linux preflight": "polls (tests/test_ci_no_github_token_polling.py): release-admission only (release_build and full_suite): one jobs read every 5 s, up to 210; should become a `needs:` on linux-preflight",
+    "ci-macos.yml: Wait for routed Linux preflight": "polls (tests/test_ci_no_github_token_polling.py): release-admission only (release_build and full_suite): one jobs read every 20 s, up to 55; a 403/429 waits Retry-After or the reset, at most 3 tries and 300 s, then fails with the reason; should become a `needs:` on linux-preflight",
     "ci-manual-dispatch-guard.yml: Cancel stale or duplicate manual dispatch": "baseline 2026-11-04",
     "ci-owned-pool-rescue.yml: Watch runs on persistent pools": "polls (tests/test_ci_no_github_token_polling.py): watches owned-pool runs (up to 5 h for a sweeper): reads and mutations use the existing cmux-bot token, with github.token fallback; the routing App is never used",
     "ci-queue-janitor.yml: Cancel wasted macOS runs": "baseline 2026-11-04",
