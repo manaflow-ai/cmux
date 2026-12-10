@@ -374,7 +374,7 @@ impl Hub {
         let Some(on) = params.get("on").and_then(Value::as_bool) else {
             // A read says what holds now: a hold past its `until` reads `on: false`, as `--status` prints
             // "fleet hold off". 2026-12-09: `--json` kept `on: true` and lane-place refused Claude starts on
-            // cmux34 for a hold that had lapsed.
+            // a host for a hold that had lapsed.
             let mut hold = cache.get();
             hold.on = hold.active(now_ms());
             return Ok(json!({"fleetHold": hold}));
