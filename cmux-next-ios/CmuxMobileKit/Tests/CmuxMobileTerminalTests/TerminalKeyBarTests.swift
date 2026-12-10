@@ -372,10 +372,21 @@ import Testing
 /// `-cmux-mobile-keybar-offset POINTS` (or `end`) starts either key row scrolled, for UI tests.
 @Suite struct KeyRowDebugOffsetTests {
     @Test func readsPointsOrTheEnd() {
-        #expect(KeyRowDebug.parse(["app", "-cmux-mobile-keybar-offset", "28"]) == 28)
-        #expect(KeyRowDebug.parse(["app", "-cmux-mobile-keybar-offset", "end"]) == .infinity)
+        #expect(KeyRowDebug.parse(["app", "-cmux-mobile-keybar-offset", "28"]) == .offset(28))
+        #expect(KeyRowDebug.parse(["app", "-cmux-mobile-keybar-offset", "end"]) == .end)
         #expect(KeyRowDebug.parse(["app", "-cmux-mobile-keybar-offset"]) == nil)
         #expect(KeyRowDebug.parse(["app"]) == nil)
+    }
+
+    /// TerminalKeyRowEdgesUITests starts the row with keys past either edge by the same amount
+    /// (`past-12`, `end-12`: mirror images), and reads a fade against the row with neither edge drawn.
+    @Test func readsADistancePastEitherEdgeAndHiddenEdges() {
+        #expect(KeyRowDebug.parse(["app", "-cmux-mobile-keybar-offset", "past-12"]) == .pastLeading(12))
+        #expect(KeyRowDebug.parse(["app", "-cmux-mobile-keybar-offset", "end-10.5"]) == .pastTrailing(10.5))
+        #expect(KeyRowDebug.parse(["app", "-cmux-mobile-keybar-offset", "end-x"]) == nil)
+        #expect(KeyRowDebug.hidesEdges(["app", "-cmux-mobile-keybar-edges", "hidden"]))
+        #expect(!KeyRowDebug.hidesEdges(["app", "-cmux-mobile-keybar-edges", "shown"]))
+        #expect(!KeyRowDebug.hidesEdges(["app"]))
     }
 }
 #endif

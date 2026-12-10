@@ -34,8 +34,8 @@
 //!   look (window style, glass, fonts, chat colors), the whole state each time it changes
 //!   (`appearance.rs`).
 //! - `{"type":"folder_access","enabled":bool}`: Settings > Mobile > Let iPhones Browse Folders,
-//!   sent at start and on every change. Off refuses `folders` and forgets every phone's folder
-//!   grant (`folders.rs`); a phone `drop_phone` names loses its grant too.
+//!   sent at start and on every change. Off refuses `folders` and reads beyond the shared folders,
+//!   and forgets each phone's folder alert record (`folders.rs`; `drop_phone` forgets one).
 //!
 //! - `{"type":"daemon","state":"starting"|"restoring"|"ready","waited_ms":N}`: the app's own
 //!   cmux-tui daemon while the app connects to it (a cold launch starts hostd before the daemon
@@ -176,6 +176,9 @@ pub fn going_offline(reason: OfflineReason) {
 }
 static PHONE_CREDENTIALS: std::sync::Mutex<Option<std::collections::HashMap<String, Secret>>> =
     std::sync::Mutex::new(None);
+/// Counts each `phone_credentials` line, so a phone's channel that is waiting for its
+/// credential (or running without one) hears when the app hands it over.
+static PHONE_CREDENTIALS_CHANGED: OnceLock<watch::Sender<u64>> = OnceLock::new();
 
 /// A current authenticated Cloud machine link supplied by the signed-in Mac
 /// app. Socket paths are never accepted from the phone.
@@ -271,6 +274,36 @@ pub fn phone_credential(phone_device_id: &str) -> Option<String> {
 pub fn set_phone_credentials(credentials: std::collections::HashMap<String, Secret>) {
     let lowered = credentials.into_iter().map(|(id, token)| (id.to_lowercase(), token)).collect();
     *PHONE_CREDENTIALS.lock().unwrap_or_else(|e| e.into_inner()) = Some(lowered);
+    phone_credentials_sender().send_modify(|count| *count = count.wrapping_add(1));
+}
+
+fn phone_credentials_sender() -> &'static watch::Sender<u64> {
+    PHONE_CREDENTIALS_CHANGED.get_or_init(|| watch::channel(0).0)
+}
+
+/// Ticks each time the app hands over the phones' credentials (`phone_credentials`).
+pub fn phone_credentials_changed() -> watch::Receiver<u64> {
+    phone_credentials_sender().subscribe()
+}
+
+/// Phone `phone_device_id`'s own acpmux credential, waiting up to `wait` for the app to hand
+/// it over. A phone's channel can open before the app has issued its credential (the Mac app
+/// just started, acpmux restarted, the phone was just paired): on the shared dashboard token it
+/// would be a stranger to acpmux for the channel's whole life (T45, Aziz's bypassPermissions
+/// chat refused on his own phone, 2026-12-05). None when none arrives in time.
+pub async fn wait_for_phone_credential(phone_device_id: &str, wait: Duration) -> Option<String> {
+    // Subscribed before the first read: a hand-over between the two is not missed.
+    let mut changed = phone_credentials_changed();
+    if let Some(credential) = phone_credential(phone_device_id) {
+        return Some(credential);
+    }
+    let deadline = tokio::time::Instant::now() + wait;
+    while let Ok(Ok(())) = tokio::time::timeout_at(deadline, changed.changed()).await {
+        if let Some(credential) = phone_credential(phone_device_id) {
+            return Some(credential);
+        }
+    }
+    None
 }
 
 /// Phone device ids the app removed, as they arrive (lowercased).
@@ -384,12 +417,12 @@ pub enum Inbound {
     GoingOffline {
         reason: OfflineReason,
     },
-    /// The person's "hand sign-ins to iPhone" switch (`site_data.rs`); off until this line.
+    /// The person's "hand sign-ins to iPhone" switch (`site_data.rs`); on until this line.
     SiteDataHandoff {
         enabled: bool,
     },
-    /// The person's Let iPhones Browse Folders switch (`folders.rs`); off until this line,
-    /// and off forgets every phone's folder grant.
+    /// The person's Let iPhones Browse Folders switch (`folders.rs`); on until this line,
+    /// and off forgets every phone's record of its folder alert.
     FolderAccess {
         enabled: bool,
     },
@@ -971,8 +1004,12 @@ mod tests {
         assert_eq!(links[0].socket, None);
     }
 
+    /// The credentials are one process-wide set: the tests that set it take turns.
+    static CREDENTIALS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn phone_credentials_replace_the_set_and_never_print() {
+        let _turn = CREDENTIALS.lock().unwrap_or_else(|e| e.into_inner());
         let Some(Inbound::PhoneCredentials { credentials }) =
             Inbound::parse(r#"{"type":"phone_credentials","credentials":{"AB-1":"tok"}}"#)
         else {
@@ -984,6 +1021,40 @@ mod tests {
         assert_eq!(phone_credential("AB-1").as_deref(), Some("tok"));
         set_phone_credentials(Default::default());
         assert_eq!(phone_credential("ab-1"), None, "a phone the app no longer lists has none");
+    }
+
+    /// T45: a phone's channel that opens before the app hands over the phone's credential
+    /// waits for it (bounded), so the phone is itself to acpmux from its first request.
+    #[test]
+    fn a_channel_waits_for_a_credential_handed_over_late_and_gives_up_in_time() {
+        let _turn = CREDENTIALS.lock().unwrap_or_else(|e| e.into_inner());
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        runtime.block_on(async {
+            set_phone_credentials(Default::default());
+            let late = tokio::spawn(async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                set_phone_credentials([("other".to_owned(), Secret("x".into()))].into_iter().collect());
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                set_phone_credentials(
+                    [("Late-Phone".to_owned(), Secret("tok".into()))].into_iter().collect(),
+                );
+            });
+            let got = wait_for_phone_credential("late-phone", Duration::from_secs(10)).await;
+            assert_eq!(got.as_deref(), Some("tok"), "another phone's hand-over does not end the wait");
+            late.await.unwrap();
+            // Already here: no wait at all.
+            let started = tokio::time::Instant::now();
+            assert_eq!(
+                wait_for_phone_credential("late-phone", Duration::from_secs(10)).await.as_deref(),
+                Some("tok")
+            );
+            assert!(started.elapsed() < Duration::from_secs(1));
+            // None comes: the wait ends at its bound.
+            set_phone_credentials(Default::default());
+            let started = tokio::time::Instant::now();
+            assert_eq!(wait_for_phone_credential("late-phone", Duration::from_millis(100)).await, None);
+            assert!(started.elapsed() >= Duration::from_millis(100));
+        });
     }
 
     #[test]

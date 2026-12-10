@@ -5,6 +5,7 @@ import { EVENTS, PERMISSIONS } from "../scripts/dev-github-app.ts"
 /** CI's GitHub App drift check: the manifest subscribes to every event a receiver handles, with the permission it needs. */
 describe("GitHub App drift", () => {
   it("the dev manifest subscribes to every event our receivers handle and grants each one's permission", () => {
+    expect(PERMISSIONS).not.toHaveProperty("workflows")
     expect(drift(EVENTS, PERMISSIONS)).toEqual({ missingEvents: [], missingPermissions: [] })
   })
 

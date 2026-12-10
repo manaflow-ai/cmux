@@ -149,6 +149,56 @@ out=$(rbh_fetch_source "$r/shallow" "$r/c.git" "$third" "file://$r/remote" 2>&1)
 out=$(ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/full" "$r/d.git" "$third" "file://$r/gone" 2>&1) && fail "gone remote succeeded"
 grep -q "fetching it alone" < <(printf '%s\n' "$out") || fail "fallback: $out"
 
+# CMUX_SOURCE_CACHE_URL: a commit's pack in the optional source cache is read before any fetch, so a dead remote
+# does not fail the notices (run 47442234064); a damaged pack or a miss falls through to the fetch; unset reads nothing.
+cache="$TMP/source-cache"
+cache_put() { # REV [corrupt]
+  local url dest
+  url="$(CMUX_SOURCE_CACHE_URL="file://$cache" rbh_cache_url "$1")" || fail "cache url"
+  dest="${url#file://}"; mkdir -p "$(dirname "$dest")"
+  # Only the named paths' objects, as the cache's writer packs them (the commit, its root tree, each tree on the way
+  # down, and everything below a tree path): no sibling trees, so a reader that walks all of REV fails here.
+  {
+    git -C "$r/remote" rev-parse "$1^{commit}" "$1^{tree}" "$1:cmux-tui" "$1:cmux-tui/Cargo.toml" "$1:cmux-tui/crates"
+    git -C "$r/remote" ls-tree -r -t "$1:cmux-tui/crates" | awk '$2 != "commit" { print $3 }'
+  } | git -C "$r/remote" pack-objects --stdout --quiet > "$dest"
+  if [[ ${2:-} == corrupt ]]; then printf 'garbage' | dd of="$dest" bs=1 seek=40 conv=notrunc 2>/dev/null; fi
+}
+digest=$(printf '%s\n' cmux-tui/Cargo.toml cmux-tui/crates | LC_ALL=C sort -u | { command -v sha256sum >/dev/null && sha256sum || shasum -a 256; } | cut -c1-16)
+[[ $(CMUX_SOURCE_CACHE_URL="https://cache.example/v1/" rbh_cache_url "$third") == "https://cache.example/v1/git/$third/$digest.pack" ]] || fail "cache url layout"
+if rbh_cache_url "$third" >/dev/null; then fail "no cache set: no url"; fi
+cache_put "$third"
+CMUX_SOURCE_CACHE_URL="file://$cache" rbh_cache_has "$third" || fail "cache has: hit"
+if CMUX_SOURCE_CACHE_URL="file://$cache" rbh_cache_has "$new"; then fail "cache has: miss"; fi
+out=$(CMUX_SOURCE_CACHE_URL="file://$cache" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/shallow" "$r/e.git" "$third" "file://$r/gone" 2>&1) || fail "cache hit with a dead remote: $out"
+grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "cache hit: $out"
+[[ $(git -C "$r/e.git" rev-parse FETCH_HEAD) == "$third" ]] || fail "cache hit: FETCH_HEAD"
+mkdir -p "$r/e.out" && rbh_extract "$r/e.git" "$r/e.out" || fail "cache hit: extract"
+[[ -f "$r/e.out/cmux-tui/crates/host/lib.rs" && -f "$r/e.out/cmux-tui/Cargo.toml" ]] || fail "cache hit: extracted paths"
+# A kept extract is checked against the ids its commit had (generate-third-party-notices.sh writes them beside it):
+# the same bytes hash to the same ids; one changed file does not.
+key=$(rbh_commit_ids "$r/e.git" "${RBH_CACHE_PATHS[@]}" cmux-tui/crates/host)
+[[ $(printf '%s\n' "$key" | grep -c ' [0-9a-f]\{40\}$') == 3 ]] || fail "commit ids: $key"
+[[ $(rbh_tree_ids "$r/e.out" "${RBH_CACHE_PATHS[@]}" cmux-tui/crates/host) == "$key" ]] || fail "kept extract: ids differ from its commit"
+printf 'changed\n' >>"$r/e.out/cmux-tui/crates/host/lib.rs"
+[[ $(rbh_tree_ids "$r/e.out" "${RBH_CACHE_PATHS[@]}" cmux-tui/crates/host) != "$key" ]] || fail "kept extract: a changed file still verified"
+# A shallow checkout that holds REV (here through alternates, as CI's warm checkouts do) still reads the cache: it
+# could not lend REV, so skipping the cache meant a silent lone fetch.
+g clone -q --depth 1 "file://$r/remote" "$r/shallow-has"
+printf '%s\n' "$(git -C "$r/remote" rev-parse --path-format=absolute --git-path objects)" >"$(git -C "$r/shallow-has" rev-parse --path-format=absolute --git-path objects/info/alternates)"
+git -C "$r/shallow-has" cat-file -e "$third^{commit}" || fail "shallow-has: setup"
+out=$(CMUX_SOURCE_CACHE_URL="file://$cache" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/shallow-has" "$r/e2.git" "$third" "file://$r/gone" 2>&1) || fail "shallow with REV: $out"
+grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "shallow with REV skipped the cache: $out"
+# The lone fetch says so too.
+out=$(rbh_fetch_source "$r/shallow" "$r/e3.git" "$third" "file://$r/remote" 2>&1) || fail "lone fetch: $out"
+grep -q "source $third: fetched alone from" < <(printf '%s\n' "$out") || fail "lone fetch printed no line: $out"
+cache_put "$third" corrupt
+out=$(CMUX_SOURCE_CACHE_URL="file://$cache" rbh_fetch_source "$r/shallow" "$r/f.git" "$third" "file://$r/remote" 2>&1) || fail "damaged pack falls through: $out"
+grep -q "does not read as git objects" < <(printf '%s\n' "$out") || fail "damaged pack named: $out"
+[[ $(git -C "$r/f.git" rev-parse FETCH_HEAD) == "$third" ]] || fail "damaged pack: fetched instead"
+out=$(rbh_fetch_source "$r/shallow" "$r/g.git" "$third" "file://$r/remote" 2>&1) || fail "unset: $out"
+if grep -q "source cache" < <(printf '%s\n' "$out"); then fail "unset URL read the cache: $out"; fi
+
 # No script reads a remote and swallows its failure (code, not a comment that names the pattern).
 swallowed="$(git -C "$ROOT" ls-files -z -- '*.sh' | (cd "$ROOT" && xargs -0 grep -nE '^[^#]*ls-remote[^#]*(\|\| *true|2> */dev/null *\|)') || true)"
 [[ -z "$swallowed" ]] || fail "these read a remote and swallow its failure (use remote_refs from scripts/cmux-next/lib/origin-net.sh):" "$swallowed"

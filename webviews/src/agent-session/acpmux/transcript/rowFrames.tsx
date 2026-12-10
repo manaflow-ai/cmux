@@ -125,6 +125,7 @@ type RowFramesView = {
   rowWidth: number;
   expanded: Folds;
   observer: ResizeObserver | undefined;
+  measureRef?: (node: HTMLElement | null) => void;
   queueDrawn: QueueDrawn;
   sentPromptIds: ReadonlySet<string>;
   /// Rows may enter (`RowFrameSources.entering`): not while a session switch loads.
@@ -209,6 +210,7 @@ export function drawRowFrames(
     view.registry,
     view.rowWidth,
     view.observer,
+    view.measureRef,
     view.queueDrawn,
     view.onEntered,
     view.onLoadFaded,
@@ -293,6 +295,7 @@ export function drawRowFrames(
           rowWidth={view.rowWidth}
           expanded={isExpanded}
           observer={view.observer}
+          measureRef={view.measureRef}
           queueDrawn={view.queueDrawn}
           sendThinking={inputs.sendThinking}
           enter={inputs.enter}

@@ -42,6 +42,7 @@ impl Hub {
                 }
             })
             .await;
+        self.hosts_adopted();
     }
 }
 

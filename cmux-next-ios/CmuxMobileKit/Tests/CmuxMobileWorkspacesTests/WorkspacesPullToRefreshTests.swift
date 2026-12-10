@@ -16,8 +16,17 @@ import UIKit
 /// Serialized: most cases run on real frames and time real holds (0.7 s after the lift, a 3 s wait for
 /// the close), and run side by side on the main actor they starved each other's frames (the iPhone 16e
 /// run of 2026-12-06: a 0.7 s hold read as 4.8 s).
+///
+/// Serialized is not enough beside the other `@MainActor` suites of CmuxMobileWorkspacesTests, which share the main
+/// thread: in five whole-kit runs (T54) six different cases failed one run or another (the wheel still turning when a
+/// 3 s wait ran out, "the refresh ended 186.0 s after the lift", "ended 5.12 s after the lift" against 0.6 s), and
+/// cases that pass alone in under a second took 15 s, each 3 s wait running out. So the suite runs only in a run of
+/// its own (`CMUX_KIT_MEASURED_ALONE=1`: each simulator run of the kit runs it after the rest, through
+/// scripts/ci/ios_kit_measured_alone.py). No bound or wait changes.
 @MainActor
-@Suite(.serialized) struct WorkspacesPullToRefreshTests {
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                             "times real holds and frames on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+struct WorkspacesPullToRefreshTests {
     /// A refresh that runs until the test lets it finish.
     @MainActor
     final class Gate {
@@ -166,6 +175,7 @@ import UIKit
     /// instead of playing it.
     private func fingerList(armed: (@MainActor () -> Void)? = nil, pacer: RefreshPacer = RefreshPacer(),
                             hold: Duration = ListPullToRefresh.holdAfterLift,
+                            longest: Duration = ListPullToRefresh.longestHoldAfterLift,
                             refresh: @escaping () async -> Void) -> (UIWindow, FingerScrollView, ListPullToRefresh) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         let root = UIViewController()
@@ -175,7 +185,7 @@ import UIKit
         list.contentInsetAdjustmentBehavior = .never
         list.contentSize = CGSize(width: 402, height: 4000)
         root.view.addSubview(list)
-        let control = ListPullToRefresh(scrollView: list, pacer: pacer, armed: armed, hold: hold, action: refresh)
+        let control = ListPullToRefresh(scrollView: list, pacer: pacer, armed: armed, hold: hold, longest: longest, action: refresh)
         return (window, list, control)
     }
 
@@ -456,6 +466,45 @@ import UIKit
         #expect(ended >= hold - 0.02 && ended < hold + 0.5, "the refresh ended \(ended) s after the lift")
         await frames { abs(list.contentInset.top) < 0.5 && !refresh.isSliding }
         #expect(abs(list.contentInset.top) < 0.5)
+        window.isHidden = true
+    }
+
+    /// A read that never answers (Aziz's iPhone, 2026-12-05, Workspaces: "it also gets stuck on spinning every
+    /// time"): the refresh still ends `longest` after the lift, the slot closes and the rows are back at the
+    /// list's top; the read answering later starts nothing and opens nothing.
+    @Test func aReadThatNeverAnswersEndsAtTheDeadlineAndTheSlotCloses() async throws {
+        let gate = Gate()
+        // Longer than the rows' settle into the slot (within a point about 0.5 s after the lift).
+        let longest = 1.2
+        let (window, list, refresh) = fingerList(pacer: RefreshPacer(minimum: .zero), hold: .milliseconds(100),
+                                                 longest: .milliseconds(1200), refresh: { await gate.run() })
+        list.fingerDown = true
+        list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 10)
+        refresh.scrolled()
+        await frames { gate.started == 1 }
+        list.fingerDown = false
+        let lifted = CACurrentMediaTime()
+        refresh.lifted()
+        // In the slot, the hold over, the read still out: it still turns.
+        await frames { abs(refresh.held - ListPullToRefresh.slotHeight) < 1 || !refresh.isRefreshing }
+        let settled = CACurrentMediaTime() - lifted
+        #expect(refresh.isRefreshing, "the refresh ended \(settled) s after the lift, before its deadline, the read still out")
+        await frames { !refresh.isRefreshing }
+        let ended = CACurrentMediaTime() - lifted
+        #expect(!refresh.isRefreshing, "the wheel kept turning on a read that never answered")
+        #expect(ended >= longest - 0.02 && ended < longest + 0.5, "the refresh ended \(ended) s after the lift")
+        await frames { abs(list.contentInset.top) < 0.5 && !refresh.isSliding }
+        #expect(abs(list.contentInset.top) < 0.5, "the slot stayed open")
+        #expect(abs(list.contentOffset.y) < 0.5, "the rows did not go back to the list's top")
+        let spinning = try #require(wheel(in: list))
+        await frames { spinning.isHidden }
+        #expect(spinning.isHidden, "the wheel stayed")
+        // The read answers late: nothing turns again, no slot opens.
+        gate.finish()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!refresh.isRefreshing)
+        #expect(abs(list.contentInset.top) < 0.5, "a late answer opened the slot again")
+        #expect(gate.started == 1)
         window.isHidden = true
     }
 

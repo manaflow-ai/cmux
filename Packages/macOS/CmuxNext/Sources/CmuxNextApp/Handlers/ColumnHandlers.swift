@@ -38,14 +38,14 @@ enum ColumnHandlers {
     /// Why New Row cannot run now: rows off, or a daemon without rows-v1.
     @MainActor static func newRowUnavailableReason(_ ctx: AppActionContext) -> String? {
         guard ctx.design.layoutRows else { return RefusalStrings.rowsTurnedOff }
-        let daemon = ctx.services.activeDaemon
+        let daemon = ctx.focusedContent?.daemon ?? ctx.services.activeDaemon
         guard !daemon.supports(DaemonCapability.rows.rawValue) else { return nil }
         return daemon.missingCapabilityMessage(DaemonCapability.rows.rawValue)
     }
 
     /// Why New Column Left cannot run now: a daemon without `column-left-v1`.
     @MainActor static func newColumnLeftUnavailableReason(_ ctx: AppActionContext) -> String? {
-        let daemon = ctx.services.activeDaemon
+        let daemon = ctx.focusedContent?.daemon ?? ctx.services.activeDaemon
         guard !daemon.supports(DaemonCapability.columnLeft.rawValue) else { return nil }
         return daemon.missingCapabilityMessage(DaemonCapability.columnLeft.rawValue)
     }
@@ -92,7 +92,7 @@ enum ColumnHandlers {
         let adjacent = { (forward: Bool) in
             anchor.flatMap { PaneResize.adjacentColumn(of: $0, forward: forward, in: screen.layout) }?.root.panes.map(\.rawValue)
         }
-        let daemon = ctx.services.activeDaemon
+        let daemon = content.daemon
         let known = WindowRules.ColumnFacts(
             column: Self.facts(column, of: screen), left: adjacent(false), right: adjacent(true),
             recent: content.recentPanes.map(\.rawValue), focused: content.layoutModel.focusedPane?.rawValue,
@@ -103,10 +103,10 @@ enum ColumnHandlers {
             content.layoutModel.setColumnWidth(column.id, width: width, transaction: .make(), phase: .ended)
         case .moveColumn(let right, let pane):
             guard let handle = content.handles.panes[LayoutPaneID(rawValue: pane)] else { return }
-            ctx.send("move-column") { try await $0.moveColumn(of: handle, direction: right ? ColumnMoveDirection.right : .left) }
+            daemon.send("move-column") { try await $0.moveColumn(of: handle, direction: right ? ColumnMoveDirection.right : .left) }
         case .swapPane(let right, let pane):
             guard let handle = content.handles.panes[LayoutPaneID(rawValue: pane)] else { return }
-            ctx.send("swap-pane") { try await $0.swapPane(handle, with: .direction(right ? PaneDirection.right : .left)) }
+            daemon.send("swap-pane") { try await $0.swapPane(handle, with: .direction(right ? PaneDirection.right : .left)) }
         case .focus(let pane):
             PaneHandlers.focusByKey(LayoutPaneID(rawValue: pane), in: content, invocation)
         case .center(let pane):

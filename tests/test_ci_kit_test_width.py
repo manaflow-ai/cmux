@@ -25,6 +25,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CAP = "TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH"
 # How far above an xcodebuild a cap set into the command's env array (kit_env+=...) may sit.
 WINDOW = 8
+# The measured tests' run of their own: the helper sets the width (1) in the env it gives xcodebuild.
+MEASURED = re.compile(r'ios_kit_measured_alone\.py"?\s+run\b')
 # The `swift test` runs of the kit, and how far above one an `export` of the cap may sit in its script.
 SWIFT_CAP = "SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH"
 SWIFT_FILES = ("ci/steps.toml", ".github/workflows/cmux-next-ios-kit.yml", "scripts/ci/swift-mac-fallback-rerun.sh")
@@ -57,7 +59,8 @@ def kit_test_runs(path: Path) -> list[tuple[int, str, bool]]:
         if not re.search(r'xcodebuild\s+(test\b|test-without-building\b|"\$action")', cmd):
             continue
         before = "\n".join(lines[max(0, start - WINDOW):start])
-        capped = CAP in cmd or (CAP in before)
+        # scripts/ci/ios_kit_measured_alone.py runs the measured tests alone and sets the width to 1 itself (T43).
+        capped = CAP in cmd or (CAP in before) or MEASURED.search(cmd) is not None
         runs.append((start + 1, cmd.strip(), capped))
     return runs
 
@@ -125,6 +128,13 @@ class KitTestWidthTest(unittest.TestCase):
             self.assertEqual([c for _, _, c in kit_test_runs(p)], [False])
             p.write_text(f"{CAP}=6 xcodebuild test -scheme CmuxMobileKit-Package\n")
             self.assertEqual([c for _, _, c in kit_test_runs(p)], [True])
+            p.write_text("python3 -I scripts/ci/ios_kit_measured_alone.py run --result r -- \\\n"
+                         "  xcodebuild test-without-building -scheme CmuxMobileKit-Package\n")
+            self.assertEqual([c for _, _, c in kit_test_runs(p)], [True])
+
+    def test_the_measured_helper_sets_the_width(self) -> None:
+        text = (ROOT / "scripts/ci/ios_kit_measured_alone.py").read_text()
+        self.assertIn(f'"{CAP}": "1"', text)
 
 
 if __name__ == "__main__":

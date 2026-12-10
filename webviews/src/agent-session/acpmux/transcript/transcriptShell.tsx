@@ -29,9 +29,10 @@ import {
 } from "./TranscriptShellParts";
 import { type ScrollAnchor } from "./scrollAnchors";
 import { THREAD_TOP } from "./RowFrame";
-import { WaitSpinner } from "../conversation/WaitSpinner";
+import { PaneMark } from "../PaneMark";
 import { PANE_MARK_DELAY_MS } from "../paneLoadingTiming";
-import { OLDER_SPINNER_BOX, OlderLoadingMark, showsOlderLoadingMark } from "./OlderLoadingMark";
+import { OlderLoadingMark } from "./OlderLoadingMark";
+import { OLDER_SPINNER_BOX, showsOlderLoadingMark } from "./olderLoadingMarkModel";
 
 type MinimapProps = React.ComponentProps<typeof ThreadMinimap>;
 
@@ -50,6 +51,8 @@ export type TranscriptShellDeps = {
   t: ReturnType<typeof useT>;
   onScroll: (event: React.UIEvent<HTMLDivElement>) => void;
   onWheel: (event: React.WheelEvent<HTMLDivElement>) => void;
+  /** Initial scroll position is pending (shadcn MessageScroller data-pending-scroll). */
+  pendingScroll?: boolean;
   renderScroll: { top: number };
   origin: number;
   renderFollowing: boolean;
@@ -131,6 +134,7 @@ export function drawTranscriptShell({
   t,
   onScroll,
   onWheel,
+  pendingScroll,
   renderScroll,
   origin,
   renderFollowing,
@@ -208,6 +212,8 @@ export function drawTranscriptShell({
             data-read-only-transcript={readOnly ? "" : undefined}
             // A short cut chat waiting out of sight for the older fill read (transcript/openHold.ts).
             data-open-hold={openHeld || undefined}
+            // Initial chat open/switch hidden until positioned at end/anchor (shadcn MessageScroller).
+            data-pending-scroll={pendingScroll ? "" : undefined}
             // Its place comes back after a web update's reload (reportAnchor, pages/shared/webSwap.ts).
             {...(onAnchor ? { [WEB_SWAP_KEPT_SCROLL]: "kept" } : {})}
             aria-label={t("transcript.label")}
@@ -301,9 +307,7 @@ export function drawTranscriptShell({
                     chat whose rows come in quickly never flashes one (Leo, 2026-12-01: "not flicker the
                     spinner like that. Just show what should be there"). */}
                 {loading && rows.length === 0 && (
-                  <output className="acpmux-transcript-loading" aria-label={t("transcript.loading")}>
-                    <WaitSpinner size={20} loading delayMs={PANE_MARK_DELAY_MS} />
-                  </output>
+                  <PaneMark label={t("transcript.loading")} delayMs={PANE_MARK_DELAY_MS} />
                 )}
                 {/* Older history still to load: a spinner just above the first loaded row, in the room held
                     for that history, shown only when scrolled up so a short/collapsed live tail never floats
@@ -336,11 +340,7 @@ export function drawTranscriptShell({
               </div>
             </TranscriptContext>
           </div>
-          {openHeld && (
-            <output className="acpmux-transcript-loading" aria-label={t("transcript.loading")}>
-              <WaitSpinner size={20} loading delayMs={PANE_MARK_DELAY_MS} />
-            </output>
-          )}
+          {openHeld && <PaneMark label={t("transcript.loading")} delayMs={PANE_MARK_DELAY_MS} />}
           {afterLatest && (
             <div
               className="acpmux-transcript-after-latest"

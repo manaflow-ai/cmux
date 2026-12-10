@@ -1,6 +1,7 @@
 import type { CreateThreadRequest, MachineSize, Principal, PromptPart } from "@cloud-ts/protocol";
 import type { Control } from "./control.ts";
 import { visibleTo } from "./control.ts";
+import { snapshotMachine } from "./features/snapshot-hooks.ts";
 import type { FeatureCtx, RouteHandler, RouteRequest, Routes } from "./features/types.ts";
 import { Refused, refusalFields } from "./refusal.ts";
 
@@ -64,7 +65,7 @@ export function coreRoutes(control: Control): Routes {
             await control.deleteMachine(id!);
             return json({ ok: true });
           case "snapshot":
-            return json(await control.snapshotMachine(id!));
+            return json(await snapshotMachine(control.ctx, id!));
           case "exec": {
             const b = (await req.json()) as { cmd: string[]; cwd?: string };
             return json(await control.exec(id!, b.cmd, b.cwd));
@@ -107,6 +108,12 @@ export function coreRoutes(control: Control): Routes {
       } catch (e) {
         return failed(e, 400);
       }
+    },
+    // The person is writing this chat's next prompt: a sleeping machine is woken now. Answered at once.
+    "POST /v1/threads/:id/wake": (req, rc) => {
+      const t = control.getThread(req.params.id!);
+      if (!t || !visibleTo(rc.principal, t.teamId)) return json({ error: "not found" }, 404);
+      return json({ ok: true, ...control.wakeThread(t.id) });
     },
     "POST /v1/threads/:id/cancel": (req, rc) => {
       const t = control.getThread(req.params.id!);

@@ -1,0 +1,52 @@
+{
+  "caption": "Move between spaces: the workspace list slides to the next space and the dots' chip glides with it.",
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "A second space",
+      "cmux": ["space", "new", "Design"],
+      "shot": false
+    },
+    {
+      "title": "A workspace in it",
+      "cmux": ["workspace", "new", "--name", "Landing page"],
+      "shot": false
+    },
+    {
+      "title": "A third space",
+      "cmux": ["space", "new", "Research"],
+      "shot": false
+    },
+    {
+      "title": "A workspace in it",
+      "cmux": ["workspace", "new", "--name", "Reading list"],
+      "wait": 1.5
+    },
+    {
+      "title": "Go to Design",
+      "cmux": ["space", "switch", "Design"],
+      "wait": 1.2,
+      "clip": true
+    },
+    {
+      "title": "Back to Research",
+      "cmux": ["space", "switch", "Research"],
+      "wait": 1.2,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ],
+  "crop": [0.0, 0.0, 0.32, 1.0],
+  "settings": {
+    "sidebar": {
+      "showSpaces": true
+    }
+  }
+}

@@ -3562,95 +3562,21 @@ pub const Client = struct {
         };
     }
 
-    fn openSessionEvents(
+    fn openTypedStream(
         self: *Client,
+        comptime Stream: type,
+        comptime Item: type,
+        operation: Operation,
         params: raw.wire.Value,
-    ) !SessionEventStream {
-        var deadline = try TimeoutDeadline.start(self.timeout_ms);
-        const connection = try self.streamConnection(&deadline);
-        return self.openSessionEventsOn(connection, params, &deadline);
-    }
-
-    fn openSessionEventsOn(
-        self: *Client,
-        connection: raw.transport.Connection,
-        params: raw.wire.Value,
-        deadline: *TimeoutDeadline,
-    ) !SessionEventStream {
-        return .{ .raw_stream = try RawStream.open(
-            SessionEvent,
-            self.allocator,
-            connection,
-            self.streamOptions(),
-            .session_events,
-            params,
-            deadline,
-        ) };
-    }
-
-    fn openSessionJournal(
-        self: *Client,
-        params: raw.wire.Value,
-    ) !SessionJournalStream {
+    ) !Stream {
         var deadline = try TimeoutDeadline.start(self.timeout_ms);
         const connection = try self.streamConnection(&deadline);
         return .{ .raw_stream = try RawStream.open(
-            SessionJournalRecord,
+            Item,
             self.allocator,
             connection,
             self.streamOptions(),
-            .session_journal_subscribe,
-            params,
-            &deadline,
-        ) };
-    }
-
-    fn openTerminalAttachment(
-        self: *Client,
-        params: raw.wire.Value,
-    ) !TerminalAttachmentStream {
-        var deadline = try TimeoutDeadline.start(self.timeout_ms);
-        const connection = try self.streamConnection(&deadline);
-        return .{ .raw_stream = try RawStream.open(
-            TerminalAttachmentItem,
-            self.allocator,
-            connection,
-            self.streamOptions(),
-            .terminal_attach,
-            params,
-            &deadline,
-        ) };
-    }
-
-    fn openBrowserAttachment(
-        self: *Client,
-        params: raw.wire.Value,
-    ) !BrowserAttachmentStream {
-        var deadline = try TimeoutDeadline.start(self.timeout_ms);
-        const connection = try self.streamConnection(&deadline);
-        return .{ .raw_stream = try RawStream.open(
-            BrowserAttachmentItem,
-            self.allocator,
-            connection,
-            self.streamOptions(),
-            .browser_attach,
-            params,
-            &deadline,
-        ) };
-    }
-
-    fn openSidebarView(
-        self: *Client,
-        params: raw.wire.Value,
-    ) !SidebarViewStream {
-        var deadline = try TimeoutDeadline.start(self.timeout_ms);
-        const connection = try self.streamConnection(&deadline);
-        return .{ .raw_stream = try RawStream.open(
-            SidebarViewItem,
-            self.allocator,
-            connection,
-            self.streamOptions(),
-            .sidebar_view_attach,
+            operation,
             params,
             &deadline,
         ) };
@@ -13070,7 +12996,12 @@ fn HandleImpl(
                 );
                 try params.putValue("cursor", .{ .object = encoded });
             }
-            return self.client.openSessionEvents(params.asValue());
+            return self.client.openTypedStream(
+                SessionEventStream,
+                SessionEvent,
+                .session_events,
+                params.asValue(),
+            );
         }
 
         pub fn journal(
@@ -13088,7 +13019,12 @@ fn HandleImpl(
             );
             defer params.deinit();
             try encodeSessionJournalOptions(Id, &params, options);
-            return self.client.openSessionJournal(params.asValue());
+            return self.client.openTypedStream(
+                SessionJournalStream,
+                SessionJournalRecord,
+                .session_journal_subscribe,
+                params.asValue(),
+            );
         }
 
         pub fn attachTerminal(self: Self) !TerminalAttachmentStream {
@@ -13132,7 +13068,12 @@ fn HandleImpl(
                     .{ .integer = attach_options.rows.? },
                 );
             }
-            return self.client.openTerminalAttachment(params.asValue());
+            return self.client.openTypedStream(
+                TerminalAttachmentStream,
+                TerminalAttachmentItem,
+                .terminal_attach,
+                params.asValue(),
+            );
         }
 
         pub fn attachBrowser(self: Self) !BrowserAttachmentStream {
@@ -13173,7 +13114,12 @@ fn HandleImpl(
                     .{ .integer = attach_options.height_px.? },
                 );
             }
-            return self.client.openBrowserAttachment(params.asValue());
+            return self.client.openTypedStream(
+                BrowserAttachmentStream,
+                BrowserAttachmentItem,
+                .browser_attach,
+                params.asValue(),
+            );
         }
 
         pub fn attachSidebar(self: Self) !SidebarViewStream {
@@ -13187,7 +13133,12 @@ fn HandleImpl(
                 null,
             );
             defer params.deinit();
-            return self.client.openSidebarView(params.asValue());
+            return self.client.openTypedStream(
+                SidebarViewStream,
+                SidebarViewItem,
+                .sidebar_view_attach,
+                params.asValue(),
+            );
         }
 
         pub fn resolvePairing(

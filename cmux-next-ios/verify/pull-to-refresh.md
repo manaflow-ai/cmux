@@ -51,7 +51,11 @@ list row a bit towards the end in both chiefs and workspaces lists"):
   the wheel, which stays 30 pt under the search field. It turns in the slot's middle, its frame 10 pt
   clear of the first row (its ticks 15 pt).
 - The refresh ends once its read has answered, no sooner than 0.7 s after the lift, and once the
-  rows are within a point of the slot.
+  rows are within a point of the slot; and in any case 2 s after the lift (`longestHoldAfterLift`), a
+  deadline, not a geometric match: a read that never answers ends there, the read carrying on unseen
+  (Aziz's iPhone, 2026-12-05: "it also gets stuck on spinning every time", on Workspaces, whose read
+  lists every linked Mac again). A late answer ends nothing newer, and the slot never opens again
+  without a new pull.
 - Then the slot closes in 0.28 s, easing in and out, with the list at its top every frame: the rows and
   the wheel ride up together while the wheel shrinks away.
 - Every frame of the spring and the close is on whole pixels, with the list a pixel above its top
@@ -68,7 +72,7 @@ Mail, measured on Aziz's recording (iOS 27, 60 fps, the large title's top at 3x,
 | --- | --- | --- |
 | The rows rest under the wheel | 182 px at 3x: 60 pt | `slotHeight` 60 pt |
 | Lift to 90% of the way into the slot | 0.25, 0.27 s | critically damped, ω 15: 0.26 s |
-| Lift to the slot starting to close | 0.67, 0.70 s (with no new mail) | `holdAfterLift` 0.7 s, or the read, whichever is longer |
+| Lift to the slot starting to close | 0.67, 0.70 s (with no new mail) | `holdAfterLift` 0.7 s, or the read, whichever is longer, at most 2 s (`longestHoldAfterLift`) |
 | The pull arming (the wheel's pop) to the slot starting to close | 0.90, 0.93 s (the lift 0.23 s after the arm) | `RefreshPacer.minimumVisible` 0.9 s, for every list (the system's control too) |
 | The slot closing | 0.28 s, slow at both ends | `closeDuration` 0.28 s, smoothstep |
 
@@ -162,4 +166,5 @@ inset or offset until the finger lifts. The rows rest in the slot, never under t
 the end, at Mail's timing. Nothing draws behind
 the wheel at the start of a pull, at the threshold, while it turns, while it shrinks away, after a
 cancelled pull, or on a second pull. One held pull starts one refresh.
-`HomePullToRefreshUITests` checks the same on Home's Chiefs list.
+`WorkspacesPullToRefreshUITests` checks the same on a simulator. (`HomePullToRefreshUITests` did on
+Home's Chiefs list until that list became the Chief tab's conversation, 2026-12-06.)

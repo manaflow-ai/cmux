@@ -3,8 +3,8 @@
 //! Registers the Mac with the backend, holds the signaling socket, admits
 //! dials from the owner's own phones, answers WebRTC offers and WireGuard
 //! handshakes, and serves link channels: `echo`, `daemon` (the cmux-tui
-//! session socket through an allowlist), `chief` (the Chief's conversation
-//! owner, scoped to the owner's agent conversations), `acpmux`, `file` and
+//! session socket: a phone with this Mac's own rights, a machine peer through
+//! an allowlist), `chief` (the Chief's conversation owner), `acpmux`, `file`, `upload` and
 //! `browser` (a streamed Mac browser tab, `browser.rs`) and `localhost` (a
 //! phone's native browser tab reaching a port on this Mac's loopback). Beside a WireGuard
 //! link the phone may open a WebRTC media session for browser video
@@ -15,6 +15,7 @@ pub mod activity;
 pub mod appearance;
 pub mod auth;
 pub mod browser;
+pub mod browser_guard;
 pub mod browser_policy;
 pub mod browser_track;
 pub mod chief_answers;
@@ -31,6 +32,7 @@ pub mod link_deflate;
 pub mod link_socket;
 pub mod localhost;
 pub mod machine;
+pub mod machine_policy;
 pub mod mailbox;
 pub mod mailbox_apply;
 pub mod media_session;
@@ -56,7 +58,9 @@ pub mod standby;
 pub mod standby_helper;
 pub mod standby_setup;
 pub mod surface;
+pub mod surface_input;
 pub mod traffic;
+pub mod upload;
 
 mod side_completion;
 mod workspace_cache;

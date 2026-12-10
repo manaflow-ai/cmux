@@ -167,7 +167,7 @@ test("a build with no bridge: the gates are never asked, and the start fails", a
   expect(CLOUD_V2_HARNESS).toBe("cloud-v2");
 });
 
-test("a machine list the bridge answered never hides a signed-out app, nor a list it could not read", async () => {
+test("a machine list the bridge answered never hides a signed-out app, and a list it could not read never signs out a signed-in one", async () => {
   const { cloudV2ListSignedIn } = await import("./cloudV2");
   expect(cloudV2ListSignedIn({ signedIn: true })).toBe(true);
   // An older app's reply names no state: the bridge answered, so the list shows.
@@ -175,6 +175,10 @@ test("a machine list the bridge answered never hides a signed-out app, nor a lis
   expect(cloudV2ListSignedIn(undefined)).toBe(true);
   // The app says signed out: signed out, whatever the bridge listed.
   expect(cloudV2ListSignedIn({ signedIn: false })).toBe(false);
-  // The bridge's list failed (its empty list says why): nothing is said of sign-in.
-  expect(cloudV2ListSignedIn({ signedIn: true }, "unauthorized")).toBe(false);
+  // The bridge's list failed (its empty list says why): the app's signed in stands (cmux#75337).
+  expect(cloudV2ListSignedIn({ signedIn: true }, "unauthorized")).toBe(true);
+  expect(cloudV2ListSignedIn({ signedIn: false }, "unauthorized")).toBe(false);
+  // An older app names no state: a list the bridge could not read does not say signed in.
+  expect(cloudV2ListSignedIn({}, "unauthorized")).toBeUndefined();
+  expect(cloudV2ListSignedIn(undefined, "unauthorized")).toBeUndefined();
 });

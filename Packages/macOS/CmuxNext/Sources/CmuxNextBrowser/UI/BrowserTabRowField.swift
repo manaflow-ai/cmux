@@ -15,7 +15,7 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
     /// The chrome is a New Tab page's row (``NewTabOmnibarRow``): it keeps room for the pinned extensions it cannot run.
     var isNewTabRow = false
     /// The row is a pane's own field for tabs with none (a terminal, a chat): it shows no toolbar buttons.
-    private var fieldOnly = false
+    private(set) var fieldOnly = false
     /// The pane's offer; nil: the pane has no row for the field.
     private var offer: PaneTabRowFieldOffer?
     /// The pane whose offer the field holds.
@@ -33,8 +33,10 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
     /// The field of `chrome`, a pane's content or a New Tab page's row, for the pane's tab row.
     public static func host(of chrome: BrowserChromeView?) -> (any PaneTabRowFieldHosting)? { chrome?.hosted.rowField }
 
-    /// Whether `bar` is the field of a chrome that draws it in the tab row.
-    static func isInTabRow(_ bar: NSView) -> Bool { chrome(over: bar)?.hosted.rowField.inRow ?? false }
+    /// Whether `bar` is the field of a chrome, or of a surface's own row (``OmnibarToolbarView``), that draws it in the tab row.
+    static func isInTabRow(_ bar: NSView) -> Bool {
+        chrome(over: bar)?.hosted.rowField.inRow ?? (sequence(first: bar, next: \.superview).lazy.compactMap { $0 as? OmnibarToolbarView }.first?.tabRow.places != nil)
+    }
 
     /// The chrome that holds `view`.
     private static func chrome(over view: NSView) -> BrowserChromeView? {
@@ -64,11 +66,7 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
     // MARK: What the chrome's constraints read (nil: the toolbar row's own)
 
     var height: CGFloat? { inRow ? offer?.height : nil }
-    var barTop: CGFloat? {
-        guard inRow, let offer, let chrome else { return nil }
-        let scale = OmnibarStyle.scale(of: chrome)
-        return OmnibarStyle.onPixels(offer.tabTop + (offer.tabHeight - OmnibarStyle.barHeight(scale: scale)) / 2, scale: scale)
-    }
+    var barTop: CGFloat? { inRow ? places?.barTop : nil }
     var leading: CGFloat? { inRow ? offer?.leading : nil }
     var navigationLeading: CGFloat? { leading }
     var trailing: CGFloat? { inRow ? offer.map { $0.trailingInset + buttonSpacing } : nil }
@@ -80,16 +78,12 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
     /// The field's width in the tab row. Helium's is about 350 pt (Lucas 2026-12-04: "i think we can get away with
     /// 300px width").
     static let width: CGFloat = 300
-    /// The room of Back, Forward and Reload before the field, with the gap after them. Every tab's row keeps it, by
-    /// the pane's numbers alone: a row without the buttons (a New Tab page's, a terminal's) starts its field there,
-    /// so the field ends at one place on every kind of tab and a tab switch moves no tab.
-    private var groupShare: CGFloat {
-        3 * (OmnibarStyle.buttonSize(scale: scale) + buttonSpacing) - buttonSpacing + OmnibarStyle.barMargin(scale: scale)
-    }
+    /// The field's places in the offered row (``TabRowFieldPlaces``).
+    private var places: TabRowFieldPlaces? { offer.map { TabRowFieldPlaces(offer: $0, scale: scale) } }
     /// The toolbar buttons at the row's end with the gaps around them; 0 before the first layout and with none.
     private var buttonsShare: CGFloat {
-        guard !fieldOnly, let chrome, let gap = offer?.gap, chrome.toolbarButtons.frame.width > 0 else { return 0 }
-        return chrome.toolbarButtons.frame.maxX - min(chrome.extensionSlot.frame.minX, chrome.toolbarButtons.frame.minX) + buttonSpacing + gap + pinnedRoom
+        guard !fieldOnly, let chrome, offer != nil, chrome.toolbarButtons.frame.width > 0 else { return 0 }
+        return chrome.toolbarButtons.frame.maxX - min(chrome.extensionSlot.frame.minX, chrome.toolbarButtons.frame.minX) + buttonSpacing + PaneTabRowFieldRow.buttonsGap(scale: scale) + pinnedRoom
     }
     /// A New Tab page runs no extension action, so its row shows no pinned extension. The row keeps their room: the
     /// tabs end where a browser tab's do, and a switch between the two moves no tab.
@@ -98,21 +92,15 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
         let pinned = host.extensionStore.extensions.count { $0.isPinned && $0.isEnabled && $0.hasAction }
         return CGFloat(min(pinned, ExtensionActionToolbar.maxVisible)) * (OmnibarStyle.buttonSize(scale: scale) + buttonSpacing)
     }
-    /// The row has room for the buttons, the field and two whole tabs, by the pane's numbers alone: every tab of a
-    /// pane answers the same, whatever toolbar buttons its chrome shows.
-    private var fits: Bool { offer.map { $0.width - $0.leading - groupShare - Self.width >= 2 * Metrics.tabMaxWidth } ?? false }
     /// Where the field ends in the row.
-    private var edgeConstant: CGFloat { (offer?.leading ?? 0) + groupShare + Self.width }
+    private var edgeConstant: CGFloat { places?.edge ?? 0 }
 
     private var wantsRow: Bool {
-        guard offer != nil, let chrome, chrome.toolbarPosition == .top, !chrome.isToolbarHidden else { return false }
-        return fits && OmnibarPlacement.current == .compact
+        guard let places, let chrome, chrome.toolbarPosition == .top, !chrome.isToolbarHidden else { return false }
+        return places.fits && OmnibarPlacement.current == .compact
     }
 
-    private var currentTake: PaneTabRowFieldTake? {
-        guard wantsRow, let offer else { return nil }
-        return PaneTabRowFieldTake(lead: edgeConstant + offer.gap - offer.tabInset, trail: buttonsShare)
-    }
+    private var currentTake: PaneTabRowFieldTake? { wantsRow ? places?.take(trail: buttonsShare) : nil }
 
     // MARK: PaneTabRowFieldHosting
 
@@ -160,6 +148,10 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
         let fades = group.layer?.animationKeys()?.contains { $0.hasPrefix("navigation.slide.") } ?? false
         if navigationShows || !fades { group.isHidden = !navigationShows }
         applyFill()
+        chrome.syncToolbarChromeTheme(animated: false)
+        chrome.updateColors()
+        OmnibarStyle.refreshToolbarButtonCorners(in: chrome)
+        chrome.addressBar.pill.refresh(animated: false)
         chrome.density.reapply()
         chrome.needsLayout = true
         // A New Tab page places its row at the row's height, which follows where the field sits.
