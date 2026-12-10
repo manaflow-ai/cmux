@@ -65,6 +65,7 @@ const KEPT: &[&str] = &[
     "NETCOND_FLEET_PHONES",
     "NETCOND_FLEET_PROFILE",
     "NETCOND_FLEET_PACE_MS",
+    "NETCOND_FLEET_CAPTURE",
 ];
 const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(KEPT);
 
@@ -1288,6 +1289,8 @@ struct TapInner {
     first_chunk: Option<Instant>,
     /// Keep every inbound notification apart in `notices` (the fleet bench, `fleet.rs`).
     detail: bool,
+    /// Keep each notification's text too (`NETCOND_FLEET_CAPTURE`).
+    capture: bool,
     notices: Vec<Notice>,
 }
 
@@ -1305,6 +1308,8 @@ struct Notice {
     link: u64,
     /// The bytes of the row's `timeBreakdown`, 0 without one.
     breakdown: u64,
+    /// The JSON text itself, kept only for a capture (`TapInner::capture`).
+    body: Option<String>,
 }
 
 /// cmux-mobile-link `frame.rs`: `u32 length | u32 channel | u8 type`, payloads split at 256 KiB.
@@ -1418,6 +1423,7 @@ impl Tap {
                         text: text.len() as u64,
                         link,
                         breakdown,
+                        body: t.capture.then(|| text.to_owned()),
                     });
                 }
                 (key, len as u64, link)

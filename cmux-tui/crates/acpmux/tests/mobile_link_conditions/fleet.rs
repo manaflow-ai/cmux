@@ -12,8 +12,6 @@
 //! - `today`: the app's requests as they are (`initialize` with no `_meta`, the watch on);
 //! - `lean`: `omitTimeBreakdown`;
 //! - `delta`: `omitTimeBreakdown`, `sessionChangedDelta` and `chunkDeltas`;
-//! - `paced`: `delta`, and the watch asks for the other chats' rows at most one per chat per
-//!   `rowsEveryMs` (a daemon without it ignores the key: the row then reads as `delta`);
 //! - `paused`: the watch off (what the web pane does on a hidden page);
 //! - each of them with `+open`: one busy chat attached, as a chat left open on the phone is.
 //!
@@ -22,6 +20,11 @@
 //! type (`down:<type>`), per row kind (`row:<kind>`), the busiest chat's share, the breakdown's
 //! bytes, and `reopen_*`: what one reconnect costs (`initialize`, the watch's first page and the
 //! open chat's attach from its cursor).
+//!
+//! `NETCOND_FLEET_CAPTURE=DIR` writes what the `today` phones were sent to `DIR/<variant>.ndjson`
+//! (a first line naming the attached chat, then `{"ms", "text"}` per notification), for the Mac
+//! host's replay (cmux-next-ios `cmux-mobile-host` `tests/chat_traffic_replay.rs`), which says
+//! what the host's own pacing and compression make of the same stream.
 //!
 //! `#[ignore]`: `cargo test -p acpmux --test mobile_link_conditions fleet -- --ignored --nocapture`.
 
@@ -41,11 +44,6 @@ fn variants() -> Vec<Variant> {
         Variant { name: "today", meta: json!({}), watch: on.clone() },
         Variant { name: "lean", meta: json!({"omitTimeBreakdown": true}), watch: on.clone() },
         Variant { name: "delta", meta: delta.clone(), watch: on },
-        Variant {
-            name: "paced",
-            meta: delta.clone(),
-            watch: json!({"enabled": true, "limit": WATCH_LIMIT, "rowsEveryMs": 5000}),
-        },
         Variant { name: "paused", meta: delta, watch: json!({"enabled": false}) },
     ]
 }
@@ -122,7 +120,12 @@ async fn phone(
     // What the open leaves behind (rows of the first changes, the attach's follow-ups).
     link.drain(Instant::now() + Duration::from_secs(3)).await;
     let _ = window_of(&shaper, &link);
-    link.tap.inner.lock().unwrap().detail = true;
+    let capture = std::env::var("NETCOND_FLEET_CAPTURE").ok().filter(|_| name.starts_with("today"));
+    {
+        let mut tap = link.tap.inner.lock().unwrap();
+        tap.detail = true;
+        tap.capture = capture.is_some();
+    }
     let began = Instant::now();
     link.drain(began + window).await;
     let secs = began.elapsed().as_secs_f64();
@@ -136,6 +139,19 @@ async fn phone(
         .collect();
     let chunk_gaps_ms = chunks.windows(2).map(|w| ms(w[1] - w[0])).collect();
     let first_chunk_ms = chunks.first().map(|at| ms(*at - began));
+    if let Some(dir) = capture {
+        let mut out = json!({"attached": open_chat.iter().collect::<Vec<_>>(), "secs": secs}).to_string();
+        out.push('\n');
+        for n in &t.notices {
+            if let Some(body) = &n.body {
+                out.push_str(&json!({"ms": ms(n.at - began), "text": body}).to_string());
+                out.push('\n');
+            }
+        }
+        let _ = std::fs::create_dir_all(&dir);
+        let path = Path::new(&dir).join(format!("{}.ndjson", name.replace('+', "-")));
+        std::fs::write(&path, out).map_err(|e| format!("capture {}: {e}", path.display()))?;
+    }
     drop(link);
     // One reconnect: the link came back, the app binds a new channel.
     let again = Instant::now();
