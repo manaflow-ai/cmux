@@ -258,6 +258,32 @@ function NewTabOmnibar({
 }
 
 /**
+ * The New Tab composer's focus: it takes the keyboard when the New Tab opens, as in cmux, so the
+ * caret it shows is where typed keys go. `tourDriven` (the tour plays or types into it) keeps the
+ * visitor's focus where it is; whether to take focus is decided once, when the New Tab opens,
+ * because the tour opens New Tabs before it types anything.
+ */
+function useComposerFocus(tourPlaying: boolean | undefined, tourInput: string | null) {
+  const tourDriven = tourPlaying === true || tourInput !== null;
+  const ref = useRef<HTMLInputElement>(null);
+  const [focused, setFocused] = useState(false);
+  const focusOnOpenRef = useRef(!tourDriven);
+
+  useEffect(() => {
+    if (!focusOnOpenRef.current || !mayTakeTypingFocus(document.activeElement)) return;
+    ref.current?.focus({ preventScroll: true });
+  }, []);
+
+  return {
+    composerRef: ref,
+    focusComposer: () => ref.current?.focus({ preventScroll: true }),
+    onComposerFocus: () => setFocused(true),
+    onComposerBlur: () => setFocused(false),
+    showsComposerCaret: (empty: boolean) => showsComposerCaret({ empty, focused, tourDriven }),
+  };
+}
+
+/**
  * Pixel-perfect cmux NEXT New Tab page with interactive top omnibar dropdown (6.36.11 / 6.36.19 PM),
  * slim toolbar icons (6.37.29 PM), Project + Machine pickers, and Centered Composer + Model Picker.
  */
@@ -271,7 +297,7 @@ export function NewTabPane({
   fastMode,
   permissionMode,
   modelPickerOpen,
-  tourPlaying = false,
+  tourPlaying,
   tourInput = null,
   tourOmnibarOpen = false,
   tourOmnibarInput = null,
@@ -290,12 +316,9 @@ export function NewTabPane({
   const [localInput, setLocalInput] = useState("");
   const [localUrlInput, setLocalUrlInput] = useState("");
   const [localOmniOpen, setLocalOmniOpen] = useState(false);
-  const [composerFocused, setComposerFocused] = useState(false);
-  const composerRef = useRef<HTMLInputElement>(null);
-  const tourDriven = tourPlaying || tourInput !== null;
+  const { composerRef, focusComposer, onComposerFocus, onComposerBlur, showsComposerCaret: composerCaret } =
+    useComposerFocus(tourPlaying, tourInput);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
-  // Decided once, when the New Tab opens: the tour opens New Tabs too, before it types anything.
-  const focusOnOpenRef = useRef(!tourDriven);
 
   const input = tourInput !== null ? tourInput : localInput;
   const omniValue = tourOmnibarInput !== null ? tourOmnibarInput : localUrlInput;
@@ -307,13 +330,6 @@ export function NewTabPane({
     onSubmitPrompt(trimmed);
     setLocalInput("");
   };
-
-  // A New Tab opens with its composer taking the keyboard, as in cmux, so the caret it shows is
-  // where typed keys go. The tour types for itself and keeps the visitor's focus where it is.
-  useEffect(() => {
-    if (!focusOnOpenRef.current || !mayTakeTypingFocus(document.activeElement)) return;
-    composerRef.current?.focus({ preventScroll: true });
-  }, []);
 
   const navigateOmni = (url: string) => {
     setLocalOmniOpen(false);
@@ -363,17 +379,17 @@ export function NewTabPane({
             <div
               className="cm-nt-input-row"
               data-tour="nt-input"
-              onClick={() => composerRef.current?.focus({ preventScroll: true })}
+              onClick={focusComposer}
             >
-              {!omniOpen && showsComposerCaret({ empty: !input, focused: composerFocused, tourDriven }) && (
+              {!omniOpen && composerCaret(!input) && (
                 <span className="nt-amber-caret" aria-hidden="true" />
               )}
               <input
                 ref={composerRef}
                 type="text"
                 value={input}
-                onFocus={() => setComposerFocused(true)}
-                onBlur={() => setComposerFocused(false)}
+                onFocus={onComposerFocus}
+                onBlur={onComposerBlur}
                 onChange={(e) => setLocalInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
