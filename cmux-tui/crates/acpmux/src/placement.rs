@@ -84,7 +84,7 @@ pub fn auto_cloud_on() -> bool {
     matches!(user_settings::read(), Settings::Parsed(doc) if auto_cloud_in(&doc))
 }
 
-/// The Labs feature flag over all of AutoCloud (default off; `cmux_tui_util::user_settings`).
+/// Legacy Labs helpers retained for compatibility with older settings payloads and tests.
 pub use cmux_tui_util::user_settings::LABS_AUTO_CLOUD_KEY;
 
 /// Whether a parsed settings document turns the `labs.autoCloud` flag on (`true` only). Every
@@ -109,11 +109,9 @@ pub fn labs_auto_cloud_on() -> bool {
 /// What a request for AutoCloud gets while the `labs.autoCloud` flag is off.
 pub const LABS_AUTO_CLOUD_OFF: &str = "AutoCloud is not available yet (labs.autoCloud is off)";
 
-/// Whether a parsed settings document turns AutoCloud on (`true` only, never a truthy string),
-/// behind the `labs.autoCloud` flag ([`labs_auto_cloud_in`]).
+/// Whether a parsed settings document turns AutoCloud on (`true` only, never a truthy string).
 pub fn auto_cloud_in(doc: &Value) -> bool {
-    labs_auto_cloud_in(doc)
-        && crate::user_settings::value(doc, AUTO_CLOUD_KEY) == Some(Value::Bool(true))
+    crate::user_settings::value(doc, AUTO_CLOUD_KEY) == Some(Value::Bool(true))
 }
 
 use crate::host_drain_hold as hold;
