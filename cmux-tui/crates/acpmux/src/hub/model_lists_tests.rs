@@ -132,7 +132,7 @@ fn a_report_from_an_updated_binary_shows_its_own_levels() {
 #[test]
 fn an_updated_binary_s_resumed_report_replaces_the_kept_levels() {
     let lists = ModelLists::default();
-    let key = |len| CacheKey { program: "/bin/agy".into(), len, modified_ns: 1 };
+    let key = |len| CacheKey { program: "/bin/agy".into(), len, ..Default::default() };
     let put = |efforts, binary, replace| {
         lists.put_acp_with(
             "antigravity",
