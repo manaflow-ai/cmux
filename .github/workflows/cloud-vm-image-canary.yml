@@ -38,12 +38,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The public ci-infra/stable copy, with no key: a pull_request_target workflow passes no deploy key to the overlay.
   ci-infra-overlay:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-vm-image-canary
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   canary:
     needs: ci-infra-overlay
