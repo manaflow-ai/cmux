@@ -371,7 +371,7 @@ const fieldRests = (field: HTMLElement) =>
 for (const list of ["shipped", "anchored"] as const) {
   async function mount(name: string, parts: Parts, first: Props) {
     // Named both ways, so the case draws the list it says whichever one is the default.
-    dom.window.location.hash = list === "anchored" ? "#anchoredList=1" : "#anchoredList=0";
+    dom.window.location.hash = list === "anchored" ? "#tanstackVirtual=0&anchoredList=1" : "#anchoredList=0";
     const stack = makeStack(parts);
     const host = doc.createElement("div");
     doc.body.append(host);
@@ -991,6 +991,34 @@ for (const list of ["shipped", "anchored"] as const) {
         expect(chat.under()).toBe(0);
         expect(chat.gap()).toBeCloseTo(rest, 0);
       } finally {
+        await chat.unmount();
+      }
+    });
+
+    test("growth and observer catch-up do no transcript work until the next frame, using the latest target", async () => {
+      const chat = await mount("field-frame", { card: 88 }, { rows: history });
+      const plays = playsOnThread();
+      const field = chat.stack.field;
+      const bounds = field.getBoundingClientRect;
+      let reads = 0;
+      field.getBoundingClientRect = function () {
+        reads++;
+        return bounds.call(this);
+      };
+      try {
+        await act(async () => {
+          fieldGrows(field, 62);
+          fieldGrows(field, 84);
+          chat.stack.hear();
+          await Promise.resolve();
+          expect(reads).toBe(0);
+          expect(plays.list).toEqual([]);
+          await nextFrame();
+        });
+        expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 0px", "0 -44px"]]);
+      } finally {
+        field.getBoundingClientRect = bounds;
+        plays.stop();
         await chat.unmount();
       }
     });
