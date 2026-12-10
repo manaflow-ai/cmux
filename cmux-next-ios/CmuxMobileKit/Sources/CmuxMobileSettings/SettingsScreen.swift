@@ -203,6 +203,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 } header: {
                     Text("Advanced")
                 }
+                // Only in cmux INTERNAL, the team's own TestFlight build.
+                if InternalSettings.isAvailable { InternalSection() }
                 #if DEBUG
                 DeveloperSection(auth: auth, store: store, context: rowContext)
                 #endif

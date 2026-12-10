@@ -902,6 +902,13 @@ fn a_point_anchor_opens_at_the_point() {
         json!({"anchor": {"rect": {"x": 300, "y": 10, "width": 20, "height": 20}, "edge": "trailing", "gap": 2, "margin": 4}, "size": {"width": 240, "height": 300}, "flipped": true}),
     );
     assert_eq!(norm(&out), norm(&json!({"x": 80, "y": 32})));
+    assert_eq!(anchor::DEFAULT_GAP, placement::GAP);
+    assert_eq!(anchor::DEFAULT_GAP, 1.0);
+    let out = op(
+        "anchorCard",
+        json!({"anchor": {"rect": {"x": 600, "y": 500, "width": 20, "height": 20}, "edge": "trailing"}, "size": {"width": 240, "height": 300}, "visible": {"x": 0, "y": 0, "width": 1000, "height": 800}}),
+    );
+    assert_eq!(norm(&out), norm(&json!({"x": 380, "y": 199, "width": 240, "height": 300})));
     assert!(matches!(
         call("popup.anchorCard", &json!({"size": {"width": 1, "height": 1}})),
         Err(OpError::Invalid(_))
@@ -969,7 +976,7 @@ fn a_centered_popup_sits_centered_under_its_anchor() {
     let placed = place(pill, MENU, true, WIDE);
     assert_eq!(placed.side, Side::Below);
     assert_eq!(mid_x(placed.frame), mid_x(pill));
-    assert!(max_y(placed.frame) <= pill.y);
+    assert_eq!(max_y(placed.frame), pill.y - placement::GAP);
 }
 
 #[test]
@@ -1029,13 +1036,13 @@ fn a_control_anchored_frame_is_integral() {
         false,
         WIDE,
     );
-    assert_eq!(placed.frame, Rect::new(10.0, 446.0, 101.0, 51.0));
+    assert_eq!(placed.frame, Rect::new(10.0, 449.0, 101.0, 51.0));
     let out = op(
         "placement",
         json!({"anchor": {"x": 10.5, "y": 500.25, "width": 20, "height": 20}, "size": {"width": 100.4, "height": 50}, "screen": {"x": 0, "y": 0, "width": 1440, "height": 900}, "preferred": "above"}),
     );
     assert_eq!(out["side"], json!("above"));
-    assert_eq!(norm(&out["frame"]), norm(&json!({"x": 10, "y": 524, "width": 101, "height": 51})));
+    assert_eq!(norm(&out["frame"]), norm(&json!({"x": 10, "y": 521, "width": 101, "height": 51})));
 }
 
 // MARK: PointerMenuPlacementTests

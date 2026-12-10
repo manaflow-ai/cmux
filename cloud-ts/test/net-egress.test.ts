@@ -30,11 +30,35 @@ afterAll(() => {
 });
 
 test("where a tunnel may end: not link-local or metadata, loopback only when named outright", () => {
-  for (const ip of ["169.254.169.254", "169.254.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "fe80::1", "fd00:ec2::254", "fc00::1", "::", "ff02::1", "::ffff:169.254.169.254", "not-an-ip"]) {
+  for (const ip of [
+    "169.254.169.254",
+    "169.254.0.1",
+    "0.0.0.0",
+    "224.0.0.1",
+    "255.255.255.255",
+    "fe80::1",
+    "fec0::1",
+    "fd00:ec2::254",
+    "fc00::1",
+    "::",
+    "0:0:0:0:0:0:0:0",
+    "ff02::1",
+    "::ffff:169.254.169.254",
+    "::ffff:a9fe:a9fe",
+    "0:0:0:0:0:ffff:a9fe:a9fe",
+    "::ffff:0:a9fe:a9fe",
+    "64:ff9b::a9fe:a9fe",
+    "64:ff9b::7f00:1",
+    "64:ff9b:1::1",
+    "2002:a9fe:a9fe::1",
+    "2002:7f00:1::1",
+    "::169.254.169.254",
+    "not-an-ip",
+  ]) {
     expect([ip, egressAllowed(ip, true)]).toEqual([ip, false]);
   }
   for (const ip of ["93.184.216.34", "10.0.0.5", "192.168.1.9", "2606:4700::1111"]) expect([ip, egressAllowed(ip, false)]).toEqual([ip, true]);
-  for (const ip of ["127.0.0.1", "127.9.9.9", "::1", "::ffff:127.0.0.1"]) {
+  for (const ip of ["127.0.0.1", "127.9.9.9", "::1", "0::1", "0:0:0:0:0:0:0:1", "::ffff:127.0.0.1", "::ffff:7f00:1", "0:0:0:0:0:ffff:7f00:0001"]) {
     expect([ip, egressAllowed(ip, true)]).toEqual([ip, true]);
     expect([ip, egressAllowed(ip, false)]).toEqual([ip, false]);
   }
@@ -63,8 +87,12 @@ test("the machine resolves the name itself and connects to the address it checke
   expect(await tunnelTarget("mixed.test", resolve({ "mixed.test": ["169.254.169.254", "93.184.216.34"] }))).toBe("93.184.216.34");
   // DNS rebinding: a public name that answers with this machine's loopback, or the metadata address.
   await expect(tunnelTarget("rebind.test", resolve({ "rebind.test": ["127.0.0.1"] }))).rejects.toThrow("tunnels do not go to rebind.test");
+  await expect(tunnelTarget("rebind-v6.test", resolve({ "rebind-v6.test": ["0::1"] }))).rejects.toThrow("tunnels do not go to rebind-v6.test");
+  await expect(tunnelTarget("rebind-hex.test", resolve({ "rebind-hex.test": ["::ffff:7f00:1"] }))).rejects.toThrow("tunnels do not go to rebind-hex.test");
   await expect(tunnelTarget("meta.test", resolve({ "meta.test": ["169.254.169.254"] }))).rejects.toThrow("tunnels do not go to meta.test");
+  await expect(tunnelTarget("meta-hex.test", resolve({ "meta-hex.test": ["::ffff:a9fe:a9fe"] }))).rejects.toThrow("tunnels do not go to meta-hex.test");
   await expect(tunnelTarget("169.254.169.254")).rejects.toThrow("tunnels do not go to 169.254.169.254");
+  await expect(tunnelTarget("[::ffff:a9fe:a9fe]")).rejects.toThrow("tunnels do not go to ::ffff:a9fe:a9fe");
   await expect(tunnelTarget("fd00:ec2::254")).rejects.toThrow("tunnels do not go to");
   await expect(tunnelTarget("nope.test", resolve({}))).rejects.toThrow("ENOTFOUND nope.test");
   await expect(tunnelTarget("a b")).rejects.toThrow("bad host");

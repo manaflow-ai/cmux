@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { folderHome, folderHomeParts } from "@cloud-ts/protocol/ext/folder";
+import { FOLDER_NS, type FolderProjection, type MachineFolderProjectRequest, folderHome, folderHomeParts } from "@cloud-ts/protocol/ext/folder";
 import { chatFolderPath } from "../apps/machine/src/ext/home-path.ts";
 import { ProjectionSource } from "../packages/client/src/projection.ts";
+import { foldersFeature } from "../server/control/src/features/folders.ts";
+import { BunSql } from "../server/control/src/sql.ts";
 import { tmp } from "./repo-fixture.ts";
 import { removeDir } from "./tmp.ts";
 
@@ -66,5 +68,62 @@ test("the machine makes the chat's folder at its path from home when that path i
     expect(at("s_7", ".ssh", "ssh")).toBe(join(chatsDir, "folders", "s_7", "ssh"));
   } finally {
     removeDir(home);
+  }
+});
+
+test("POST /v1/folders/:id keeps a valid projection home path and drops an invalid one", async () => {
+  const dir = tmp("cloud-ts-folder-route-home-");
+  const sql = new BunSql(join(dir, "db.sqlite"));
+  const sent: MachineFolderProjectRequest[] = [];
+  const appended: unknown[] = [];
+  const f = foldersFeature();
+  const ctx = {
+    sql,
+    control: {
+      append: (_tid: string, ev: unknown) => appended.push(ev),
+      updateThread: () => {},
+      machineToken: () => "tok",
+    },
+    requestMachine: async (_mid: string, ns: string, type: string, body: unknown) => {
+      if (ns === FOLDER_NS && type === "project") sent.push(body as MachineFolderProjectRequest);
+      return { cwd: "/home/cmux/manaflow/site", ms: 1, transport: "nfs4" };
+    },
+  };
+  f.init!(ctx as never);
+  const put = f.routes!(ctx as never)["POST /v1/folders/:id"]!;
+  const callPut = async (id: string, projection: FolderProjection) => {
+    const req = Object.assign(
+      new Request(`http://localhost/v1/folders/${id}`, { method: "POST", body: JSON.stringify({ projection }) }),
+      { params: { id } },
+    );
+    const res = await (put as (req: Request, rc: unknown) => Promise<Response>)(req, { principal: { userId: "u_1" }, url: new URL(req.url) });
+    expect(res.status).toBe(200);
+  };
+  const runBefore = async (id: string, name: string) => {
+    await f.beforeSessionStart!(
+      {
+        thread: { id: `th_${id}`, sessionId: `s_${id}`, createdBy: "u_1" } as never,
+        machine: { id: "m_1" } as never,
+        req: { folder: { id, name, projected: true } } as never,
+      },
+      ctx as never,
+    );
+  };
+  try {
+    await callPut("fd_good1234", { v: 1, name: "site", home: "manaflow/site", root: { n: "", t: "d", m: 0o755, s: 0, mt: 1 }, fold: true });
+    await runBefore("fd_good1234", "site");
+    expect(sent.at(-1)?.projection.home).toBe("manaflow/site");
+    expect(sent.at(-1)?.projection.fold).toBe(true);
+
+    await callPut("fd_bad12345", { v: 1, name: "etc", home: "../etc", root: { n: "", t: "d", m: 0o755, s: 0, mt: 1 } });
+    await runBefore("fd_bad12345", "etc");
+    expect(sent.at(-1)?.projection.home).toBeUndefined();
+
+    await callPut("fd_dot12345", { v: 1, name: "ssh", home: ".ssh/keys", root: { n: "", t: "d", m: 0o755, s: 0, mt: 1 } });
+    await runBefore("fd_dot12345", "ssh");
+    expect(sent.at(-1)?.projection.home).toBeUndefined();
+  } finally {
+    sql.db.close();
+    removeDir(dir);
   }
 });

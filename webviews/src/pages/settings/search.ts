@@ -3,14 +3,21 @@
 // exact words, camelCase/dot-key tokens, semantic synonyms, and a 1-edit typo fallback when exact
 // matching finds nothing) so short queries never spam unrelated mid-word substrings ("tes" never
 // matches "updates" or "latest").
-import { cloudV1Only } from "./cloudBackendGates";
 import { categoryById, homes, shownSidebarSections, type Category, type CategoryGroup } from "./categories";
 import { CLOUD_MODELS_FOCUS } from "./router";
 import { valueText } from "./format";
 import type { DevicesJoinState } from "./ops";
 import { rowsByKey, type SchemaRow } from "./schema";
 import { providerCatalog, providerName } from "./providerCatalog";
-import { PHASE1_LAYOUT, PHASE1_PAGES, PHASE1_SUMMARIES, PHASE1_TITLES } from "./phase1Overhaul";
+import {
+  isPhase1CustomRowKey,
+  PHASE1_LAYOUT,
+  PHASE1_PAGES,
+  PHASE1_SUMMARIES,
+  PHASE1_TITLES,
+  phase1CustomRowSection,
+  type Phase1CustomRowKey,
+} from "./phase1Overhaul";
 import { ROW_LEVELS } from "./rowLevelsData";
 import { english, locale, t, text } from "./strings";
 
@@ -58,9 +65,8 @@ function visibleSearchCategories(devBuild: boolean): Category[] {
 // Rows the page never lists: appearance.themeEdits is the theme pickers' "(custom)" themes and
 // appearance.favoriteThemes their stars.
 const UNLISTED = new Set(["appearance.themeEdits", "appearance.favoriteThemes"]);
-/** A row search never offers: one the page never lists, or one only the first Cloud read, which the page no
- * longer draws (cloudBackendGates.ts): its result opened Settings > Cloud on a row that is not there. */
-const unlisted = (key: string) => UNLISTED.has(key) || cloudV1Only(key);
+/** A row search never offers: one the page never lists. */
+const unlisted = (key: string) => UNLISTED.has(key);
 
 /** Maps every visible schema row key to the sidebar category and group that actually renders it. */
 const visibleSectionByKey = new Map<string, string>();
@@ -135,8 +141,6 @@ function visibleSearchCandidates(devBuild: boolean) {
 function visibilityBoost(row: SchemaRow): number {
   const section = visibleSectionByKey.get(row.key) ?? homes.get(row.key)?.category;
   if (section && PHASE1_LAYOUT.pages[section]) return 120;
-  const level = ROW_LEVELS.levels[row.key];
-  if (level === "more") return 40;
   return 100;
 }
 
@@ -550,9 +554,45 @@ const JOIN_CONSENT = "devices.join.";
 /** The focus key of a join consent switch (`devices.join.control`). */
 export const joinConsentKey = (surface: string) => `${JOIN_CONSENT}${surface}`;
 
+const CUSTOM_ROW_KEYWORDS: Readonly<Record<Phase1CustomRowKey, readonly string[]>> = {
+  "keyboard.shortcuts": [
+    "shortcuts",
+    "keyboard shortcuts",
+    "open keyboard shortcuts",
+    "keybindings",
+    "hotkeys",
+    "bindings",
+    "remap",
+    "customize",
+  ],
+  "general.storage": ["storage", "disk", "cache", "worktrees", "archived workspaces"],
+  "general.resetAll": ["reset", "factory defaults", "restore defaults"],
+  "updates.changelog": ["changelog", "release notes", "what's new"],
+};
+
+const PHASE1_CUSTOM_PLACES: readonly PagePlace[] = Object.entries(PHASE1_LAYOUT.pages).flatMap(([category, page]) =>
+  page.sections.flatMap((section) =>
+    section.rows
+      .filter((row) => isPhase1CustomRowKey(row.key))
+      .map((row) => ({
+        key: row.key,
+        category,
+        title: row.title,
+        help: row.summary,
+        keywords: [...CUSTOM_ROW_KEYWORDS[row.key as Phase1CustomRowKey]],
+      })),
+  ),
+);
+
+/** Curated custom action rows (e.g. Keyboard > Keyboard shortcuts) indexed alongside schema rows. */
+export function phase1CustomPlaces(): readonly PagePlace[] {
+  return PHASE1_CUSTOM_PLACES;
+}
+
 /** The category a page place's key opens on; null for a key that names none. */
 export function placeCategory(key: string): string | null {
-  return key.startsWith(JOIN_CONSENT) ? "devices" : null;
+  if (key.startsWith(JOIN_CONSENT)) return "devices";
+  return phase1CustomRowSection(key);
 }
 
 /** The join consent switches as search places; none while this Mac shows no join group. */

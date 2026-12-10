@@ -379,11 +379,9 @@ jobs:
     # Detector: tests/test_cmux_machine_channel_no_run_cancel.py.
     # This run's build (NO_SELF_WAITER), the merged PR head's (PR_HEAD_FAST_LANE) or the twin's; a pull request run points nothing.
     if: ${{ !cancelled() && github.event_name == 'push' && (needs.build-x86_64.result == 'success' || needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_x86_64_from != '') }}
-    # A pool runner, never Freestyle: `cmux-has-netem` is on every pool VM and on no fsr-* VM (docs/ci/cmux-next-workflow-notes.md
-    # note-206). Run 46098698250 (139abf15, 2026-11-28): on fsr-1795834231-bc4fc1 this job took 7 min of the merge's 25,
-    # checkout 103 s (77,525 files) and the 315 MB artifact 202 s (about 1.5 MB/s); point-linux on cmux-runner-pool-e4a-0261-2
-    # checked out in 13 s and downloaded both 315 MB and 321 MB artifacts in 7 s.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && fromJSON('["cmux-need-secret-nightly","cmux-has-netem"]') || fromJSON('["cmux-linux","cmux-has-netem"]') }} # owned-only: needs cmux-has-netem, an owned-only label
+    # Owned-only (uses artifacts environment and R2/OTA signing secrets); neither Docker nor tc netem is needed, so
+    # cmux-has-netem is no longer required.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-need-secret-nightly' || 'cmux-linux' }} # owned-only: uses artifacts environment and R2/OTA signing secrets
     timeout-minutes: 10
     outputs:
       # The commit it pointed (TWIN_NO_WAITER: maybe a newer twin of this one); request-image-roll rolls it.
@@ -433,6 +431,9 @@ jobs:
           # this run's own artifacts through the runtime artifact service, as before cmux#56753.
           github-token: ${{ (needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_x86_64_from != '') && steps.app.outputs.token || '' }}
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
       # The x86_64 machines' half: a set of two claims under its own name (cmux-machine-linux-bytes.sh).
       - name: Upload the Linux binaries and point the channel
         id: point
@@ -442,6 +443,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           # RFD 0224 phase 3, staged rollout: unset (the default), no rollout field is signed and every machine
           # takes the build, as before. Set, the build starts at this share or its predecessor's (first-pct).
           CLOUD_MACHINE_FIRST_PCT: ${{ vars.CLOUD_MACHINE_FIRST_PCT }}
@@ -485,7 +488,7 @@ jobs:
     needs: [plan, build-x86_64, build-aarch64, point-x86_64]
     # No group per ref (NO_RUN_CANCEL, see point-x86_64): the point script's compare-and-swap keeps writers apart.
     if: ${{ !cancelled() && github.event_name == 'push' && ((needs.build-x86_64.result == 'success' && needs.build-aarch64.result == 'success') || needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_linux_from != '') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && fromJSON('["cmux-need-secret-nightly","cmux-has-netem"]') || fromJSON('["cmux-linux","cmux-has-netem"]') }}  # a pool runner, as point-x86_64 # owned-only: needs cmux-has-netem, an owned-only label
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-need-secret-nightly' || 'cmux-linux' }} # owned-only: uses artifacts environment and R2/OTA signing secrets
     timeout-minutes: 10
     outputs:
       # The commit it pointed (TWIN_NO_WAITER: maybe a newer twin of this one); the image roll rolls it.
@@ -535,6 +538,9 @@ jobs:
           # this run's own artifacts through the runtime artifact service, as before cmux#56753.
           github-token: ${{ (needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_linux_from != '') && steps.app.outputs.token || '' }}
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Upload the Linux binaries and point the channel
         id: point
         env:
@@ -543,6 +549,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           # Staged rollout (RFD 0224 phase 3), as point-x86_64: unset, no rollout field. Set, this commit keeps the
           # share point-x86_64 signed (first-pct: the same commit's own share), so adding aarch64 never narrows it.
           CLOUD_MACHINE_FIRST_PCT: ${{ vars.CLOUD_MACHINE_FIRST_PCT }}
@@ -666,3 +674,4 @@ jobs:
       CF_R2_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
       CF_R2_ACCOUNT_ID: ${{ secrets.CF_R2_ACCOUNT_ID }}
       CMUX_WEB_OTA_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+      CMUX_WEB_OTA_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}

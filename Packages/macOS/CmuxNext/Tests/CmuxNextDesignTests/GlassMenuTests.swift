@@ -12,6 +12,8 @@ import Testing
         menu.addItem(withTitle: "Settings…", action: nil, keyEquivalent: ",")
         let hidden = menu.addItem(withTitle: "Hidden", action: nil, keyEquivalent: "")
         hidden.isHidden = true
+        let alternate = menu.addItem(withTitle: "Alternate", action: nil, keyEquivalent: "")
+        alternate.isAlternate = true
         menu.addItem(.separator())
         menu.addItem(.separator())
         let custom = menu.addItem(withTitle: "Header", action: nil, keyEquivalent: "")
@@ -139,6 +141,29 @@ import Testing
         CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue) {}
         _ = CFRunLoopRunInMode(.defaultMode, 0, false)
         #expect(target.ran == ["Settings…", "Team"])
+    }
+
+    @Test func nonInteractiveHeaderRowKeepsPrimaryInkAndSkipsHover() throws {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let header = NSMenuItem(title: "Default", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        if #available(macOS 14.4, *) { header.subtitle = "Default for all workspaces" }
+        menu.addItem(header)
+        menu.addItem(.separator())
+        let action = NSMenuItem(title: "Work", action: #selector(GlassMenuActionTarget.run(_:)), keyEquivalent: "")
+        menu.addItem(action)
+
+        let list = GlassMenuListView()
+        list.load(GlassMenuRow.rows(of: menu))
+        let headerRow = try #require(list.view(at: 0) as? PopupRowView)
+        #expect(!headerRow.isInteractive)
+        #expect(headerRow.titleLabel.ink == .primary)
+        #expect(headerRow.accessibilityRole() == .staticText)
+        let workRow = try #require(list.view(at: 2) as? PopupRowView)
+        #expect(workRow.isInteractive)
+        list.highlightFirst()
+        #expect(list.highlightedIndex == 2, "arrow/initial highlight skips the non-interactive header")
     }
 }
 

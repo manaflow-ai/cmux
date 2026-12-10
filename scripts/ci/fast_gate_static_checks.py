@@ -16,7 +16,7 @@ Leo, 2026-11-25, ask-b2be76fec0: find "the most genuinely compile/build break ca
 take about 2 minutes on the base tier's runner. The checks job itself is unchanged and still judges every tier.
 Crash safety is not here: its step in the checks job is a batch cadence ratchet that skips ordinary PRs on purpose.
 
-Usage: fast_gate_static_checks.py [--repo DIR] [--base REV] [--head REV] [--changed FILE] [--list]
+Usage: fast_gate_static_checks.py [--repo DIR] [--base REV] [--head REV] [--changed FILE] [--list | --route]
 """
 from __future__ import annotations
 
@@ -244,13 +244,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", default="HEAD^1")
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--changed", help="a file of changed paths, one a line (default: git diff BASE HEAD)")
-    ap.add_argument("--list", action="store_true", help="print the guards the change selects and exit")
+    output = ap.add_mutually_exclusive_group()
+    output.add_argument("--list", action="store_true", help="print the guards the change selects and exit")
+    output.add_argument("--route", action="store_true", help="print true if the change selects any guards, else false")
     ap.add_argument("--summary", help="append a markdown table here (GITHUB_STEP_SUMMARY)")
     args = ap.parse_args(argv)
     repo = Path(args.repo).resolve()
     changed = (Path(args.changed).read_text().splitlines() if args.changed
                else changed_files(repo, args.base, args.head))
     guards = selected(changed)
+    if args.route:
+        print("true" if guards else "false")
+        return 0
     if args.list or not guards:
         for name, _, _ in guards:
             print(name)

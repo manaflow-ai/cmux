@@ -161,7 +161,9 @@ public final class AgentPageDrawnParking: NSView {
         view.autoresizingMask = fills ? [.width, .height] : []
         if view.frame != frame { view.frame = frame }
         if case .hidden(let picture?) = back {
-            cover.showLaunchImage(picture, limit: .seconds(3))
+            // A picture of a page under the view's own bar goes where the page is, not at the area's top.
+            let top = host.isFlipped ? frame.minY - host.bounds.minY : host.bounds.maxY - frame.maxY
+            cover.showLaunchImage(picture, at: view.drawnPictureArea?.offsetBy(dx: frame.minX - host.bounds.minX, dy: top), limit: .seconds(3))
             view.standOverDrawnPicture()
             cover.onLaunchImageCleared = { [weak view] in view?.drawnPictureWent() }
             view.afterDrawnFrame { [weak cover] in
@@ -216,33 +218,32 @@ public final class AgentPageDrawnParking: NSView {
 }
 
 extension AgentPaneView: DrawnParkable {
-    /// In a window, not hidden, and not waiting drawn off screen (``AgentPageDrawnParking``): what a person can see.
     public var isShownToPerson: Bool { window != nil && !isHiddenOrHasHiddenAncestor && page?.isDrawnAway != true }
-
-    /// A chat (no New Tab page) in Chromium that drew, with no crash notice and no dictation running.
-    public var keepsDrawnNow: Bool {
-        pageDrawsOverCovers && page?.showsChromium == true && model.hasPainted && model.newTab == nil
-            && !showsCrashNotice && dictation.phase.isStartable
-    }
-
+    public var keepsDrawnNow: Bool { pageDrawsOverCovers && page?.showsChromium == true && model.hasPainted && model.newTab == nil && !showsCrashNotice && dictation.phase.isStartable }
     public func parkedAway() { wentAwayDrawn() }
     public func parkedBack() { cameBackDrawn() }
     public func placeAfterDrawnPark() { placeMovedChromiumPage() }
     public func shownAfterDrawnPark() {}
-    public func drawnPicture() async -> NSImage? { await pageImage() }
+    public func drawnPicture() async -> NSImage? { await pageImage(for: .parked) }
     public func standOverDrawnPicture() {
         standOverPicture()
         guard pageDrawsOverCovers, page?.showsChromium == true else { return }
         placeMovedChromiumPage(requiringFrame: true); holdsPageAway = true
         pageContent.frame = heldPageFrame(of: topBar.pageFrame(in: bounds)); page?.chromiumWindowMoved()
     }
-    public func drawnPictureWent() { pictureBelowWent() }
+    public func drawnPictureWent() {
+        pictureBelowWent()
+        guard holdsPageAway, !drawsUnseenForHold, !documentCover.heldPageAway, chromiumMoveWait == nil,
+              model.hasPainted || (model.newTab != nil && model.hasBootPainted) else { return }
+        pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false; chromiumMove = nil; applyNativeRects(); page?.chromiumWindowMoved(); movedPageShown()
+    }
     public func afterDrawnFrame(_ run: @escaping @MainActor () -> Void) { if !whenMovedPageShows(run) { redraw.afterNextFrame(run) } }
     func wentAwayDrawn() {
-        dictation.handle(.stop); popupHostStorage?.dismiss(); page?.setDrawnAway(true)
-        transportPacer?.visibilityChanged(); toastAvoidanceMoved()
+        chromiumMoveWait?.deadline.cancel(); chromiumMoveWait = nil; chromiumMove = nil; movedPageWaiters = []
+        if holdsPageAway, !drawsUnseenForHold, !documentCover.heldPageAway { pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false }
+        dictation.handle(.stop); popupHostStorage?.dismiss(); model.modalHost.dismissActiveConfirmation(); page?.setDrawnAway(true); transportPacer?.visibilityChanged(); toastAvoidanceMoved()
         if let page { PageWebView.syncChromiumVisibility(in: page) }
-        page?.chromiumWindowMoved() // A Chromium page's window follows its view only when told.
+        page?.chromiumWindowMoved()
     }
     func cameBackDrawn() { page?.setDrawnAway(false); transportPacer?.visibilityChanged(); toastAvoidanceMoved() }
 }

@@ -100,6 +100,9 @@ if [[ "\$url" == https://gh-events.cmux.com/compile-checks/v1/* ]]; then
   printf 200; exit 0
 fi
 path="\${url#https://files.cmux.com/cmux-tui/}"; path="\${path%%\?*}"
+if [[ -n "\$CDN_PROBE_LOG" && "\$path" != "\$url" ]]; then
+  printf '%s\n' "\$path" >> "\$CDN_PROBE_LOG"
+fi
 # A -w read of a path listed in $cdn/TRUNC transfers, reports its status, then
 # fails (curl exit 18, a truncated transfer).
 if [[ "\$path" != "\$url" && -n "\$fmt" ]] && grep -qxF "\$path" "$cdn/TRUNC" 2>/dev/null; then
@@ -697,7 +700,8 @@ git_q -C "$src" checkout -q --detach "$head"
 # the tick walks first-parent commits newest first and promotes the newest one whose own golden compile
 # finished green. On 2026-12-05 only one compile per burst runs (one running, one waiting per group), so the
 # tip and most commits have no status or a pending one; a red or unfinished tip passes to the newest older
-# commit that compiled, and never holds the feed by itself.
+# commit that compiled, and never holds the feed by itself. That wait is NIGHTLY_NEXT_GOLDEN_WAIT=1 since RFD 0217
+# (2026-12-08); by default only a red verdict holds a commit back (the cases after this block).
 git_q -C "$src" checkout -q -b golden "$head"
 mkdir -p "$src/.github/workflows"; echo "name: nightly golden compile" > "$src/.github/workflows/nightly-golden-compile.yml"
 git_q -C "$src" add -A; git_q -C "$src" commit -m "golden compile workflow"
@@ -713,7 +717,7 @@ echo "pending Release compile running" > "$TMP/gh-golden-$golden_pending"
 run_id=60
 for c in "$golden_pending" "$golden_red"; do
   git_q -C "$src" checkout -q --detach "$c"
-  RUN_ID=$run_id request --sha "$c" --release-compile-green
+  NIGHTLY_NEXT_GOLDEN_WAIT=1 RUN_ID=$run_id request --sha "$c" --release-compile-green
   [[ "$status" == 0 ]] && ! dispatched "$c" \
     || fail "a commit whose golden compile is not green must not be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
   grep -q "not promoting ${c:0:12}: .*golden" < <(printf '%s\n' "$out") || fail "the refusal must name the golden compile:" "$out"
@@ -728,9 +732,21 @@ git_q -C "$src" checkout -q golden
 echo golden-c > "$src/golden-c.txt"; git_q -C "$src" add -A; git_q -C "$src" commit -m "golden: never compiled"
 golden_none=$(git -C "$src" rev-parse HEAD); publish "$golden_none"
 git_q -C "$src" checkout -q --detach "$golden_none"
-RUN_ID=$((run_id + 1)) request --sha "$golden_none" --release-compile-green
+NIGHTLY_NEXT_GOLDEN_WAIT=1 RUN_ID=$((run_id + 1)) request --sha "$golden_none" --release-compile-green
 [[ "$status" == 0 ]] && ! dispatched "$golden_none" \
   || fail "a commit with no golden compile must not be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+# RFD 0217, the default: a red golden verdict still holds a commit back, but one still compiling or never compiled
+# is promoted at once (its nightly's own Release compile is the compile check; a red one publishes nothing).
+git_q -C "$src" checkout -q --detach "$golden_red"
+RUN_ID=$((run_id + 2)) request --sha "$golden_red" --release-compile-green
+[[ "$status" == 0 ]] && ! dispatched "$golden_red" \
+  || fail "a commit whose golden compile is red must not be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+for c in "$golden_pending" "$golden_none"; do
+  git_q -C "$src" checkout -q --detach "$c"
+  RUN_ID=$((run_id + 3)) request --sha "$c" --release-compile-green
+  [[ "$status" == 0 ]] && dispatched "$c" \
+    || fail "a commit whose golden compile has not finished must be promoted without waiting (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+done
 git_q -C "$src" checkout -q --detach "$head"
 
 # A tree published before its daemon tests ended (source.json daemonTests
@@ -1179,6 +1195,30 @@ RUN_ID=140 request --tree-ready "$older"
 [[ "$status" == 0 ]] && ! dispatched "$older" \
   || fail "a commit with only an older matching published tree must not be promoted:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "not promoting ${older:0:12}: the nightly cannot resolve" < <(printf '%s\n' "$out") || fail "the skip must say why:" "$out"
+# The fallback requests this exact commit. A red golden verdict must
+# leave the older tree unprobed while still letting the tip backfill its own.
+mkdir -p "$src/.github/workflows"
+echo "name: nightly golden compile" > "$src/.github/workflows/nightly-golden-compile.yml"
+git_q -C "$src" add -A; git_q -C "$src" commit -m "require golden compile for fallback"
+golden_fallback=$(git -C "$src" rev-parse HEAD)
+branch "$golden_fallback"
+echo "failure Release compile failed" > "$TMP/gh-golden-$golden_fallback"
+echo 0 > "$TMP/gh-runs"
+CDN_PROBE_LOG="$TMP/fallback-probes" NIGHTLY_NEXT_TREE_FALLBACK_MINUTES=0 RUN_ID=142 request --tree-ready "$golden_fallback"
+[[ "$status" == 0 ]] && ! dispatched "$golden_fallback" && backfilled \
+  || fail "a tip with a red golden compile must still backfill its own missing tree:" "$out" "$(cat "$TMP/gh.log")"
+! grep -Fxq "tree/$olderkey/$bin.sha256" "$TMP/fallback-probes" \
+  || fail "an ineligible fallback candidate must make zero requests for the older tree:" "$out"
+echo "success Release compile passed" > "$TMP/gh-golden-$golden_fallback"
+: > "$TMP/fallback-probes"
+CDN_PROBE_LOG="$TMP/fallback-probes" NIGHTLY_NEXT_TREE_FALLBACK_MINUTES=0 RUN_ID=143 request --tree-ready "$golden_fallback"
+[[ "$status" == 0 ]] && dispatched "$golden_fallback" \
+  || fail "a green fallback candidate must still promote using the older tree:" "$out" "$(cat "$TMP/gh.log")"
+grep -Fxq "tree/$olderkey/$bin.sha256" "$TMP/fallback-probes" \
+  || fail "the eligible fallback candidate must probe the older tree:" "$out"
+rm -f "$TMP/gh-runs"
+git_q -C "$src" checkout -q --detach "$older"
+branch "$older"
 # The helper answers the nightly's resolver the same way: the tip is the build commit, the tree is the older one.
 helper=$(cd "$src" && PATH="$TMP/bin:$PATH" bash scripts/cmux-next/older-tree-for-tip.sh 2>/dev/null)
 grep -qx "source_commit=$older" < <(printf '%s\n' "$helper") && grep -qx "key=$olderkey" < <(printf '%s\n' "$helper") && grep -qx "commit=$olderbase" < <(printf '%s\n' "$helper") \

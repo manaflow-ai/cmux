@@ -216,7 +216,7 @@ done
 # 11d. GIANT_LOCK_ROOM: at 64 GiB or more, by memory.max or by MemAvailable alone (103 GiB, no memory.max), the
 # requested lock is skipped and the wrapper stays the caller's.
 for case in "64 500" "max 103"; do
-  read -r mm avail <<<"$case"
+  read -r mm avail < <(printf '%s\n' "$case")
   if [[ $mm == max ]]; then echo max; else echo $((mm * 1073741824)); fi > "$tmp/cg/ci.slice/r2.service/memory.max"
   echo max > "$tmp/cg/ci.slice/memory.max"
   meminfo 124 "$avail"

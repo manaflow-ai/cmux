@@ -40,6 +40,61 @@ import Testing
         #expect(ContinuousClock.now - started < .seconds(10))
         await client.close()
     }
+
+    /// Review of cmux#76945: a busy Mac sends tree deltas (a spinner's title) several times a second
+    /// on the list's channel. Those are events, not the reply: a `list-workspaces` reply that never
+    /// comes still fails at the stall, and the channel's reply progress does not move.
+    @Test(.timeLimit(.minutes(1))) func eventsDoNotKeepAReplyThatNeverComesAlive() async throws {
+        let channel = ManualDaemonChannel()
+        let client = DaemonClient(channel: channel, orderedEvents: true)
+        let started = ContinuousClock.now
+        let request = Task {
+            try await client.requestReceiving("list-workspaces", params: [:], stall: .milliseconds(300), ceiling: .seconds(20))
+        }
+        _ = try await channel.waitForRequest("list-workspaces")
+        let events = Task {
+            while !Task.isCancelled {
+                channel.push(Data(#"{"event":"tree","delta":{"surface":1,"title":"⠋ thinking"}}"#.utf8) + Data([0x0A]))
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        defer { events.cancel() }
+        do {
+            _ = try await request.value
+            Issue.record("a reply that never came succeeded")
+        } catch let error as LinkError {
+            #expect(error.code == DaemonClient.replyTimeout)
+        }
+        #expect(ContinuousClock.now - started < .seconds(5), "events kept a reply that never came waiting")
+        #expect(await client.replyBytes == 0)
+        await client.close()
+    }
+
+    /// A reply whose first bytes do not name its request (the daemon may put `data` first) still
+    /// counts as progress once it is longer than any event, and outlives the stall.
+    @Test(.timeLimit(.minutes(1))) func aLargeReplyWithItsIdLastOutlivesTheStall() async throws {
+        let channel = ManualDaemonChannel()
+        let client = DaemonClient(channel: channel, orderedEvents: true)
+        let request = Task {
+            try await client.requestReceiving("list-workspaces", params: [:], stall: .seconds(1), ceiling: .seconds(20))
+        }
+        let id = try await channel.waitForRequest("list-workspaces")
+        let rows = String(repeating: #"{"name":"workspace"},"#, count: DaemonClient.eventSizeBound / 10)
+        let line = Data(#"{"data":{"workspaces":[\#(rows){}]},"id":"\#(id)","ok":true}"#.utf8) + Data([0x0A])
+        // The first chunk is past the event bound; then thirty more 50 ms apart: 1.5 s in all, past the
+        // 1 s stall, while no gap comes near it (a loaded runner has 20x room).
+        let first = DaemonClient.eventSizeBound + 1
+        channel.push(line.prefix(first))
+        let chunk = (line.count - first) / 30 + 1
+        for start in stride(from: first, to: line.count, by: chunk) {
+            try await Task.sleep(for: .milliseconds(50))
+            channel.push(line.subdata(in: start..<min(start + chunk, line.count)))
+        }
+        let reply = try await request.value
+        #expect(reply.data == line.dropLast())
+        #expect(await client.replyBytes == UInt64(line.count))
+        await client.close()
+    }
 }
 
 /// A daemon channel the test answers by hand: it records each request's id by command.

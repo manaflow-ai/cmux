@@ -30,6 +30,9 @@ struct WorkspaceTabPage: View {
             ScreenSharingTabPage(source: source, context: context)
         } else if let tab = source.entry(tabID)?.tab, let workspace = source.listedWorkspace {
             page(tab, workspace)
+                // A chat on a page the person does not look at now (a neighbour page, the tab grid,
+                // a swipe or a menu over it) is not being read (`AgentChatStore.reading`).
+                .environment(\.chatPageAway, !(context.isActivePage && context.isInteractive))
                 .onAppear {
                     source.remember(context.safeAreaInsets, pageSize: context.pageSize)
                     source.pageAppeared(tabID)

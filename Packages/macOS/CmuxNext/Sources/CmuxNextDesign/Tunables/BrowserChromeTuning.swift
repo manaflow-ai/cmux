@@ -12,7 +12,7 @@ public import CoreGraphics
 /// Only the built-in densities with browser rows are tunable; a custom density keeps the defaults.
 ///
 /// ```swift
-/// let square = BrowserChromeTuning.value(.closeSize) // 14 at Default, unless tuned
+/// let square = BrowserChromeTuning.value(.closeSize) // 20 at Default, unless tuned
 /// ```
 public nonisolated struct BrowserChromeTuning {
     public nonisolated init() {}
@@ -61,22 +61,27 @@ public nonisolated struct BrowserChromeTuning {
         defaultValue(metric, tokens: Metrics.tokens, row: Metrics.tabHeight)
     }
 
-    /// `metric`'s default at `tokens`: Helium's share of `row` (the density's `browserRowHeight` when nil), or the
-    /// density's own token for the row and the gap.
-    static func defaultValue(_ metric: BrowserChromeMetric, tokens: DensityTokens, row: CGFloat?) -> CGFloat {
+    /// `metric`'s default at `tokens`: the workspace-row-matched close button metrics (``Metrics/rowControlSize(rowHeight:)``,
+    /// ``Metrics/rowCloseGlyphSide(tokens:rowHeight:)``, ``Metrics/buttonCornerRadius(proportionalTo:)``,
+    /// ``Metrics/rowCloseTrailingInset(rowHeight:)``), or the density's own token for the row, gap and omnibar.
+    @MainActor static func defaultValue(_ metric: BrowserChromeMetric, tokens: DensityTokens, row: CGFloat?) -> CGFloat {
         let row = row ?? tokens.tokens["browserRowHeight"].map { CGFloat($0) } ?? 28
         let chromeColumn = (tokens.tokens["omnibarChromeColumn"] ?? 0) > 0
-        // A density's own value (the Density Playground's tab close button tokens) wins over Helium's share.
+        // A density's own value (the Density Playground's tab close button tokens) wins over the derived default.
         if let key = metric.densityKey, let exact = tokens.tokens[key] { return CGFloat(exact) }
         switch metric {
         case .rowHeight, .rowGap: return metric.token.flatMap { tokens.tokens[$0] }.map { CGFloat($0) } ?? 0
-        // Helium's x in points, not a share of the row (Lawrence 2026-11-28: "size and icon size etc must perfectly match
-        // helium"): its Default density's on a tab under 32 pt, its Spacious density's from 32 pt (``HeliumClose``).
-        case .closeSize: return HeliumClose.slot
-        case .closeCorner: return HeliumClose.corner
-        case .closeInk: return HeliumClose.ink
-        case .closeTrailing: return HeliumClose.trailing(row: row)
-        case .closeHoverOpacity: return 16 // tab_close_button.cc's highlight opacity, at every density
+        // Match the sidebar workspace row's close button (`SidebarIconButton.rowClose`): square box `2/3` of the row,
+        // proportional continuous corner, icon-pack glyph at the row symbol size, and even trailing inset.
+        case .closeSize: return Metrics.rowControlSize(rowHeight: row)
+        case .closeCorner:
+            let side = override(.closeSize, tokens: tokens)
+                ?? tokens.tokens["tabCloseSize"].map { CGFloat($0) }
+                ?? Metrics.rowControlSize(rowHeight: row)
+            return Metrics.rowCloseCornerRadius(side: side, tokens: tokens, rowHeight: row)
+        case .closeInk: return Metrics.rowCloseGlyphSide(tokens: tokens, rowHeight: row)
+        case .closeTrailing: return Metrics.rowCloseTrailingInset(rowHeight: row)
+        case .closeHoverOpacity: return 16 // legacy fallback for custom theme overrides (`appearance.tabClose.*`)
         // The omnibar's own tokens where the density sets them (its bar can differ from the tab row: 28 on 29 at Default).
         case .chipLeading:
             if let leading = tokens.tokens["omnibarIconLeading"] { return CGFloat(leading) }

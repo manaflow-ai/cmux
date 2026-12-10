@@ -652,7 +652,9 @@ pub use frontend_browser_history::{
 /// `move-tab-to-column`, `move-tab-to-new-workspace`, layout undo for
 /// same-screen drags, and a client `transaction` id echoed in `tab-changed`.
 pub const TAB_DRAG_CAPABILITY: &str = "tab-drag-v1";
-pub use split_respawn::{TAB_SPLIT_KEEP_FOCUS_CAPABILITY, TAB_SPLIT_RESPAWN_CAPABILITY};
+pub use split_respawn::{
+    TAB_SPLIT_CLIENT_PANE_CAPABILITY, TAB_SPLIT_KEEP_FOCUS_CAPABILITY, TAB_SPLIT_RESPAWN_CAPABILITY,
+};
 pub use tab_column::{TAB_COLUMN_CLIENT_PANE_CAPABILITY, TAB_COLUMN_RESPAWN_CAPABILITY};
 /// Optional `name` on `move-tab-to-new-workspace`: the new workspace takes
 /// it in the same commit (else the default `workspace-N`).
@@ -2064,22 +2066,7 @@ enum Command {
         transaction: Option<String>,
     },
     /// Drop a tab on a pane edge: a new split beside `pane` holding the tab.
-    MoveTabToSplit {
-        surface: SurfaceId,
-        pane: PaneId,
-        edge: String,
-        #[serde(default)]
-        ratio: Option<f32>,
-        #[serde(default)]
-        sizing: Option<crate::SplitSizingPolicy>,
-        #[serde(default)]
-        respawn: Option<SplitRespawnRequest>,
-        /// `tab-split-keep-focus-v1`: the focused pane stays focused.
-        #[serde(default)]
-        keep_focus: bool,
-        #[serde(default)]
-        transaction: Option<String>,
-    },
+    MoveTabToSplit(split_respawn::MoveTabToSplitParams),
     /// Drop a tab between strip columns: a new column holding the tab.
     MoveTabToColumn(tab_column::MoveTabToColumnParams),
     NewRow(rows::NewRowParams),
@@ -3094,15 +3081,11 @@ pub use listen::{
     connect_session_socket, prepare_socket_parent, remove_socket_start_lock, serve, serve_bound,
     serve_paused, socket_start_lock_path, verify_session_socket_directory,
 };
+mod listener_handed;
 mod restoring;
 #[cfg(unix)]
 mod takeover;
-
-/// Whether this daemon handed its listener to a new owner (a warm takeover),
-/// which adopts the terminal hosts next.
-pub(crate) fn listener_handed(mux: &Mux) -> bool {
-    mux.bound_socket_path.get().is_some_and(|path| takeover::handed(path))
-}
+pub(crate) use listener_handed::listener_handed;
 #[cfg(unix)]
 pub use takeover::TakeOver;
 mod terminal_admission;
@@ -3231,9 +3214,9 @@ fn get_surface(mux: &Mux, id: SurfaceId) -> anyhow::Result<Arc<crate::Surface>> 
 
 /// [`get_surface`] that never starts a parked tab (closing one).
 fn get_surface_without_start(mux: &Mux, id: SurfaceId) -> anyhow::Result<Arc<crate::Surface>> {
-    mux.surface(id)
-        .filter(|surface| !surface.is_dead())
-        .ok_or_else(|| anyhow::anyhow!("unknown surface {id}"))
+    mux.surface(id).filter(|surface| !surface.is_dead()).ok_or_else(|| {
+        responses::unknown_surface(id, mux.with_state(|state| state.pane_of(id).is_some()))
+    })
 }
 
 fn require_pty(surface: &crate::Surface) -> anyhow::Result<()> {
@@ -3425,6 +3408,4 @@ mod tests;
 mod cloud_api;
 #[cfg(unix)]
 mod cloud_repos;
-#[cfg(unix)]
-mod cloud_runs;
 mod language_packs_op;

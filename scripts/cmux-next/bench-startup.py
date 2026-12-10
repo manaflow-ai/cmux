@@ -897,8 +897,8 @@ def acpmux_build(pid):
 
 
 def read_hosts(tag):
-    """The tag's terminal hosts and holders (tag_teardown's own matching: --owner <bundle id>:<tag>@<daemon pid>, the
-    tag's host roots) and its acpmux agent hosts (`acpmux __agent-host` run from any copy of this tag's app: acpmux gives
+    """The tag's terminal hosts and holders (tag_teardown's own matching: a host's --owner <bundle id>:<tag>@<daemon
+    pid>, the tag's host roots and their holder sockets) and its acpmux agent hosts (`acpmux __agent-host` run from any copy of this tag's app: acpmux gives
     them an allowlisted environment with no ACPMUX_HOME). Hosts keep their binary until their terminal or agent ends
     (DAEMON SKEW 2703), so each is judged by its binary."""
     out = []

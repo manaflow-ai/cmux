@@ -42,3 +42,16 @@ fn a_missing_folder_is_tried_twelve_times_in_two_hours() {
     }
     assert_eq!(attempts, 12);
 }
+
+/// A chat mid-turn is busy (`retry.busy`): that passes when its turn ends, so a message to it is
+/// tried again, never failed as a refusal and dead-lettered (a helper's report to a Chief
+/// mid-turn, 2026-12-07). Other refusals stay final.
+#[test]
+fn a_busy_chat_is_tried_again_and_a_refusal_is_not() {
+    let busy = crate::hub::auto_resume::retry_turn::busy();
+    assert!(busy.message.starts_with("retry.busy"), "{}", busy.message);
+    assert_eq!(next(&busy), Next::Retry);
+    let refused =
+        RpcError::invalid_params("x").with_data(json!({"reason": "retry.nothing_failed"}));
+    assert_eq!(next(&refused), Next::Fail);
+}

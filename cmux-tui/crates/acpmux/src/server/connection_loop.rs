@@ -88,8 +88,7 @@ pub(super) async fn serve_connection_from(
         sent_rows: StdMutex::default(),
         omit_time_breakdown: AtomicBool::new(false),
         rows_left_out: AtomicU64::new(0),
-        page_hidden: AtomicBool::new(false),
-        list_hidden_at: AtomicU64::new(0),
+        hidden: Default::default(),
         watch_inventory: StdMutex::new(false),
         peer,
         socket_peer,
@@ -280,6 +279,18 @@ pub(super) async fn serve_connection_from(
                     ));
                     continue;
                 }
+                // A newer request of a key (a chat window's next spec) frees the older ones of its
+                // key at once, in order and before its own slot is taken, and answers them as
+                // superseded (`request_supersede.rs`): they no longer fill the work budget.
+                let supersede = request_supersede::of(&m, params.as_ref());
+                if let Some(by) = &supersede {
+                    for (older, older_method, dual, answer) in conn.in_flight.supersede(by) {
+                        if let Some(key) = dual {
+                            dual_requests::cancel(&key);
+                        }
+                        conn.send_replying(&Message::ok(older, answer), Some(&older_method));
+                    }
+                }
                 let slot = match try_request_slot(&request_slots, &m) {
                     Ok(slot) => slot,
                     Err(()) => {
@@ -342,6 +353,9 @@ pub(super) async fn serve_connection_from(
                 // Registered in order, before the request is spawned: a `$/cancel_request` read
                 // after it finds it, and taking it frees its slot (`in_flight.rs`).
                 let mut ticket = conn.in_flight.begin(&id, &m, slot, dual_key);
+                if let Some(supersede) = supersede {
+                    conn.in_flight.supersedable(&ticket, supersede);
+                }
                 // A pane's stall check: its answer stays behind the records queued before it.
                 let in_order = outbound::asks_in_order(&m, params.as_ref());
                 #[cfg(test)]
@@ -398,6 +412,10 @@ pub(super) async fn serve_connection_from(
                     // Handler time per method, for `acpmux daemon stats` (`caller_stats.rs`).
                     let busy = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
                     let serve = crate::caller_stats::polled(serve, &busy);
+                    // Named while polled: a stalled runtime's watch names the request a worker
+                    // is stuck inside (`cmux_scope::polling`, `daemon/runtime_stall.rs`).
+                    let serve =
+                        cmux_scope::polling::named(std::sync::Arc::from(format!("rpc {m}")), serve);
                     let handler_from = std::time::Instant::now();
                     // A cancel of its copy on another connection stops it too (`dual_requests.rs`).
                     let also = first.as_mut().and_then(dual_requests::First::take_stop);
@@ -583,11 +601,8 @@ pub(super) async fn serve_connection_from(
     drop(link_v2);
     let preparations: Vec<_> =
         conn.preparation_cancels.lock().unwrap_or_else(|e| e.into_inner()).drain().collect();
-    for (session, cancel) in preparations {
+    for (_, cancel) in preparations {
         cancel.send_replace(true);
-        if let Ok(session) = hub.resolve(&session) {
-            session.abandon_prepared_connection(&conn.id);
-        }
     }
     // Cancellation has to reach the hub even when ordinary notifications are
     // still draining. Its worker is bounded independently and must never be

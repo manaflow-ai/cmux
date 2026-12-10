@@ -9,8 +9,8 @@ import Foundation
 /// `request_failed`. Each message is the composer's own red line. It shows nothing and moves no focus. Not in
 /// a remote relay allowlist: it emails the team from this Mac.
 package nonisolated struct FeedbackControl: Sendable {
-    /// Classic waited 35 s for the post; images are read and downsampled before it.
-    package static let deadline: Duration = .seconds(40)
+    /// Covers video preparation + the 60 s upload timeout in FeedbackClient.
+    package static let deadline: Duration = .seconds(70)
 
     let client: FeedbackClient
     let metadata: @MainActor @Sendable () -> FeedbackAppMetadata
@@ -39,7 +39,7 @@ package nonisolated struct FeedbackControl: Sendable {
                         metadata: FeedbackAppMetadata) async throws(ControlError) -> JSONValue {
         var draft = FeedbackDraft(email: email, message: body)
         if let problem = draft.problem(client.settings) { throw Self.invalid(FeedbackStrings.message(for: problem)) }
-        if imagePaths.count > client.settings.maxAttachmentCount { throw Self.invalid(FeedbackStrings.tooManyImages) }
+        if imagePaths.count > client.settings.maxAttachmentCount { throw Self.invalid(FeedbackStrings.tooManyFiles) }
         for item in await FeedbackAttachment.read(imagePaths.map { URL(fileURLWithPath: $0) }) {
             guard let attachment = item.attachment else {
                 throw Self.invalid(FeedbackStrings.invalidImageSelection, data: ["path": .string(item.url.path)])

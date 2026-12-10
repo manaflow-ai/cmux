@@ -139,6 +139,11 @@ export type InferenceRetention = {
   quota: InferenceQuota[];
   /** The person's own zero-data-retention quota, the same three windows; empty on a router that counts per team only. */
   zdr_quota?: InferenceQuota[];
+  /**
+   * The shared-data tier is free for everyone signed in (the free tier, cmux issue
+   * https://github.com/manaflow-ai/cmux/issues/74496): there is no multiple, and zero data retention is paid.
+   */
+  free?: boolean;
   /** How many times the zero-data-retention quota the retained tier gives, or null when not offered. */
   retained_multiplier?: number | null;
   /** About how many agent prompts a month each tier's quota is. */

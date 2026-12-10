@@ -492,6 +492,7 @@ class PageFactory : public CefSchemeHandlerFactory {
       }
       CefResponse::HeaderMap headers;
       headers.emplace("Content-Security-Policy", kArtifactCSP);
+      headers.emplace("Permissions-Policy", kArtifactPermissionsPolicy);
       headers.emplace("Cache-Control", "no-store");
       headers.emplace("X-Content-Type-Options", "nosniff");
       headers.emplace("Referrer-Policy", "no-referrer");

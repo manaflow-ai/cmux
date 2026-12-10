@@ -15,7 +15,6 @@ typealias WorkspaceLayoutRefs = CmuxNextAppCore.WorkspaceLayoutRefs
 
 @MainActor extension MachineRegistry: WorkspaceRefMachines {
     func forEachRemoteDaemon(_ body: (DaemonService) -> Void) {
-        for item in cloud { body(item.daemon) }
         for item in ssh { body(item.daemon) }
         for item in servers { body(item.daemon) }
     }

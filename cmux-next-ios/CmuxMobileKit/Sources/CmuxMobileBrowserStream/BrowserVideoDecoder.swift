@@ -45,19 +45,13 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
     public var now: @Sendable () -> UInt64 = { 0 }
     /// After each shown frame, on the decode queue.
     public var shown: @Sendable (Shown) -> Void = { _ in }
-    /// The page's color at its top edge, filling the area between the page and the top of the
-    /// screen (under the toolbar). It takes each frame's color in the same Core Animation
-    /// transaction as the frame is handed to `layer`, on the decode queue, so a page that
-    /// changes its background never shows one frame's color over another frame's page.
-    public let topEdge: CALayer = {
-        let edge = CALayer()
-        edge.backgroundColor = CGColor(gray: 0, alpha: 1)
-        return edge
-    }()
-    /// The top edge's color changed (quantized, so not on every frame), on the decode queue:
-    /// the toolbar reads it for its own light or dark.
-    public var topColorChanged: @Sendable (CGColor) -> Void = { _ in }
-    private var lastTopKey: UInt32?
+    /// The color along the top of one picture, asked for with `sampleTopColor()`, on the decode
+    /// queue. Only for a Mac that does not say the page's background (`rb.page` `background`): the
+    /// model asks once per page load, never per frame (a page's header, hero image or a scroll
+    /// would turn every frame's top into another color: Aziz, 2026-12-07).
+    public var topColorSampled: @Sendable (CGColor) -> Void = { _ in }
+    /// The next picture drawn is read for `topColorSampled`.
+    private var wantsTopSample = false
 
     /// Draws a picture on the layer once the host has laid the layer out for it.
     public typealias Draw = @Sendable () -> Void
@@ -145,6 +139,20 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
     /// decoder draws nothing new until it thaws).
     public func redrawLastPicture() {
         queue.async { [self] in if let lastPixels { show(lastPixels) } }
+    }
+
+    /// Reads the top of the page's newest picture once, for `topColorSampled`: the one decoded
+    /// last when there is one (a page at rest sends no more frames, so waiting for the next would
+    /// wait for the person's next scroll), else the first picture drawn.
+    public func sampleTopColor() {
+        queue.async { [self] in
+            if let pixels = heldPixels ?? lastPixels, let color = Self.topColor(of: pixels) {
+                wantsTopSample = false
+                topColorSampled(color.cgColor)
+            } else {
+                wantsTopSample = true
+            }
+        }
     }
 
     /// Drops the decoder (link gone, or the page stalled); the next keyframe
@@ -341,22 +349,12 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
         }
         let renderer = layer.sampleBufferRenderer
         if renderer.status == .failed { renderer.flush() }
-        // TODO(stream-top-color): when the Mac sends each frame's page background with the frame
-        // (a field beside the access unit in RemoteBrowserWire), use that value here instead of
-        // sampling the picture; it is exact where a page's top row is an image.
-        if let color = Self.topColor(of: pixels) {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            topEdge.backgroundColor = color.cgColor
-            renderer.enqueue(sample)
-            CATransaction.commit()
-            let key = color.key
-            if key != lastTopKey {
-                lastTopKey = key
-                topColorChanged(color.cgColor)
-            }
-        } else {
-            renderer.enqueue(sample)
+        renderer.enqueue(sample)
+        // Nothing here touches a layer of the view tree: a Core Animation transaction committed on
+        // this queue laid out the app's windows off the main thread and aborted the app.
+        if wantsTopSample, let color = Self.topColor(of: pixels) {
+            wantsTopSample = false
+            topColorSampled(color.cgColor)
         }
     }
 
@@ -366,11 +364,6 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
         var green: Double
         var blue: Double
         var cgColor: CGColor { CGColor(srgbRed: red, green: green, blue: blue, alpha: 1) }
-        /// 5 bits per channel: a change smaller than that is the same color to the toolbar.
-        var key: UInt32 {
-            func q(_ v: Double) -> UInt32 { UInt32(max(0, min(31, (v * 31).rounded()))) }
-            return q(red) << 10 | q(green) << 5 | q(blue)
-        }
     }
 
     /// The page's color along its top: the median of a few samples across the picture's second

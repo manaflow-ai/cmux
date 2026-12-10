@@ -70,15 +70,17 @@ def contention_factor(ratios) -> float:
     mid = len(finite) // 2
     median = finite[mid] if len(finite) % 2 else (finite[mid - 1] + finite[mid]) / 2
     return round(min(CONTENTION_CAP, max(1.0, median)), 2)
-# Valid ids of schemas/settings/source/home.json's Chief characters.
-MASCOTS = ("fox", "machine", "moon", "mochi", "captain")
 
 
 def big_config(target_bytes: int = 160_000) -> dict:
     """A cmux.json of about `target_bytes` (the RFD's 160 KB; the sibling unit bench's filler, ChiefFaceFlushBench):
-    a Chief character setting and a block of `bench` entries, as a long-lived config of actions and commands is."""
+    a block of `bench` entries, as a long-lived config of actions and commands is."""
     filler, i = {}, 0
-    config = {"appearance": {"backgroundOpacity": 1}, "home": {"chiefPetMascot": "fox"}, "bench": filler}
+    config = {
+        "appearance": {"backgroundOpacity": 1},
+        "home": {"chiefPetMascot": "fox"},
+        "bench": filler,
+    }
     entry = lambda n: {"command": "echo " + "x" * 48, "title": f"bench {n}"}
     # Fill to just under the target with the measured size of one entry, then top up one at a time.
     per = len(json.dumps({"key0": entry(0)})) + 1
@@ -254,14 +256,13 @@ def run(opts) -> dict:
             return report
         # Again after the opens, should a lane watch page have replaced the store meanwhile.
         report["fixture"] = app.call("debug.scale_fixture", {"chiefs": opts.chiefs, "sessions": sessions})
-        # Each Chief wears its own character (ChiefMascotPicks), as a person who picked them does: the avatar path
-        # of the beach ball. The Home fixture names them; no Home page only leaves the default Chief's character.
-        chiefs = [{"id": f"agent_scale{i:02d}", "name": f"Scale Chief {i}", "mascot": MASCOTS[i % len(MASCOTS)]}
+        # One Chief DM row per Chief, so the sidebar draws each Chief's face. No Home page leaves only the default Chief.
+        chiefs = [{"id": f"agent_scale{i:02d}", "name": f"Scale Chief {i}"}
                   for i in range(min(20, max(1, opts.chiefs)))]
         try:
-            report["chief_mascots"] = app.call("debug.home.sidebar_fixture", {"count": 0, "chiefs": chiefs})
-        except Exception as exc:  # noqa: BLE001 - the avatars still ask for the default Chief's character
-            report["chief_mascots"] = {"error": str(exc)}
+            report["chief_rows"] = app.call("debug.home.sidebar_fixture", {"count": 0, "chiefs": chiefs})
+        except Exception as exc:  # noqa: BLE001 - the default Chief's row still shows
+            report["chief_rows"] = {"error": str(exc)}
         print(f"scale-fixture: fixture {report['fixture']}", flush=True)
         time.sleep(3)  # the seed's own flushes settle before the first flow
 

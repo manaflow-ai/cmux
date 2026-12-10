@@ -56,7 +56,7 @@ import Testing
         let url = try writePNG(named: "shot.png", in: folder, width: 32, height: 32)
         let attachment = try FeedbackAttachment(url: url)
         #expect(attachment.mimeType == "image/png")
-        let request = try FeedbackClient(environment: [:]).makeRequest(
+        let request = try await FeedbackClient(environment: [:]).makeRequest(
             FeedbackDraft(email: "you@example.com", message: "Hi", attachments: [attachment]), metadata: metadata)
         let body = try #require(request.httpBody)
         let png = try Data(contentsOf: url)
@@ -64,15 +64,32 @@ import Testing
         #expect(body.lossyText.contains("name=\"attachments\"; filename=\"shot.png\"\r\nContent-Type: image/png"))
     }
 
+    /// A small video under budget goes as it is, preserving its video MIME type.
+    @Test func aSmallVideoGoesAsItIs() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("repro.mp4")
+        let bytes = Data(repeating: 0x2A, count: 1_024)
+        try bytes.write(to: url)
+        let attachment = try FeedbackAttachment(url: url)
+        #expect(attachment.isVideo)
+        #expect(attachment.mimeType == "video/mp4")
+        let request = try await FeedbackClient(environment: [:]).makeRequest(
+            FeedbackDraft(email: "you@example.com", message: "Video repro", attachments: [attachment]), metadata: metadata)
+        let body = try #require(request.httpBody)
+        #expect(body.range(of: bytes) != nil)
+        #expect(body.lossyText.contains("name=\"attachments\"; filename=\"repro.mp4\"\r\nContent-Type: video/mp4"))
+    }
+
     /// Images over the budget are downsampled to JPEGs that fit it together, in the order they were picked.
-    @Test func largeImagesAreDownsampledToFitTheBudget() throws {
+    @Test func largeImagesAreDownsampledToFitTheBudget() async throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let first = try FeedbackAttachment(url: writePNG(named: "first.png", in: folder, width: 1_200, height: 900))
         let second = try FeedbackAttachment(url: writePNG(named: "second.png", in: folder, width: 1_000, height: 800))
         let budget = 600_000
         #expect(first.fileSize + second.fileSize > Int64(budget))
-        let prepared = try FeedbackImagePreparer(budget: budget).prepare([first, second])
+        let prepared = try await FeedbackImagePreparer(budget: budget).prepare([first, second])
         #expect(prepared.map(\.fileName) == ["first.jpg", "second.jpg"])
         #expect(prepared.allSatisfy { $0.mimeType == "image/jpeg" })
         #expect(prepared.reduce(0) { $0 + $1.data.count } <= budget)
@@ -82,6 +99,8 @@ import Testing
         #expect(FeedbackMultipart.fileName("a\"b\r\nContent-Type: text/html.png") == "abContent-Type: text/html.png")
         #expect(FeedbackImagePreparer.jpegName("shot.png") == "shot.jpg")
         #expect(FeedbackImagePreparer.jpegName("") == "feedback-image.jpg")
+        #expect(FeedbackImagePreparer.mp4Name("clip.mov") == "clip.mp4")
+        #expect(FeedbackImagePreparer.mp4Name("") == "feedback-video.mp4")
     }
 
     @Test func displaysReadAsClassicWritesThem() {

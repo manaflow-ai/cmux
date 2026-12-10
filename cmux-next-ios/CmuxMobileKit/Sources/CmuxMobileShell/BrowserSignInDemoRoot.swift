@@ -172,7 +172,7 @@ final class BrowserSignInDemoFixture {
         if scene == "settings", arguments.contains("-cmux-mobile-signin-stored") {
             _ = signIns.dataStore(for: Self.macID)
         }
-        let native = NativeBrowserTabs(defaults: defaults, signIns: signIns)
+        let native = NativeBrowserTabs.unsaved(signIns: signIns)
         native.preference = { .phone }
         native.seedWindow = .zero
         native.mirrorAvailable = { _ in false }
