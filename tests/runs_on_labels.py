@@ -349,7 +349,7 @@ def unwrap_fork_pool_reads(value: str) -> str:
     return FORK_WRAPPED_POOL_READ.sub(r"\1", value)
 
 
-# A job that holds signing or release material (scripts/ci/runner_routing_table.py's `sensitive`). It keeps its
+# A job that holds signing or release material (scripts/ci/hosted_light_policy.py's `sensitive`). It keeps its
 # route under runner trust policy: a RUNNER_POOLS read would let whoever writes that variable choose the machine
 # that holds the keys. The signing tools and uploads; the signing secrets are read through workflow_jobs in
 # holds_signing_material (SIGNING_SECRET_PREFIXES), in every form GitHub accepts.

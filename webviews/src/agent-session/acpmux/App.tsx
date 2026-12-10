@@ -83,6 +83,7 @@ import type { NewTabScreenActions } from "./newtab/NewTabScreen";
 import type { NewTabStartFailure } from "./newtab/StartFailure";
 import { startFailureCause, startFailureCode } from "./startFailure";
 import { HarnessesScreen } from "./lazyScreens";
+import { PostOnboardingAgents } from "./newtab/PostOnboardingAgents";
 import { ContextScreen } from "./lazyScreens";
 import { contextAccess, contextSave } from "./context/contextAccess";
 import { registerHarnessesPage } from "./harnesses/harnessesPage";
@@ -177,11 +178,12 @@ import { startNewTabTransition } from "./newtab/startTransition";
 import { useNewTabViewShown } from "./newtab/viewShown";
 import { PendingPaneDraw } from "./paneSnapshotLane";
 import {
+  chatFolders,
   FolderRecency,
   pickedFolder,
-  startedByPerson,
   folderFields,
   isAgentHome,
+  isInternalFolder,
   isTemporaryFolder,
   placeFields,
   projectLabel,
@@ -528,6 +530,7 @@ import { noteTranscriptFollowing, useStreamAppendDeclaration } from "./devMotion
 import { HEADER_ACTIONS, filesFolder, type ChatMenuItem } from "./header/chatHeaderToolsModel";
 import { headerBreadcrumb, setHeaderState, setPagePlace, useHeaderState } from "./header/headerState";
 import { useTabRow, useTabRowRoot, useTabRowTools } from "./header/tabRow";
+import { useHasLivePresence } from "./multiplayer/LivePresence";
 import {
   draftMessage as subagentDraftMessage,
   keepSubagentDraft,
@@ -816,6 +819,8 @@ import {
 import { experimentArm } from "../../experiments/experiment";
 import { usePaneView } from "./paneViewStore";
 import { useExperimentSwitch } from "../../experiments/switches";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
+import { afterSwapRestored } from "../../pages/shared/swapHandoff";
 import { holdWebSwap } from "../../pages/shared/webSwap";
 import { useWebSwapHold } from "../../pages/shared/useWebSwapHold";
 import {
@@ -2521,6 +2526,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       authority: trustAuthority,
       visit: trustVisit,
       reread: newTabAdoptions,
+      runs: promptCount > 0 || snapshot.isWorking || (snapshot.summary?.turnCount ?? 0) > 0,
     },
     answersTrust,
     !directClient.current?.trustPeer && healthLocal && snapshot.origin !== "remote" && snapshot.origin !== "peer",
@@ -4596,6 +4602,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [registry],
   );
   const [newTab, setNewTab] = useState<NewTabHost | undefined>(injectedNewTabContext);
+  const [postOnboardingAgentsOpen, setPostOnboardingAgentsOpen] = useState(() => {
+    const initial = injectedNewTabContext();
+    return initial?.postOnboardingAgents === true && !initial?.parked;
+  });
+  const postOnboardingAgentsConsumed = useRef(false);
+  useEffect(() => {
+    if (newTab?.postOnboardingAgents === true && !newTab?.parked && !postOnboardingAgentsConsumed.current) {
+      postOnboardingAgentsConsumed.current = true;
+      setPostOnboardingAgentsOpen(true);
+      void callNative("newTab.remember", { postOnboardingAgents: "dismissed" }).catch(() => undefined);
+    }
+  }, [newTab?.postOnboardingAgents, newTab?.parked]);
   /// The New Tab page a queued start left, until that start opens a chat or fails (then it returns with
   /// `newTabStartFailure`, not the chat view's empty-chat hero).
   const startLeftNewTab = useRef<NewTabHost | undefined>(undefined);
@@ -4924,7 +4942,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Run as is a new chat's choice, in a tab pane (not the floating chat).
   /// Not once a chat is starting here (harness pick, deferred start): its session would replace the sandbox result; the host refuses `sandbox.run` then too (AcpmuxPaneReplacements). Not before the host reports what this tab already sent (`sandbox.checked`): a held run takes the chat view, so an earlier send would be refused with its prompt.
   /// Excludes the host check: the New Tab project pick goes to the host under this, so a pick before `sandbox.checked` still goes with a Cloud start (newTabProjectPick).
+  /// cmux Cloud off by release flag: neither Cloud nor Sandboxed (a Cloud VM) is ever this chat's choice.
+  const cloudRelease = useReleaseFlag("cloudRelease");
   const sandboxOfferable =
+    cloudRelease &&
     freshChat &&
     !snapshot.sessionId &&
     !snapshot.summary?.sessionId &&
@@ -4957,7 +4978,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     quick: surface === "quick",
   });
   /// Cloud as where this new chat runs: wherever Sandboxed is, in an empty local chat, or on a pick-only page.
-  const cloudOfferable = !onOtherMachinePage && (sandboxOfferable || emptyLocalChat || pickOnlyChat);
+  const cloudOfferable = cloudRelease && !onOtherMachinePage && (sandboxOfferable || emptyLocalChat || pickOnlyChat);
   const cloudOffered = sandbox.checked && cloudOfferable;
   /// The tab's Sandboxed result (sandboxRun.ts SandboxTab): its run (running, receipt, or an answer that may hide a live Run) or a refusal before any Run.
   const sandboxView = sandbox.view();
@@ -5029,6 +5050,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     runModePicked.current = true;
     sandbox.setMode(mode);
   };
+  // cmux Cloud off by release flag: a Cloud or Sandboxed mode kept from an earlier chat (or picked before the flag
+  // turned off) is This Mac again, so no new chat starts on a Cloud machine.
+  useEffect(() => {
+    if (cloudRelease || snapshot.sessionId) return;
+    if (sandbox.mode === "cloud" || sandbox.mode === "sandboxed") sandbox.setMode("persistent");
+  }, [cloudRelease, sandbox, sandbox.mode, snapshot.sessionId]);
   /// Auto (autoWhereModel.ts), this new chat's no-place pick: Send asks this Mac's daemon where it runs (`_acpmux/place_chat`), then starts it there as the explicit pick would. Remembered like other Where picks (lastNewChatPlace.ts), reread per new chat.
   const [autoPick, setAutoPick] = useState<{ page: number; on: boolean }>();
   const autoRemembered = useMemo(
@@ -5325,8 +5352,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const newTabRunMode = newTabRunModeRows(sandboxModeRows, {
     sandbox: sandboxOffered,
     cloud: cloudOfferable,
-    sandboxPicked: sandboxPickedNotOffered,
-    cloudPicked: cloudPickedNotOffered,
+    sandboxPicked: cloudRelease && sandboxPickedNotOffered,
+    cloudPicked: cloudRelease && cloudPickedNotOffered,
   });
   /// Cloud v2 behind Add project's GitHub repository picker (cloudV2GitHub.ts): this Mac's gh login, read by the bridge.
   useEffect(() => {
@@ -6115,6 +6142,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const tabRow = useTabRow();
   const inTabRow = tabRow.height > 0 && !quick;
   useTabRowRoot(shell, inTabRow);
+  const hasLivePresence = useHasLivePresence({
+    sessionId: snapshot.sessionId ?? snapshot.summary?.sessionId,
+    fallback: snapshot.presence,
+  });
+  const [nativeHeaderFallback, setNativeHeaderFallback] = useState(false);
   /// A one-tab pane's row has no band: the transcript runs up under it (header/tabRow.ts `soloTab`, header.css).
   const soloTab = inTabRow && tabRow.soloTab === true;
   /// Lines in flow under the header (header/underHeader.ts): each renders when its flag is set; the
@@ -6150,7 +6182,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   const soloUnder = runsUnderTabRow(soloTab, underHeader);
   const shellCardHeight = useShellCardHeaderHeight();
-  const shellCardUnder = runsUnderTabRow(!inTabRow && !quick && shellCardHeight > 0, underHeader);
+  // The in-card header (Shell / Connected Tab Sheet) only while the page draws its own tools: with the native row's
+  // tools every window style takes Flat's path, the chat below the strip and no header band in the card (Leo
+  // 2026-12-09: "make sure the window style shell logic is unified too").
+  const shellCardUnder = runsUnderTabRow(
+    !inTabRow && !quick && shellCardHeight > 0 && tabRow.nativeRowTools !== true,
+    underHeader,
+  );
   // Ctrl-B backgrounds a Claude Code chat's running command or subagent; the command's row says so
   // (conversation/runInBackground.ts).
   const canBackground = backgroundsWork(snapshot.summary);
@@ -8590,12 +8628,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       if (first) performance.mark?.(PANE_PAINTED_MARK);
       // Ends the perf watch's page-load span, once per page (perfReporter.ts).
       if (first) acpmuxPerf.markLaunch("painted");
-      void callNative("pane.painted", {
-        drewKeptTail,
-        ...(newTab !== undefined ? { newTabDrawn: newTabChunkDrawn || hostErrorSaid } : {}),
-        ...(settledNow ? { settled: true } : {}),
-        ...(liveNow ? { live: true } : {}),
-      }).catch(() => undefined);
+      // After a web swap's hand-off the document stays invisible until it is the chat it was
+      // (swapHandoff.ts): the host's reload cover goes on this report, so the report waits for that.
+      afterSwapRestored(() => {
+        void callNative("pane.painted", {
+          drewKeptTail,
+          ...(newTab !== undefined ? { newTabDrawn: newTabChunkDrawn || hostErrorSaid } : {}),
+          ...(settledNow ? { settled: true } : {}),
+          ...(liveNow ? { live: true } : {}),
+        }).catch(() => undefined);
+      });
       if (!first) return;
       void loadHighlightedCode();
       void loadEditDiffHunks();
@@ -9750,9 +9792,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     lit: litSplits,
   } = useHeaderState();
   // The moves the chat's right-click menu offers now; the composer's picker offers the same.
+  // cmux Cloud off by release flag: no Move to Cloud; Bring Back Local stays, so a chat already on Cloud can come home.
   const offloads = useMemo(
-    () => (["move", "bringBack"] as const).filter((kind) => moves.includes(CONNECT_ACTIONS[kind])),
-    [moves],
+    () =>
+      (["move", "bringBack"] as const).filter(
+        (kind) => moves.includes(CONNECT_ACTIONS[kind]) && (cloudRelease || kind !== "move"),
+      ),
+    [moves, cloudRelease],
   );
   // Auto's arrival line, for the page it was decided on; its move only while the chat offers it.
   const autoArrivalShown =
@@ -11030,20 +11076,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     };
     for (const project of directProjects) byPath.set(project.cwd, project);
     for (const path of newTab?.projects ?? []) byPath.set(path, listed(path));
-    // Each folder once: a large profile has thousands of chats in a few hundred folders.
-    const named = new Set<string>();
-    for (const session of newTabFolderSessions) {
-      if (typeof session.cwd !== "string" || !session.cwd || named.has(session.cwd)) continue;
-      if (session.host && session.hostKind !== "local") continue;
-      // Only person-picked folders: an agent or Chief's chat names its own (cmux#53226).
-      if (!startedByPerson(session)) continue;
-      named.add(session.cwd);
-      byPath.set(session.cwd, listed(session.cwd));
-    }
+    // This Mac's person-picked chat folders, each once, in an order the list's own order never moves
+    // (sessionList.ts `chatFolders`): the omnibar keeps the first MAX_KNOWN_FOLDERS of this list, and
+    // a folder at that edge came and went as chats worked (Leo 2026-12-08: "errant suggestions
+    // flicker in and out of suggestion").
+    for (const cwd of chatFolders(newTabFolderSessions)) byPath.set(cwd, listed(cwd));
     if (newTab?.cwd) byPath.set(newTab.cwd, listed(newTab.cwd));
     // A No folder chat's private agent-home folder is no project: pickers fed from this list showed it
-    // as a bare UUID (cmux#53226).
-    return [...byPath.values()].filter((project) => !isAgentHome(project.cwd));
+    // as a bare UUID (cmux#53226). Nor is a peer's scratch folder.
+    return [...byPath.values()].filter((project) => !isInternalFolder(project.cwd));
   }, [newTabFolderSessions, newTab?.cwd, newTab?.projects, directProjects]);
   // Pickers order repositories by their newest folder: the newest chat's folder first.
   const newTabProjectList = useMemo(
@@ -11061,7 +11102,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const remote = new Map<string, Project>();
     for (const session of composerFolderSessions) {
       const peer = session.peer ?? (session.hostKind === "cloud" ? session.host : undefined);
-      if (!peer || typeof session.cwd !== "string" || !session.cwd || isAgentHome(session.cwd)) continue;
+      if (!peer || typeof session.cwd !== "string" || !session.cwd || isInternalFolder(session.cwd)) continue;
       const project = {
         cwd: session.cwd,
         label: projectLabel(session.cwd),
@@ -12784,6 +12825,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       }}
     />
   );
+  const postOnboardingAgentsNode =
+    postOnboardingAgentsOpen && showNewTab && !newTab.history && !newTab.startsRemote ? (
+      <PostOnboardingAgents
+        catalog={pickerCatalog}
+        acpmux={snapshot.catalog}
+        {...(harnessFolder ? { cwd: harnessFolder } : {})}
+        callNative={harnessesNative}
+        checking={harnessesChecking}
+        initialHealthRows={healthRows}
+        refreshCatalog={pickerState.refresh}
+        onDismiss={() => setPostOnboardingAgentsOpen(false)}
+      />
+    ) : undefined;
   const framesDock = quick ? undefined : (
     <FramesDock
       pane={framesPaneKey(snapshot.sessionId)}
@@ -12802,6 +12856,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     shortcuts,
     setShell,
     inTabRow,
+    hasLivePresence,
+    nativeHeaderFallback,
+    setNativeHeaderFallback,
     header,
     soloTab,
     tabRow,
@@ -12836,6 +12893,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setPaneMain,
     setToastTop,
     harnessesOpen,
+    postOnboardingAgentsNode,
     newTabApp,
     setNewTab,
     folderAskView,

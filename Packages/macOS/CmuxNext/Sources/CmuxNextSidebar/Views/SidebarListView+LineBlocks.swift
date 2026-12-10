@@ -16,6 +16,24 @@ import CmuxNextDesign
 // region's row gap is the list's row spacing); when they do not, nothing changes and the group has the places it
 // had before.
 extension SidebarListViewComponents {
+    /// The sections the list draws in their own arrangement, as the list draws them now: the sidebar's own
+    /// (`givenBlocks`), or those with their runs of item rows cut into lines while a group is dragged (`lineBlocks`).
+    /// Set: the sidebar's own.
+    var blocks: SidebarListBlocks? {
+        get { lineBlocks ?? givenBlocks }
+        set { givenBlocks = newValue }
+    }
+
+    /// The sidebar gave other blocks (`givenBlocks` was set to blocks that differ).
+    func givenBlocksChanged() {
+        // Lines are cut from the blocks they came with: new blocks are cut again while the group's drag lasts.
+        if lineBlocks != nil { lineBlocks = holdsGroupLines ? givenBlocks?.lined(skipping: lineSkips) : nil }
+        // A held drag hit-tests a geometry built at its begin: new blocks rebuild it at the next move, on a base laid
+        // out with them (the drag's kept base holds the old blocks' heights, and no reload has to follow new blocks).
+        drag?.docGeometry = nil
+        drag?.base = nil
+    }
+
     /// Whether a group's drag is on screen: held, its drop settling, or its card on the way to its slot.
     var holdsGroupLines: Bool {
         if case .group? = shownDrag?.payload { return true }
@@ -27,8 +45,9 @@ extension SidebarListViewComponents {
     func holdLines() {
         guard lineBlocks == nil, let given = givenBlocks else { return }
         lineSkips = []
-        // A section whose rows do not add up to its block stays one block; the others still go into lines.
-        while true {
+        // A section whose rows do not add up to its block stays one block; the others still go into lines. A turn
+        // that goes on has skipped one more section, so the sections bound the turns.
+        for _ in 0...given.sectionIDs.count {
             let lines = given.lined(skipping: lineSkips)
             guard lines != given, let failed = drawBlocks(lined: lines), lineSkips.insert(failed).inserted else { return }
         }

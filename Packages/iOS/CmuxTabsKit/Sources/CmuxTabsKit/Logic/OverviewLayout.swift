@@ -27,6 +27,11 @@ struct OverviewLayout: Equatable, Sendable {
     /// under it and nothing from under the Workspaces list or the side strip in it. Otherwise
     /// Safari's iPhone card, which shows the top of a taller page across its whole width.
     var wholePageCards = false
+    /// The page's leading points under an opaque column beside it (`TabsKitMetrics.leadingInsetCovered`:
+    /// the Workspaces list): never seen on the page. A zoom runs between what is seen of the page
+    /// (`seenMinX` on) and the card, so it never brings the empty page from under the list into
+    /// view at the list's edge. 0: the page is seen whole.
+    var coveredLeading: CGFloat = 0
 
     static let pinnedHeight: CGFloat = 30
 
@@ -50,12 +55,25 @@ struct OverviewLayout: Equatable, Sendable {
         guard wholePageCards, size.width > 0 else { return Self.safariCardAspect }
         return cardPageHeight / size.width
     }
-    /// The page's span drawn into a rect `width` wide as the zoom moves it: the whole page full
-    /// screen, the card's `shownMinX`/`shownWidth` on the card, linear in between with the card's
-    /// content anchor, so the band lands on the card and nothing jumps on the way.
+    /// What is seen of the page: past `coveredLeading`, to its trailing edge (the zoom's page end).
+    var seenMinX: CGFloat { coveredLeading }
+    var seenWidth: CGFloat { size.width - coveredLeading }
+    var seenRect: CGRect { CGRect(x: seenMinX, y: 0, width: seenWidth, height: size.height) }
+    /// The page's span drawn into a zooming rect `width` wide: what is seen of the page (the whole
+    /// page unless `coveredLeading`) full screen, the card's `shownMinX`/`shownWidth` on the card,
+    /// linear in between with the card's content anchor, so the band lands on the card and nothing
+    /// jumps on the way.
     func pageSpan(forWidth width: CGFloat) -> (minX: CGFloat, width: CGFloat) {
-        let f = cardAnchorFraction(width)
-        return (f * shownMinX, size.width + f * (shownWidth - size.width))
+        Self.pageSpan(seenMinX: seenMinX, shownMinX: shownMinX, shownWidth: shownWidth, pageWidth: size.width,
+                      cardward: cardAnchorFraction(width))
+    }
+    /// The page's span `cardward` of the way from what is seen of the page (0: from `seenMinX` to its
+    /// trailing edge) to the card's band (1), each edge straight: the zoom's (`pageSpan(forWidth:)`)
+    /// and the dock's landing (`QuickSlideGeometry`).
+    static func pageSpan(seenMinX: CGFloat = 0, shownMinX: CGFloat, shownWidth: CGFloat, pageWidth: CGFloat,
+                         cardward f: CGFloat) -> (minX: CGFloat, width: CGFloat) {
+        let seenWidth = pageWidth - seenMinX
+        return (seenMinX + f * (shownMinX - seenMinX), seenWidth + f * (shownWidth - seenWidth))
     }
     /// The close button's distance from the card's top and trailing edges. Safari's iPhone card:
     /// 4 pt. A card whose corner is much rounder (`wholePageCards`, a card two or three times an
@@ -92,11 +110,11 @@ struct OverviewLayout: Equatable, Sendable {
     /// Page points (from the page's top) a card shows.
     var cardPageHeight: CGFloat { shownWidth * cardAspect }
 
-    /// How far a rect `width` wide is from full screen (0) to a grid card
-    /// (1): a card's content anchor moves with the zoom, so it never jumps.
+    /// How far a rect `width` wide is from full screen (0: what is seen of the page, `seenWidth`)
+    /// to a grid card (1): a card's content anchor moves with the zoom, so it never jumps.
     func cardAnchorFraction(_ width: CGFloat) -> CGFloat {
-        guard size.width > cardWidth, cardWidth > 0 else { return 0 }
-        return min(1, max(0, (size.width - width) / (size.width - cardWidth)))
+        guard seenWidth > cardWidth, cardWidth > 0 else { return 0 }
+        return min(1, max(0, (seenWidth - width) / (seenWidth - cardWidth)))
     }
     /// 18 pt at 177 pt wide, scaled with the card.
     var cardRadius: CGFloat { Self.baseCardRadius * cardWidth / 177 }

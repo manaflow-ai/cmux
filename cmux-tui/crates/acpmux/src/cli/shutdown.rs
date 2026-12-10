@@ -9,10 +9,10 @@
 //! when none is left. `--keep-agents` is accepted and changes nothing.
 
 use crate::agent_host::{self, sweep};
-use crate::cli::output::print_json;
 use crate::clock::{Clock, TokioClock};
 use crate::config::Config;
 use crate::daemon::connect;
+use crate::output::print_json;
 use crate::rpc::method;
 use anyhow::{Result, anyhow};
 use cmux_json::JsonSet as _;

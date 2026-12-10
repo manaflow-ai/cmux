@@ -7,7 +7,11 @@
 //! righr.").
 //!
 //! - `sign_in {account}` signs a listed account (`_acpmux/accounts`) in, in its own home;
-//!   `sign_in {family, name?}` adds another one of `codex`, `claude` or `github`. A Codex or
+//!   `sign_in {family, name?}` adds another one of `codex`, `claude` or `github`;
+//!   `sign_in {family: "antigravity"}` runs Antigravity's own Google sign-in (`agy acp --login`,
+//!   its one login, no account home: the page shows a code the person pastes into
+//!   `sign_in.finish`). OpenCode signs in with a key only (`_acpmux/agent_login/api_key`), so a
+//!   start for it is `unsupported`. A Codex or
 //!   Claude add takes the id, name and home the Mac's Settings picks
 //!   (`SettingsHarnesses+Accounts.swift` `newAccount`: `<family>-<n>`, `ChatGPT <n>` /
 //!   `Claude <n>`, `~/.cmux/accounts/<id>`, a shadow home for Codex) and lists its route only
@@ -16,6 +20,9 @@
 //!   The start answers `pageHosts` too: the hosts its page is still the sign-in's own on
 //!   (`agent_login::parse::page_hosts`). The app that opened the page in a tab closes that tab
 //!   when the sign-in is cancelled, finishes or expires, only while it shows one of them.
+//!   `flow: "browser"` with Codex runs `codex login` (Sign in with ChatGPT: its localhost
+//!   listener and PKCE) and answers `autoUrl` + `callbackPort` with no `userCode`; without it
+//!   Codex takes its device code.
 //! - `sign_in.finish {loginId, code?}` waits for it (Claude takes the pasted code);
 //!   `sign_in.cancel {loginId}` stops it.
 //! - `switch {account}`: Codex and Claude make it their family's default (a built-in login:
@@ -24,10 +31,16 @@
 //! - `sign_out {account}`: the CLI's own logout in the account's home (`codex logout`,
 //!   `claude auth logout`, as the Mac's Settings `accountSignOut`; built-in logins too), and
 //!   the row stays, signed out; GitHub runs `gh auth logout` (as `remove`).
-//! - `readiness {}`: `{providers: [{family, state, account?, label?}]}`, always `github`, `codex`,
-//!   `claude` in that order, for onboarding. `state` is `notInstalled` (its CLI is not found, the
-//!   check `sign_in` refuses with), `signInRequired`, or `ready` (a signed-in, enabled account:
-//!   `account` is the default one's id, else the first's, and `label` its email or login).
+//! - `readiness {families?}`: `{providers: [{family, state, ways, account?, label?}]}`, for
+//!   onboarding: `github`, `codex`, `claude` in that order (the first-run Agents step), or the
+//!   `families` asked for, in [`READINESS_FAMILIES`]' order, which adds `antigravity` and
+//!   `opencode` (Meet Chief's harness step); an unknown name is skipped. `state` is `notInstalled` (its CLI is not found, the check `sign_in` refuses
+//!   with), `signInRequired`, or `ready`: for Codex, Claude and GitHub a signed-in, enabled
+//!   account (`account` is the default one's id, else the first's, and `label` its email or
+//!   login); for Antigravity and OpenCode, which keep one login and list no accounts, their own
+//!   store as `agent_login` reads it (Antigravity's Google token or a Gemini key; OpenCode's
+//!   `auth.json`), with no `account` or `label`. A store that cannot be read counts as not signed
+//!   in. `ways`: how the family signs in, best first ([`SIGN_IN_WAYS`]).
 //!
 //! Who may ask: exactly who may run an agent's sign-in here (`agent_login::allowed`, one rule for
 //! both): this machine's unix socket and its app, and the owner's own peer daemon (the person's
@@ -71,9 +84,46 @@ pub(super) const METHODS: &[&str] = &[
     method::MUX_ACCOUNT_READINESS,
 ];
 
-/// The families `readiness` answers for, in its order, and their CLIs.
-pub const READINESS_FAMILIES: [(&str, Agent); 3] =
-    [("github", Agent::Github), ("codex", Agent::Codex), ("claude", Agent::Claude)];
+/// The families `readiness` can answer for, in its order, and their CLIs. With no `families`
+/// asked for it answers the first [`DEFAULT_READINESS`].
+pub const READINESS_FAMILIES: [(&str, Agent); 5] = [
+    ("github", Agent::Github),
+    ("codex", Agent::Codex),
+    ("claude", Agent::Claude),
+    ("antigravity", Agent::Antigravity),
+    ("opencode", Agent::OpenCode),
+];
+
+/// How many of [`READINESS_FAMILIES`] a `readiness` with no `families` answers (the first-run
+/// Agents step's three).
+pub const DEFAULT_READINESS: usize = 3;
+
+/// The families a `readiness` with `params` answers, in [`READINESS_FAMILIES`]' order.
+pub fn readiness_families(params: &Value) -> Vec<(&'static str, Agent)> {
+    match params.get("families").and_then(Value::as_array) {
+        None => READINESS_FAMILIES[..DEFAULT_READINESS].to_vec(),
+        Some(asked) => READINESS_FAMILIES
+            .into_iter()
+            .filter(|(f, _)| asked.iter().any(|a| a.as_str() == Some(*f)))
+            .collect(),
+    }
+}
+
+/// How each `readiness` family signs in, best first: `browser` (its own page), `device` (a code
+/// typed on the provider's page), `token` (Claude's `claude setup-token`), `key` (an API key).
+/// Codex's browser sign-in comes first: an organization often turns its device codes off.
+pub const SIGN_IN_WAYS: [(&str, &[&str]); 5] = [
+    ("github", &["device"]),
+    ("codex", &["browser", "device", "key"]),
+    ("claude", &["browser", "token", "key"]),
+    ("antigravity", &["browser", "key"]),
+    ("opencode", &["key"]),
+];
+
+/// `family`'s sign-in ways ([`SIGN_IN_WAYS`]); none for a family it does not name.
+pub fn ways(family: &str) -> &'static [&'static str] {
+    SIGN_IN_WAYS.iter().find(|(f, _)| *f == family).map_or(&[], |(_, w)| w)
+}
 
 /// The id prefix of a GitHub account row (`github:<login>`).
 pub const GITHUB_PREFIX: &str = "github:";
@@ -299,8 +349,16 @@ fn agent_of(family: &str) -> Option<Agent> {
         "codex" => Some(Agent::Codex),
         "claude" => Some(Agent::Claude),
         "github" => Some(Agent::Github),
+        "antigravity" => Some(Agent::Antigravity),
+        "opencode" => Some(Agent::OpenCode),
         _ => None,
     }
+}
+
+/// An agent that keeps one login of its own and lists no accounts: a sign-in names its family
+/// and adds no account home (GitHub's add names its login only at finish).
+fn one_login(agent: Agent) -> bool {
+    matches!(agent, Agent::Github | Agent::Antigravity | Agent::OpenCode)
 }
 
 pub(super) async fn handle(
@@ -332,7 +390,7 @@ pub(super) async fn handle(
         method::MUX_ACCOUNT_SWITCH => switch(hub, need(params, "account")?).await,
         method::MUX_ACCOUNT_REMOVE => remove(hub, need(params, "account")?).await,
         method::MUX_ACCOUNT_SIGN_OUT => sign_out(hub, need(params, "account")?).await,
-        method::MUX_ACCOUNT_READINESS => readiness(hub).await,
+        method::MUX_ACCOUNT_READINESS => readiness(hub, params).await,
         other => Err(RpcError::method_not_found(other)),
     }
 }
@@ -364,10 +422,22 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             let agent = agent_of(family).ok_or_else(|| {
                 error(LoginError::new(
                     reason::UNSUPPORTED_AGENT,
-                    format!("family must be \"codex\", \"claude\" or \"github\", not {family:?}"),
+                    format!(
+                        "family must be \"codex\", \"claude\", \"github\" or \"antigravity\", not {family:?}"
+                    ),
                 ))
             })?;
-            if agent == Agent::Github {
+            // A key-only agent (OpenCode) has no sign-in page: say so before looking for its CLI.
+            if !agent.signs_in_by_link() {
+                return Err(error(LoginError::new(
+                    reason::UNSUPPORTED,
+                    format!(
+                        "{} signs in with an API key: send it to _acpmux/agent_login/api_key",
+                        agent.name()
+                    ),
+                )));
+            }
+            if one_login(agent) {
                 (agent, None, None, None, None)
             } else {
                 let listed = accounts(hub).await?;
@@ -398,15 +468,21 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             return Err(e);
         }
     };
-    let started = match login::start_in(&machine(hub), &cli, agent, home.as_deref(), None).await {
-        Ok(s) => s,
-        Err(e) => {
-            if let Some(add) = &add {
-                drop_home(agent, &add.home, add.made);
-            }
-            return Err(error(e));
-        }
+    // `flow: "browser"`: Codex's own Sign in with ChatGPT (`agent_login::Flow::Browser`).
+    let flow = match text(params, "flow") {
+        Some("browser") => login::Flow::Browser,
+        _ => login::Flow::Default,
     };
+    let started =
+        match login::start_in_flow(&machine(hub), &cli, agent, home.as_deref(), None, flow).await {
+            Ok(s) => s,
+            Err(e) => {
+                if let Some(add) = &add {
+                    drop_home(agent, &add.home, add.made);
+                }
+                return Err(error(e));
+            }
+        };
     let added = add.is_some();
     let login_id = started.login_id.clone();
     lock_pending().insert(
@@ -448,6 +524,9 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
         if let (Some(url), Some(port)) = (started.auto_url, started.callback_port) {
             obj.insert("autoUrl".into(), json!(url));
             obj.insert("callbackPort".into(), json!(port));
+        }
+        if started.opens_itself {
+            obj.insert("opensItself".into(), json!(true));
         }
     }
     Ok(reply)
@@ -694,24 +773,50 @@ fn flag(row: &Value, key: &str) -> bool {
 
 /// `readiness`: each family's [`provider`] answer, from the accounts rows (GitHub's too) and
 /// whether its CLI is found the way [`cli`] finds it for a sign-in.
-async fn readiness(hub: &Hub) -> Result<Value, RpcError> {
+async fn readiness(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
     let (listed, github) = tokio::join!(accounts(hub), github_rows(hub));
     let mut rows = listed?;
     rows.extend(github);
-    let mut providers = Vec::with_capacity(READINESS_FAMILIES.len());
-    for (family, agent) in READINESS_FAMILIES {
-        let installed = cli(hub, agent).await.is_ok();
-        providers.push(provider(family, installed, &rows));
+    let families = readiness_families(params);
+    let mut providers = Vec::with_capacity(families.len());
+    for (family, agent) in families {
+        let found = cli(hub, agent).await.ok();
+        let own = match (&found, agent) {
+            (Some(cli), Agent::Antigravity | Agent::OpenCode) => Some(own_sign_in(hub, cli, agent)),
+            _ => None,
+        };
+        providers.push(provider(family, found.is_some(), own, &rows));
     }
     Ok(json!({ "providers": providers }))
 }
 
+/// Whether a one-login agent's own store holds its sign-in, read as `agent_login` reads it
+/// (`_acpmux/agent_login/status`, `agent_login::signed_in_at`), never the values. A refusal or a
+/// store that cannot be read is not signed in.
+fn own_sign_in(hub: &Hub, cli: &Cli, agent: Agent) -> bool {
+    match agent {
+        Agent::Antigravity => {
+            login::google_oauth_status(&machine(hub), cli, agent).is_ok_and(|s| {
+                s.get("signedIn").and_then(Value::as_bool) == Some(true)
+                    || s.get("apiKey").and_then(Value::as_bool) == Some(true)
+            })
+        }
+        _ => login::signed_in_at(agent, &cli.store(agent)),
+    }
+}
+
 /// One family's readiness: `notInstalled`, `signInRequired`, or `ready` with the default
 /// signed-in account (else the first signed-in one) as `account` and its email or login as
-/// `label`. A turned-off account does not count.
-pub fn provider(family: &str, installed: bool, rows: &[Value]) -> Value {
+/// `label`. A turned-off account does not count. `own`: a one-login agent's store verdict
+/// ([`own_sign_in`]), which decides it in place of the rows. Each answer names its `ways`.
+pub fn provider(family: &str, installed: bool, own: Option<bool>, rows: &[Value]) -> Value {
+    let ways = ways(family);
     if !installed {
-        return json!({"family": family, "state": "notInstalled"});
+        return json!({"family": family, "state": "notInstalled", "ways": ways});
+    }
+    if let Some(signed_in) = own {
+        let state = if signed_in { "ready" } else { "signInRequired" };
+        return json!({"family": family, "state": state, "ways": ways});
     }
     let signed: Vec<&Value> = rows
         .iter()
@@ -719,11 +824,12 @@ pub fn provider(family: &str, installed: bool, rows: &[Value]) -> Value {
         .filter(|a| a.get("enabled").and_then(Value::as_bool) != Some(false))
         .collect();
     let Some(pick) = signed.iter().find(|a| flag(a, "default")).or_else(|| signed.first()) else {
-        return json!({"family": family, "state": "signInRequired"});
+        return json!({"family": family, "state": "signInRequired", "ways": ways});
     };
     let mut out = serde_json::Map::new();
     out.insert("family".to_owned(), json!(family));
     out.insert("state".to_owned(), json!("ready"));
+    out.insert("ways".to_owned(), json!(ways));
     if let Some(id) = field(pick, "id") {
         out.insert("account".to_owned(), json!(id));
     }

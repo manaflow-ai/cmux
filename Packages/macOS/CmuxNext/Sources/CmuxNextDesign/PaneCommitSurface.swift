@@ -42,10 +42,28 @@ public protocol PaneCommitSurface: NSView {
     /// surface reports now and trails its pane, or its pane shows its ground until a report that never comes. Nothing
     /// by default.
     func commitStillAwaited(showsNow: Bool)
+
+    /// The change shows in this step: every pane of the screen has its new frame, in a commit that is still to come.
+    /// A surface that keeps its last picture until it presents the next one itself (a terminal) presents here what
+    /// it has drawn for its new size, so nothing runs between its pane's new frame and its picture.
+    /// Called on the main actor for each surface of each pane the change resized or brought in, once the change's
+    /// panes are placed.
+    /// Nothing by default.
+    func commitDidShow()
+
+    /// Whether this surface has shown no picture yet and its first one is not drawn: a terminal made for a split's new
+    /// pane, before its renderer's first frame. A change that brings its pane in waits for it with the change's other
+    /// waits, inside the same `ScreenContentView.commitBound` frame ticks, so the new pane comes in with its picture
+    /// and not on its ground alone. False once a picture shows or is drawn (a drawn one shows in the change's step,
+    /// ``commitDidShow()``), and for a surface that draws none now. Read at each frame tick of the wait: O(1), no
+    /// layout, no draw. False by default.
+    var commitAwaitsFirstPicture: Bool { get }
 }
 
 public extension PaneCommitSurface {
     func commitStillAwaited(showsNow: Bool) {}
+    func commitDidShow() {}
+    var commitAwaitsFirstPicture: Bool { false }
 }
 
 public extension NSView {
@@ -65,5 +83,27 @@ public extension NSView {
         guard let top = paneCommitMotionTop, top !== self else { return [] }
         if let surface = top as? any PaneCommitSurface { return [surface] }
         return (top as? any PaneCommitSurfaceHosting)?.commitSurfaces ?? []
+    }
+
+    /// The ``PaneCommitSurface``s of this view as the root of the content of a pane that a layout change brings in (a
+    /// split's new pane): the view itself when it is one, else each shown view of its content area that is one. It
+    /// reads no geometry, unlike ``paneCommitSurfaces()``: such a pane has no size until its change shows, and an area
+    /// with no size has no view that fills it. A hidden view has none. O(the area's views), no layout.
+    ///
+    /// - Returns: The surfaces whose first picture the change waits for and shows.
+    func paneIncomingSurfaces() -> [any PaneCommitSurface] {
+        guard !isHidden else { return [] }
+        if let surface = self as? any PaneCommitSurface { return [surface] }
+        return paneCommitMotionArea?.subviews.compactMap { $0.isHidden ? nil : $0 as? any PaneCommitSurface } ?? []
+    }
+
+    /// Whether this view, as the root of the content of a pane that a layout change brings in, still waits for its
+    /// first picture: the content its area waits for is not made yet (``PaneContentAreaView/waitingGround``: a split's
+    /// stand-in terminal, made after its key's frame), or one of its surfaces has drawn none
+    /// (``PaneCommitSurface/commitAwaitsFirstPicture``). A hidden view waits for none. O(the area's views), no layout.
+    var paneAwaitsFirstPicture: Bool {
+        guard !isHidden else { return false }
+        if paneCommitMotionArea?.waitingGround != nil { return true }
+        return paneIncomingSurfaces().contains { $0.commitAwaitsFirstPicture }
     }
 }
