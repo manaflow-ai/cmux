@@ -12,6 +12,10 @@ So every job whose runs-on can be cmux-linux and whose steps run
 `ci-client.py run` must have `id-token: write` in its effective permissions.
 Write scopes go on the job (test_ci_workflow_permissions_are_job_scoped.py).
 
+The RFD 0030 packed controller slot (`cmux-ctl-linux-x64`, a container on an owned server too) holds only thin
+fleet clients (tests/test_ci_gateway_jobs_on_linux.py), which submit through a wrapper around the fetched client, so
+every job there needs the same grant (#78954: cef shim compile 403 "admitted by tag:macbuilder alone").
+
 Run with workflow files as arguments to check only those files.
 """
 
@@ -28,6 +32,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 SUBMIT = re.compile(r'ci-client\.py"?\s+run\b')
+PACKED_SLOT = "cmux-ctl-linux-x64"
 
 
 def problems(path: Path) -> list[str]:
@@ -37,10 +42,14 @@ def problems(path: Path) -> list[str]:
     top = document.get("permissions")
     found = []
     for name, job in (document.get("jobs") or {}).items():
-        if not isinstance(job, dict) or "cmux-linux" not in str(job.get("runs-on", "")):
+        if not isinstance(job, dict):
+            continue
+        runs_on = str(job.get("runs-on", ""))
+        packed = PACKED_SLOT in runs_on
+        if not packed and "cmux-linux" not in runs_on:
             continue
         runs = "\n".join(str(s.get("run", "")) for s in job.get("steps") or [] if isinstance(s, dict))
-        if not SUBMIT.search(runs):
+        if not packed and not SUBMIT.search(runs):
             continue
         permissions = job.get("permissions", top)
         if permissions == "write-all" or (isinstance(permissions, dict) and permissions.get("id-token") == "write"):
@@ -65,6 +74,11 @@ class LinuxControllerJobsOIDCTest(unittest.TestCase):
         self.assertEqual(len(self.check(
             'permissions: {contents: read}\njobs:\n  a:\n    runs-on: cmux-linux\n'
             '    steps:\n      - run: python3 "$client/ci-client.py" run --class light\n')), 1)
+
+    def test_a_packed_slot_client_without_oidc_is_caught(self):
+        self.assertEqual(len(self.check(
+            'permissions: {contents: read}\njobs:\n  a:\n    runs-on: cmux-ctl-linux-x64\n    container: ubuntu:24.04\n'
+            '    steps:\n      - run: $client run --class light --script x.sh\n')), 1)
 
     def test_job_oidc_passes_and_reads_are_not_submits(self):
         self.assertEqual(self.check(

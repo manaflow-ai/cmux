@@ -142,6 +142,7 @@ jobs:
     container: ubuntu:24.04
     permissions:
       contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 50
     steps:
       - name: Report the fleet verdict

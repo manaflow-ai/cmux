@@ -2950,6 +2950,7 @@ jobs:
     permissions:
       contents: read
     # Why: note-191
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 50
     outputs:
       verdict: ${{ steps.client.outputs.verdict }}
@@ -3734,6 +3735,7 @@ jobs:
     container: ubuntu:24.04
     permissions:
       contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 165
     outputs:
       verdict: ${{ steps.run.outputs.verdict }}
@@ -4294,6 +4296,7 @@ jobs:
     container: ubuntu:24.04
     permissions:
       contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 135
     outputs:
       verdict: ${{ steps.run.outputs.verdict }}
@@ -5599,6 +5602,7 @@ jobs:
     container: ubuntu:24.04
     permissions:
       contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 85
     outputs:
       verdict: ${{ steps.run.outputs.verdict }}
@@ -6058,6 +6062,7 @@ jobs:
     container: ubuntu:24.04
     permissions:
       contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 115
     outputs:
       verdict: ${{ steps.run.outputs.verdict }}

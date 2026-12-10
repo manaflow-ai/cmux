@@ -94,6 +94,7 @@ jobs:
     timeout-minutes: 240
     permissions:
       contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     outputs:
       clips: ${{ steps.record.outputs.count }}
     steps:

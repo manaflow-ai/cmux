@@ -170,6 +170,7 @@ jobs:
       contents: read
       actions: read
     # The queue limit (45 min) plus the step's run limit (40 min) and the report.
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 95
     outputs:
       verdict: ${{ steps.compile.outputs.verdict }}
