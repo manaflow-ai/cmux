@@ -15,7 +15,7 @@ struct CloudSessionNoticeTests {
         func show(_ toasts: [CmuxToastShown], in window: NSWindow, center: CmuxToastCenter) {}
     }
 
-    @MainActor @Observable private final class FakeSession: CloudSessionSource {
+    @MainActor @Observable final class FakeSession: CloudSessionSource {
         var isSignedIn = true
         var sessionEndedBySelf = false
         var isSessionUnverified = false

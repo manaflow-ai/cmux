@@ -179,6 +179,12 @@ public final class CloudSessionNotice {
         }
     }
 
+    private func end() {
+        let shown = handle
+        handle = nil
+        shown?.dismiss()
+    }
+
     /// The network coming back while the session is unverified checks it again (no timer, no poll).
     private func startWatchingNetwork() {
         guard pathMonitor == nil else { return }
