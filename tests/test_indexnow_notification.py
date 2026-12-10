@@ -8,7 +8,7 @@ import unittest
 import tempfile
 from unittest.mock import patch
 import urllib.error
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("notify_indexnow", ROOT / "scripts/ci/notify-indexnow.py")
@@ -175,6 +175,15 @@ class IndexNowTests(unittest.TestCase):
                  patch.object(notify, "request", side_effect=[(200, KEY.encode()), (200, XML), (202, b"")]):
                 result = notify.run(CONFIG, state)
             self.assertEqual(result["submitted"], 2)
+
+    def test_run_uses_the_given_clock_not_the_real_one(self):
+        # Before 2026-03-03 only /recent is live; afterwards both window pages are.
+        for now, urls in ((datetime(2026, 3, 2, 12, tzinfo=UTC), ["https://cmux.com/recent"]),
+                          (datetime(2026, 9, 17, tzinfo=UTC), ["https://cmux.com/new?a=1&b=2", "https://cmux.com/recent"])):
+            with self.subTest(now=now), \
+                 patch.object(notify, "request", side_effect=[(200, KEY.encode()), (200, XML), (202, b"")]) as request:
+                notify.run(CONFIG, now=now)
+                self.assertEqual(json.loads(request.call_args_list[2].kwargs["data"])["urlList"], urls)
 
 if __name__ == "__main__":
     unittest.main()
