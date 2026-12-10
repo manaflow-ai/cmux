@@ -23,6 +23,7 @@ import type { ImportDataKind } from "../ops";
 import { countsLine, keychainLine, kindLabel as localizedKindLabel } from "../text";
 import { tr, trFormat } from "./immStrings";
 import "./immersive.css";
+import { releaseFlagOn } from "../../../experiments/releaseFlags";
 
 export interface ImmersiveImporterCounts {
   bookmarks: number;
@@ -348,7 +349,7 @@ function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ stageInde
   if (state.featureFlags.mobileQR) stages.push({ stageIndex: 7, label: "iPhone" });
   stages.push({ stageIndex: 4, label: "Import" });
   stages.push({ stageIndex: 5, label: "Make Yours" });
-  if (state.featureFlags.pricingWall) stages.push({ stageIndex: 8, label: "Plans" });
+  if (state.featureFlags.pricingWall && releaseFlagOn("pricingRelease")) stages.push({ stageIndex: 8, label: "Plans" });
   stages.push({ stageIndex: 6, label: "Card" });
   return stages;
 }
