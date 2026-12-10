@@ -143,3 +143,35 @@ fn a_changed_ceiling_waits_for_a_new_session_and_is_not_measured_meanwhile() {
     }
     assert_eq!(s.ceiling(), Some(START));
 }
+
+#[test]
+fn a_step_up_that_underspends_goes_back_and_holds() {
+    // An encoder that spends 175 Mbps at QP 20 and 85 at QP 21 against a 150 Mbps budget.
+    let budget = 312_500;
+    let at = |c: Option<u8>| match c {
+        Some(c) if c <= 20 => 365_000,
+        _ => 177_000,
+    };
+    let mut s = SpendCeiling::default();
+    let mut sessions = 0;
+    let mut seen = Vec::new();
+    for frame in 0..(MIN_GAP * 40) {
+        if s.due() {
+            s.rebuilt();
+            sessions += 1;
+        }
+        s.observe(at(s.on_session()), budget, false);
+        if frame >= MIN_GAP * 20 {
+            seen.push(s.on_session());
+        }
+    }
+    assert!(seen.iter().all(|&c| c == Some(20)), "held at 20: {:?}", &seen[..8]);
+    assert!(sessions <= 14, "{sessions} new sessions");
+    // A larger overshoot (the budget fell) still raises it, and slow frames do.
+    let mut held = s.clone();
+    window(&mut held, (budget as f64 * 1.4) as usize, budget, false);
+    assert_eq!(held.ceiling(), Some(21));
+    let mut slow = s.clone();
+    window(&mut slow, budget, budget, true);
+    assert_eq!(slow.ceiling(), Some(21));
+}

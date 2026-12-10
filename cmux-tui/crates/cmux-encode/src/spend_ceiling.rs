@@ -43,6 +43,12 @@ pub const OVER: f64 = 1.1;
 pub const START: u8 = 30;
 /// The lowest ceiling: below QP 8 a frame's size grows faster than its quality.
 pub const LOWEST: u8 = 8;
+/// Over this share of the budget, a held ceiling goes up. The encoder's spend is not smooth in
+/// the ceiling: on the fleet's loopback churn at 1080p60 against 150 Mbps, one ceiling spent
+/// about 175 Mbps (over [`OVER`]) and the next one up about 85 (under [`UNDER`]), so the band
+/// alone moved between them every second, each a new session. A ceiling whose step up fell
+/// under the band is held unless the overshoot passes this, or the frames are slow.
+pub const OVER_HELD: f64 = 1.3;
 /// Frames of a new session that are not measured.
 pub const SETTLE: u32 = 16;
 /// Frames between two new sessions for a changed ceiling: about a second at 60 fps.
@@ -62,6 +68,10 @@ pub struct SpendCeiling {
     bytes: u64,
     budget: u64,
     slow: u32,
+    /// The ceiling the last step up came from, until the next decision.
+    raised_from: Option<u8>,
+    /// A ceiling whose step up fell under the band ([`OVER_HELD`]).
+    held: Option<u8>,
 }
 
 impl SpendCeiling {
@@ -114,18 +124,28 @@ impl SpendCeiling {
         let ratio = self.bytes as f64 / self.budget as f64;
         let too_slow = self.slow * 4 > self.frames;
         let before = self.ceiling;
-        self.ceiling = if too_slow || ratio > OVER {
+        // At a ceiling whose step up fell under the band, only a larger overshoot raises it.
+        let over =
+            if self.ceiling.is_some() && self.ceiling == self.held { OVER_HELD } else { OVER };
+        self.ceiling = if too_slow || ratio > over {
+            self.raised_from = self.ceiling;
             match self.ceiling {
                 Some(c) if c < START => Some(c + 1),
                 _ => None,
             }
         } else if ratio < UNDER {
             let step = if ratio < UNDER / 2.0 { 2 } else { 1 };
-            match self.ceiling {
-                None => Some(START),
-                Some(c) => Some(c.saturating_sub(step).max(LOWEST)),
+            match (self.raised_from.take(), self.ceiling) {
+                // The step up fell under the band: back to where it came from, and hold there.
+                (Some(from), _) => {
+                    self.held = Some(from);
+                    Some(from)
+                }
+                (None, None) => Some(START),
+                (None, Some(c)) => Some(c.saturating_sub(step).max(LOWEST)),
             }
         } else {
+            self.raised_from = None;
             self.ceiling
         };
         self.frames = 0;
