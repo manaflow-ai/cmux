@@ -132,6 +132,8 @@ final class ShellModel {
     var workspacePage = 0
     var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
+    /// The tab bar's badges, at most one change a second (``TabBadges``).
+    @ObservationIgnored let tabBadges: TabBadges
     /// The moves code makes (links, notifications, the launch restore), one step at a time (`navigate`).
     @ObservationIgnored let navigator = ShellNavigator()
 
@@ -239,6 +241,7 @@ final class ShellModel {
         self.feedEnabled = feedEnabled
         self.lastOpen = lastOpen
         self.store = store
+        tabBadges = TabBadges(store: store)
         self.auth = auth
         // New Message names this account and its team by the Cloud's own ids, derived from the project.
         ChiefSources.shared.stackProjectID = auth.stackProjectID
@@ -453,6 +456,11 @@ final class ShellModel {
             self?.toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: what)
             theme.haptics.error()
             shellLog.error("\(what, privacy: .public): \(message, privacy: .public)")
+        }
+        // The compose button's + takes its tap with no Mac to make a workspace on, and says why.
+        creator.onNewWorkspaceUnavailable = { [weak self] reason in
+            self?.toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: reason)
+            theme.haptics.error()
         }
         creator.onGroupFailure = { [weak self] _, what, message in
             self?.toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: what)
@@ -1022,18 +1030,33 @@ final class ShellModel {
         }
         #endif
         if store.isOffline { return .offline }
-        // Pairing (verify/phone-approvals.md): the Mac asks the user the first time.
-        switch live?.pairingState {
-        case .waiting(let mac)?: return .waitingForPairing(on: mac, identity: live?.focusedMacID)
-        case .waitingAfterNewKeys(let mac)?: return .waitingForPairingAfterNewKeys(on: mac, identity: live?.focusedMacID)
-        case .denied(let mac)?: return .failed("\(mac) did not allow this iPhone", identity: live?.focusedMacID)
-        case .failed(let reason)?: return .failed("Pairing failed: \(reason)", identity: live?.focusedMacID)
-        default: return live?.banner
+        var pairing = live?.pairingState
+        #if DEBUG
+        if let demoPairing { pairing = demoPairing }
+        #endif
+        return Self.pairingBanner(pairing, identity: live?.focusedMacID) ?? live?.banner
+    }
+
+    /// The banner a pairing state says, or nil (idle, paired: the link's own banner shows).
+    /// Pairing (verify/phone-approvals.md): "Approve this iPhone" only while the Mac asks its person
+    /// about this phone (``LinkPairing/asksPerson(_:)``); a Mac that only holds the phone while it
+    /// decides by itself says nothing here.
+    nonisolated static func pairingBanner(_ state: LinkPairing.State?, identity: String?) -> ConnectionBannerState? {
+        switch state {
+        case .waiting(let mac)?: .waitingForPairing(on: mac, identity: identity)
+        case .waitingAfterNewKeys(let mac)?: .waitingForPairingAfterNewKeys(on: mac, identity: identity)
+        case .denied(let mac)?: .failed("\(mac) did not allow this iPhone", identity: identity)
+        case .failed(let reason)?: .failed("Pairing failed: \(reason)", identity: identity)
+        // Held: the Mac decides by itself; the link's own loading state shows.
+        case .idle?, .held?, .paired?, nil: nil
         }
     }
 
     #if DEBUG
     static var bannerDemo: String? { UserDefaults.standard.string(forKey: "cmux-mobile-banner-demo") }
+    /// DEBUG scenes only (`-cmux-mobile-demo pairing-*`): the pairing state a rehearsed `auth` left,
+    /// in place of the live link's.
+    var demoPairing: LinkPairing.State?
     #endif
 
     /// The banner has a button: live mode, or the DEBUG signed-out demo (its Sign in
