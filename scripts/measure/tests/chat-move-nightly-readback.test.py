@@ -514,25 +514,36 @@ class Bridge(unittest.TestCase):
                     step = cmv.move("cli", {}, "s1", "auto", to, Path(tmp), 1)
                 self.assertEqual(step["ok"], policy == expected)
 
-    def test_agent_set_answer_is_read_from_the_reply_and_runs_the_stub_shell_step(self):
+    def test_agent_shell_reply_and_followup_use_their_own_turns(self):
         fixture = HERE.parents[2] / "tests/fixtures/model-stub/model_stub.py"
         spec = importlib.util.spec_from_file_location("model_stub", fixture)
         model = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(model)
         stub = model.Stub(model.load_script(str(HERE.parent / "cloud-move-matrix-stub.json")), "cmm", None)
         cmv.BRIDGE.update(path="/A b/cmux-cloud-v2-bridge", env={"ACPMUX_SOCKET": "/side/s"})
+        history = []
+
+        def user_message(*texts):
+            history.append({"type": "message", "role": "user", "content": [
+                {"type": "input_text", "text": text} for text in texts
+            ]})
+
+        def stub_step():
+            results = model.openai_results({"input": history})
+            _, step, values, _ = stub.step(results, ["exec_command"])
+            return step, values
 
         def fake_call(cli, env, words, **kwargs):
-            prompt = words[-1]
-            results = model.Results([], prompt, [(prompt, 0)])
-            _, step, values, _ = stub.step(results, ["exec_command"])
+            user_message(words[-1])
+            step, values = stub_step()
             tool = model.openai_tool_call(step, ["exec_command"], "cmm", values)
             args = shlex.split(json.loads(tool["arguments"])["cmd"])
             self.assertEqual(args, ["env", "ACPMUX_SOCKET=/side/s", "/A b/cmux-cloud-v2-bridge",
                                     "move", "--session", "s1", "--on", "auto", "--json"])
             result = json.dumps({"status": "set", "place": "local", "policy": "auto"})
-            results = model.Results([f"Output:\n{result}"], prompt, [(prompt, 0)])
-            _, step, values, _ = stub.step(results, ["exec_command"])
+            history.append({"type": "function_call_output", "call_id": "move",
+                            "output": f"Process exited with code 0\nOutput:\n{result}"})
+            step, values = stub_step()
             answer = {"data": {"reply": model.render(step["text"], "cmm", values)}}
             return 0, answer, json.dumps(answer)
 
@@ -540,6 +551,10 @@ class Bridge(unittest.TestCase):
             step = cmv.move("cli", {}, "s1", "local", "auto", Path(tmp), 1, agent=True)
         self.assertTrue(step["ok"])
         self.assertEqual(step["by"], "agent")
+
+        user_message("Reply with exactly: pong7.", "<environment_context>the chat is local</environment_context>")
+        reply, values = stub_step()
+        self.assertEqual(model.render(reply["text"], "cmm", values), "pong7")
 
 
 if __name__ == "__main__":

@@ -61,6 +61,7 @@ impl Hub {
         let (peer_notices, peer_notices_rx) = mpsc::channel(4096);
         let peers_cfg = config.peers.clone();
         let handoffs = handoff::Handoffs::open(store.handoff_dir());
+        let reply_to_dir = store.handoff_dir().map(|d| d.with_file_name("reply-to"));
         // Loaded now, so a forced `sessions.allowFullAccess` off holds from the first request
         // after a restart, before the app pushes again (`start_mode_state.rs`).
         let start_mode_state =
@@ -119,6 +120,7 @@ impl Hub {
             sessions: StdMutex::new(HashMap::new()),
             evicted: Default::default(),
             deleted: Default::default(),
+            reply_to: StdMutex::new(crate::reply_to::Table::at(reply_to_dir)),
             spoken_handle_renames: StdMutex::new(()),
             live_session_ids: StdMutex::new(std::collections::HashSet::new()),
             closed_summary_cache: StdMutex::new(Default::default()),
