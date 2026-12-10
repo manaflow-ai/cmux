@@ -482,6 +482,33 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
     Some(answer)
 }
 
+/// Builds an app-owned route from validated Settings arguments.
+fn open_settings_route(
+    section: Option<&str>,
+    environment: Option<&str>,
+    team: Option<&str>,
+) -> String {
+    match section {
+        Some("projects") => {
+            let mut route = String::from("#/settings/projects");
+            let mut separator = '?';
+            for (key, value) in [("focus", environment), ("team", team)] {
+                if let Some(value) = value {
+                    route.push(separator);
+                    route.push_str(key);
+                    route.push('=');
+                    route.push_str(value);
+                    separator = '&';
+                }
+            }
+            route
+        }
+        Some("connections") => "#/settings/integrations".into(),
+        Some("machineSize") => "#/settings/machines?focus=cloud.defaultMachineSize".into(),
+        _ => "#/settings/cloud".into(),
+    }
+}
+
 /// `action.run`: each optional key that is there must pass its rule, never be dropped (a dropped
 /// `session` would run the action on whatever the tab shows; a dropped `environment` would make a
 /// machine in another one).
@@ -499,6 +526,9 @@ fn run_action(p: &Params) -> Option<Value> {
             || (project_settings && settings_token(e))
     })?;
     let team = p.optional("team", |t| project_settings && settings_token(t))?;
+    // The pinned library may ship before the app reads this field. Keep the existing fields.
+    let settings_route =
+        (id == "openSettings").then(|| open_settings_route(section, environment, team));
     let handoff = p.optional("handoff", |h| id == "palette.newCloudChat" && is_handoff_token(h))?;
     let app = p.optional("app", |a| EDITOR_ACTIONS.contains(&id) && is_editor_id(a))?;
     // Toggle Terminal and Chat's `chat`: the chat asks for its conversation back from the terminal
@@ -534,7 +564,7 @@ fn run_action(p: &Params) -> Option<Value> {
             "id": id, "session": session, "environment": environment, "handoff": handoff, "app": app,
             "repo": repo, "returnTo": return_to, "org": org, "mode": mode, "queued": queued,
             "hasDraft": has_draft, "sessions": sessions, "priority": priority,
-            "section": section, "team": team,
+            "section": section, "team": team, "settingsRoute": settings_route,
         }),
     ))
 }
