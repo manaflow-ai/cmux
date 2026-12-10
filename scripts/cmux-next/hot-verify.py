@@ -96,6 +96,7 @@ from __future__ import annotations
 
 import ast
 import argparse
+import concurrent.futures
 import contextlib
 import fcntl
 import hashlib
@@ -2208,7 +2209,8 @@ HEAD_KEY_SECONDS = 3
 
 def head_web_key(tree: Path) -> str | None:
     """The web source key CI published for TREE's HEAD commit (cmux-next-web-bundle-publish.yml writes
-    head/<sha>.json after it publishes a pushed commit's bundles), in one bounded fetch, when TREE is that commit
+    head/<sha>.json after it publishes a pushed commit's bundles; for a squash merge, its PR's merged layer
+    pr/<N>/latest.json too), in one bounded round of fetches, when TREE is that commit
     with no edit (clean_tree_identity) and no toolchain override; else None. web-bundle-key.py --source took 6 s
     and 11 s for two landed feat-cmux-next commits on a Mac (2026-12-07), against the 5 s a dev build has
     end to end (goal team-dev-build-is-swap)."""
@@ -2222,9 +2224,25 @@ def head_web_key(tree: Path) -> str | None:
         return None
     if not SHA.fullmatch(head):
         return None
-    value = fetch_json(f"{WEB_BASE}/head/{head}.json", timeout=HEAD_KEY_SECONDS)
-    key = str((value or {}).get("key"))
-    return key if (value or {}).get("head") == head and re.fullmatch(r"[0-9a-f]{64}", key) else None
+    urls = [f"{WEB_BASE}/head/{head}.json"]
+    # A squash-merged commit ("... (#N)") whose push predates head/<sha>.json (cmux#76849, 2026-12-09 20:34Z), or
+    # whose push publish failed, still has its PR's merged layer: the publish workflow writes pr/N/latest.json with
+    # head = merge = that commit. team-dev-build-swap 23:40Z 2026-12-09: commit 0a84d075c9db (#78374) had no head
+    # pointer, so its re-try hashed the tree (about 5 s) inside an apply of 7.2 s.
+    try:
+        subject = git(tree, "log", "-1", "--format=%s", head, check=False).strip()
+    except (Usage, LookError, OSError, subprocess.SubprocessError):
+        subject = ""
+    squashed = re.search(r"\(#(\d+)\)$", subject)
+    if squashed:
+        urls.append(f"{WEB_BASE}/pr/{squashed.group(1)}/latest.json")
+    with concurrent.futures.ThreadPoolExecutor(len(urls)) as pool:
+        answers = list(pool.map(lambda url: fetch_json(url, timeout=HEAD_KEY_SECONDS), urls))
+    for value in answers:
+        key = str((value or {}).get("key"))
+        if (value or {}).get("head") == head and re.fullmatch(r"[0-9a-f]{64}", key):
+            return key
+    return None
 
 
 def tree_web_key(tree: Path) -> str | None:
