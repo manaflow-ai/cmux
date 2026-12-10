@@ -6,7 +6,8 @@ import os
 /// run's origin and view permission (`none`: no run, e.g. a browser-host `tabs.open`). A blank tab nobody asked
 /// for is found by its caller (Leo 2026-12-10: "randomly, a white new tab in our built in browwser sometimes
 /// opens ... idk why"). Only the URL's scheme and host, never its path or query.
-public nonisolated enum BrowserTabOpenLog {
+public nonisolated struct BrowserTabOpenLog {
+    public nonisolated init() {}
     static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "browser-tab-open")
 
     /// `run`: the action run's origin and whether it may change the view, or nil outside a run.
