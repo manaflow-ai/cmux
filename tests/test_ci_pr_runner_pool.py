@@ -1986,6 +1986,26 @@ class RootRunners(unittest.TestCase):
         self.assertIn("10 gui runners, more than the 4 machines",
                       pool.slot_problems('{"std": 4, "gui-std": 10}', PR_XCODE)[0])
 
+    def test_gui_jobs_take_mac_gui_while_an_office_runner_carries_it(self):
+        """2026-12-09: all 5 runners of glaeda-gui-std-xcode-27.2 held, 7 GUI jobs queued 36 min, 9 mac-gui online."""
+        gui = GUI_MINI
+        rooted = pool.Choice(MINI, PR_XCODE, "", LARGE, 5, root_runner=ROOT_MINI, root_budget=3)
+        self.assertEqual(pool.gui_runner(rooted, {MINI: 50, ROOT_MINI: 19, gui: 10, "mac-gui": 9}), "mac-gui")
+        self.assertEqual(pool.gui_runner(rooted, {MINI: 50, ROOT_MINI: 19, "mac-gui": 9}), "mac-gui")
+        # None online on mac-gui: the versioned label as before; no root runner or a Blacksmith pick: none.
+        self.assertEqual(pool.gui_runner(rooted, {MINI: 50, ROOT_MINI: 19, gui: 10}), gui)
+        self.assertEqual(pool.gui_runner(pool.Choice(MINI, PR_XCODE, "", LARGE, 5), {MINI: 50, "mac-gui": 9}), "")
+        self.assertEqual(pool.gui_runner(pool.Choice(LARGE, "", ""), {MINI: 50, "mac-gui": 9}), "")
+        # The live read counts mac-gui on office runners only; an AWS runner carrying it adds no office capacity.
+        office = {"status": "online", "busy": True, "labels": [{"name": "mac-gui"}, {"name": "glaeda-gui-light-xcode-26.6"}]}
+        aws = {"status": "online", "busy": False, "labels": [{"name": "mac-gui"}, {"name": "glaeda-aws-gui-std-xcode-26.6"}]}
+        held = {"status": "offline", "busy": False, "labels": [{"name": gui}, {"name": "mac-gui"}]}
+        routed = pool.routing_slots("{}", PR_XCODE, [office, aws, held])
+        self.assertEqual(routed.get("mac-gui"), 1)
+        self.assertNotIn(gui, routed)
+        self.assertEqual(pool.gui_runner(rooted, routed), "mac-gui")
+        self.assertEqual(pool.routing_slots("{}", PR_XCODE, [aws, held]).get("mac-gui", 0), 0)
+
     def test_no_root_count_keeps_the_pool_label(self):
         choice = owned_choice(fleet(busy=0), jobs=4, root_jobs=2)
         self.assertEqual((choice.runner, choice.root_runner), (MINI, ""))

@@ -47,8 +47,11 @@
   .cycling-word {
     transition: none;
   }
-  .cycling-word-in,
-  .cycling-word-out {
+  .cycling-word-in {
     animation: none;
+  }
+  /* Without its fade the outgoing word would sit on the current one. */
+  .cycling-word-out {
+    display: none;
   }
 }

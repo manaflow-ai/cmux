@@ -3561,33 +3561,33 @@
       "docsLink": "閱讀文件",
       "showcases": {
         "split": {
-          "title": "代理、終端機與瀏覽器，盡在一個視窗",
-          "body": "從新分頁的輸入框開始任何事，再把它分割放在你正在處理的東西旁邊。",
+          "title": "一個視窗，所有代理。",
+          "body": "提問、分割、執行、瀏覽，都不必離開它。",
           "label": "cmux：向代理聊天提問，接著以分割開啟終端機與瀏覽器",
           "points": {
-            "chats": {
-              "title": "代理聊天",
-              "body": "：Claude Code、Codex、OpenCode 和 Pi，各自使用自己的模型與推理強度"
+            "ask": {
+              "title": "儘管問",
+              "body": "在新分頁輸入，代理就會接手。"
             },
-            "terminals": {
-              "title": "Ghostty 終端機",
-              "body": "：原樣執行任何 CLI 代理，例如 codex --yolo"
-            },
-            "browser": {
-              "title": "Chromium 分頁",
-              "body": "：帶著你的 Chrome 擴充功能、瀏覽紀錄與登入狀態"
-            },
-            "splits": {
+            "split": {
               "title": "分割",
-              "body": "：⌘D 向右分割，⇧⌘D 向下分割"
+              "body": "⌘D 在右側開啟窗格，⇧⌘D 在下方。"
             },
-            "columns": {
-              "title": "捲動的欄",
-              "body": "：Niri 風格的欄、畫面與空間"
+            "terminal": {
+              "title": "執行任何 CLI",
+              "body": "Codex、Claude Code 或其他任何工具，都在 Ghostty 終端機裡執行。"
             },
-            "rings": {
-              "title": "通知環",
-              "body": "：代理需要你時，側邊欄出現藍點"
+            "models": {
+              "title": "選擇模型",
+              "body": "Opus、Gemini 或 GPT，每個聊天各自選。"
+            },
+            "extensions": {
+              "title": "帶上你的擴充功能",
+              "body": "真正的 Chromium 分頁，載入你的 Chrome 擴充功能。"
+            },
+            "keepGoing": {
+              "title": "繼續前進",
+              "body": "你瀏覽的同時，代理會繼續回答。"
             }
           }
         },
