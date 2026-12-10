@@ -3,7 +3,9 @@
 
 A build that fails at link on objects a kept build directory carried from an
 interrupted job has those modules' objects cleared and runs again, once (see
-clear_stale_link). A build that crashed or was signalled is never retried.
+clear_stale_link). A build that reports stale explicit-module state clears its
+SwiftPM build outputs and runs again, once. A build that crashed or was
+signalled is never retried.
 """
 
 from __future__ import annotations
@@ -39,6 +41,14 @@ ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 # A compiler or linker that crashed: its failure is never a stale object's, and a retry could hide it.
 CRASH = re.compile(r"Stack dump:|PLEASE submit a bug report|failed due to signal|Fatal error:|"
                    r"terminated by signal|Segmentation fault|Illegal instruction|Abort trap|Bus error|Assertion failed:")
+# Swift's explicit precompiled modules retain the old binary-target header when a
+# kept SwiftPM build is reused. The compiler reports this before it reaches the
+# linker, so the stale-link recovery below cannot identify it from undefined symbols.
+STALE_EXPLICIT_MODULE = re.compile(
+    r"has been modified since the (?:module|precompiled) file ['\"]|"
+    r"Failed to query serialized dependencies at ['\"]|"
+    r"fatal error: module file ['\"][^'\"]+['\"] not found"
+)
 # What clear_stale_link removes from a module's directory: its objects and the driver's incremental state
 # (dependency graph, per-file dependencies, diagnostics). The planning files SwiftPM wrote for the module
 # (output-file-map.json, sources, module maps, DerivedSources) stay, so a cached build plan still runs;
@@ -301,13 +311,38 @@ def clear_stale_link(package: Path, lines: list[str]) -> list[str]:
     return cleared
 
 
-def run_command(command: list[str], log, events: dict) -> tuple[int, list[str], bool, object]:
+def clear_stale_explicit_modules(package: Path) -> list[str]:
+    """Drop SwiftPM build outputs after a stale explicit-module failure.
+
+    Keep SwiftPM's resolved dependencies and downloaded binary artifacts. The
+    shared shell helper owns this allowlist, so this recovery cannot drift from
+    the pre-build binary-module guard's purge semantics.
+    """
+    build = package / ".build"
+    if not build.is_dir():
+        return []
+    before = sorted(path.name for path in build.iterdir())
+    guard = Path(__file__).with_name("swiftpm-binary-module-guard.sh")
+    subprocess.run(
+        ["bash", "-c", 'source "$1"; swiftpm_purge_build_outputs "$2"',
+         "swiftpm-stale-explicit-module", str(guard), str(build)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    return [name for name in before if not (build / name).exists()]
+
+
+def run_command(command: list[str], log, events: dict) -> tuple[int, list[str], bool, bool, object]:
     """Run COMMAND, streaming its output to stdout and LOG and counting progress into EVENTS.
     Returns its return code, the lines of any undefined-symbol link error, whether the output
-    shows a crash (CRASH), and the log (None once a write to it failed)."""
+    shows a crash (CRASH), whether it shows a stale explicit-module failure, and the log
+    (None once a write to it failed)."""
     undefined: list[str] = []
     in_undefined = False
     crashed = False
+    stale_explicit_module = False
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     assert process.stdout is not None
     with process.stdout:
@@ -323,6 +358,8 @@ def run_command(command: list[str], log, events: dict) -> tuple[int, list[str], 
             text = ANSI.sub("", line.decode("utf-8", errors="replace")).strip()
             if CRASH.search(text):
                 crashed = True
+            if STALE_EXPLICIT_MODULE.search(text):
+                stale_explicit_module = True
             match = PROGRESS.match(text)
             if match:
                 events[{"Compiling": "compiling", "Emitting module": "emitting_module", "Linking": "linking"}[match[1]]] += 1
@@ -335,7 +372,7 @@ def run_command(command: list[str], log, events: dict) -> tuple[int, list[str], 
                     in_undefined = False
                 elif len(undefined) < 2000:
                     undefined.append(text)
-    return process.wait(), undefined, crashed, log
+    return process.wait(), undefined, crashed, stale_explicit_module, log
 
 
 def retryable(return_code: int, undefined: list[str], crashed: bool) -> bool:
@@ -404,25 +441,40 @@ def run_build(role: str, directory: Path, command: list[str]) -> int:
     record["measurement_setup_seconds"] = round(time.monotonic() - setup_start, 6)
     start = time.monotonic()
     retry = {"detected": False, "cleared": [], "first_exit_code": None, "crashed": False}
+    stale_module_retry = {"detected": False, "cleared": [], "first_exit_code": None, "crashed": False}
     attempts = 0
     try:
         while True:
             attempts += 1
-            return_code, undefined, crashed, log = run_command(capped, log, events)
+            return_code, undefined, crashed, stale_explicit_module, log = run_command(capped, log, events)
             retry["crashed"] = retry["crashed"] or crashed
-            if attempts > 1 or not retryable(return_code, undefined, crashed):
+            if attempts > 1:
                 break
-            retry["detected"] = True
-            retry["first_exit_code"] = return_code
-            retry["cleared"] = observe(lambda: clear_stale_link(package, undefined), [])
-            if not retry["cleared"] and observe(lambda: declared_owner(root, undefined), False):
-                retry["cleared"] = observe(lambda: clear_whole_build(package), [])
-            if not retry["cleared"]:
-                print("::warning title=SwiftPM link::no missing symbol belongs to a module of this build; not retried",
+            if retryable(return_code, undefined, crashed):
+                retry["detected"] = True
+                retry["first_exit_code"] = return_code
+                retry["cleared"] = observe(lambda: clear_stale_link(package, undefined), [])
+                if not retry["cleared"] and observe(lambda: declared_owner(root, undefined), False):
+                    retry["cleared"] = observe(lambda: clear_whole_build(package), [])
+                if not retry["cleared"]:
+                    print("::warning title=SwiftPM link::no missing symbol belongs to a module of this build; not retried",
+                          file=sys.stderr)
+                    break
+                print(f"::warning title=Stale SwiftPM objects::the link failed on undefined symbols; cleared "
+                      f"{', '.join(retry['cleared'])} and building again once", file=sys.stderr)
+            elif return_code in (1, 65) and stale_explicit_module and not crashed:
+                stale_module_retry["detected"] = True
+                stale_module_retry["first_exit_code"] = return_code
+                stale_module_retry["cleared"] = observe(lambda: clear_stale_explicit_modules(package), [])
+                if not stale_module_retry["cleared"]:
+                    print("::warning title=SwiftPM explicit module::stale explicit-module state was detected, "
+                          "but no build outputs could be cleared; not retried", file=sys.stderr)
+                    break
+                print(f"::warning title=Stale SwiftPM explicit modules::the build reported stale explicit "
+                      f"module state; cleared {', '.join(stale_module_retry['cleared'])} and building again once",
                       file=sys.stderr)
+            else:
                 break
-            print(f"::warning title=Stale SwiftPM objects::the link failed on undefined symbols; cleared "
-                  f"{', '.join(retry['cleared'])} and building again once", file=sys.stderr)
             sys.stdout.flush()
     except OSError as error:
         print(f"{command[0]}: {error}", file=sys.stderr)
@@ -436,7 +488,7 @@ def run_build(role: str, directory: Path, command: list[str]) -> int:
     record.update({
         "status": "completed", "exit_code": exit_code, "process_return_code": return_code,
         "build_step_seconds": round(elapsed, 6), "compile_work": events,
-        "attempts": attempts, "stale_link_retry": retry,
+        "attempts": attempts, "stale_link_retry": retry, "stale_module_retry": stale_module_retry,
         "scratch_after": observe(lambda: scratch_state(package), {}),
         "dependencies_after": observe(lambda: dependency_state(package), {}),
     })
