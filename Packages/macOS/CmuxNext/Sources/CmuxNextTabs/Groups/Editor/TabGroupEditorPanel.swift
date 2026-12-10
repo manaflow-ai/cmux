@@ -10,11 +10,13 @@ final class TabGroupEditorController {
     var onMore: ((TabGroupID) -> Void)?
     private var panel: TabGroupEditorPanel?
     private(set) var shownGroupID: TabGroupID?
+    private var pendingGroupID: TabGroupID?
 
     var isVisible: Bool { shownGroupID != nil }
 
     /// `themeAnchor` is the tab strip; the editor draws in its theme scope.
     func show(group: TabGroupItem, anchor: CGRect, parent: NSWindow, themeAnchor: NSView) {
+        pendingGroupID = nil
         let panel = panel ?? TabGroupEditorPanel()
         self.panel = panel
         panel.onCommand = { [weak self] command in self?.onCommand?(command) }
@@ -33,8 +35,70 @@ final class TabGroupEditorController {
     }
 
     func hide() {
+        pendingGroupID = nil
         guard shownGroupID != nil else { return }
         panel?.dismiss()
+    }
+
+    /// Opens the editor under `group`'s chip in `strip` now, or on the next sync that renders it.
+    func requestOpen(_ group: TabGroupID, in strip: TabStripView) {
+        pendingGroupID = group
+        openPending(in: strip)
+    }
+
+    /// Refreshes an open editor and opens a queued post-create editor once `strip` lays out its chip.
+    func sync(in strip: TabStripView) {
+        if let shown = shownGroupID {
+            if let group = strip.groups.byID[shown] { update(group: group) } else { hide() }
+        }
+        openPending(in: strip)
+    }
+
+    private func openPending(in strip: TabStripView) {
+        guard let pending = pendingGroupID, strip.isShownInWindow,
+              strip.groups.byID[pending] != nil, strip.groups.chips[pending] != nil else { return }
+        pendingGroupID = nil
+        strip.reveal(.groupChip(pending), animated: false)
+        strip.showGroupEditor(for: pending)
+    }
+
+    /// Opens the editor under `group`'s header in `list` now, or on the next layout that renders it.
+    func requestOpen(_ group: TabGroupID, in list: VerticalTabListView) {
+        pendingGroupID = group
+        openPending(in: list)
+    }
+
+    /// Refreshes an open editor and opens a queued post-create editor once `list` lays out its header.
+    func sync(in list: VerticalTabListView) {
+        if let shown = shownGroupID {
+            if let group = list.model.group(shown) { update(group: group) } else { hide() }
+        }
+        openPending(in: list)
+    }
+
+    private func openPending(in list: VerticalTabListView) {
+        guard let pending = pendingGroupID, let window = list.window, !list.isHiddenOrHasHiddenAncestor,
+              let group = list.model.group(pending),
+              let row = list.listLayout.rows.first(where: { $0.kind == .groupHeader(pending) }) else { return }
+        pendingGroupID = nil
+        if row.frame.minY < list.scrollOffset {
+            list.scrollOffset = max(0, row.frame.minY - list.metrics.verticalPadding)
+            list.clampScroll()
+            list.needsDisplay = true
+        } else if row.frame.maxY > list.scrollOffset + list.bounds.height {
+            list.scrollOffset = row.frame.maxY + list.metrics.verticalPadding - list.bounds.height
+            list.clampScroll()
+            list.needsDisplay = true
+        }
+        onCommand = { [weak list] command in list?.model.send(.group(command)) }
+        onMore = { [weak list] id in
+            guard let list, let menu = list.contextMenuProvider?(.group(id)), !menu.items.isEmpty,
+                  let current = list.listLayout.rows.first(where: { $0.kind == .groupHeader(id) }) else { return }
+            let frame = list.viewRect(current.frame)
+            menu.popUp(positioning: nil, at: CGPoint(x: frame.minX, y: frame.maxY + 2), in: list)
+        }
+        let anchor = window.convertToScreen(list.convert(list.viewRect(row.frame), to: nil))
+        show(group: group, anchor: anchor, parent: window, themeAnchor: list)
     }
 }
 

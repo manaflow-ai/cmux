@@ -70,6 +70,7 @@ public final class VerticalTabListView: NSView {
     var accessibilityRows: [TabID: TabAccessibilityElement] = [:]
     /// Set while a menu from the list is open (`trackMenu`): its end-of-tracking notice (``MenuTracking``).
     var menuEnd: MenuTracking?
+    let groupEditor = TabGroupEditorController()
 
     public init(model: TabStripModel) {
         self.model = model
@@ -104,6 +105,7 @@ public final class VerticalTabListView: NSView {
             observation = nil
             tokenObservation = nil
             selectionEscape.remove()
+            groupEditor.hide()
             endHoverExpansion()
             return
         }
@@ -138,6 +140,7 @@ public final class VerticalTabListView: NSView {
     /// The model changed: lay the rows out again and keep the selected tab in view.
     func modelChanged() {
         relayout()
+        groupEditor.sync(in: self)
         if model.multiSelection.isMultiple { selectionEscape.install() } else { selectionEscape.remove() }
         if model.selectedID != lastSelectedID {
             lastSelectedID = model.selectedID
