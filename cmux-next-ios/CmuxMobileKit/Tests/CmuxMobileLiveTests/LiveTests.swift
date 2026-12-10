@@ -309,6 +309,16 @@ import Testing
         #expect(other.standby == nil)
     }
 
+    /// The probe after a presence change waits three round trips of a slow link, never less
+    /// than 1.5 s and never more than 6 s.
+    @Test func thePresenceProbeWaitsLongerOnASlowLink() {
+        #expect(LinkController.presenceProbeDeadline(rttMillis: nil) == .milliseconds(1500))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 33) == .milliseconds(1500))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 349) == .milliseconds(1500))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 1531) == .milliseconds(4593))
+        #expect(LinkController.presenceProbeDeadline(rttMillis: 3804) == .seconds(6))
+    }
+
     /// In the background the old rule stands (iOS may suspend the process under a kept link).
     @Test func inTheBackgroundAnUnansweredProbeUnderOfflinePresenceCloses() {
         var machine = LinkMachine(transport: .wireGuard)
