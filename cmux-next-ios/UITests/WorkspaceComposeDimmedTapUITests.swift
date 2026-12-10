@@ -11,7 +11,8 @@ import XCTest
 /// - not open that row's workspace (the base did on iOS 26.5: the disabled button let the tap
 ///   through to the row; on iOS 27.2 the disabled button swallowed it with no word);
 /// - say why in the app's toast ("Not connected to Mac Studio. Reconnecting…").
-/// Then, with the list answered and the link up, the + opens its panel as before. Light and dark;
+/// Then, with the list answered and the link up, a tap on the + over a row opens its panel, not the
+/// row (on iOS 26.5 the list under the + took that tap too). Light and dark;
 /// each step attaches a frame (`compose-dimmed-<step>-<look>`).
 final class WorkspaceComposeDimmedTapUITests: XCTestCase {
     override func setUp() {
@@ -77,11 +78,51 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
         _ = XCTWaiter().wait(for: [expectation(for: gone, evaluatedWith: updating)], timeout: 15)
         pause(1)
         attach(app, "compose-dimmed-3-linked-\(look)")
-        plus.tap()
+        // Linked, over a row too: on iOS 26.5 the list under the + took this tap and opened the row.
+        let linkedRow = rowUnder(plus, in: app)
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: plus.frame.midX, dy: plus.frame.midY)).tap()
         let primary = app.descendants(matching: .any)["workspaces.new.primary"].firstMatch
-        XCTAssertTrue(primary.waitForExistence(timeout: 5), "\(look): linked, the + opens its panel\n\(app.debugDescription)")
+        let panel = primary.waitForExistence(timeout: 5)
         pause(0.6)
         attach(app, "compose-dimmed-4-linked-panel-\(look)")
+        if let linkedRow {
+            let linkedPage = app.descendants(matching: .any)["workspace.\(linkedRow.identifier.replacingOccurrences(of: "workspace.row.", with: ""))"].firstMatch
+            XCTAssertFalse(linkedPage.exists, "\(look): linked, the tap on + opened the row under it (\(linkedRow.identifier))")
+        }
+        XCTAssertTrue(panel, "\(look): linked, the + opens its panel\n\(app.debugDescription)")
+    }
+
+    /// The list still takes a tap on the row under the + everywhere but on the + itself: beside
+    /// it, and in the corner of its square that the round + leaves (linked, the update an hour off).
+    @MainActor func testRowUnderThePlusStillOpensBesideIt() {
+        // Beside the + (6 pt left of its square), and in the corner of its square that the round +
+        // leaves (3 pt in: 35 pt from its middle, past its 28 pt radius).
+        let spots: [(String, (CGRect) -> CGPoint)] = [
+            ("beside", { CGPoint(x: $0.minX - 6, y: $0.midY) }),
+            ("corner", { CGPoint(x: $0.minX + 3, y: $0.minY + 3) }),
+        ]
+        for (name, spot) in spots {
+            let app = launch("light", updateAt: Date().addingTimeInterval(3600))
+            let plus = app.descendants(matching: .any)["workspaces.new"].firstMatch
+            XCTAssertTrue(plus.waitForExistence(timeout: 30), "\(name): the compose button")
+            XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30), "\(name): the rows")
+            pause(1)
+            guard let row = rowUnder(plus, in: app) else {
+                XCTFail("\(name): no workspace row under the + \(plus.frame)")
+                app.terminate()
+                continue
+            }
+            let target = spot(plus.frame)
+            XCTAssertTrue(row.frame.contains(target), "\(name): \(target) is on \(row.identifier) \(row.frame)")
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.x, dy: target.y)).tap()
+            let wsID = row.identifier.replacingOccurrences(of: "workspace.row.", with: "")
+            let opened = app.descendants(matching: .any)["workspace.\(wsID)"].firstMatch.waitForExistence(timeout: 5)
+            attach(app, "compose-row-\(name)-plus")
+            XCTAssertTrue(opened, "\(name): a tap on \(row.identifier) beside the + opens its workspace\n\(app.debugDescription)")
+            XCTAssertFalse(app.descendants(matching: .any)["workspaces.new.primary"].firstMatch.exists,
+                           "\(name): a tap beside the + opened the + instead")
+            app.terminate()
+        }
     }
 
     /// The workspace row whose frame holds the +'s middle; the list scrolls a little at a time until one does.
@@ -104,11 +145,12 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch(_ look: String) -> XCUIApplication {
+    private func launch(_ look: String, updateAt: Date? = nil) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_DEMO_UPDATE_SECONDS"] = "\(Self.updateSeconds)"
+        if let updateAt { app.launchEnvironment["CMUX_MOBILE_DEMO_UPDATE_AT"] = "\(updateAt.timeIntervalSince1970)" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", look, "-cmux-mobile-demo", "updating-workspaces-unlinked"]
         app.launch()

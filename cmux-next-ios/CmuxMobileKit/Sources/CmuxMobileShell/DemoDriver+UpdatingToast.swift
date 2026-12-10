@@ -45,7 +45,6 @@ extension DemoDriver {
         let store = shell.store
         shell.tab = .workspaces
         let start = Self.updateAt ?? Date()
-        await wait(until: start)
         let macIDs = store.teams.flatMap(\.macs).filter(\.isOnline).map(\.id)
         let unlinked = name == "updating-workspaces-unlinked"
         if unlinked, let mac = macIDs.first {
@@ -58,6 +57,7 @@ extension DemoDriver {
             }
             store.workspaces += more
         }
+        await wait(until: start)
         for id in macIDs {
             var machine = MacDataMachine()
             machine.handle(.restored(count: store.workspaces.filter { $0.macID == id }.count, savedAt: Date()))
