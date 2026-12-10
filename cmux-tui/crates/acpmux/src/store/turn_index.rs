@@ -551,6 +551,57 @@ impl LocalStore {
         Ok(out)
     }
 
+    /// [`Store::warm_turn_offsets_before`]: [`Self::turn_offsets_before_in`] when every segment
+    /// it walks has a cached or saved index within [`PERSIST_AFTER`] bytes of its end (that last
+    /// stretch is scanned as before); `None` as soon as one does not, before any segment is
+    /// scanned whole. After a restart the newest segment has no `.tidx` (only a segment that
+    /// filled wrote one), and indexing it whole read up to its 8 MiB on a chat's first open for a
+    /// prompt one turn back (degenerate lab god chat "open bytes read", 161 KB -> 2.2 MB small,
+    /// 194 KB -> 5.2 MB god, 2026-12-04 -> 2026-12-10).
+    pub(super) fn warm_turn_offsets_before_in(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        if max_turns == 0 {
+            return Ok(Some(Vec::new()));
+        }
+        let segments = self.segments(id)?;
+        let end = self.segment_starts.end(id, &segments, before)?;
+        let mut out = Vec::with_capacity(max_turns.min(256));
+        for (segment, path) in segments.get(..end).unwrap_or(&segments).iter().rev() {
+            let segment = *segment;
+            if self
+                .segment_starts
+                .first_seq(id, segment, path)?
+                .is_some_and(|first| first >= before)
+            {
+                continue;
+            }
+            let file = super::cold_segments::open_segment(path)?;
+            let stamp = Stamp::of_segment(&file)?;
+            drop(file);
+            let warm = self
+                .existing_segment_turns(id, segment, &stamp)
+                .is_some_and(|(covered, _)| stamp.len.saturating_sub(covered) < PERSIST_AFTER);
+            if !warm {
+                return Ok(None);
+            }
+            let entries = self.segment_turn_entries(id, segment, path, false)?;
+            let cut = entries.partition_point(|e| e.seq < before);
+            for entry in entries.get(..cut).unwrap_or_default().iter().rev() {
+                out.push(TurnOffset { seq: entry.seq, segment, offset: entry.offset });
+                if out.len() >= max_turns {
+                    out.reverse();
+                    return Ok(Some(out));
+                }
+            }
+        }
+        out.reverse();
+        Ok(Some(out))
+    }
+
     /// [`Store::scan_from_offset`]: seeks directly to `offset` in `segment` and reads records
     /// with `after < seq < before`, falling back transparently to `scan_lines` if the segment was
     /// compacted/replaced and `offset` no longer points at a valid line at or before `after + 1`.
