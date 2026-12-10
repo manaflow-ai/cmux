@@ -305,9 +305,11 @@ jobs:
           ref=refs/heads/ci-infra/stable how=ci-infra/stable
           if [ -n "${CI_INFRA_PIN:-}" ]; then
             if [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN how="frozen by vars.CI_INFRA_PIN"
-            else echo "::error::vars.CI_INFRA_PIN is not a full commit sha"; exit 1; fi
+            else echo "::warning::vars.CI_INFRA_PIN is not a full commit sha: this job runs its in-tree scripts/ci"; exit 0; fi
           fi
-          fail() { echo "::error::$1"; exit 1; }
+          # Fail-soft (Leo, 2026-12-10: "WHY WOULD IT GIVE UP"): a missed fetch never fails the job; it runs its own
+          # checkout's scripts/ci. Runs 48480828322 and others died here on one slow fetch.
+          fail() { echo "::warning::$1: this job runs its in-tree scripts/ci"; exit 0; }
           work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the cmux-infra tree"
           trap 'rm -rf "$work"' EXIT
           # A skipped mirror checkout has no scripts to replace yet; its fallback checkout has its own overlay step.
@@ -1099,9 +1101,9 @@ jobs:
     steps:
       - *github-token-for-git
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-nightly-inputs-comments.md
-      - &nightly-source-download
+      - &nightly-source-download-first
         name: Download the build source
-        id: nightly-source-get
+        id: nightly-source-get-first
         # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-name-is-the-one-the-upload-used-pass-l1120.md
         if: env.PREPARE_REUSED != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != ''
         continue-on-error: true
@@ -1110,10 +1112,23 @@ jobs:
         with:
           name: ${{ needs.resolve-nightly-cmux-tui-client.outputs.source_artifact }}
           path: ${{ runner.temp }}/nightly-source
+      # Leo, 2026-12-10: "WHY WOULD IT GIVE UP. DONT RETRY FROM TEH FUCKING BEGINNIG". A download that timed out or
+      # failed is tried again here, in this job, with a longer bound (run 48480828322: one 5 min timeout on
+      # ultra1-glaeda-1), instead of falling to a full checkout or a rerun.
+      - &nightly-source-download
+        name: Download the build source (again, longer bound)
+        id: nightly-source-get
+        if: env.PREPARE_REUSED != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != '' && steps.nightly-source-get-first.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 12
+        uses: *a-download
+        with:
+          name: ${{ needs.resolve-nightly-cmux-tui-client.outputs.source_artifact }}
+          path: ${{ runner.temp }}/nightly-source
       - &nightly-source-unpack
         name: Check out the build source from this run's pack
         id: nightly-source
-        if: steps.nightly-source-get.outcome == 'success'
+        if: steps.nightly-source-get-first.outcome == 'success' || steps.nightly-source-get.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 5
         run: bash "$RUNNER_TEMP/nightly-source/unpack.sh" unpack "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}" "$RUNNER_TEMP/nightly-source"
@@ -2330,6 +2345,7 @@ jobs:
         run: echo "The original run's daemon assets were retained by the unsigned resume."
 
       - *github-token-for-git
+      - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
       - *ci-infra-scripts
@@ -2711,6 +2727,7 @@ jobs:
       fixit_nofix: ${{ steps.fixit-nofix.outputs.nofix }}
     steps:
       - *github-token-for-git
+      - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
       - *ci-infra-scripts
@@ -2761,6 +2778,7 @@ jobs:
       sha: ${{ steps.shelf.outcome == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha || '' }}
     steps:
       - *github-token-for-git
+      - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
       # Why: nightly 47451759537 (2026-12-05): this job's checkout died on a loaded runner ("unable to write new index file", unpack timeout); one clean retry is cheap.
@@ -2969,6 +2987,7 @@ jobs:
 
 
       - *github-token-for-git
+      - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
       - *ci-infra-scripts
@@ -3208,6 +3227,7 @@ jobs:
 
 
       - *github-token-for-git
+      - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
       - *ci-infra-scripts
@@ -3331,6 +3351,7 @@ jobs:
 
 
       - *github-token-for-git
+      - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
       - *ci-infra-scripts
@@ -3969,6 +3990,7 @@ jobs:
       NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
     steps:
       - *github-token-for-git
+      - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
       - *ci-infra-scripts
@@ -4069,6 +4091,7 @@ jobs:
       CHANNEL_DMG_PREFIX: ${{ needs.decide.outputs.dmg_prefix }}
     steps:
       - *github-token-for-git
+      - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
       - *ci-infra-scripts
