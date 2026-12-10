@@ -32,9 +32,9 @@
 //!   (`sidebar_doc::project_delta`), or `{gen, full}` when `since` is not that
 //!   generation. `live` may be left out to reuse the last answer's live set.
 //!   Without `delta` it is the bare projection, as before.
-//! - `plan`: the ops of New Subgroup or of a remote group on the shown
-//!   document (`sidebar_doc::plan`): `{"ok":true,"ops":[...]}` or
-//!   `{"refusal":"<code>"}`.
+//! - `plan`: the ops of New Subgroup, of a remote group or of a drag's drop
+//!   on the shown document (`sidebar_doc::plan`): `{"ok":true,"ops":[...]}`
+//!   or `{"refusal":"<code>"}`.
 //!
 //! One engine for every client: the Mac app reads it through
 //! cmux-layout-reducer-ffi (`sidebar_mirror.rs`, the C ABI and its typed

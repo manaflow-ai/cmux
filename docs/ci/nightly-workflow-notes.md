@@ -469,14 +469,14 @@ NIGHTLY blocks on four things (compiles, signed and notarized, launch smoke, upd
 `report-nightly-shelf-red` opens or updates "NIGHTLY App Store shelf is red". Webview checks: stale part unless
 `NIGHTLY_COMPONENT_GATES=block`.
 
-Route: the nightly's reserved Linux label `cmux-gcp-nightly-x64` on every attempt (no secret, no Mac; a fork takes
+Route: the nightly's reserved Linux label `cmux-need-xl` on every attempt (no secret, no Mac; a fork takes
 GitHub-hosted Ubuntu). It was `cmux-linux`, which the owned elastic hosts (ovh-N-el-wK, hetzner-N-el-wK) also serve,
 each slot under a cgroup `memory.max` of 8 GiB. The shelf's cold build has one rustc bigger than that: measured with
 a RUSTC_WRAPPER in cmux run 47004098296 (rustc 1.95, `CARGO_BUILD_JOBS=1`), the acpmux lib peaks at 12.9 GiB with
 debug 0 and 14.0 GiB with line tables, and the same rebuild under `MemoryMax=8G` was killed in acpmux. So no job
 count saves it there: the nightly-next shelf on ovh-2-el-w11 (job 143853692974, 2026-12-02) died with rustc
 "signal: 9, SIGKILL" in cmux-tui-core and acpmux, while every green nightly shelf that day ran on a 25 GiB pool slot.
-`cmux-gcp-nightly-x64` is served by the GCE pool (25 GiB slots), the one-job 16 vCPU `cmux-gha-runner-ng-` VMs,
+`cmux-need-xl` is served by the GCE pool (25 GiB slots), the one-job 16 vCPU `cmux-gha-runner-ng-` VMs,
 gcp-agent-lane-1 and the 24 GiB ovh-2-N/hetzner-2-N runners, never an elastic slot. This departs from RFD 0021,
 which keeps that label for the essential jobs' first attempts (the test_nightly_owned_minis_only.NIGHTLY_PINNED_JOBS
 route), for this advisory job only and on every attempt, since a rerun on `cmux-linux` can land on an elastic slot and die

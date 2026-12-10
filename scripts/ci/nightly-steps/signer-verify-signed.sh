@@ -35,12 +35,12 @@ run_checks() {
   }
   # These run inside `if`, where set -e does not apply: every command returns on failure.
   version_surfaces() {
-    [[ "$TRACK" != nightly-next ]] && return 0
+    [[ "$TRACK" != nightly-next && "$TRACK" != rc ]] && return 0
     ./scripts/cmux-next/check-version-surfaces.sh "$app"
   }
   # verify-signed-nightly's "Verify bundled CLI commands run from the bundle alone".
   bundled_cli_commands() {
-    [[ "$TRACK" != nightly-next ]] && return 0
+    [[ "$TRACK" != nightly-next && "$TRACK" != rc ]] && return 0
     [[ -f scripts/cmux-next/check-bundled-cli-commands.sh ]] || { echo "the build commit has no check-bundled-cli-commands.sh"; return 0; }
     local archs
     archs="$(lipo -archs "$app/Contents/Resources/bin/cmux")" || return
@@ -68,7 +68,9 @@ run_checks() {
     local args=()
     [[ "$BUNDLE_REMOTE_DAEMON_ASSETS" == true ]] && args+=(--require-bundled-assets)
     # cmux-next bundles the Rust CLI, which has no classic remote-daemon-status command.
-    [[ "$CHANNEL_RELEASE_TAG" == nightly-next ]] || args+=(--verify-cli)
+    if [[ "$CHANNEL_RELEASE_TAG" != nightly-next && "$(readlink "$app/Contents/Resources/bin/cmux-tui" || true)" != cmux ]]; then
+      args+=(--verify-cli)
+    fi
     python3 scripts/verify_remote_daemon_release.py \
       --manifest "remote-daemon-assets/cmuxd-remote-manifest-${NIGHTLY_BUILD}.json" \
       --assets-dir remote-daemon-assets --app "$app" ${args[@]+"${args[@]}"}

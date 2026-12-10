@@ -62,13 +62,15 @@ public struct BannerContentInset {
 struct BannerSlot: ViewModifier {
     let state: ConnectionBannerState?
     let retry: (() -> Void)?
+    /// A swipe or tap hid it (a notice that clears itself then).
+    var onDismiss: (() -> Void)? = nil
     @State private var height: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
             .environment(\.cmuxMobileBannerInset, height)
             .safeAreaInset(edge: .top, spacing: 0) {
-                BannerHost(state: state, retry: retry, onDismiss: nil)
+                BannerHost(state: state, retry: retry, onDismiss: onDismiss)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             }
     }

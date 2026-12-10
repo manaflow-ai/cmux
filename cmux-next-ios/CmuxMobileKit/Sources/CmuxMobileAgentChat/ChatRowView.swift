@@ -213,6 +213,8 @@ struct ChatRowView: View {
             WhoElseCard(id: id, call: call, open: openWhoElse)
         case .notice(let notice):
             NoticeLine(notice: notice)
+        case .backgroundLine(let line):
+            BackgroundTaskLine(line: line)
         case .actions(let turn, let isLast):
             AnswerActionRow(turn: turn, isLast: isLast, insetsTargets: false, retryWith: RetryModelChoice(store: store, turn: turn),
                             polish: ChatPolishMenuButtons(store: store, turnID: turn.id, prompt: nil),

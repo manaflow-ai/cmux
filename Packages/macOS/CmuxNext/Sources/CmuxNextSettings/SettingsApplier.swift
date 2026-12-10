@@ -63,7 +63,6 @@ public final class SettingsApplier {
         let chiefBubblesThemed = snapshot.homeChiefBubbleStyle == HomeChiefBubbleStyle.theme.rawValue
         if design.homeChiefBubblesThemed != chiefBubblesThemed { design.homeChiefBubblesThemed = chiefBubblesThemed }
         if design.homeBubbleColors != snapshot.homeBubbleColors { design.homeBubbleColors = snapshot.homeBubbleColors }
-        if design.homeChiefPetEnabled != snapshot.homeChiefPetEnabled { design.homeChiefPetEnabled = snapshot.homeChiefPetEnabled }
         if design.centerFocusedColumn != snapshot.centerFocusedColumn { design.centerFocusedColumn = snapshot.centerFocusedColumn }
         if design.tabOverflow != snapshot.tabOverflow { design.tabOverflow = snapshot.tabOverflow }
         if design.tabShellIconTheme != snapshot.tabShellIconTheme { design.tabShellIconTheme = snapshot.tabShellIconTheme }
@@ -79,6 +78,10 @@ public final class SettingsApplier {
         if design.hoverCardsEnabled != snapshot.hoverCards.enabled { design.hoverCardsEnabled = snapshot.hoverCards.enabled }
         let pageDeveloperTools = AppPageDevToolsSetting().value(in: snapshot.root)
         if design.pageDeveloperTools != pageDeveloperTools { design.pageDeveloperTools = pageDeveloperTools }
+        let pointAtElementInMenus = PointAtElementMenusSetting().value(in: snapshot.root)
+        if design.pointAtElementInMenus != pointAtElementInMenus { design.pointAtElementInMenus = pointAtElementInMenus }
+        let dragReorderHaptics = DragReorderHapticsSetting().value(in: snapshot.root)
+        if design.dragReorderHaptics != dragReorderHaptics { design.dragReorderHaptics = dragReorderHaptics }
         if design.colorTransition != snapshot.colorTransition.transition { design.colorTransition = snapshot.colorTransition.transition }
         if design.inactiveWindowDim != snapshot.inactiveWindowDim { design.inactiveWindowDim = snapshot.inactiveWindowDim }
         if design.wallpaperTint != snapshot.wallpaperTint { design.wallpaperTint = snapshot.wallpaperTint }
@@ -129,13 +132,14 @@ public final class SettingsApplier {
         if design.borders != snapshot.borders { design.borders = snapshot.borders }
         let drawnMenus = SidebarDrawnMenusSetting().value(in: snapshot.root)
         if design.sidebarDrawnMenus != drawnMenus { design.sidebarDrawnMenus = drawnMenus }
-        if design.liquidGlass != snapshot.liquidGlass { design.liquidGlass = snapshot.liquidGlass }
+        let liquidGlass = LiquidGlassSetting.effective(in: snapshot)
+        if design.liquidGlass != liquidGlass { design.liquidGlass = liquidGlass }
         if design.fontSmoothing != snapshot.fontSmoothing { design.fontSmoothing = snapshot.fontSmoothing }
         let appFont = AppFontSetting().value(in: snapshot.root)
         if design.appFont != appFont { design.appFont = appFont }
         // `experiments.*`: every switch that is on, by name (CmuxConfigSnapshot+Experiments.swift), for
         // every page's theme and the native menus.
-        let experiments = snapshot.experimentSwitches.filter(\.value)
+        let experiments = snapshot.experimentSwitches.filter(\.value).merging(design.releaseGates) { _, gate in gate } // the App's release gates stay (ReleaseGates.swift)
         if design.experiments != experiments { design.experiments = experiments }
         if design.focusIndicator != snapshot.focusIndicator { design.focusIndicator = snapshot.focusIndicator }
         if design.inactiveTabStyle != snapshot.inactiveTabStyle { design.inactiveTabStyle = snapshot.inactiveTabStyle }

@@ -227,7 +227,7 @@ enum TerminalChatHandler {
                                             agent: terminal ? handed?.harness ?? tab.agent?.agent : adopted?.harness,
                                             session: terminal ? handed?.session ?? tab.agent?.harnessSessionID : adopted?.agentSessionId, // a terminal's: its agent's report
                                             cannotStartTerminal: !terminal && (tabs.session(of: tab.id) == nil // a remote chat's run: not ours
-                                                || tabs.remoteMachineID(of: tab.id) != nil || QuitAgents.environment(services) == nil), handsOver: !terminal) // searches paths: last; a terminal's below
+                                                || tabs.remoteMachineID(of: tab.id) != nil || QuitAgents.known(services) == .some(nil)), handsOver: !terminal) // known to have none: no signature check here (hang 40be171618); a terminal's below
         if terminal {
             // A turn the terminal's agent runs, and whether this Mac's acpmux can end that agent (TerminalChatHandOff).
             facts.busy = tab.agent.map { $0.state == .working || $0.state == .blocked } ?? false

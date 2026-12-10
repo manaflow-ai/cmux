@@ -609,6 +609,13 @@ import UIKit
         await host.place(far, above: 0)
         let height = host.height(far)
         await host.place(kept, above: 10)
+        // The reader's row draws its math in a web body, measured once the row is on screen and the Feed is
+        // still. Under a whole kit's load that measurement landed inside the check (2026-12-06: the row went
+        // 305 -> 279 pt and its top moved the same 26 pt), and it counted as the far change's move. Wait for
+        // it, then cut the row by the top edge again, as the web body tests do.
+        await host.settleWebBody(kept)
+        await host.place(kept, above: 10)
+        await host.settleWebBody(kept)
         #expect(host.top(far) < -2 * host.table.bounds.height, "the row (\(host.top(far))) is not more than a screen above")
         await Self.check(host, kept, "a permission far above is resolved", holds: .rowTop, resizes: false) {
             host.change(far) { $0.resolution = "Allowed once" }

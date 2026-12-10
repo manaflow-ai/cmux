@@ -32,18 +32,31 @@ poll="${CMUX_TUI_TREE_REQUEST_POLL_SECONDS:-15}"
 # error, never a guess: NIGHTLY 46565402781 (2026-12-01) printed "the token needs actions: write" for a job that has
 # actions: write; its token had spent its rate limit (the runs reads beside it were 403 rate limit), and the
 # pool's spares were never tried.
+# NIGHTLY 48351372508 (2026-12-09): token 1 (github.token) was rate limited and tokens 2 and 3 (CI_POOL_TOKEN_1, _2)
+# answered 401. Those secrets hold one-hour App tokens the key home re-mints every 15 min, but a job reads its
+# secrets once at its start, so a job past an hour holds expired copies. A 401 token is dead for the rest of this
+# script: it is skipped from then on and named in one warning (NOW's nightly failure class reads it), so it never
+# costs a dispatch again. The nightly puts a token minted just before this step first among the spares.
+dead_tokens=" "
 dispatch() {
   local wf="$1" err tok n=0
   shift
   local -a toks=("${GH_TOKEN:-}")
   read -r -a spares < <(printf '%s\n' "${GH_TOKEN_SPARES:-}") || true
-  toks+=("${spares[@]}")
+  # ${a[@]+...}: bash 3.2 (a Mac) reads an empty array under set -u as unbound.
+  toks+=(${spares[@]+"${spares[@]}"})
   for tok in "${toks[@]}"; do
     n=$((n + 1))
     [[ -n "$tok" ]] || continue
+    [[ "$dead_tokens" == *" $n "* ]] && continue
     if err="$(GH_TOKEN="$tok" gh workflow run "$wf" --repo "$repo" --ref "$branch" "$@" 2>&1 >/dev/null)"; then
       (( n == 1 )) || echo "request-tree: dispatched $wf on token $n of ${#toks[@]}" >&2
       return 0
+    fi
+    if [[ "$err" == *"HTTP 401"* || "$err" == *"Bad credentials"* ]]; then
+      dead_tokens+="$n "
+      echo "::warning title=CI token expired (HTTP 401)::request-tree: token $n of ${#toks[@]} answered HTTP 401 Bad credentials (an expired or revoked App token; a CI_POOL_TOKEN_* secret read at job start expires after 1 h); skipped for the rest of this step"
+      continue
     fi
     echo "request-tree: the dispatch of $wf on token $n of ${#toks[@]} failed: $(tr '\n' ' ' < <(printf '%s\n' "$err") | cut -c1-240)" >&2
   done

@@ -562,6 +562,12 @@ public final class ConversationStore {
             if attachment.localData == nil, offset < existing.attachments.count {
                 attachment.localData = existing.attachments[offset].localData
             }
+            // A video's poster too: the one made on this phone stays until the owner's copy is read.
+            if attachment.kind == .video, attachment.video?.poster == nil, offset < existing.attachments.count,
+               let poster = existing.attachments[offset].video?.poster {
+                if attachment.video == nil { attachment.video = existing.attachments[offset].video }
+                attachment.video?.poster = poster
+            }
             return attachment
         }
         if incoming.attachments.isEmpty, !existing.attachments.isEmpty, incoming.seq == nil {
@@ -1198,12 +1204,13 @@ public final class ConversationStore {
         } + files.enumerated().map { offset, file in
             ConversationAttachment(
                 id: "local:\(clientID):file:\(offset)",
-                kind: .file,
-                width: 0,
-                height: 0,
+                kind: file.video == nil ? .file : .video,
+                width: file.video?.width ?? 0,
+                height: file.video?.height ?? 0,
                 url: nil,
                 localData: file.data,
-                file: file.info
+                file: file.info,
+                video: file.video
             )
         }
         let pending = ConversationMessage(
@@ -1272,9 +1279,10 @@ public final class ConversationStore {
             guard let data = attachment.localData, let info = attachment.audio else { return nil }
             return PendingAudio(data: data, mimeType: Self.audioMimeType(data), info: info)
         }
-        let files = message.fileAttachments.compactMap { attachment -> ConversationPendingFile? in
+        // Documents and videos, in the order they were sent (the store puts both after the photos).
+        let files = message.attachments.filter { $0.kind == .file || $0.kind == .video }.compactMap { attachment -> ConversationPendingFile? in
             guard let data = attachment.localData, let info = attachment.file else { return nil }
-            return ConversationPendingFile(data: data, info: info)
+            return ConversationPendingFile(data: data, info: info, video: attachment.kind == .video ? attachment.video : nil)
         }
         transmit(clientID: clientID, images: message.audioAttachment == nil ? images : [], audio: audio, files: files)
     }
@@ -1363,7 +1371,11 @@ public final class ConversationStore {
                     attachmentIDs.append(uploaded.id)
                 }
                 for file in files {
-                    let uploaded = try await self.backend.uploadFile(file.data, info: file.info)
+                    let uploaded = if let video = file.video {
+                        try await self.backend.uploadVideo(file.data, info: file.info, video: video)
+                    } else {
+                        try await self.backend.uploadFile(file.data, info: file.info)
+                    }
                     attachmentIDs.append(uploaded.id)
                 }
                 guard let current = self.message(id: "local:\(clientID)") ?? self.messages.first(where: { $0.clientMessageID == clientID }) else { return }

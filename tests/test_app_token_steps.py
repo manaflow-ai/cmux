@@ -42,7 +42,6 @@ WHOLE_INSTALLATION = {
     ("nightly.yml", "Mint release App token", "writer-token"): "reads NIGHTLY_NEXT_WRITER live before publishing",
     ("nightly.yml", "Mint the release App token that reads the Dev ring switch", "ring-token"):
         "reads the Dev ring switch variable",
-    ("ci-cloud-overflow-probe.yml", "Mint the switch token", "switch-token"): "writes RUNNER_POOLS",
 }
 
 

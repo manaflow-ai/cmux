@@ -46,13 +46,17 @@ import Testing
         #expect(relaunched.choice(for: "mac-c") == .ask)
     }
 
-    @Test func theAlertsAnswerIsTheMacsChoice() {
+    /// T45: the first-use note's OK is the Mac's Allow; Don't Allow is a Settings choice only.
+    @Test func theNotesOKIsTheMacsAllow() {
         let access = MacFolderAccess(defaults: defaults())
-        #expect(access.answer(allow: true, for: "mac-a"), "Allow goes on to the folders")
-        #expect(!access.answer(allow: false, for: "mac-b"), "Don't Allow stops the flow")
+        let browsing = MacFolderBrowsing(access: access)
+        browsing.browse(macID: "mac-a", macName: "A")
+        #expect(browsing.asking?.macID == "mac-a")
+        browsing.acknowledge()
         #expect(access.choice(for: "mac-a") == .allow)
-        #expect(access.choice(for: "mac-b") == .deny)
-        #expect(access.hasOwnChoice("mac-a") && access.hasOwnChoice("mac-b"))
+        #expect(browsing.browsing?.macID == "mac-a")
+        #expect(access.hasOwnChoice("mac-a"))
+        #expect(MacFolderChoice.ask.title == "Default")
     }
 
     @Test func allowAllMacsCoversOnlyMacsWithoutTheirOwnChoice() {
@@ -82,7 +86,7 @@ import Testing
         access.onChoiceChanged { macID, choice in heard.append("\(macID ?? "*")=\(choice.rawValue)") }
         access.setChoice(.allow, for: "mac-a")
         access.setChoice(.allow, for: "mac-a")
-        access.answer(allow: false, for: "mac-a")
+        access.setChoice(.deny, for: "mac-a")
         access.setAllowsAllMacs(true)
         access.setAllowsAllMacs(true)
         access.setAllowsAllMacs(false)

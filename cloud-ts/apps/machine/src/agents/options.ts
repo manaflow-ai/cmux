@@ -235,7 +235,9 @@ export async function applyWant(set: Setter, st: AcpState, harness: Harness, wan
       // its models had: the effort a client sends with every start has nothing to apply to, and the chat runs. A
       // harness that never had efforts still says so, and a value the model does not offer is still refused: nothing
       // else is set instead.
-      if (!o.efforts && st.hadEfforts) return;
+      // A session that never showed efforts either (one resumed on such a model in a new process) is the same case
+      // for a harness whose efforts are its model's.
+      if (!o.efforts && (st.hadEfforts || harness.effortsByModel)) return;
       if (!o.efforts) throw new Error("this harness has no effort picker");
       if (!hit) throw new Error(`not one of ${names(o.efforts)}`);
       if (cfg) return setConfig(cfg.id, hit.id);

@@ -51,7 +51,7 @@ public actor WorkspaceProjection {
         init(_ value: [String: Any]) {
             key = WorkspaceProjection.rowKey(value)
             handle = value["id"] as? Int
-            isHome = value["kind"] as? String == "home"
+            isHome = DaemonTree.isHomeRow(value)
         }
     }
 
@@ -113,9 +113,10 @@ public actor WorkspaceProjection {
         raw = WorkspaceRawRows()
     }
 
-    /// `rawLimit` raw rows stay in memory and the rest go to a file in `rawDirectory` (tests).
-    init(rawLimit: Int, rawDirectory: URL?) {
-        raw = WorkspaceRawRows(limit: rawLimit, directory: rawDirectory, busySeconds: 0)
+    /// `rawLimit` raw rows stay in memory and the rest go to a file in `rawDirectory`, kept by `rawDisk` (nil:
+    /// what the developer switch says) (tests).
+    init(rawLimit: Int, rawDirectory: URL?, rawDisk: WorkspaceRowDisk.Kind? = nil) {
+        raw = WorkspaceRawRows(limit: rawLimit, directory: rawDirectory, busySeconds: 0, disk: rawDisk)
     }
 
     /// The Mac's rows in memory and on disk (tests).
@@ -328,6 +329,13 @@ public actor WorkspaceProjection {
         var value = try rowValue(id)
         let changed = try patchNested(delta, in: &value, entity: entity)
         raw.set(value, for: id)
+        // A tab, pane or screen change can make the row a window's Home (its page tab arrives
+        // after the workspace) or end one: the row's place in the list follows it.
+        let isHome = DaemonTree.isHomeRow(value)
+        if rows[workspaceIndex].isHome != isHome {
+            rows[workspaceIndex].isHome = isHome
+            rowsReordered = true
+        }
         if changed { removedMetadata[id] = metadata[id] }
         refreshMetadata(for: id, at: workspaceIndex, from: value)
         guard entity != nil else { return changed ? (Set([id]), true) : ([], false) }
