@@ -118,7 +118,7 @@ fn a_delta_applies_only_to_its_base() {
     let (_, stated) = step(None, &before).unwrap();
     let delta = step(Some(&stated), &after).unwrap().0.unwrap();
     assert_eq!(apply(&listed(&snapshot(3, &["a"])), 5, &delta), None);
-    let mut out_of_range = delta.clone();
+    let mut out_of_range = delta;
     out_of_range["workspaces"]["at"] = json!(9);
     assert_eq!(apply(&listed(&before), 5, &out_of_range), None);
 }
