@@ -42,7 +42,7 @@ extension AcpmuxHub {
     /// Reads that change nothing on the Mac: safe to ask again on a fresh channel.
     nonisolated static let steadyMethods: Set<String> = [
         "_acpmux/sessions", "_acpmux/watch", "_acpmux/harnesses", "_acpmux/info",
-        "_acpmux/events", "_acpmux/models", "_acpmux/attachment",
+        "_acpmux/events", "_acpmux/models", "_acpmux/attachment", "_acpmux/status",
     ]
 
     /// The Mac's refusals of a channel that a fresh one answers: its credential, which the Mac app
@@ -52,11 +52,13 @@ extension AcpmuxHub {
     nonisolated static let channelRefusals: Set<String> = [AgentStartCopy.replacedReason, AgentStartCopy.accessChangedReason]
 
     /// Failures of the channel or link itself (not the Mac's answer): worth a fresh channel. So
-    /// are the Mac's ``channelRefusals``.
+    /// are the Mac's ``channelRefusals``. A daemon take-over (``AcpmuxConnection/restartingCode``)
+    /// is one: the next daemon answers the read again on the next channel (RFD 0082 path 5).
     nonisolated static func isChannelFailure(_ error: any Error) -> Bool {
         if let refused = error as? AcpmuxConnection.RPCError { return channelRefusals.contains(refused.reason ?? "") }
         guard let error = error as? LinkError else { return false }
-        return ["timeout", "closed", "offline", "reply_timeout", "write_timeout", "eof"].contains(error.code)
+        return ["timeout", "closed", "offline", "reply_timeout", "write_timeout", "eof", AcpmuxConnection.restartingCode]
+            .contains(error.code)
     }
 
     /// An older Mac's `device.revoked`: one whose acpmux does not name `device.replaced` among its
