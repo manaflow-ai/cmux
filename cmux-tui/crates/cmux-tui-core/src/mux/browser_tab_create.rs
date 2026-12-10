@@ -32,6 +32,31 @@ pub(crate) const AFTER_FIELD: &str = "frontend_browser_after";
 /// tab and settles its provisional tab on it.
 pub(crate) const TRANSACTION_FIELD: &str = "frontend_browser_transaction";
 
+/// Public `tab.create_browser` field (`tab-create-browser-after-v1`): the id of a tab of
+/// the target pane the new tab goes right after, instead of the strip's end. An agent's
+/// `cmux browser open` names its own latest tab there, else the pane's selected tab, so
+/// the tab opens right after the agent's existing tab (Leo, ask-9a479b69cf: "it'd be nice
+/// if you could literally open the tab right after your existing tab").
+pub(crate) const PUBLIC_AFTER_FIELD: &str = "after";
+
+/// The surface of the public tab id `tab`, which must be a tab of `pane`.
+pub(crate) fn public_after_in_pane(
+    state: &State,
+    pane: PaneId,
+    tab: &str,
+) -> anyhow::Result<SurfaceId> {
+    let surface =
+        crate::state::tabs::resolve_tabs(state, &[tab.to_string()])?.first().copied().ok_or_else(
+            || anyhow::anyhow!("bad request: after names tab {tab}, which resolves to no tab"),
+        )?;
+    let in_pane = state.panes.get(&pane).is_some_and(|pane| pane.tabs.contains(&surface));
+    anyhow::ensure!(
+        in_pane,
+        "bad request: after names tab {tab}, which is not a tab of the target pane"
+    );
+    Ok(surface)
+}
+
 /// The client transaction of a `tab.create_browser` ([`TRANSACTION_FIELD`]).
 pub(crate) fn effect_transaction(fields: &Map<String, Value>) -> Option<Arc<str>> {
     fields.get(TRANSACTION_FIELD).and_then(Value::as_str).map(Arc::from)
@@ -123,9 +148,15 @@ impl Mux {
             .and_then(Value::as_str)
             .context("bad request: tab.create_browser needs a url")?
             .to_string();
+        // `after` (public): the tab of this pane the new tab goes right after, as an
+        // agent's tab goes right after its own last tab there (Leo, ask-9a479b69cf).
+        let public_after = match fields.get(PUBLIC_AFTER_FIELD).and_then(Value::as_str) {
+            Some(tab) => Some(self.with_state(|state| public_after_in_pane(state, pane, tab))?),
+            None => None,
+        };
         let placement = FrontendTabPlacement {
             activate: fields.get(ACTIVATE_FIELD).and_then(Value::as_bool).unwrap_or(true),
-            after: fields.get(AFTER_FIELD).and_then(Value::as_u64),
+            after: public_after.or_else(|| fields.get(AFTER_FIELD).and_then(Value::as_u64)),
             index: tab_strip::tab_slot::effect_index(fields),
         };
         let placed = tab_strip::tab_place::Placed::of(fields);
@@ -241,7 +272,7 @@ impl Mux {
                         pane_id,
                     ));
                     state.workspaces[workspace_index].active_screen = 0;
-                    let entity = crate::server::tree_entity_json(
+                    let entity = crate::tree_wire::tree_entity_json(
                         &state,
                         &notifications,
                         TreeDeltaKind::ScreenAdded,
@@ -333,7 +364,7 @@ impl Mux {
                 state.active_workspace = state.workspaces.len() - 1;
                 state.workspace_revision = commit.revision;
                 let workspace_revision = commit.revision;
-                let entity = crate::server::tree_entity_json(
+                let entity = crate::tree_wire::tree_entity_json(
                     &state,
                     &notifications,
                     TreeDeltaKind::WorkspaceAdded,
@@ -430,7 +461,7 @@ impl Mux {
                     let (wi, si) = state.screen_of(target).expect("live pane belongs to a screen");
                     let workspace = state.workspaces[wi].id;
                     let screen = state.workspaces[wi].screens[si].id;
-                    let entity = crate::server::tree_entity_json(
+                    let entity = crate::tree_wire::tree_entity_json(
                         &state,
                         &notifications,
                         TreeDeltaKind::TabAdded,

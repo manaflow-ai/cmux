@@ -1,8 +1,8 @@
 // l10n-allow-file: test fixture prompts, replies and file text, not shipped UI.
 // A single-file header opens that file's diff inline, inside the card, from anywhere on it or its
-// chevron (Leo, 2026-11-22: "it should be able to just open inline inside the fucking existing agent
+// chevron (Leo, 2026-11-22: "it should be able to just open inline inside the existing agent
 // chat situation."); the changes pane is the opened diff's Open in Changes icon. There is one way to
-// open it, no View changes button beside it ("we cant be having bullshit like this"). Its whole
+// open it, no View changes button beside it ("we cant be having nonsense like this"). Its whole
 // pointer target keeps the header hover; child controls (Undo) retain their own clicks.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
@@ -171,7 +171,7 @@ await requireBrowserLane("agent-pane-edited-head-toggle-browser.test.ts", async 
   /// Waits until the card shows `count` inline diffs (the fold may animate its close).
   const inlineDiffs = (page: Page, count: number) =>
     page.waitForFunction(
-      (n) => document.querySelectorAll(".acpmux-edited .acpmux-edited-diff .cv-edit-diff").length === n,
+      (n) => document.querySelectorAll(".acpmux-edited .acpmux-edited-stack .cv-edit-diff").length === n,
       count,
       { timeout: 10_000 },
     );
@@ -240,7 +240,7 @@ await requireBrowserLane("agent-pane-edited-head-toggle-browser.test.ts", async 
     await inlineDiffs(page, 1);
     expect(
       await page
-        .locator(".acpmux-edited-diff .cv-edit-diff__header")
+        .locator(".acpmux-edited-stack .cv-edit-diff__header")
         .getByRole("button", { name: "Open in Changes", exact: true })
         .count(),
     ).toBe(1);

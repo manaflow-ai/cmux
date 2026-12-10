@@ -2,12 +2,16 @@ import { runInDurableObject } from "cloudflare:test"
 import { env } from "cloudflare:workers"
 import { describe, expect, it, vi } from "vitest"
 import vectors from "../../../cmux-tui/crates/cmux-transport/tests/vectors/relay-frames.json"
+import taggedVectors from "../../../cmux-tui/crates/cmux-transport/tests/vectors/relay-tagged-frames.json"
+import hopVectors from "../../../cmux-tui/crates/cmux-transport/tests/vectors/hop-frames.json"
+import { seqNewer, TaggedQueue } from "../src/relay-coalesce.ts"
 import type { Env } from "../src/env.ts"
-import type { LinkRelay } from "../src/link-relay.ts"
+import { HUB_ERROR_HOLD_MS, MIN_HOLD_MS, type LegCounters, type LinkRelay } from "../src/link-relay.ts"
 import { relayRoomName } from "../src/placement.ts"
-import { checkFrame } from "../src/relay-frame.ts"
+import { MIB } from "../src/relay-access.ts"
+import { checkFrame, splitTagged } from "../src/relay-frame.ts"
 import { linkStatLine, userHubName, uuidToBytes } from "../src/team-hub.ts"
-import { connect, register, sockOf, token, worker, type Sock } from "./helpers.ts"
+import { connect, register, sockOf, token, worker, type Sock, waitDeadline } from "./helpers.ts";
 
 // PROTOCOL.md "WebSocket relay": the last way a WireGuard link reaches its peer, WireGuard datagrams in relay
 // frames over a real HTTP/1.1 WebSocket upgrade on the Worker's own host. Only the two devices the owner's hub
@@ -27,8 +31,8 @@ const frame = (datagrams: Uint8Array[], peer = new Uint8Array(16).fill(0xee), ki
 const tickets = new Map<string, string>()
 const TICKET = "x-cmux-relay-ticket"
 
-/** A join as `deviceId`, with that device's own ticket unless `extra` names another (or `null`: none). */
-const join = (tok: string, sessionId: string, deviceId: string, extra: Record<string, string | null> = {}) => {
+/** A join as `deviceId`, with that device's own ticket unless `extra` names another (or `null`: none), and `query` after `deviceId`. */
+const join = (tok: string, sessionId: string, deviceId: string, extra: Record<string, string | null> = {}, query = "") => {
   const headers: Record<string, string> = { Upgrade: "websocket", authorization: `Bearer ${tok}` }
   const own = tickets.get(`${sessionId}|${deviceId}`)
   if (own) headers[TICKET] = own
@@ -36,7 +40,7 @@ const join = (tok: string, sessionId: string, deviceId: string, extra: Record<st
     if (v === null) delete headers[k]
     else headers[k] = v
   }
-  return worker.fetch(`https://api.test/v1/relay/${sessionId}?deviceId=${deviceId}`, { headers })
+  return worker.fetch(`https://api.test/v1/relay/${sessionId}?deviceId=${deviceId}${query}`, { headers })
 }
 
 /** The ticket stamped on the last signal of `sessionId` that `sock` (device `deviceId`) received, recorded. */
@@ -55,8 +59,8 @@ const exchange = async (p: Sock, phone: string, m: Sock, mac: string, sessionId:
   return { macTicket, phoneTicket: recordTicket(p, sessionId, phone) }
 }
 
-const joined = async (tok: string, sessionId: string, deviceId: string, extra: Record<string, string | null> = {}): Promise<Sock> => {
-  const res = await join(tok, sessionId, deviceId, extra)
+const joined = async (tok: string, sessionId: string, deviceId: string, extra: Record<string, string | null> = {}, query = ""): Promise<Sock> => {
+  const res = await join(tok, sessionId, deviceId, extra, query)
   expect(res.status, await (res.status === 101 ? Promise.resolve("") : res.text())).toBe(101)
   const s = sockOf(res.webSocket!)
   await s.until((x) => x.frames.some((f) => f.type === "joined"))
@@ -215,6 +219,28 @@ describe("link relay: what it carries", () => {
     expect(toHex(a.binary[0]!.subarray(2, 18))).toBe(toHex(uuidToBytes(mac)))
     a.ws.close()
     b.ws.close()
+  })
+
+  // Wire lockstep (PROTOCOL.md "Relay placement"): a client with netcheck on reports it on its relay join; one
+  // without (every client before it) does not; a malformed report is ignored. All three join and carry frames.
+  it("takes a join with or without a netcheck report, and a malformed one, and carries frames between them", async () => {
+    for (const [phoneQuery, macQuery] of [
+      ["&netcheck=wnam:31,enam:72", ""],
+      ["", "&netcheck=weur:9"],
+      ["&netcheck=mars:1,wnam:-4,,enam", "&netcheck=" + "wnam:1,".repeat(80)],
+    ]) {
+      const { tok, phone, mac, sessionId } = await session()
+      const a = await joined(tok, sessionId, phone, {}, phoneQuery)
+      const b = await joined(tok, sessionId, mac, {}, macQuery)
+      a.ws.send(frame([new Uint8Array([4, 0, 0, 0, 1])]))
+      await b.until((x) => x.binary.length === 1)
+      expect(toHex(b.binary[0]!.subarray(2, 18))).toBe(toHex(uuidToBytes(phone)))
+      b.ws.send(frame([new Uint8Array([4, 0, 0, 0, 2])]))
+      await a.until((x) => x.binary.length === 1)
+      expect(toHex(a.binary[0]!.subarray(2, 18))).toBe(toHex(uuidToBytes(mac)))
+      a.ws.close()
+      b.ws.close()
+    }
   })
 
   it("says the peer is not there instead of dropping frames without a word, and when it leaves", async () => {
@@ -409,6 +435,30 @@ describe("link relay: live sockets end with their session", () => {
   })
 })
 
+/**
+ * Waits until the relay has dealt with `n` binary frames from `s` in all, each relayed to the peer or refused, by asking
+ * for the leg's counters (`stats`), and returns them. A burst sent in a loop reaches the relay over time: on a slow host
+ * it was still arriving seconds after the first `rate_limited` (run 46199832123), so a check at a fixed delay counted a
+ * burst half done, and frames still in flight after the test let its hub answer again crossed.
+ */
+const settled = async (s: Sock, n: number): Promise<{ leg: LegCounters; peer: LegCounters }> => {
+  const deadline = waitDeadline()
+  const all = () => s.frames.filter((f) => f.type === "stats")
+  for (;;) {
+    const seen = all().length
+    s.ws.send("stats")
+    await s.until(() => all().length > seen)
+    const stats = all().at(-1)
+    if (stats.leg.refused + stats.peer.framesOut >= n) return stats
+    if (Date.now() > deadline) throw new Error(`the relay dealt with ${stats.leg.refused + stats.peer.framesOut} of ${n} frames: ${JSON.stringify(stats)}`)
+    await new Promise((r) => setTimeout(r, 50))
+  }
+}
+
+/** Frames of `BIG` bytes the per-user budget refills in `ms` (vitest.config.ts: LINK_RELAY_USER_MIB_PER_MIN is 2). */
+const BIG = 16400
+const refilled = (ms: number) => Math.floor((2 * MIB * ms) / 60_000 / BIG)
+
 describe("link relay: a per-user byte budget", () => {
   // vitest.config.ts sets LINK_RELAY_USER_MIB_PER_MIN to 2 for the tests (production: 480).
   const big = () => frame([new Uint8Array(16380).fill(7)])
@@ -417,20 +467,22 @@ describe("link relay: a per-user byte budget", () => {
     const carol = await session("carol", "team-c")
     const a = await joined(carol.tok, carol.sessionId, carol.phone)
     const b = await joined(carol.tok, carol.sessionId, carol.mac)
+    const start = Date.now()
     for (let i = 0; i < 200; i++) a.ws.send(big())
     await a.until((x) => x.frames.some((f) => f.type === "error" && f.code === "rate_limited"))
-    await new Promise((r) => setTimeout(r, 300))
-    // About 2 MiB of the 3.2 MiB sent got through: grants of 64 KiB doubling to 1 MiB, until the budget ran out.
+    const { peer } = await settled(a, 200)
+    await b.until((x) => x.binary.length === peer.framesOut)
+    // About 2 MiB of the 3.2 MiB sent got through: grants of 64 KiB doubling to 1 MiB, until the budget ran out
+    // (and what it refilled while the burst arrived: a slow host takes seconds).
     expect(b.binary.length).toBeGreaterThanOrEqual(100)
-    expect(b.binary.length).toBeLessThanOrEqual(140)
+    expect(b.binary.length).toBeLessThanOrEqual(140 + refilled(Date.now() - start))
     // The budget is the user's, not the session's: a second session of the same user is held too.
     const again = await session("carol", "team-c")
     const c = await joined(carol.tok, again.sessionId, again.phone)
     const d = await joined(carol.tok, again.sessionId, again.mac)
     for (let i = 0; i < 80; i++) c.ws.send(big())
     await c.until((x) => x.frames.some((f) => f.type === "error" && f.code === "rate_limited"))
-    await new Promise((r) => setTimeout(r, 200))
-    expect(d.binary.length).toBeLessThan(80)
+    expect((await settled(c, 80)).peer.framesOut).toBeLessThan(80)
     // Another user's relay goes on.
     const dave = await session("dave", "team-c")
     const e = await joined(dave.tok, dave.sessionId, dave.phone)
@@ -453,15 +505,17 @@ describe("link relay: the budget holds under load and when the hub fails", () =>
     const b = await joined(erin.tok, erin.sessionId, erin.mac)
     for (let i = 0; i < 200; i++) a.ws.send(big())
     await a.until((x) => x.frames.some((f) => f.type === "error" && f.code === "rate_limited"))
-    await new Promise((r) => setTimeout(r, 300))
-    const delivered = b.binary.length
+    const delivered = (await settled(a, 200)).peer.framesOut
     const before = await budgetCalls("erin")
+    const start = Date.now()
     for (let i = 0; i < 100; i++) a.ws.send(big())
-    await new Promise((r) => setTimeout(r, 500))
-    // Only what the bucket refilled crosses (2 MiB/min: well under 128 KiB in this second), not the 1.6 MiB sent.
-    expect(b.binary.length - delivered).toBeLessThanOrEqual(8)
-    // Review of #53240: 100 frames past the budget made 100 hub calls.
-    expect((await budgetCalls("erin")) - before).toBeLessThanOrEqual(3)
+    const crossed = (await settled(a, 300)).peer.framesOut - delivered
+    const ms = Date.now() - start
+    // Only what the bucket refilled crosses (2 MiB/min: the 8 frames this allowed in the half second it took on a fast
+    // host, plus a few a second while a slow one deals with the burst), not the 1.6 MiB sent.
+    expect(crossed).toBeLessThanOrEqual(8 + refilled(ms))
+    // Review of #53240: 100 frames past the budget made 100 hub calls. Now one per hold (at least MIN_HOLD_MS) or grant.
+    expect((await budgetCalls("erin")) - before).toBeLessThanOrEqual(1 + Math.ceil(ms / MIN_HOLD_MS) + crossed)
     a.ws.close()
     b.ws.close()
   })
@@ -474,17 +528,21 @@ describe("link relay: the budget holds under load and when the hub fails", () =>
     vars.LINK_RELAY_TEST_BUDGET_ERROR = "1"
     try {
       const before = await budgetCalls("mallory")
+      const start = Date.now()
       for (let i = 0; i < 100; i++) a.ws.send(big())
       await a.until((x) => x.frames.some((f) => f.type === "error" && f.code === "rate_limited"))
-      await new Promise((r) => setTimeout(r, 300))
+      // Every frame of the burst met the failing hub (not the next answering one, which grants what is still arriving).
+      const { peer } = await settled(a, 100)
       // Review of #53240: an erroring hub let 1.6 MiB cross a spent budget.
+      expect(peer.framesOut).toBe(0)
       expect(b.binary.length).toBe(0)
-      expect((await budgetCalls("mallory")) - before).toBeLessThanOrEqual(2)
+      // One call per HUB_ERROR_HOLD_MS at most, however long the burst took to arrive.
+      expect((await budgetCalls("mallory")) - before).toBeLessThanOrEqual(1 + Math.ceil((Date.now() - start) / HUB_ERROR_HOLD_MS))
     } finally {
       delete vars.LINK_RELAY_TEST_BUDGET_ERROR
     }
     // The hub answers again: after its backoff the relay carries frames again.
-    await new Promise((r) => setTimeout(r, 1200))
+    await new Promise((r) => setTimeout(r, HUB_ERROR_HOLD_MS + 200))
     a.ws.send(frame([new Uint8Array([4, 0, 0, 0, 1])]))
     await b.until((x) => x.binary.length === 1)
     a.ws.close()
@@ -591,6 +649,185 @@ describe("relay frame (shared golden vectors with cmux-transport)", () => {
       if (c.valid === "yes") expect(checked, c.name).toEqual({ ok: true, kind: c.kind })
       else expect(checked, c.name).toEqual({ ok: false, error: c.error })
     }
+  })
+})
+
+/** One hop/1 DATA record: `[class][flags][u32 key, u32 seq if tagged][u16 len][data]`. */
+const rec = (cls: number, data: number[], tag?: [number, number]) => {
+  const head = [cls, tag ? 1 : 0]
+  if (tag) for (const v of tag) head.push((v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255)
+  return new Uint8Array([...head, data.length >> 8, data.length & 255, ...data])
+}
+const tagged = (records: Uint8Array[], peer = new Uint8Array(16).fill(0xee)) => new Uint8Array([1, 4, ...peer, ...records.flatMap((r) => [...r])])
+
+describe("tagged-datagrams frame (shared golden vectors with cmux-transport)", () => {
+  interface Case {
+    readonly name: string
+    readonly valid: "yes" | "no"
+    readonly hex: string
+    readonly kind?: string
+    readonly error?: string
+    readonly records?: string
+  }
+  const cases = (taggedVectors as { cases: ReadonlyArray<Case> }).cases
+
+  it("accepts every valid vector with its records and refuses every invalid one with the expected error", () => {
+    expect(cases.filter((c) => c.valid === "yes").length).toBeGreaterThanOrEqual(5)
+    for (const c of cases) {
+      const bytes = hex(c.hex)
+      const checked = checkFrame(bytes)
+      if (c.valid === "no") {
+        expect(checked, c.name).toEqual({ ok: false, error: c.error })
+        continue
+      }
+      expect(checked, c.name).toEqual({ ok: true, kind: c.kind })
+      const got = splitTagged(bytes.subarray(18))!.map((r) => {
+        const body = r.raw.subarray(r.tag ? 12 : 4)
+        return `${r.class}:${r.tag ? `${r.tag[0].toString(16).padStart(8, "0")}.${r.tag[1].toString(16).padStart(8, "0")}` : "-"}:${toHex(body)}`
+      })
+      expect(got.join(","), c.name).toBe(c.records)
+    }
+  })
+
+  it("agrees with hop's own vectors: every DATA body (hex after the 6-byte header) is accepted or refused as hop does", () => {
+    let valid = 0
+    let invalid = 0
+    for (const c of hopVectors.cases as { name: string; valid: string; hex: string }[]) {
+      if (!c.hex.startsWith("c101")) continue
+      const got = splitTagged(hex(c.hex.slice(12)))
+      if (c.valid === "yes") {
+        valid++
+        expect(got, c.name).toBeDefined()
+      } else {
+        invalid++
+        expect(got, c.name).toBeUndefined()
+      }
+    }
+    expect(valid).toBeGreaterThanOrEqual(4)
+    expect(invalid).toBeGreaterThanOrEqual(10)
+  })
+})
+
+describe("TaggedQueue (R5 latest-wins, as far as a Durable Object can do it)", () => {
+  const one = (cls: number, data: number, tag?: [number, number]) => splitTagged(rec(cls, [data], tag))![0]!
+  const dataOf = (q: TaggedQueue) => q.drain(new Uint8Array(16), 4).flatMap((f) => (splitTagged(f.subarray(18)) ?? []).map((r) => r.raw[r.raw.length - 1]))
+
+  it("replaces an older class-1 record of the same key, keeps other keys, and drops a stale arrival", () => {
+    const q = new TaggedQueue()
+    q.add(one(1, 1, [7, 1]))
+    q.add(one(1, 2, [8, 1]))
+    expect(q.add(one(1, 3, [7, 2]))).toBe(1)
+    expect(q.add(one(1, 4, [7, 1]))).toBe(1)
+    expect(dataOf(q)).toEqual([2, 3])
+  })
+
+  it("never drops or reorders control, input, bulk, media or untagged class 1", () => {
+    const q = new TaggedQueue()
+    const input = [one(0, 1), one(1, 2, [7, 1]), one(2, 3), one(1, 9), one(3, 4), one(4, 5), one(1, 6, [7, 2]), one(0, 7), one(2, 8)]
+    for (const r of input) q.add(r)
+    // Only the superseded tagged class 1 (data 2) is gone.
+    expect(dataOf(q)).toEqual([1, 3, 9, 4, 5, 6, 7, 8])
+  })
+
+  it("compares sequence numbers modulo 2^32", () => {
+    expect(seqNewer(2, 1)).toBe(true)
+    expect(seqNewer(1, 2)).toBe(false)
+    expect(seqNewer(1, 1)).toBe(false)
+    expect(seqNewer(0, 0xffffffff)).toBe(true)
+  })
+
+  it("packs a long queue into frames of at most 16 KiB, in order", () => {
+    const q = new TaggedQueue()
+    for (let i = 0; i < 40; i++) q.add(one(3, i & 255))
+    const big = splitTagged(rec(3, new Array(5000).fill(1)))![0]!
+    for (let i = 0; i < 6; i++) q.add(big)
+    const frames = q.drain(new Uint8Array(16), 4)
+    expect(frames.length).toBeGreaterThan(1)
+    for (const f of frames) expect(f.length - 18).toBeLessThanOrEqual(16 * 1024)
+    expect(frames.flatMap((f) => splitTagged(f.subarray(18))!).length).toBe(46)
+  })
+})
+
+describe("link relay: tagged-datagrams", () => {
+  it("forwards tagged frames with the peer rewritten, and an old plain frame still crosses unchanged", async () => {
+    const { tok, phone, mac, sessionId } = await session()
+    const a = await joined(tok, sessionId, phone)
+    const b = await joined(tok, sessionId, mac)
+    await a.until((x) => x.frames.some((f) => f.type === "peer" && f.online === true))
+    const sent = tagged([rec(1, [1, 2, 3], [5, 1]), rec(0, [9])])
+    a.ws.send(sent)
+    await b.until((x) => x.binary.length === 1)
+    const got = b.binary[0]!
+    expect([got[0], got[1]]).toEqual([1, 4])
+    expect(toHex(got.subarray(2, 18))).toBe(toHex(uuidToBytes(phone)))
+    expect(toHex(got.subarray(18))).toBe(toHex(sent.subarray(18)))
+    // Old sender, new relay: a plain datagrams frame is forwarded as before.
+    a.ws.send(frame([new Uint8Array([4, 0, 0, 0, 5])]))
+    await b.until((x) => x.binary.length === 2)
+    expect([b.binary[1]![0], b.binary[1]![1]]).toEqual([1, 1])
+    a.ws.close()
+    b.ws.close()
+  })
+
+  it("coalesces frames that arrive in one turn, drops superseded class-1 records, and keeps order", async () => {
+    const { tok, phone, mac, sessionId } = await session()
+    const a = await joined(tok, sessionId, phone)
+    const b = await joined(tok, sessionId, mac)
+    await a.until((x) => x.frames.some((f) => f.type === "peer" && f.online === true))
+    // The session's first frame waits on the owner's first budget grant (a hub round trip), and frames that arrive
+    // meanwhile resume across turns; warm the grant so the frames below arrive in one turn, as on a live link.
+    a.ws.send(frame([new Uint8Array([0xbb])]))
+    await b.until((x) => x.binary.length === 1)
+    b.binary.length = 0
+    a.ws.send(tagged([rec(0, [1])]))
+    a.ws.send(tagged([rec(1, [2], [7, 1])]))
+    a.ws.send(tagged([rec(1, [3], [7, 2]), rec(2, [4])]))
+    a.ws.send(tagged([rec(1, [9], [7, 1])]))
+    // A plain frame behind them never overtakes what is queued.
+    a.ws.send(frame([new Uint8Array([0xaa])]))
+    await b.until((x) => x.binary.length >= 2)
+    await new Promise((r) => setTimeout(r, 100))
+    const order = b.binary.flatMap((f) => (f[1] === 4 ? (splitTagged(f.subarray(18)) ?? []).map((r) => r.raw[r.raw.length - 1]!) : [0xaa]))
+    // 2 is superseded by 3 (same key, newer seq), and the late seq 1 is stale.
+    expect(order).toEqual([1, 3, 4, 0xaa])
+    // Fewer frames than were sent: the tagged ones were merged.
+    expect(b.binary.length).toBeLessThan(5)
+    a.ws.close()
+    b.ws.close()
+  })
+
+  it("refuses a tagged frame whose records do not tile, and an unknown kind with the notice an old relay sends", async () => {
+    const { tok, phone, mac, sessionId } = await session()
+    const a = await joined(tok, sessionId, phone)
+    const b = await joined(tok, sessionId, mac)
+    const bad = tagged([rec(1, [1, 2], [5, 1])])
+    a.ws.send(bad.subarray(0, bad.length - 1))
+    await a.until((x) => x.frames.some((f) => f.type === "error" && f.code === "bad_frame:bad_batch"))
+    // The notice a sender falls back on (cmux_transport RelaySender): kind byte the relay does not know.
+    const unknown = tagged([rec(0, [1])])
+    unknown[1] = 9
+    b.ws.send(unknown)
+    await b.until((x) => x.frames.some((f) => f.type === "error" && f.code === "bad_frame:kind"))
+    expect(b.binary.length + a.binary.length).toBe(0)
+    a.ws.close()
+    b.ws.close()
+  })
+
+  it("reports per-leg counters on request", async () => {
+    const { tok, phone, mac, sessionId } = await session()
+    const a = await joined(tok, sessionId, phone)
+    const b = await joined(tok, sessionId, mac)
+    await a.until((x) => x.frames.some((f) => f.type === "peer" && f.online === true))
+    // One frame with a record and its successor (deterministic: separate frames share a turn only sometimes).
+    a.ws.send(tagged([rec(1, [1], [7, 1]), rec(1, [2], [7, 2])]))
+    await b.until((x) => x.binary.length >= 1)
+    a.ws.send("stats")
+    await a.until((x) => x.frames.some((f) => f.type === "stats"))
+    const stats = a.frames.find((f) => f.type === "stats")!
+    expect(stats.leg).toMatchObject({ framesIn: 1, recordsIn: 2, recordsSuperseded: 1 })
+    expect(stats.peer).toMatchObject({ framesOut: 1 })
+    a.ws.close()
+    b.ws.close()
   })
 })
 
@@ -829,6 +1066,8 @@ describe("relay prewarm (RFD 0142 C4, PROTOCOL.md \"Relay placement\")", () => {
     expect(await until(async () => (await prewarmedAt("alice", sessionId, spaceName)) !== undefined)).toBe(true)
     // The stable space's object of the same session was never made.
     expect(await prewarmedAt("alice", sessionId)).toBeUndefined()
+    // The Mac answers, so both devices are the session's parties with their own relay tickets.
+    await exchange(p, phone, m, mac, sessionId)
     const a = await joined(tok, sessionId, phone, space)
     // The join reached the very object the hub prewarmed: it holds the joiner's socket now.
     expect(await runInDurableObject(relayOf("alice", sessionId, spaceName), (_r: LinkRelay, state) => state.getWebSockets(phone).length)).toBe(1)

@@ -3,36 +3,12 @@
 // word glued to the `#` is not a reference.
 import { describe, expect, test } from "bun:test";
 import {
-  githubIssueLink,
+  forgetRepositories,
   githubReferences,
   latestMentionedRepository,
   mentionedRepository,
-  REPOSITORY_ALIASES,
-  shortNames,
+  rememberRepositories,
 } from "./githubReferences";
-
-describe("githubIssueLink", () => {
-  test("accepts a lone issue URL and normalizes a trailing slash", () => {
-    expect(githubIssueLink("  https://github.com/manaflow-ai/cmux/issues/123/  ")).toEqual({
-      url: "https://github.com/manaflow-ai/cmux/issues/123",
-      owner: "manaflow-ai",
-      repository: "cmux",
-      number: 123,
-    });
-  });
-
-  test.each([
-    "https://github.com/manaflow-ai/cmux/Issues/123",
-    "https://github.com/manaflow-ai/cmux/issues/0",
-    "https://github.com/manaflow-ai/cmux/issues/12345678901",
-    "https://github.com/manaflow-ai/cmux/pull/123",
-    "https://github.com/manaflow-ai/cmux/issues/123\nplease fix",
-    "http://github.com/manaflow-ai/cmux/issues/123",
-    "https://github.com/login/issues/123",
-  ])("rejects %s", (url) => {
-    expect(githubIssueLink(url)).toBeUndefined();
-  });
-});
 
 const REPO = "manaflow-ai/cmux";
 
@@ -101,16 +77,7 @@ describe("short repository names", () => {
     githubReferences(text, repository, "pull", true).map((ref) => [ref.text, ref.href]);
 
   const positives: Array<[name: string, text: string, refs: Array<[text: string, href: string]>]> = [
-    [
-      "a known repository's name",
-      "Relay deploy (subrouter-internal#54):",
-      [["subrouter-internal#54", pull("manaflow-ai/subrouter-internal", 54)]],
-    ],
     ["cmux", "landed as cmux#37758.", [["cmux#37758", pull("manaflow-ai/cmux", 37758)]]],
-    ["cmux-platform", "see cmux-platform#812", [["cmux-platform#812", pull("manaflow-ai/cmux-platform", 812)]]],
-    ["leo-workspace", "leo-workspace#843,", [["leo-workspace#843", pull("teamleaderleo/leo-workspace", 843)]]],
-    ["the hq alias", "hq#4879", [["hq#4879", pull("manaflow-ai/cmuxterm-hq", 4879)]]],
-    ["the lw alias", "(lw#1234)", [["lw#1234", pull("teamleaderleo/leo-workspace", 1234)]]],
     ["any case", "Cmux#5", [["Cmux#5", pull("manaflow-ai/cmux", 5)]]],
     ["owner/repo always", "acme/widgets#9", [["acme/widgets#9", pull("acme/widgets", 9)]]],
   ];
@@ -129,20 +96,18 @@ describe("short repository names", () => {
     ["a path", "src/cmux#12/x is a path"],
     ["an email", "mail cmux@example.com#1"],
     ["an unknown repository name", "subrouter-external#54"],
+    // No team's own repositories (Leo 2026-11-26: "identify all the weird opinoinated fleet things
+    // we shipped into the app and remove them").
+    ["a team's repository name", "subrouter-internal#54 and dev-notes#843"],
+    ["a team's alias", "hq#4879 and (lw#1234)"],
     ["number zero", "cmux#0"],
   ];
   test.each(falseHits)("%s stays text", (_name, text) => {
     expect(linked(text).filter(([ref]) => !ref.includes("/"))).toEqual([]);
   });
 
-  test("a name two known repositories share names neither", () => {
-    const names = shortNames(["a/tools", "b/tools", "c/app"]);
-    expect([...names]).toEqual([["app", "c/app"]]);
-  });
-
   test("only agent replies take short names", () => {
-    expect(githubReferences("subrouter-internal#54")).toEqual([]);
-    expect(REPOSITORY_ALIASES.get("subrouter-internal")).toBe("manaflow-ai/subrouter-internal");
+    expect(githubReferences("cmux#54")).toEqual([]);
   });
 });
 
@@ -172,5 +137,71 @@ describe("latestMentionedRepository", () => {
     expect(latestMentionedRepository(["x/y#1", "plain", undefined, "`a/b#1`"])).toBe("x/y");
     expect(latestMentionedRepository(["x/y#1", "then github.com/p/q/issues/2"])).toBe("p/q");
     expect(latestMentionedRepository([])).toBeUndefined();
+  });
+});
+
+// A repository's name before the number names it (Leo 2026-12-05, of "dev-notes #19225" drawn
+// as cmux#19225: "wrong repo attribution"): `REPO #N`, `REPO#N` and `OWNER/REPO #N` link to that
+// repository when this machine has it; an unknown one is text, never the folder's link.
+describe("a repository named before the number", () => {
+  const pull = (repository: string, number: number) => `https://github.com/${repository}/pull/${number}`;
+  const reply = (text: string, repository = REPO) =>
+    githubReferences(text, repository, "pull", true).map((ref) => [ref.text, ref.href, ref.bare]);
+
+  test("OWNER/REPO #N names its repository", () => {
+    expect(reply("merged someone/dev-notes #19225 today")).toEqual([
+      ["someone/dev-notes #19225", pull("someone/dev-notes", 19225), undefined],
+    ]);
+  });
+
+  test("a machine repository's name, glued or one space before", () => {
+    rememberRepositories(["someone/dev-notes", "acme/hq", undefined, "not a repo"]);
+    try {
+      expect(reply("as dev-notes #19225, hq #12 and dev-notes#843")).toEqual([
+        ["dev-notes #19225", pull("someone/dev-notes", 19225), undefined],
+        ["hq #12", pull("acme/hq", 12), undefined],
+        ["dev-notes#843", pull("someone/dev-notes", 843), undefined],
+      ]);
+      // cmux stays cmux's.
+      expect(reply("cmux #5 and cmux#6").map(([, href]) => href)).toEqual([
+        pull("manaflow-ai/cmux", 5),
+        pull("manaflow-ai/cmux", 6),
+      ]);
+    } finally {
+      forgetRepositories();
+    }
+  });
+
+  test("an unknown repository-shaped name is text, never the folder's link", () => {
+    expect(reply("as dev-notes #19225. I")).toEqual([]);
+    expect(reply("dev-notes#843")).toEqual([]);
+    // The markdown editor has no transcript: the number is text.
+    expect(githubReferences("see dev-notes #12", REPO)).toEqual([]);
+  });
+
+  test("two machine repositories of one name name neither", () => {
+    rememberRepositories(["a/tools", "b/tools"]);
+    try {
+      expect(reply("tools #3")).toEqual([]);
+      expect(reply("tools#3")).toEqual([]);
+    } finally {
+      forgetRepositories();
+    }
+  });
+
+  test.each([
+    ["PR #12", "PR "],
+    ["fixes #12", "fixes "],
+    ["issue #12", "issue "],
+    ["step 3 #12", "step 3 "],
+    ["e.g. #12", "e.g. "],
+    ["and/or #12", "and/or "],
+  ])("a prose word before the number leaves a bare #N: %s", (text, before) => {
+    expect(reply(text)).toEqual([["#12", pull(REPO, 12), 12]]);
+    expect(githubReferences(text, REPO)[0]?.start).toBe(before.length);
+  });
+
+  test("mentionedRepository reads OWNER/REPO #N", () => {
+    expect(mentionedRepository("landed as acme/widgets-app #9")).toBe("acme/widgets-app");
   });
 });

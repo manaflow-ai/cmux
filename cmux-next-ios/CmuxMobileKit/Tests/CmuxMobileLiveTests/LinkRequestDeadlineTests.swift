@@ -113,11 +113,12 @@ import Testing
     @Test func eagerWorkspaceSetupWaitsForAuthorizationWithoutAnotherWrite() async throws {
         let channel = DeadlineChannel()
         let prepared = await WorkspaceSync.prepare(channel, deviceID: "phone", deviceName: "iPhone",
-                                                   authorizationTimeout: .seconds(1), replyTimeout: .milliseconds(10))
+                                                   authorizationTimeout: .seconds(3600), replyTimeout: .milliseconds(10))
         var writes = channel.sent.makeAsyncIterator()
         let batch = try #require(await writes.next())
-        // The normal response budget passes while the Mac's Allow prompt is open.
-        try await Task.sleep(for: .milliseconds(30))
+        // The normal response budget passes while the Mac's Allow prompt is open. The prompt's own budget is an
+        // hour, not 1 s: a stall of a second between prepare and push ran that out, and it is not what this tests.
+        try await Task.sleep(for: .milliseconds(30)) // test: a window past the 10 ms reply budget; load only lengthens it
         var replies = Data()
         for line in batch.split(separator: 0x0A) {
             let request = try JSONDecoder().decode(JSONValue.self, from: Data(line))
@@ -127,7 +128,7 @@ import Testing
         }
         channel.push(replies)
         let results = await prepared.replies.value
-        #expect(results.count == 7, "six setup requests and the sidebar layout (#51114)")
+        #expect(results.count == 5)
         for result in results { _ = try result.get() }
         await prepared.client.close()
         #expect(await writes.next() == nil)
@@ -138,7 +139,7 @@ import Testing
         let prepared = await WorkspaceSync.prepare(channel, deviceID: "phone", deviceName: "iPhone",
                                                    authorizationTimeout: .milliseconds(10), replyTimeout: .milliseconds(10))
         let results = await prepared.replies.value
-        #expect(results.count == 7, "six setup requests and the sidebar layout (#51114)")
+        #expect(results.count == 5)
         for result in results {
             guard case .failure(let error) = result else { Issue.record("Unanswered setup succeeded"); continue }
             #expect((error as? LinkError)?.code == "reply_timeout")

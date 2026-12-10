@@ -28,6 +28,7 @@ struct HomeSidebarDragTests {
         let defaults = try #require(UserDefaults(testSuiteName: suite))
         let home = HomeSidebarView(frame: NSRect(x: 0, y: 0, width: 320, height: 700))
         let split = HomeSidebarSplitView(sidebar: home, content: NSView(), widths: HomeSidebarWidth(defaults: defaults))
+        split.tunables = HomeMessagingTogglesTests.tunables(topLeftButtons: true)
         split.showsList = true
         split.windowKey = { "w" }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 700), styleMask: [.borderless],
@@ -97,7 +98,7 @@ struct HomeSidebarDragTests {
             let want = w < HomeSidebarWidth.fullMinimum ? HomeSidebarWidth.minimum : w
             #expect(abs(p.split.sidebarWidth - want) < 1, "asked \(w), got \(p.split.sidebarWidth)")
             let m = SidebarMetrics(width: p.home.list.bounds.width)
-            let tiles = (0..<5).map(m.tileRect)
+            let tiles = (0..<5).map { m.tileRect($0, count: 5) }
             for t in tiles {
                 #expect(t.minX >= 0 && t.maxX <= m.width + 0.5, "a tile leaves the \(m.width) pt list")
                 let slab = m.tileSelection.offsetBy(dx: t.minX, dy: t.minY)

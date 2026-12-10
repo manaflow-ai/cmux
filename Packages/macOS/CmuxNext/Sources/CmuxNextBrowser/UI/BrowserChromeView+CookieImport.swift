@@ -3,7 +3,7 @@ import CmuxNextDesign
 
 /// What the cookie import card says (the host localizes it) and the icons
 /// of the browsers it can import from, most used first. One line and the
-/// answers (Leo 2026-11-08: "talks about too much irrelevant shit"); Keep in
+/// answers (Leo 2026-11-08: "talks about too much irrelevant stuff"); Keep in
 /// sync is Settings > Browser > Import (`browser.import.cookieSync`).
 public struct BrowserCookieImportOffer: Equatable {
     public var icons: [NSImage]
@@ -35,7 +35,7 @@ public enum BrowserCookieImportChoice: Sendable, Equatable {
 }
 
 // The cookie import card over the bottom of the page
-// (BrowserCookieImportCard, a React page in native glass). The host decides when to offer it; the chrome
+// (BrowserCookieImportCard, native on the window toasts' glass). The host decides when to offer it; the chrome
 // keeps at most one and closes it on any answer.
 extension BrowserChromeView {
     /// Shows `offer` at the bottom of the page, replacing an offer already
@@ -63,18 +63,12 @@ extension BrowserChromeView {
             if let card { self?.remove(card) }
             onChoice(choice)
         }
-        // It shows once its page measured its lines, at their height: never empty, never growing.
-        card.onReady = { [weak self, weak card] in
-            guard let self, let card, !card.isDismissing else { return }
-            pageOverlays.startTakingClicks(card)
-            syncPageOverlays()
-            Motion.overlays.animate(.fadeIn, in: card) { card.animator().alphaValue = 1 }
-        }
         card.onResize = { [weak self] in self?.syncPageOverlays() }
-        // Until then it is clear and every click goes to the page under it.
-        pageOverlays.add(card, lift: aboveToast ? Self.toastClearance : 0, passesThroughClicks: true)
+        // Native, it knows its height when made: it fades in at once at that height, never empty, never growing.
+        pageOverlays.add(card, lift: aboveToast ? Self.toastClearance : 0)
         card.alphaValue = 0
         syncPageOverlays()
+        Motion.overlays.animate(.fadeIn, in: card) { card.animator().alphaValue = 1 }
         needsLayout = true
     }
 
@@ -88,6 +82,11 @@ extension BrowserChromeView {
 
     /// Whether an offer is on screen (tests, diagnostics).
     public var showsCookieImportOffer: Bool { currentCookieImportCard.map { !$0.isHidden && !$0.waitsForFocus } ?? false }
+
+    /// The card this chrome holds, for `browser.import_offer` (read-only); nil when it holds none.
+    public var cookieImportCardReadout: (showing: Bool, waitsForFocus: Bool, seen: Bool)? {
+        currentCookieImportCard.map { (showing: !$0.isHidden && !$0.waitsForFocus, waitsForFocus: $0.waitsForFocus, seen: $0.wasSeen) }
+    }
 
     /// Takes out, at once, the offer this chrome holds hidden for `state` (the tab moved to another pane).
     func takeHeldCookieOffer(for state: BrowserChromeTabState) -> BrowserCookieImportCard? {

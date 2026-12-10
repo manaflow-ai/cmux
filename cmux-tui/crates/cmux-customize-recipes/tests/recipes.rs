@@ -131,6 +131,17 @@ fn the_claude_code_look_tucks_the_transcript_to_the_composers_plus() {
 }
 
 #[test]
+fn the_claude_code_look_keeps_its_foot_avatar_and_search_row_in_view() {
+    // Claude's Code tab always draws the avatar and search at the sidebar's foot; Show Sidebar Controls
+    // Only on Hover would fade them out until the pointer is over the sidebar (parity r30d).
+    let profile = find("claude-code-app").expect("no claude-code-app recipe").profile().unwrap();
+    let on = |key: &str| profile.settings.get(key).and_then(|v| v.as_bool());
+    assert_eq!(on("sidebar.controlsOnHover"), Some(false), "the foot row hides until hover");
+    assert_ne!(on("sidebar.showProfileControl"), Some(false), "the avatar is turned off");
+    assert_ne!(on("sidebar.showSearchButton"), Some(false), "the search button is turned off");
+}
+
+#[test]
 fn every_shortcut_a_recipe_binds_is_an_action_cmux_has() {
     for recipe in RECIPES {
         let profile = recipe.profile().unwrap();
@@ -345,4 +356,41 @@ fn the_layout_and_behaviour_looks_change_layout_and_keys_not_colors() {
         assert!(entry.keys.len() >= 2, "{} is the bare leader", entry.command);
     }
     assert_eq!(find("review-desk").unwrap().parts(), ["settings", "keybindings"]);
+}
+
+/// Leo, 2026-11-27: "im not a fan of the descriptions on our themes and whatnot". Every recipe's
+/// description (the line `cmux customize recipes` lists, and the profile library shows) and every
+/// theme file a recipe carries (the theme picker's line) is one short plain phrase, the rule
+/// `cmux_customize::setup::looks::plain_phrase` holds for the looks too.
+#[test]
+fn every_recipe_and_theme_it_carries_says_it_in_a_few_plain_words() {
+    fn walk(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path.extension().is_some_and(|e| e == "json") {
+                found.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("recipes"), &mut files);
+    let mut checked = 0;
+    let mut long = Vec::new();
+    for path in files {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let value =
+            cmux_config::jsonc::parse(&text).unwrap_or_else(|error| panic!("{path:?}: {error}"));
+        for key in ["description", "tagline"] {
+            if let Some(words) = value[key].as_str() {
+                checked += 1;
+                if !cmux_customize::setup::looks::plain_phrase(words) {
+                    long.push(format!("{}: {words:?}", path.display()));
+                }
+            }
+        }
+    }
+    assert!(long.is_empty(), "not one short plain phrase:\n{}", long.join("\n"));
+    assert!(checked >= 70, "checked only {checked} phrases");
 }

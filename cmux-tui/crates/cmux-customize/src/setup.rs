@@ -7,7 +7,8 @@
 //! description, screenshots, `engines.cmux`, `extensions`) and the
 //! cmux-next.json `actions` it adds. The setup's files sit in the repo at
 //! their logical paths (`keybindings.json`, `themes/NAME.json`,
-//! `customize/...`, `agent-pane/theme.css`), or inline in `files`.
+//! `customize/...`, `agent-pane/theme.css`, `agent-pane/layout.json`), or
+//! inline in `files`.
 //!
 //! A setup may carry fonts for the agent chat the way a community theme
 //! does ([`crate::community::fonts`]): `fonts/*` beside `themes/`,
@@ -150,6 +151,7 @@ pub mod check;
 mod export;
 mod history;
 pub mod layers;
+pub mod looks;
 mod reference;
 mod secrets;
 mod variant;
@@ -389,7 +391,7 @@ fn strip_value(error: &serde_json::Error) -> String {
 }
 
 /// `setup-OWNER-NAME`, as a profile (and so a library entry) name.
-fn profile_name(id: &str) -> String {
+pub(crate) fn profile_name(id: &str) -> String {
     let mut name: String = format!("setup-{id}")
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
@@ -440,6 +442,10 @@ fn repo_files(dir: &Path, findings: &mut Vec<Finding>) -> BTreeMap<String, Strin
         if std::fs::symlink_metadata(&css).is_ok() {
             take(format!("{surface}/theme.css"), &css, findings);
         }
+    }
+    let layout = dir.join(tree::AGENT_PANE_LAYOUT);
+    if std::fs::symlink_metadata(&layout).is_ok() {
+        take(tree::AGENT_PANE_LAYOUT.to_owned(), &layout, findings);
     }
     for part in ["themes", "customize"] {
         let mut listed = Vec::new();

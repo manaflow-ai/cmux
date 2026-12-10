@@ -109,12 +109,23 @@ impl OpRouter for MuxRouter {
         });
     }
 
+    /// The person typed with an app listening: arm the mux's signal (`server/activity/input_signal.rs`).
+    fn input_demand(&self, publish: crate::server::activity::input_signal::Publish) {
+        if let Some(mux) = self.mux.upgrade() {
+            mux.activity.input.arm(|| publish);
+        }
+    }
+
     /// `github.changed` is live while the Cloud pushes GitHub changes on the feed socket.
     fn stream_live(&self, stream: &str) -> Option<bool> {
         if !GITHUB_STREAMS.contains(&stream) {
             return None;
         }
-        Some(self.mux.upgrade().is_some_and(|mux| mux.feed_client().github_push_live()))
+        Some(
+            self.mux.upgrade().is_some_and(|mux| {
+                (crate::server_hooks::server_hooks().feed_github_push_live)(&mux)
+            }),
+        )
     }
 
     fn spawn_backend_terminal(
@@ -132,6 +143,57 @@ impl OpRouter for MuxRouter {
     fn close_backend_terminal(&self, surface: crate::SurfaceId) {
         if let Some(mux) = self.mux.upgrade() {
             mux.close_backend_terminal(surface);
+        }
+    }
+
+    fn setting_get(&self, key: &str) -> Option<Value> {
+        let mux = self.mux.upgrade()?;
+        let root = mux.settings_effective_root();
+        let mut value = &root;
+        for part in cmux_config::Target::Key(key.to_string()).path() {
+            value = value.get(&part)?;
+        }
+        Some(value.clone())
+    }
+
+    fn setting_set(&self, key: &str, value: Value) -> Result<(), super::supervisor::ApiError> {
+        let mux = self.mux.upgrade().ok_or_else(|| {
+            super::supervisor::ApiError::new("apps.setting.unavailable", "the daemon is stopping")
+        })?;
+        // The person's own switch in the App Store: the store admitted only origin user.
+        let meta = cmux_config::WriteMeta {
+            origin: cmux_config::Origin::User,
+            idempotency_key: None,
+            if_revision: None,
+        };
+        mux.settings_apply(cmux_config::Op::Set {
+            target: cmux_config::Target::Key(key.to_string()),
+            value,
+            meta,
+        })
+        .map(|_| ())
+        .map_err(|refusal| super::supervisor::ApiError::new("apps.setting", refusal.to_string()))
+    }
+
+    /// The one stream op apps may open (`streams.rs`): a watching `terminal.attach`.
+    fn open_stream(
+        &self,
+        app: &str,
+        op: &str,
+        params: Value,
+        sink: super::streams::AppStreamSink,
+    ) -> Result<Value, Value> {
+        let mux = self
+            .mux
+            .upgrade()
+            .ok_or_else(|| error("operation.failed", "the daemon is shutting down"))?;
+        match op {
+            "terminal.attach" => {
+                crate::server::resource_attach::app_terminal_attach::open_app_terminal_attach(
+                    &mux, app, params, sink,
+                )
+            }
+            _ => Err(error("operation.unsupported", format!("{op} cannot stream to apps"))),
         }
     }
 }
@@ -182,6 +244,10 @@ const CHAT_STREAMS: &[&str] = &["chat.changed", "agent_chat.changed"];
 /// The stream a Cloud-pushed GitHub change invalidates (feed_client.rs, the Cloud's webhooks).
 const GITHUB_STREAMS: &[&str] = &["github.changed"];
 
+/// The stream an app window's record invalidates (`window_record.put|delete`): its selected tab per
+/// pane and focused pane, so an extension follows the window's focus (state-ownership.md 3).
+const WINDOW_RECORD_STREAMS: &[&str] = &["window_record.changed"];
+
 /// The stream every settings change invalidates (`settings-v1`; `mux/settings.rs`).
 const SETTINGS_STREAMS: &[&str] = &["settings.changed"];
 /// The streams a settings change that touches the theme invalidates.
@@ -220,6 +286,7 @@ fn streams(event: &MuxEvent) -> &'static [&'static str] {
         }
         MuxEvent::SettingsChanged(_) => SETTINGS_STREAMS,
         MuxEvent::GitHubChanged { .. } => GITHUB_STREAMS,
+        MuxEvent::WindowRecordsChanged => WINDOW_RECORD_STREAMS,
         _ => &[],
     }
 }

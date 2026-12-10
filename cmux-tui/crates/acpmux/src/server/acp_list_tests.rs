@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! ACP's `session/list` on a daemon that mirrors a fleet: one daemon's list was 5241 rows with
 //! tools, 17 MB (2026-10-30), over the 15 MiB message limit, so the whole list came back as
 //! `message.too_large`. A list too large for one message goes in pages (ACP's `cursor` and
@@ -13,7 +14,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// A hub mirroring `rows` chats from each of `peers` peers, each with a tool list of about 3.4 KB.
-async fn fleet_hub(peers: usize, rows: usize) -> Arc<crate::hub::Hub> {
+pub(super) async fn fleet_hub(peers: usize, rows: usize) -> Arc<crate::hub::Hub> {
     let mut config = Config::default();
     config.store.mode = StoreMode::Memory;
     let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
@@ -362,6 +363,7 @@ async fn a_chat_added_or_removed_between_pages_breaks_no_page() {
 /// whole cost and its pages. Every row comes once. The cost is this thread's CPU time, not wall
 /// time: the caller runs on a current-thread runtime, so the connection, the hub and the list's
 /// row building all run on this thread, and a loaded runner that deschedules it adds nothing.
+#[cfg(unix)]
 async fn timed_read(hub: &Arc<crate::hub::Hub>, busy: bool) -> (Duration, usize) {
     let (input, incoming) = mpsc::channel(8);
     let (output, mut outgoing) = mpsc::channel(8);
@@ -410,6 +412,7 @@ async fn timed_read(hub: &Arc<crate::hub::Hub>, busy: bool) -> (Duration, usize)
 }
 
 /// CPU time this thread has used.
+#[cfg(unix)]
 fn thread_cpu() -> Duration {
     let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     // SAFETY: `ts` is a valid timespec for the call to write.
@@ -423,6 +426,7 @@ fn thread_cpu() -> Duration {
 /// aws-m4pro-2, 2026-11-12). The cost is this thread's CPU time, so a loaded host does not move
 /// it; the bound is loose, the growth it guards is 10x.
 #[tokio::test(flavor = "current_thread")]
+#[cfg(unix)]
 async fn a_paged_acp_list_costs_about_one_list_quiet_or_busy() {
     let hub = fleet_hub(20, 500).await;
     let quiet = timed_read(&hub, false).await;

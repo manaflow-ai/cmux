@@ -9,7 +9,7 @@
 // until the installer's server answers again, prints `RETRY_MARK` and runs it again, at most
 // `RUNS` times. A failure with the network up is the installer's own: it ends at once with its
 // exit code. The rows turn those lines and the last line of a failure into plain words
-// (`installProgress`, `installFailure`); Retry on a failed row is the person's own click.
+// (`installProgress`, `installFailure`); retry-prompt-ok: Retry on a failed row is the person's own click.
 import type { Translate } from "../i18n";
 
 /// The line the wrapped command prints when it waits for the network.
@@ -89,8 +89,14 @@ export function withNetworkRetry(
 export function installProgress(line: string, t: Translate): string {
   if (line === OFFLINE_MARK) return t("harnesses.install.waitingNetwork");
   if (line === RETRY_MARK) return t("harnesses.install.retrying");
+  // A package manager's warnings and notices (`npm warn deprecated ...`) say nothing about the
+  // install's progress: the row keeps saying it is installing instead of showing them as news.
+  if (installerNoise.test(line)) return t("harnesses.installing");
   return line;
 }
+
+/// npm, pnpm and yarn warning/notice lines, and blank lines.
+const installerNoise = /^\s*$|^\s*(npm|pnpm|yarn)\s+(warn|notice|WARN|NOTICE)\b|^\s*WARN\s+deprecated\b/;
 
 /// The plain words for an install that failed, from its last output line: a dropped network, an
 /// installer's terminal advice (never shown: "--force"), or the line itself.
@@ -105,7 +111,9 @@ export function installFailure(line: string | undefined, t: Translate): string {
 export function plainInstallFailure(line: string | undefined, t: Translate): string | undefined {
   if (!line) return undefined;
   if (line === OFFLINE_MARK || line === RETRY_MARK || networkError.test(line))
+    // retry-prompt-ok: the person checks the network, then runs the install again.
     return t("harnesses.install.networkDropped");
+  // retry-prompt-ok: Retry runs the install again, or the setup guide; both the person's choice.
   if (commandLineAdvice.test(line)) return t("harnesses.install.incomplete");
   return undefined;
 }

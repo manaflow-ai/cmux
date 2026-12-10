@@ -9,6 +9,8 @@
 // store leaves each page its own list, as before. With `agent.pageHost` on each page has its own
 // store, so this is each page's own list again.
 import { useSyncExternalStore } from "react";
+import { experimentSwitchOn } from "../../../experiments/switches";
+import { pageLanes } from "../schedule";
 import type { AcpmuxSnapshot } from "../model";
 import type { AcpmuxSessionEntry } from "../sessionList";
 
@@ -30,11 +32,16 @@ const PUBLISH_MS = 500;
 
 let current: Stored | undefined;
 let loaded = false;
-/// The newest list this page received and has not written yet, and the window's timer: it is
-/// armed only while a write went out in the last `PUBLISH_MS`, and ends when a window passes
-/// with nothing to write. A page that hides or goes away writes what it holds first.
+/// The newest list this page received and has not written yet, the window's timer, and when the
+/// last write went out. The timer is armed only for a list that arrives within `PUBLISH_MS` of a
+/// write, for the window's end: a write with nothing after it arms none, so a chat at rest after a
+/// switch is not woken half a second later to find nothing to write (bench/chat-switch.bench.ts
+/// idle_wakeups, the unread arm's idle-lane timer). A page that hides or goes away writes what it
+/// holds first.
 let pending: { sessions: Sessions; at: number; windowed: boolean } | undefined;
 let windowTimer: ReturnType<typeof setTimeout> | undefined;
+let wroteAt = Number.NEGATIVE_INFINITY;
+const monotonic = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 /// The last list this page published (the direct client keeps an unchanged session's entry).
 let lastPublished: Sessions | undefined;
 let lastText: string | undefined;
@@ -295,12 +302,37 @@ export function publishSessions(
   pending = { sessions: snapshot.sessions, at, windowed: snapshot.sessionsWindowed === true };
   // A write went out less than `PUBLISH_MS` ago: this list goes when the window ends.
   if (windowTimer !== undefined) return;
-  writePending();
+  const wait = wroteAt + PUBLISH_MS - monotonic();
+  if (wait > 0) {
+    windowTimer = setTimeout(endWindow, wait);
+    return;
+  }
+  scheduleWrite();
 }
 
 function endWindow(): void {
   windowTimer = undefined;
-  flushPending();
+  // A list held back over the window must not replace a newer one another page wrote meanwhile.
+  const at = heldAt();
+  if (pending && at !== undefined && pending.at < at) pending = undefined;
+  if (pending && current && pending.at < current.at) pending = undefined;
+  if (pending) scheduleWrite();
+}
+
+/// Settings > Advanced > Experiments > Prioritize Chat Input (`experiments.chatInstantUnderLoad`, off
+/// by default; docs/design/chat-instant-under-load.md, "idle: ... session-list
+/// publishing"). On, a store that already holds a list takes a changed list from the page's idle
+/// lane, so serializing every chat never shares a task with a key or a transcript frame; the first
+/// list still goes at once so a new tab draws it, the newest list still wins, and a page that hides
+/// still writes what it holds at once (`pagehide`, `visibilitychange`). Off, the list goes at once, as before.
+function scheduleWrite(): void {
+  if (current?.sessions.length && experimentSwitchOn("chatInstantUnderLoad")) {
+    pageLanes().idle("new-tab-chat-list", () => {
+      if (windowTimer === undefined) flushPending();
+    });
+    return;
+  }
+  writePending();
 }
 
 /// Writes the list held back from the last window, unless another page wrote a newer one meanwhile:
@@ -317,7 +349,8 @@ function writePending(): void {
   if (!next) return;
   pending = undefined;
   if (windowTimer !== undefined) clearTimeout(windowTimer);
-  windowTimer = setTimeout(endWindow, PUBLISH_MS);
+  windowTimer = undefined;
+  wroteAt = monotonic();
   write(next.sessions, next.at, next.windowed);
 }
 
@@ -325,6 +358,9 @@ function writePending(): void {
 /// waited out its window merges with what the store holds then. Merged to the text the store holds
 /// already, it writes nothing, as an unchanged whole list does.
 function write(sessions: Sessions, at: number, windowed: boolean): void {
+  // A window lays over the rows the store holds now: another page's write this page has not parsed
+  // yet (`unparsed`) is those rows, so read it first, or the window drops every chat older than it.
+  if (windowed) materialize();
   // The kept entries are this page's own (unchanged ones reused), not a parse of the text it stores.
   const { sessions: kept, listed } = keptList(windowed ? overWindow(sessions, current?.sessions) : sessions);
   // The list the store already holds (this page's or another's): no write, no event elsewhere.
@@ -398,6 +434,7 @@ export function reloadChatStoreForTests(): void {
   flushPending();
   if (windowTimer !== undefined) clearTimeout(windowTimer);
   windowTimer = undefined;
+  wroteAt = Number.NEGATIVE_INFINITY;
   loaded = false;
   current = undefined;
   unparsed = undefined;
@@ -421,6 +458,7 @@ export const CHAT_STORE_KEY_FOR_TESTS = KEY;
 /// page's store holds now, as the other page would lay it over the same store.
 export function encodeChatStoreForTests(sessions: Sessions, at: number, windowed = false): string {
   load();
+  if (windowed) materialize();
   return encode(windowed ? overWindow(sessions, current?.sessions) : sessions, at);
 }
 

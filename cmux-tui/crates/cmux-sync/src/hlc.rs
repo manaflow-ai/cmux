@@ -12,6 +12,13 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+/// Maximum amount by which a remote clock may move this clock ahead of its wall clock.
+///
+/// A stamp remains valid map data when it exceeds this bound, but it cannot make future local
+/// stamps inherit an unbounded clock error. Five minutes covers normal mobile clock skew while
+/// putting a finite bound on a misconfigured or malicious peer.
+pub const MAX_DRIFT_MS: u64 = 5 * 60 * 1_000;
+
 /// A replica's id: one per (device, process) that edits, e.g. `mac:<install id>`, `vm:<machine
 /// id>`, `phone:<install id>`. It must be stable across restarts for the replica's own sequence
 /// numbers to stay meaningful, and unique: two replicas sharing one lose edits to each other.
@@ -75,67 +82,18 @@ impl Clock {
     }
 
     /// Take a remote stamp into account, so the next [`now`](Self::now) orders after it. Returns
-    /// how far ahead of `wall_ms` the remote stamp was (0 when not ahead): a host can log or show
-    /// a replica whose clock is far off, but the stamp is still taken, because refusing it would
-    /// leave replicas disagreeing forever.
+    /// how far ahead of `wall_ms` the remote stamp was (0 when not ahead). A remote stamp farther
+    /// than [`MAX_DRIFT_MS`] is still valid map data, but does not move this clock forward.
     pub fn observe(&mut self, remote: &Stamp, wall_ms: u64) -> u64 {
-        if (remote.ms, remote.n) > (self.ms, self.n) {
+        let ahead_ms = remote.ms.saturating_sub(wall_ms);
+        if ahead_ms <= MAX_DRIFT_MS && (remote.ms, remote.n) > (self.ms, self.n) {
             self.ms = remote.ms;
             self.n = remote.n;
         }
-        remote.ms.saturating_sub(wall_ms)
+        ahead_ms
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn clock(id: &str) -> Clock {
-        Clock::new(Actor::new(id))
-    }
-
-    #[test]
-    fn stamps_never_go_backwards_when_the_wall_clock_does() {
-        let mut c = clock("a");
-        let first = c.now(1_000);
-        let second = c.now(900);
-        let third = c.now(900);
-        assert!(first < second && second < third, "{first:?} {second:?} {third:?}");
-        assert_eq!(second.ms, 1_000);
-    }
-
-    #[test]
-    fn an_edit_after_seeing_a_remote_one_orders_after_it_even_with_a_slow_clock() {
-        let mut fast = clock("fast");
-        let mut slow = clock("slow");
-        let theirs = fast.now(10_000);
-        slow.observe(&theirs, 2_000);
-        let mine = slow.now(2_001);
-        assert!(mine > theirs);
-    }
-
-    #[test]
-    fn observe_reports_how_far_ahead_a_remote_clock_runs() {
-        let mut c = clock("a");
-        let ahead = Stamp { ms: 5_000, n: 0, actor: Actor::new("b") };
-        assert_eq!(c.observe(&ahead, 1_000), 4_000);
-        assert_eq!(c.observe(&ahead, 9_000), 0);
-    }
-
-    #[test]
-    fn the_actor_breaks_ties() {
-        let a = Stamp { ms: 1, n: 0, actor: Actor::new("a") };
-        let b = Stamp { ms: 1, n: 0, actor: Actor::new("b") };
-        assert!(a < b);
-    }
-
-    #[test]
-    fn the_counter_overflow_borrows_the_next_millisecond() {
-        let mut c = clock("a");
-        c.ms = 7;
-        c.n = u32::MAX;
-        let s = c.now(7);
-        assert_eq!((s.ms, s.n), (8, 0));
-    }
-}
+#[path = "hlc_tests.rs"]
+mod tests;

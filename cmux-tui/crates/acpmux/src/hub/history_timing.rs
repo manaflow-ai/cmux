@@ -12,6 +12,16 @@
 //! (`initialize`, the start model, effort and mode). Every time is read from records the log
 //! already holds, a few per turn.
 //!
+//! A prompt written while the agent was still at work waits there, and that wait is no model
+//! time (cmuxterm-hq `docs/findings/2026-11-23-lane-vm-first-token.md`: 92 of 3,416 turns on a
+//! lane VM waited p50 47 s, max 476 s, all read as MODEL; 35 of them behind a compaction). Claude
+//! Code holds the prompt line in its queue (`command_lifecycle` `queued`, then `started` once its
+//! own work ends), and a compaction before the prompt's first output runs ahead of it
+//! (`compaction` `running`, then `completed`). `queuedMs` is the prompt written to the later of
+//! those ends, with `queuedOn` `busy` or `compacting`; `firstModelMs` counts from there, so
+//! `toAgentMs + queuedMs + firstModelMs` is the prompt accepted to the first output. A hold under
+//! [`HELD_MS`] is Claude Code taking the line at once, and counts 0.
+//!
 //! `firstModelMs` mixes Claude Code's boot, its wait for every `--mcp-config` server, and the API
 //! request (cmuxterm-hq `docs/findings/2026-11-24-first-model.md`). So a turn whose prompt met a
 //! Claude Code that had just started also gets `claudeBootMs` (`initialize` sent to Claude Code's
@@ -39,9 +49,15 @@ pub(super) const KINDS: &[&str] = &[
     method::SESSION_PROMPT,
     "response",
     "claude.stream_event",
+    "claude.command_lifecycle",
+    "compaction",
     "claude.control_response",
     "claude.system.init",
 ];
+
+/// A hold of the prompt line shorter than this is Claude Code reading it as it came (an idle
+/// chat's `queued` and `started` are a millisecond or two apart), not a wait behind other work.
+pub(super) const HELD_MS: u64 = 250;
 
 /// The requests a chat's start sends before its first prompt.
 const START_REQUESTS: [&str; 5] = [
@@ -64,6 +80,10 @@ pub(super) struct Timing {
     /// When the current turn's prompt was written to the agent.
     written_at: Option<u64>,
     model_seen: bool,
+    /// A compaction runs (its `running` seen, no end yet), whichever turn it began in.
+    compacting: bool,
+    /// The current prompt's wait ahead of the model (module docs), while it is read.
+    queue: Queue,
     /// When `initialize` was last sent: Claude Code started then; cleared by its `system/init`.
     spawned_at: Option<u64>,
     /// Claude Code's own answer to that `initialize`, in ms after it was sent.
@@ -71,6 +91,19 @@ pub(super) struct Timing {
     /// When the current turn's `system/init` came.
     init_at: Option<u64>,
     usage_seen: bool,
+}
+
+/// The current prompt's wait, from its write to the model's first output.
+#[derive(Default)]
+struct Queue {
+    /// Claude Code's id of the prompt line: the first `queued` after the write.
+    command: Option<String>,
+    /// The line was queued and is not started yet.
+    held: bool,
+    /// The latest end of a wait: the line's `started`, a compaction's end.
+    until: Option<u64>,
+    /// A compaction ran between the write and the first output.
+    compacted: bool,
 }
 
 impl Timing {
@@ -119,6 +152,7 @@ impl Timing {
             ("mux", "user_message") if opened => {
                 self.written_at = None;
                 self.model_seen = false;
+                self.queue = Queue::default();
                 self.init_at = None;
                 self.usage_seen = false;
                 if std::mem::replace(&mut self.prompted, true) {
@@ -143,10 +177,57 @@ impl Timing {
                 let accepted = t.get("startedAt").and_then(Value::as_u64).unwrap_or(e.at);
                 t.insert("toAgentMs".into(), json!(e.at.saturating_sub(accepted)));
                 self.written_at = Some(e.at);
+                self.queue = Queue { compacted: self.compacting, ..Queue::default() };
+            }
+            ("in", "compaction") => {
+                let state = e.msg.pointer("/params/update/state").and_then(Value::as_str);
+                let waiting = self.written_at.is_some() && !self.model_seen;
+                match state {
+                    Some("running") => {
+                        self.compacting = true;
+                        if waiting {
+                            self.queue.compacted = true;
+                        }
+                    }
+                    Some("completed" | "failed") => {
+                        self.compacting = false;
+                        if waiting && self.queue.compacted {
+                            self.queue.until = self.queue.until.max(Some(e.at));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            ("in", "claude.command_lifecycle") if self.written_at.is_some() && !self.model_seen => {
+                let Some(command) = e.msg.get("command_uuid").and_then(Value::as_str) else {
+                    return;
+                };
+                match (e.msg.get("state").and_then(Value::as_str), &self.queue.command) {
+                    (Some("queued"), None) => {
+                        self.queue.command = Some(command.to_owned());
+                        self.queue.held = true;
+                    }
+                    (Some(_), Some(ours)) if ours == command && self.queue.held => {
+                        self.queue.held = false;
+                        self.queue.until = self.queue.until.max(Some(e.at));
+                    }
+                    _ => {}
+                }
             }
             ("in", "claude.stream_event" | "tool_call") if !self.model_seen => {
                 let (Some(written), Some(t)) = (self.written_at, turn) else { return };
-                t.insert("firstModelMs".into(), json!(e.at.saturating_sub(written)));
+                // A line still held at the first output (its `started` not logged) waited to it.
+                let until = if self.queue.held { Some(e.at) } else { self.queue.until };
+                let mut queued = until.map_or(0, |u| u.min(e.at).saturating_sub(written));
+                if queued < HELD_MS && !self.queue.compacted {
+                    queued = 0;
+                }
+                t.insert("queuedMs".into(), json!(queued));
+                if queued > 0 {
+                    let on = if self.queue.compacted { "compacting" } else { "busy" };
+                    t.insert("queuedOn".into(), json!(on));
+                }
+                t.insert("firstModelMs".into(), json!(e.at.saturating_sub(written + queued)));
                 if let Some(init) = self.init_at {
                     t.insert("initToModelMs".into(), json!(e.at.saturating_sub(init)));
                 }
@@ -208,6 +289,80 @@ impl Timing {
     }
 }
 
-#[cfg(test)]
+/// The field of a `turn_result` that carries its turn's timing, as [`TurnClock`] saw it written:
+/// every time [`Timing`] gives a turn (`toAgentMs`, `firstModelMs`, on a chat's first turn
+/// `agentStart`, ...).
+pub(super) const RECEIPT: &str = "timing";
+
+/// Whether [`TurnClock`] reads record `dir`/`kind`; every other record skips its lock.
+pub(super) fn times(dir: &str, kind: &str) -> bool {
+    (dir == "mux" && matches!(kind, "user_message" | "turn_result"))
+        || (dir == "in" && kind == "tool_call")
+        || KINDS.contains(&kind)
+}
+
+/// The running turn's timing as its records are written (`Hub::write_record_locked`): the fold
+/// `history` runs over the log, run once as the log grows, so the turn's `turn_result` carries it
+/// ([`RECEIPT`]). A transcript holds that record but none of the protocol records the times come
+/// from, so this daemon's copy of a peer chat (`peer_snapshot.rs`) reads the same times as the
+/// peer's own log (cmuxterm-hq finding of 2026-11-19 on first visible token latency: no turn of a
+/// peer chat could be read once its peer was down).
+#[derive(Default)]
+pub(super) struct TurnClock {
+    timing: Timing,
+    turn: Option<serde_json::Map<String, Value>>,
+}
+
+impl TurnClock {
+    /// Notes record `e` before it is stored; a `turn_result` takes the receipt of the turn it
+    /// ends, unless it has one already (a fork's copy of its parent's turn).
+    pub(super) fn note(&mut self, e: &mut EventRecord) {
+        if e.dir == "mux" && e.kind == "turn_result" {
+            let Some(turn) = self.turn.take() else { return };
+            // Every time [`Timing`] gave the turn (`toAgentMs`, `queuedMs`, `firstModelMs`, the
+            // Claude start split, `agentStart`, ...): all but the turn's own start.
+            let receipt: serde_json::Map<String, Value> =
+                turn.into_iter().filter(|(k, _)| k != "startedAt").collect();
+            if let Some(msg) = e.msg.as_object_mut()
+                && !receipt.is_empty()
+                && !msg.contains_key(RECEIPT)
+            {
+                msg.insert(RECEIPT.into(), Value::Object(receipt));
+            }
+            return;
+        }
+        let opened = e.dir == "mux"
+            && e.kind == "user_message"
+            && e.msg.get("steer").and_then(Value::as_bool) != Some(true);
+        if opened {
+            let mut t = serde_json::Map::new();
+            t.insert("startedAt".into(), json!(e.at));
+            self.turn = Some(t);
+        }
+        self.timing.note(e, self.turn.as_mut(), opened);
+    }
+}
+
+/// Record `record` as the log stores it: a `turn_result` carries its turn's times ([`RECEIPT`]),
+/// so a transcript alone (a peer's copy of this chat) reads them. A few kinds; the rest skip the
+/// lock.
+pub(super) fn stamp(session: &super::Session, mut record: EventRecord) -> EventRecord {
+    if times(&record.dir, &record.kind) {
+        session.turn_clock.lock().unwrap_or_else(|e| e.into_inner()).note(&mut record);
+    }
+    record
+}
+
+/// Fills the times `turn`'s own records did not give from its `turn_result`'s [`RECEIPT`].
+pub(super) fn fill_from_receipt(turn: &mut serde_json::Map<String, Value>, result: &Value) {
+    let Some(receipt) = result.get(RECEIPT).and_then(Value::as_object) else { return };
+    for (k, v) in receipt {
+        if !turn.contains_key(k) {
+            turn.insert(k.clone(), v.clone());
+        }
+    }
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "history_timing_tests.rs"]
 mod tests;

@@ -38,6 +38,10 @@ def measurement(run):
     return "CHIEF_LIVE_LAYOUT main_thread_ms_per_1000_tokens=" + str(100 + run)
 
 if tool == "xcodebuild":
+    if args[0] == "build-for-testing":
+        # The one build the three runs share: no result bundle, no measurement.
+        print("fake build-for-testing", flush=True)
+        sys.exit(0)
     result = Path(args[args.index("-resultBundlePath") + 1])
     result.mkdir()
     (result / "test-evidence").write_text("retained result bundle")
@@ -68,6 +72,11 @@ else:
 '''
 
 
+def runs(calls):
+    """The benchmark runs: each xcodebuild test-without-building on the one build-for-testing's products."""
+    return [call for call in calls if call["tool"] == "xcodebuild" and call["args"][0] == "test-without-building"]
+
+
 class ChiefBenchmarkRouteTests(unittest.TestCase):
     def run_route(self, *, baseline=False, source="stdout", missing_run=0, fail_run=0):
         temporary = tempfile.TemporaryDirectory(prefix="cmux-chief-route-")
@@ -90,17 +99,23 @@ class ChiefBenchmarkRouteTests(unittest.TestCase):
         # Keep production exit propagation too; the unrelated app packaging needs
         # a real app and is deliberately outside this portable route test.
         status = script.index('if [[ "${test_status:-0}" -ne 0 ]]')
-        # The script's own DerivedData root line (a slot runner's root, else $work).
-        dd_root = script.index('dd_root="${CMUX_DERIVED_DATA_SLOT:-$work}"\n')
+        # The script's own DerivedData root line (a slot runner's root, else the kept one).
+        dd_root = script.index('dd_root="${CMUX_DERIVED_DATA_SLOT:-$kept_dd}"\n')
         dd_root_line = script[dd_root:script.index("\n", dd_root) + 1]
+        # The script's own compile group helpers: the one build-for-testing the runs share is wrapped in
+        # compile_open / compile_close (#68522).
+        compile_start = script.index('compile_group=""\n')
+        compile_end = script.index("\n", script.index("compile_close() {", compile_start)) + 1
         harness = root / "route.sh"
         harness.write_text(
             'set -euo pipefail\n'
             'mode="$1"; work="$2"; out="$3"; summary="$out/SUMMARY.md"\n'
             'device_type="test-device"; runtime="test-runtime"; reduce_motion=0\n'
             'note() { printf "%s\\n" "$*" | tee -a "$summary"; }\n'
+            'kept_dd="$work"\n'
             # The script's own sim_create (stock here: no worker helper in the env).
             + dd_root_line
+            + script[compile_start:compile_end]
             + script[script.index("# sim_create NAME"):script.index("# --- end sim_create")]
             + script[start:end] + "\n" + script[status:],
             encoding="utf-8",
@@ -142,11 +157,15 @@ class ChiefBenchmarkRouteTests(unittest.TestCase):
                    if call["tool"] == "xcrun" and call["args"][:2] == ["simctl", "create"]]
         self.assertEqual(len(creates), 1)
         builds = [call for call in calls if call["tool"] == "xcodebuild"]
-        self.assertEqual(len(builds), 3)
-        for run, call in enumerate(builds, 1):
+        # One build-for-testing, then each run is test-without-building on its products (#68522).
+        self.assertEqual([call["args"][0] for call in builds], ["build-for-testing"] + ["test-without-building"] * 3)
+        build = builds[0]["args"]
+        self.assertEqual(build[build.index("-destination") + 1], f"id={SIMULATOR},arch=arm64")
+        self.assertEqual(build[build.index("-derivedDataPath") + 1], str(work / "dd-chief-perf"))
+        self.assertIn("-only-testing:CmuxMobileChiefTests/ChiefLiveLayoutPerformanceTests", build)
+        for run, call in enumerate(runs(calls), 1):
             with self.subTest(run=run):
                 args = call["args"]
-                self.assertEqual(args[0], "test")
                 self.assertEqual(call["opt_in"], "1")
                 self.assertEqual(args[args.index("-destination") + 1], f"id={SIMULATOR},arch=arm64")
                 self.assertEqual(args[args.index("-derivedDataPath") + 1], str(work / "dd-chief-perf"))
@@ -167,8 +186,11 @@ class ChiefBenchmarkRouteTests(unittest.TestCase):
         process, calls, out, _ = self.run_route(baseline=True, source="console")
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
         builds = [call for call in calls if call["tool"] == "xcodebuild"]
-        self.assertEqual(len(builds), 3)
-        for run, call in enumerate(builds, 1):
+        self.assertEqual(len(builds), 4)
+        # The flag is compiled by the one build-for-testing, and every run names the same build settings.
+        self.assertEqual(builds[0]["args"][0], "build-for-testing")
+        self.assertIn("SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) CMUX_CHIEF_LIVE_BASELINE", builds[0]["args"])
+        for run, call in enumerate(runs(calls), 1):
             self.assertEqual(call["opt_in"], "1")
             self.assertIn("SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) CMUX_CHIEF_LIVE_BASELINE", call["args"])
             metric = f"{MARKER}{100 + run}"
@@ -181,7 +203,7 @@ class ChiefBenchmarkRouteTests(unittest.TestCase):
     def test_skipped_test_without_measurement_fails_and_stops_after_that_run(self):
         process, calls, out, _ = self.run_route(missing_run=2)
         self.assertNotEqual(process.returncode, 0, process.stdout + process.stderr)
-        self.assertEqual(len([call for call in calls if call["tool"] == "xcodebuild"]), 2)
+        self.assertEqual(len(runs(calls)), 2)
         self.assertIn("no measurement", (out / "SUMMARY.md").read_text())
         self.assertIn("skipped", (out / "bench/chief-live-2.log").read_text())
         self.assertIn(MARKER, (out / "bench/chief-live-1.txt").read_text())
@@ -191,7 +213,7 @@ class ChiefBenchmarkRouteTests(unittest.TestCase):
     def test_xcodebuild_failure_propagates_and_keeps_failure_evidence(self):
         process, calls, out, _ = self.run_route(fail_run=1)
         self.assertEqual(process.returncode, 65, process.stdout + process.stderr)
-        self.assertEqual(len([call for call in calls if call["tool"] == "xcodebuild"]), 1)
+        self.assertEqual(len(runs(calls)), 1)
         self.assertIn("fake xcodebuild failed", (out / "bench/chief-live-1.log").read_text())
         self.assertTrue((out / "bench/chief-live-1.xcresult/test-evidence").is_file())
         self.assert_cleanup(calls)

@@ -1,9 +1,7 @@
 // DEBUG and Demo builds only: mock content is never compiled into Production.
 #if DEBUG
 import CmuxAgentQuestion
-import CmuxMobileDesign
 import CmuxMobileModel
-import CmuxMobileTransport
 import Foundation
 
 /// An offline `AgentSessionSource` that streams a realistic Claude Code style
@@ -26,7 +24,13 @@ public final class MockAgentSession: AgentSessionSource {
     private var queued: [(id: String, text: String, attachments: [AgentAttachment])] = []
     private var currentModel = "opus-5.5"
     private var effort = "medium"
-    private var mode = "default"
+    /// The models and effort option the demo agent reports (the scripted Mac's catalog for a chat
+    /// started from the phone, `-cmux-mobile-demo start-on-send`); its own short list otherwise.
+    private var modelList = MockAgentSession.models
+    private var effortOption: ACPConfigOption?
+    /// `CMUX_MOBILE_DEMO_AGENT_MODE` starts the demo in another mode (`bypassPermissions` for the
+    /// composer pill's full-access look in screenshots, issue 51331).
+    private var mode = ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_AGENT_MODE"] ?? "default"
     private let richFirstTurn: Bool
     /// false: a brand-new session (no earlier turns to replay).
     private let history: Bool
@@ -37,6 +41,10 @@ public final class MockAgentSession: AgentSessionSource {
     /// Characters per streamed chunk and the delay between chunks (≈ 40 chars / 50 ms).
     public var chunkSize = 6
     public var chunkDelay: Duration = .milliseconds(16)
+    /// `CMUX_MOBILE_MOCK_AGENT_WAIT_SECONDS`: each tool, checkpoint restore and handoff start takes
+    /// that long, so a recording can film their spinners. Recording pace, not synchronization.
+    static let recordingWait: Duration? = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_AGENT_WAIT_SECONDS"]
+        .flatMap(Double.init).flatMap { $0 > 0 ? Duration.seconds($0) : nil }
 
     public init(
         summary: AgentSessionSummary, richFirstTurn: Bool = true, history: Bool = true,
@@ -48,46 +56,39 @@ public final class MockAgentSession: AgentSessionSource {
         self.sleep = sleep
     }
 
+    /// The demo agent as a chat started with `model` and `effortOption` (its `currentValue` the
+    /// level in force), reporting `models`: what a Mac's start of the phone's picks runs.
+    /// `history`: the demo's past turns too (a started chat on a Mac's catalog, mock data).
+    public convenience init(summary: AgentSessionSummary, models: [ACPModelInfo], model: String?, effortOption: ACPConfigOption?,
+                            richFirstTurn: Bool = false, history: Bool = false) {
+        self.init(summary: summary, richFirstTurn: richFirstTurn, history: history)
+        if !models.isEmpty { modelList = models }
+        if let model { currentModel = model } else if let first = models.first { currentModel = first.id }
+        self.effortOption = effortOption
+        if let level = effortOption?.currentValue { effort = level }
+    }
+
     public func events() -> AsyncStream<AgentSessionEvent> {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
         self.continuation = continuation
         // History (and a waiting turn's opening) arrive as one change.
         batch = []
         replayHistory()
-        if summary.status == .waiting { startWaitingTurn() }
+        if summary.status == .waiting {
+            startWaitingTurn()
+        } else if summary.status == .running, Self.workingSubagents {
+            startWorkingSubagentsTurn()
+        }
         let replayed = batch ?? []
         batch = nil
         continuation.yield(.batch(replayed))
-        // `CMUX_MOBILE_MOCK_LINK=down`: the chat's history is there, its Mac is not.
-        if link == .down { continuation.yield(.status(.disconnected)) }
-        observeHostLoad()
         return stream
     }
 
-    /// The link to the "Mac" (`CMUX_MOBILE_MOCK_LINK`): a slow one holds what each side
-    /// sends and lets it through in bursts; a down one carries nothing.
-    let link = MockLinkCondition.current
-    private var held: [AgentSessionEvent] = []
-    private var burst: Task<Void, Never>?
-
     public func send(_ intent: AgentClientIntent) {
-        switch link {
-        case .healthy: receive(intent)
-        case .down: return
-        case .slow:
-            Task { [weak self] in
-                try? await Task.sleep(for: MockLinkCondition.burst)
-                self?.receive(intent)
-            }
-        }
-    }
-
-    private func receive(_ intent: AgentClientIntent) {
         switch intent {
-        case .prompt(let text, let attachments, let steer, let sentID, _):
-            // The client's id comes back on the echo, as acpmux does: the store
-            // matches its send to it (`chat_send_acked`, a resend's dedupe).
-            let promptID = sentID.isEmpty ? UUID().uuidString : sentID
+        case .prompt(let text, let attachments, let steer, _, _):
+            let promptID = UUID().uuidString
             if running != nil, !steer {
                 queued.append((promptID, text, attachments))
                 emit(.queued(text: text, promptId: promptID, position: queued.count))
@@ -129,7 +130,10 @@ public final class MockAgentSession: AgentSessionSource {
             questionWaiter = nil
         case .setModel(let id):
             currentModel = id
-            emit(.modelsAvailable(Self.models, current: id))
+            emit(.modelsAvailable(modelList, current: id))
+        case .setHarness:
+            // A started chat keeps its agent (the composer opens a new chat on the other).
+            break
         case .retryWithModel(let model, let text, let attachments, let promptID):
             send(.setModel(model))
             send(.prompt(text: text, attachments: attachments, steer: false, promptID: promptID, resend: false))
@@ -137,7 +141,7 @@ public final class MockAgentSession: AgentSessionSource {
             mode = id
             emit(.update(.currentMode(id)))
         case .setConfigOption(let id, let value):
-            if id == "effort" { effort = value }
+            if id == (effortOption?.id ?? "effort") { effort = value }
             emit(.update(.configOptions(configOptions)))
         case .removeQueued(let promptID):
             queued.removeAll { $0.id == promptID }
@@ -153,8 +157,6 @@ public final class MockAgentSession: AgentSessionSource {
             emit(.dequeued(promptId: promptID))
         case .resumeQueue:
             emit(.queuePaused(false, reason: nil))
-        case .cancelSend, .deleteSend, .retrySend:
-            break
         case .answerElevation(let ask, _):
             emit(.elevationDecision(id: ask.id))
         }
@@ -176,43 +178,10 @@ public final class MockAgentSession: AgentSessionSource {
         permissionWaiter = nil
     }
 
-    /// `HostLoadSim`'s observers (DEBUG host load).
-    private var hostLoad: [NSObjectProtocol] = []
-
-    /// `HostLoadSim`: a heavy tick re-sends the session's status (every other
-    /// tick, as the daemon's status events do while an agent works); a cut
-    /// disconnects it.
-    private func observeHostLoad() {
-        guard hostLoad.isEmpty else { return }
-        if HostLoadSim.mode == .cut { emit(.status(.disconnected)) }
-        let center = NotificationCenter.default
-        hostLoad.append(center.addObserver(forName: HostLoadSim.tick, object: nil, queue: .main) { [weak self] note in
-            let tick = note.object as? Int ?? 0
-            MainActor.assumeIsolated {
-                guard let self, tick % 2 == 0 else { return }
-                self.emit(.status(self.summary.status))
-            }
-        })
-        hostLoad.append(center.addObserver(forName: HostLoadSim.cut, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.emit(.status(.disconnected)) }
-        })
-    }
-
     func emit(_ event: AgentSessionEvent) {
         if batch != nil {
             batch?.append(event)
-        } else if link == .slow {
-            held.append(event)
-            guard burst == nil else { return }
-            burst = Task { [weak self] in
-                try? await Task.sleep(for: MockLinkCondition.burst)
-                guard let self else { return }
-                let events = self.held
-                self.held = []
-                self.burst = nil
-                for event in events { self.continuation?.yield(event) }
-            }
-        } else if link == .healthy {
+        } else {
             continuation?.yield(event)
         }
     }
@@ -226,18 +195,23 @@ public final class MockAgentSession: AgentSessionSource {
     ]
 
     private var configOptions: [ACPConfigOption] {
-        [ACPConfigOption(id: "effort", name: "Effort", category: "thought_level", currentValue: effort, options: [
+        if var option = effortOption {
+            option.currentValue = effort
+            return [option]
+        }
+        return [ACPConfigOption(id: "effort", name: "Effort", category: "thought_level", currentValue: effort, options: [
             .init(value: "low", name: "Low"), .init(value: "medium", name: "Medium"),
             .init(value: "high", name: "High"), .init(value: "max", name: "Max"),
         ])]
     }
 
     private func replayHistory() {
-        emit(.modelsAvailable(Self.models, current: currentModel))
+        emit(.modelsAvailable(modelList, current: currentModel))
         emit(.modesAvailable([
             ACPMode(id: "default", name: "Manual"), ACPMode(id: "acceptEdits", name: "Accept edits"),
             ACPMode(id: "plan", name: "Plan"), ACPMode(id: "auto", name: "Auto"),
-        ], current: mode))
+        ] + (mode == "bypassPermissions" ? [ACPMode(id: "bypassPermissions", name: "Bypass permissions")] : []),
+        current: mode))
         emit(.update(.configOptions(configOptions)))
         emit(.update(.availableCommands([
             ACPAvailableCommand(name: "review", description: "Review the current diff"),
@@ -247,6 +221,8 @@ public final class MockAgentSession: AgentSessionSource {
         ])))
         emit(.update(.usage(used: history ? 48_000 : 0, size: 200_000)))
         guard history else { return }
+        // The demo chat's title, as acpmux names a chat on attach (`AcpmuxSession.chatName`).
+        if !summary.name.isEmpty { emit(.update(.sessionInfo(title: summary.name))) }
         let start = Date().addingTimeInterval(-3600)
         let turnID = "history-1"
         emit(.userMessage(text: "What does the link framing look like today?", promptId: "p-h1", turnId: turnID, attachments: [], at: start))
@@ -307,7 +283,10 @@ public final class MockAgentSession: AgentSessionSource {
                 content: [.content(.text(MockStressContent.testOutput(index)))],
                 rawInput: .object(["command": .string("swift test --filter Link")])
             ))))
-            let answer = MockStressContent.answer(index)
+            // `LIST_TALL_ANSWER=1`: the last turn's answer is the 240-line log (the shared block
+            // builder's tall-row check, as on a subagent's transcript).
+            let tall = ListStressSettings.shared.tallAnswer && index == count - 1
+            let answer = (tall ? MockStressContent.giantPrompt(index) : MockStressContent.answer(index))
                 + (ListStressSettings.shared.screen == "artifacts" ? "\n\n" + MockStressContent.artifacts(index) : "")
             emit(.update(.agentMessageChunk(text: answer, messageId: "\(turnID)-m")))
             emit(.turnResult(turnId: turnID, status: .completed, errorText: nil, at: at.addingTimeInterval(1)))
@@ -356,6 +335,31 @@ public final class MockAgentSession: AgentSessionSource {
     /// a turn on the tab's task that is blocked on the person. Claude asks
     /// a question; other agents ask to run a command. Opening the tab shows
     /// the card, as the Workspaces list's "is waiting" promises.
+    /// `CMUX_MOBILE_MOCK_WORKING_SUBAGENTS=1`: a working chat's last turn is still running, its three
+    /// subagents at work (their moving dots) under the turn's Working row (its spinner and shimmer), as
+    /// a tab's frozen preview must draw them at rest (`TabPreviewStillsUITests`).
+    static let workingSubagents = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_WORKING_SUBAGENTS"] == "1"
+
+    /// The working chat's open turn (`workingSubagents`): three running subagents, no answer yet.
+    private func startWorkingSubagentsTurn() {
+        turnCount += 1
+        let turnID = "turn-working"
+        let start = Date().addingTimeInterval(-4 * 60)
+        emit(.userMessage(text: summary.name, promptId: "p-working", turnId: turnID, attachments: [], at: start))
+        emit(.turnStarted(turnId: turnID, at: start))
+        let agents: [(id: String, name: String, task: String)] = [
+            ("sw-fix", "Fix silent first turn", "Wait for API push"),
+            ("sw-cli", "CLI move scenario", "Read my wt push output head"),
+            ("sw-design", "Design: move on AutoCloud path", "Wait until the cmux checkout exists"),
+        ]
+        for (index, agent) in agents.enumerated() {
+            let call = "tw-\(index)"
+            emit(.update(.toolCall(ACPToolCall(id: call, title: "Agent: \(agent.name)", kind: .other, status: .inProgress))))
+            emit(.subagent(AgentSubagentChange(id: agent.id, name: agent.name, task: agent.task, state: .running, toolCallID: call,
+                                               at: start.addingTimeInterval(Double(5 + index)))))
+        }
+    }
+
     private func startWaitingTurn() {
         turnCount += 1
         let turnID = "turn-waiting"
@@ -433,7 +437,12 @@ public final class MockAgentSession: AgentSessionSource {
 
     private func tool(_ call: ACPToolCall, runFor ms: Int, finish: ACPToolCallUpdate) async throws {
         emit(.update(.toolCall(call)))
-        try await pause(ms)
+        if let wait = Self.recordingWait {
+            try await sleep(wait)
+            try Task.checkCancellation()
+        } else {
+            try await pause(ms)
+        }
         emit(.update(.toolCallUpdate(finish)))
     }
 
@@ -479,12 +488,8 @@ public final class MockAgentSession: AgentSessionSource {
             runFor: 380,
             finish: ACPToolCallUpdate(toolCallId: "s1", status: .completed, content: [.content(.text(S.searchOutput))])
         )
-        try await stream(S.planIntro, messageID: "m-intro")
-        var plan = S.plan
-        emit(.update(.plan(plan)))
+        try await stream(S.intro, messageID: "m-intro")
         try await pause(400)
-        plan[0].status = .inProgress
-        emit(.update(.plan(plan)))
         // Edits.
         try await tool(
             ACPToolCall(id: "e1", title: "Write TransportKind.swift", kind: .edit, status: .inProgress,
@@ -492,17 +497,11 @@ public final class MockAgentSession: AgentSessionSource {
             runFor: 600,
             finish: ACPToolCallUpdate(toolCallId: "e1", status: .completed, content: [.diff(path: S.kindPath, oldText: nil, newText: S.kindNew)])
         )
-        plan[0].status = .completed
-        plan[1].status = .inProgress
-        emit(.update(.plan(plan)))
         try await tool(
             ACPToolCall(id: "e2", title: "Edit LinkDialer.swift", kind: .edit, status: .inProgress, locations: [.init(path: S.dialerPath)]),
             runFor: 700,
             finish: ACPToolCallUpdate(toolCallId: "e2", status: .completed, content: [.diff(path: S.dialerPath, oldText: S.dialerOld, newText: S.dialerNew)])
         )
-        plan[1].status = .completed
-        plan[2].status = .inProgress
-        emit(.update(.plan(plan)))
         // Swift tests run (no permission needed).
         try await tool(
             ACPToolCall(id: "x1", title: "Run swift test", kind: .execute,
@@ -533,9 +532,6 @@ public final class MockAgentSession: AgentSessionSource {
         } else {
             emit(.update(.toolCallUpdate(ACPToolCallUpdate(toolCallId: "x2", status: .failed, content: [.content(.text("Denied by the person."))]))))
         }
-        plan[2].status = .completed
-        plan[3].status = .inProgress
-        emit(.update(.plan(plan)))
         // AskUserQuestion with two items.
         try await stream(allowed ? S.beforeQuestion : S.beforeQuestionDenied, messageID: "m-q")
         let question = S.question(session: summary.id)
@@ -550,8 +546,6 @@ public final class MockAgentSession: AgentSessionSource {
             finish: ACPToolCallUpdate(toolCallId: "e3", status: .completed,
                                       content: [.diff(path: S.settingsPath, oldText: S.settingsOld, newText: S.settingsNew(cellular: cellular))])
         )
-        plan[3].status = .completed
-        emit(.update(.plan(plan)))
         try await pause(300)
         try await stream(S.finalAnswer(cellular: cellular), messageID: "m-final")
     }

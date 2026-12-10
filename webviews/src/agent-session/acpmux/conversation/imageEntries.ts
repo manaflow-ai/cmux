@@ -360,7 +360,7 @@ export type StableImage = {
 };
 
 /// How long a sent image's slot waits for its read before it says the image failed: no slot waits
-/// forever (Leo, 2026-11-22, on tiles that only spun: "WHAT THE FUCK IS THIS SITUATION MAN WITH THESE
+/// forever (Leo, 2026-11-22, on tiles that only spun: "What is this situation man with these
 /// ATTACHMENTS!?").
 export const IMAGE_READ_MS = 15_000;
 

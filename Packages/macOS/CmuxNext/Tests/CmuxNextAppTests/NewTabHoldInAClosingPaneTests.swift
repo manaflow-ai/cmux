@@ -25,7 +25,7 @@ import Testing
 /// each page is a fake Chromium page, and each page's window is a `PageWindow`. The rows set the leaving state by
 /// hand: no close and no move run here. The hold's own opening (`begin`) is not run: it takes the key window of the
 /// app, and a test process has none.
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 struct NewTabHoldInAClosingPaneTests {
     private actor NoHost: AgentPaneHostProviding {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }

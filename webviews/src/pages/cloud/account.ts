@@ -7,6 +7,7 @@
 // the page is shown again; the page shows its notice only when the host answers true.
 import type { PageClient } from "../shared/pageClient";
 import type { CloudState } from "./store";
+import { poolOf } from "./pool";
 import {
   type PlanRefusal,
   ACTION_RUN,
@@ -14,13 +15,13 @@ import {
   CloudOps,
   isUnsupported,
   type ActionRunResult,
-  type BillingStatus,
-  CloudActions,
   type CloudPlan,
-  type CloudUsage,
   type CloudTeam,
   type MigrationStarted,
   type MigrationStatus,
+  type BillingStatus,
+  CloudActions,
+  type CloudUsage,
 } from "./ops";
 
 /** `cloud.billing.off` as the Cloud app server names it. */
@@ -94,7 +95,7 @@ export function keepMigrationLater(
 
 /**
  * Whether a newer plan read lifts `refusal`: the plan changed, the spending cap is no longer reached,
- * or usage is under every machine limit again. A member budget and a locked size stay until the next
+ * usage is under every machine limit again, or the plan's hours allow a start again. A member budget and a locked size stay until the next
  * action or Dismiss (the plan says nothing about them).
  */
 export function planLifts(refusal: PlanRefusal, before: CloudPlan | undefined, after: CloudPlan): boolean {
@@ -104,6 +105,10 @@ export function planLifts(refusal: PlanRefusal, before: CloudPlan | undefined, a
       return after.spend_cap?.state !== "at_cap";
     case "quota_exceeded":
       return after.usage.active < after.limits.max_active && after.usage.saved < after.limits.max_saved;
+    case "pool_used":
+    case "pool_week_used":
+      // The plan's hours allow a start again: a new month, next week's release or a raised limit on Max.
+      return poolOf(after)?.may_run === true;
     case "plan_required":
     case "size_locked":
     case "member_budget":
@@ -173,7 +178,7 @@ export class AccountReader {
       this.host.set({ plan, planFailed: false, ...(lifted ? { refusal: undefined } : {}) });
     } catch {
       // The plan shown stays; the next change or page open reads it again. Without one, the
-      // storefront shows the failure and Retry.
+      // storefront reads it again on its own (Storefront.tsx, useAutoRetry).
       if (session === this.host.session() && !this.host.get().plan) this.host.set({ planFailed: true });
     }
   }

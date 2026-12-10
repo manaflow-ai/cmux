@@ -42,9 +42,9 @@ CLOUD = "cloud-backend"
 CAPTURE_STEP = "capture"
 
 # event -> the checks that run on it. A push runs them in pr-checks.yml's advisory job (CI v2 step 6,
-# second cut; tests/test_pr_checks_base_only.py), so this workflow takes only edits and labels.
+# second cut; tests/test_pr_checks_base_only.py), so this workflow takes only the labels the lints read. A
+# description edit starts no run (every lint is advisory; the next push re-lints it).
 EVENTS = {
-    ("edited", None): {CAPTURE, DESIGN, PERF, CLOUD},
     ("labeled", "media-tour"): {CAPTURE},
     ("unlabeled", "media-tour-mac"): {CAPTURE},
     ("labeled", "perf"): {PERF},
@@ -138,13 +138,23 @@ class BodyChecksTests(unittest.TestCase):
         wanted = {"scripts/ci/pr_capture_check.py", "scripts/cmux-next/media/path_map.py",
                   "scripts/ci/pr_design_spec_check.py", ".github/design-surfaces.json",
                   "scripts/ci/pr_perf_section_check.py", "scripts/ci/pr_cloud_backend_check.py",
-                  ".github/cloud-backend-paths.json", "ci/steps.toml", "scripts/ci/ci_steps.py"}
-        self.assertEqual(set(checkout["sparse-checkout"].split()), wanted)
+                  ".github/cloud-backend-paths.json", "ci/steps.toml", "ci/steps.d/", "scripts/ci/ci_steps.py",
+                  # What builds the steps' generated `inputs_from` lists as ci_steps.load reads the table (#68507,
+                  # #70777): those lists are built where used, never committed.
+                  *ci_steps.BUILT_INPUTS_SPARSE,
+                  ".gitmodules",
+                  # The token pool the checks read GitHub through, and gh_http's own import.
+                  "scripts/ci/ci_pool_tokens.py", "scripts/ci/gh_http.py", "scripts/ci/deadline_http.py",
+                  "scripts/ci/gh_budget_wait.sh"}
+        # While cmux#76175 lands, the base still commits the two read maps and checks them out; once its workflow
+        # change is on feat-cmux-next, only the built form is accepted (drop `committed` then).
+        committed = (wanted - set(ci_steps.BUILT_INPUTS_SPARSE)) | set(ci_steps.BUILT_INPUTS)
+        self.assertIn(set(checkout["sparse-checkout"].split()), (wanted, committed))
 
-    def test_it_runs_on_drafts_and_every_old_trigger(self):
+    def test_it_runs_on_drafts_and_the_labels_it_reads(self):
         on = WORKFLOW.get(True, WORKFLOW.get("on"))["pull_request"]
         self.assertEqual(on["branches"], ["feat-cmux-next"])
-        self.assertEqual(set(on["types"]), {"edited", "labeled", "unlabeled"})
+        self.assertEqual(set(on["types"]), {"labeled", "unlabeled"})
         self.assertNotIn("draft", str(JOB))
 
 

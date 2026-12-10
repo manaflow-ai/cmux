@@ -18,7 +18,16 @@ use crate::crypto::ServiceAuthority;
 use crate::service::{ServiceMultiplexer, SessionEndpoint};
 use crate::session::ReceivedFrame;
 
+#[cfg(test)]
+#[path = "wire_lockstep.rs"]
+mod wire_lockstep;
+
+#[cfg(all(test, unix))]
+#[path = "wire_lockstep_mux.rs"]
+mod wire_lockstep_mux;
+
 pub(super) struct TestEndpoint {
+    probe: Option<wire_lockstep::FrameProbe>,
     outgoing: mpsc::Sender<ReceivedFrame>,
     incoming: Mutex<mpsc::Receiver<ReceivedFrame>>,
     sequence: AtomicU64,
@@ -42,6 +51,9 @@ impl SessionEndpoint for TestEndpoint {
         payload: Bytes,
         flags: FrameFlags,
     ) -> Result<u64, ServiceError> {
+        if let Some(probe) = &self.probe {
+            probe.observe(lane, stream, flags, &payload);
+        }
         let sequence = self.sequence.fetch_add(1, Ordering::Relaxed) + 1;
         self.outgoing
             .send(ReceivedFrame { generation: 0, lane, stream, sequence, flags, payload })
@@ -64,18 +76,27 @@ impl SessionEndpoint for TestEndpoint {
 }
 
 pub(super) fn endpoint_pair() -> (Arc<TestEndpoint>, Arc<TestEndpoint>) {
+    endpoints(None, None)
+}
+
+fn endpoints(
+    client_probe: Option<wire_lockstep::FrameProbe>,
+    daemon_probe: Option<wire_lockstep::FrameProbe>,
+) -> (Arc<TestEndpoint>, Arc<TestEndpoint>) {
     let (left_tx, left_rx) = mpsc::channel(64);
     let (right_tx, right_rx) = mpsc::channel(64);
     let (left_generation, _) = watch::channel(0);
     let (right_generation, _) = watch::channel(0);
     (
         Arc::new(TestEndpoint {
+            probe: client_probe,
             outgoing: left_tx,
             incoming: Mutex::new(right_rx),
             sequence: AtomicU64::new(0),
             generation: left_generation,
         }),
         Arc::new(TestEndpoint {
+            probe: daemon_probe,
             outgoing: right_tx,
             incoming: Mutex::new(left_rx),
             sequence: AtomicU64::new(0),
@@ -1014,6 +1035,7 @@ async fn predeclared_process_stream_never_silently_loses_immediate_large_output(
                     }
                     ProcessEvent::Exit { .. } => break,
                     ProcessEvent::Stderr { .. } => {}
+                    ProcessEvent::Unknown => panic!("unexpected process event from a newer server"),
                 }
             }
             assert!(
@@ -1124,6 +1146,7 @@ async fn reserved_process_stream_delivers_every_byte_to_a_slow_reader() {
                 panic!("replay gap after {} bytes ({requested_after}, {range:?})", output.len())
             }
             ProcessEvent::Exit { code, .. } => break code,
+            ProcessEvent::Unknown => panic!("unexpected process event from a newer server"),
         }
     };
     let expected: String = (0..LINES).map(|i| format!("line{i:06} {PAD}\n")).collect();
@@ -1217,6 +1240,7 @@ async fn reserved_process_stream_keeps_mixed_stdout_and_stderr_for_a_slow_reader
                 panic!("replay gap after {stdout}+{stderr} bytes ({requested_after}, {range:?})")
             }
             ProcessEvent::Exit { code, .. } => break code,
+            ProcessEvent::Unknown => panic!("unexpected process event from a newer server"),
         }
     };
     assert_eq!((stdout, stderr), (STDOUT, STDERR));
@@ -1303,6 +1327,7 @@ async fn reserved_process_stream_with_a_small_budget_drains_stderr_only_output()
                 panic!("replay gap after {stderr} bytes ({requested_after}, {range:?})")
             }
             ProcessEvent::Exit { code, .. } => break code,
+            ProcessEvent::Unknown => panic!("unexpected process event from a newer server"),
         }
     };
     assert_eq!(stderr, STDERR);

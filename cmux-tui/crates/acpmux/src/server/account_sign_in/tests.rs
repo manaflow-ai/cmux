@@ -79,7 +79,7 @@ async fn a_shared_machine_refuses_the_owners_sign_in_too() {
     let m = Machine { root: root.clone(), home: root.join("home") };
     let cli = Cli { program: root.join("no-such-gh").display().to_string(), ..Cli::default() };
     for agent in [Agent::Github, Agent::Codex, Agent::Claude] {
-        let e = login::start_in(&m, &cli, agent, None).await.unwrap_err();
+        let e = login::start_in(&m, &cli, agent, None, None).await.unwrap_err();
         assert_eq!(e.reason, reason::SHARED_MACHINE, "{agent:?}");
     }
     let _ = std::fs::remove_dir_all(&root);
@@ -114,6 +114,25 @@ fn an_unknown_account_is_refused() {
         resolve("github:octo-cat", &accounts).unwrap(),
         Target::Github { login: "octo-cat".into() }
     );
+}
+
+#[test]
+fn models_connections_cannot_be_targets_of_cli_account_actions() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("routes");
+    let state = root.path().join("state");
+    let file: RouteFile =
+        serde_json::from_value(json!({"kind": "chatgpt-plan", "families": ["codex"]})).unwrap();
+    routes::add(Some(&dir), "chatgpt", &file, false).unwrap();
+    let claude = routes::add_claude_token(Some(&dir), "env:FIXTURE_SETUP_TOKEN", None).unwrap();
+    let accounts = super::super::accounts::list(Some(&dir), &state, &routes::Bindings::default());
+    for id in ["chatgpt", claude.id.as_str()] {
+        assert!(routes::find(Some(&dir), id).is_ok());
+        assert_eq!(resolve(id, &accounts).unwrap_err().reason, reason::UNKNOWN_ACCOUNT);
+    }
+    for id in [routes::CODEX_LOGIN_ROUTE_ID, "claude-login"] {
+        assert!(matches!(resolve(id, &accounts), Ok(Target::Listed { builtin: true, .. })));
+    }
 }
 
 #[test]
@@ -184,7 +203,11 @@ async fn a_cancelled_add_lists_nothing_and_removes_only_its_home() {
     .unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
 
-    let before = super::super::accounts::list(Some(&routes_dir), &routes::Bindings::default());
+    let before = super::super::accounts::list(
+        Some(&routes_dir),
+        &root.join("state"),
+        &routes::Bindings::default(),
+    );
     let (id, name) = new_account("claude", &before, None, |id| account_home(&root, id).exists());
     let home = account_home(&root, &id);
     let file = add_file("claude", &name, &home).expect("a route file");
@@ -194,7 +217,8 @@ async fn a_cancelled_add_lists_nothing_and_removes_only_its_home() {
     let m = Machine { root: root.clone(), home: root.clone() };
     let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
     cli.env.insert("HOME".into(), root.display().to_string());
-    let started = login::start_in(&m, &cli, Agent::Claude, Some(&home)).await.expect("started");
+    let started =
+        login::start_in(&m, &cli, Agent::Claude, Some(&home), None).await.expect("started");
     assert!(started.needs_code);
     lock_pending().insert(
         started.login_id.clone(),
@@ -211,7 +235,11 @@ async fn a_cancelled_add_lists_nothing_and_removes_only_its_home() {
     assert!(!login::running(&started.login_id) && !adding(&id));
     assert!(!home.exists(), "the add's home stayed");
     assert!(neighbour.join("keep").is_file(), "a folder the add did not make went");
-    let after = super::super::accounts::list(Some(&routes_dir), &routes::Bindings::default());
+    let after = super::super::accounts::list(
+        Some(&routes_dir),
+        &root.join("state"),
+        &routes::Bindings::default(),
+    );
     assert_eq!(after.len(), before.len(), "the cancelled add was listed");
     assert!(!after.iter().any(|a| a["id"] == id.as_str()));
     // A home that was there before the add is never removed.
@@ -229,16 +257,96 @@ fn signed(id: &str, family: &str, email: Option<&str>, default: bool) -> Value {
 #[test]
 fn readiness_names_every_family_in_order() {
     let families: Vec<&str> = READINESS_FAMILIES.iter().map(|(f, _)| *f).collect();
-    assert_eq!(families, ["github", "codex", "claude"]);
+    assert_eq!(families, ["github", "codex", "claude", "antigravity", "opencode"]);
     assert!(METHODS.contains(&method::MUX_ACCOUNT_READINESS));
+    let names = |p: Value| readiness_families(&p).into_iter().map(|(f, _)| f).collect::<Vec<_>>();
+    // The first-run Agents step asks with no families and gets its three, as before.
+    assert_eq!(names(json!({})), ["github", "codex", "claude"]);
+    // Meet Chief asks for its four, answered in the table's order; an unknown name is skipped.
+    assert_eq!(
+        names(json!({"families": ["opencode", "claude", "nope", "codex", "antigravity"]})),
+        ["codex", "claude", "antigravity", "opencode"]
+    );
+    assert!(names(json!({"families": []})).is_empty());
+}
+
+#[test]
+fn every_family_names_its_sign_in_ways_best_first() {
+    assert_eq!(ways("github"), ["device"]);
+    // Codex: the browser first, as an organization often turns its device codes off.
+    assert_eq!(ways("codex"), ["browser", "device", "key"]);
+    assert_eq!(ways("claude"), ["browser", "token", "key"]);
+    assert_eq!(ways("antigravity"), ["browser", "key"]);
+    assert_eq!(ways("opencode"), ["key"]);
+    assert!(ways("muse").is_empty());
+    for (family, _) in READINESS_FAMILIES {
+        assert!(!ways(family).is_empty(), "{family}");
+    }
+}
+
+#[test]
+fn a_one_login_agent_is_decided_by_its_own_store_not_the_rows() {
+    // Antigravity and OpenCode list no accounts: a signed-in row of theirs (there are none
+    // today) never makes them ready, and their store verdict does.
+    let stray = [signed("antigravity", "antigravity", Some("a@example.com"), true)];
+    for family in ["antigravity", "opencode"] {
+        let w = ways(family);
+        assert_eq!(
+            provider(family, false, Some(true), &stray),
+            json!({"family": family, "state": "notInstalled", "ways": w})
+        );
+        assert_eq!(
+            provider(family, true, Some(false), &stray),
+            json!({"family": family, "state": "signInRequired", "ways": w})
+        );
+        assert_eq!(
+            provider(family, true, Some(true), &[]),
+            json!({"family": family, "state": "ready", "ways": w})
+        );
+    }
+    assert!(
+        one_login(Agent::Antigravity) && one_login(Agent::OpenCode) && one_login(Agent::Github)
+    );
+    assert!(!one_login(Agent::Codex) && !one_login(Agent::Claude));
+    assert_eq!(agent_of("antigravity"), Some(Agent::Antigravity));
+    assert_eq!(agent_of("opencode"), Some(Agent::OpenCode));
+    assert_eq!(agent_of("gemini"), None);
+}
+
+/// Antigravity's start, as `sign_in {family: "antigravity"}` runs it: its own Google page, a
+/// code to paste at finish, and that page's hosts for the app to close the tab on.
+#[cfg(unix)]
+#[tokio::test]
+async fn antigravity_starts_its_own_google_sign_in() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = dir("agy");
+    let program = root.join("agy");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\necho 'Open https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=s1 to sign in'\nread code\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let m = Machine { root: root.clone(), home: root.clone() };
+    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    cli.env.insert("HOME".into(), root.display().to_string());
+    let started =
+        login::start_in_flow(&m, &cli, Agent::Antigravity, None, None, login::Flow::Default)
+            .await
+            .expect("started");
+    assert!(started.needs_code);
+    assert!(started.url.starts_with("https://accounts.google.com/"), "{}", started.url);
+    assert!(!login::parse::page_hosts(Agent::Antigravity, &started.url).is_empty());
+    assert!(cancel(&started.login_id));
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn a_family_without_its_cli_is_not_installed_whatever_it_lists() {
     let rows = [signed("codex-2", "codex", Some("a@example.com"), true)];
     assert_eq!(
-        provider("codex", false, &rows),
-        json!({"family": "codex", "state": "notInstalled"})
+        provider("codex", false, None, &rows),
+        json!({"family": "codex", "state": "notInstalled", "ways": ways("codex")})
     );
 }
 
@@ -249,9 +357,9 @@ fn a_family_with_no_signed_in_account_needs_a_sign_in() {
     let mut off = signed("claude-3", "claude", None, false);
     off["enabled"] = json!(false);
     let other = signed("codex-2", "codex", None, true);
-    let want = json!({"family": "claude", "state": "signInRequired"});
-    assert_eq!(provider("claude", true, &[out, off, other]), want);
-    assert_eq!(provider("claude", true, &[]), want);
+    let want = json!({"family": "claude", "state": "signInRequired", "ways": ways("claude")});
+    assert_eq!(provider("claude", true, None, &[out, off, other]), want);
+    assert_eq!(provider("claude", true, None, &[]), want);
 }
 
 #[test]
@@ -261,14 +369,15 @@ fn ready_names_the_default_signed_in_account_else_the_first() {
         signed("codex-2", "codex", Some("work@example.com"), true),
     ];
     assert_eq!(
-        provider("codex", true, &rows),
-        json!({"family": "codex", "state": "ready", "account": "codex-2",
+        provider("codex", true, None, &rows),
+        json!({"family": "codex", "state": "ready", "ways": ways("codex"), "account": "codex-2",
             "label": "work@example.com"})
     );
     let first = [signed("codex", "codex", None, false), signed("codex-2", "codex", None, false)];
     assert_eq!(
-        provider("codex", true, &first),
-        json!({"family": "codex", "state": "ready", "account": "codex", "label": "codex name"})
+        provider("codex", true, None, &first),
+        json!({"family": "codex", "state": "ready", "ways": ways("codex"), "account": "codex",
+            "label": "codex name"})
     );
 }
 
@@ -278,10 +387,11 @@ fn a_github_row_is_ready_by_its_login_and_says_nothing_else() {
         GhAccount { login: "alice".into(), active: false, signed_in: true },
         GhAccount { login: "bob".into(), active: true, signed_in: true },
     ]);
-    let got = provider("github", true, &gh);
+    let got = provider("github", true, None, &gh);
     assert_eq!(
         got,
-        json!({"family": "github", "state": "ready", "account": "github:bob", "label": "bob"})
+        json!({"family": "github", "state": "ready", "ways": ways("github"), "account": "github:bob",
+            "label": "bob"})
     );
     let text = got.to_string().to_ascii_lowercase();
     assert!(!text.contains("token") && !text.contains("code"));

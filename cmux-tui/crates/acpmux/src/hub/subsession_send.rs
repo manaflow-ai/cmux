@@ -30,7 +30,7 @@ impl Hub {
         if text.trim().is_empty() {
             return Err(RpcError::invalid_params("text must not be empty"));
         }
-        if target.meta().status == SessionStatus::Closed {
+        if target.read_meta(|m| m.status) == SessionStatus::Closed {
             return Err(refused(
                 "subsessions.closed",
                 "that session is closed; start a new one with start_session".to_owned(),
@@ -38,8 +38,10 @@ impl Hub {
             ));
         }
         // A child reports to its parent; it never stops the parent's turn.
-        let to_parent =
-            caller.meta().subsession.as_ref().is_some_and(|l| l.started_by == target.id);
+        let to_parent = caller
+            .read_meta(|m| m.subsession.clone())
+            .as_ref()
+            .is_some_and(|l| l.started_by == target.id);
         // A message goes into the receiver's running turn unless the sender asks to queue it, in
         // both directions: a steer never cancels the tool call the agent runs (it reads the message
         // at its next tool boundary, #22797), and an agent that takes no message mid-turn gets it
@@ -62,7 +64,7 @@ impl Hub {
         // sent by reference are read from them, as any message's are (`attach.rs`,
         // `prompt_uploads.rs`).
         crate::attach::check_wire(&json!({"sessionId": target.id, "prompt": blocks}))?;
-        let (id, web) = (target.id.clone(), Self::web_turn(caller));
+        let (id, web) = (target.id.clone(), self.held_web_turn(caller));
         let received = tokio::task::spawn_blocking(move || {
             if crate::prompt_uploads::any(&blocks) {
                 crate::prompt_uploads::resolve(&id, web, &mut blocks)?;
@@ -82,7 +84,7 @@ impl Hub {
     /// files it names as the agent's user on this machine. `send_message` asks this before it
     /// reads any file (`attachCheck`), and every send with files is checked again here.
     pub fn subsession_attach_check(&self, caller: &Session) -> Result<(), RpcError> {
-        if Self::web_turn(caller) {
+        if self.held_web_turn(caller) {
             return Err(refused(
                 "attach.remote",
                 "an agent a remote device drives cannot send files with a message".to_owned(),
@@ -228,7 +230,7 @@ fn waiting_cut(
 
 /// A sub-session's "currently doing" line for its parent: while it waits on
 /// the person, what for (the summary's `waitingOn`, from [`waiting_on`]);
-/// while a turn runs, its plan step and latest tool (`activity.rs`), else
+/// while a turn runs, its latest tool (`activity.rs`), else
 /// what the turn was asked; else null (its `state` and `lastReply` say the rest).
 pub(super) fn doing(summary: &Value) -> Value {
     let turn = &summary["turn"];
@@ -257,33 +259,13 @@ pub(super) fn doing(summary: &Value) -> Value {
     if turn.is_null() {
         return Value::Null;
     }
-    let line = super::activity::doing_line(turn["planStep"].as_str(), turn["activity"].as_str())
+    let line = turn["activity"]
+        .as_str()
+        .map(str::to_owned)
         .or_else(|| turn["prompt"].as_str().map(|p| format!("Working on: {}", short_text(p, 120))));
     line.map_or(Value::Null, Value::String)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_child_waiting_on_the_user_says_what_for() {
-        let waiting = |on: &str, prompt: Value| {
-            json!({"lane": {"state": "input"}, "turn": {"prompt": "fix it"},
-                   "waitingOn": on, "waitingPrompt": prompt})
-        };
-        assert_eq!(
-            doing(&waiting("question", json!("Which branch?"))),
-            "Waiting for the user to answer, in the app: Which branch?"
-        );
-        assert_eq!(
-            doing(&waiting("permission", Value::Null)),
-            "Waiting for the user to allow a tool, in the app"
-        );
-        let input = json!({"lane": {"state": "input"}, "turn": {"prompt": "fix it"}});
-        assert_eq!(doing(&input), "Waiting for the user to answer it");
-        let working = json!({"lane": {"state": "working"}, "turn": {"activity": "Run cargo test"}});
-        assert_eq!(doing(&working), "Run cargo test");
-        assert_eq!(doing(&json!({"lane": {"state": "idle"}, "turn": null})), Value::Null);
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "subsession_send_tests.rs"]
+mod tests;

@@ -429,6 +429,43 @@ fn still_held(session: &str, records: Vec<EventRecord>, recorded: &HashSet<Strin
     owed
 }
 
+/// What a restore point carries of `session`'s pair records (`queue.rs` `QueueCarry`): the held
+/// messages still owed (`still_held`) and, for each peer, its last pause or resume, so a load
+/// from the point folds these and the records past it as a load of the whole log folds all of
+/// them. The records of settled holds (accepted, released, dropped) are left out: they change
+/// nothing a later record reads.
+pub(super) fn carried_records(
+    session: &str,
+    records: &[EventRecord],
+    recorded: &HashSet<String>,
+) -> Vec<EventRecord> {
+    let mut owed: HashSet<String> = still_held(session, records.to_vec(), recorded)
+        .held
+        .into_iter()
+        .map(|h| h.prompt_id)
+        .collect();
+    let peer = |r: &EventRecord| r.msg.get("peer").and_then(Value::as_str).map(str::to_owned);
+    let mut last: HashMap<Option<String>, usize> = HashMap::new();
+    for (i, r) in records.iter().enumerate() {
+        if matches!(r.kind.as_str(), "agent_pair_paused" | "agent_pair_resumed") {
+            last.insert(peer(r), i);
+        }
+    }
+    let last: HashSet<usize> = last.into_values().collect();
+    records
+        .iter()
+        .enumerate()
+        .filter(|(i, r)| match r.kind.as_str() {
+            "agent_pair_held" => {
+                r.msg.get("promptId").and_then(Value::as_str).is_some_and(|id| owed.remove(id))
+            }
+            "agent_pair_paused" | "agent_pair_resumed" => last.contains(i),
+            _ => false,
+        })
+        .map(|(_, r)| r.clone())
+        .collect()
+}
+
 impl Hub {
     /// The guard's settings from now on (the daemon sets them from its environment at start).
     pub fn set_agent_pair_guard(&self, guard: PairGuard) {
@@ -437,6 +474,13 @@ impl Hub {
 
     fn agent_pair_guard(&self) -> PairGuard {
         *self.agent_pairs.guard.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How many messages the paused pairs hold, for tests.
+    #[cfg(test)]
+    pub(super) fn pair_holds(&self) -> usize {
+        let state = self.pairs_state();
+        state.pairs.values().filter_map(|p| p.paused.as_ref()).map(|p| p.held.len()).sum()
     }
 
     fn pairs_state(&self) -> std::sync::MutexGuard<'_, PairsState> {
@@ -643,9 +687,9 @@ impl Hub {
                 Hold::Tripped(trip)
             }
         };
-        let sender_name = sender.meta().name;
+        let sender_name = sender.read_meta(|m| m.name.clone());
         if let Hold::Tripped(trip) = hold {
-            let receiver_name = session.meta().name;
+            let receiver_name = session.read_meta(|m| m.name.clone());
             let note = |peer: &str, peer_name: &str| {
                 json!({"peer": peer, "peerName": peer_name, "reason": trip.reason(),
                        "count": trip.count(), "promptId": prompt_id,
@@ -893,7 +937,7 @@ impl Hub {
 
     /// After a restart, before the guard checks an agent's message: the sender's log too. A
     /// pause the restart keeps may be only there (what the pair held for the sender), and the
-    /// receiver's log is read already (`turns.rs` `prompt_with`, `log_load.rs`).
+    /// receiver's log is read already (`turns/prompt_entry.rs` `prompt_with`, `log_load.rs`).
     pub(super) async fn pair_logs(self: &Arc<Self>, provenance: Option<&Value>) {
         if self.logs_loaded() {
             return;
@@ -1130,11 +1174,14 @@ impl Hub {
                                "resume": method::MUX_AGENT_PAIR_RESUME})
                     };
                     let sender = self.resolve(&h.from).ok();
-                    let sender_name = sender.as_ref().map(|s| s.meta().name).unwrap_or_default();
+                    let sender_name = sender
+                        .as_ref()
+                        .map(|s| s.read_meta(|m| m.name.clone()))
+                        .unwrap_or_default();
                     self.append(&session, "mux", "agent_pair_paused", note(&h.from, &sender_name));
                     self.mark_unread(&session);
                     if let Some(sender) = sender {
-                        let receiver_name = session.meta().name;
+                        let receiver_name = session.read_meta(|m| m.name.clone());
                         self.append(
                             &sender,
                             "mux",
@@ -1164,6 +1211,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "agent_pairs_tests.rs"]
 mod tests;

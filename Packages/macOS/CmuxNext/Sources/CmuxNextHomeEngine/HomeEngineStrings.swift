@@ -21,6 +21,7 @@ public nonisolated enum HomeEngineStrings {
     }
     /// A hosted cloud Chief: the Cloud service did not answer.
     static var errorCloudUnreachable: String {
+        // retry-prompt-ok: a cloud Chief's engine change goes to a paid service; the person re-sends it
         String(localized: "home.engine.error.cloudUnreachable", defaultValue: "cmux could not reach the cloud for this Chief. Check your connection and try again.", table: "Home", bundle: .localizedModule)
     }
     /// A hosted cloud Chief: no account is signed in.
@@ -45,7 +46,7 @@ public nonisolated enum HomeEngineStrings {
     }
     /// This Mac's brain was not running; the panel has just started it.
     static var errorLocalStarting: String {
-        String(localized: "home.engine.error.localStarting", defaultValue: "This Mac's Chief was not running. It is starting now; try again in a moment.", table: "Home", bundle: .localizedModule)
+        String(localized: "home.engine.error.localStarting", defaultValue: "This Mac's Chief didn't start in time, so the change wasn't saved.", table: "Home", bundle: .localizedModule)
     }
     static var errorForbidden: String {
         String(localized: "home.engine.error.forbidden", defaultValue: "This server does not let this connection change its Chief.", table: "Home", bundle: .localizedModule)
@@ -64,6 +65,8 @@ public nonisolated enum HomeEngineStrings {
     static var model: String { String(localized: "home.engine.model", defaultValue: "Model", table: "Home", bundle: .localizedModule) }
     static var effort: String { String(localized: "home.engine.effort", defaultValue: "Effort", table: "Home", bundle: .localizedModule) }
     static var speed: String { String(localized: "home.engine.speed", defaultValue: "Speed", table: "Home", bundle: .localizedModule) }
+    /// The Speed menu's item for the harness's own tier: what runs while Fast is off.
+    static var speedStandard: String { String(localized: "home.engine.speed.standard", defaultValue: "Standard", table: "Home", bundle: .localizedModule) }
     /// The Speed row's fast tier (codex's priority processing: faster, more usage).
     static var speedFast: String { String(localized: "home.engine.speed.fast", defaultValue: "Fast", table: "Home", bundle: .localizedModule) }
     /// The Model menu's sections (``HomeChiefModelMenu``).
@@ -111,7 +114,7 @@ public nonisolated enum HomeEngineStrings {
     static var reactionModel: String { String(localized: "home.engine.reactions.model", defaultValue: "Classifier Model", table: "Home", bundle: .localizedModule) }
     static var reactionPrompt: String { String(localized: "home.engine.reactions.prompt", defaultValue: "Instructions", table: "Home", bundle: .localizedModule) }
     /// The harness field's placeholder while neither this Chief nor cmux.json names one.
-    static var reactionHarnessDefault: String { String(localized: "home.engine.reactions.harnessDefault", defaultValue: "Default (Claude route)", table: "Home", bundle: .localizedModule) }
+    static var reactionHarnessClaudeRoute: String { String(localized: "home.engine.reactions.harnessClaudeRoute", defaultValue: "Claude route", table: "Home", bundle: .localizedModule) }
     static var reactionPromptBuiltIn: String { String(localized: "home.engine.reactions.promptBuiltIn", defaultValue: "Built-in instructions", table: "Home", bundle: .localizedModule) }
     /// A picker's "Default" item naming what it runs: "Default (claude)", "Default (Opus 5.5)".
     static var defaultNamedFormat: String {
@@ -163,16 +166,8 @@ public nonisolated enum HomeEngineStrings {
     static var useDefaultPicture: String {
         String(localized: "home.engine.useDefaultPicture", defaultValue: "Use Default Picture", table: "Home", bundle: .localizedModule)
     }
-    /// "%@ did not pass its check…" (the harness's name).
-    static var harnessCheckFailedFormat: String {
-        String(localized: "home.engine.harnessCheckFailed", defaultValue: "%@ did not pass its check, so the Chief stays on what it runs now.",
-               table: "Home", bundle: .localizedModule)
-    }
-    /// "Checking %@…" (the harness's name) while its backend check runs.
-    static var harnessCheckingFormat: String {
-        String(localized: "home.engine.harnessChecking", defaultValue: "Checking %@…", table: "Home", bundle: .localizedModule)
-    }
     static var renameRefused: String {
+        // retry-prompt-ok: a rename is the person's edit, refused by the brain
         String(localized: "home.engine.renameRefused", defaultValue: "The Chief's name could not be changed. Try again in a moment.",
                table: "Home", bundle: .localizedModule)
     }
@@ -213,6 +208,7 @@ public nonisolated enum HomeEngineStrings {
             String(localized: "home.engine.primarySignedOut", defaultValue: "Sign in to cmux to choose your primary Chief.", table: "Home", bundle: .localizedModule)
         case .notFound: primaryUnknown
         default:
+            // retry-prompt-ok: making a Chief primary is a side-effecting change the person chose
             String(localized: "home.engine.primaryRefused", defaultValue: "This Chief couldn’t be made primary. Try again.", table: "Home", bundle: .localizedModule)
         }
     }

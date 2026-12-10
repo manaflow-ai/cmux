@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Three publication checks for the NEXT nightly, run just before anything is uploaded or a feed changes.
 
-  nightly_publish_guard.py webview-verdict --source own|recovered --result R --checked-sha S --build-sha B
-                                           [--run-id N] [--repo OWNER/REPO]
+  nightly_publish_guard.py webview-verdict --source own|recovered|run --result R --checked-sha S --build-sha B
+                                           [--run-id N] [--repo OWNER/REPO] [--wait-seconds N]
       Whether the build's tree passed the webview checks (check-nightly-webviews in nightly.yml: the pieces of
       webviews' `bun run check` that gate feat-cmux-next, scripts/ci/fast_gate_webviews_checks.py, which include
       the type check). An own build needs this run's job green on the exact build commit; a recovered build needs
-      the same job green in the run that built it. Prints one line; exits 0 (green) or 3 (refuse: publish nothing).
+      the same job green in the run that built it; run reads it as shelf-verdict does. Prints one line; exits 0 (green) or 3 (refuse: publish nothing).
 
   nightly_publish_guard.py shelf-verdict --source own|recovered|run --result R --checked-sha S --build-sha B
                                          [--run-id N] [--repo OWNER/REPO] [--wait-seconds N]
@@ -96,11 +96,15 @@ def job_verdict(job: str, what: str, source: str, result: str, checked_sha: str,
 
 
 def webview_verdict(source: str, result: str, checked_sha: str, build_sha: str,
-                    recovered_jobs: Optional[Callable[[], list]] = None) -> tuple[bool, str]:
-    """(ok, line). recovered_jobs lists the jobs of the run that built a recovered build (latest attempt)."""
-    if source not in ("own", "recovered"):
+                    recovered_jobs: Optional[Callable[[], list]] = None, wait_seconds: int = 0,
+                    sleep: Callable[[float], None] = time.sleep,
+                    clock: Callable[[], float] = time.monotonic) -> tuple[bool, str]:
+    """(ok, line). recovered_jobs lists the jobs of the run that built a recovered build (latest attempt), or this
+    run's jobs for source run (NIGHTLY_COMPONENT_GATES=block, where publish-nightly no longer needs the check)."""
+    if source not in ("own", "recovered", "run"):
         return False, f"unknown build source '{source}'"
-    return job_verdict(WEBVIEW_JOB, "webview checks", source, result, checked_sha, build_sha, recovered_jobs)
+    return job_verdict(WEBVIEW_JOB, "webview checks", source, result, checked_sha, build_sha, recovered_jobs,
+                       wait_seconds, sleep, clock)
 
 
 def shelf_verdict(source: str, result: str, checked_sha: str, build_sha: str,
@@ -166,7 +170,51 @@ def decide(pairs: list[dict], contains: Callable[[str], Optional[bool]], sha: st
     return False, f"{sha} holds no listed bad commit without its fix", warnings
 
 
+def _repo_matches(git_dir: str, repo: str) -> bool:
+    try:
+        out = subprocess.run(["git", "-C", git_dir, "config", "--get", "remote.origin.url"],
+                             capture_output=True, text=True, timeout=10, start_new_session=True)
+    except (subprocess.SubprocessError, OSError):
+        return False
+    if out.returncode != 0:
+        return False
+    url = out.stdout.strip().rstrip("/")
+    if url.endswith(".git"):
+        url = url[:-4]
+    return url.endswith(f"/{repo}") or url.endswith(f":{repo}")
+
+
+def local_list(repo: str, ref: str, path: str) -> Optional[str]:
+    """Read path at ref from a local non-shallow git mirror (NIGHTLY_KNOWN_BAD_GIT_DIRS) before calling gh.
+
+    When NIGHTLY_KNOWN_BAD_GIT_DIRS is unset, default directories are read only when their origin URL
+    matches repo, so tests with a synthetic --repo continue exercising the gh fallback.
+    """
+    explicit = "NIGHTLY_KNOWN_BAD_GIT_DIRS" in os.environ
+    for git_dir in _known_bad_git_dirs():
+        if not git_dir or not os.path.isdir(git_dir):
+            continue
+        if not explicit and not _repo_matches(git_dir, repo):
+            continue
+        try:
+            shallow = subprocess.run(["git", "-C", git_dir, "rev-parse", "--is-shallow-repository"],
+                                     capture_output=True, text=True, timeout=30, start_new_session=True)
+            if shallow.returncode != 0 or shallow.stdout.strip() != "false":
+                continue
+            for spec in (f"refs/heads/{ref}:{path}", f"refs/remotes/origin/{ref}:{path}", f"{ref}:{path}"):
+                shown = subprocess.run(["git", "-C", git_dir, "show", spec],
+                                       capture_output=True, text=True, timeout=30, start_new_session=True)
+                if shown.returncode == 0:
+                    return shown.stdout
+        except (subprocess.SubprocessError, OSError):
+            continue
+    return None
+
+
 def read_list(repo: str, ref: str, path: str) -> str:
+    local = local_list(repo, ref, path)
+    if local is not None:
+        return local
     out = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw",
                           f"repos/{repo}/contents/{path}?ref={ref}"], capture_output=True, text=True, timeout=60)
     if out.returncode != 0:
@@ -194,12 +242,44 @@ def build_commit(repo: str, build: str) -> str:
     raise RuntimeError(f"build {build}'s commit is unreadable")
 
 
+def _known_bad_git_dirs() -> list[str]:
+    default = f"/Users/Shared/cmux-build-fleet/git/cmux.git:{os.environ.get('GITHUB_WORKSPACE', '')}"
+    return os.environ.get("NIGHTLY_KNOWN_BAD_GIT_DIRS", default).split(":")
+
+
+def local_history(commits: list[str]) -> Optional[str]:
+    """The first local repository (NIGHTLY_KNOWN_BAD_GIT_DIRS, colon-separated; default the host's mirror, then
+    the job's checkout) that is not shallow and holds every commit, else None. A shallow one could call a
+    listed commit absent, so it is never used."""
+    for path in _known_bad_git_dirs():
+        if not path or not os.path.isdir(path):
+            continue
+        try:
+            shallow = subprocess.run(["git", "-C", path, "rev-parse", "--is-shallow-repository"],
+                                     capture_output=True, text=True, timeout=30)
+            if shallow.returncode != 0 or shallow.stdout.strip() != "false":
+                continue
+            present = subprocess.run(["git", "-C", path, "cat-file", "--batch-check"],
+                                     input="".join(f"{c}^{{commit}}\n" for c in sorted(set(commits))),
+                                     capture_output=True, text=True, timeout=30)
+        except (subprocess.SubprocessError, OSError):
+            continue
+        if present.returncode == 0 and "missing" not in present.stdout:
+            return path
+    return None
+
+
 class Ancestry:
     """Whether a commit is in sha's history, from the commit graph alone (a treeless fetch, no API call), else
     GitHub's compare API. None when neither can tell."""
 
     def __init__(self, repo: str, sha: str, commits: list[str]):
-        self.repo, self.sha, self.dir = repo, sha, None
+        self.repo, self.sha, self.dir, self.owned = repo, sha, None, False
+        # A local full history that already holds every commit answers at once. Run 46228924625's treeless
+        # github.com fetch took 151 s on the nightly's critical path; the host's mirror needs no fetch.
+        self.dir = local_history([sha, *commits])
+        if self.dir:
+            return
         url = os.environ.get("NIGHTLY_KNOWN_BAD_GIT_URL", f"https://github.com/{repo}.git")
         if not url:
             return
@@ -208,7 +288,7 @@ class Ancestry:
             subprocess.run(["git", "init", "-q", "--bare", holder], check=True, capture_output=True, timeout=30)
             subprocess.run(["git", "-C", holder, "-c", "protocol.version=2", "fetch", "-q", "--no-tags", "--filter=tree:0",
                             url, sha, *sorted(set(commits))], check=True, capture_output=True, timeout=GIT_SECONDS)
-            self.dir = holder
+            self.dir, self.owned = holder, True
         except (subprocess.SubprocessError, OSError):
             shutil.rmtree(holder, ignore_errors=True)
 
@@ -226,7 +306,7 @@ class Ancestry:
         return {"ahead": True, "identical": True, "behind": False, "diverged": False}.get(status)
 
     def close(self) -> None:
-        if self.dir:
+        if self.dir and self.owned:
             shutil.rmtree(self.dir, ignore_errors=True)
 
 
@@ -261,6 +341,7 @@ def main(argv: list[str] | None = None) -> int:
     web.add_argument("--build-sha", required=True)
     web.add_argument("--run-id", default="")
     web.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
+    web.add_argument("--wait-seconds", type=int, default=0)
     shelf = sub.add_parser("shelf-verdict")
     shelf.add_argument("--source", required=True)
     shelf.add_argument("--result", default="")
@@ -280,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "webview-verdict":
         ok, line = webview_verdict(args.source, args.result, args.checked_sha, args.build_sha,
-                                   lambda: run_jobs(args.repo, args.run_id))
+                                   lambda: run_jobs(args.repo, args.run_id), args.wait_seconds)
         print(line)
         return 0 if ok else 3
     if args.command == "shelf-verdict":

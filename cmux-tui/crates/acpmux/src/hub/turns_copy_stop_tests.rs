@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A Stop that comes while a prompt's model-sized copies are made (`model_copies.rs`,
 //! `turns::agent_blocks`) is never overtaken: the prompt is not written to the agent, at a
 //! turn's start, for a steer into a running turn, or on the fallback after a failover.

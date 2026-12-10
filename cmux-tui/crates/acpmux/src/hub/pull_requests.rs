@@ -21,6 +21,12 @@ use super::*;
 static PULL_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+$").unwrap() // crash-allow: constant pattern
 });
+static API_PULL_URL: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"^https://api\.github\.com/repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pulls/([0-9]+)$",
+    )
+    .ok()
+});
 
 /// The `"number": N` of a `lane-gh call land|close` call's JSON arguments. `None` only if the
 /// constant pattern failed to build, which its tests rule out.
@@ -34,7 +40,7 @@ pub(super) const MAX_PULL_REQUESTS: usize = 200;
 
 /// The shell script a tool call runs: `rawInput.command` as a string, or an argv (the script of
 /// `bash -lc SCRIPT`, else the words joined); for a call without one, its title.
-fn script(update: &Value) -> Option<String> {
+pub(super) fn script(update: &Value) -> Option<String> {
     match update.pointer("/rawInput/command").or_else(|| update.pointer("/rawInput/cmd")) {
         Some(Value::String(s)) => Some(s.clone()),
         Some(Value::Array(argv)) => {
@@ -54,7 +60,7 @@ fn script(update: &Value) -> Option<String> {
 /// `script`'s top-level commands, each with the separator after it (`&&`, `||`, `;`, `|`, `&` or
 /// a newline; empty for the last), split outside quotes, `$( )`, backticks and heredoc bodies. An
 /// `&` in a redirect (`2>&1`, `>&2`, `&>file`) separates nothing.
-fn commands(script: &str) -> Vec<(String, String)> {
+pub(super) fn commands(script: &str) -> Vec<(String, String)> {
     let chars: Vec<char> = script.chars().collect();
     let mut out = vec![String::new()];
     let mut seps: Vec<String> = vec![];
@@ -223,10 +229,16 @@ fn is_filter(command: &str) -> bool {
     matches!(command.split_whitespace().next(), Some("tail" | "head" | "tee" | "cat"))
 }
 
-/// A tool that opens a pull request through the lane VM broker: `mcp__github__pr_create` (Claude
-/// Code's name for an MCP tool), `github.pr_create` or a bare `pr_create`.
+/// A tool that opens a pull request through a broker or repository helper. GitHub's
+/// `pr_create` names and repo MCP's `repo_publish` both return the created URL in their
+/// structured result, so they can be joined to the session without scraping chat text.
 fn is_pr_create_tool(name: &str) -> bool {
-    name == "pr_create" || name.ends_with("__pr_create") || name.ends_with(".pr_create")
+    name == "pr_create"
+        || name.ends_with("__pr_create")
+        || name.ends_with(".pr_create")
+        || name == "repo_publish"
+        || name.ends_with("__repo_publish")
+        || name.ends_with(".repo_publish")
 }
 
 /// A tool that starts a background command (acpmux's `bg_start`), whose output arrives later.
@@ -451,7 +463,9 @@ fn output_text(update: &Value) -> String {
     }
     let mut text = String::new();
     for block in update.get("content").and_then(Value::as_array).into_iter().flatten() {
-        if let Some(t) = block.pointer("/content/text").and_then(Value::as_str) {
+        if let Some(t) =
+            block.pointer("/content/text").or_else(|| block.get("text")).and_then(Value::as_str)
+        {
             text.push_str(t);
             text.push('\n');
         }
@@ -478,11 +492,10 @@ fn bare_urls(output: &str) -> Vec<String> {
     let mut urls: Vec<String> = vec![];
     let mut previous = "";
     for line in output.lines().map(str::trim) {
-        if PULL_URL.is_match(line)
-            && !previous.contains("already exists")
-            && !urls.iter().any(|u| u == line)
+        if let Some(url) = normalize_pull_url(line).filter(|_| !previous.contains("already exists"))
+            && !urls.iter().any(|u| u == &url)
         {
-            urls.push(line.to_owned());
+            urls.push(url);
         }
         if !line.is_empty() {
             previous = line;
@@ -494,6 +507,15 @@ fn bare_urls(output: &str) -> Vec<String> {
 /// The pull request `gh pr create` printed: the last output line that is nothing but its URL.
 fn printed_url(output: &str) -> Option<String> {
     bare_urls(output).pop()
+}
+
+/// Normalizes GitHub's API pull URL to the browser URL stored in session metadata.
+fn normalize_pull_url(value: &str) -> Option<String> {
+    if PULL_URL.is_match(value) {
+        return Some(value.to_owned());
+    }
+    let captures = API_PULL_URL.as_ref()?.captures(value)?;
+    Some(format!("https://github.com/{}/{}/pull/{}", &captures[1], &captures[2], &captures[3]))
 }
 
 /// The pull request a broker create answered with: `{"ok": true, "status": 201, "data":
@@ -508,13 +530,12 @@ fn created_url(output: &str) -> Option<String> {
         if answer.get("ok").and_then(Value::as_bool) == Some(false) {
             return None;
         }
-        if let Some(url) = answer
-            .pointer("/data/html_url")
-            .or_else(|| answer.get("html_url"))
-            .and_then(Value::as_str)
-            .filter(|url| PULL_URL.is_match(url))
-        {
-            return Some(url.to_owned());
+        for pointer in ["/data/url", "/data/html_url", "/url", "/html_url"] {
+            if let Some(url) =
+                answer.pointer(pointer).and_then(Value::as_str).and_then(normalize_pull_url)
+            {
+                return Some(url);
+            }
         }
     }
     printed_url(output)
@@ -638,6 +659,6 @@ fn track(calls: &mut HashMap<String, Option<String>>, update: &Value) -> Option<
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "pull_requests_tests.rs"]
 mod tests;

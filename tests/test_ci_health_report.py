@@ -65,7 +65,7 @@ def metrics_from(fixture: dict[str, Any], window: Any, partial: tuple[str, ...] 
 CURRENT_WINDOW, PREVIOUS_WINDOW = report.windows(NOW, 6)
 
 
-ONE_LINUX_LABEL = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}"
+ONE_LINUX_LABEL = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}"
 
 class JobRowTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -542,7 +542,7 @@ class RenderTests(unittest.TestCase):
 
     def test_the_report_says_it_only_measures(self):
         self.assertIn("only measures", self.text)
-        self.assertIn("queue_janitor.py", self.text)
+        self.assertIn("cmux main's `queue_janitor.py`", self.text)
 
 
 class FakeGitHub:
@@ -690,7 +690,7 @@ class DocumentationTests(unittest.TestCase):
         self.assertIn(report.REPORT_TITLE_PREFIX, self.text)
 
     def test_it_draws_the_line_between_measuring_and_cancelling(self):
-        self.assertIn("queue_janitor.py", self.text)
+        self.assertIn("cmux main's `queue_janitor.py`", self.text)
 
     def test_it_explains_the_capacity_reading_of_the_queue_metric(self):
         self.assertIn("capacity, not builds", self.text)

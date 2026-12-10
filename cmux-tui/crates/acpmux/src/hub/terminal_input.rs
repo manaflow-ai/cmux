@@ -243,7 +243,7 @@ impl super::Hub {
         &self,
         session: &super::Session,
     ) -> Option<Result<(), crate::rpc::RpcError>> {
-        let w = session.meta().watching?;
+        let w = session.read_meta(|m| m.watching.clone())?;
         let d = w.terminal.filter(|_| self.terminal_chat_writable())?;
         if w.open.is_none() {
             // No turn runs there: an Esc would only clear what the person is typing.
@@ -265,7 +265,8 @@ async fn type_waiting(session: &super::Session, d: &TerminalDriver, agent_sessio
             waiting().remove(&session.id);
             return;
         };
-        let bound = session.meta().watching.and_then(|w| w.terminal).as_ref() == Some(d);
+        let bound =
+            session.read_meta(|m| m.watching.clone()).and_then(|w| w.terminal).as_ref() == Some(d);
         let typed = if bound {
             type_prompt(d, agent_session, &wire).await
         } else {

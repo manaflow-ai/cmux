@@ -57,6 +57,12 @@ pub struct TabState {
     /// Requests in flight, for the Network events after their first.
     pub requests: HashMap<String, super::network::OpenRequest>,
     pub request_order: std::collections::VecDeque<String>,
+    /// The newest finished or failed requests (id, URL), for their late
+    /// `responseReceivedExtraInfo` (an HTTP sign-in's realm).
+    pub finished_requests: std::collections::VecDeque<(String, String)>,
+    /// Challenges whose request's URL is not known yet (request id, realm):
+    /// a `responseReceivedExtraInfo` can come before `requestWillBeSent`.
+    pub pending_challenges: std::collections::VecDeque<(String, String)>,
     /// The newest responses' (URL, remote IP address), for net.fetch.
     pub responses: std::collections::VecDeque<(String, String)>,
     /// The newest HTTP sign-in challenges (URL, `WWW-Authenticate` realm),
@@ -160,6 +166,8 @@ impl TabState {
             agent_ready: HashSet::new(),
             requests: HashMap::new(),
             request_order: std::collections::VecDeque::new(),
+            finished_requests: std::collections::VecDeque::new(),
+            pending_challenges: std::collections::VecDeque::new(),
             responses: std::collections::VecDeque::new(),
             auth_challenges: std::collections::VecDeque::new(),
             frame_sessions: HashMap::new(),

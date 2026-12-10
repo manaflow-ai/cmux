@@ -47,13 +47,13 @@ fn a_plan_over_the_control_limit_still_answers_in_one_reply() {
 
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     set_role_for_test(&mux, client, "main");
     set_verified_app_for_test(&mux, client, true);
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let params = json!({"machine": "current", "session": "current",
-                        "bundle_id": "com.cmuxterm.app", "mode": "automatic"});
+                        "bundle_id": "com.cmuxterm.app", "mode": "automatic", "consented": true});
     let request = resource_request("plan", "classic_import.plan", params, None);
     assert!(handle_connection_message(&mux, client, &request, &writer, &scheduler));
 

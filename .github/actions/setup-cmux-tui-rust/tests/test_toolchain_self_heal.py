@@ -24,6 +24,11 @@ with open(state / "log", "a") as log:
 args = sys.argv[1:]
 healthy = (state / "installed").exists() and not (state / "broken").exists()
 if args[:2] == ["toolchain", "install"]:
+    fails = state / "install-fails"
+    if fails.exists() and int(fails.read_text()) > 0:
+        fails.write_text(str(int(fails.read_text()) - 1))
+        print("error: failed to lookup address information: Temporary failure in name resolution")
+        sys.exit(1)
     if (state / "installed").exists():
         print("1.95.0-x86_64-unknown-linux-gnu unchanged - (error reading rustc version)")
     (state / "installed").touch()
@@ -44,10 +49,17 @@ if args[0] == "run":
         sys.exit(1)
     print(f"{args[2]} 1.95.0")
     sys.exit(0)
+if args[:3] == ["target", "list", "--installed"]:
+    print("x86_64-unknown-linux-gnu")
+    sys.exit(0)
 if args[0] == "default":
     sys.exit(0)
 sys.exit(2)
 '''
+
+
+# The retry backoff sleeps 10+30+60 s; the test skips the waits.
+NO_SLEEP = "import time\ntime.sleep = lambda seconds: None\n"
 
 
 def step_python() -> str:
@@ -58,7 +70,8 @@ def step_python() -> str:
 
 
 class ToolchainSelfHealTests(unittest.TestCase):
-    def run_step(self, root: Path, *, broken: bool, uninstall_fails: bool = False):
+    def run_step(self, root: Path, *, broken: bool, uninstall_fails: bool = False, install_fails: int = 0,
+                 targets: str = "", frozen: bool = False):
         state = root / "state"
         state.mkdir()
         bin_dir = root / "toolchain-bin"
@@ -74,11 +87,15 @@ class ToolchainSelfHealTests(unittest.TestCase):
         (rustup_home / "toolchains" / "1.95.0-x86_64-unknown-linux-gnu").mkdir(parents=True)
         (rustup_home / "update-hashes").mkdir()
         (rustup_home / "update-hashes" / "1.95.0-x86_64-unknown-linux-gnu").write_text("x")
+        if frozen:
+            (rustup_home / "toolchains" / "1.95.0-x86_64-unknown-linux-gnu").chmod(0o555)
         if broken:
             (state / "installed").touch()
             (state / "broken").touch()
         if uninstall_fails:
             (state / "uninstall-fails").touch()
+        if install_fails:
+            (state / "install-fails").write_text(str(install_fails))
         toolchain_file = root / "rust-toolchain.toml"
         toolchain_file.write_text(
             '[toolchain]\nchannel = "1.95.0"\nprofile = "minimal"\n'
@@ -89,7 +106,7 @@ class ToolchainSelfHealTests(unittest.TestCase):
         github_path.touch()
         github_env.touch()
         result = subprocess.run(
-            [sys.executable, "-I", "-c", step_python()],
+            [sys.executable, "-I", "-c", NO_SLEEP + step_python()],
             env={
                 **os.environ,
                 "PATH": f"{root}:/bin:/usr/bin",
@@ -97,10 +114,14 @@ class ToolchainSelfHealTests(unittest.TestCase):
                 "TOOLCHAIN_FILE": str(toolchain_file),
                 "GITHUB_PATH": str(github_path),
                 "GITHUB_ENV": str(github_env),
+                "CMUX_RUST_TARGETS": targets,
+                "RUNNER_TEMP": str(root / "runner-temp"),
             },
             capture_output=True,
             text=True,
         )
+        if frozen:
+            (rustup_home / "toolchains" / "1.95.0-x86_64-unknown-linux-gnu").chmod(0o755)
         log = (state / "log").read_text().splitlines()
         return result, log, github_env.read_text(), rustup_home
 
@@ -140,6 +161,54 @@ class ToolchainSelfHealTests(unittest.TestCase):
             self.assertIn("still broken after a reinstall", result.stderr)
             self.assertEqual(list((rustup_home / "toolchains").iterdir()), [])
             self.assertEqual(list((rustup_home / "update-hashes").iterdir()), [])
+
+    def test_network_failure_is_retried_without_a_reinstall(self) -> None:
+        # Run 46580221953 (2026-12-01): the install lost DNS and the job failed.
+        with tempfile.TemporaryDirectory() as directory:
+            result, log, env, _ = self.run_step(Path(directory), broken=False, install_fails=2)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("retrying in", result.stdout)
+            self.assertNotIn("reinstalling it", result.stdout)
+            self.assertNotIn("toolchain uninstall 1.95.0", log)
+            installs = [line for line in log if line.startswith("toolchain install")]
+            self.assertEqual(len(installs), 3)
+            self.assertIn("rustdoc", env)
+
+    def test_lasting_network_failure_still_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result, log, _, _ = self.run_step(Path(directory), broken=False, install_fails=99)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("still broken after a reinstall", result.stderr)
+            installs = [line for line in log if line.startswith("toolchain install")]
+            self.assertEqual(len(installs), 8)
+
+    def test_targets_install_with_the_toolchain(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result, log, env, _ = self.run_step(Path(directory), broken=False, targets="aarch64-apple-ios")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            installs = [line for line in log if line.startswith("toolchain install")]
+            self.assertEqual(len(installs), 1)
+            self.assertTrue(installs[0].endswith("--target aarch64-apple-ios"), installs[0])
+            self.assertNotIn("RUSTUP_HOME=", env)
+
+    def test_a_read_only_toolchain_without_a_target_uses_a_private_home(self) -> None:
+        # Run 47560008107: the shared read-only toolchain lacked x86_64-apple-ios and `rustup target add`
+        # failed "Read-only file system (os error 30)".
+        with tempfile.TemporaryDirectory() as directory:
+            result, log, env, _ = self.run_step(
+                Path(directory), broken=False, targets="x86_64-apple-ios", frozen=True
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"RUSTUP_HOME={Path(directory) / 'runner-temp' / 'rustup-home'}", env)
+            self.assertIn("is read-only and lacks x86_64-apple-ios", result.stdout)
+
+    def test_a_read_only_toolchain_with_every_target_is_used_as_is(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result, _, env, _ = self.run_step(
+                Path(directory), broken=False, targets="x86_64-unknown-linux-gnu", frozen=True
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("RUSTUP_HOME=", env)
 
 
 if __name__ == "__main__":

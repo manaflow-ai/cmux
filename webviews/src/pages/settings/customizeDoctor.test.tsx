@@ -2,6 +2,9 @@
 // no notice draw; a remove asks first and only its confirm runs `doctor fix ID remove`; Dismiss runs
 // `doctor dismiss ID`; a refusal shows the CLI's words and changes nothing; the notice's Review opens
 // the card.
+import type { ReactNode } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, type AnyRouter } from "@tanstack/react-router";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 import type { MockOptions } from "./mockProvider";
@@ -9,10 +12,24 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle, click } = await import("./testing");
+const { renderCard, renderPage, settle, click } = await import("./testing");
+const { SettingsContext, useStore } = await import("./context");
+const { CustomizeDoctorCard } = await import("./components/CustomizeDoctorCard");
+const { DoctorNoticeSlot } = await import("./components/DoctorNotice");
 const { mockDoctor, mockAllDoctor, mockDismissedDoctor, mockEmptyDoctor, mockOverrideDoctor, report, DOCTOR_FINDINGS } =
   await import("./mockDoctor");
-const { setDoctorTreatment } = await import("./customizeDoctor");
+const { DOCTOR_FOCUS, DOCTOR_RECOVER_FOCUS, setDoctorTreatment } = await import("./customizeDoctor");
+
+let history = createMemoryHistory({ initialEntries: ["/settings/personalization"] });
+
+function WithProviders({ children }: { children: ReactNode }) {
+  const store = useStore();
+  return (
+    <SettingsContext.Provider value={{ store, router: { history } as unknown as AnyRouter }}>
+      <QueryClientProvider client={store.queryClient}>{children}</QueryClientProvider>
+    </SettingsContext.Provider>
+  );
+}
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -29,8 +46,15 @@ const LAYER = DOCTOR_FINDINGS.layer!.id;
 const BROKEN = DOCTOR_FINDINGS.broken!.id;
 const LEFTOVER = DOCTOR_FINDINGS.leftover!.id;
 
-async function open(mock?: MockOptions, path = "/settings/personalization") {
-  page = await renderPage({ path, mock });
+async function open(mock?: MockOptions, focus: string | null = null) {
+  history = createMemoryHistory({ initialEntries: ["/settings/personalization"] });
+  page = await renderCard(
+    <WithProviders>
+      <DoctorNoticeSlot place="banner" />
+      <CustomizeDoctorCard focus={focus} />
+    </WithProviders>,
+    { mock },
+  );
   await settle();
   return page;
 }
@@ -65,13 +89,12 @@ test("a stale layer and a broken theme: each draws its title, place, detail and 
   expect(notice()!.querySelector(".doctor-line")!.textContent).toBe(mockDoctor().line!);
 });
 
-test("all eleven kinds (override and not-default among them) draw, warnings first", async () => {
+test("all ten kinds (override among them) draw, warnings first", async () => {
   await open({ doctor: mockAllDoctor() });
   const kinds = [...card()!.querySelectorAll<HTMLElement>("[data-doctor-finding]")].map(
     (row) => row.dataset.doctorKind,
   );
-  expect(new Set(kinds).size).toBe(11);
-  expect(kinds).toContain("not-default");
+  expect(new Set(kinds).size).toBe(10);
   expect(kinds).toContain("override");
   const levels = [...card()!.querySelectorAll<HTMLElement>("[data-doctor-finding]")].map((row) => row.dataset.level);
   expect(levels.indexOf("info")).toBeGreaterThan(levels.lastIndexOf("warning"));
@@ -145,13 +168,14 @@ test("a host that cannot run the doctor draws no card and no notice", async () =
 });
 
 test("the sidebar draws no notice: on another page nothing tells of the findings outside the card", async () => {
-  await open({ doctor: mockDoctor() }, "/settings/general");
+  page = await renderPage({ path: "/settings/general", mock: { doctor: mockDoctor() } });
+  await settle();
   expect(card()).toBeNull();
   expect(page!.container.querySelector(".sidebar [data-doctor-notice]")).toBeNull();
   expect(notice()).toBeNull();
 });
 
-test("the banner's Review, on another page, opens Personalization on the card", async () => {
+test("the banner's Review, on another page, navigates to Personalization with focus and scrolls the card", async () => {
   setDoctorTreatment("banner");
   const scrolled: HTMLElement[] = [];
   const view = globalThis.window.HTMLElement.prototype;
@@ -160,11 +184,15 @@ test("the banner's Review, on another page, opens Personalization on the card", 
     scrolled.push(this);
   };
   try {
-    await open({ doctor: mockDoctor() }, "/settings/general");
+    page = await renderPage({ path: "/settings/general", mock: { doctor: mockDoctor() } });
+    await settle();
     expect(card()).toBeNull();
     await click(notice()!.querySelector<HTMLElement>('[data-notice-action="review"]')!);
     await settle();
     expect(page!.history.location.pathname).toBe("/settings/personalization");
+    expect(page!.history.location.search).toContain(`focus=${DOCTOR_FOCUS}`);
+    page!.unmount();
+    await open({ doctor: mockDoctor() }, DOCTOR_FOCUS);
     expect(card()).not.toBeNull();
     expect(scrolled).toContain(card()!);
   } finally {
@@ -183,7 +211,7 @@ test("the banner treatment draws a warning Notice with Review; inline draws the 
   setDoctorTreatment("inline");
   await open({ doctor: mockDoctor() });
   const inline = card()!.querySelector<HTMLElement>('[data-doctor-notice="inline"]')!;
-  expect(inline.querySelector("[data-count]")!.textContent).toBe("3");
+  expect(inline.querySelector("[data-count]")!.textContent).toBe("2");
   expect(page!.container.querySelectorAll("[data-doctor-notice]")).toHaveLength(1);
 });
 
@@ -228,27 +256,30 @@ test("no recover plan: no Recover… on the card or the notice", async () => {
   expect(notice()!.querySelector('[data-doctor-action="recover"]')).toBeNull();
 });
 
-test("the banner's Recover… opens the card with Recover's question open, still asked first", async () => {
+test("the banner's Recover… navigates to Recover focus and opens the Recover confirmation without running yet", async () => {
   setDoctorTreatment("banner");
-  await open({ doctor: mockDoctor() }, "/settings/general");
+  page = await renderPage({ path: "/settings/general", mock: { doctor: mockDoctor() } });
+  await settle();
   await click(notice()!.querySelector<HTMLElement>('[data-notice-action="recover"]')!);
   await settle();
   expect(page!.history.location.pathname).toBe("/settings/personalization");
+  expect(page!.history.location.search).toContain(`focus=${DOCTOR_RECOVER_FOCUS}`);
+  page!.unmount();
+  await open({ doctor: mockDoctor() }, DOCTOR_RECOVER_FOCUS);
   const confirm = card()!.querySelector<HTMLElement>("[data-doctor-confirm]")!;
   expect(confirm.textContent).toContain("Recover your customizations?");
   expect(page!.provider.doctorRuns).toEqual([]);
 });
 
-test("Leo's hidden pane dividers: the not-default finding says yours and the default, and Follow default runs at once", async () => {
-  const id = DOCTOR_FINDINGS.notDefault!.id;
+// Leo, 2026-11-25, on "Customization Problems 50 ... You are not following the default for
+// sidebar.priorityView.shown and 49 more": "what is this and why is it so ugly".
+test("info findings alone are no problem: no card and no notice; next to a warning they are listed, not counted", async () => {
+  await open({ doctor: report([DOCTOR_FINDINGS.unknownKey!, DOCTOR_FINDINGS.ignored!, DOCTOR_FINDINGS.override!]) });
+  expect(card()).toBeNull();
+  expect(notice()).toBeNull();
+  page!.unmount();
   await open({ doctor: mockDoctor() });
-  expect(finding(id).dataset.doctorKind).toBe("not-default");
-  expect(finding(id).textContent).toContain("Yours: 0, default: follows Window opacity.");
-  expect(fix(id, "follow-default").textContent).toBe("Follow default");
-  await click(fix(id, "follow-default"));
-  await settle();
-  expect(card()!.querySelector("[data-doctor-confirm]")).toBeNull();
-  expect(page!.provider.doctorRuns).toEqual([{ verb: "doctor-fix", id, fix: "follow-default" }]);
-  expect(card()!.querySelector(`[data-doctor-finding="${id}"]`)).toBeNull();
-  expect(card()!.querySelector("[data-doctor-said]")!.textContent).toContain("a copy of your settings file is kept");
+  expect(finding(DOCTOR_FINDINGS.unknownKey!.id).dataset.level).toBe("info");
+  expect(notice()!.querySelector("[data-count]")!.textContent).toBe("2");
+  expect(notice()!.querySelector(".doctor-line")!.textContent).not.toContain("is not a setting");
 });

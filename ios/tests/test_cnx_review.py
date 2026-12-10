@@ -13,11 +13,13 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import signal
 from pathlib import Path
 import plistlib
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1034,6 +1036,46 @@ fleet_submit_mac; echo "JOB=$MAC_JOB"''', {'CMUX_CI': str(ci), 'CNX_REVIEW_BUILD
                 self.assertIn('--build', args)
                 self.assertEqual((state / 'mac-ref').read_text().strip(), ref)
 
+    def test_a_saved_mac_job_the_fleet_ended_is_submitted_again(self):
+        # gcp-default-1121, 2026-11-30: a run stopped while its Mac job queued wrote no terminal receipt; the
+        # fleet cancelled the job ("expired unread"), and the next run resumed it and waited on a dead job.
+        for state_name, resubmit in (('cancelled', True), ('failed', True), ('queued', False), ('running', False)):
+            with self.subTest(state=state_name), tempfile.TemporaryDirectory() as temp:
+                ci = Path(temp) / 'cmux-ci'
+                ci.write_text('#!/bin/sh\n'
+                              'if [ "$1" = status ]; then echo \'{"id": "old123", "state": "%s"}\'; exit 0; fi\n'
+                              'for a in "$@"; do echo "$a"; done > "%s/args"\necho \'{"id": "new456"}\'\n' % (state_name, temp))
+                ci.chmod(0o755)
+                state = Path(temp) / 'state'
+                state.mkdir()
+                (state / 'mac-ref').write_text(SHA + '\n')
+                (state / 'cmux-job').write_text('old123\n')
+                r = bash(f'''source "{REVIEW}"; SLUG={TAG} SHA={SHA} STATE="{state}" WORKSPACE=w CMUX_CI="{ci}"
+fleet_submit_mac; echo "JOB=$MAC_JOB"''', {'CMUX_CI': str(ci)})
+                if resubmit:
+                    self.assertIn('JOB=new456', r.stdout, r.stderr)
+                    self.assertIn('fleet job old123 ended without a build; submitting it again', r.stdout)
+                    self.assertEqual((state / 'cmux-job').read_text().strip(), 'new456')
+                    self.assertTrue((state / 'cmux-job.old123.failed').exists())
+                else:
+                    self.assertIn('JOB=old123', r.stdout, r.stderr)
+                    self.assertIn('resuming fleet job old123', r.stdout)
+                    self.assertFalse((Path(temp) / 'args').exists())
+
+    def test_a_saved_mac_job_whose_receipt_says_it_passed_is_not_asked_again(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ci = Path(temp) / 'cmux-ci'
+            ci.write_text('#!/bin/sh\necho "$1" >> "%s/calls"\necho \'{"id": "x", "state": "cancelled"}\'\n' % temp)
+            ci.chmod(0o755)
+            state = Path(temp) / 'state'
+            state.mkdir()
+            (state / 'cmux-job').write_text('old123\n')
+            (state / 'cmux-terminal.json').write_text('{"state": "succeeded"}\n')
+            r = bash(f'''source "{REVIEW}"; SLUG={TAG} SHA={SHA} STATE="{state}" WORKSPACE=w CMUX_CI="{ci}"
+fleet_submit_mac; echo "JOB=$MAC_JOB"''', {'CMUX_CI': str(ci)})
+            self.assertIn('JOB=old123', r.stdout, r.stderr)
+            self.assertFalse((Path(temp) / 'calls').exists())
+
     def test_a_build_the_fleet_does_not_queue_says_what_the_client_said(self):
         # Before: `KeyError: 'id'` on stderr and "printed no job id"; the client's reason was lost.
         with tempfile.TemporaryDirectory() as temp:
@@ -1294,6 +1336,58 @@ mac_open''', {'CMUX_NEXT_CLOUD_ENV': 'prod', 'CMUX_NEXT_CLOUD_BACKEND': 'https:/
             args = (Path(temp) / 'args').read_text()
         self.assertNotIn('CMUX_NEXT_CLOUD', seen)
         self.assertIn('-g --env CMUX_NEXT_NO_ACTIVATE=1 /x/cmux DEV t.app', args)
+
+    def test_the_tagged_mac_is_told_the_personal_account_it_signs_in(self):
+        # A debug build signs in from ~/.secrets/cmuxterm-dev.env only for a declared account
+        # (~/.config/cmux-next/dev-account or CMUX_DEV_AUTH_ACCOUNT; cmux-cloud-config auth.rs). No setup
+        # writes that file and the launch has an empty environment, so the hand-off ended "the tagged Mac
+        # app is not signed in" on every Mac without a hand-made file.
+        with tempfile.TemporaryDirectory() as temp:
+            bin_dir = Path(temp) / 'bin'
+            bin_dir.mkdir()
+            (bin_dir / 'open').write_text('#!/bin/sh\necho "$@" > "%s/args"\n' % temp)
+            (bin_dir / 'open').chmod(0o755)
+            r = bash(f'''source "{REVIEW}"; MAC_APP="/x/cmux DEV t.app"; MAC_OPEN="{bin_dir}/open"
+PERSONAL_ACCOUNT=me@example.com; mac_open''')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            args = (Path(temp) / 'args').read_text()
+        self.assertIn('--env CMUX_DEV_AUTH_ACCOUNT=me@example.com ', args)
+        self.assertTrue(args.strip().endswith('/x/cmux DEV t.app'), args)
+        with tempfile.TemporaryDirectory() as temp:
+            bin_dir = Path(temp) / 'bin'
+            bin_dir.mkdir()
+            (bin_dir / 'open').write_text('#!/bin/sh\necho "$@" > "%s/args"\n' % temp)
+            (bin_dir / 'open').chmod(0o755)
+            # No account: no empty --env. With --approve-first: both, before the app.
+            r = bash(f'''source "{REVIEW}"; MAC_APP="/x/cmux DEV t.app"; MAC_OPEN="{bin_dir}/open"
+PERSONAL_ACCOUNT=""; mac_open; cat "{temp}/args"; PHONE_MODE=approve PERSONAL_ACCOUNT=me@example.com; mac_open''')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn('CMUX_DEV_AUTH_ACCOUNT', r.stdout)
+            args = (Path(temp) / 'args').read_text()
+        self.assertIn('--env CMUX_NEXT_IPHONE_APPROVE_FIRST=1 --env CMUX_DEV_AUTH_ACCOUNT=me@example.com /x/cmux DEV t.app', args)
+
+    def test_a_signed_out_running_mac_is_started_again_with_the_account(self):
+        # A copy an earlier run left signed out (started with no account) is quit and opened once more.
+        with tempfile.TemporaryDirectory() as temp:
+            r = bash(f'''source "{REVIEW}"; MAC_APP="{temp}/cmux DEV t.app"; MAC_SOCKET=/x
+PHONE_MODE=paired PERSONAL_ACCOUNT=me@example.com REPORT_MAC=built
+mac_open() {{ echo open >> "{temp}/calls"; touch "{temp}/fresh"; }}
+mac_quit_and_wait() {{ echo quit >> "{temp}/calls"; }}
+mac_py() {{
+  case "$1" in
+    wait-socket) true ;;
+    account) [ -e "{temp}/fresh" ] && echo me@example.com ;;
+    mac-id) echo mac-tagged ;;
+    space) echo dev:t ;;
+  esac
+}}
+mac_apply_backend() {{ :; }}
+mac_check_backend() {{ :; }}
+mac_start; echo "MAC=$MAC_DEVICE_ID REPORT=$REPORT_MAC"''')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            calls = (Path(temp) / 'calls').read_text().split()
+        self.assertEqual(calls, ['quit', 'open'])
+        self.assertIn('MAC=mac-tagged REPORT=built', r.stdout)
 
     def test_approve_first_starts_the_mac_with_its_auto_approve_off(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -2107,103 +2201,16 @@ main --tag t {' '.join(flags)}""")
         self.assertTrue(receipt.startswith('#if DEBUG'))
 
 
+class NoSharedTryAppTests(unittest.TestCase):
+    """try.sh, which put a shared untagged "cmux Dev" app on the phones, is gone (2026-12-08, Aziz): an agent
+    refused a local build used it instead of the task's tagged hand-off. The only iPhone dev build to hand over is
+    review.sh --tag. (cmux-next-ios-sim.sh's `try` mode goes in manaflow-ai/cmux-infra; its pin bump brings it.)"""
 
-TRY = ROOT / 'cmux-next-ios/scripts/try.sh'
+    def test_try_sh_is_gone(self):
+        self.assertFalse((ROOT / 'cmux-next-ios/scripts/try.sh').exists())
+        self.assertFalse((ROOT / '.github/workflows/cmux-next-ios-try-ahead.yml').exists())
 
 
-class TryScriptTests(unittest.TestCase):
-    """cmux-next-ios/scripts/try.sh: any PR, branch or commit on the phone as cmux Dev (dev.cmux.mobile.dev)."""
-
-    def test_try_mode_takes_no_arguments_and_tag_dev_is_reserved(self):
-        for args, want in ((['try', 'x'], 'try takes no further arguments'),
-                           (['handoff', 'tag=dev'], 'tag dev is the cmux Dev app'),
-                           (['shots', 'handoff=dev'], 'tag dev is the cmux Dev app')):
-            with self.subTest(args=args):
-                r = subprocess.run(['bash', str(SIM), *args], capture_output=True, text=True,
-                                   env=dict(os.environ, CMUX_CI_STEP_KEY='test'), timeout=30)
-                self.assertEqual(r.returncode, 2, r.stderr)
-                self.assertIn(want, r.stderr)
-
-    def test_try_mode_builds_the_dev_app_with_no_build_space(self):
-        text = SIM.read_text()
-        # The controller's shots form reaches it until the controller lists try.
-        self.assertIn('"${2:-}" == try=dev', text)
-        block = text[text.index('if [[ "$mode" == try ]]; then\n  # The cmux Dev app'):]
-        block = block[:block.index('\nfi\n')]
-        self.assertIn('"CMUX_MOBILE_TAG=.dev" "CMUX_MOBILE_DISPLAY_NAME=cmux Dev"', block)
-        # No dev tag: the person's real data, as the shared Demo build.
-        settings = [l for l in block.splitlines() if 'build_settings+=' in l]
-        self.assertEqual(len(settings), 1)
-        self.assertNotIn('CMUX_MOBILE_DEV_TAG', settings[0])
-        self.assertIn("-destination 'generic/platform=iOS'", block)
-        self.assertIn('CODE_SIGNING_ALLOWED=NO', block)
-        self.assertIn('CmuxMobileApp-Dev-device-unsigned.app.zip', block)
-
-    def test_resolves_a_commit_and_a_branch(self):
-        r = bash(f'CNX_TRY_HOME=/tmp/x "{TRY}" {SHA} --dry-run')
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(f'commit {SHA[:12]} on every connected iPhone as cmux Dev (dev.cmux.mobile.dev)', r.stdout)
-        r = bash(f'"{TRY}" --dry-run')
-        self.assertEqual(r.returncode, 2)
-        self.assertIn('name a PR, branch or commit', r.stderr)
-        r = bash(f'"{TRY}" {SHA} {SHA}')
-        self.assertEqual(r.returncode, 2)
-        self.assertIn('one target at a time', r.stderr)
-
-    def test_fleet_step_arguments(self):
-        for mode, scene in (('try', 'try=dev'), ('handoff', 'handoff=dev')):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
-                ci = Path(temp) / 'cmux-ci'
-                ci.write_text('#!/bin/sh\n[ "$1" = run ] && echo "$@" > "%s/args"\n'
-                              'echo "cmux-ci: step 0123456789abcdef01234567 (simulator, key k)" >&2\n' % temp)
-                ci.chmod(0o755)
-                r = bash(f'''source "{TRY}"; SHA={SHA} STATE="{temp}" TRY_LABEL=x CMUX_CI="{ci}"; try_fleet {mode}; echo rc=$?''',
-                         {'CMUX_CI': str(ci)})
-                self.assertIn('rc=0', r.stdout, r.stderr)
-                args = (Path(temp) / 'args').read_text().split()
-                self.assertEqual(args[:7], ['run', '--class', 'simulator', '--script', 'scripts/ci/cmux-next-ios-sim.sh',
-                                            '--ref', SHA])
-                self.assertEqual(args[args.index('shots') + 2], scene)
-                self.assertIn(f'cnx-ios-try-{mode}-{SHA[:12]}', args)
-                self.assertIn('--no-supersede', args)
-                # No session: cmux Dev keeps the person's own sign-in; nothing is sealed to the worker.
-                self.assertNotIn('--sign-in', args)
-                self.assertNotIn('--urgent', args)
-
-    def test_urgent_puts_the_step_first_with_a_reason(self):
-        with tempfile.TemporaryDirectory() as temp:
-            ci = Path(temp) / 'cmux-ci'
-            ci.write_text('#!/bin/sh\n[ "$1" = run ] && for a in "$@"; do echo "$a"; done > "%s/args"\n' % temp)
-            ci.chmod(0o755)
-            bash(f'source "{TRY}"; SHA={SHA} STATE="{temp}" TRY_LABEL="PR #1" TRY_URGENT=1 CMUX_CI="{ci}"; try_fleet try',
-                 {'CMUX_CI': str(ci)})
-            args = (Path(temp) / 'args').read_text().splitlines()
-            self.assertIn('--urgent', args)
-            self.assertIn('PR #1', args[args.index('--reason') + 1])
-
-    def test_a_script_without_the_try_mode_builds_through_handoff(self):
-        with tempfile.TemporaryDirectory() as temp:
-            gh = Path(temp) / 'gh'
-            gh.write_text('#!/bin/sh\necho "case \\"$mode\\" in build|handoff) ;; esac"\n')
-            gh.chmod(0o755)
-            r = bash(f'source "{TRY}"; SHA={"b" * 40} REPO_ROOT="{temp}"; try_script_mode',
-                     {'PATH': f'{temp}:{os.environ["PATH"]}'})
-            self.assertEqual(r.stdout.strip(), 'handoff', r.stderr)
-            gh.write_text('#!/bin/sh\necho "try=dev"\n')
-            r = bash(f'source "{TRY}"; SHA={"b" * 40} REPO_ROOT="{temp}"; try_script_mode',
-                     {'PATH': f'{temp}:{os.environ["PATH"]}'})
-            self.assertEqual(r.stdout.strip(), 'try', r.stderr)
-
-    def test_status_reads_the_history(self):
-        with tempfile.TemporaryDirectory() as temp:
-            rows = [{'at': '2026-11-21T12:00:00Z', 'result': 'ok', 'sha': SHA, 'target': 'PR #1', 'how': h,
-                     'total_s': t, 'build_s': b, 'phones': 1}
-                    for h, t, b in (('cached on this Mac (fleet)', 40, 1), ('fleet step s (try mode)', 600, 560))]
-            Path(temp, 'history.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
-            r = bash(f'CNX_TRY_HOME="{temp}" "{TRY}" status')
-            self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn('built ahead or cached: n=1 p50=40 s', r.stdout)
-            self.assertIn('cold (fleet build): n=1 p50=600 s', r.stdout)
 
 if __name__ == '__main__':
     unittest.main()

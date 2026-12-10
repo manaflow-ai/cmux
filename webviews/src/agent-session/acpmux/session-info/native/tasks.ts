@@ -19,12 +19,14 @@ import {
   sendLabel,
   serverUrl,
   splitCommands,
+  stopId,
   type BackgroundCommand,
   type SessionInfoProcess,
 } from "../processes";
 import { COMMAND_STATE } from "../tasksSectionModel";
 import { scheduledTrailing, splitScheduled, type ScheduledEntry } from "../scheduled";
 import { TASK_ICONS } from "../taskIcons";
+import { orderedCountWords } from "../subagentsSectionModel";
 import { compactTokens } from "../../conversation/compactionNoteModel";
 import type { NativeInfoActions, NativeInfoButton, NativeInfoRow, NativeInfoSection, NativeInfoTone } from "./model";
 import { nativeExternalUrl } from "./links";
@@ -132,7 +134,7 @@ export function tasksSection(
           symbol: "link",
           action: actions.add(`tasks.openUrl:${server.id}:${url}`, () => openUrl(url)),
         });
-    if (input.onStopProcess)
+    if (input.onStopProcess && server.stoppable !== false)
       buttons.push(stop(server.id, server.command, input.onStopProcess, `tasks.stop:${server.id}`));
     rows.push({
       id: `server:${server.id}`,
@@ -154,6 +156,7 @@ export function tasksSection(
         ? undefined
         : "sessionInfo.tasks.noTerminal.remote";
     const onStop = input.onStopProcess;
+    const stopping = stopId(item);
     return {
       id: `command:${key}`,
       symbol: TASK_ICONS.command.native,
@@ -168,8 +171,8 @@ export function tasksSection(
           }
         : {}),
       help: why ? t(why) : item.command,
-      ...(item.state === "running" && item.processId && onStop
-        ? { buttons: [stop(item.processId, item.command, onStop, `tasks.stop:${item.processId}`)] }
+      ...(item.state === "running" && stopping && onStop
+        ? { buttons: [stop(stopping, item.command, onStop, `tasks.stop:${stopping}`)] }
         : {}),
     };
   };
@@ -244,7 +247,7 @@ export function tasksSection(
     id: "tasks",
     group: "running",
     title: t("summary.backgroundTasks"),
-    // The number of what runs, no word (as the page's head and Also here's count).
+    // The number of what runs, no word (as the page's head).
     ...(runningCount > 0 ? { meta: String(runningCount), metaTone: "running" as const } : {}),
     open: input.open,
     foldable: true,
@@ -299,12 +302,10 @@ export function useNativeWorkflowPhases(workflows: readonly WorkflowSummary[]) {
 
 const workflowCounts = (t: Translate, agents: readonly WorkflowAgent[]) => {
   const counts = tally(agents);
-  return [
-    counts.running > 0 && t("summary.subagents.running", { n: counts.running }),
-    counts.queued > 0 && t("workflow.queued", { n: counts.queued }),
-    counts.done > 0 && t("summary.subagents.done", { n: counts.done }),
-    counts.failed > 0 && t("summary.subagents.failed", { n: counts.failed }),
-  ].filter((part): part is string => typeof part === "string");
+  return orderedCountWords(
+    { failed: counts.failed, running: counts.running, queued: counts.queued, done: counts.done },
+    t,
+  );
 };
 
 const workflowStateWord = (t: Translate, state: WorkflowAgent["state"]): string => {

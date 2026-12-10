@@ -1,7 +1,7 @@
 // Another agent's message waiting in the queue (a `QUEUED_MESSAGE` row, queuedMessages.ts): its
 // received line, as it reads once delivered, in the one group of messages that wait
-// (PendingMessagesCard.tsx), with no "Read after this turn" (Leo, 2026-10-29: "why the fuck do you
-// guys keep doing this fucking bullshit with the red after this turn?"). Its actions are a message's,
+// (PendingMessagesCard.tsx), with no "Read after this turn" (Leo, 2026-10-29: "why do you
+// guys keep doing this nonsense with the red after this turn?"). Its actions are a message's,
 // never the person's queue row's (Leo, 2026-10-29: "WHY AM I SEEING TURN OFF QUEUING ON AGENT
 // MESSAGES????"): ⋯ with Send now (into the running turn, `send_now`,
 // once) and Dismiss (the agent never gets it), in one group as on a delivered message's line. No
@@ -20,11 +20,11 @@ import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { Face } from "../multiplayer/Faces";
 import type { Participant } from "../multiplayer/participants";
 import { PromptMarksSession } from "../threadMinimap/promptMarks";
-import { Check, ChevronRight, Close } from "./icons";
+import { ChevronRight, Check, Close } from "./icons";
 import { IncomingMessageLine } from "./IncomingMessageCard";
-import "./cardFit.css";
 
-import { messageOpened, setMessageOpened } from "./incomingOpened";
+import { useDisclosure } from "./useDisclosure";
+import "./cardFit.css";
 import { messagePreview, type IncomingMessage } from "./incomingMessage";
 import { MessageFooterRow } from "./MessageActions";
 import { TurnActionsContext } from "./turnActions";
@@ -293,12 +293,8 @@ function PersonMessageCard({ row, act }: { row: AcpmuxRow; act?: QueuedMessageAc
 function DeclinedLine({ row, person }: { row: AcpmuxRow; person?: Participant }) {
   const t = useT();
   const session = useContext(PromptMarksSession);
-  const [open, setOpen] = useState(() => messageOpened(session, row.id));
+  const { open, toggle } = useDisclosure({ message: row.id, sessionId: session });
   const text = row.text ?? "";
-  const toggle = () => {
-    setMessageOpened(session, row.id, !open);
-    setOpen(!open);
-  };
   return (
     <div className="cv-incoming cv-declined" data-declined-message={row.queuedMessage?.promptId}>
       <button type="button" className="cv-declined__line" aria-expanded={open} onClick={toggle}>

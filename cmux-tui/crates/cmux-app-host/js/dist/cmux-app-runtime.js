@@ -235,7 +235,7 @@
       this.name = "CmuxError";
     }
   }
-  var HOST_OPS = new Set(["action.run", "action.list", "app.storage.get", "app.storage.set", "app.storage.delete", "app.storage.keys", "app.settings.set", "net.fetch", "integration.request", "clipboard.write", "toast.show"]);
+  var HOST_OPS = new Set(["action.run", "action.list", "app.storage.get", "app.storage.set", "app.storage.delete", "app.storage.keys", "app.settings.set", "net.fetch", "integration.request", "clipboard.write", "toast.show", "app.pane.open", "app.pane.close", "app.view.state"]);
   var state = {
     native: null,
     nextCallback: 1,
@@ -374,6 +374,72 @@
       return;
     fn(json ? JSON.parse(json) : null);
   }
+  function streamWith(name, params, onItem, options, invocationGesture) {
+    if (state.knownOps && !state.knownOps.has(name)) {
+      return Promise.reject(new CmuxError("operation.unsupported", `${name} is not an operation of this cmux version`, { op: name }));
+    }
+    if (state.allowedOps && !state.allowedOps.has(name)) {
+      return Promise.reject(new CmuxError("scope.missing", `this app cannot call ${name}`, { op: name }));
+    }
+    const host = native();
+    if (!host.openStream)
+      return Promise.reject(new CmuxError("operation.unsupported", "this cmux cannot open streams for apps", { op: name }));
+    const { signal, ...rest } = options ?? {};
+    const gesture = invocationGesture ?? (typeof rest.gesture === "string" ? rest.gesture : undefined) ?? state.gesture ?? undefined;
+    delete rest.gesture;
+    if (gesture)
+      rest.gesture = gesture;
+    if (signal?.aborted)
+      return Promise.reject(aborted());
+    let settle = () => {};
+    const ended = new Promise((resolve) => settle = resolve);
+    let open = true;
+    const finish = (end) => {
+      if (!open)
+        return;
+      open = false;
+      state.subscriptions.delete(subId);
+      signal?.removeEventListener("abort", onAbort);
+      settle(end);
+    };
+    const cbId = state.nextCallback++;
+    const subId = host.openStream(name, JSON.stringify(params ?? {}), JSON.stringify(rest), cbId);
+    state.subscriptions.set(subId, (body) => {
+      const b = body ?? {};
+      if ("item" in b)
+        onItem(b.item);
+      else if (b.end)
+        finish(b.end);
+    });
+    const close = () => {
+      if (!open)
+        return;
+      finish({ reason: "canceled" });
+      state.native?.unsubscribe(subId);
+    };
+    let rejectOpen = () => {};
+    function onAbort() {
+      close();
+      if (state.pending.delete(cbId))
+        rejectOpen(aborted());
+    }
+    onCleanup(close);
+    return new Promise((resolve, reject) => {
+      rejectOpen = reject;
+      state.pending.set(cbId, {
+        resolve: (r) => resolve({ value: r.value, ended, close }),
+        reject: (e) => {
+          if (!open)
+            return resolve({ value: undefined, ended, close });
+          const error = e instanceof CmuxError ? { code: e.code, message: e.message } : { code: "operation.failed", message: String(e) };
+          finish({ reason: "error", error });
+          state.native?.unsubscribe(subId);
+          reject(e);
+        }
+      });
+      signal?.addEventListener("abort", onAbort);
+    });
+  }
   function live(op, params = {}, options = {}) {
     const name = typeof op === "string" ? op : op.opName;
     const family = name.slice(0, name.lastIndexOf("."));
@@ -439,6 +505,62 @@
     hover: "hover",
     selected: "selected"
   });
+  var kept = {
+    seed: {},
+    values: Object.create(null),
+    signals: new Map,
+    dirty: false
+  };
+  function seedKeptState(values) {
+    const seed = values && typeof values === "object" && !Array.isArray(values) ? values : {};
+    kept.seed = { ...seed };
+    kept.values = { ...kept.values, ...seed };
+    let restored = false;
+    for (const [name, entry] of kept.signals) {
+      if (Object.prototype.hasOwnProperty.call(seed, name)) {
+        entry.set(seed[name]);
+        restored = true;
+      }
+    }
+    if (restored)
+      kept.dirty = true;
+  }
+  onAfterFlush(() => {
+    if (!kept.dirty)
+      return;
+    kept.dirty = false;
+    const keep = state.native?.keepState;
+    if (!keep)
+      return;
+    let json;
+    try {
+      json = JSON.stringify(kept.values);
+    } catch (e) {
+      log("warn", `cmux.state: the values are not JSON (${e instanceof Error ? e.message : String(e)}); not kept`);
+      return;
+    }
+    keep.call(state.native, json);
+  });
+  function keptState(key, initial) {
+    const name = String(key);
+    const have = kept.signals.get(name);
+    if (have)
+      return have.pair;
+    const start = Object.prototype.hasOwnProperty.call(kept.seed, name) ? kept.seed[name] : initial;
+    const [read, write] = signal(start);
+    const keep = (next) => {
+      write(next);
+      const value = read.peek();
+      if (Object.prototype.hasOwnProperty.call(kept.values, name) && Object.is(kept.values[name], value))
+        return;
+      Object.defineProperty(kept.values, name, { value, writable: true, enumerable: true, configurable: true });
+      kept.dirty = true;
+      batch(() => {});
+    };
+    const pair = [read, keep];
+    kept.signals.set(name, { pair, set: write });
+    return pair;
+  }
   var sharedMembers = {};
   function createCmux(gesture) {
     const g = (name, params, options) => callWith(name, params ?? {}, options, gesture());
@@ -449,7 +571,7 @@
       return { status: r.status, ok: r.status >= 200 && r.status < 300, headers: r.headers ?? {}, text: () => body, json: () => JSON.parse(body) };
     };
     const opFunction = (name) => {
-      const fn = (params, options) => c(name, params, options);
+      const fn = (params, second, third) => typeof second === "function" ? streamWith(name, params ?? {}, second, third, gesture()) : c(name, params, second);
       return Object.assign(fn, { opName: name, raw: (params, options) => g(name, params, options) });
     };
     const familyProxy = (prefix) => new Proxy(Object.create(null), {
@@ -471,6 +593,7 @@
     const builtins = {
       call: c,
       callRaw: g,
+      stream: (name, params, onItem, options) => streamWith(name, params ?? {}, onItem, options, gesture()),
       live,
       log: (...parts) => log("info", ...parts),
       CmuxError,
@@ -488,6 +611,7 @@
       }),
       timer: { after: (ms, fn) => setTimer(ms, false, fn), every: (ms, fn) => setTimer(ms, true, fn), clear: clearTimer },
       time: { zone: timeZone },
+      state: keptState,
       app: {
         get id() {
           return state.app.id;
@@ -504,7 +628,22 @@
         settings: Object.assign(() => state.settings[0](), {
           set: (values) => c("app.settings.set", { values })
         }),
-        context: () => state.context ?? {}
+        context: () => state.context ?? {},
+        openPane: async (args = {}, options = {}) => {
+          const waiting = c("app.pane.open", { args });
+          try {
+            await c("action.run", { id: "app.open", args: { app: state.app.id } }, options);
+          } catch (e) {
+            await c("app.pane.close", {}).catch(() => {
+              return;
+            });
+            await waiting.catch(() => {
+              return;
+            });
+            throw e;
+          }
+          return waiting;
+        }
       },
       theme,
       toast: (options) => {
@@ -771,6 +910,9 @@
     onTap(fn) {
       this.handlers.tap = fn;
       return this;
+    }
+    opens(target) {
+      return this.set("opens", target);
     }
     contextMenu(items) {
       this.menu = items;
@@ -1628,22 +1770,27 @@
           const r = await call("integration.request", { provider: "github", method: "GET", path: `/search/issues?q=${encodeURIComponent(query(role, "@me"))}&per_page=${limit}` });
           return r?.items ?? [];
         } catch (e) {
+          if (!NO_GATEWAY.has(codeOf(e)))
+            throw e;
           viaGateway = false;
           gatewayError = e;
         }
       }
-      if (!login) {
-        if (gatewayError instanceof CmuxError && gatewayError.retryable)
-          throw gatewayError;
-        const code = codeOf(gatewayError);
-        throw new CmuxError(code === "scope.missing" ? "scope.missing" : "integration.unavailable", "Connect GitHub, or set a GitHub login for the public search.", { signal: "github.pulls", gateway: code }, code !== "scope.missing");
+      if (!login || isSandboxed(gatewayError))
+        throw refusal("github.pulls", gatewayError);
+      let r;
+      try {
+        r = await call("net.fetch", {
+          url: `https://api.github.com/search/issues?q=${encodeURIComponent(query(role, login))}&per_page=${limit}`,
+          method: "GET",
+          headers: { Accept: "application/vnd.github+json" },
+          body: null
+        });
+      } catch (e) {
+        if (e instanceof CmuxError && e.code === "scope.missing")
+          throw refusal("github.pulls", gatewayError, e);
+        throw e;
       }
-      const r = await call("net.fetch", {
-        url: `https://api.github.com/search/issues?q=${encodeURIComponent(query(role, login))}&per_page=${limit}`,
-        method: "GET",
-        headers: { Accept: "application/vnd.github+json" },
-        body: null
-      });
       if (r.status < 200 || r.status >= 300)
         throw publicFailure(r.status);
       return JSON.parse(r.body || "{}").items ?? [];
@@ -1677,23 +1824,31 @@
   var PUBLIC_DETAIL_AGE_MS = 900000;
   var PUBLIC_ROWS = 5;
   var NO_GATEWAY = new Set(["integration.unavailable", "integration.not_connected", "scope.missing", "operation.unsupported", "op.unknown", "method.not_found"]);
-  var SANDBOXED = "This extension runs sandboxed, with no network. To let it read GitHub, turn off Run sandboxed in the App Store: Installed, Permissions.";
   function isSandboxed(e) {
     return e instanceof CmuxError && e.code === "scope.missing" && /sandboxed/i.test(e.message);
   }
+  function isPreview(e) {
+    return e instanceof CmuxError && e.code === "scope.missing" && /preview/i.test(e.message);
+  }
+  var GITHUB_SANDBOXED = "Runs sandboxed: turn off Run sandboxed in App Store > Installed.";
+  var GITHUB_PREVIEW = "Install this app to read GitHub.";
+  var GITHUB_SIGN_IN = "Sign in to GitHub: run gh auth login.";
+  function refusal(signalName, gatewayError, netError) {
+    if (gatewayError instanceof CmuxError && gatewayError.retryable)
+      return gatewayError;
+    const sandboxed = isSandboxed(gatewayError) || isSandboxed(netError);
+    const code = codeOf(gatewayError);
+    const message = sandboxed ? GITHUB_SANDBOXED : isPreview(gatewayError) ? GITHUB_PREVIEW : GITHUB_SIGN_IN;
+    return new CmuxError(code === "scope.missing" ? "scope.missing" : "integration.unavailable", message, { signal: signalName, gateway: code, sandboxed }, !sandboxed && code !== "scope.missing");
+  }
   function publicFailure(status) {
     const limited = status === 403 || status === 429;
-    return new CmuxError("upstream.failed", limited ? "GitHub's public API limit for this network is used up; it resets within the hour. Sign in to GitHub (gh auth login) to read without it." : `GitHub answered ${status}`, { status, ...limited ? { limit: "public" } : {} }, limited || status >= 500);
+    return new CmuxError("upstream.failed", limited ? "GitHub's public limit is used up: Sign in to GitHub (gh auth login), or wait an hour." : `GitHub answered ${status}.`, { status, ...limited ? { limit: "public" } : {} }, limited || status >= 500);
   }
   function githubGetter(call, signalName) {
     let viaGateway = true;
     let gatewayError = null;
-    const refused = (netError) => {
-      if (gatewayError instanceof CmuxError && gatewayError.retryable)
-        return gatewayError;
-      const code = codeOf(gatewayError);
-      return new CmuxError(code === "scope.missing" ? "scope.missing" : "integration.unavailable", isSandboxed(gatewayError) || isSandboxed(netError) ? SANDBOXED : "Sign in to GitHub (gh auth login), or set a GitHub login for public repositories.", { signal: signalName, gateway: code, sandboxed: isSandboxed(gatewayError) || isSandboxed(netError) }, code !== "scope.missing");
-    };
+    const refused = (netError) => refusal(signalName, gatewayError, netError);
     const get = async (path) => {
       if (viaGateway) {
         try {
@@ -3176,7 +3331,7 @@
   };
   var g = globalThis;
   var widgetClocks = new Map;
-  var RUNTIME_VERSION = "1.4.0";
+  var RUNTIME_VERSION = "1.6.0";
   var exportsOf2 = () => g.__cmuxAppExports ?? {};
   var describe2 = (e) => e instanceof Error ? `${e.name === "Error" ? "" : `${e.name}: `}${e.message}` : String(e);
   function entry(name, fn, fallback) {
@@ -3202,6 +3357,46 @@
       return;
     }
   }
+  function keepState(mountId, ctx) {
+    const given = ctx.state && typeof ctx.state === "object" && !Array.isArray(ctx.state) ? ctx.state : {};
+    ctx.state = given;
+    const kept = { ...given };
+    const signals = new Map;
+    let queued = false;
+    const send = () => {
+      queued = false;
+      let json;
+      try {
+        json = JSON.stringify(kept);
+      } catch (e) {
+        log("warn", `ctx.keep: the state is not JSON: ${describe2(e)}`);
+        return;
+      }
+      call("app.view.state", { mount: mountId, state: JSON.parse(json) }).catch((e) => log("warn", `ctx.keep: ${describe2(e)}`));
+    };
+    ctx.keep = (name, initial) => {
+      if (typeof name !== "string" || !name)
+        throw new TypeError("ctx.keep needs a name");
+      const existing = signals.get(name);
+      if (existing)
+        return existing;
+      const [read, write] = signal(name in given ? given[name] : initial);
+      const keep = (next) => {
+        write(next);
+        const value = read.peek();
+        if (Object.is(kept[name], value))
+          return;
+        kept[name] = value;
+        if (!queued) {
+          queued = true;
+          Promise.resolve().then(send);
+        }
+      };
+      const pair = [read, keep];
+      signals.set(name, pair);
+      return pair;
+    };
+  }
   function install() {
     const native = g.__cmuxAppNative;
     if (native)
@@ -3226,6 +3421,7 @@
       state.locale = init.locale ?? "en";
       state.strings = init.strings ?? {};
       setPaletteScopes(init.paletteScopes);
+      seedKeptState(init.state);
       state.settings[1](init.settings ?? {});
       return "";
     }, "init failed");
@@ -3243,9 +3439,20 @@
             widgetClocks.set(mountId, setNow);
             ctx.now = now;
           }
+          const opened = [];
+          if (ctx && typeof ctx === "object" && "args" in ctx) {
+            ctx.close = (result) => call("app.pane.close", { mount: mountId, result: result ?? null });
+            ctx.onOpen = (fn) => void opened.push(fn);
+            ctx.onClose = (fn) => onCleanup(fn);
+          }
+          if (ctx && typeof ctx === "object")
+            keepState(mountId, ctx);
           state.context = ctx;
           state.mount = mountId;
           mount(mountId, () => render(ctx), ctx);
+          if (ctx?.args != null)
+            for (const fn of opened)
+              fn(ctx.args);
           state.context = null;
           state.mount = null;
         });

@@ -18,6 +18,10 @@
       "appearance.background": "domain:backdrop_selection",
       "appearance.backgroundLight": "domain:backdrop_picture",
       "appearance.backgroundDark": "domain:backdrop_picture",
+      "appearance.sidebarHeader.dark": "domain:backdrop_picture",
+      "appearance.sidebarHeader.light": "domain:backdrop_picture",
+      "appearance.paneArt.dark": "domain:backdrop_pictures",
+      "appearance.paneArt.light": "domain:backdrop_pictures",
       "appearance.backgroundSchedule": "domain:backdrop_schedule",
       "appearance.backgroundLocation": "domain:backdrop_location",
       "appearance.backgroundMemory": "domain:backdrop_memory",
@@ -65,9 +69,6 @@
     "browser.hibernation": [
       "moderate"
     ],
-    "browser.links.cmdClick": [
-      "backgroundTab"
-    ],
     "browser.omnibar.glass": [
       "transparent"
     ],
@@ -86,9 +87,6 @@
     "layout.newColumnWidth": [
       "matchCurrent"
     ],
-    "notifications.attention.moveToTop": [
-      true
-    ],
     "notifications.attention.style": [
       "blink"
     ],
@@ -97,7 +95,6 @@
       "click"
     ],
     "sidebar.hoverCards.delay": [
-      1300,
       250
     ],
     "sidebar.hoverCards.groups.delay": [
@@ -136,9 +133,6 @@
     ],
     "workspaces.autoArchive.style": [
       "suggest"
-    ],
-    "workspaces.newPlacement": [
-      "top"
     ]
   }
 }

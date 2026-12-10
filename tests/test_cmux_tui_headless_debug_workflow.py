@@ -23,6 +23,10 @@ def load(name: str) -> dict:
     return yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))
 
 
+R2_RESTORE = "Restore the cargo build from R2"
+R2_SAVE = "Save the cargo build to R2"
+
+
 def step(job: dict, name: str) -> dict:
     for item in job["steps"]:
         if item.get("name") == name:
@@ -80,13 +84,15 @@ class HeadlessDebugDaemon(unittest.TestCase):
     def test_a_pull_request_builds_incrementally_from_the_feat_target_dir(self) -> None:
         # The exact-binary key names the whole cmux-tui tree, so a pull request that
         # changes cmux-tui never hits it and compiled the workspace and Ghostty cold
-        # (about 309 s of the 7 min job). feat-cmux-next keeps the target dir under one
-        # shared key; conformance restores it read-only and rebuilds only what changed.
+        # (about 309 s of the 7 min job). feat-cmux-next keeps the target dir in R2
+        # (.github/actions/cargo-build-r2, not the 10 GB GitHub cache that evicted it within
+        # ~35 min on 2026-11-28); conformance restores it and rebuilds only what changed.
         def target_cache(job: dict) -> dict:
             names = [s.get("name") for s in job["steps"]]
-            cache = step(job, "Cache the cmux-tui target dir")
-            self.assertTrue(str(cache.get("uses", "")).startswith("Swatinem/rust-cache@"))
-            self.assertLess(names.index("Cache the cmux-tui target dir"), names.index("Build exact headless cmux-tui"))
+            cache = step(job, R2_RESTORE)
+            self.assertEqual(cache.get("uses"), "./.github/actions/cargo-build-r2")
+            self.assertIs(cache.get("continue-on-error"), True)
+            self.assertLess(names.index(R2_RESTORE), names.index("Build exact headless cmux-tui"))
             # #46962: conformance gates its build steps on a green result for the same
             # input tree as well, so its condition wraps the producer's.
             self.assertIn(
@@ -99,13 +105,14 @@ class HeadlessDebugDaemon(unittest.TestCase):
             return cache["with"]
 
         produced, consumed = target_cache(self.producer), target_cache(self.consumer)
-        for field in ("workspaces", "shared-key", "cache-workspace-crates"):
-            self.assertEqual(produced[field], consumed[field], field)
-        self.assertEqual(produced["workspaces"], "cmux-tui -> target")
-        self.assertEqual(str(produced["cache-workspace-crates"]).lower(), "true")
-        self.assertNotIn("save-if", produced)
-        # Pull request caches stay read-only, like the exact binary's.
-        self.assertIs(consumed["save-if"], False)
+        self.assertEqual((produced["mode"], consumed["mode"]), ("restore", "restore"))
+        self.assertEqual(produced["name"], consumed["name"])
+        # Only the producer's feat-cmux-next push saves; a pull request never writes it.
+        save = step(self.producer, R2_SAVE)
+        self.assertEqual((save["with"]["mode"], save["with"]["name"]), ("save", produced["name"]))
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'", save["if"])
+        self.assertIn("next-cache-writer", self.producer["environment"])
+        self.assertNotIn(R2_SAVE, [s.get("name") for s in self.consumer["steps"]])
 
     def test_only_feat_cmux_next_pushes_and_dispatches_save_it(self) -> None:
         triggers = self.producer_doc[True]  # YAML 1.1 reads `on` as true.

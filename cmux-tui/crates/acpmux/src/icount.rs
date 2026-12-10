@@ -37,14 +37,65 @@ pub fn mcp_connect() -> usize {
     bytes
 }
 
+/// A hub of `n` live idle chats as a daemon holds them after a restart, in a git checkout (this
+/// crate's own dir), for [`SessionList::list`]. Its runtime is entered while it lives, so the
+/// hub's own tasks have one; setup is outside the measured run.
+pub struct SessionList {
+    hub: Arc<crate::hub::Hub>,
+    _guard: tokio::runtime::EnterGuard<'static>,
+}
+
+impl SessionList {
+    pub fn new(n: usize) -> Result<Self, String> {
+        let runtime: &'static tokio::runtime::Runtime = Box::leak(Box::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| format!("icount runtime: {e}"))?,
+        ));
+        let guard = runtime.enter();
+        let store = crate::store::MemoryStore::default();
+        for i in 0..n {
+            let meta = serde_json::from_value(serde_json::json!({
+                "schema": crate::store::META_SCHEMA, "id": format!("icount-{i:03}"),
+                "name": format!("icount-{i:03}"), "harness": "claude", "family": "claude",
+                "agentSessionId": format!("chat-{i:03}"), "cwd": env!("CARGO_MANIFEST_DIR"),
+                "status": "idle", "createdAt": 1, "updatedAt": i + 1,
+                "preview": "A short reply the agent wrote at the end of its last turn",
+            }))
+            .map_err(|e| format!("icount meta: {e}"))?;
+            crate::store::Store::save(&store, &meta).map_err(|e| format!("icount save: {e}"))?;
+        }
+        let hub = crate::hub::Hub::new(crate::config::Config::default(), Box::new(store));
+        Ok(Self { hub, _guard: guard })
+    }
+
+    /// One whole-list read with tools (`session/list` with no `limit`), as the app's and each
+    /// chat's `acpmux ls` reads ask it: every live row's inputs gathered and its text built or
+    /// taken from the row cache. Returns the reply's bytes.
+    pub fn list(&self) -> usize {
+        self.hub
+            .session_list_text_in(
+                &serde_json::json!({}),
+                true,
+                crate::hub::page_replies::Reach::ALL,
+                usize::MAX,
+            )
+            .map_or(0, |text| text.len())
+    }
+}
+
 const INITIALIZE: &[u8] = br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"roots":{"listChanged":true}},"clientInfo":{"name":"claude-code","version":"2.1.0"}}}"#;
 const TOOLS_LIST: &[u8] = br#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn every_server_answers_its_connect() {
-        // Five servers, two answers each, each well past an empty reply.
-        assert!(super::mcp_connect() > 5 * 2 * 100);
-    }
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "icount_tests.rs"]
+mod tests;
+
+/// A harness's stderr cleaned line by line as `StderrTail` takes it (`cli/harness.rs`): each
+/// line through one [`crate::stderr::StderrStream`]. Returns the kept bytes, so nothing is
+/// optimized out. Used by `benches/stderr_clean.rs`.
+pub fn stderr_clean_stream(lines: &[&str]) -> usize {
+    let mut stream = crate::stderr::StderrStream::default();
+    lines.iter().map(|line| stream.clean_line(line).len()).sum()
 }

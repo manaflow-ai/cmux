@@ -24,7 +24,7 @@ enum IncognitoCloseConfirmation {
         var programs: Set<String> = []
         for id in windowIDs.flatMap({ registry.window($0)?.workspaceIDs ?? [] }) {
             guard let (workspace, daemon) = services.machines.workspace(id: id) else { continue }
-            programs.formUnion(await DestructiveConfirmation.runningPrograms(in: workspace, on: daemon))
+            programs.formUnion(await daemon.runningProgramNames(in: workspace))
         }
         return programs.sorted()
     }

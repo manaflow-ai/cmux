@@ -26,7 +26,8 @@ def load(name, rel):
     return mod
 
 
-reader = load("fleet_compile_result", "scripts/ci/fleet_compile_result.py")
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import fleet_compile_result as reader  # noqa: E402
 parity = load("app_bundle_parity", "scripts/ci/app_bundle_parity.py")
 SHA = "a" * 40
 
@@ -39,19 +40,30 @@ class Workflow(unittest.TestCase):
         cls.mac = cls.jobs["cmux-scheme-compile"]
 
     def step(self, job, name):
-        return next(s for s in job["steps"] if s.get("name") == name)
+        # A compile step may end its name with its cache receipt: "Compile the cmux scheme (${{ ... }} DerivedData)".
+        return next(s for s in job["steps"] if s.get("name") == name or str(s.get("name") or "").startswith(name + " ("))
 
     def test_the_fleet_job_holds_no_mac(self):
-        self.assertEqual(self.fleet["runs-on"], "cmux-linux")
+        # A Linux build-fleet label, or the same label behind the Linux overflow switch (cmux#77009 shape):
+        # either way the job never takes a Mac.
+        self.assertIn(self.fleet["runs-on"], ("cmux-linux", "${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"))
         self.assertEqual(self.fleet["name"], "cmux app scheme compile (build fleet)")
         checkout = next(s for s in self.fleet["steps"] if s.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["sparse-checkout"].split(), ["scripts/ci", "scripts/cmux-next"])
         self.assertIs(checkout["with"]["persist-credentials"], False)
 
     def test_the_fleet_job_runs_where_the_mac_compile_does_minus_forks_and_dev_daily(self):
-        mac_if = self.mac["if"][len("${{ "):-len(" }}")]
+        # The Mac compile also waits on the web bundles it packs (#61532); the fleet compile reads no bundle.
+        web_bundles = "(needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && "
+        self.assertIn(web_bundles, self.mac["if"])
+        # A dev_daily run whose Release compile the build fleet answered skips the Mac job (#67751); the fleet job
+        # never runs on dev_daily (inputs.dev_daily != true below), so that term is the dev_daily part it leaves out.
+        dev_release = (" && !(inputs.dev_daily == true && contains(fromJSON('[\"pass\",\"fail\"]'), "
+                       "needs.dev-release-fleet.outputs.verdict))")
+        self.assertIn(dev_release, self.mac["if"])
+        mac_if = self.mac["if"][len("${{ "):-len(" }}")].replace(web_bundles, "", 1).replace(dev_release, "", 1)
         self.assertTrue(self.fleet["if"].endswith(mac_if + " }}"))
-        for part in ("inputs.dev_daily != true", "vars.CI_SCHEME_COMPILE_FLEET != '0'",
+        for part in ("inputs.dev_daily != true", "(vars.CI_SCHEME_COMPILE_FLEET || '1') != '0'",
                      "github.repository_owner == 'manaflow-ai'",
                      "github.event.pull_request.head.repo.full_name == github.repository"):
             self.assertIn(part, self.fleet["if"])
@@ -111,6 +123,22 @@ print({word!r})
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertNotIn("verdict=pass", out)
                 self.assertIn("title=fleet fallback", r.stdout)
+
+    def test_a_mac_compile_without_a_fleet_app_is_always_logged(self):
+        # The take step runs on every non-DEV-daily run, so a skipped or red fleet job still logs why the Mac compiles.
+        take = self.step(self.mac, "Take the app the build fleet built")
+        self.assertEqual(take["if"], "${{ inputs.dev_daily != true }}")
+        self.assertIn("needs.cmux-scheme-compile-fleet.result", take["env"]["FLEET_RESULT"])
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(out), "PARITY": "false",
+                   "CMUX_SCHEME_FLEET_JOB": "", "FLEET_RESULT": "skipped", "FLEET_VERDICT": "", "FLEET_SWITCH": "0"}
+            r = subprocess.run(["bash", str(ROOT / "scripts/cmux-next/scheme-fleet.sh"), "take"], env=env, cwd=tmp,
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(out.read_text(), "ok=false\n")
+            self.assertIn("title=fleet fallback", r.stdout)
+            self.assertIn("fleet job: skipped, verdict: none, CI_SCHEME_COMPILE_FLEET: 0", r.stdout)
 
 
 class Reader(unittest.TestCase):

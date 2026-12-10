@@ -18,6 +18,7 @@ struct AgentChatFindBar: View {
             TextField("Find in chat", text: $find.query)
                 .focused($focused)
                 .submitLabel(.search)
+                .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .onSubmit {
                     find.next()
@@ -59,11 +60,11 @@ struct AgentChatFindBar: View {
         .onAppear { focused = surface.findFieldFocused }
         .onChange(of: surface.findFieldFocused) { _, wanted in if wanted != focused { focused = wanted } }
         .onChange(of: focused) { _, now in surface.findFieldFocused = now }
-        .onChange(of: find.query) { find.search(store.turns) }
+        .onChange(of: find.query) { find.search(Array(store.shownTurns)) }
         .onChange(of: find.step) { surface.revealFindMatch() }
         // Output that arrives while the bar is up is searched too, streamed text included (a
         // chunk grows the last message in place); the current match stays.
-        .onChange(of: AgentChatFind.revision(of: store.turns)) { if !find.query.isEmpty { find.refresh(store.turns) } }
+        .onChange(of: AgentChatFind.revision(of: Array(store.shownTurns))) { if !find.query.isEmpty { find.refresh(Array(store.shownTurns)) } }
     }
 }
 

@@ -1,5 +1,5 @@
 /* This file is generated. Do not edit by hand. */
-/* cmux-tui mux protocol 12, IR e3be564a907b381713600261d9b705ccea89c5d327eb05c653ce132afdef0008. */
+/* cmux-tui mux protocol 12; the IR SHA-256 is SDK_IR_SHA256 in metadata.ts. */
 
 
 import type * as T from "./types.js";
@@ -289,6 +289,8 @@ export type ClientFocusResult = {
 /** Protocol v5; authority: control. */
 export interface ClosePaneRequest extends CmuxRequestBase {
   cmd: "close-pane";
+  /** Atomic post-close equalization policy applied in the same layout commit after capturing reopen history. */
+  "close_sizing"?: (T.CloseSizingPolicy) | null;
   "end_terminals"?: boolean;
   "pane": T.Id;
 }
@@ -322,6 +324,8 @@ export type CloseScreenGroupResult = T.JsonValue;
 /** Protocol v5; authority: control. */
 export interface CloseSurfaceRequest extends CmuxRequestBase {
   cmd: "close-surface";
+  /** Atomic post-close equalization policy applied in the same layout commit after capturing reopen history. */
+  "close_sizing"?: (T.CloseSizingPolicy) | null;
   "surface": T.Id;
 }
 export type CloseSurfaceResult = T.EmptyResult;
@@ -329,6 +333,8 @@ export type CloseSurfaceResult = T.EmptyResult;
 /** Protocol v12; authority: control. */
 export interface CloseTabGroupRequest extends CmuxRequestBase {
   cmd: "close-tab-group";
+  /** Atomic post-close equalization policy applied in the same layout commit after capturing reopen history. */
+  "close_sizing"?: (T.CloseSizingPolicy) | null;
   "end_terminals"?: boolean;
   "group": string;
 }
@@ -343,6 +349,8 @@ export type CloseTabGroupResult = {
 /** Protocol v12; authority: control. */
 export interface CloseTabsRequest extends CmuxRequestBase {
   cmd: "close-tabs";
+  /** Atomic post-close equalization policy applied in the same layout commit after capturing reopen history. */
+  "close_sizing"?: (T.CloseSizingPolicy) | null;
   "end_terminals"?: boolean;
   "expected_generation"?: (string) | null;
   "expected_revision"?: (bigint) | null;
@@ -1168,6 +1176,8 @@ export interface CreateWorkspaceRequest extends CmuxRequestBase {
   "key"?: (string) | null;
   "mutation_id"?: (string) | null;
   "name"?: (string) | null;
+  /** user: name is exactly what the caller asked for (agents chat new --name), pinned like a rename at name_revision 1 so no automatic name or chat title replaces it. Absent or auto: a starting name the automatic namer may replace. */
+  "name_source"?: (T.NameSource) | null;
   "origin"?: (string) | null;
 }
 export type CreateWorkspaceResult = T.WorkspaceMutationResult;
@@ -1456,6 +1466,7 @@ export type HomeInboxResult = {
 export interface IdentifyRequest extends CmuxRequestBase {
   cmd: "identify";
   "machine_metadata"?: boolean;
+  "restore_progress"?: boolean;
   "revisions"?: boolean;
 }
 
@@ -1594,8 +1605,17 @@ export interface ListWorkspacesRequest extends CmuxRequestBase {
   "known"?: (T.ListWorkspacesKnown) | null;
   "limit"?: (bigint) | null;
   "since"?: (T.ListWorkspacesSince) | null;
+  "snapshot"?: (T.ListWorkspacesSnapshot) | null;
 }
 export type ListWorkspacesResult = T.Tree;
+
+/** Protocol v12; authority: local-admin. */
+export interface LiveAutoRequest extends CmuxRequestBase {
+  cmd: "live-auto";
+  "op": string;
+  "worktree"?: (string) | null;
+}
+export type LiveAutoResult = T.JsonValue;
 
 /** Protocol v12; authority: control. */
 export interface MachineListeningTcpRequest extends CmuxRequestBase {
@@ -1741,6 +1761,8 @@ export interface MoveTabGroupToSplitRequest extends CmuxRequestBase {
   "group": string;
   "pane": T.PaneRef;
   "ratio"?: (number) | null;
+  /** Atomic split sizing policy applied in the same layout commit (even or halve). */
+  "sizing"?: (T.SplitSizingPolicy) | null;
   "transaction"?: (string) | null;
 }
 export type MoveTabGroupToSplitResult = T.TabGroupOutcome;
@@ -1778,8 +1800,11 @@ export interface MoveTabToSplitRequest extends CmuxRequestBase {
   "edge": string;
   "keep_focus"?: boolean;
   "pane": T.Id;
+  "pane_id"?: (string) | null;
   "ratio"?: (number) | null;
   "respawn"?: (T.SplitRespawn) | null;
+  /** Atomic split sizing policy applied in the same layout commit (even or halve). */
+  "sizing"?: (T.SplitSizingPolicy) | null;
   "surface": T.Id;
   "transaction"?: (string) | null;
 }
@@ -2038,6 +2063,14 @@ export interface NotifyRequest extends CmuxRequestBase {
 }
 
 /** Protocol v12; authority: local-admin. */
+export interface OfferLinkToPhoneRequest extends CmuxRequestBase {
+  cmd: "offer-link-to-phone";
+  "terminal_id": string;
+  "url": string;
+}
+export type OfferLinkToPhoneResult = T.PhoneLinkOfferResult;
+
+/** Protocol v12; authority: local-admin. */
 export interface PageCredentialRequest extends CmuxRequestBase {
   cmd: "page-credential";
   "page"?: (string) | null;
@@ -2111,6 +2144,12 @@ export interface ProcessInfoRequest extends CmuxRequestBase {
 }
 
 /** Protocol v12; authority: control. */
+export interface ProgramResumeRecordsRequest extends CmuxRequestBase {
+  cmd: "program-resume-records";
+  "terminal_id"?: (string) | null;
+}
+
+/** Protocol v12; authority: control. */
 export interface PutBlobRequest extends CmuxRequestBase {
   cmd: "put-blob";
   "data": string;
@@ -2180,6 +2219,17 @@ export interface ReattachViewRequest extends CmuxRequestBase {
   "counts"?: (boolean) | null;
   "surface": T.Id;
 }
+
+/** Protocol v12; authority: control. */
+export interface RecordNotificationDeliveryRequest extends CmuxRequestBase {
+  cmd: "record-notification-delivery";
+  /** shown or suppressed. */
+  "desktop": string;
+  "notification": bigint;
+  /** Why: viewed, typing, muted, quiet-hours, desktop-never, app-active, poster-no-banner, permission-denied, incognito, digest. */
+  "reason"?: (string) | null;
+}
+export type RecordNotificationDeliveryResult = T.JsonValue;
 
 /** Protocol v10; authority: local-admin. */
 export interface RegisterBrowserProviderRequest extends CmuxRequestBase {
@@ -2495,6 +2545,7 @@ export type SendKeyResult = T.EmptyResult;
 export interface ServerStatsRequest extends CmuxRequestBase {
   cmd: "server-stats";
   "include"?: (Array<string>) | null;
+  "restore_progress"?: boolean;
 }
 
 /** Protocol v12; authority: frontend. */
@@ -2597,6 +2648,8 @@ export interface SetHostSizePolicyRequest extends CmuxRequestBase {
 /** Protocol v12; authority: control. */
 export interface SetLayoutSizesRequest extends CmuxRequestBase {
   cmd: "set-layout-sizes";
+  /** Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced. */
+  "expected_layout_revision"?: (bigint) | null;
   "transaction": bigint;
   "values": Array<T.LayoutSizeValue>;
 }
@@ -2645,6 +2698,8 @@ export type SetRatioResult = T.EmptyResult;
 export interface SetRowHeightsRequest extends CmuxRequestBase {
   cmd: "set-row-heights";
   "column": T.Id;
+  /** Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced. */
+  "expected_layout_revision"?: (bigint) | null;
   "fit"?: boolean;
   "heights": Array<T.RowHeight>;
   "transaction"?: (bigint) | null;
@@ -2699,6 +2754,8 @@ export interface SetSizePolicyRequest extends CmuxRequestBase {
 /** Protocol v8; authority: control. */
 export interface SetSplitRatioRequest extends CmuxRequestBase {
   cmd: "set-split-ratio";
+  /** Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced. */
+  "expected_layout_revision"?: (bigint) | null;
   "ratio": number;
   "split": T.Id;
   "transaction"?: (bigint) | null;
@@ -2748,6 +2805,8 @@ export interface SetTerminalTailPinRequest extends CmuxRequestBase {
 /** Protocol v9; authority: control. */
 export interface SetViewportPaneWidthRequest extends CmuxRequestBase {
   cmd: "set-viewport-pane-width";
+  /** Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced. */
+  "expected_layout_revision"?: (bigint) | null;
   "pane": T.Id;
   "transaction"?: (bigint) | null;
   "width": number;
@@ -2768,6 +2827,7 @@ export interface SetWorkspaceMetadataRequest extends CmuxRequestBase {
   "expected_generation"?: (string) | null;
   "expected_revision"?: (bigint) | null;
   "icon"?: (string) | null;
+  "keep_awake"?: (boolean) | null;
   "key"?: (string) | null;
   "marked_unread"?: (boolean) | null;
   "mutation_id"?: (string) | null;
@@ -2810,6 +2870,7 @@ export interface ShutdownDaemonRequest extends CmuxRequestBase {
   "end_terminals"?: boolean;
   "force"?: boolean;
   "generation": string;
+  "hand_listener_to"?: (string) | null;
   "if_idle"?: boolean;
   "keep_layout"?: boolean;
   "pid": number;
@@ -2849,6 +2910,8 @@ export interface SplitRequest extends CmuxRequestBase {
   "pane_id"?: (string) | null;
   "rows"?: (number) | null;
   "shell_args"?: (Array<string>) | null;
+  /** Atomic split sizing policy applied in the same layout commit (even or halve). */
+  "sizing"?: (T.SplitSizingPolicy) | null;
   "split_id"?: (string) | null;
   "tab_id"?: (string) | null;
   "terminal_id"?: (string) | null;
@@ -3060,6 +3123,8 @@ export type UpdateBrowserProfileResult = T.JsonValue;
 /** Protocol v12; authority: control. */
 export interface UpdateFrontendBrowserTabRequest extends CmuxRequestBase {
   cmd: "update-frontend-browser-tab";
+  /** frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile. */
+  "engine"?: (string) | null;
   "favicon_url"?: (string) | null;
   "owner"?: (string) | null;
   /** Move the frontend browser tab to this browser profile; null clears its profile. */
@@ -3166,6 +3231,16 @@ export interface UrlOpenSubscribeRequest extends CmuxRequestBase {
   "terminal_ids": Array<string>;
 }
 export type UrlOpenSubscribeResult = T.GuestUrlSubscribeResult;
+
+/** Protocol v12; authority: local-admin. */
+export interface VaultEnvRequest extends CmuxRequestBase {
+  cmd: "vault-env";
+  "access_token": string;
+  "action": string;
+  "params": (T.JsonValue) | null;
+  "platform_origin": string;
+}
+export type VaultEnvResult = T.JsonValue;
 
 /** Protocol v5; authority: control. */
 export interface VtStateRequest extends CmuxRequestBase {
@@ -3351,6 +3426,7 @@ export type CmuxRequest =
   | ListTerminalsRequest
   | ListWorkspaceGroupsRequest
   | ListWorkspacesRequest
+  | LiveAutoRequest
   | MachineListeningTcpRequest
   | MachineUsageRequest
   | MarkWorkspacesProviderManagedRequest
@@ -3388,6 +3464,7 @@ export type CmuxRequest =
   | NewWorkspaceRequest
   | NoteSizeActivityRequest
   | NotifyRequest
+  | OfferLinkToPhoneRequest
   | PageCredentialRequest
   | PairingResponseRequest
   | PaneNeighborRequest
@@ -3397,6 +3474,7 @@ export type CmuxRequest =
   | PingRequest
   | ProcessCensusRequest
   | ProcessInfoRequest
+  | ProgramResumeRecordsRequest
   | PutBlobRequest
   | PutFrontendProjectionRequest
   | PutSessionRequest
@@ -3404,6 +3482,7 @@ export type CmuxRequest =
   | ReadScreenRequest
   | ReadScrollbackRequest
   | ReattachViewRequest
+  | RecordNotificationDeliveryRequest
   | RegisterBrowserProviderRequest
   | ReleaseAttachedViewSizeRequest
   | ReleaseSurfaceSizeRequest
@@ -3509,6 +3588,7 @@ export type CmuxRequest =
   | UrlOpenClaimRequest
   | UrlOpenResultRequest
   | UrlOpenSubscribeRequest
+  | VaultEnvRequest
   | VtStateRequest
   | WaitForRequest
   | WsListenRequest
@@ -4732,6 +4812,14 @@ export interface CmuxCommandDefinitionMap {
     capability: null;
     stream: null;
   };
+  "live-auto": {
+    request: LiveAutoRequest;
+    result: LiveAutoResult;
+    authority: "local-admin";
+    since: 12;
+    capability: "live-auto-v1";
+    stream: null;
+  };
   "machine-listening-tcp": {
     request: MachineListeningTcpRequest;
     result: T.MachineListeningTcpResult;
@@ -5028,6 +5116,14 @@ export interface CmuxCommandDefinitionMap {
     capability: null;
     stream: null;
   };
+  "offer-link-to-phone": {
+    request: OfferLinkToPhoneRequest;
+    result: OfferLinkToPhoneResult;
+    authority: "local-admin";
+    since: 12;
+    capability: null;
+    stream: null;
+  };
   "page-credential": {
     request: PageCredentialRequest;
     result: PageCredentialResult;
@@ -5100,6 +5196,14 @@ export interface CmuxCommandDefinitionMap {
     capability: null;
     stream: null;
   };
+  "program-resume-records": {
+    request: ProgramResumeRecordsRequest;
+    result: T.ProgramResumeRecordsResult;
+    authority: "control";
+    since: 12;
+    capability: null;
+    stream: null;
+  };
   "put-blob": {
     request: PutBlobRequest;
     result: PutBlobResult;
@@ -5154,6 +5258,14 @@ export interface CmuxCommandDefinitionMap {
     authority: "control";
     since: 12;
     capability: "sizing-view-detach-v1";
+    stream: null;
+  };
+  "record-notification-delivery": {
+    request: RecordNotificationDeliveryRequest;
+    result: RecordNotificationDeliveryResult;
+    authority: "control";
+    since: 12;
+    capability: "notification-ack-v1";
     stream: null;
   };
   "register-browser-provider": {
@@ -5995,6 +6107,14 @@ export interface CmuxCommandDefinitionMap {
     since: 12;
     capability: null;
     stream: "subscribe";
+  };
+  "vault-env": {
+    request: VaultEnvRequest;
+    result: VaultEnvResult;
+    authority: "local-admin";
+    since: 12;
+    capability: "vault-env-v1";
+    stream: null;
   };
   "vt-state": {
     request: VtStateRequest;

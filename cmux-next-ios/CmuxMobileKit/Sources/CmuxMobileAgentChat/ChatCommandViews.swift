@@ -1,7 +1,8 @@
 #if os(iOS)
+import struct CmuxMobileModel.AgentChatStart
+import struct CmuxMobileModel.AgentHarnessChoice
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileDesign
-import CmuxMobileMarkdown
 import CmuxSpinner
 import SwiftUI
 import UIKit
@@ -20,13 +21,29 @@ public struct AgentChatTabActions {
     /// showing it, else a new one) that comes to the front: the who-else card's session chips. The
     /// tab owner says why when it can't. Nil: chips don't open.
     public var openSession: (@MainActor (_ sessionID: String, _ harness: String, _ title: String?) async -> Void)?
+    /// Fork Conversation…: the tab's question of where the copy opens (beside the chat, a new tab,
+    /// a new workspace), as its menu asks. Nil: the composer's picker has no Fork row.
+    public var forkTo: (@MainActor () -> Void)?
+    /// A new agent chat on `start`'s agent and model beside this one, which comes to the front: a
+    /// started chat's picker pick of another agent's model, as the Mac's `chat.new {harness}`. Nil:
+    /// the picker lists the chat's own agent only.
+    public var newChat: (@MainActor (_ start: AgentChatStart) -> Void)?
+    /// The Mac's agents with their models for a started chat's picker: the last kept at once, then
+    /// the Mac's answer. Nil: none read.
+    public var agents: (@MainActor () -> AsyncStream<[AgentHarnessChoice]>)?
 
     public init(fork: @escaping @MainActor () async -> Void,
                 editAndResend: @escaping @MainActor (_ throughSeq: Int, _ prompt: String) async -> Bool,
-                openSession: (@MainActor (_ sessionID: String, _ harness: String, _ title: String?) async -> Void)? = nil) {
+                openSession: (@MainActor (_ sessionID: String, _ harness: String, _ title: String?) async -> Void)? = nil,
+                forkTo: (@MainActor () -> Void)? = nil,
+                newChat: (@MainActor (_ start: AgentChatStart) -> Void)? = nil,
+                agents: (@MainActor () -> AsyncStream<[AgentHarnessChoice]>)? = nil) {
         self.fork = fork
         self.editAndResend = editAndResend
         self.openSession = openSession
+        self.forkTo = forkTo
+        self.newChat = newChat
+        self.agents = agents
     }
 }
 
@@ -63,7 +80,8 @@ struct EarlierPromptEditSheet: View {
                     TextEditor(text: $text)
                         .font(.body)
                         .frame(minHeight: 160)
-                        // Prompts are code-like: no capitals (full verify D5); autocorrect stays on, as on every GUI field (Leo, 2026-11-23).
+                        // Prompts are code-like: no autocorrect, no capitals (full verify D5).
+                        .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .focused($focused)
                         .accessibilityLabel("Message")
@@ -85,7 +103,7 @@ struct EarlierPromptEditSheet: View {
                 }
             }
             .overlay {
-                if sending { CmuxSpinner().controlSize(.large) }
+                if sending { CmuxSpinner(role: .page).controlSize(.large) }
             }
         }
         .presentationDetents([.medium, .large])
@@ -123,7 +141,7 @@ struct SessionStatusSheet: View {
             Group {
                 switch load {
                 case .loading:
-                    CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .failed(let message):
                     ContentUnavailableView {
                         Label("Status is unavailable", systemImage: "exclamationmark.triangle")
@@ -137,25 +155,25 @@ struct SessionStatusSheet: View {
                     List {
                         Section(status.harness) {
                             ForEach(status.fields) { field in
-                                LabeledContent(field.label) {
-                                    SelectableText(copied == field.label ? String(localized: "Copied") : field.value,
-                                                   color: .secondaryLabel)
-                                        .multilineTextAlignment(.trailing)
-                                        .lineLimit(3)
-                                }
-                                .contentShape(.rect)
-                                .onTapGesture {
+                                Button {
                                     UIPasteboard.general.string = field.value
                                     copied = field.label
+                                } label: {
+                                    LabeledContent(field.label) {
+                                        Text(copied == field.label ? String(localized: "Copied") : field.value)
+                                            .multilineTextAlignment(.trailing)
+                                            .lineLimit(3)
+                                            .textSelection(.enabled)
+                                    }
                                 }
-                                .accessibilityAddTraits(.isButton)
+                                .tint(.primary)
                                 .accessibilityLabel(Text("\(field.label), \(field.value)"))
                                 .accessibilityHint("Copies the value")
                                 .accessibilityIdentifier("chat.status.\(field.label)")
                             }
                         }
                     }
-                    .cmuxMobileSensoryFeedback(.success, trigger: copied)
+                    .sensoryFeedback(.success, trigger: copied)
                 }
             }
             .navigationTitle("Session Status")

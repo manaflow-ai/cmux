@@ -13,6 +13,13 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/entry_logs.py"
@@ -107,6 +114,32 @@ class Check(unittest.TestCase):
                                 text=True, capture_output=True)
 
         self.assertEqual(merged.returncode, 0, merged.stdout)
+
+    def test_adding_back_a_registry_replaced_by_a_directory_fails_and_names_it(self):
+        registry, directory = next(iter(entry_logs.ENTRY_DIRS.items()))
+        self.write(registry, '{"groups": []}\n')
+        self.commit("an older branch kept its copy")
+
+        result = self.run_check()
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"{registry}: added back", result.stdout)
+        self.assertIn(directory, result.stdout)
+
+    def test_a_file_in_a_replacement_directory_passes(self):
+        directory = next(iter(entry_logs.ENTRY_DIRS.values()))
+        self.write(directory + "appearance.new.json", '{"agent": "settable"}\n')
+        self.commit("one more setting")
+
+        self.assertEqual(self.run_check().returncode, 0)
+
+
+class TheDirectories(unittest.TestCase):
+    def test_every_removed_registry_is_gone_and_its_directory_exists(self):
+        for registry, directory in entry_logs.ENTRY_DIRS.items():
+            with self.subTest(registry=registry):
+                self.assertFalse((ROOT / registry).exists(), registry)
+                self.assertTrue(directory.endswith("/") and (ROOT / directory).is_dir(), directory)
 
 
 if __name__ == "__main__":

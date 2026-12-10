@@ -84,17 +84,16 @@ fn several_edits_publish_once_with_one_revision() {
 
 /// `set_exact` stores a row's default (the app decided the key stays: an
 /// `editor.` row, a build default such as NIGHTLY's
-/// `updates.downloadAutomatically`), where `set` removes it; it keeps the
+/// `updates.automatic`), where `set` removes it; it keeps the
 /// checks of `set`.
 #[test]
 fn set_exact_keeps_a_default_valued_key() {
-    let before =
-        state(r#"{"editor": {"wordWrap": "on"}, "updates": {"downloadAutomatically": true}}"#);
+    let before = state(r#"{"editor": {"wordWrap": "on"}, "updates": {"automatic": "download"}}"#);
     let exact = run(
         &before,
         vec![
             edit("editor.wordWrap", EditKind::SetExact(json!("off"))),
-            edit("updates.downloadAutomatically", EditKind::SetExact(json!(false))),
+            edit("updates.automatic", EditKind::SetExact(json!("notify"))),
         ],
         user(),
     )
@@ -102,7 +101,7 @@ fn set_exact_keeps_a_default_valued_key() {
     let written = exact.write.expect("the file changes");
     let file = root(&written);
     assert_eq!(file.pointer("/editor/wordWrap"), Some(&json!("off")), "{written}");
-    assert_eq!(file.pointer("/updates/downloadAutomatically"), Some(&json!(false)), "{written}");
+    assert_eq!(file.pointer("/updates/automatic"), Some(&json!("notify")), "{written}");
     assert_eq!(exact.outcome.applied, vec![0, 1]);
 
     let set = run(&before, vec![edit("editor.wordWrap", EditKind::Set(json!("off")))], user())
@@ -118,7 +117,7 @@ fn set_exact_keeps_a_default_valued_key() {
 /// One refused edit refuses the op: nothing is written, no revision is used.
 #[test]
 fn a_refused_edit_writes_nothing() {
-    let before = state(r#"{"appearance": {"chromeStyle": "card"}}"#);
+    let before = state(r#"{"appearance": {"chromeStyle": "shell"}}"#);
     let refused = run(
         &before,
         vec![
@@ -135,7 +134,7 @@ fn a_refused_edit_writes_nothing() {
     let refused = run(
         &managed,
         vec![
-            edit("appearance.chromeStyle", EditKind::Set(json!("card"))),
+            edit("appearance.chromeStyle", EditKind::Set(json!("shell"))),
             edit("appearance.density", EditKind::Set(json!("cozy"))),
         ],
         user(),
@@ -156,11 +155,11 @@ fn a_refused_edit_writes_nothing() {
 /// null included, stays.
 #[test]
 fn set_unset_keeps_a_value_the_file_holds() {
-    let before = state(r#"{"appearance": {"chromeStyle": "card", "backgroundBlur": null}}"#);
+    let before = state(r#"{"appearance": {"chromeStyle": "shell", "backgroundBlur": null}}"#);
     let applied = run(
         &before,
         vec![
-            edit("appearance.chromeStyle", EditKind::SetUnset(json!("bare"))),
+            edit("appearance.chromeStyle", EditKind::SetUnset(json!("connected-tab-sheet"))),
             edit("appearance.backgroundBlur", EditKind::SetUnset(json!("glass"))),
             edit("layout.panePadding", EditKind::SetUnset(json!(12))),
         ],
@@ -169,7 +168,7 @@ fn set_unset_keeps_a_value_the_file_holds() {
     .expect("the edits apply");
     assert_eq!(applied.outcome.applied, vec![2], "only the unset path is set");
     let file = root(&applied.write.expect("the file changes"));
-    assert_eq!(file.pointer("/appearance/chromeStyle"), Some(&json!("card")));
+    assert_eq!(file.pointer("/appearance/chromeStyle"), Some(&json!("shell")));
     assert_eq!(file.pointer("/appearance/backgroundBlur"), Some(&Value::Null));
     assert_eq!(file.pointer("/layout/panePadding"), Some(&json!(12)));
 }
@@ -179,7 +178,7 @@ fn set_unset_keeps_a_value_the_file_holds() {
 #[test]
 fn reset_unchanged_removes_only_the_expected_value() {
     let before = state(
-        r#"{"appearance": {"backgroundOpacity": 1.0}, "layout": {"panePadding": 4}, "updates": {"downloadAutomatically": true}}"#,
+        r#"{"appearance": {"backgroundOpacity": 1.0}, "layout": {"panePadding": 4}, "updates": {"automatic": "download"}}"#,
     );
     let applied = run(
         &before,
@@ -196,10 +195,10 @@ fn reset_unchanged_removes_only_the_expected_value() {
     let file = root(&written);
     assert_eq!(file.get("appearance"), None, "the emptied object goes: {written}");
     assert_eq!(file.pointer("/layout/panePadding"), Some(&json!(4)));
-    assert_eq!(file.pointer("/updates/downloadAutomatically"), Some(&json!(true)));
+    assert_eq!(file.pointer("/updates/automatic"), Some(&json!("download")));
 
     // The stray-null pass: an expected null removes a stored null only.
-    let nulls = state(r#"{"appearance": {"backgroundBlur": null, "chromeStyle": "card"}}"#);
+    let nulls = state(r#"{"appearance": {"backgroundBlur": null, "chromeStyle": "shell"}}"#);
     let applied = run(
         &nulls,
         vec![
@@ -212,25 +211,25 @@ fn reset_unchanged_removes_only_the_expected_value() {
     assert_eq!(applied.outcome.applied, vec![0]);
     let file = root(&applied.write.expect("the file changes"));
     assert_eq!(file.pointer("/appearance/backgroundBlur"), None);
-    assert_eq!(file.pointer("/appearance/chromeStyle"), Some(&json!("card")));
+    assert_eq!(file.pointer("/appearance/chromeStyle"), Some(&json!("shell")));
 }
 
 /// A condition reads the file as the edits before it in the same op left it.
 #[test]
 fn a_condition_sees_the_edits_before_it() {
-    let before = state(r#"{"appearance": {"chromeStyle": "card"}}"#);
+    let before = state(r#"{"appearance": {"chromeStyle": "shell"}}"#);
     let applied = run(
         &before,
         vec![
             edit("appearance.chromeStyle", EditKind::Reset),
-            edit("appearance.chromeStyle", EditKind::SetUnset(json!("bare"))),
+            edit("appearance.chromeStyle", EditKind::SetUnset(json!("connected-tab-sheet"))),
         ],
         user(),
     )
     .expect("the edits apply");
     assert_eq!(applied.outcome.applied, vec![0, 1]);
     let file = root(&applied.write.expect("the file changes"));
-    assert_eq!(file.pointer("/appearance/chromeStyle"), Some(&json!("bare")));
+    assert_eq!(file.pointer("/appearance/chromeStyle"), Some(&json!("connected-tab-sheet")));
 }
 
 /// A conditional edit whose condition does not hold writes nothing, so it is
@@ -241,13 +240,13 @@ fn a_skipped_edit_is_not_refused() {
     let mut managed = ManagedPreferences::default();
     managed.forced.insert("appearance.density".to_string(), json!("compact"));
     let before =
-        state_with(r#"{"appearance": {"density": "spacious", "chromeStyle": "card"}}"#, managed);
+        state_with(r#"{"appearance": {"density": "spacious", "chromeStyle": "shell"}}"#, managed);
     let applied = run(
         &before,
         vec![
             edit("appearance.density", EditKind::ResetUnchanged(json!("cozy"))),
             edit("appearance.density", EditKind::SetUnset(json!("cozy"))),
-            edit("appearance.chromeStyle", EditKind::ResetUnchanged(json!("card"))),
+            edit("appearance.chromeStyle", EditKind::ResetUnchanged(json!("shell"))),
         ],
         user(),
     )
@@ -257,7 +256,7 @@ fn a_skipped_edit_is_not_refused() {
     // No condition holds: no write, no revision, still answered.
     let applied = run(
         &before,
-        vec![edit("appearance.chromeStyle", EditKind::SetUnset(json!("bare")))],
+        vec![edit("appearance.chromeStyle", EditKind::SetUnset(json!("connected-tab-sheet")))],
         user(),
     )
     .expect("the op applies");
@@ -274,7 +273,7 @@ fn an_edit_replays_by_idempotency_key() {
     let meta = WriteMeta { idempotency_key: Some("k1".to_string()), ..user() };
     let edits = vec![
         edit("layout.panePadding", EditKind::SetUnset(json!(12))),
-        edit("appearance.chromeStyle", EditKind::SetUnset(json!("card"))),
+        edit("appearance.chromeStyle", EditKind::SetUnset(json!("shell"))),
     ];
     let first = run(&state("{}"), edits.clone(), meta.clone()).expect("the edits apply");
     let replay = run(&first.state, edits, meta.clone()).expect("the replay answers");
@@ -326,7 +325,7 @@ fn an_edit_keeps_comments() {
         &state(text),
         vec![
             edit("layout.panePadding", EditKind::ResetUnchanged(json!(4))),
-            edit("appearance.chromeStyle", EditKind::Set(json!("card"))),
+            edit("appearance.chromeStyle", EditKind::Set(json!("shell"))),
         ],
         user(),
     )

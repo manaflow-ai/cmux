@@ -39,14 +39,11 @@ use super::remote::Remote;
 
 /// Files up to this size are one blob.
 const WHOLE_FILE_MAX: u64 = 4 * 1024 * 1024;
-/// Content-defined chunk bounds (FastCDC with normalized chunking).
-const CHUNK_MIN: usize = 512 * 1024;
-const CHUNK_AVG: usize = 2 * 1024 * 1024;
-const CHUNK_MAX: usize = 8 * 1024 * 1024;
-/// Bits the cut test checks below and above the average: harder to cut
-/// before it, easier after, so sizes cluster around it.
-const MASK_HARD_BITS: u32 = 23;
-const MASK_EASY_BITS: u32 = 19;
+/// Content-defined chunk bounds: the shared chunker's `link sync push` size
+/// (FastCDC with normalized chunking, 512 KiB to 8 MiB, 2 MiB average).
+const CHUNKER: cmux_projection::cdc::Params = cmux_projection::cdc::SYNC;
+const CHUNK_MIN: usize = CHUNKER.min;
+const CHUNK_MAX: usize = CHUNKER.max;
 /// Hashes per `missing` request (the store's limit is 1000).
 const MISSING_BATCH: usize = 500;
 /// Uploads at once.
@@ -252,59 +249,10 @@ impl std::fmt::Display for Superseded {
 
 impl std::error::Error for Superseded {}
 
-/// The gear table of the rolling hash: fixed, so the same bytes always cut
-/// at the same places on every Mac.
-fn gear() -> &'static [u64; 256] {
-    static GEAR: OnceLock<[u64; 256]> = OnceLock::new();
-    GEAR.get_or_init(|| {
-        let mut table = [0u64; 256];
-        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
-        for entry in &mut table {
-            // splitmix64
-            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            *entry = z ^ (z >> 31);
-        }
-        table
-    })
-}
-
-/// The top `bits` bits of a u64.
-const fn top(bits: u32) -> u64 {
-    !0u64 << (64 - bits)
-}
-
-/// Where the first chunk of `data` ends (FastCDC, normalized chunking).
-/// `data` is the rest of the file, or at least [`CHUNK_MAX`] of it.
+/// Where the first chunk of `data` ends ([`cmux_projection::cdc::cut`], the chunker a
+/// projection shares). `data` is the rest of the file, or at least [`CHUNK_MAX`] of it.
 pub(super) fn cut(data: &[u8]) -> usize {
-    if data.len() <= CHUNK_MIN {
-        return data.len();
-    }
-    let end = data.len().min(CHUNK_MAX);
-    let normal = end.min(CHUNK_AVG);
-    let gear = gear();
-    let roll = |hash: u64, byte: &u8| {
-        (hash << 1).wrapping_add(gear.get(usize::from(*byte)).copied().unwrap_or_default())
-    };
-    let (Some(hard), Some(easy)) = (data.get(CHUNK_MIN..normal), data.get(normal..end)) else {
-        return end;
-    };
-    let mut hash = 0u64;
-    for (at, byte) in (CHUNK_MIN..).zip(hard) {
-        hash = roll(hash, byte);
-        if hash & top(MASK_HARD_BITS) == 0 {
-            return at + 1;
-        }
-    }
-    for (at, byte) in (normal..).zip(easy) {
-        hash = roll(hash, byte);
-        if hash & top(MASK_EASY_BITS) == 0 {
-            return at + 1;
-        }
-    }
-    end
+    cmux_projection::cdc::cut(&CHUNKER, data)
 }
 
 /// The pieces of `reader`'s bytes, cut by [`cut`].
@@ -718,28 +666,52 @@ pub(super) fn take_handoff(stdin: &mut dyn std::io::BufRead) -> anyhow::Result<(
     Ok(())
 }
 
-/// Splits `manifest` into pieces, uploads the ones the store lacks and registers the revision's
-/// tree as the root of `pair`, so a resume or a second session reads the listing from the store.
-pub(super) fn publish(
-    manifest: &cmux_projection::manifest::Manifest,
+/// Streaming variant of [`publish_catalog`] over a disk-backed
+/// [`super::project::catalog::Catalog`]: splits one piece at a time and flushes missing uploads in
+/// bounded batches so publishing a multi-million-entry listing keeps memory bounded instead of
+/// cloning every entry and piece.
+pub(super) fn publish_catalog(
+    catalog: &super::project::catalog::Catalog,
     pair: &str,
 ) -> anyhow::Result<Published> {
+    const PUBLISH_BATCH: usize = 64;
     let config = configured().ok_or_else(|| anyhow!("no store is configured"))?;
     let client = Client::new(config)?;
-    let split = cmux_projection::revision::split(manifest)?;
-    let tree = split.tree();
+    let mut batch: Vec<(String, Vec<u8>)> = Vec::with_capacity(PUBLISH_BATCH);
+    let mut sent = 0u64;
+
+    let flush_batch = |client: &Client,
+                       batch: &mut Vec<(String, Vec<u8>)>,
+                       sent: &mut u64|
+     -> anyhow::Result<()> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let hashes: Vec<String> = batch.iter().map(|(sha, _)| sha.clone()).collect();
+        let missing = client.missing(&hashes)?;
+        let pending: Vec<(String, Vec<u8>)> =
+            batch.drain(..).filter(|(sha, _)| missing.contains(sha)).collect();
+        if !pending.is_empty() {
+            *sent = sent.saturating_add(client.put_blobs(pending)?);
+        }
+        Ok(())
+    };
+
+    let summary = cmux_projection::revision::split_streaming(catalog, &mut |piece| {
+        batch.push((piece.sha256, piece.bytes));
+        if batch.len() >= PUBLISH_BATCH {
+            flush_batch(&client, &mut batch, &mut sent)?;
+        }
+        Ok(())
+    })?;
+    let tree = summary.tree();
     let tree_sha = cmux_projection::revision::sha256_hex(&tree);
-    let mut blobs: Vec<(String, Vec<u8>)> =
-        split.pieces.iter().map(|piece| (piece.sha256.clone(), piece.bytes.clone())).collect();
-    blobs.push((tree_sha.clone(), tree));
-    let hashes: Vec<String> = blobs.iter().map(|(sha, _)| sha.clone()).collect();
-    let missing = client.missing(&hashes)?;
-    blobs.retain(|(sha, _)| missing.contains(sha));
-    let sent = client.put_blobs(blobs)?;
+    batch.push((tree_sha.clone(), tree));
+    flush_batch(&client, &mut batch, &mut sent)?;
     client
         .runtime
         .block_on(client.json("/v1/sync/roots", json!({ "pair": pair, "tree": tree_sha })))?;
-    Ok(Published { root: split.root, sent, pieces: split.pieces.len() })
+    Ok(Published { root: summary.root, sent, pieces: summary.piece_hashes.len() })
 }
 
 /// What the machine fetches revision `root` with: the store's origin and a fresh read grant.
@@ -778,3 +750,7 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 #[path = "store_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "store_seeded_tests.rs"]
+mod seeded_tests;

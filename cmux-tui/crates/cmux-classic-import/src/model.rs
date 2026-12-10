@@ -38,6 +38,9 @@ impl Snapshot {
                     *workspace = workspace.opening_missing_folders(home, exists);
                 }
             }
+            if let Some(dock) = &mut window.dock {
+                *dock = dock.opening_missing_folders(home, exists);
+            }
         }
         opened
     }
@@ -49,6 +52,11 @@ impl Snapshot {
         for window in &mut self.windows {
             for workspace in &mut window.workspaces {
                 workspace.layout.for_each_tab(&mut |tab| {
+                    tab.scrollback = tab.scrollback.as_deref().and_then(crate::replay::replay);
+                });
+            }
+            if let Some(dock) = &mut window.dock {
+                dock.layout.for_each_tab(&mut |tab| {
                     tab.scrollback = tab.scrollback.as_deref().and_then(crate::replay::replay);
                 });
             }
@@ -75,6 +83,10 @@ pub struct Window {
     /// The index into `workspaces` that was selected.
     pub selected_workspace: Option<i64>,
     pub workspaces: Vec<Workspace>,
+    /// Classic's per-window Dock (`window.dock`, a `SessionSplitContainerSnapshot`), when non-empty.
+    /// Restored as cmux NEXT's right dock, hidden by default until Option-Command-B opens it (cmux#74660).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dock: Option<Workspace>,
     /// Groups in sidebar order.
     pub groups: Vec<Group>,
 }
@@ -294,42 +306,5 @@ impl Layout {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn tab(dir: &str) -> Tab {
-        Tab {
-            working_directory: Some(dir.into()),
-            title: None,
-            url: None,
-            agent: None,
-            scrollback: None,
-        }
-    }
-
-    #[test]
-    fn an_ssh_destination_brackets_ipv6_and_leaves_out_port_22() {
-        let remote = |destination: &str, port| Remote { destination: destination.into(), port };
-        assert_eq!(remote("me@host", Some(22)).ssh_destination(), "me@host");
-        assert_eq!(remote("me@host", Some(2222)).ssh_destination(), "me@host:2222");
-        assert_eq!(remote("::1", None).ssh_destination(), "[::1]");
-        assert_eq!(remote("a@b@fe80::1", Some(23)).ssh_destination(), "a@b@[fe80::1]:23");
-    }
-
-    #[test]
-    fn a_side_with_no_tab_kept_closes_up_and_the_selection_follows_its_tab() {
-        let layout = Layout::Split {
-            orientation: Orientation::Vertical,
-            ratio: 0.3,
-            first: Box::new(Layout::Pane(Pane { tabs: vec![tab("/drop")], selected_tab: 0 })),
-            second: Box::new(Layout::Pane(Pane {
-                tabs: vec![tab("/drop"), tab("/a"), tab("/b")],
-                selected_tab: 2,
-            })),
-        };
-        let kept =
-            layout.keeping(&|tab| tab.working_directory.as_deref() != Some("/drop")).unwrap();
-        assert_eq!(kept, Layout::Pane(Pane { tabs: vec![tab("/a"), tab("/b")], selected_tab: 1 }));
-        assert_eq!(layout.keeping(&|_| false), None);
-    }
-}
+#[path = "model_tests.rs"]
+mod tests;

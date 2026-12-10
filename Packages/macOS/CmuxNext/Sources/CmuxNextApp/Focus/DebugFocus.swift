@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 import CmuxNextSettings
 import CmuxNextFocus
 import CmuxNextFocusUI
@@ -36,6 +37,7 @@ enum DebugFocus {
                 "palette_open": .bool(context.contains(.paletteOpen)),
             ]),
             "palette": palette(services.palette),
+            "in_tree": JSONValue(foundation: InTreePages.shared.focusReport) ?? .null,
             "consistent": .bool(windowProblems.isEmpty && windows.allSatisfy { $0["consistent"]?.boolValue == true }),
         ])
     }

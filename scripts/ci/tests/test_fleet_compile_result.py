@@ -28,17 +28,19 @@ class Clock:
         self.t += s
 
 
-def run(answers, wait=1500, no_record=600, per_read=5):
-    """answers: list of (code, body), the last repeated."""
+def run(answers, wait=1500, no_record=600, per_read=5, queued_max=0, phase=""):
+    """answers: list of (code, body[, Retry-After[, seconds the read takes]]), the last repeated."""
     clock = Clock()
     urls = []
 
     def fetch(url, timeout):
         urls.append(url)
-        clock.t += per_read
-        return answers[min(len(urls) - 1, len(answers) - 1)]
+        answer = answers[min(len(urls) - 1, len(answers) - 1)]
+        clock.t += answer[3] if len(answer) > 3 else per_read
+        return answer[:3]
 
-    word, why = f.read(SHA, REPO, "12", wait, no_record, fetch=fetch, now=clock.now, sleep=clock.sleep)
+    word, why = f.read(SHA, REPO, "12", wait, no_record, fetch=fetch, now=clock.now, sleep=clock.sleep,
+                       queued_max=queued_max, phase=phase)
     return word, why, urls, clock.t
 
 
@@ -66,15 +68,94 @@ class ReadTest(unittest.TestCase):
 
     def test_a_running_record_is_waited_for_past_the_no_record_bound(self):
         word, why, _, t = run([(200, rec("running"))], wait=1500, no_record=60)
-        self.assertEqual(word, "none")
+        self.assertEqual(word, "pending")
         self.assertIn("no verdict in 1500", why)
         self.assertGreaterEqual(t, 1490)
+
+    def test_a_record_queued_past_queued_max_hands_back_to_the_compile(self):
+        word, why, _, t = run([(200, rec("queued"))], wait=1200, no_record=60, queued_max=180)
+        self.assertEqual(word, "none")
+        self.assertIn("stayed queued", why)
+        self.assertLess(t, 300)
+
+    def test_a_running_record_is_still_waited_for_with_queued_max(self):
+        word, _, _, t = run([(200, rec("queued")), (200, rec("running"))], wait=1200, no_record=60, queued_max=180)
+        self.assertEqual(word, "pending")
+        self.assertGreaterEqual(t, 1190)
+
+    def test_queued_then_running_then_pass_is_the_verdict(self):
+        word, _, _, _ = run([(200, rec("queued")), (200, rec("running")), (200, rec("pass"))], queued_max=180)
+        self.assertEqual(word, "pass")
+
+    def test_without_queued_max_a_queued_record_waits_all_of_wait(self):
+        word, _, _, t = run([(200, rec("queued"))], wait=1200, no_record=60)
+        self.assertEqual(word, "pending")
+        self.assertGreaterEqual(t, 1190)
+
+    def test_a_deadline_after_a_lost_record_is_none_not_pending(self):
+        # cmux#67148 read "none (... (tip check running))" at the deadline and went red: running is pending, but a
+        # deadline whose newest read found no record (or no service) still has no verdict.
+        word, _, _, _ = run([(200, rec("running")), (404, None)], wait=600, no_record=60)
+        self.assertEqual(word, "none")
+
+    def test_a_record_that_goes_away_ends_at_the_no_record_bound(self):
+        # hosted#1534: a record seen once, then 404 on every read, held fleet/test-compile its whole 3600 s.
+        word, why, _, t = run([(200, rec("running")), (404, None)], wait=3600, no_record=120)
+        self.assertEqual(word, "none")
+        self.assertIn("went away", why)
+        self.assertLess(t, 300)
+
+    def test_a_record_that_comes_back_is_still_waited_for(self):
+        answers = [(200, rec("running")), (404, None), (404, None), (200, rec("running")), (200, rec("pass"))]
+        word, _, _, _ = run(answers, wait=3600, no_record=120)
+        self.assertEqual(word, "pass")
 
     def test_service_down_two_minutes_hands_back(self):
         word, why, _, t = run([(530, None)])
         self.assertEqual(word, "none")
         self.assertIn("down", why)
         self.assertLess(t, 200)
+
+    def test_a_controller_that_does_not_answer_is_down_within_one_cdn_timeout(self):
+        # 2026-11-23 10:34Z, job 137633284444: every read ended in the CDN's 524 at about 100 s; the old bound,
+        # counted from the end of the first failed read, said "none" after 383 s, and the compile then waited
+        # 5 min more on the same controller.
+        word, why, urls, t = run([(524, None, None, 100)])
+        self.assertEqual(word, "down")
+        self.assertIn("524", why)
+        self.assertEqual(len(urls), 1)
+        self.assertLessEqual(t, 100)
+
+    def test_a_read_that_times_out_is_down_too(self):
+        word, why, _, t = run([(f.NO_ANSWER, None, None, 75)])
+        self.assertEqual(word, "down")
+        self.assertLessEqual(t, 75 + 30 + 75)
+
+    def test_a_service_that_cannot_be_reached_compiles_as_before(self):
+        # The tunnel down (530) or no connection says nothing of the controller's own address.
+        for code in (530, 502, 0):
+            word, why, _, t = run([(code, None, None, 1)])
+            self.assertEqual(word, "none", code)
+            self.assertIn("results service down", why)
+            self.assertLess(t, 100)
+
+    def test_down_only_when_every_failed_read_went_unanswered(self):
+        self.assertEqual(run([(530, None, None, 1), (524, None, None, 100)])[0], "none")
+
+    def test_one_524_then_an_answer_is_a_blip(self):
+        word, _, _, _ = run([(524, None, None, 40), (200, rec("pass"), None, 1)])
+        self.assertEqual(word, "pass")
+
+    def test_too_many_waiters_is_an_answer_not_an_outage(self):
+        word, _, urls, _ = run([(429, None, None, 1)] * 3 + [(200, rec("pass"), None, 1)])
+        self.assertEqual(word, "pass")
+        self.assertEqual(len(urls), 4)
+
+    def test_a_held_read_stays_inside_the_cdn_bound(self):
+        # The CDN ends a request with no answer at 100 s; the service holds a pending read for its wait.
+        _, _, urls, _ = run([(200, rec("running"))], wait=900, no_record=300)
+        holds = {int(u.rsplit("wait=", 1)[1]) for u in urls}
+        self.assertLessEqual(max(holds), 60)
 
     def test_busy_is_pending_not_down(self):
         # hq#24624: job 138782761400 read the service's 429 (long-poll slots full) as "down" after two minutes and
@@ -99,6 +180,30 @@ class ReadTest(unittest.TestCase):
         word, _ = f.read(SHA, REPO, "12", 1500, 600, fetch=fetch, now=clock.now, sleep=sleep)
         self.assertEqual(word, "pass")
         self.assertEqual(sleeps, [45, 45])
+
+    def test_only_rust_fast_gate_has_short_busy_budget(self):
+        answers = [(503, None, 120)]
+        for phase in set(f.PHASES) - {"fast-compile-rust"}:
+            with self.subTest(phase=phase):
+                word, _, _, t = run(answers, wait=1200, per_read=0, phase=phase)
+                self.assertEqual((word, t), ("none", 960))
+        word, why, urls, t = run(answers, wait=1200, no_record=60, queued_max=180, per_read=0,
+                                 phase="fast-compile-rust")
+        self.assertEqual((word, t, len(urls)), ("none", 180, 2))
+        self.assertIn("busy for 180 s", why)
+
+    def test_transient_error_does_not_reset_short_busy_budget(self):
+        answers = [(503, None, 120), (502, None), (429, None, 120)]
+        word, why, _, t = run(answers, wait=1200, per_read=0, phase="fast-compile-rust")
+        self.assertEqual((word, t), ("none", 180))
+        self.assertIn("busy for 180 s", why)
+
+    def test_busy_does_not_trigger_short_fallback_after_running(self):
+        phase = "fast-compile-rust"
+        answers = [(200, rec("running", configuration=phase)), *([(503, None, 60)] * 4),
+                   (200, rec("fail", configuration=phase))]
+        word, _, _, t = run(answers, wait=1200, per_read=0, phase=phase)
+        self.assertEqual((word, t), ("fail", 270))
 
     def test_busy_without_retry_after_backs_off_to_two_minutes(self):
         clock, sleeps = Clock(), []
@@ -215,24 +320,52 @@ class ReadTest(unittest.TestCase):
             self.assertEqual(f.main(["--sha", SHA, "--repo", REPO, "--phase", "test-compile", "--wait", "0"]), 0)
         self.assertEqual(out.getvalue().strip(), "none")
 
-    def test_the_workflow_skips_only_a_push_whose_head_moved(self):
-        w = (Path(__file__).resolve().parents[3] / ".github/workflows/cmux-next.yml").read_text()
-        i = w.index('if [[ "$word" == superseded && -z "${PR:-}" ]]; then')
-        block = w[i:w.index("status=0", i)]
-        self.assertIn('"$head" != "$REF"', block)
-        self.assertIn("verdict=superseded", block)
-        self.assertIn("word=none", block)  # a head that did not move, or no answer, compiles as before
-
 class WorkflowCallsIt(unittest.TestCase):
     def test_every_stub_call_runs_without_gnu_timeout(self):
         # Mac runners have no GNU timeout: "timeout: command not found" made every stub word "none", so each
         # head compiled twice (2026-11-21 from 18Z). The script bounds its own wait (--wait) and the job has
         # timeout-minutes.
-        wf = Path(__file__).resolve().parents[3] / ".github/workflows/cmux-next.yml"
-        calls = [l for l in wf.read_text().splitlines() if "python3 scripts/ci/fleet_compile_result.py" in l]
+        # The calls left cmux-next.yml for the fast gates and fleet workflows, so every workflow is read.
+        wfs = (Path(__file__).resolve().parents[3] / ".github/workflows").glob("*.yml")
+        calls = [l for wf in wfs for l in wf.read_text().splitlines() if "scripts/ci/fleet_compile_result.py" in l]
         self.assertTrue(calls)
         for line in calls:
             self.assertNotRegex(line, r"\btimeout\s+\d", line.strip())
+
+
+
+
+class LandTierTest(unittest.TestCase):
+    """--tier (app-compile-fleet): an unlabeled pull request head is deferred to land and the job ends at once."""
+
+    def read(self, answers, tier):
+        clock, urls = Clock(), []
+
+        def fetch(url, timeout):
+            urls.append(url)
+            clock.t += 1
+            return answers[min(len(urls) - 1, len(answers) - 1)]
+
+        word, why = f.read(SHA, REPO, "12", 2400, 300, fetch=fetch, now=clock.now, sleep=clock.sleep,
+                           phase="app-debug", tier=tier)
+        return word, why, urls, clock.t
+
+    def test_tier_asks_for_the_land_tier_and_ends_on_awaiting_land_in_one_read(self):
+        deferred = rec("awaiting_land", configuration="debug", reason="no ready-to-land or full-ci label")
+        word, why, urls, took = self.read([(200, deferred, None)], tier=True)
+        self.assertEqual((word, len(urls)), ("awaiting_land", 1))
+        self.assertIn("tier=1", urls[0])
+        self.assertIn("no ready-to-land", why)
+        self.assertLess(took, 5)
+
+    def test_a_labeled_head_is_still_waited_for(self):
+        running, done = rec("running", configuration="debug"), rec("pass", configuration="debug")
+        self.assertEqual(self.read([(200, running, None), (200, done, None)], tier=True)[0], "pass")
+
+    def test_without_tier_nothing_changes(self):
+        word, _why, urls, _took = self.read([(200, rec("pass", configuration="debug"), None)], tier=False)
+        self.assertEqual(word, "pass")
+        self.assertNotIn("tier=", urls[0])
 
 
 if __name__ == "__main__":

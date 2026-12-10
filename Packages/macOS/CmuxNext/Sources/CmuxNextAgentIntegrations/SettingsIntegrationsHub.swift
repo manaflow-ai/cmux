@@ -25,7 +25,7 @@ import CmuxNextCompat
 /// the environment, the state or a log.
 ///
 /// Leo, 2026-11-23: "the executor.sh thing austin was talking ab was he described it as (and you
-/// guys ought to look shit up and r&d and we can make an improved thing) an aggregator of
+/// guys ought to look stuff up and r&d and we can make an improved thing) an aggregator of
 /// integrations. linking up things like e.g. stripe so that your agents can refund for you etc. i
 /// assume it's generally ergo ab permissions and whatnot. so we need to make that, but better. and
 /// properly working. and have good design for them."
@@ -252,8 +252,10 @@ public final class SettingsIntegrationsHub: PageProvider {
         }
     }
 
-    /// The CLI prints one JSON object, on its last line.
+    /// The CLI's answer: the whole output (one JSON document, compact or pretty), or its last line when
+    /// progress lines came before it.
     nonisolated static func lastLine(_ data: Data) -> JSONValue? {
+        if let whole = try? JSONValue.parse(data) { return whole }
         let last = String(data: data, encoding: .utf8)?.split(separator: "\n").last.map { Data($0.utf8) } ?? Data()
         return try? JSONValue.parse(last)
     }

@@ -8,6 +8,29 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { spawnSync } from "node:child_process";
+// RFD 0216 adoption 10: axe-core, run on every rendered gallery case (chromium), advisory in gallery health.
+const AXE_SOURCE_PATH = join(import.meta.dir, "../../webviews/node_modules/axe-core/axe.min.js");
+let axeSource: string | null | undefined;
+const loadAxe = (): string | null => (axeSource ??= existsSync(AXE_SOURCE_PATH) ? readFileSync(AXE_SOURCE_PATH, "utf8") : null);
+/** The WCAG A and AA rules (2.0 to 2.2): what a component must meet, without axe's best-practice opinions. */
+export const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+export type AxeViolation = { id: string; impact: string | null; nodes: number; targets: string[] };
+
+/** axe's WCAG violations on the page as rendered, or null when axe is missing or threw. */
+export async function axeViolations(page: Page): Promise<AxeViolation[] | null> {
+  const source = loadAxe();
+  if (!source) return null;
+  try {
+    await page.addScriptTag({ content: source });
+    return await page.evaluate(async (tags) => {
+      const axe = (window as unknown as { axe: { run: (context: unknown, options: unknown) => Promise<{ violations: { id: string; impact?: string | null; nodes: { target: unknown[] }[] }[] }> } }).axe;
+      const { violations } = await axe.run(document, { runOnly: { type: "tag", values: tags }, resultTypes: ["violations"] });
+      return violations.map((v) => ({ id: v.id, impact: v.impact ?? null, nodes: v.nodes.length, targets: v.nodes.slice(0, 3).map((n) => n.target.map(String).join(" ")) }));
+    }, AXE_TAGS);
+  } catch {
+    return null;
+  }
+}
 import { collectGeometry, parseSelectorMap, prepareGeometryCapture, type GeometrySelection } from "./geometry-collector";
 
 export type Scalar = string | number | boolean;
@@ -49,6 +72,8 @@ const RECORD_VIDEO = process.env.CMUX_GALLERY_RECORD_VIDEO === "1";
 /** `CMUX_GALLERY_ECHO_TRACE=1`: the page's `motion-trace` console lines go to the runner's output (a frame trace while
  *  finding an undeclared move; undeclared-run.sh). */
 const ECHO_TRACE = process.env.CMUX_GALLERY_ECHO_TRACE === "1";
+const INPUT_KEYS_PATH = process.env.CMUX_GALLERY_INPUT_KEYS;
+const INPUT_KEYS = INPUT_KEYS_PATH && existsSync(INPUT_KEYS_PATH) ? JSON.parse(readFileSync(INPUT_KEYS_PATH, "utf8")) as Record<string, unknown> : undefined;
 const LEDGER_PATH = process.env.CMUX_GALLERY_FREESTYLE_LEDGER ?? "/Users/lawrence/fun/cmuxterm-hq/.cmux-scratch/pane-protocol/gallery/freestyle-ledger.json";
 /** Published matrix runs (tailnet, every member): https://cmux-lawrences-mac-mini.tail137216.ts.net:18796/matrix/<run>/ */
 const PUBLISH_URL = "https://cmux-lawrences-mac-mini.tail137216.ts.net:18796/matrix";
@@ -387,8 +412,10 @@ async function renderCase(baseUrl: string, item: MatrixCase, engine: Engine, out
     const screenshotName = `${safeFilePart(item.id)}-${engine}.png`;
     // The design specs' geometry rules, read from the stage as screenshotted (webviews/src/gallery/invariants.ts): gallery health's geometry gate.
     const invariants = await page.evaluate(() => (window as unknown as { cmuxGalleryInvariants?: () => unknown }).cmuxGalleryInvariants?.() ?? null).catch(() => null);
+    // After the screenshot and invariants, so axe's script tag changes nothing they read.
+    const axe = engine === "chromium" ? await axeViolations(page) : null;
     const screenshotPath = join(outputDir, screenshotName);
-    const result: Record<string, unknown> = { id: item.id, engine, screenshot: screenshotName, params, ready, readyMs, readyCpuMs, readyCaptureCpuMs: cpuReady && captureCpuKnown ? Math.round(captureCpuS * 1000) : null, revision, play, load, invariants, ...(experiment ? { experiment } : {}), ...(videoName ? { video: videoName } : {}) };
+    const result: Record<string, unknown> = { id: item.id, engine, screenshot: screenshotName, params, ready, readyMs, readyCpuMs, readyCaptureCpuMs: cpuReady && captureCpuKnown ? Math.round(captureCpuS * 1000) : null, revision, play, load, invariants, axe, ...(experiment ? { experiment } : {}), ...(videoName ? { video: videoName } : {}) };
     if (workflow) result.workflowEvidence = { beforeSteps, afterSteps, final: { screenshot: screenshotName, axDigest: await axDigest() }, timingIncludesEvidenceCapture: false };
     if (geometrySelections) result.geometry = await collectGeometry(page, geometrySelections, { schemaVersion: 1, revision, capture: { caseId: item.id, engine, theme: String(params.colorScheme), viewport: { width, height }, deviceScaleFactor: DEFAULT_DEVICE_SCALE, screenshot: screenshotName, screenshotSha256: "", coordinateSpace: "css-px" } }, outputDir);
     if (stills.length) result.steps = stills.sort((a, b) => a.index - b.index);
@@ -435,14 +462,37 @@ export async function runLocal(args: { manifest: string; galleryDir: string; out
   const workers: Map<Engine, Browser>[] = [];
   const launch = async (engine: Engine): Promise<Browser> => browserTypes[engine].launch({ headless: true, timeout: 30_000, ...(engine === "chromium" ? (process.env.CMUX_CHROME_HEADLESS_SHELL ? { executablePath: process.env.CMUX_CHROME_HEADLESS_SHELL } : { channel: "chrome" }) : {}) });
   const screenshotName = (item: MatrixCase, engine: Engine) => `${safeFilePart(item.id)}-${engine}.png`;
-  const failedResult = (item: MatrixCase, engine: Engine, error: unknown): Record<string, unknown> => ({
-    id: item.id,
-    engine,
-    screenshot: screenshotName(item, engine),
-    params: item.params ?? {},
-    ready: "error",
-    error: error instanceof Error ? error.message : String(error),
-  });
+  const inputKey = (engine: Engine): Record<string, unknown> | undefined => {
+    const variants = INPUT_KEYS?.variants;
+    const value = variants && typeof variants === "object" ? (variants as Record<string, unknown>)[engine] : undefined;
+    if (!value || typeof value !== "object") return undefined;
+    const raw = value as Record<string, unknown>;
+    const family = typeof INPUT_KEYS?.family === "string" ? INPUT_KEYS.family : "desktop-gallery";
+    const key = typeof raw.key === "string" ? raw.key : undefined;
+    if (!key) return undefined;
+    return {
+      schema: "cmux.desktop-input-key/v1",
+      family,
+      runtime: "linux-gallery",
+      variant: engine,
+      key,
+      files: raw.files,
+      revision: raw.revision ?? raw.rev ?? INPUT_KEYS?.revision,
+      store: `${family}-linux-gallery-${engine}-${key}`,
+    };
+  };
+  const failedResult = (item: MatrixCase, engine: Engine, error: unknown): Record<string, unknown> => {
+    const key = inputKey(engine);
+    return {
+      id: item.id,
+      engine,
+      screenshot: screenshotName(item, engine),
+      params: item.params ?? {},
+      ready: "error",
+      error: error instanceof Error ? error.message : String(error),
+      ...(key ? { input_key: key } : {}),
+    };
+  };
   const renderOne = async (browsers: Map<Engine, Browser>, item: MatrixCase, engine: Engine): Promise<Record<string, unknown>> => {
     const started = Date.now();
     let result: Record<string, unknown>;
@@ -479,6 +529,8 @@ export async function runLocal(args: { manifest: string; galleryDir: string; out
         result = failedResult(item, engine, secondError);
       }
     }
+    const key = inputKey(engine);
+    if (key) result.input_key = key;
     console.log(`rendered ${item.id} ${engine} ready=${String(result.ready)} ${Date.now() - started}ms`);
     return result;
   };

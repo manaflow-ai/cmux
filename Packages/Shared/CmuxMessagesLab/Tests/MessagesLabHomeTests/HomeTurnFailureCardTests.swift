@@ -39,7 +39,7 @@ import Testing
         ("(turn failed on codex (fallback for claude): Internal error)", "The model service had a problem."),
         ("(turn failed: acp handshake: unexpected frame 0x1f)", "The Chief's reply failed."),
         // A fresh Mac with no Claude sign-in: acpmux's words, cut before Claude's "Not logged in" (persona walk, 2026-11-25).
-        ("(turn failed on claude: Claude is not signed in here. This agent found no sign-in (Claude home ~/.claude). Your terminal has no Claude sign-in either. Run `claude auth login` in a terminal, or set ANTHROPIC_API_KEY (or ANTHR)", "The Chief's agent is signed out."),
+        ("(turn failed on claude: Claude is not signed in here. This agent found no sign-in (Claude home ~/.claude). Your terminal has no Claude sign-in either. Click Sign in (or run `claude auth login` in a terminal), or set ANTHROPIC_API_KEY (or ANTHR)", "The Chief's agent is signed out."),
     ])
     func aFailedTurnIsAPlainWordsCardNotTheRawLine(text: String, title: String) async throws {
         let rig = try await HomeChatRig(history: 1)
@@ -96,7 +96,7 @@ import Testing
         rig.view.projection.refresh()
         rig.frame()
         let (card, ref) = try #require(payload(try shown(key, in: rig)))
-        #expect(card.local == .init(open: false, copied: false, retry: true))
+        #expect(card.local == .init(open: false, copied: false, retry: true, signIn: false))
         #expect(HomeTurnFailureRowProvider.titles(card).map(\.1) == ["Retry", "Copy error", "Details"])
         let closed = HomeTurnFailureRowProvider.layout(card, width: 400).size.height
 
@@ -125,5 +125,87 @@ import Testing
         let (card, _) = try #require(payload(try shown(key, in: rig)))
         #expect(!card.local.retry)
         #expect(HomeTurnFailureRowProvider.titles(card).map(\.1) == ["Copy error", "Details"])
+    }
+
+    /// A signed-out Chief's card offers Sign in, which runs the agent's own login in a terminal tab
+    /// (the host's `accounts.reauthenticate`), so a person never has to type `claude auth login`
+    /// themselves (P0 walk 2026-11-26, defect 2). Other failures, and a host with no sign-in, offer none.
+    @Test func aSignedOutChiefsCardOffersSignInThatSignsInItsAgent() async throws {
+        let rig = try await HomeChatRig(history: 1)
+        defer { rig.stop() }
+        var signedIn: [String] = []
+        rig.view.onChiefSignIn = { signedIn.append($0) }
+        let signedOut = IdempotencyKey("turn-failure-\(UUID().uuidString)")
+        #expect(await rig.post("(turn failed on claude: Claude is not signed in here. This agent found no sign-in.)", key: signedOut))
+        let network = IdempotencyKey("turn-failure-\(UUID().uuidString)")
+        #expect(await rig.post("(turn failed on claude: fetch failed)", key: network))
+        rig.view.projection.refresh()
+        rig.frame()
+        let (card, ref) = try #require(payload(try shown(signedOut, in: rig)))
+        #expect(card.local.signIn)
+        #expect(HomeTurnFailureRowProvider.titles(card).map(\.1).first == "Sign in")
+        let (other, _) = try #require(payload(try shown(network, in: rig)))
+        #expect(!other.local.signIn, "only a sign-in failure offers Sign in")
+        rig.view.projection.turnFailureAction(ref, .signIn)
+        #expect(signedIn == ["claude"])
+        #expect(HomeTurnFailure.agent("turn failed on codex (fallback for claude): unauthorized") == "codex")
+        #expect(HomeTurnFailure.agent("turn failed: unauthorized") == "claude")
+
+        rig.view.onChiefSignIn = nil
+        rig.frame()
+        #expect(try #require(payload(try shown(signedOut, in: rig))).0.local.signIn == false, "no host sign-in, no button")
+    }
+
+    /// Sign in keys on the failure's signed-out flag, not the card's title: the title is a localized
+    /// sentence, so comparing it would drop Sign in in any language whose wording differs, or after
+    /// any copy edit. A limit that mentions sign-in is still a limit.
+    @Test func signInKeysOnTheSignedOutFlagNotTheLocalizedTitle() throws {
+        let out = try #require(HomeTurnFailure(text: "(turn failed on claude: Claude is not signed in here.)"))
+        #expect(out.signedOut)
+        #expect(try #require(HomeTurnFailure(text: "(turn failed on claude: fetch failed)")).signedOut == false)
+        #expect(try #require(HomeTurnFailure(text: "(turn failed: You've hit your weekly limit, log in again after it resets)")).signedOut == false)
+
+        let renamed = HomeTurnFailureRowProvider.Payload(title: "Der Agent ist abgemeldet.", detail: out.detail, local: .init(), signedOut: true)
+        let part = try #require(HomeTurnFailureRowProvider.custom(renamed))
+        #expect(try #require(HomeTurnFailureRowProvider.payload(part)).signedOut, "the flag round-trips whatever the title says")
+
+        let stored = #"{"detail":"turn failed: x","local":{"copied":false,"open":false,"retry":false,"signIn":false},"title":"t"}"#
+        let old = try JSONDecoder().decode(HomeTurnFailureRowProvider.Payload.self, from: Data(stored.utf8))
+        #expect(old.signedOut == false, "a card stored before the flag still decodes")
+    }
+
+    /// Claude Code's expired OAuth session ("Failed to authenticate: OAuth session expired and
+    /// could not be refreshed") must show an expired sign-in card with a Sign in action, never
+    /// the generic "The Chief's reply failed." card without one.
+    @Test func anExpiredOAuthSessionShowsASignInPromptNotAGenericFailure() async throws {
+        let rig = try await HomeChatRig(history: 1)
+        defer { rig.stop() }
+        var signedIn: [String] = []
+        rig.view.onChiefSignIn = { signedIn.append($0) }
+        let key = IdempotencyKey("turn-failure-\(UUID().uuidString)")
+        #expect(await rig.post(
+            "(turn failed on claude: Failed to authenticate: OAuth session expired and could not be refreshed)",
+            key: key
+        ))
+        rig.view.projection.refresh()
+        rig.frame()
+        let (card, ref) = try #require(payload(try shown(key, in: rig)))
+        #expect(card.signedOut)
+        #expect(card.expired)
+        #expect(card.local.signIn)
+        #expect(card.title == "The Chief's agent sign-in expired.")
+        #expect(HomeTurnFailureRowProvider.titles(card).first?.0 == .signIn)
+        #expect(HomeTurnFailureRowProvider.titles(card).first?.1 == "Sign in again")
+        rig.view.projection.turnFailureAction(ref, .signIn)
+        #expect(signedIn == ["claude"])
+        #expect(HomeTurnFailure.agent("turn failed on claude-sr: Failed to authenticate: OAuth session expired") == "claude")
+        #expect(try #require(HomeTurnFailure(text: "(turn failed on claude: HTTP 503: Failed to authenticate: OAuth session expired)")).signedOut == false)
+        // MCP tool OAuth failures must not be misclassified as Chief's agent being signed out.
+        let mcpOAuth = try #require(HomeTurnFailure(text: "(turn failed on claude: MCP server linear requires OAuth consent)"))
+        #expect(!mcpOAuth.signedOut)
+        #expect(!mcpOAuth.expired)
+
+        let narrow = HomeTurnFailureRowProvider.layout(card, width: 180)
+        #expect(narrow.buttons.allSatisfy { $0.2.maxX <= narrow.size.width }, "buttons wrap instead of clipping on narrow cards")
     }
 }

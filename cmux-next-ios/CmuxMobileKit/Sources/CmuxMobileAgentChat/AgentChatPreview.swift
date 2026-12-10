@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileMarkdown
-import CmuxSpinner
 import SwiftUI
 import UIKit
 
@@ -58,6 +57,18 @@ public struct AgentChatPreview: View {
         SentAttachmentThumbnails.shared.drawing(hold.thumbnails, draw)
     }
 
+    /// Whether a still of these turns can draw every row the preview shows of them. Math is drawn
+    /// by a web view (`WebMarkdownView`), whose page is drawn out of process: a still cannot draw
+    /// it (`ImageRenderer` drew a yellow box with a prohibited sign, a layer's drawing leaves it
+    /// empty), so a card that shows math stays live.
+    @MainActor
+    public static func drawsAsStill(store: AgentChatStore, turns: [AgentTurn]) -> Bool {
+        !AgentChatPreviewModel().tail(of: store, turns: turns).contains { row in
+            guard case .block(_, let block) = row.kind else { return false }
+            return MarkdownDocument(blocks: [block]).needsWebRenderer
+        }
+    }
+
     public var body: some View {
         // Laid out as the live page at rest (`ChatTranscriptController`), so a card opens into
         // its page without a jump: the rows bottom aligned on the composer's gap
@@ -85,9 +96,6 @@ public struct AgentChatPreview: View {
             .modifier(ChatTextSize(display: display))
             .clipped()
             .allowsHitTesting(false)
-            // Its rows draw their UIKit controls' stand-ins (`chatStill`): a tab card's picture
-            // is an `ImageRenderer` still of this view.
-            .drawnAsStillPicture()
     }
 
     private var isEmpty: Bool { turns.map(\.isEmpty) ?? !store.hasTurns }
@@ -203,7 +211,6 @@ struct PreviewRowProbe: ViewModifier {
     }
 }
 
-
 /// The card's rows: the transcript's rows (memoized per turn, an answer parsed by its
 /// tail), cut to what a bottom-aligned card can show. The card stays alive beside the
 /// live page, so drawing the whole chat laid out every streamed answer in full (its
@@ -236,7 +243,8 @@ final class AgentChatPreviewModel {
             let shown = Array(turns.suffix(count))
             let built = builder.build(turns: shown, pendingPermission: store.pendingPermission,
                                       askOpen: store.pendingPermission != nil || store.pendingQuestion != nil, permissionBarHidden: false,
-                                      earlierHistory: count >= turns.count && store.hasEarlierHistory)
+                                      earlierHistory: count >= turns.count && store.hasEarlierHistory,
+                                      startLabels: store.startLabels)
             var out: [ChatRow] = []
             var height: CGFloat = 0
             var filled = false
@@ -250,15 +258,6 @@ final class AgentChatPreviewModel {
             if filled || count >= turns.count { return out.reversed() }
             count = min(turns.count, count * 2)
         }
-    }
-}
-extension View {
-    /// Marks this view as drawn once into a still picture (`ImageRenderer`): every row that
-    /// would use a UIKit-backed view draws in SwiftUI instead (`chatStill`, and `drawsStillPicture`
-    /// for markdown's math, `cmuxSpinnerDrawsStill` for a running tool's spinner), so the
-    /// picture never holds the system's yellow "cannot draw" mark.
-    public func drawnAsStillPicture() -> some View {
-        environment(\.chatStill, true).environment(\.drawsStillPicture, true).environment(\.cmuxSpinnerDrawsStill, true)
     }
 }
 #endif

@@ -37,7 +37,8 @@
     { "name": "popup", "px": 8 },
     { "name": "card", "px": 14, "for": "today's card radius; grid.md moves it to 12 after a gallery comparison" },
     { "name": "composer", "px": 18, "for": "today's composer radius; grid.md moves it to 12 after a gallery comparison" },
-    { "name": "menu", "var": "var(--cmux-menu-highlight-radius)", "for": "AppKit's menu highlight (menu-metrics)" }
+    { "name": "menu", "var": "var(--cmux-menu-highlight-radius)", "for": "AppKit's menu highlight (menu-metrics)" },
+    { "name": "full", "px": 999, "tailwind": false, "for": "a capsule at any height: the 999px the app's round tracks and badges draw; Tailwind's own rounded-full stays as it is" }
   ],
   "glass": [
     { "name": "chrome", "kind": "level", "tint": 62, "darkTint": 62, "blur": "blur(20px) saturate(1.6)", "for": "chrome docked on the window where no native glass is under the page: panes, bars, rails, side tabs, sticky headers and the minimap; over the App's own window glass the page draws text only (design/glass-system.md, rule 1)" },
@@ -104,6 +105,7 @@
     { "name": "divider", "var": "--cmux-chrome-divider", "app": "--cmux-sidebar-line", "fallback": "var(--ds-color-separator)", "for": "a page's chrome line against the window chrome (WebTheme: the separator x the divider strength, the window's sidebar line and split lines); an older app's sidebar line, else the separator" },
     { "name": "focus", "var": "--cmux-focus-ring-color", "fallback": "currentColor", "for": "the keyboard focus ring (desktop.css: the host's ring at 48%)" },
     { "name": "accent", "var": "--cmux-accent", "app": "--cmux-app-accent", "fallback": "CanvasText", "for": "the theme accent: the text colour unless the theme names a hue" },
+    { "name": "accent-text", "var": "--cmux-app-accent-text", "fallback": "var(--ds-color-accent)", "for": "links and accented labels: the theme's 4.5:1 accent text (appTheme accentText); --ds-color-accent is the 3:1 mark" },
     { "name": "on-accent", "var": "--cmux-on-accent", "app": "--cmux-app-on-accent", "fallback": "Canvas", "for": "text and glyphs on the accent" },
     { "name": "attention", "var": "--cmux-app-warning", "fallback": "light-dark(#a15c00, #f0c674)", "for": "warnings and needs-you marks" },
     { "name": "danger", "var": "--cmux-app-danger", "fallback": "light-dark(#c0392b, #ff6b6b)", "for": "errors and destructive actions" },

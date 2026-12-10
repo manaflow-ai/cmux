@@ -52,12 +52,13 @@ public struct MobileHostLaunch: Sendable, Equatable {
     /// The surface source streams phone tabs' simulators too; off (no SimulatorKit), hostd streams
     /// Cloud desktops only and says no `surface-stream-v1` (`CMUX_MOBILE_SURFACE_SIMULATORS=0`).
     public var simulatorSurfaces = true
-    /// The surface source streams this Mac's own displays (`d~<CGDirectDisplayID>`, view only):
-    /// hostd serves those tabs and says `mac-display-v1` (`CMUX_MOBILE_MAC_DISPLAY=1`).
-    public var macDisplays = false
     /// A tagged dev build's cloud data space: hostd sends it as `X-Cmux-Build-Space` on every mobile service
     /// request and its signaling socket (`CMUX_MOBILE_BUILD_SPACE`). Nil (nightly, stable): no variable, no header.
     public var buildSpace: CMUXBuildSpace?
+    /// Where starting cmux from a phone keeps its standby key and `standby.json`
+    /// (`~/Library/Application Support/cmux-mobile-standby/<bundle id>`, ``MobileHostStandby/directory(home:bundleID:)``):
+    /// `CMUX_MOBILE_STANDBY_DIR`. Nil: hostd reports the setting `failed` with `no_standby_dir`.
+    public var standbyDirectory: URL?
 
     public init(executable: URL, baseURL: URL, teamID: String, userID: String, deviceID: String, deviceName: String,
                 daemonSocket: String, stateDirectory: URL, fileRoots: [String], stackProjectID: String,
@@ -129,7 +130,7 @@ public struct MobileHostLaunch: Sendable, Equatable {
         if browserHosts { environment["CMUX_MOBILE_BROWSER_HOSTS"] = "1" }
         if surfaceHosts { environment["CMUX_MOBILE_SURFACE_HOSTS"] = "1" }
         if surfaceHosts, !simulatorSurfaces { environment["CMUX_MOBILE_SURFACE_SIMULATORS"] = "0" }
-        if surfaceHosts, macDisplays { environment["CMUX_MOBILE_MAC_DISPLAY"] = "1" }
+        if let standbyDirectory { environment["CMUX_MOBILE_STANDBY_DIR"] = standbyDirectory.path }
         return environment
     }
 
@@ -156,7 +157,9 @@ public struct MobileHostLaunch: Sendable, Equatable {
         anyLine([
             "type": "devices",
             "devices": devices.hostdDevices.map { device -> [String: Any] in
-                var row: [String: Any] = ["id": device.id, "identity_key": device.identityKey, "approval_key": device.approvalKey]
+                // The name goes to `standby.json`, so the Mac's wake record says which phone asked.
+                var row: [String: Any] = ["id": device.id, "identity_key": device.identityKey, "approval_key": device.approvalKey,
+                                          "name": device.name]
                 // A machine's record says so: hostd admits a Mac only on a `mac` record (pairing.rs).
                 if device.kind != "phone" {
                     row["kind"] = device.kind
@@ -178,6 +181,11 @@ public struct MobileHostLaunch: Sendable, Equatable {
     /// The control line that ends a removed phone's live links.
     public static func dropPhoneLine(_ phoneDeviceID: String) -> Data {
         line(["type": "drop_phone", "phone_device_id": phoneDeviceID])
+    }
+
+    /// Why the app lets hostd go: hostd says it on its signaling socket and answers `went_offline`.
+    public static func goingOfflineLine(_ reason: MobileHostOfflineReason) -> Data {
+        line(["type": "going_offline", "reason": reason.rawValue])
     }
 
     /// The person's per-chat Remote Control choice. Persistence and enforcement stay in
@@ -218,13 +226,10 @@ public struct MobileHostLaunch: Sendable, Equatable {
         line(["type": "surface_gone", "tab": tab])
     }
 
-    /// A browser tab's favicon or thumbnail for the phones' tab overview (`tab_picture`,
-    /// `tab_snapshots.rs`): `surface` is the tab's daemon surface id, `part` `thumb` or `favicon`,
-    /// `path` a JPEG or PNG the app wrote in its own cache folder. hostd checks the file.
-    public static func tabPictureLine(surface: UInt64, part: String, path: String, width: Int, height: Int,
-                                      capturedAtMs: Int64) -> Data {
-        anyLine(["type": "tab_picture", "surface": surface, "part": part, "path": path, "w": width, "h": height,
-                 "captured_at_ms": capturedAtMs])
+    /// `mobile.startFromPhone` as it applies now (`standby`, cmux-next-ios PROTOCOL.md
+    /// "Starting cmux from a phone"): hostd makes or deletes the standby key and `standby.json`.
+    public static func standbyLine(enabled: Bool) -> Data {
+        anyLine(["type": "standby", "enabled": enabled])
     }
 
     static func anyLine(_ object: [String: Any]) -> Data {

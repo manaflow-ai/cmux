@@ -11,7 +11,7 @@
 //! The pieces of one revision are listed by its tree blob ([`Split::tree`]): the store's GC root
 //! format (`cmux-sync-tree 1`, then one hash per line), with the root piece first.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read as _;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -69,19 +69,8 @@ impl Split {
     /// hash, then the others in hash order.
     #[must_use]
     pub fn tree(&self) -> Vec<u8> {
-        let mut rest: Vec<&str> = self
-            .pieces
-            .iter()
-            .map(|piece| piece.sha256.as_str())
-            .filter(|sha| *sha != self.root)
-            .collect();
-        rest.sort_unstable();
-        let mut text = format!("{TREE_HEADER}\n{}\n", self.root);
-        for sha in rest {
-            text.push_str(sha);
-            text.push('\n');
-        }
-        text.into_bytes()
+        let hashes: Vec<&str> = self.pieces.iter().map(|piece| piece.sha256.as_str()).collect();
+        tree_of(&self.root, &hashes)
     }
 
     /// The root hash a tree blob names (its first hash).
@@ -92,6 +81,57 @@ impl Split {
         let root = lines.next().ok_or_else(|| anyhow::anyhow!("the tree names no revision"))?;
         anyhow::ensure!(is_sha(root), "the tree's first hash is malformed");
         Ok(root.to_owned())
+    }
+}
+
+/// Formats a store GC tree blob for `root` and every distinct piece hash in `hashes`.
+#[must_use]
+pub fn tree_of(root: &str, hashes: &[&str]) -> Vec<u8> {
+    let mut rest: Vec<&str> = hashes.iter().copied().filter(|sha| *sha != root).collect();
+    rest.sort_unstable();
+    let mut text = format!("{TREE_HEADER}\n{root}\n");
+    for sha in rest {
+        text.push_str(sha);
+        text.push('\n');
+    }
+    text.into_bytes()
+}
+
+/// Random-access reader over manifest entries so [`split_streaming`] does not require a whole
+/// [`Manifest`] in memory.
+pub trait EntrySource {
+    fn len(&self) -> usize;
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    fn entry(&self, index: u32) -> anyhow::Result<Option<Entry>>;
+}
+
+impl EntrySource for Manifest {
+    fn len(&self) -> usize {
+        self.len()
+    }
+
+    fn entry(&self, index: u32) -> anyhow::Result<Option<Entry>> {
+        Ok(self.entry(index).cloned())
+    }
+}
+
+/// Metadata produced by [`split_streaming`] without retaining compressed piece bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitSummary {
+    /// The hash of the root piece: the revision's name.
+    pub root: String,
+    /// Distinct piece hashes emitted (the root included).
+    pub piece_hashes: Vec<String>,
+}
+
+impl SplitSummary {
+    /// The tree blob that lists every piece, with the root first.
+    #[must_use]
+    pub fn tree(&self) -> Vec<u8> {
+        let hashes: Vec<&str> = self.piece_hashes.iter().map(String::as_str).collect();
+        tree_of(&self.root, &hashes)
     }
 }
 
@@ -243,6 +283,155 @@ fn piece_of(
             local.push(copy);
             if child.kind == Kind::Dir {
                 if apart.get(child_global).copied().unwrap_or(false) {
+                    let hash = hashes
+                        .get(&child_global)
+                        .ok_or_else(|| anyhow::anyhow!("a piece below was not written"))?;
+                    stubs.push((here, *hash));
+                } else {
+                    queue.push_back((child_global, here as usize));
+                }
+            }
+        }
+    }
+    Ok(Wire { entries: local, stubs })
+}
+
+fn bit_get(bits: &[u64], index: usize) -> bool {
+    bits.get(index >> 6).is_some_and(|word| (word & (1u64 << (index & 63))) != 0)
+}
+
+fn bit_set(bits: &mut [u64], index: usize) {
+    if let Some(word) = bits.get_mut(index >> 6) {
+        *word |= 1u64 << (index & 63);
+    }
+}
+
+/// Splits `source` into identical pieces as [`split`], streaming each unique piece to `emit` and
+/// dropping its compressed bytes before moving to the next piece.
+pub fn split_streaming(
+    source: &dyn EntrySource,
+    emit: &mut dyn FnMut(Piece) -> anyhow::Result<()>,
+) -> anyhow::Result<SplitSummary> {
+    let count = source.len();
+    anyhow::ensure!(count > 0, "no root piece");
+    let mut folded = vec![0u32; count];
+    let mut apart = vec![0u64; count.div_ceil(64)];
+    for index in (0..count).rev() {
+        let idx = u32::try_from(index)?;
+        let Some(folder) = source.entry(idx)?.filter(|entry| entry.kind == Kind::Dir) else {
+            continue;
+        };
+        let first = folder.first_child as usize;
+        let children = folder.children as usize;
+        let mut total = 0usize;
+        let mut open: Vec<usize> = Vec::new();
+        for at in 0..children {
+            let child_idx = first.saturating_add(at);
+            let Some(child) = source.entry(u32::try_from(child_idx)?)? else {
+                continue;
+            };
+            total = total.saturating_add(cost(&child));
+            if child.kind == Kind::Dir {
+                total = total.saturating_add(folded.get(child_idx).copied().unwrap_or(0) as usize);
+                open.push(child_idx);
+            }
+        }
+        if total > PIECE_TARGET {
+            open.sort_by_key(|child| {
+                (std::cmp::Reverse(folded.get(*child).copied().unwrap_or(0)), *child)
+            });
+            for child in open {
+                if total <= PIECE_TARGET {
+                    break;
+                }
+                let own = folded.get(child).copied().unwrap_or(0) as usize;
+                if own == 0 {
+                    continue;
+                }
+                bit_set(&mut apart, child);
+                total = total.saturating_sub(own).saturating_add(32);
+            }
+        }
+        if let Some(slot) = folded.get_mut(index) {
+            *slot = u32::try_from(total).unwrap_or(u32::MAX);
+        }
+    }
+    drop(folded);
+    bit_set(&mut apart, ROOT as usize);
+
+    let mut hashes: HashMap<usize, [u8; 32]> = HashMap::new();
+    let mut seen: HashSet<[u8; 32]> = HashSet::new();
+    let mut piece_hashes: Vec<String> = Vec::new();
+    let mut root = String::new();
+    for index in (0..count).rev() {
+        if !bit_get(&apart, index) {
+            continue;
+        }
+        let wire = piece_of_source(source, &apart, &hashes, index)?;
+        let raw = bincode::serialize(&wire)?;
+        let bytes = zstd::encode_all(raw.as_slice(), 3)?;
+        anyhow::ensure!(
+            bytes.len() <= MAX_BLOB_BYTES,
+            "a folder's listing is too big for one blob"
+        );
+        let digest: [u8; 32] = Sha256::digest(&bytes).into();
+        let sha256 = hex(&digest);
+        hashes.insert(index, digest);
+        if index == ROOT as usize {
+            root.clone_from(&sha256);
+        }
+        if seen.insert(digest) {
+            piece_hashes.push(sha256.clone());
+            emit(Piece { sha256, bytes })?;
+        }
+    }
+    anyhow::ensure!(!root.is_empty(), "no root piece");
+    if let Some(at) = piece_hashes.iter().position(|sha| sha == &root) {
+        piece_hashes.swap(0, at);
+    }
+    Ok(SplitSummary { root, piece_hashes })
+}
+
+fn piece_of_source(
+    source: &dyn EntrySource,
+    apart: &[u64],
+    hashes: &HashMap<usize, [u8; 32]>,
+    top: usize,
+) -> anyhow::Result<Wire> {
+    let head =
+        source.entry(u32::try_from(top)?)?.ok_or_else(|| anyhow::anyhow!("no folder {top}"))?;
+    let mut out = Entry { name: String::new(), parent: ROOT, first_child: 0, children: 0, ..head };
+    if top != ROOT as usize {
+        out.mode = 0;
+        out.mtime_ns = 0;
+        out.size = 0;
+        out.link = None;
+    }
+    let mut local = vec![out];
+    let mut stubs = Vec::new();
+    let mut queue: VecDeque<(usize, usize)> = VecDeque::from([(top, 0)]);
+    while let Some((global, at)) = queue.pop_front() {
+        let Some(folder) = source.entry(u32::try_from(global)?)? else { continue };
+        let first = folder.first_child as usize;
+        let children = folder.children as usize;
+        let start = u32::try_from(local.len())?;
+        if let Some(entry) = local.get_mut(at) {
+            entry.first_child = start;
+            entry.children = u32::try_from(children)?;
+        }
+        for offset in 0..children {
+            let child_global = first.saturating_add(offset);
+            let Some(mut copy) = source.entry(u32::try_from(child_global)?)? else {
+                continue;
+            };
+            let here = u32::try_from(local.len())?;
+            let is_dir = copy.kind == Kind::Dir;
+            copy.parent = u32::try_from(at)?;
+            copy.first_child = 0;
+            copy.children = 0;
+            local.push(copy);
+            if is_dir {
+                if bit_get(apart, child_global) {
                     let hash = hashes
                         .get(&child_global)
                         .ok_or_else(|| anyhow::anyhow!("a piece below was not written"))?;

@@ -250,6 +250,28 @@ int main() {
                policy.find("frame-src 'none'") != std::string::npos &&
                policy.find("form-action 'none'") != std::string::npos,
            "artifact response refuses connections, children and forms");
+    const std::string perm = cmux_shim::kArtifactPermissionsPolicy;
+    Expect(perm.find("camera=()") != std::string::npos && perm.find("clipboard-read=()") != std::string::npos,
+           "artifact response disables device and clipboard permissions");
+    const std::string doc = cmux_shim::kArtifactDocument;
+    Expect(doc.find("cmux-render-action") != std::string::npos &&
+               doc.find("actionsEnabled === true && typeof data.actionToken === \"string\"") != std::string::npos,
+           "artifact bootstrap installs token-gated action helper only when actionsEnabled and actionToken are set");
+    // Subframe parity on cmux.agent: allow safe loopback previews, refuse control ports and non-loopback schemes.
+    Expect(!cmux_shim::AgentSubframeNavigationRefused(page, "http://127.0.0.1:5173/app"),
+           "agent subframe allows local dev server preview");
+    Expect(!cmux_shim::AgentSubframeNavigationRefused(page, "http://localhost:3000/"),
+           "agent subframe allows localhost preview");
+    Expect(!cmux_shim::AgentSubframeNavigationRefused("https://example.com/", "http://127.0.0.1:17320/tag"),
+           "ordinary browser tabs are unaffected by agent subframe guard");
+    for (const auto& blocked : {
+             "http://127.0.0.1:17320/pr-1", "http://localhost:17321/", "http://127.0.0.1:17322/",
+             "http://127.0.0.1:31415/", "http://user@127.0.0.1:5173/", "http://127.0.0.1.:5173/",
+             "http://[::1]:17320/", "cmux://settings/general", "file:///etc/passwd",
+             "https://evil.example/", "cmux-page://cmux.agent/index.html"}) {
+      Expect(cmux_shim::AgentSubframeNavigationRefused(page, blocked),
+             "agent subframe refuses " + std::string(blocked));
+    }
   }
   {
     auto headers = cmux_shim::PageResponseHeaders("default-src 'self'");
@@ -265,6 +287,44 @@ int main() {
     bool same = false;
     for (auto& [name, value] : kept) same |= name == "Content-Security-Policy" && value == "default-src 'none'; frame-ancestors 'none'";
     Expect(same, "a CSP with its own frame-ancestors is kept");
+  }
+  {
+    // The focused agent chat's top document is cross-origin isolated (COOP same-origin + COEP
+    // credentialless), which Chromium's one-renderer-per-site map keys apart: the site's isolated
+    // renderer. Never Origin-Agent-Cluster: Chromium CHECKs in the browser process on that opt-in from
+    // a non-HTTP(S) origin such as cmux-page (the app died on the first chat opened so).
+    auto has = [](const std::vector<std::pair<std::string, std::string>>& headers, const char* name,
+                  const char* value) {
+      for (auto& [n, v] : headers)
+        if (n == name && v == value) return true;
+      return false;
+    };
+    auto never_oac = [](const std::vector<std::pair<std::string, std::string>>& headers) {
+      for (auto& [n, v] : headers)
+        if (n == "Origin-Agent-Cluster") return false;
+      return true;
+    };
+    auto own = cmux_shim::OwnRendererHeaders("cmux.agent", true, 7, 7);
+    Expect(own.size() == 2 && has(own, "Cross-Origin-Opener-Policy", "same-origin") &&
+               has(own, "Cross-Origin-Embedder-Policy", "credentialless"),
+           "the named chat's document is cross-origin isolated");
+    Expect(never_oac(own), "no Origin-Agent-Cluster on a cmux-page document (Chromium CHECK)");
+    Expect(cmux_shim::OwnRendererHeaders("cmux.agent", true, 8, 7).empty(), "another chat keeps sharing");
+    Expect(cmux_shim::OwnRendererHeaders("cmux.agent", true, 0, 0).empty(), "no chat named, no headers");
+    // Its workers and frames load inside an isolated document only with a COEP of their own.
+    for (int owner : {0, 7}) {
+      auto sub = cmux_shim::OwnRendererHeaders("cmux.agent", false, 7, owner);
+      Expect(sub.size() == 1 && has(sub, "Cross-Origin-Embedder-Policy", "credentialless") && never_oac(sub),
+             "a chat's worker, frame or subresource carries COEP");
+    }
+    Expect(cmux_shim::OwnRendererHeaders("cmux.markdown", true, 7, 7).empty(), "another page id keeps sharing");
+    Expect(cmux_shim::OwnRendererHeaders("cmux.markdown", false, 7, 7).empty(), "another page id gets no COEP");
+    // A chat's top document waits one UI turn only while the app may still name its browser.
+    Expect(!cmux_shim::OwnRendererNeedsUITurn(true, 7, 7), "the named chat's document is answered now");
+    Expect(cmux_shim::OwnRendererNeedsUITurn(true, 8, 7), "another chat waits the turn (it may be named in it)");
+    Expect(cmux_shim::OwnRendererNeedsUITurn(true, 7, 0), "no chat named yet: wait the turn");
+    Expect(cmux_shim::OwnRendererNeedsUITurn(true, 0, 0), "no browser id: wait the turn");
+    Expect(!cmux_shim::OwnRendererNeedsUITurn(false, 8, 7), "not a chat's top document: no turn");
   }
   char tmpl[] = "/tmp/cmux-page-path.XXXXXX";
   if (!mkdtemp(tmpl)) return 2;

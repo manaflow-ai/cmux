@@ -7,7 +7,7 @@ import CmuxNextWakeups
 /// The workspace hover card (Codex parity, Leo 2026-10-08): a title row
 /// (the name, a kind or host icon, the relative age) and one row per
 /// meaningful fact (`WorkspaceHoverCardContent`); CPU and memory summed over
-/// its tabs show as one muted line, only when notable. It replaces the row
+/// its tabs show as one line in the details, warm when hot. It replaces the row
 /// tooltip.
 ///
 /// Resources are sampled only while the card's details are expanded; collapsing
@@ -855,11 +855,8 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
         for view in detailViews {
             view.wantsLayer = true
             guard let layer = view.layer else { continue }
-            if fadesIn {
-                Motion.hoverCards.set(layer, "opacity", to: Float(1), fade: .fadeIn, from: Float(0))
-            } else {
-                Motion.hoverCards.set(layer, "opacity", to: Float(0), fade: .fadeOut, from: Float(1))
-            }
+            let from: Any? = layer.animation(forKey: "opacity") != nil ? nil : (fadesIn ? Float(0) : Float(1))
+            Motion.hoverCards.set(layer, "opacity", to: fadesIn ? Float(1) : Float(0), fade: fadesIn ? .fadeIn : .fadeOut, from: from)
         }
     }
 

@@ -1,5 +1,6 @@
 public import AppKit
 public import CmuxNextDesign
+import CmuxNextIcons
 
 /// How the browser toolbar's profile button shows a tab's browser profile: its
 /// icon or first letter on its color (plans/cmux-next/data-model.md section 5).
@@ -8,37 +9,145 @@ public struct BrowserProfileBadge: Hashable, Sendable {
     public var color: GroupColor?
     /// The profile's name, for the tooltip and VoiceOver.
     public var name: String
+    /// An incognito tab's disc (cmuxterm-hq RFD 0125, D1: "incognito (dark disc, incognito glyph)"): the incognito
+    /// glyph on the primary-text plate, never the plain person glyph; `monogram` and `color` are unused.
+    public var isIncognito: Bool
 
-    public init(monogram: String, color: GroupColor?, name: String) {
+    public init(monogram: String, color: GroupColor?, name: String, isIncognito: Bool = false) {
         self.monogram = monogram
         self.color = color
         self.name = name
+        self.isIncognito = isIncognito
     }
+
+    /// An incognito tab's disc, named `name` (the window's "Incognito").
+    public static func incognito(name: String) -> BrowserProfileBadge {
+        BrowserProfileBadge(monogram: "", color: nil, name: name, isIncognito: true)
+    }
+
+    /// The disc's fill and its glyph's ink: the profile's color under the secondary text, or for incognito the primary
+    /// text's plate under the ink drawn on it (dark on a light theme, as Chrome's incognito avatar; light on a dark one,
+    /// where a dark disc would vanish into the bar). Read inside the theme being drawn.
+    @MainActor var plate: NSColor { isIncognito ? Palette.textPrimary : color?.fill ?? Palette.hoverFill }
 }
 
 extension BrowserProfileBadge {
-    /// The avatar as an image of side `side` (the profile menu's header row): the disc in the profile's
-    /// color, its letter or symbol on it, drawn for the appearance it is shown in. Drawn at the size it is shown,
-    /// so the profile menu's card draws it larger with its letter in proportion (`letterSize`).
-    @MainActor public func avatarImage(side: CGFloat) -> NSImage {
-        let fill = color?.fill ?? Palette.hoverFill, ink = Palette.textSecondary
-        let monogram = monogram, glyph = ProfileBadgeView.symbolImage(monogram), caption = TypeScale.caption
-        return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            let size = Self.letterSize(side: rect.height, least: caption)
-            let symbol = glyph?
-                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: .semibold).applying(.init(paletteColors: [ink])))
-            let text = NSAttributedString(string: monogram, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .semibold), .foregroundColor: ink])
-            fill.setFill()
+    /// The avatar rendered at `@2x` in `scope`'s theme: crisp colored or neutral disc with optically centered
+    /// initial/symbol/emoji (or the incognito glyph on a primary-ink disc), never depending on ambient draw-time
+    /// appearance.
+    @MainActor public func avatarImage(side: CGFloat, scope: ThemeScope = .app) -> NSImage {
+        let size = NSSize(width: side, height: side)
+        let image = NSImage(size: size)
+        image.isTemplate = false
+        let pixels = max(1, Int((side * 2).rounded()))
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return image }
+        rep.size = size
+        guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return image }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        scope.perform {
+            drawAvatar(in: NSRect(origin: .zero, size: size))
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        image.addRepresentation(rep)
+        return image
+    }
+
+    /// theme-scoped: called inside `scope.perform` when rendering ``avatarImage(side:scope:)``.
+    @MainActor private func drawAvatar(in rect: NSRect) {
+        if isIncognito {
+            Palette.textPrimary.setFill()
             NSBezierPath(ovalIn: rect).fill()
-            let box = symbol?.size ?? text.size()
-            let frame = NSRect(x: rect.midX - box.width / 2, y: rect.midY - box.height / 2, width: box.width, height: box.height)
-            if let symbol { symbol.draw(in: frame) } else { text.draw(at: frame.origin) }
+            let glyphSize = max(9, (rect.height * 0.64).rounded())
+            // chrome-icons: allow the incognito disc wears the window's own incognito mark (IncognitoBadgeView); Chromium's pin has none
+            let glyph = NSImage.icon(.browserIncognito, size: glyphSize)
+            let inked = Self.inked(glyph, Palette.textOnPrimary)
+            let box = inked.size
+            inked.draw(in: NSRect(x: rect.midX - box.width / 2, y: rect.midY - box.height / 2, width: box.width, height: box.height))
+            return
+        }
+
+        if case .emoji(let emoji) = IconValue(wire: monogram) {
+            if let color {
+                let fill = color.chipFill
+                fill.setFill()
+                NSBezierPath(ovalIn: rect).fill()
+                drawRim(in: rect, alpha: 0.14)
+                let font = NSFont.systemFont(ofSize: max(8, (rect.height * 0.62).rounded()))
+                let text = NSAttributedString(string: emoji, attributes: [.font: font])
+                let box = text.size()
+                text.draw(at: NSPoint(x: rect.midX - box.width / 2, y: rect.midY - box.height / 2))
+            } else {
+                let font = NSFont.systemFont(ofSize: max(9, (rect.height * 0.82).rounded()))
+                let text = NSAttributedString(string: emoji, attributes: [.font: font])
+                let box = text.size()
+                text.draw(at: NSPoint(x: rect.midX - box.width / 2, y: rect.midY - box.height / 2))
+            }
+            return
+        }
+
+        let fill: NSColor
+        let ink: NSColor
+        if let color {
+            fill = color.chipFill
+            ink = OmnibarStyle.ink.iconColor(on: [fill], bare: false)
+        } else {
+            fill = Palette.textPrimary.withAlphaComponent(0.12)
+            ink = Palette.textPrimary
+        }
+        fill.setFill()
+        NSBezierPath(ovalIn: rect).fill()
+        drawRim(in: rect, alpha: color == nil ? 0.16 : 0.14)
+
+        if let symbol = ProfileBadgeView.symbolImage(monogram) {
+            let pointSize = max(8, (rect.height * 0.52).rounded())
+            let configured = symbol.withSymbolConfiguration(
+                NSImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold).applying(.init(paletteColors: [ink]))
+            ) ?? symbol
+            let box = configured.size
+            configured.draw(in: NSRect(x: rect.midX - box.width / 2, y: rect.midY - box.height / 2, width: box.width, height: box.height))
+            return
+        }
+
+        let letter: String = if monogram.count != 1 {
+            name.first.map { String($0).uppercased() } ?? "?"
+        } else {
+            monogram
+        }
+        let font = NSFont.systemFont(ofSize: max(8, (rect.height * 0.56).rounded()), weight: .semibold)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
+        let bounds = (letter as NSString).boundingRect(
+            with: .zero, options: [.usesLineFragmentOrigin, .usesDeviceMetrics], attributes: attributes
+        )
+        let x = rect.midX - bounds.midX
+        let baseline = rect.midY - font.capHeight / 2
+        let y = baseline + font.descender
+        (letter as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: attributes)
+    }
+
+    /// theme-scoped: called inside `scope.perform` when rendering ``drawAvatar(in:)``.
+    @MainActor private func drawRim(in rect: NSRect, alpha: CGFloat) {
+        let width: CGFloat = 0.5
+        let rim = NSBezierPath(ovalIn: rect.insetBy(dx: width / 2, dy: width / 2))
+        rim.lineWidth = width
+        Palette.textPrimary.withAlphaComponent(alpha).setStroke()
+        rim.stroke()
+    }
+
+    /// Template `image` filled with `ink` (the pack's icons are templates, which a drawing handler does not tint).
+    nonisolated static func inked(_ image: NSImage, _ ink: NSColor) -> NSImage {
+        NSImage(size: image.size, flipped: false) { rect in
+            image.draw(in: rect)
+            ink.set()
+            rect.fill(using: .sourceAtop)
             return true
         }
     }
 
-    /// The letter's size on a disc of side `side`: `least` (the toolbar's caption) on the button's and the menu
-    /// row's small discs, about 2/5 of a larger one (the profile menu's card).
     nonisolated static func letterSize(side: CGFloat, least: CGFloat) -> CGFloat { max(least, (side * 0.42).rounded()) }
 }
 
@@ -48,16 +157,18 @@ extension BrowserProfileBadge {
         self.init(monogram: record.monogram, color: record.color.flatMap(GroupColor.init(rawValue:)), name: record.name)
     }
 
-    /// Each profile's small avatar by its id: the profile menu's rows draw them, as Chrome's and Helium's other-profile
-    /// rows do.
-    @MainActor public static func menuImages(_ records: [BrowserProfileRecord]) -> [String: NSImage] {
-        Dictionary(records.map { ($0.id, BrowserProfileBadge($0).avatarImage(side: 16)) }, uniquingKeysWith: { first, _ in first })
+    /// Each profile's menu avatar by its id, sized to ``MenuMetrics/iconSize`` so it lands 1:1 on the glass menu grid.
+    @MainActor public static func menuImages(_ records: [BrowserProfileRecord], scope: ThemeScope = .app) -> [String: NSImage] {
+        Dictionary(
+            records.map { ($0.id, BrowserProfileBadge($0).avatarImage(side: MenuMetrics.iconSize, scope: scope)) },
+            uniquingKeysWith: { first, _ in first }
+        )
     }
 
-    /// The profile menu's first row for a tab with this profile: its name, why the tab has it (`source`; the
-    /// built-in default says nothing) and its avatar.
-    @MainActor public func menuHeader(_ source: BrowserProfileCascade.Source) -> (title: String, subtitle: String?, image: NSImage?) {
-        (name, BrowserProfileStrings.reason(source), avatarImage(side: 20))
+    /// The profile menu's header row for a tab with this profile: its name, why the tab has it (`source`; for an
+    /// incognito tab, when its data goes) and its menu-grid avatar.
+    @MainActor public func menuHeader(_ source: BrowserProfileCascade.Source, scope: ThemeScope = .app) -> (title: String, subtitle: String?, image: NSImage?) {
+        (name, isIncognito ? BrowserProfileStrings.incognitoReason : BrowserProfileStrings.reason(source), avatarImage(side: MenuMetrics.iconSize, scope: scope))
     }
 }
 
@@ -126,8 +237,12 @@ final class ProfileBadgeView: NSView {
     func show(_ badge: BrowserProfileBadge) {
         self.badge = badge
         color = badge.color
-        // A profile icon is an emoji, a letter, or an SF Symbol name.
-        if let image = Self.symbolImage(badge.monogram) {
+        if badge.isIncognito {
+            shownSymbol = IconName.browserIncognito.rawValue
+            symbol.image = NSImage.icon(.browserIncognito, size: TypeScale.caption + 2) // chrome-icons: allow the window's incognito mark, as above
+            label.stringValue = ""
+        } else if let image = Self.symbolImage(badge.monogram) {
+            // A profile icon is an emoji, a letter, or an SF Symbol name.
             shownSymbol = badge.monogram
             symbol.image = image
             label.stringValue = ""
@@ -153,14 +268,32 @@ final class ProfileBadgeView: NSView {
 
     override func updateLayer() {
         performWithTheme {
-            let plate = color?.fill ?? Palette.hoverFill
+            let newTab = isInNewTabRow
+            let isDefaultNeutral = badge?.isIncognito != true && color == nil
+            let plate: NSColor = if isDefaultNeutral && newTab {
+                OmnibarStyle.newTabProfilePlate
+            } else {
+                badge?.plate ?? color?.fill ?? Palette.hoverFill
+            }
             layer?.backgroundColor = plate.cgColor
             // The bar's ink on this plate over every ground the bar shows (`OmnibarInk`), not the theme's secondary
-            // text, which a color plate or the bar's lift could take under 4.5:1 (issue 50986).
-            let ink = OmnibarStyle.ink.iconColor(on: [plate], bare: false)
+            // text, which a color plate or the bar's lift could take under 4.5:1 (issue 50986). Incognito's plate is
+            // the primary text, so its glyph takes the ink made for that plate.
+            let ink: NSColor = if badge?.isIncognito == true {
+                Palette.textOnPrimary
+            } else if isDefaultNeutral {
+                newTab ? OmnibarStyle.newTabMutedInk : OmnibarStyle.inBarIconInk(for: self)
+            } else {
+                OmnibarStyle.ink.iconColor(on: [plate], bare: false)
+            }
             label.textColor = ink
             symbol.contentTintColor = ink
         }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateLayer()
     }
 
     /// A theme repaint skips a badge outside a window: entering one redraws it in the shown theme's ink.

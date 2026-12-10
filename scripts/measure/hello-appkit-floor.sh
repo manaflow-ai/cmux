@@ -8,8 +8,10 @@
 # from an already-running process (what the Dock does, without `open`'s own exec).
 # One priming launch per arm first (warm). Each launch quits on its own and the next waits for its exit.
 #
-# Usage: scripts/measure/hello-appkit-floor.sh [reps=12] [gap_ms=1000]
-# Fleet: cmux-ci run --class exclusive --measurement --label measure --display \
+# window_pair=1 compares the same binary with its window ordered before NSApplication.run() and in
+# applicationDidFinishLaunching. It uses the launch-ready screen probe for both arms on the same worker.
+# Usage: scripts/measure/hello-appkit-floor.sh [reps=12] [gap_ms=1000] [window_pair=0]
+# Fleet: cmux-ci run --class light --measurement --label measure --display \
 #          --script scripts/measure/hello-appkit-floor.sh --ref SHA --queue-timeout 20
 # Measurement only. Writes nothing outside its own temp dir, which it removes.
 set -euo pipefail
@@ -23,10 +25,12 @@ fi
 shift
 REPS=12
 GAP_MS=1000
+WINDOW_PAIR=0
 for a in "$@"; do
   case "$a" in
     reps=*) REPS="${a#reps=}" ;;
     gap_ms=*) GAP_MS="${a#gap_ms=}" ;;
+    window_pair=0|window_pair=1) WINDOW_PAIR="${a#window_pair=}" ;;
     *) echo "unknown arg $a" >&2; exit 2 ;;
   esac
 done
@@ -45,89 +49,7 @@ sw_vers | tr '\n' ' '; echo
 echo "load_before=$(sysctl -n vm.loadavg)"
 xcrun swiftc --version 2>&1 | head -1
 
-mkdir -p "$WORK/HelloFloor.app/Contents/MacOS"
-cat >"$WORK/HelloFloor.app/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>HelloFloor</string>
-<key>CFBundleIdentifier</key><string>$APP_ID</string>
-<key>CFBundleName</key><string>HelloFloor</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
-<key>CFBundleVersion</key><string>1</string>
-<key>LSMinimumSystemVersion</key><string>13.0</string>
-<key>NSPrincipalClass</key><string>NSApplication</string>
-<key>NSHighResolutionCapable</key><true/>
-</dict></plist>
-PLIST
-
-cat >"$WORK/app.swift" <<'SWIFT'
-import AppKit
-import Darwin
-import QuartzCore
-
-let tMain = clock_gettime_nsec_np(CLOCK_REALTIME)
-let outPath = ProcessInfo.processInfo.environment["HELLO_FLOOR_OUT"] ?? "/tmp/hello-floor-out.json"
-
-func procStartNs() -> UInt64 {
-  var kp = kinfo_proc()
-  var size = MemoryLayout<kinfo_proc>.stride
-  var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
-  guard sysctl(&mib, 4, &kp, &size, nil, 0) == 0 else { return 0 }
-  let tv = kp.kp_proc.p_starttime
-  return UInt64(tv.tv_sec) * 1_000_000_000 + UInt64(tv.tv_usec) * 1000
-}
-
-final class Delegate: NSObject, NSApplicationDelegate {
-  var window: NSWindow!
-  var marks: [String: UInt64] = ["main": tMain]
-  var written = false
-  func mark(_ k: String) { if marks[k] == nil { marks[k] = clock_gettime_nsec_np(CLOCK_REALTIME) } ; maybeFinish() }
-  func maybeFinish() {
-    guard !written, marks["commit"] != nil, marks["visible"] != nil else { return }
-    written = true
-    marks["proc_start"] = procStartNs(); marks["pid"] = UInt64(getpid())
-    let body = marks.map { "\"\($0.key)\":\($0.value)" }.joined(separator: ",")
-    let tmp = outPath + ".tmp"
-    try? ("{" + body + "}\n").write(toFile: tmp, atomically: false, encoding: .utf8)
-    rename(tmp, outPath)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { exit(0) }
-  }
-  func applicationDidFinishLaunching(_ n: Notification) {
-    mark("did_finish_launching")
-    window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 480, height: 320),
-                      styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    window.title = "HelloFloor"
-    let v = NSView(frame: window.contentLayoutRect)
-    v.wantsLayer = true
-    v.layer?.backgroundColor = NSColor.systemTeal.cgColor
-    window.contentView = v
-    NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
-      guard let self else { return }
-      if self.window.occlusionState.contains(.visible) { self.mark("visible") }
-    }
-    CATransaction.begin()
-    CATransaction.setCompletionBlock { [weak self] in self?.mark("commit") }
-    window.makeKeyAndOrderFront(nil)
-    mark("ordered_front")
-    CATransaction.commit()
-    NSApp.activate(ignoringOtherApps: true)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-      // Never hang the harness: write what we have.
-      self?.marks["visible"] = self?.marks["visible"] ?? 0
-      self?.marks["commit"] = self?.marks["commit"] ?? 0
-      self?.maybeFinish()
-    }
-  }
-}
-
-let app = NSApplication.shared
-let d = Delegate()
-app.delegate = d
-app.setActivationPolicy(.regular)
-app.run()
-SWIFT
+source scripts/measure/hello-floor-app.sh
 
 cat >"$WORK/launcher.swift" <<'SWIFT'
 import AppKit
@@ -218,16 +140,17 @@ SWIFT
 
 echo "== build"
 t=$(date +%s)
-xcrun swiftc -O -o "$WORK/HelloFloor.app/Contents/MacOS/HelloFloor" "$WORK/app.swift"
-xcrun swiftc -O -o "$WORK/launcher" "$WORK/launcher.swift"
-codesign --force --sign - "$WORK/HelloFloor.app"
+hello_floor_app "$WORK" "$APP_ID"
 codesign -dv "$WORK/HelloFloor.app" 2>&1 | grep -E 'Signature|Identifier' || true
 echo "built in $(( $(date +%s) - t ))s; exe $(stat -f %z "$WORK/HelloFloor.app/Contents/MacOS/HelloFloor") bytes"
 
-echo "== launches reps=$REPS gap_ms=$GAP_MS"
-# `open -a` does not pass the launcher's environment, so both arms use the app's default out path.
-OUT=/tmp/hello-floor-out.json
-"$WORK/launcher" "$WORK/HelloFloor.app" "$OUT" "$REPS" "$GAP_MS"
+if [[ "$WINDOW_PAIR" == 0 ]]; then
+  xcrun swiftc -O -target "$(uname -m)-apple-macos13.0" -o "$WORK/launcher" "$WORK/launcher.swift"
+  echo "== launches reps=$REPS gap_ms=$GAP_MS"
+  # `open -a` does not pass the launcher's environment, so both arms use the app's default out path.
+  OUT=/tmp/hello-floor-out.json
+  "$WORK/launcher" "$WORK/HelloFloor.app" "$OUT" "$REPS" "$GAP_MS"
+fi
 
 # Third arm: the same app through launch-ready.sh's own probe (scripts/measure/launch-ready.swift, the harness the
 # NIGHTLY number comes from: NSWorkspace.openApplication with a new instance, CGWindowList polled every 1 ms), so the
@@ -236,11 +159,91 @@ echo "== launch-ready probe arm reps=$REPS"
 xcrun swiftc -O -o "$WORK/launch-ready" scripts/measure/launch-ready.swift >"$WORK/probe-swiftc.log" 2>&1 \
   || { echo "probe build failed"; cat "$WORK/probe-swiftc.log"; exit 3; }
 mkdir -p "$WORK/probe-home"
-"$WORK/launch-ready" "$WORK/HelloFloor.app" "$WORK/probe-home" prime 0.3 /tmp/hf-$$.sock >"$WORK/probe-prime.txt" 2>&1 || true
+if [[ "$WINDOW_PAIR" == 1 ]]; then
+  CPUS="$(sysctl -n hw.logicalcpu)"
+  GAP_SECONDS="$(awk -v ms="$GAP_MS" 'BEGIN {print ms/1000}')"
+  run_window_arm() {
+    local arm="$1" rep="$2" label="$1-$2" modes=plain,hello-floor load_1m result
+    if [[ "$arm" == early ]]; then modes+=,early-window; fi
+    load_1m="$(sysctl -n vm.loadavg | awk '{print $2}')"
+    if ! result="$("$WORK/launch-ready" "$WORK/HelloFloor.app" "$WORK/probe-home" "$label" 0.3 "$WORK/hf.sock" "$modes" \
+      2>>"$WORK/probe-run.log" | sed -n 's/^LR-RUN //p')"; then
+      echo "probe $label failed: $result" >&2
+      return 1
+    fi
+    if [[ "$rep" == prime ]]; then return 0; fi
+    python3 -I - "$arm" "$rep" "$load_1m" "$CPUS" "$result" "$WORK/probe-home/t/hello-floor-$label.json" <<'PY' | tee -a "$WORK/pairs.jsonl"
+import json
+import sys
+from pathlib import Path
+
+arm, rep, load, cpus, result, marks_file = sys.argv[1:]
+probe = json.loads(result)
+ordered_ms = None
+delegate_finished_ms = None
+try:
+    marks = json.loads(Path(marks_file).read_text())
+    requested_early = marks["ordered_front"] < marks["did_finish_launching"]
+    ordered_as_requested = (requested_early == (arm == "early") and marks["pid"] == probe["pid"]
+                            and 0 < marks["proc_start"] <= marks["main"])
+    if ordered_as_requested:
+        ordered_ms = round((marks["ordered_front"] - marks["proc_start"]) / 1e6, 1)
+        delegate_finished_ms = round((marks["did_finish_launching"] - marks["proc_start"]) / 1e6, 1)
+except (OSError, ValueError, KeyError):
+    ordered_as_requested = False
+
+print(json.dumps(dict(arm=arm, rep=int(rep), load_1m=float(load), cpus=int(cpus),
+                      ordered_as_requested=ordered_as_requested, window_ms=probe["window_on_screen"],
+                      ordered_ms=ordered_ms, delegate_finished_ms=delegate_finished_ms,
+                      finished_launching_ms=probe["finished_launching"])))
+PY
+  }
+
+  run_window_arm late prime
+  run_window_arm early prime
+  : >"$WORK/pairs.jsonl"
+  for ((i = 0; i < REPS; i++)); do
+    arms=(late early)
+    if ((i % 2)); then arms=(early late); fi
+    for arm in "${arms[@]}"; do
+      sleep "$GAP_SECONDS"
+      run_window_arm "$arm" "$i" || true
+    done
+  done
+  python3 -I - "$WORK/pairs.jsonl" <<'PY'
+import json
+import statistics
+import sys
+
+pairs = {}
+for line in open(sys.argv[1]):
+    row = json.loads(line)
+    if row["ordered_as_requested"] and row["window_ms"] is not None:
+        pairs.setdefault(row["rep"], {})[row["arm"]] = row
+
+complete = [pair for pair in pairs.values() if len(pair) == 2]
+quiet = [pair for pair in complete if all(row["load_1m"] <= row["cpus"] * 0.5 for row in pair.values())]
+for label, group in [("all", complete), ("quiet", quiet)]:
+    if group:
+        early = [pair["early"]["window_ms"] for pair in group]
+        late = [pair["late"]["window_ms"] for pair in group]
+        delta = statistics.median(before - after for before, after in zip(late, early))
+        print(f"window_pair {label} n={len(group)} early_p50={statistics.median(early):.1f} "
+              f"early_min={min(early):.1f} late_p50={statistics.median(late):.1f} "
+              f"late_min={min(late):.1f} paired_saving_p50={delta:.1f}")
+    else:
+        print(f"window_pair {label} n=0")
+if not complete:
+    sys.exit("hello-appkit-floor: no paired launches ordered a visible window in both arms")
+PY
+  echo "load_after=$(sysctl -n vm.loadavg)"
+  exit 0
+fi
+"$WORK/launch-ready" "$WORK/HelloFloor.app" "$WORK/probe-home" prime 0.3 "$WORK/hf.sock" >"$WORK/probe-prime.txt" 2>&1 || true
 : >"$WORK/probe.jsonl"
 for i in $(seq 1 "$REPS"); do
   sleep "$(awk "BEGIN{print $GAP_MS/1000}")"
-  "$WORK/launch-ready" "$WORK/HelloFloor.app" "$WORK/probe-home" "run$i" 0.3 /tmp/hf-$$.sock 2>/dev/null \
+  "$WORK/launch-ready" "$WORK/HelloFloor.app" "$WORK/probe-home" "run$i" 0.3 "$WORK/hf.sock" 2>/dev/null \
     | grep '^LR-RUN ' | sed 's/^LR-RUN //' | tee -a "$WORK/probe.jsonl" \
     | python3 -I -c 'import json,sys; r=json.loads(sys.stdin.read()); print("probe", r["label"], "request_to_start=%s window_on_screen=%s finished_launching=%s" % (r["request_to_start"], r["window_on_screen"], r["finished_launching"]))' || echo "probe run$i failed"
 done
@@ -257,6 +260,12 @@ for k in ("request_to_start", "finished_launching", "window_on_screen", "request
     xs = [x for x in xs if x is not None]
     print("probe_summary n=%d %s p50=%.1f p95=%.1f min=%.1f" % (len(xs), k, statistics.median(xs), p(xs, 0.95), min(xs)) if xs else "probe_summary %s none" % k)
 ' "$WORK/probe.jsonl"
+# A floor with no samples is no floor: fail the step so a receipt never reads it as a measurement.
+if ! grep -q . "$WORK/probe.jsonl"; then
+  echo "hello-appkit-floor: no launch produced a sample (see the open errors above)" >&2
+  rm -f "$OUT" "$OUT.tmp"
+  exit 4
+fi
 
-rm -f "$OUT" "$OUT.tmp" "/tmp/hf-$$.sock"
+rm -f "$OUT" "$OUT.tmp"
 echo "load_after=$(sysctl -n vm.loadavg)"

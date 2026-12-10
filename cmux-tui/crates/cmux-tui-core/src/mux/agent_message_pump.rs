@@ -229,7 +229,8 @@ impl Mux {
     /// One claimed hand-over, outside the delivery lock, then its outcome
     /// under it; wakes the pump for the recipient's next message once done.
     fn hand_over(&self, session_id: &str, message: &Value, id: &str, recipient: &str) {
-        let handover = self.acp_prompt_message(message, recipient);
+        let handover =
+            (crate::server_hooks::server_hooks().acp_prompt_message)(self, message, recipient);
         let pumped = {
             let _delivering = self.agent_message_delivery_lock();
             let pumped = match self.queued_message(session_id, id, recipient) {
