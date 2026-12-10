@@ -128,13 +128,15 @@ class AppHandoffTests(unittest.TestCase):
         state_dir = str(self.tmp / "side app state")
         swapper = rust_live.Swapper(None, socket, env={"CMUX_TUI_STATE_DIR": "/caller/state"}, state=self.state)
         swapper.owner = lambda _cli, **_kwargs: app.status()
-        swapper.owner_takes_over = lambda _pid: True
         initial_pid = app.owner.pid
         initial = self.tmp / "rollback"
         initial.write_text(app.file.read_text())
         swaps = []
 
-        def restart(argv, *, env, timeout):
+        def restart(argv, *, timeout, env=None):
+            if argv[0] == "ps":
+                self.assertEqual(argv, ["ps", "-ww", "-p", str(app.owner.pid), "-o", "command="])
+                return subprocess.CompletedProcess(argv, 0, "cmux-tui _owner", "")
             self.assertEqual(argv, [str(app.bin / "cmux-tui"), "--socket", socket, "--json", "server", "restart"])
             self.assertEqual(env["CMUX_TUI_STATE_DIR"], state_dir)
             swaps.append(app.file.read_text())
@@ -144,6 +146,7 @@ class AppHandoffTests(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, "{}", "")
 
         with unittest.mock.patch.object(rust_live, "owner_state_dir", return_value=state_dir) as state_for, \
+                unittest.mock.patch.object(rust_live, "request", return_value={"capabilities": ["daemon-takeover-v1"]}), \
                 unittest.mock.patch.object(rust_live, "run", side_effect=restart):
             swapper.app_handoff(self.new, initial_pid, app.file)
             apply_pid = app.owner.pid
@@ -152,6 +155,30 @@ class AppHandoffTests(unittest.TestCase):
         self.assertEqual(swaps, ["pr build\n", "base build\n"])
         self.assertNotEqual(app.owner.pid, apply_pid)
         self.assertTrue((app.bin / "cmux-tui").is_symlink())
+
+    def test_keyed_owner_uses_app_supervision_for_apply_and_rollback(self):
+        app = FakeApp(self.tmp)
+        self.addCleanup(app.close)
+        swapper = self.swapper(app)
+        initial_pid = app.owner.pid
+        rollback = self.tmp / "rollback"
+        rollback.write_text(app.file.read_text())
+
+        def read_command(argv, *, timeout):
+            self.assertEqual(argv, ["ps", "-ww", "-p", str(app.owner.pid), "-o", "command="])
+            return subprocess.CompletedProcess(argv, 0, f"{app.file} _owner --owner-install-key-fd 7", "")
+
+        with unittest.mock.patch.object(rust_live, "request", return_value={"capabilities": ["daemon-takeover-v1"]}), \
+                unittest.mock.patch.object(rust_live, "run", side_effect=read_command) as inspect:
+            swapper.app_handoff(self.new, initial_pid, app.file)
+            apply_pid = app.owner.pid
+            self.assertEqual(app.file.read_text(), "pr build\n")
+            swapper.app_handoff(rollback, apply_pid, app.file)
+
+        self.assertEqual(inspect.call_count, 2)
+        self.assertNotEqual(apply_pid, initial_pid)
+        self.assertNotEqual(app.owner.pid, apply_pid)
+        self.assertEqual(app.builds_run, ["base build\n", "pr build\n", "base build\n"])
 
     def test_no_new_owner_puts_the_file_back(self):
         app = FakeApp(self.tmp, respawn=False)

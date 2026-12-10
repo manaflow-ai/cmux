@@ -1037,8 +1037,8 @@ class Swapper:
         self.swap_in(staged, target)  # the running owner keeps the file it mapped
         self.marks["linked"] = time.monotonic()
         if self.owner_takes_over(pid):
-            # RFD 0082 path 8: an owner that advertises daemon-takeover-v1 is replaced by `server restart`, which
-            # starts the new owner beside it and hands over the listener and the session: no SIGTERM, no poll.
+            # RFD 0082 path 8: `server restart` starts the new owner beside the old one and
+            # hands over the listener and the session.
             restart = self.restart_app_owner(target, pid, timeout=APP_OWNER_SECS)
             self.marks["takeover"] = time.monotonic()
             if restart.returncode == 0 and (self.owner_pid(target, timeout=APP_OWNER_SECS) or pid) != pid:
@@ -1078,10 +1078,12 @@ class Swapper:
         # selected environment values, so it cannot pass that key to the successor. Let the app
         # launch the successor when the old owner received a key or its launch cannot be read.
         try:
-            args = run(["ps", "-ww", "-p", str(pid), "-o", "command="], timeout=1).stdout.split()
+            command = run(["ps", "-ww", "-p", str(pid), "-o", "command="], timeout=1)
         except (OSError, subprocess.TimeoutExpired):
             return False
-        return bool(args) and not {"--owner-install-key-fd", "--owner-install-key-stdin"}.intersection(args)
+        args = command.stdout.split()
+        key_flags = {"--owner-install-key-fd", "--owner-install-key-stdin"}
+        return command.returncode == 0 and bool(args) and key_flags.isdisjoint(args)
 
     def handoff_to_file(self, pid: int, target: Path) -> int | None:
         """SIGTERM to the owner `pid`; the app's reconnect starts the next one from `target`. Returns
