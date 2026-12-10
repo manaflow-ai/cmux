@@ -424,6 +424,7 @@ describe("growth that needs the room rendered", () => {
       await Promise.resolve();
       fieldGrows(chat.stack.field, 106);
       expect(chat.measured).toEqual([]);
+      await Promise.resolve();
       await nextTask();
       expect(chat.measured).toEqual([66]);
     } finally {
