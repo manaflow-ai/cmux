@@ -46,6 +46,15 @@ public final class AuthCoordinator {
     /// failed the last ``completeExternalSignIn()``, captured before the error
     /// collapses to a display-safe ``AuthError``.
     public private(set) var lastExternalSignInFailureDetail: String?
+    /// Why the last live session ended, set by every sign-out path (``AuthSessionEndReason``):
+    /// the app asks the person to sign in again when it ended by itself. Nil while a session is
+    /// live, before any ended, and once the person dismissed the prompt
+    /// (``dismissSessionEndReason()``); the next sign-in clears it.
+    public internal(set) var sessionEndReason: AuthSessionEndReason?
+    /// The person stays signed in from the cache because the session's last check could not
+    /// reach a verdict (offline, a timeout, an unreadable token store). Cleared by the next check
+    /// that succeeds (``revalidateSession()``) and by any sign-out.
+    public internal(set) var isSessionUnverified = false
     /// The teams the signed-in user belongs to (refreshed on sign-in/restore).
     public internal(set) var availableTeams: [CMUXAuthTeam] = [] {
         didSet { publishAuthenticatedTeamScope() }
@@ -95,7 +104,7 @@ public final class AuthCoordinator {
     var isRevalidatingSession = false
     var sessionRevalidationWaiters: [CheckedContinuation<Void, Never>] = []
     /// Monotonic session epoch, advanced by every session transition: each
-    /// ``clearAuthState(reason:preservePendingCode:sessionTransitionAlreadyAnnounced:)`` AND each published sign-in
+    /// ``clearAuthState(reason:preservePendingCode:sessionTransitionAlreadyAnnounced:ending:)`` AND each published sign-in
     /// (``applySignedInUser(_:)``). Flows that touch session state after
     /// suspension points (launch restore, foreground revalidation, sign-in
     /// completion) capture it at entry and drop their writes when it has
@@ -115,7 +124,7 @@ public final class AuthCoordinator {
     /// would read the stale published flag and skip the rollback that keeps
     /// its raced store write from surviving the sign-out.
     @ObservationIgnored var signOutEpoch: UInt64 = 0
-    /// Why the app last signed out locally (``clearAuthState(reason:preservePendingCode:sessionTransitionAlreadyAnnounced:)``).
+    /// Why the app last signed out locally (``clearAuthState(reason:preservePendingCode:sessionTransitionAlreadyAnnounced:ending:)``).
     @ObservationIgnored private(set) var lastSignOutReason: String?
     /// Monotonic sign-in attempt count, allocating each flow's attempt id.
     @ObservationIgnored var signInAttemptCounter: UInt64 = 0
@@ -298,6 +307,11 @@ public final class AuthCoordinator {
     public func revalidateSession() async {
         guard isAuthenticated || isRestoringSession || sessionCache.hasTokens else { return }
         await checkExistingSession()
+    }
+
+    /// The person dismissed the "session expired" prompt: forget why the last session ended.
+    public func dismissSessionEndReason() {
+        sessionEndReason = nil
     }
 
     /// Supersede parked timed-out auth phases before an explicit interactive
@@ -600,7 +614,7 @@ public final class AuthCoordinator {
         await client.clearLocalSession()
         finishSignOutCredentialCapture()
         if launch.includesDevAuth { debugCredentials = nil }
-        clearAuthState(reason: "signed out by the person", sessionTransitionAlreadyAnnounced: true)
+        clearAuthState(reason: "signed out by the person", sessionTransitionAlreadyAnnounced: true, ending: .signedOut)
         await waitForPostSignInHooksAfterSignOut(timeout: teardownTimeout)
 
         // Best-effort bounded server-side teardown with the captured tokens:
@@ -717,6 +731,9 @@ public final class AuthCoordinator {
         currentUser = user
         isAuthenticated = true
         isRestoringSession = false
+        // The server answered for this session: it is live and verified.
+        sessionEndReason = nil
+        isSessionUnverified = false
         publishAuthenticatedSessionIdentity()
         saveCachedUser(user)
         sessionCache.setHasTokens(true)
@@ -798,13 +815,23 @@ public final class AuthCoordinator {
     /// so each one leaves a record of why (`reason`, logged at error level
     /// and kept in ``lastSignOutReason``). A field sign-out that logged
     /// nothing could not be diagnosed (manaflow-ai/cmuxterm-hq#8831).
+    ///
+    /// `ending` says why a live session ended for ``sessionEndReason``. It is recorded only when
+    /// a session was live (published or primed from the cache), so a clear with no session
+    /// behind it never asks the person to sign in again; `.signedOut` always records. Nil
+    /// (launch resets, races with a sign-out already recorded) leaves the reason as it is.
     func clearAuthState(
         reason: String,
         preservePendingCode: Bool = false,
-        sessionTransitionAlreadyAnnounced: Bool = false
+        sessionTransitionAlreadyAnnounced: Bool = false,
+        ending: AuthSessionEndReason? = nil
     ) {
         authLog.error("Signing out locally reason=\(reason, privacy: .public)")
         lastSignOutReason = reason
+        if let ending, ending == .signedOut || isAuthenticated || currentUser != nil {
+            sessionEndReason = ending
+        }
+        isSessionUnverified = false
         advanceSessionGeneration(notifySessionWillTransition: !sessionTransitionAlreadyAnnounced)
         cancelTeamScopeRecovery()
         latestSignInRefreshToken = nil
@@ -855,6 +882,8 @@ public final class AuthCoordinator {
         currentUser = cachedUser
         isAuthenticated = cachedUser != nil
         isRestoringSession = false
+        // Kept without a verdict: say so until a check succeeds (``isSessionUnverified``).
+        isSessionUnverified = cachedUser != nil
         publishAuthenticatedSessionIdentity()
         scheduleTeamScopeRecoveryIfNeeded()
     }

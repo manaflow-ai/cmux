@@ -2169,6 +2169,7 @@ export class AcpmuxDirectClient {
   onCatalogChanged?: () => void;
   /// For session-info/processes.ts
   private readonly processListeners = new Set<(process: unknown) => void>();
+  private readonly accountsListeners = new Set<(change: unknown) => void>();
   private readonly raceListeners = new Set<(race: RaceRecord) => void>();
   /// Context prompt in flight.
   private contextInFlight = false;
@@ -4250,6 +4251,10 @@ export class AcpmuxDirectClient {
       if (!stale && !this.closed) this.onCatalogChanged?.();
     } else if (notification.method === "_acpmux/process_update")
       for (const listener of this.processListeners) listener(notification.params?.process);
+    // An account changed on this Mac (signed in or out, expired, switched), whichever surface did it
+    // (`_acpmux/accounts_changed`, account_lifecycle.rs): every open account list reads again.
+    else if (notification.method === "_acpmux/accounts_changed")
+      for (const listener of this.accountsListeners) listener(notification.params);
     // A new chat's start mode may have changed (a config reload, the
     // `agents.defaultPermissionMode` setting): pending chats ask acpmux again (startMode.ts).
     else if (notification.method === "_acpmux/start_mode_changed") startModeChanged();
@@ -5814,6 +5819,13 @@ export class AcpmuxDirectClient {
   /// Stops chat `sessionId`'s background task `id`.
   bgStop(sessionId: string, id: string): Promise<unknown> {
     return this.request("_acpmux/bg/stop", { sessionId, id }, 15_000);
+  }
+
+  /// `_acpmux/accounts_changed {revision, family, account, state}`; returns remover. A daemon
+  /// without it sends none, and a list reads again after its own gestures as before.
+  watchAccounts(listener: (change: unknown) => void): () => void {
+    this.accountsListeners.add(listener);
+    return () => void this.accountsListeners.delete(listener);
   }
 
   /// `_acpmux/process_update`; returns remover.
@@ -14892,6 +14904,12 @@ export class AcpmuxDirectClient {
   accountSignInCancel(loginId: string, sessionId?: string): Promise<unknown> {
     return this.request("_acpmux/account/sign_in.cancel", { loginId, ...(sessionId ? { sessionId } : {}) });
   }
+  /// Signs account `account` (a listed route id) out on this Mac (`_acpmux/account/sign_out`): the
+  /// CLI's own logout in that account's home, the call Settings > Accounts makes through the host.
+  /// acpmux then marks its chats and moves the family default to another signed-in account.
+  accountSignOut(account: string): Promise<unknown> {
+    return this.request("_acpmux/account/sign_out", { account });
+  }
   async sessionAuth(query: SessionAuthQuery, refresh = false): Promise<unknown> {
     if (!this.features.has("sessionAuth")) return UNKNOWN_AUTH;
     try {
@@ -14907,9 +14925,9 @@ export class AcpmuxDirectClient {
     }
   }
   /// Routes (`_acpmux/route/list`) with `sessionId`'s active one, for the composer's Account menu.
-  /// Each says whether it `serves` the session's harness family.
-  async routes(sessionId: string): Promise<unknown> {
-    return this.request("_acpmux/route/list", { sessionId });
+  /// Each says whether it `serves` the session's harness family; omitting `sessionId` reads global/family bindings.
+  async routes(sessionId?: string): Promise<unknown> {
+    return this.request("_acpmux/route/list", sessionId ? { sessionId } : {});
   }
   /// Chats' dot signatures (`session/signature`, cmux-wallpaper signature.rs): `{signatures: {<id>: Glyph}}`.
   /// Asked only while appearance.agentSignature is on (conversation/agentSignatureModel.ts), max 512 ids.
@@ -14922,8 +14940,9 @@ export class AcpmuxDirectClient {
     return this.request("_acpmux/chat/route.set", { sessionId, routeId, when: "after-turn" });
   }
   /// Makes `routeId` the route every new chat of `family` starts on (`_acpmux/route/default.set`
-  /// `family:<family>`, the binding Settings > Accounts shows as the family's default).
-  async setFamilyRoute(family: string, routeId: string): Promise<unknown> {
+  /// `family:<family>`, the binding Settings > Accounts shows as the family's default), or clears
+  /// the family binding when `routeId` is null.
+  async setFamilyRoute(family: string, routeId: string | null): Promise<unknown> {
     return this.request("_acpmux/route/default.set", { scope: `family:${family}`, routeId });
   }
   /// Edits a waiting prompt (`_acpmux/queue_edit`): `update` text, `move` to `index` (0 runs

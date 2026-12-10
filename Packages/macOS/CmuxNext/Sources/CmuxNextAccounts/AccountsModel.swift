@@ -1,4 +1,5 @@
 public import CmuxNextCodeRouter
+import CmuxNextCompat
 public import Foundation
 public import Observation
 
@@ -34,11 +35,21 @@ public final class AccountsModel {
     @ObservationIgnored public private(set) var activationTeamRead: Task<Void, Never>?
     /// Activation re-reads teams at most this often (coming back from the browser, Cmd-Tab twice).
     public static let activationTeamReadAge: Duration = .seconds(30)
+    /// Follows who is signed in to cmux (``followCmuxAccount()``) until deinit.
+    @ObservationIgnored private var cmuxAccountWatch: Task<Void, Never>?
+    /// Who was signed in to cmux when the last refresh started (``AccountsServices/cmuxAccountIdentity``);
+    /// nil before the first refresh.
+    @ObservationIgnored private var refreshedCmuxAccount: String??
 
     public init(services: any AccountsServices) {
         self.services = services
         teamsModel = AccountsTeamsModel(services: services)
         rows = AIProvider.allCases.map(AccountRowState.init(provider:))
+        followCmuxAccount()
+    }
+
+    nonisolated deinit {
+        cmuxAccountWatch?.cancel()
     }
 
     public func row(_ provider: AIProvider) -> AccountRowState {
@@ -55,6 +66,7 @@ public final class AccountsModel {
     /// Detects every provider. A newer
     /// refresh supersedes an older one; stale results are dropped.
     public func refresh() {
+        refreshedCmuxAccount = .some(services.cmuxAccountIdentity)
         generation += 1
         let current = generation
         refreshTask?.cancel()
@@ -77,6 +89,25 @@ public final class AccountsModel {
             self.hasDetected = true
             self.isRefreshing = false
         }
+    }
+
+    /// A cmux sign-in or sign-out that did not start on this screen (the sidebar, the palette, the CLI,
+    /// another window, a session that expired by itself) re-reads it, so its teams and rows never show the
+    /// account that left (Leo, 12-10: "i was also slightly concerned about logging in and out as a cmux
+    /// account new user type thing logged in or out"). One refresh per change of who is signed in, none
+    /// before the screen's first detection and none for the account the last refresh already read.
+    private func followCmuxAccount() {
+        // task-owner: the model observes cmux's account until deinit; event-driven (Observation)
+        cmuxAccountWatch = Task { [weak self] in
+            for await account in ObservationStream({ [weak self] in self?.services.cmuxAccountIdentity }) {
+                self?.cmuxAccountChanged(to: account)
+            }
+        }
+    }
+
+    func cmuxAccountChanged(to account: String?) {
+        guard hasDetected, refreshedCmuxAccount != .some(account) else { return }
+        refresh()
     }
 
     /// Makes `id` the active team. The App reloads what follows the team
