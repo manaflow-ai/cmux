@@ -45,7 +45,8 @@ class PoolReseed(unittest.TestCase):
 
     def run_warm(self, command, *args):
         return subprocess.check_output(["bash", str(self.script), command, *map(str, args)],
-                                       env=self.env, text=True, stderr=subprocess.STDOUT)
+                                       env=self.env, text=True, stderr=subprocess.STDOUT,
+                                       stdin=subprocess.DEVNULL, timeout=120)
 
     def warm(self, command):
         return self.run_warm(command, self.disk, TRIPLE)

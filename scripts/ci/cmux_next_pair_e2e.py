@@ -973,6 +973,10 @@ def main():
     a.start_on_send = a.start_on_send or commit_trailer("Pair-E2E-Start-On-Send") == "1"
     a.move = a.move or commit_trailer("Pair-E2E-Move") == "1"
     move_ok, move_ends = None, []
+    if a.move:
+        # A launch with CMUX_NEXT_NO_ACTIVATE never follows its sign-in into acpmux ("an agent-launched build enrolls
+        # no machine", AppDelegate), so neither Mac would join the hub (run 48413025731: userId null on both).
+        env.pop("CMUX_NEXT_NO_ACTIVATE", None)
     # A run of one leg after pairing: the theme, upload, attach, reconnect, flap and restart legs are the ordinary runs'.
     one_leg = a.web_pane or a.terminal or a.mac_order or a.start_on_send
     if a.hold:
@@ -1054,7 +1058,7 @@ def main():
                                    step_root=env["CMUX_NEXT_ACPMUX_ROOT"],
                                    fake_agent=os.path.join(ROOT, "cmux-tui/crates/acpmux/tests/fake_agent.py"),
                                    launch=launch_b, on_b=on_b, home=pwd.getpwuid(os.getuid()).pw_dir, work=a.work,
-                                   out=a.out, screens=screens, note=note)
+                                   out=a.out, screens=screens, note=note, app_pid=app.pid)
             raise MoveLegDone()
         pairing_logs = f'processID == {app.pid} AND subsystem == "com.cmuxterm.app.next" AND category BEGINSWITH "app.iphone"'
         streams.append(mac_log := Stream(["/usr/bin/log", "stream", "--level", "info", "--style", "compact",

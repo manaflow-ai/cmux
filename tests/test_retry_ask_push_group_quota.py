@@ -26,7 +26,8 @@ class AskPushGroupQuota(unittest.TestCase):
             bin_dir = Path(tmp) / "bin"
             bin_dir.mkdir()
             log = Path(tmp) / "calls"
-            real_git = subprocess.run(["bash", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
+            real_git = subprocess.run(["bash", "-c", "command -v git"], capture_output=True, text=True,
+                                      stdin=subprocess.DEVNULL, timeout=30).stdout.strip()
             (bin_dir / "git").write_text(
                 "#!/bin/bash\n"
                 f'echo "git $*" >> "{log}"\n'
