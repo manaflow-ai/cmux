@@ -52,6 +52,19 @@ jobs:
       name: cmux-next-base-linux
     secrets:
       CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+  # One base-linux run per 30-minute feat-cmux-next window (base-coalesce.yml): the first push checks every
+  # landing since the last recorded green tip, while later pushes report skipped without taking a runner. A red
+  # window is retried by base-coalesce on a later push; vars.CMUX_NEXT_BASE_LINUX_COALESCE = '0' restores one run
+  # per push for a drill or recovery.
+  coalesce:
+    # actions: read: base-coalesce lists this workflow's runs to re-run a window whose run failed.
+    permissions:
+      actions: read
+    uses: ./.github/workflows/base-coalesce.yml
+    with:
+      key: cmux-next-base-linux
+      hold_minutes: 30
+      no_coalesce: ${{ format('{0}', vars.CMUX_NEXT_BASE_LINUX_COALESCE) == '0' }}
 
   linux:
     # One leg per step-table job, the linux job as four (`shard`, CI_RUN_SHARD: ci_steps.shard_of's split, alone
@@ -93,7 +106,8 @@ jobs:
             name: base web-browser
             minutes: 85
     name: ${{ matrix.name }}
-    if: github.repository_owner == 'manaflow-ai'
+    needs: [ci-infra-overlay, coalesce]
+    if: ${{ !cancelled() && github.repository_owner == 'manaflow-ai' && needs.coalesce.outputs.run != 'false' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
     container: ${{ '' }}
@@ -116,7 +130,6 @@ jobs:
       contents: read
       # ci/run's step-result store (gh-events.cmux.com/github/step-results): the runner pool is off the tailnet.
       id-token: write
-    needs: ci-infra-overlay
     steps:
       - name: Checkout the tip and its parent
         # Steps written for a pull request's merge commit read `HEAD^1` as the base (web-complexity,
@@ -352,8 +365,8 @@ jobs:
     # verdicts and the next run routes as it did before this job existed. It reads which legs passed from the
     # base-green-JOB markers they upload (a matrix leg has no output of its own); a leg that failed or was cut
     # uploads none.
-    needs: linux
-    if: ${{ always() && github.repository_owner == 'manaflow-ai' }}
+    needs: [coalesce, linux]
+    if: ${{ always() && github.repository_owner == 'manaflow-ai' && needs.coalesce.result == 'success' && needs.coalesce.outputs.run != 'false' }}
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
