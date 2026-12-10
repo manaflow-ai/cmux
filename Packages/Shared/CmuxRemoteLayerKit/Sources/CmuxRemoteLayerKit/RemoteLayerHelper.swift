@@ -50,7 +50,7 @@ public final class RemoteLayerHelper {
     private var lastTextState: RemoteLayerMessage.TextState?
     private var accessibilityPending = false
     /// Tells the helper when AppKit enters and leaves a tracking loop (``RemoteLayerInput/tracking``).
-    private var trackingObserver: CFRunLoopObserver?
+    private var trackingLoops: RemoteLayerTrackingLoops?
 
     public init(name: String, view: NSView) {
         _ = RemoteLayerApplication.shared
@@ -74,7 +74,12 @@ public final class RemoteLayerHelper {
     public func run() -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        watchTrackingLoops()
+        // Entering and leaving a tracking loop updates the text state, so cmux sends keys raw while a menu is open.
+        trackingLoops = RemoteLayerTrackingLoops { [weak self] tracking in
+            guard let self else { return }
+            input.tracking = tracking
+            contentChanged()
+        }
         let environment = ProcessInfo.processInfo.environment
         let arguments = CommandLine.arguments
         if let fdText = environment["CMUX_REMOTE_LAYER_FD"], let fd = Int32(fdText) {
@@ -245,22 +250,6 @@ public final class RemoteLayerHelper {
             self?.contentChanged()
             self?.send(.ack(.init(seq: seq)))
         }
-    }
-
-    /// AppKit's tracking loops (a menu, a control following the mouse) run the main run loop in its event-tracking
-    /// mode: entering and leaving it updates the text state, so cmux sends keys raw while a menu is open.
-    private func watchTrackingLoops() {
-        let activities = CFRunLoopActivity.entry.rawValue | CFRunLoopActivity.exit.rawValue
-        let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) { [weak self] _, activity in
-            // main-proof: the observer is added to the main run loop only (below), so it runs on the main thread
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.input.tracking = activity == .entry
-                self.contentChanged()
-            }
-        }
-        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, CFRunLoopMode(RunLoop.Mode.eventTracking.rawValue as CFString))
-        trackingObserver = observer
     }
 
     /// Your own picture of the view for cmux's screenshots of its window, for content AppKit's drawing does not
