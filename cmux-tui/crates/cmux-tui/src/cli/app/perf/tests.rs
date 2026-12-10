@@ -302,7 +302,7 @@ fn perf_parse_refuses_bad_input() {
 fn builtin_shapes_parse_and_both_profiles_are_known() {
     let mut names = sim::builtin_profiles();
     names.sort();
-    assert_eq!(names, vec!["cosmic-gray", "unreasonable"]);
+    assert_eq!(names, vec!["baseline", "unreasonable"]);
     for name in &names {
         assert!(sim::is_known_profile(name));
         let shape = sim::load_shape(&SimArgs {
@@ -378,13 +378,13 @@ fn ab_plan_and_repo() {
     assert!(repo.join("scripts/cmux-next/hot-apply.py").is_file());
 }
 
-const COSMIC_GRAY_CAPTURE: &str = include_str!("captures/cosmic-gray-2026-11-21.json");
+const BASELINE_CAPTURE: &str = include_str!("captures/baseline-2026-11-21.json");
 
 #[test]
-fn the_cosmic_gray_capture_is_read_as_captured() {
-    let raw: serde_json::Value = serde_json::from_str(COSMIC_GRAY_CAPTURE).unwrap();
+fn the_baseline_capture_is_read_as_captured() {
+    let raw: serde_json::Value = serde_json::from_str(BASELINE_CAPTURE).unwrap();
     assert_eq!(raw["schema"], sim::CAPTURE_SCHEMA);
-    let shape = sim::parse_shape(COSMIC_GRAY_CAPTURE, "cosmic-gray").unwrap();
+    let shape = sim::parse_shape(BASELINE_CAPTURE, "baseline").unwrap();
     assert_eq!(shape.workspaces, 213);
     assert_eq!(shape.panes_per_workspace.len(), 213);
     let listed: Vec<usize> = raw["panes_per_workspace"]
@@ -401,9 +401,9 @@ fn the_cosmic_gray_capture_is_read_as_captured() {
     // A workspace the capture lists with no pane still gets the one it opens with.
     assert_eq!(sim::panes_in(&shape, 207), 1);
     assert_eq!(sim::panes_in(&shape, 122), 3);
-    // The built-in cosmic-gray profile is that capture.
+    // The built-in baseline profile is that capture.
     let builtin = sim::load_shape(&SimArgs {
-        profile: "cosmic-gray".into(),
+        profile: "baseline".into(),
         seconds: 1,
         build_seconds: 1,
         events: None,
@@ -431,7 +431,7 @@ fn scale_and_unreasonable_multiply_the_capture() {
         .unwrap()
         .0
     };
-    let tripled = load("cosmic-gray", 3);
+    let tripled = load("baseline", 3);
     assert_eq!(tripled.workspaces, 639);
     assert_eq!(tripled.panes_per_workspace.len(), 639);
     assert_eq!((tripled.agents, tripled.browsers), (120, 48));
