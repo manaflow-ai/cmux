@@ -70,6 +70,7 @@ export interface ImmersiveImporterPayload {
     passwordsSkipped: number;
     passwordsConflicts: number;
     passwordsNotRead: boolean;
+    cookiesNotRead: boolean;
     someFailed: boolean;
   } | null;
   access?: {
