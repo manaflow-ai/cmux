@@ -104,7 +104,8 @@ class KeyTests(unittest.TestCase):
                 if str(job.get("uses", "")).endswith("cmux-tui-build-package.yml"):
                     callers[f"{path.name}:{name}"] = (job.get("with") or {}).get("reuse_by_tree", False)
         self.assertEqual({c for c, on in callers.items() if on},
-                         {"cmux-tui.yml:build-artifacts", "macos-cross-parity.yml:mac-build"})
+                         {"cmux-tui.yml:build-artifacts", "macos-cross-parity.yml:mac-build",
+                          "cmux-machine-channel.yml:build-x86_64", "cmux-machine-channel.yml:build-aarch64"})
 
     def test_a_leg_that_packages_the_commit_keeps_it(self):
         for name in build_result.COMMIT_BOUND:

@@ -307,6 +307,9 @@ jobs:
       checkout_ref: ${{ github.event.pull_request.head.sha || '' }}
       package_npm: false
       package_pypi: false
+      # The channel is tree-addressed (TWIN_BUILD: a point names the newest commit with its build's tree key), so a
+      # leg whose tree a green feat-cmux-next leg already built reuses that result (scripts/ci/build_result.py).
+      reuse_by_tree: true
       include_windows: false
       target_set: ${{ inputs.x86_64_target_set || needs.plan.outputs.x86_64_target_set }}
       targets_matrix: ${{ needs.plan.outputs.x86_64_matrix }}
@@ -355,6 +358,9 @@ jobs:
       checkout_ref: ${{ github.event.pull_request.head.sha || '' }}
       package_npm: false
       package_pypi: false
+      # The channel is tree-addressed (TWIN_BUILD: a point names the newest commit with its build's tree key), so a
+      # leg whose tree a green feat-cmux-next leg already built reuses that result (scripts/ci/build_result.py).
+      reuse_by_tree: true
       include_windows: false
       target_set: ${{ inputs.aarch64_target_set || needs.plan.outputs.aarch64_target_set }}
       targets_matrix: ${{ needs.plan.outputs.aarch64_matrix }}
