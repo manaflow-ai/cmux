@@ -24,7 +24,8 @@ import Foundation
 /// Order: the agent's own tab in that column, else (no URL) a tab there it
 /// already drives, else the browser tab the column shows, which a read verb
 /// gets without a lease and any other verb only with `take` (else
-/// `user_tab`: agents never drive the person's page unasked), else a new tab
+/// `user_tab`: agents never drive the person's page unasked), else (only with
+/// a URL: a verb with none answers `no_tab`, never a blank tab) a new tab
 /// opened in that column through the `openBrowser` action, never in the
 /// chat's dock, never with focus, and unselected while the person's focus is
 /// in that pane (plans/cmux-next/agent-browser-passkey-DESIGN.md 3.1). A tab
@@ -119,6 +120,10 @@ extension BrowserPageService {
                                                                 "The shown tab is the person's: read it, or open your own with `cmux browser right navigate <url>`"),
                                    data: ["tab": .string(shown.id), "url": .string(shown.url ?? "about:blank")])
             }
+            // No URL and no tab to run the verb on: a new tab would be a blank New Tab page nobody asked
+            // for, left at the strip's end (Leo 2026-12-10: "randomly, a white new tab in our built in
+            // browwser sometimes opens"). The agent opens its own with a URL instead.
+            guard let url else { throw Self.noRightTab() }
             let own = await leases.ownTab(of: agent, among: candidates.map(\.id))
             let opened = try await Self.openRightTab(Self.openPlace(column: column, topology: topology, own: own), url: url, call: call, router: router)
             if let holder = await leases.acquire(opened, for: agent, opened: true) { throw held(holder, opened) }
@@ -139,6 +144,13 @@ extension BrowserPageService {
             throw ControlError(code: "not_found", message: ControlStrings.text("control.error.rightNoHome", "No Home workspace"))
         }
         return column
+    }
+
+    /// `no_tab`: a verb with no URL found no tab to run on. Opening one would leave a blank New Tab page.
+    static func noRightTab() -> ControlError {
+        ControlError(code: "no_tab",
+                     message: ControlStrings.text("control.error.rightNoTab",
+                                                  "No tab of yours to run this on: open one with `cmux browser right navigate <url>`"))
     }
 
     /// Where a new agent tab opens. Leo 2026-11-23: "you should be able to simply open it to the left
