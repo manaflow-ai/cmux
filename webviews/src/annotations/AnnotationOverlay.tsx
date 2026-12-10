@@ -25,6 +25,8 @@ const EDITOR_MAX_LINES = 4;
 /** Edit mode: the text row is 36 tall, the button row 44: 8 above the 28 px buttons, 8 under them (80 in all). */
 const EDITOR_FOOTER = 36;
 const GAP = 8;
+/** The toolbar's height and ring with room to spare: less room than this above the words puts it under them. */
+const TOOLBAR_ROOM = 36;
 const HIGHLIGHT = "cmux-response-annotation";
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 
@@ -187,26 +189,41 @@ function placeMarkers<A extends OverlayAnnotation>(
  *  when a scroller comes or goes. */
 function useScrollerLayers(doc: Document, scrollers: readonly Element[]): Map<Element, HTMLElement> {
   const [layers, setLayers] = useState(() => new Map<Element, HTMLElement>());
+  // A scroller's layer is kept while it stays in the set, so a toolbar coming or going (a scroller added
+  // or dropped) does not remake the layers of the markers already drawn.
+  const kept = useRef(new Map<Element, HTMLElement>());
   useLayoutEffect(() => {
     const made = new Map<Element, HTMLElement>();
     for (const scroller of scrollers) {
-      const layer = doc.createElement("div");
-      layer.className = "cv-annotation-layer cv-annotation-markers cv-annotation-markers--anchored";
-      scroller.appendChild(layer);
+      let layer = kept.current.get(scroller);
+      if (!layer || layer.parentNode !== scroller || layer.ownerDocument !== doc) {
+        layer?.remove();
+        layer = doc.createElement("div");
+        layer.className = "cv-annotation-layer cv-annotation-markers cv-annotation-markers--anchored";
+        scroller.appendChild(layer);
+      }
       made.set(scroller, layer);
     }
+    for (const [scroller, layer] of kept.current) if (made.get(scroller) !== layer) layer.remove();
+    kept.current = made;
     setLayers(made);
-    return () => {
-      for (const layer of made.values()) layer.remove();
-    };
   }, [doc, scrollers]);
+  useLayoutEffect(
+    () => () => {
+      for (const layer of kept.current.values()) layer.remove();
+      kept.current = new Map();
+    },
+    [],
+  );
   return layers;
 }
 
-/** The scrollers markers are anchored in, the same array while the set stays the same. */
-function useScrollerSet(placed: readonly Placed[]): Element[] {
+/** The scrollers markers (and a shown toolbar) are anchored in, the same array while the set stays the same. */
+function useScrollerSet(placed: readonly Placed[], toolbar?: Element): Element[] {
   const last = useRef<Element[]>([]);
-  const next = Array.from(new Set(placed.flatMap((marker) => (marker.scroller ? [marker.scroller] : []))));
+  const next = Array.from(
+    new Set([...placed.flatMap((marker) => (marker.scroller ? [marker.scroller] : [])), ...(toolbar ? [toolbar] : [])]),
+  );
   if (next.length !== last.current.length || next.some((scroller, index) => scroller !== last.current[index]))
     last.current = next;
   return last.current;
@@ -296,23 +313,35 @@ function useSurfaceChanges(
   }, [doc, active, onScroll]);
 }
 
+/** The selection toolbar's candidate, with the scroller it rides when it can (as markers do). */
+type ToolbarPlace<C extends OverlayCandidate> = {
+  candidate: C;
+  /** The scroller of the selected words, the toolbar drawn inside it: the compositor moves it with them. */
+  scroller?: Element;
+  /** Anchored: the scroller's box and its content origin in viewport px when read. */
+  box?: { left: number; top: number; right: number };
+  origin?: { x: number; y: number };
+};
+
 /** The selection toolbar's candidate: set when a selection ends on offered text, cleared on a press. */
 function useSelectionCandidate<C extends OverlayCandidate>(
   doc: Document,
   enabled: boolean,
   read: (doc: Document) => C | undefined,
-): [C | undefined, () => void] {
-  const [candidate, setCandidate] = useState<C>();
-  const latest = useRef(read);
-  // Scrolling moves a shown toolbar; with none shown it reads nothing.
-  const showing = useRef(false);
-  showing.current = candidate !== undefined;
+  scrollerOf?: (doc: Document, node: Node) => Element | null | undefined,
+): [ToolbarPlace<C> | undefined, () => void] {
+  const [shown, setShown] = useState<ToolbarPlace<C>>();
+  const latest = useRef({ read, scrollerOf });
+  // Scrolling moves a shown fixed toolbar; an anchored one rides its scroller, so with none shown
+  // fixed it reads nothing per scrolled frame.
+  const following = useRef(false);
+  following.current = shown !== undefined && !shown.scroller;
   useLayoutEffect(() => {
-    latest.current = read;
+    latest.current = { read, scrollerOf };
   });
   useEffect(() => {
     if (!enabled) {
-      setCandidate(undefined);
+      setShown(undefined);
       return;
     }
     const view = doc.defaultView;
@@ -321,7 +350,21 @@ function useSelectionCandidate<C extends OverlayCandidate>(
     let frame = 0;
     const update = () => {
       frame = 0;
-      if (!down) setCandidate(latest.current(doc));
+      if (down) return;
+      const candidate = latest.current.read(doc);
+      if (!candidate) return setShown(undefined);
+      const node = doc.getSelection()?.anchorNode;
+      const scroller = node ? anchorable(latest.current.scrollerOf?.(doc, node)) : undefined;
+      if (!scroller) return setShown({ candidate });
+      const box = scroller.getBoundingClientRect();
+      const left = box.left + scroller.clientLeft;
+      const top = box.top + scroller.clientTop;
+      setShown({
+        candidate,
+        scroller,
+        box: { left, top, right: left + scroller.clientWidth },
+        origin: { x: left - scroller.scrollLeft, y: top - scroller.scrollTop },
+      });
     };
     const schedule = () => {
       if (!frame) frame = view.requestAnimationFrame(update);
@@ -331,7 +374,7 @@ function useSelectionCandidate<C extends OverlayCandidate>(
       if (event.button !== 0 || (isMac && event.ctrlKey)) return;
       if (event.target instanceof Element && event.target.closest(".cv-annotation-toolbar")) return;
       down = true;
-      setCandidate(undefined);
+      setShown(undefined);
     };
     const pointerUp = () => {
       down = false;
@@ -343,7 +386,7 @@ function useSelectionCandidate<C extends OverlayCandidate>(
     doc.addEventListener("dblclick", schedule);
     doc.addEventListener("selectionchange", schedule);
     const scrolled = () => {
-      if (showing.current) schedule();
+      if (following.current) schedule();
     };
     view.addEventListener("resize", schedule);
     view.addEventListener("scroll", scrolled, true);
@@ -358,7 +401,7 @@ function useSelectionCandidate<C extends OverlayCandidate>(
       view.removeEventListener("scroll", scrolled, true);
     };
   }, [doc, enabled]);
-  return [candidate, () => setCandidate(undefined)];
+  return [shown, () => setShown(undefined)];
 }
 
 /** The open editor's text, marked as the browser marks a find (CSS Custom Highlight API). */
@@ -423,7 +466,8 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   labels: AnnotationLabels;
 }) {
   const draft = store.draft;
-  const [candidate, dismissToolbar] = useSelectionCandidate(doc, enabled, surface.candidate);
+  const [shownToolbar, dismissToolbar] = useSelectionCandidate(doc, enabled, surface.candidate, surface.scroller);
+  const candidate = shownToolbar?.candidate;
   const [placed, setPlaced] = useState<Placed[] & { fixed?: boolean }>([]);
   const [hovered, setHovered] = useState<string>();
   const [lastPlace, setLastPlace] = useState<Placed>();
@@ -439,7 +483,7 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
     () => setPlaced(place()),
     Boolean(editing) || !surface.scroller || Boolean(placed.fixed),
   );
-  const layers = useScrollerLayers(doc, useScrollerSet(placed));
+  const layers = useScrollerLayers(doc, useScrollerSet(placed, shownToolbar?.scroller));
   useLayoutEffect(() => {
     setPlaced(
       annotations.length ? placeMarkers(doc, annotations, surface as AnnotationSurface<A, OverlayCandidate>) : [],
@@ -466,18 +510,30 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
     dismissToolbar();
   };
 
+  // Anchored in the scroller of its words (Leo, 2026-12-10: "the post-highlight Add to chat thing it
+  // needs to also follow"): placed once in the scroller's content, so it moves with the selection and
+  // no script runs per scrolled frame. Fixed over the page (and placed again on scroll) otherwise.
+  const toolbarLayer = shownToolbar?.scroller ? layers.get(shownToolbar.scroller) : undefined;
   const toolbar = candidate
     ? (() => {
+        const anchored = toolbarLayer ? shownToolbar : undefined;
+        const origin = anchored?.origin ?? { x: 0, y: 0 };
+        const box = anchored?.box ?? { left: 0, top: 0, right: width };
         const left = candidate.rect.left + candidate.rect.width / 2;
-        const top = candidate.rect.top - GAP;
+        // The scroller clips what it holds: with no room above the words the toolbar goes under them.
+        const below = anchored !== undefined && candidate.rect.top - GAP - TOOLBAR_ROOM < box.top;
+        const top = below ? candidate.rect.bottom + GAP : candidate.rect.top - GAP;
         const style: CSSProperties = {
-          left,
-          top,
-          maxWidth: width - 16,
-          transform: `translateX(clamp(${GAP - left}px, -50%, calc(${width - GAP - left}px - 100%))) translateY(-100%)`,
+          left: left - origin.x,
+          top: top - origin.y,
+          maxWidth: box.right - box.left - 16,
+          transform: `translateX(clamp(${box.left + GAP - left}px, -50%, calc(${box.right - GAP - left}px - 100%)))${below ? "" : " translateY(-100%)"}`,
         };
         return (
-          <div className="cv-annotation-toolbar-anchor" style={style}>
+          <div
+            className={`cv-annotation-toolbar-anchor${anchored ? " cv-annotation-toolbar-anchor--anchored" : ""}`}
+            style={style}
+          >
             {/* The press keeps the selection: the toolbar reads it on click. */}
             <Surface role="popover" className="cv-annotation-toolbar" onMouseDown={(event) => event.preventDefault()}>
               <Button bare className="cv-annotation-toolbar__button" onClick={add}>
@@ -559,7 +615,7 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
           labels={labels}
         />
       ) : null}
-      {toolbar}
+      {toolbarLayer ? createPortal(toolbar, toolbarLayer) : toolbar}
     </div>,
     doc.body,
   );
