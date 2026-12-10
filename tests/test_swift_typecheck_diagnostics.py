@@ -52,15 +52,19 @@ class SwiftTypecheckDiagnosticsTests(unittest.TestCase):
 
     def test_next_script_phases_have_dependency_declarations(self):
         source = PROJECT.read_text()
-        self.assertNotIn("alwaysOutOfDate = 1;", source)
         phases = source.split("/* Begin PBXShellScriptBuildPhase section */", 1)[1].split(
             "/* End PBXShellScriptBuildPhase section */", 1
         )[0]
         blocks = re.findall(r"\t\t[A-Z0-9]+ /\* .*? \*/ = \{.*?\n\t\t\};", phases, re.DOTALL)
-        self.assertEqual(len(blocks), 16)
+        self.assertGreaterEqual(len(blocks), 16)
+        # Only the two pack phases run on every build: they rewrite files Xcode copies into the app
+        # again each build, and skip a file already packed (pack-markdown-libraries.py).
+        always = {re.search(r"/\* (.*?) \*/", block).group(1) for block in blocks if "alwaysOutOfDate = 1;" in block}
+        self.assertLessEqual(always, {"Pack markdown-viewer libraries", "Pack webviews-app chunks"})
         for block in blocks:
             self.assertRegex(block, r"inputPaths = \(\n\s+\"[^\"]+\",")
-            self.assertRegex(block, r"outputPaths = \(\n\s+\"[^\"]+\",")
+            if "alwaysOutOfDate = 1;" not in block:
+                self.assertRegex(block, r"outputPaths = \(\n\s+\"[^\"]+\",")
         self.assertIn('"$(SRCROOT)/cmux-tui/crates/cmux-git"', source)
         self.assertIn('"$(SRCROOT)/scripts/build-phase-caller-path.sh"', source)
         self.assertIn('"$(SRCROOT)/cmux-tui/crates/cmux-rd-ffi"', source)
@@ -68,6 +72,15 @@ class SwiftTypecheckDiagnosticsTests(unittest.TestCase):
         self.assertIn('"$(TARGET_TEMP_DIR)/embed-cef.stamp"', source)
         self.assertNotIn('"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/cef"', source)
         self.assertIn('"$(TARGET_TEMP_DIR)/verify-web-bundles.stamp"', source)
+        # A phase whose stamp or declared output is missing after a run runs again on every build (the
+        # warm no-op build ran Verify web bundles, Bundle cmux-tui and three others each time): no exec past
+        # the stamp's EXIT trap, and no output a DEV build leaves out on purpose.
+        self.assertNotIn('exec \\"${SRCROOT}/scripts/cmux-next/build-web-bundles.sh\\" --verify', source)
+        for optional in ("bin/cmux-holder", "bin/optchat-chief", "bin/chief-codex", "bin/cmux-mobile-host",
+                         "Contents/Library/cmux Remote (dev).app"):
+            self.assertNotIn(optional + '",', source)
+        remote = (ROOT / "scripts/cmux-next/embed-cmux-remote-dev.sh").read_text()
+        self.assertIn("printf 'skipped: %s\\n' \"$1\" > \"$stamp\"", remote)
         for script in (
             "bundle-cmux-tui.sh",
             "bundle-optchat-chief.sh",

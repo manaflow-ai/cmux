@@ -82,6 +82,20 @@ if [[ "$static_only" = true ]]; then
   exit 0
 fi
 
+# A runtime probe already passed for these exact bytes (the binary, the app's list, this script): its
+# verdict stands. Starting the daemon costs about 9 s, on every Debug bundle of a warm slot whose binary
+# did not change (a warm fleet Mac slot, 2026-12-09: 11.7 s of the 15 s "Bundle cmux-tui" phase).
+# CHECK_DAEMON_CAPABILITIES_CACHE names the folder (unset: no cache, every run probes).
+pass_stamp=""
+if [[ -n "${CHECK_DAEMON_CAPABILITIES_CACHE:-}" ]]; then
+  pass_key="$(cat "$binary" "$capabilities" "$0" | shasum -a 256 | cut -c1-40)"
+  pass_stamp="$CHECK_DAEMON_CAPABILITIES_CACHE/pass-$pass_key"
+  if [[ -f "$pass_stamp" ]]; then
+    echo "check-daemon-capabilities: PASS (cached): $binary passed this probe before, same binary and list (${pass_key:0:12})"
+    exit 0
+  fi
+fi
+
 # A short private root: the daemon's socket path must fit sun_path (104 bytes).
 root="$(mktemp -d /tmp/cdc.XXXXXX)"
 session="cdc-$$"
@@ -196,3 +210,6 @@ if not failed:
           f"({len(served)} served)")
 sys.exit(1 if failed else 0)
 PY
+if [[ -n "$pass_stamp" ]]; then
+  mkdir -p "$CHECK_DAEMON_CAPABILITIES_CACHE" && : >"$pass_stamp" || true
+fi

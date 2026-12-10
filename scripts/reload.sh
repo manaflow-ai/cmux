@@ -2014,10 +2014,18 @@ if [[ -n "${TAG_SLUG:-}" && "$BUILD_CONFIGURATION" == "Debug" && "${BENCH_HOOKS:
   export CMUX_LIVE_CODE_BUILD=1
   LIVE_CODE_DEV_DIR="$HOME/Library/Caches/cmux-next/live-mode/$TAG_SLUG/dev"
   mkdir -p "$LIVE_CODE_DEV_DIR/build"
-  if [[ -z "${CMUX_LIVE_CODE_INTERPOSABLE_LIST:-}" && -s "$LIVE_CODE_DEV_DIR/interposable.path" ]]; then
-    live_code_previous_list="$(cat "$LIVE_CODE_DEV_DIR/interposable.path")"
+  # The interposable list sits at one path whose contents change (LIVE_CODE_STABLE_LIST). The path is in
+  # OTHER_LDFLAGS, so a path that carried its contents' hash changed the build settings whenever the
+  # CmuxNext symbols did, and Xcode made a new build description each time (16 s of "Create build
+  # description" on a warm fleet Mac slot, 2026-12-09, beside 95 s for a build with nothing to compile).
+  LIVE_CODE_STABLE_LIST="$LIVE_CODE_DEV_DIR/interposable-current.txt"
+  if [[ -z "${CMUX_LIVE_CODE_INTERPOSABLE_LIST:-}" ]]; then
+    if [[ ! -s "$LIVE_CODE_STABLE_LIST" && -s "$LIVE_CODE_DEV_DIR/interposable.path" ]]; then
+      live_code_previous_list="$(cat "$LIVE_CODE_DEV_DIR/interposable.path")"
+      [[ -s "$live_code_previous_list" ]] && cp -f "$live_code_previous_list" "$LIVE_CODE_STABLE_LIST"
+    fi
     # The last build's list: this build links once with it, and again only if its symbols changed.
-    [[ -s "$live_code_previous_list" ]] && export CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_previous_list"
+    [[ -s "$LIVE_CODE_STABLE_LIST" ]] && export CMUX_LIVE_CODE_INTERPOSABLE_LIST="$LIVE_CODE_STABLE_LIST"
   fi
   if [[ "${CMUX_LIVE_CODE_DEV_RELINK:-0}" != "1" ]]; then
     # What this build compiles: a file that differs from it after the launch patches in.
@@ -2435,13 +2443,16 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
   # shellcheck source=scripts/live-code/lib/two-pass.sh
   source "$SCRIPT_DIR/live-code/lib/two-pass.sh"
   if live_code_list "$APP_PATH/Contents/MacOS/$APP_EXECUTABLE_NAME" "$LIVE_CODE_DEV_DIR" >/dev/null 2>&1; then
-    live_code_list_sum="$(shasum "$LIVE_CODE_DEV_DIR/interposable.txt" | cut -c1-12)"
-    live_code_list_path="$LIVE_CODE_DEV_DIR/interposable-$live_code_list_sum.txt"
+    live_code_list_path="$LIVE_CODE_STABLE_LIST"
+    live_code_list_changed=0
+    cmp -s "$LIVE_CODE_DEV_DIR/interposable.txt" "${CMUX_LIVE_CODE_INTERPOSABLE_LIST:-/nonexistent}" || live_code_list_changed=1
     mv -f "$LIVE_CODE_DEV_DIR/interposable.txt" "$live_code_list_path"
-    if [[ "${CMUX_LIVE_CODE_INTERPOSABLE_LIST:-}" != "$live_code_list_path" && "${CMUX_LIVE_CODE_DEV_RELINK:-0}" != "1" ]]; then
+    if [[ "$live_code_list_changed" == 1 && "${CMUX_LIVE_CODE_DEV_RELINK:-0}" != "1" ]]; then
       # New or removed CmuxNext symbols: link again with the new list (only the link step runs), so a
-      # patch can repoint every function this build has. Its name carries its contents, so Xcode sees
-      # a changed flag and relinks.
+      # patch can repoint every function this build has. The list's path stays the same (no new build
+      # description), so the link is made to run by its own output: the executable goes first, and Xcode
+      # runs the Ld task whose output is missing.
+      rm -f "$APP_PATH/Contents/MacOS/$APP_EXECUTABLE_NAME"
       echo "==> live code: the CmuxNext symbols changed; linking again so every one can be repointed"
       # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
       # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.

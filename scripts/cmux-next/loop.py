@@ -90,7 +90,10 @@ SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ControlMast
 # Paths whose changes never reach the running app.
 INERT_PREFIXES = ("docs/", "tests/", "tests_v2/", ".github/", "scripts/measure/", "web/")
 INERT_SUFFIXES = (".md",)
-# A change to any of these needs a clean build, never a slot's incremental one (exit 3; tools/warm-slot's rule).
+# A change to any of these is never live-patched: the slot rebuilds incrementally (Xcode plans the project again in
+# the same warm DerivedData). It used to refuse with exit 3 and send the change to a cold 30-min fleet build, though
+# the keep-warm and refresh passes already built these changes in the same tree (allow_clean) and stayed warm
+# (Leo, 2026-12-09: "Every build starts warm, warm-from-main at minimum"). EXIT_CLEAN stays for older callers.
 CLEAN_BUILD = ("Package.swift", "Package.resolved", "*.xcodeproj/*", "project.yml", "*.xcconfig", "*.entitlements",
                "Info.plist")
 EXIT_CLEAN = 3
@@ -1519,11 +1522,9 @@ def remote_apply(args) -> int:
             else:
                 sha = args.sha
             out["sha"] = sha
-            clean = [] if getattr(args, "allow_clean", False) else needs_clean(
-                [f for _, f in changed_files(p, state["built_sha"], sha)])
-            if clean:
-                out.update(needs_clean=clean[:10], mode="clean", error=f"needs a clean build: {', '.join(clean[:3])}")
-                raise CleanBuild()
+            project_files = needs_clean([f for _, f in changed_files(p, state["built_sha"], sha)])
+            if project_files:
+                out["project_files"] = project_files[:10]
             if args.background:
                 os.environ["LOOP_BACKGROUND"] = "1"
             old_pins = git(p, "ls-tree", "HEAD", "ghostty", "ghostty-next", "homebrew-cmux", check=False)
@@ -1534,7 +1535,7 @@ def remote_apply(args) -> int:
             out["sha"] = sha
             phases["checkout"] = round(time.monotonic() - t, 2)
             rows = changed_files(p, state["built_sha"], sha)
-            rung = "rebuild" if args.rebuild else classify(rows)
+            rung = "rebuild" if args.rebuild or project_files else classify(rows)
             if rung == "swift-live" and state.get("build") != "live":
                 rung = "rebuild"  # a Debug slot has no live code build to patch
             # Rust edits since the build ride with Swift ones only by a rebuild.
