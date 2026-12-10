@@ -9,11 +9,11 @@ public import Foundation
 /// one workspace (R5-R7 in scripts/cmux-next/remote-space-ssh-live.py): the first plain new workspace asked for in that
 /// window meanwhile takes the one the window started itself (``take(of:window:stillShown:show:again:)``), and the host's
 /// ready waits for any of them (``ifFailed(of:window:then:)``). A record stays until the window lists its workspace
-/// (``claimsChanged(_:)``), its create failed, or a close cancelled it.
+/// (``claimsChanged(awaits:)``), its create failed, or a close cancelled it.
 @MainActor
 public final class FirstWorkspaces {
-    /// How a first workspace's create ended: its id, a failure, or a close that cancelled it before it started.
-    private enum End { case made(String), failed, closed }
+    /// How a first workspace's create ended: its id, its failure, or a close that cancelled it before it started.
+    private enum End { case made(String), failed(ActionWorkFailure), closed }
 
     private struct Slot: Hashable {
         let space: ProfileID
@@ -31,8 +31,8 @@ public final class FirstWorkspaces {
     }
 
     private var records: [Slot: Record] = [:]
-    /// The windows' claims (`WindowManager.claims`), current with every change (``claimsChanged(_:)``).
-    private var claims = WorkspaceClaims()
+    /// Whether window `$1` still waits for workspace `$0` (`WindowManager.claims`, ``claimsChanged(awaits:)``).
+    private var awaits: @MainActor (String, String) -> Bool = { _, _ in false }
 
     public init() {}
 
@@ -66,29 +66,31 @@ public final class FirstWorkspaces {
     /// A plain new workspace in window `windowID` while `space` shows none there and the window's own first one is on
     /// its way: that one, never a second. Only one new workspace takes it. Once it ends, while `stillShown()` (the window
     /// still shows the Space), it `show`s it, or, if it failed, runs `again` (the new workspace itself) and answers its
-    /// failure. Nil: none to take.
+    /// failure. A failure after the window left the Space (its failed claim gave the window back its earlier Space) is
+    /// the answer itself: the act is never silent. Nil: none to take.
     public func take(of space: ProfileID, window windowID: String, stillShown: @escaping @MainActor () -> Bool,
                      show: @escaping @MainActor (String) -> Void, again: @escaping @MainActor () -> [ActionWork]) -> ActionWork? {
         let slot = Slot(space: space, windowID: windowID)
         guard let first = records[slot], first.takeable else { return nil }
         records[slot]?.takeable = false
         return Task { () -> ActionWorkFailure? in
-            let end = await first.ended.value
-            guard stillShown() else { return nil }
-            switch end {
-            case .made(let id): show(id)
-            case .failed: for work in again() { if let failure = await work.value { return failure } }
+            switch await first.ended.value {
+            case .made(let id): if stillShown() { show(id) }
+            case .failed(let failure):
+                guard stillShown() else { return failure }
+                for work in again() { if let failure = await work.value { return failure } }
             case .closed: break
             }
             return nil
         }
     }
 
-    /// The windows' claims changed (`WindowManager.claims`): a record whose workspace its window no longer waits for (the
-    /// window lists it now, or its claim went with a close) goes, in the same turn as that change.
-    public func claimsChanged(_ claims: WorkspaceClaims) {
-        self.claims = claims
-        for (slot, record) in records { if let id = record.landing, !claims.awaits(id, in: slot.windowID) { records[slot] = nil } }
+    /// The windows' claims changed (`WindowManager.claims`; `awaits(id, window)` reads them): a record whose workspace
+    /// its window no longer waits for (the window lists it now, or its claim went with a failure or a close) goes, in
+    /// the same turn as that change.
+    public func claimsChanged(awaits: @escaping @MainActor (String, String) -> Bool) {
+        self.awaits = awaits
+        for (slot, record) in records { if let id = record.landing, !awaits(id, slot.windowID) { records[slot] = nil } }
     }
 
     /// Forgets `space`'s records (it was deleted or bound to This Mac).
@@ -100,9 +102,9 @@ public final class FirstWorkspaces {
                       _ create: @escaping () async throws -> String) -> () async throws -> String {
         guard !daemon.isLocal else { return create }
         let run = UUID(), (ended, end) = AsyncStream<End>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        records[slot] = Record(ended: Task { for await made in ended { return made }; return .failed }, run: run, takeable: takeable) // task-owner: ends with the create
+        records[slot] = Record(ended: Task { for await made in ended { return made }; return .failed("new workspace") }, run: run, takeable: takeable) // task-owner: ends with the create
         return { [weak self] in
-            var result = End.failed
+            var result = End.failed("new workspace")
             defer { end.yield(result); end.finish(); self?.ended(slot, run, result) }
             do {
                 let id = try await create()
@@ -111,14 +113,17 @@ public final class FirstWorkspaces {
             } catch is CancellationError {
                 result = .closed
                 throw CancellationError()
+            } catch {
+                result = .failed(ActionWorkFailure("new workspace", error))
+                throw error
             }
         }
     }
 
     /// Run `run`'s create ended: its record goes, unless it made a workspace its window still waits for (that stays
-    /// recorded until the window lists it, ``claimsChanged(_:)``).
+    /// recorded until the window lists it, ``claimsChanged(awaits:)``).
     private func ended(_ slot: Slot, _ run: UUID, _ result: End) {
         guard records[slot]?.run == run else { return }
-        if case .made(let id) = result, claims.awaits(id, in: slot.windowID) { records[slot]?.landing = id } else { records[slot] = nil }
+        if case .made(let id) = result, awaits(id, slot.windowID) { records[slot]?.landing = id } else { records[slot] = nil }
     }
 }
