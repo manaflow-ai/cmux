@@ -248,7 +248,7 @@ simulator... always-on simulators are capable of having code changes reflect fas
 One device with one driver made agents queue, so the default is slots:
 
 - `IOS_LIVE_HOSTS` (default: the preview hosts `aws-m4pro-1,cmux10s-mac-mini,cmux11s-mac-mini` first,
-  then the reserved ios pool `aws-m4pro-7,cmux25,cmux26,cmux27,cmux28,cmux29,cmux30,cmux31,cmux32,cmux33`)
+  then the reserved ios pool `aws-m4pro-7,cmux27,cmux28,cmux29,cmux30,cmux31,cmux32,cmux33`; agent hosts are never in it)
   each carry `IOS_LIVE_SLOTS_PER_HOST` iPhones, `cmux-ios-live-1..N`. The count is `N` for every
   host or `HOST=N,...[,*=N]` per host; unnamed, a preview host has 6 and any other host 3. host.sh
   keeps the count in `~/ios-live/host.conf`, so the launchd supervisor uses it too.
