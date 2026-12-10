@@ -101,7 +101,7 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn("'glaeda-nightly-only-m4pro'", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         self.assertNotIn("macos-", runs_on)
-        self.assertEqual(workflow_jobs.secret_names(job), set())
+        self.assertEqual(workflow_jobs.credential_names(job), set())
         # Each upload has a retry step for the same artifact (tests/test_nightly_artifact_uploads_retry.py).
         uploads = list(dict.fromkeys(step["with"]["name"] for step in job["steps"] if "upload-artifact" in step.get("uses", "")))
         self.assertEqual(uploads, ["cmux-nightly-web-bundles", "cmux-nightly-notices"])

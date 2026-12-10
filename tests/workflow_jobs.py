@@ -343,6 +343,17 @@ def secret_names(value: Any) -> set[str]:
     return names
 
 
+# The ci-stable overlay step (&ci-infra-scripts, #78289) hands most nightly.yml jobs CI_INFRA_READ_TOKEN: a read-only
+# token for cmux-infra's scripts/ci, not a release, signing or routing credential (decided in #78584 for
+# tests/test_nightly_trusted_routing.py). Tests that ask "does this job hold a credential" use credential_names.
+READ_ONLY_SECRETS = frozenset({"CI_INFRA_READ_TOKEN"})
+
+
+def credential_names(value: Any) -> set[str]:
+    """secret_names without READ_ONLY_SECRETS. ALL_SECRETS (an unreadable or inherited read) still counts."""
+    return secret_names(value) - READ_ONLY_SECRETS
+
+
 def reads_secret(value: Any, *names: str) -> bool:
     """Whether a job reads any of these secrets (any case), or every secret at once."""
     found = secret_names(value)

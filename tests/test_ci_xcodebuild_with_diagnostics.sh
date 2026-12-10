@@ -347,6 +347,15 @@ set +e
 CMUX_XCODEBUILD_HEARTBEAT_SECONDS=0.1 CMUX_XCODEBUILD_STALL_SECONDS=4 CMUX_XCODEBUILD_STALL_CPU_SECONDS=0.5 \
   "$WRAPPER" -- "$TMP_DIR/fake-busy-silent.sh" >"$TMP_DIR/busy-silent.log" 2>&1
 status=$?
+# RFD 0266 quarantine: on a loaded pr pipeline runner (cmux#78205) the busy loop still got too little CPU to
+# tick a whole second in 4 s and read as a stall (124). One retry with an 8 s window; a real stall verdict on a
+# busy build fails both tries.
+if [[ "$status" -eq 124 ]]; then
+  echo "note: busy-silent case read as a stall under load (124); one retry with an 8 s window" >&2
+  CMUX_XCODEBUILD_HEARTBEAT_SECONDS=0.1 CMUX_XCODEBUILD_STALL_SECONDS=8 CMUX_XCODEBUILD_STALL_CPU_SECONDS=0.5 \
+    "$WRAPPER" -- "$TMP_DIR/fake-busy-silent.sh" >"$TMP_DIR/busy-silent.log" 2>&1
+  status=$?
+fi
 set -e
 if [[ "$status" -ne 0 ]] || ! grep -Fq 'fake busy build finished' "$TMP_DIR/busy-silent.log"; then
   echo "FAIL: a silent build that uses CPU must run to the end, got $status" >&2

@@ -307,7 +307,7 @@ class WorkflowTests(unittest.TestCase):
         # token spread (#64981) also hands it the cmux-bot App and the quota pool's read tokens.
         self.assertEqual(workflow_jobs.resolve(jobs["find-nightly-next-recovery"]).environment,
                          {"name": "ci-routing-agent", "deployment": False})
-        self.assertEqual(workflow_jobs.secret_names(jobs["find-nightly-next-recovery"]), {"GLAEDA_ROUTE_APP_KEY", "CMUX_BOT_APP_KEY"})
+        self.assertEqual(workflow_jobs.credential_names(jobs["find-nightly-next-recovery"]), {"GLAEDA_ROUTE_APP_KEY", "CMUX_BOT_APP_KEY"})
         # #69078 reverted #64981's quota-pool read tokens here: the routing App, then cmux-bot.
         recover_text = json.dumps(jobs["recover-nightly-next-notarization"])
         self.assertNotIn("CF_R2_", recover_text)
@@ -1232,7 +1232,7 @@ class RepublishWorkflowTests(unittest.TestCase):
     def test_the_fetch_job_holds_no_secret_and_runs_only_for_a_republish(self):
         job = workflow()["jobs"]["republish-nightly-next"]
         self.assertNotIn("environment", job)
-        self.assertEqual(workflow_jobs.secret_names(job), set())
+        self.assertEqual(workflow_jobs.credential_names(job), set())
         self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
         for clause in ("needs.decide.outputs.republish_run != ''", "needs.decide.outputs.track == 'nightly-next'",
                        "needs.decide.outputs.should_publish == 'true'", "needs.decide.outputs.no_publish != 'true'"):

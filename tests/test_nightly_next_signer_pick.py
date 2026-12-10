@@ -534,7 +534,8 @@ class WorkflowTests(unittest.TestCase):
         # One secret: the glaeda-route App key for a read-only (contents, actions) token, as decide mints on the same
         # runner, so the pick has its own API budget (run 45575194160's pick 403d on github.token's). Since #69728 a
         # CI pool token with budget left comes first (pick-spare-token) and the App key's read token is the fallback.
-        self.assertEqual(set(re.findall(r"secrets\.\w+", text)),
+        # The ci-stable overlay's read-only CI_INFRA_READ_TOKEN (workflow_jobs.READ_ONLY_SECRETS) is not a credential here.
+        self.assertEqual(set(re.findall(r"secrets\.\w+", text)) - {"secrets.CI_INFRA_READ_TOKEN"},
                          {"secrets.GLAEDA_ROUTE_APP_KEY", "secrets.CI_POOL_TOKEN_1", "secrets.CI_POOL_TOKEN_2"})
         self.assertEqual(self.pick["environment"], {"name": "ci-routing-agent", "deployment": False})
         self.assertIn("github.ref == 'refs/heads/nightly-next'", self.pick["if"])

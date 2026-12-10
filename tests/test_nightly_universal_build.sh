@@ -560,7 +560,8 @@ if ! awk '
   /^  publish-nightly:/ { job="publish"; next }
   /^  [a-zA-Z0-9_-]+:/ { job="" }
   job == "verify" && /^    environment:/ { verify_env=1 }
-  job == "verify" && /secrets\./ { verify_secret=1 }
+  # CI_INFRA_READ_TOKEN, the read-only token of the ci-stable overlay (tests/workflow_jobs.py READ_ONLY_SECRETS), is no credential.
+  job == "verify" { line=$0; gsub(/secrets\.CI_INFRA_READ_TOKEN/, "", line); if (line ~ /secrets\./) verify_secret=1 }
   job == "verify" && /verify-diff-sidecar-artifact\.sh/ { sidecar=1 }
   job == "verify-dmg" && /^      - name: Verify final DMG artifact$/ { dmg=1 }
   job == "verify-dmg" && /verify-dmg-artifact\.sh/ { static_dmg=1 }

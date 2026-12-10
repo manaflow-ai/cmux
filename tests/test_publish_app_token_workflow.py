@@ -63,6 +63,14 @@ APP_TOKEN_EXEMPT = {
         "builds and uploads the nightly-next deltas after the feed with the Sparkle key and the nightly-next "
         "R2 keys; it writes nothing to a release and sends no github.token"
     ),
+    "admit-nightly-next-source": (
+        "reserves the build sha for the signer under release-next with the nightly-next R2 keys (the admission "
+        "record); it holds no release App key, writes nothing to a release and sends no github.token"
+    ),
+    "release-unadopted-nightly-next-source": (
+        "releases admit-nightly-next-source's R2 reservation when the signer did not adopt it, under the same "
+        "release-next environment and R2 keys; it writes nothing to a release and sends no github.token"
+    ),
     "nightly-next-variant-from-r2": (
         "reads the tested DMG back from R2 with the nightly-next R2 keys and uploads the variant artifact; "
         "it writes nothing to a release and sends no github.token"
@@ -199,9 +207,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(steps["Prune old nightly release assets"]["env"]["GH_APP_TOKEN"],
                          "${{ steps.gh-app-token.outputs.token }}")
         for name in ("Publish verified nightly release metadata", "Record verified nightly publication"):
-            # nightly-next's GH_TOKEN is already the release App's, with Workflows write.
+            # nightly-next's and rc's GH_TOKEN is already the release App's, with Workflows write.
             self.assertEqual(steps[name]["env"]["GH_APP_TOKEN"],
-                             "${{ needs.decide.outputs.track != 'nightly-next' && steps.gh-app-token.outputs.token || '' }}")
+                             "${{ needs.decide.outputs.track != 'nightly-next' && needs.decide.outputs.track != 'rc' && steps.gh-app-token.outputs.token || '' }}")
 
     def test_the_wrapper_comes_from_the_workflow_commit(self) -> None:
         for name in APP_JOBS:
