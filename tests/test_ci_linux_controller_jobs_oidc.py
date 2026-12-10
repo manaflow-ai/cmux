@@ -7,7 +7,7 @@ controller answers a submit from such a host with 403 ("admitted by tag:macbuild
 alone"). The job's own credential is the run's GitHub Actions OIDC token: the
 controller's client sends the refused submit again by the public route with it.
 Without `id-token: write` on the job there is no token. Swift packages on Linux
-went red on feat-cmux-next that way, on ovh-4 and ovh-5 (run 48427537717).
+went red on feat-cmux-next that way (run 48427537717).
 
 So every job whose runs-on can be cmux-linux and whose steps run
 `ci-client.py run` must have `id-token: write` in its effective permissions.
