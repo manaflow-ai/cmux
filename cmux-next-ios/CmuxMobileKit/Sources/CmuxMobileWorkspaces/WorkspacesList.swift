@@ -1498,7 +1498,8 @@ struct WorkspacesToolbar: View, Equatable {
                                        newGroup: { if let id = model.target?.id { host.startNewEmptyGroup(on: id) } },
                                        agentDestinations: model.agentDestinations,
                                        createOn: { start, directory, macID in host.create(start, directory: directory, on: macID) },
-                                       browsesFolders: model.browsesFolders) { start, directory in
+                                       browsesFolders: model.browsesFolders,
+                                       unavailable: { host.newWorkspaceUnavailable() }) { start, directory in
                         host.create(start, directory: directory, on: model.target?.id)
                     }
                     .equatable()
@@ -2366,6 +2367,8 @@ struct NewWorkspaceButton: View, Equatable {
     var createOn: (NewWorkspaceStart, String?, String) -> Void = { _, _, _ in }
     /// Browse Folders…: the person may see the target Mac's folders, or will be asked to.
     var browsesFolders = false
+    /// A tap while `target` is nil: say why no workspace can be made (the app's toast).
+    var unavailable: () -> Void = {}
     let create: (NewWorkspaceStart, String?) -> Void
 
     /// Its values, not `creator` or `create` (actions only).
@@ -2399,11 +2402,15 @@ struct NewWorkspaceButton: View, Equatable {
                         : "Creates a workspace with a terminal on \(displayName(mac))"
                 )
             } else {
-                Button {} label: {
+                // Dimmed with no Mac to take a workspace, never disabled: a disabled button took the
+                // tap and said nothing (Aziz, 2026-12-09). It takes the tap and says why.
+                Button { unavailable() } label: {
                     Label("New Workspace", systemImage: "square.and.pencil")
                 }
-                .disabled(true)
+                // A bar item draws in its tint (a foreground style does not reach it).
+                .tint(.secondary)
                 .accessibilityIdentifier("workspaces.new")
+                .accessibilityHint("No Mac can take a new workspace now")
             }
         }
         .alert("Open Folder", isPresented: $openingFolder) {

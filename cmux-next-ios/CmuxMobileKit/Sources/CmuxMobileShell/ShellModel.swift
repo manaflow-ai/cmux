@@ -403,6 +403,11 @@ final class ShellModel {
             theme.haptics.error()
             shellLog.error("\(what, privacy: .public): \(message, privacy: .public)")
         }
+        // New Workspace takes its tap with no Mac to make a workspace on, and says why.
+        creator.onNewWorkspaceUnavailable = { [weak self] reason in
+            self?.toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: reason)
+            theme.haptics.error()
+        }
         creator.onGroupFailure = { [weak self] _, what, message in
             self?.toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: what)
             theme.haptics.error()

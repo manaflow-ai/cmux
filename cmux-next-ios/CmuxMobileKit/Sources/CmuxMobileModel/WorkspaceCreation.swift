@@ -701,6 +701,8 @@ public final class WorkspaceCreator {
     /// A group change with no workspace to name (New Workspace Group, an empty group's Delete
     /// Group) the Mac refused: its Mac, what failed and the reason.
     @ObservationIgnored public var onGroupFailure: (@MainActor (String, String, String) -> Void)?
+    /// New Workspace was tapped while no Mac can take one: why, in the person's words (the app's toast).
+    @ObservationIgnored public var onNewWorkspaceUnavailable: (@MainActor (String) -> Void)?
     @ObservationIgnored let store: AppStore
     @ObservationIgnored private let recents: RecentDirectories
     /// A Mac's workspace folders by activity, kept until the workspaces change
@@ -1137,7 +1139,19 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
         self.latency = latency
     }
 
-    public func canCreate(on macID: String) -> Bool { true }
+    public func canCreate(on macID: String) -> Bool { !links.down.contains(macID) }
+
+    /// Macs whose link is down, as a live Mac connecting again (the `updating-workspaces-unlinked`
+    /// demo): nothing is made on them. Observed, as a live link's phase is, so New Workspace follows.
+    public var linkDown: Set<String> {
+        get { links.down }
+        set { links.down = newValue }
+    }
+    private let links = MockLinks()
+
+    @Observable @MainActor final class MockLinks {
+        var down: Set<String> = []
+    }
 
     /// Agents can start from the phone (off: no agent entries, so no New Task).
     public var offersAgents = true
