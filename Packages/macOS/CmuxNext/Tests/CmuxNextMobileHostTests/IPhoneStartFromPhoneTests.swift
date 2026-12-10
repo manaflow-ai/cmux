@@ -10,7 +10,7 @@ import ServiceManagement
 import Synchronization
 import Testing
 
-/// Starting cmux from a phone (`mobile.startFromPhone`, off by default; cmux-next-ios PROTOCOL.md and
+/// Starting cmux from a phone (`mobile.startFromPhone`, on by default since T45; cmux-next-ios PROTOCOL.md and
 /// SECURITY.md "Starting cmux from a phone") and `phone.keepAwakeWhileConnected`, the Mac app's half: the
 /// login item follows the setting only while iPhone connections are on for a signed-in account, Settings
 /// says where it stands and what sleep means, and a linked phone holds the Mac awake for two more minutes.
@@ -68,7 +68,7 @@ import Testing
         host.standby.follow({ switches.startFromPhone }, host: host)
         host.accountChanged(Self.account)
         await Self.until { host.standby.applies == false }
-        #expect(login.calls.isEmpty, "off by default: no login item")
+        #expect(login.calls.isEmpty, "off: no login item")
         #expect(host.pageJSON["standby"]?["line"] == .null)
 
         switches.startFromPhone = true
@@ -92,6 +92,48 @@ import Testing
         await Self.until { host.standby.applies == true }
         host.stop()
         #expect(login.status == .enabled)
+    }
+
+    /// T45 (Aziz, 2026-12-06: "everything should be allowed by default"): with nothing written, a paired phone can
+    /// start cmux, so the login item registers for a person who never touched the setting; their explicit off keeps it away.
+    @Test(arguments: [false, true])
+    func theLoginItemIsOnByDefaultAndAnExplicitOffKeepsItAway(explicitOff: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let login = Login(), switches = Switches()
+        let host = Self.host(login: login, directory: directory)
+        defer { host.stop() }
+        let root: JSONValue = explicitOff ? .object(["mobile": .object(["startFromPhone": .bool(false)])]) : .object([:])
+        let startFromPhone = CmuxConfigSnapshot.parse(root, validDensities: [], validMetrics: []).mobile.startFromPhone
+        host.follow(allowed: { switches.allowed })
+        host.standby.follow({ startFromPhone }, host: host)
+        host.accountChanged(Self.account)
+        await Self.until { host.standby.applies == !explicitOff }
+        #expect(login.calls == (explicitOff ? [] : ["register"]))
+        #expect(host.pageJSON["standby"]?["line"] == (explicitOff ? .null : .string(IPhoneHostStrings.standbyOn)))
+    }
+
+    /// The settings owner gives back an "off" T45's default hid (cmux-config `migrations::explicit_off`) as an exact
+    /// `false` in the file, possibly after this launch already registered the login item from the new default: the
+    /// item goes as soon as the file says off.
+    @Test func aRestoredOffTakesAwayALoginItemTheNewDefaultRegistered() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let login = Login(), switches = Switches()
+        let host = Self.host(login: login, directory: directory)
+        defer { host.stop() }
+        let read = { (root: JSONValue) in CmuxConfigSnapshot.parse(root, validDensities: [], validMetrics: []).mobile.startFromPhone }
+        switches.startFromPhone = read(.object([:]))
+        host.follow(allowed: { switches.allowed })
+        host.standby.follow({ switches.startFromPhone }, host: host)
+        host.accountChanged(Self.account)
+        await Self.until { host.standby.applies == true }
+        #expect(login.calls == ["register"])
+
+        switches.startFromPhone = read(.object(["mobile": .object(["startFromPhone": .bool(false)])]))
+        await Self.until { host.standby.applies == false }
+        #expect(login.calls == ["register", "unregister"])
+        #expect(login.status == .notRegistered)
     }
 
     @Test func aLoginItemTheMacBlocksSaysWhereToAllowIt() async throws {

@@ -415,3 +415,35 @@ fn renewal_never_steals_background_termination_reply() {
         assert!(out.iter().any(|o| matches!(o, Out::Client(v) if v["id"] == "client-stop")));
     }
 }
+
+/// A gateway launcher's Codex (`sr2 codex app-server`) is a Codex app-server launch, as a
+/// `sr2-codex` wrapper that runs the same words is; its other commands, and another program's
+/// `codex` word, are not.
+#[test]
+fn a_gateway_launchers_codex_app_server_is_a_launch() {
+    let words = |w: &[&str]| w.iter().map(|s| (*s).to_owned()).collect::<Vec<String>>();
+    for (program, args) in [
+        ("sr2", &["codex", "app-server"][..]),
+        ("/Users/x/bin/sr2", &["codex", "-c", "model=\"gpt-5\"", "app-server"][..]),
+        ("subrouter2", &["codex", "app-server", "--listen", "stdio://"][..]),
+        ("sr2-codex", &["app-server"][..]),
+    ] {
+        assert!(is_launch(program, &words(args)), "{program} {args:?}");
+    }
+    assert!(is_profile_launch(&words(&["sr2", "codex", "app-server"])));
+    assert!(is_profile_launcher(&words(&["sr2", "codex", "app-server"])));
+    for (program, args) in [
+        ("sr2", &["claude"][..]),
+        ("sr2", &["codex"][..]),
+        ("sr2", &["codex", "exec", "hi"][..]),
+        ("sr2", &["codex", "app-server", "generate-json-schema"][..]),
+        ("sr2", &["app-server"][..]),
+        ("sr", &["codex", "app-server"][..]),
+        ("claude", &["codex", "app-server"][..]),
+        ("codex", &["codex", "app-server"][..]),
+    ] {
+        assert!(!is_launch(program, &words(args)), "{program} {args:?}");
+    }
+    assert!(!is_profile_launcher(&words(&["sr2-codex", "app-server"])));
+    assert!(!is_profile_launcher(&words(&["codex", "app-server"])));
+}

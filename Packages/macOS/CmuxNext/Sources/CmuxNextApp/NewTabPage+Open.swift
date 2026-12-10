@@ -64,7 +64,7 @@ extension NewTabPage {
         // A moved page (another pane, workspace or window) acts in the pane that shows it now; it
         // opened its pick in the pane it left, or nowhere once that pane closed. Its folder stays
         // the one the page shows (`page.cwd`), as a split's page does.
-        let machineID = pane.daemon.machineID, cloud = CloudFrontedChats.cloudChat(shownBy: pane.selectedTab, services: services)
+        let machineID = pane.daemon.machineID, cloud = CloudChatFocus.cloudChat(shownBy: pane.selectedTab, services: services)
         var handler = Self.handler(services, cwd: cwd) { [weak pane, weak services] key, request in
             guard let target = services.flatMap({ Self.hosting(key, $0, onMachine: machineID) }) ?? pane else { return }
             if let cloud, Self.opensOnCloud(request, chat: cloud, in: target, services: target.services, close: closingPage(key, in: target)) { return }
@@ -101,8 +101,10 @@ extension NewTabPage {
         // Skip a second `showNow` when `openAgentTab`'s `apply` already presented this tab.
         let selectedKey = pane.stripModel.selectedID?.rawValue
         let alreadyShown = selectedKey != nil && selectedKey != beforeKey && pane.currentTabKey == selectedKey && pane.view.hostsContent
-        let showedSpare = alreadyShown || (pane.selectedContentIsAlive && services.presentation.showNow(pane))
-        if showedSpare {
+        let wasAlive = alreadyShown || pane.selectedContentIsAlive
+        // Present New Tab synchronously even on cold opens so its native omnibar swaps atomically with the strip pill.
+        let showedNow = alreadyShown || services.presentation.showNow(pane)
+        if showedNow {
             services.keyRouter.newTabInputCoordinator.tookPage(in: pane) // the view that had the keyboard at the key can be the new tab's now: the hold then drops no key
             services.windowController(showing: pane)?.focus.send(.focusPane(pane.paneKey, source: .intent))
         } else {
@@ -110,7 +112,7 @@ extension NewTabPage {
             BenchSpans.measure("newTab.strip") { pane.view.stripView.sync(fromModel: true) }
             CATransaction.commit()
         }
-        services.newTabSpares.record(.init(spare: spare != nil, idle: spare == nil && showedSpare, crossWindow: spare?.crossWindow == true, // idle: the tab took an idle page at its show (`AgentTabStore.idlePage`), no page of the pool
+        services.newTabSpares.record(.init(spare: spare != nil, idle: spare == nil && wasAlive, crossWindow: spare?.crossWindow == true, // idle: the tab took an idle page at its show (`AgentTabStore.idlePage`), no page of the pool
                                            milliseconds: NewTabSparePool.milliseconds(since: start), refit: spare?.refit == true))
         fillPaletteActions(services)
     }
@@ -166,36 +168,12 @@ extension NewTabPage {
         // A page in the chat dock, the main pane: the pick opens in the strip beside it, whatever else the dock
         // holds (Leo 2026-10-30: "not to open it up in the main pane"). A setup action's `keep`
         // (Log In, Update, Open in Terminal) goes there too and leaves the page or chat in place.
-        if request.surface == nil, ChatColumnPlacement.pagePick(from: pane) != nil,
+        if ChatColumnPlacement.pagePick(from: pane) != nil,
            case .beside(let closesPage) = ChatColumnPlacement.DockPick.resolve(hasStrip: true, keep: keep) {
             return Self.openBeside(key, with: request, cwd: cwd, from: pane, closesPage: closesPage)
         }
         if !keep, !request.inPlace, !request.navigatesInPlace, Self.opensBeside(key, in: pane, kind: request.kind) { return Self.openBeside(key, with: request, cwd: cwd, from: pane) }
         let closePage = keep ? close : NewTabSlot.placing(replacing: key, onMachine: pane.daemon.machineID, services: services, then: close) ?? close // the page's slot
-        if let surface = request.surface {
-            guard services.agentTabs.isNewTabPage(key, machine: pane.daemon.machineID) else { return }
-            let folderPath = cwd ?? ViewerService.folder(of: pane) ?? (pane.daemon.isLocal ? NSHomeDirectory() : nil)
-            switch surface {
-            case "files":
-                guard let folderPath else { return services.viewers.showRefusal(FileTreeStrings.noFolder) }
-                services.viewers.fileTrees.openInPane(folder: URL(fileURLWithPath: folderPath, isDirectory: true), in: pane, link: services.agentGit.link(for: pane.daemon), machine: pane.daemon.isLocal ? nil : pane.daemon, created: closePage, fallbackClose: keep ? nil : closingPage(key, in: pane))
-            case "diff":
-                guard let folderPath else { return services.viewers.showRefusal(FileTreeStrings.noFolder) }
-                // main-hop-allow: user clicked split diff surface pill; single bounded openDiff call
-                Task { @MainActor [weak services, weak pane] in
-                    guard let services, let pane else { return }
-                    do { try await services.viewers.openDiff(folderPath, turn: nil, showTurn: false, in: pane, focus: true, onPaneMachine: true, created: closePage, failed: { [weak services] err in if let err { services?.viewers.showRefusal(ViewerService.reason(err)) } }) }
-                    catch { if !Task.isCancelled { services.viewers.showRefusal(ViewerService.reason(error)) } }
-                }
-            case "history", "bookmarks", "tasks":
-                let pageID: InternalPageID = surface == "history" ? .history : surface == "bookmarks" ? .bookmarks : .tasks
-                if let window = services.windowController(showing: pane), services.pages.openStoreTab(pageID, in: pane, window: window, focus: true, created: closePage) != nil { return }
-                services.pages.open(pageID, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue, window: services.windowController(showing: pane))
-                pane.apply(pane.snapshot()); if !keep { closingPage(key, in: pane)() }
-            default: break
-            }
-            return
-        }
         switch request.kind {
         case .terminal where !request.run:
             // `!` on the screen: type, never run; keys typed while the
@@ -238,7 +216,7 @@ extension NewTabPage {
         let services = pane.services, chat = (machine: pane.daemon.machineID, key: key) // chat: the Cloud v2 chat a machine terminal opens from
         let closePage = closesPage ? closingPage(key, in: pane) : {}
         // `after`: a kept place's own follow-up (its New Tab page closing), once the tab is in the pane.
-        let makeTab: CloudFrontedChats.HeldMake = { target, placed, after in
+        let makeTab: CloudChatFocus.HeldMake = { target, placed, after in
             let landed: @MainActor (SurfaceID) -> Void = { surface in
                 placed?(surface)
                 closePage()
@@ -263,7 +241,7 @@ extension NewTabPage {
             }
         }
         let make: LinkOpener.Make = { makeTab($0, $1, nil) }
-        if request.cloudTerminal != nil, CloudFrontedChats.placeHeldTerminal(ofChat: key, services: services, make: makeTab) { return } // asked for from a machine tab: in its pane
+        if request.cloudTerminal != nil, CloudChatFocus.placeHeldTerminal(ofChat: key, services: services, make: makeTab) { return } // asked for from a machine tab: in its pane
         services.linkOpener.open(from: pane, kind: request.kind.rightColumnKind, opening: .tool, make)
     }
 
@@ -308,7 +286,7 @@ extension NewTabPage {
             services.pages.register(WebPageTab(.nativeNewTab, symbol: "square.grid.2x2", title: Strings.untitledBrowser,
                                                view: { [weak services] key in services?.paneController(showingTab: key).map { nativeView(key, in: $0) } }))
         }
-        let cloud = CloudFrontedChats.cloudChat(shownBy: pane.selectedTab, services: services)
+        let cloud = CloudChatFocus.cloudChat(shownBy: pane.selectedTab, services: services)
         let opened = services.pages.open(.nativeNewTab, in: pane.pane.id, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue,
                                          window: services.windowController(showing: pane))
         Self.recordCloudOrigin(opened, cloud: cloud, services: services)

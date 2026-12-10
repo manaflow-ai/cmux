@@ -30,13 +30,9 @@ LEGACY = {
     ".github/actions/pr-media-publish/action.yml": 1,
     ".github/workflows/app-ffi-release.yml": 1,
     ".github/workflows/app-store-shelf.yml": 1,
-    ".github/workflows/backend.yml": 1,
     ".github/workflows/cloud-capture-provision.yml": 1,
     ".github/workflows/cloud-chief-machine.yml": 1,
-    ".github/workflows/cloud-harness-matrix.yml": 1,
     ".github/workflows/cloud-journey-pr.yml": 2,
-    ".github/workflows/cloud-journey-prod.yml": 2,
-    ".github/workflows/cloud-resume-matrix.yml": 1,
     ".github/workflows/cloudflare-relay.yml": 1,
     ".github/workflows/cmux-browser-host-chromium.yml": 1,
     ".github/workflows/cmux-duress.yml": 1,
@@ -57,7 +53,6 @@ LEGACY = {
     ".github/workflows/cmux-vm-secrets-seal.yml": 1,
     ".github/workflows/fast-checks.yml": 1,
     ".github/workflows/gateway-e2e.yml": 1,
-    ".github/workflows/internal-token-staging.yml": 1,
     ".github/workflows/migrate-journey-pr.yml": 1,
     ".github/workflows/nightly.yml": 1,
     ".github/workflows/pool-build-path.yml": 1,
@@ -302,7 +297,8 @@ exit 0
 
 class PreCheckoutGitInstall(unittest.TestCase):
     """ios-link-ffi-linux.yml installs git before its checkout, so not through apt-retry.sh: its own loop finishes a
-    dpkg run its 40 s bound cut before the retry, and every bound in the loop fits the step's timeout-minutes."""
+    dpkg run its 40 s bound cut before the retry, and every bound in the loop fits the step's timeout-minutes.
+    Since #77235 the job runs on plain cmux-linux, not as root in a container, so each call goes through `sudo -n`."""
 
     def test_the_retry_finishes_dpkg_and_both_tries_fit_the_step(self) -> None:
         text = (ROOT / ".github" / "workflows" / "ios-link-ffi-linux.yml").read_text(encoding="utf-8")
@@ -311,9 +307,9 @@ class PreCheckoutGitInstall(unittest.TestCase):
         for step in steps:
             loop = next(line for line in step.splitlines() if "for try in" in line)
             tries = len(re.search(r"for try in ([\d ]+);", loop).group(1).split())
-            configure = re.search(r"timeout (\d+) dpkg --configure -a", loop)
+            configure = re.search(r"timeout (\d+) (?:sudo -n )?dpkg --configure -a", loop)
             self.assertIsNotNone(configure, f"a retry must finish a dpkg run the bound cut, bounded: {loop}")
-            per_try = sum(int(n) for n in re.findall(r"timeout (\d+) apt-get", loop))
+            per_try = sum(int(n) for n in re.findall(r"timeout (\d+) (?:sudo -n )?apt-get", loop))
             between = int(configure.group(1)) + sum(int(n) for n in re.findall(r"\bsleep (\d+)", loop))
             budget = int(re.search(r"timeout-minutes: (\d+)", step).group(1)) * 60
             worst = tries * per_try + (tries - 1) * between

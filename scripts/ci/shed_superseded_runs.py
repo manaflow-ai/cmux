@@ -93,8 +93,14 @@ BASE_SELF_COALESCING_PATHS = frozenset({".github/workflows/backend.yml"})
 # the newest tip, and every other run of it defers its Mac exports to one carrier run. On 2026-11-24 the carrier's
 # "action exports (Mac)" job sat queued without a runner on a commit that was no longer the tip, each sweep
 # cancelled it as superseded-base (run 45371841534 by sweep 45378739122), and no run completed after 20:04Z on
-# 2026-11-23, so base's generated exports stayed stale for every push that added settings keys.
-BASE_RANGE_PATHS = frozenset({".github/workflows/cmux-next-base-autofix.yml"})
+# 2026-11-23, so base's generated exports stayed stale for every push that added settings keys. The iPhone source
+# scanners also read the complete current source tree, so their last successful path-triggered run covers later
+# unrelated pushes; shedding that queued run (runs 47887325140 and 47887342388 on 2026-12-07) leaves the next source
+# change without a scanner verdict.
+BASE_RANGE_PATHS = frozenset({
+    ".github/workflows/cmux-next-base-autofix.yml",
+    ".github/workflows/ios-source-scanners-linux.yml",
+})
 # Lane events a newer push to the same branch replaces. workflow_run runs carry the triggering run's branch and
 # head, so a follow-up of a replaced head (attribution, PR media) reads a commit nobody looks at any more.
 LANE_EVENTS = ("push", "pull_request", "workflow_run")

@@ -1,5 +1,5 @@
 // Appearance > Background's lead widget: a single-row 6-across featured shelf (`None`, `Desktop`,
-// curated artworks/live wallpapers, `Daily Shuffle`) paired with a pixel-locked Auto Down/Up
+// the person's recent wallpapers or curated presets, `Daily Shuffle`) paired with a pixel-locked Auto Down/Up
 // fused popover (`0px-split-lock` layout). Opening `View more` or any custom source locks
 // `Show less` and `[Upload | Link | Folder]` 0.0 px over the closed shelf footer and aligns
 // flush with the card's left and right edges.
@@ -14,6 +14,13 @@ import { useSettingsState, useStore } from "../context";
 import { Icon } from "../icons";
 import { rowsByKey } from "../schema";
 import { text } from "../strings";
+import {
+  readRecentWallpapers,
+  rememberPick,
+  SHELF_SLOTS,
+  shelfMiddle,
+  writeRecentWallpapers,
+} from "../recentWallpapers";
 import { BackdropLink } from "./BackdropLink";
 
 const BACKGROUND_KEY = "appearance.background";
@@ -269,7 +276,52 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
 
   const byId = useMemo(() => new Map(catalog.map((item) => [item.id, item])), [catalog]);
 
-  // Featured 6-tile compact 3x2 shelf: None, Desktop, active/video/curated picks, Daily Art Shuffle.
+  // The tile a shelf id draws. The host catalog lists the person's own pictures too, so an id not
+  // in it (a deleted file) has no tile.
+  const choiceFor = useCallback((id: string): BackdropChoice | null => byId.get(id) ?? null, [byId]);
+
+  // The presets the middle tiles show before any pick, in a fixed order: the first downloaded live
+  // wallpaper, then curated works, then the catalog.
+  const presetIds = useMemo<string[]>(() => {
+    const ids: string[] = [];
+    const push = (item: BackdropChoice | undefined) => {
+      if (!item || ids.length >= SHELF_SLOTS || ids.includes(item.id)) return;
+      if (item.id === "none" || item.id === DESKTOP_ID || item.id === DAILY_ID) return;
+      ids.push(item.id);
+    };
+    push(catalog.find((b) => b.video && b.downloaded !== false));
+    const preferredIds = [
+      "dahl-dresden-moonlight",
+      "van-gogh-starry-night",
+      "starryNight",
+      "friedrich-wanderer",
+      "velde-small-ship-storm",
+      "aero-aurora",
+    ];
+    for (const pid of preferredIds) push(byId.get(pid));
+    for (const item of catalog) {
+      if (ids.length >= SHELF_SLOTS) break;
+      if (item.downloaded !== false) push(item);
+    }
+    return ids;
+  }, [byId, catalog]);
+
+  // Recent picks replace the presets as the person picks wallpapers (recentWallpapers.ts). The
+  // stored list keeps ids with no tile yet (the catalog loads after the first paint).
+  const [storedRecents, setStoredRecents] = useState<readonly string[]>(readRecentWallpapers);
+  const canShow = useCallback((id: string) => choiceFor(id) !== null, [choiceFor]);
+  const recents = useMemo(
+    () => rememberPick(storedRecents, presetIds, current, canShow),
+    [canShow, current, presetIds, storedRecents],
+  );
+  useEffect(() => {
+    if (recents === storedRecents) return;
+    setStoredRecents(recents);
+    writeRecentWallpapers(recents);
+  }, [recents, storedRecents]);
+  const shelfIds = useMemo(() => shelfMiddle(recents.filter(canShow), presetIds), [canShow, recents, presetIds]);
+
+  // Featured 6-tile shelf: None, Desktop, recent picks or presets, Daily Art Shuffle.
   const featured = useMemo<BackdropChoice[]>(() => {
     const noneTile: BackdropChoice = {
       id: "none",
@@ -296,45 +348,8 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
       special: "daily",
     };
 
-    const middle: BackdropChoice[] = [];
-    const seen = new Set<string>(["none", DESKTOP_ID, DAILY_ID]);
-    const pushIfNew = (item: BackdropChoice | undefined) => {
-      if (!item || seen.has(item.id) || middle.length >= 3) return;
-      seen.add(item.id);
-      middle.push(item);
-    };
-
-    // Keep the 3 preloaded shelf presets in a fixed order so clicking any of them never shuffles the shelf.
-    pushIfNew(catalog.find((b) => b.video && b.downloaded !== false && !seen.has(b.id)));
-    const preferredIds = [
-      "dahl-dresden-moonlight",
-      "van-gogh-starry-night",
-      "starryNight",
-      "friedrich-wanderer",
-      "velde-small-ship-storm",
-      "aero-aurora",
-    ];
-    for (const pid of preferredIds) pushIfNew(byId.get(pid));
-    for (const item of catalog) {
-      if (middle.length >= 3) break;
-      if (item.downloaded !== false) pushIfNew(item);
-    }
-
-    // Only if the active background comes from the extended gallery (not already on the shelf),
-    // show it in the last middle slot without shifting the earlier presets.
-    if (!seen.has(current)) {
-      const activeItem = byId.get(current);
-      if (activeItem) {
-        if (middle.length >= 3) {
-          middle[middle.length - 1] = activeItem;
-        } else {
-          middle.push(activeItem);
-        }
-      }
-    }
-
-    return [noneTile, desktopTile, ...middle, dailyTile];
-  }, [byId, catalog, current]);
+    return [noneTile, desktopTile, ...shelfIds.map(choiceFor).filter((item) => item !== null), dailyTile];
+  }, [byId, choiceFor, shelfIds]);
 
   const galleryPool = useMemo(
     () => catalog.filter((item) => item.id !== DESKTOP_ID && !isLiveBackdrop(item)),
@@ -578,19 +593,29 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
       await store.openWallpaperSettings();
       return;
     }
+    const snap = store.getSnapshot();
+    const bg =
+      ((snap.rows.get(BACKGROUND_KEY)?.value ?? snap.rows.get(BACKGROUND_KEY)?.default) as string | undefined) ??
+      current;
+    const opRow = snap.rows.get(BACKGROUND_OPACITY_KEY);
+    const opRaw = opRow?.value ?? snap.host?.derived?.[BACKGROUND_OPACITY_KEY] ?? opRow?.default;
+    const op = typeof opRaw === "number" && Number.isFinite(opRaw) ? opRaw : currentOpacity;
     if (item.id === "none") {
-      if (current !== "none" && currentOpacity > 0 && currentOpacity < 1) {
-        lastWallpaperOpacityRef.current = currentOpacity;
-        writeLastWallpaperOpacity(currentOpacity);
+      if (bg !== "none" && op > 0 && op < 1) {
+        lastWallpaperOpacityRef.current = op;
+        writeLastWallpaperOpacity(op);
       }
-      if (current !== "none") await store.set(BACKGROUND_KEY, "none");
-      if (currentOpacity < 0.999) await store.set(BACKGROUND_OPACITY_KEY, 1);
+      if (bg !== "none") await store.set(BACKGROUND_KEY, "none");
+      if (op < 0.999) await store.set(BACKGROUND_OPACITY_KEY, 1);
       return;
     }
+    const wasOpaque = op >= 0.999;
     await store.set(BACKGROUND_KEY, item.id);
-    if (currentOpacity >= 0.999) {
+    if (wasOpaque) {
       const target = lastWallpaperOpacityRef.current ?? readLastWallpaperOpacity() ?? DEFAULT_WALLPAPER_OPACITY;
       await store.set(BACKGROUND_OPACITY_KEY, target);
+    } else {
+      await restoreOpacityIfOpaque();
     }
   };
 

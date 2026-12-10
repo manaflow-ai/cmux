@@ -45,13 +45,4 @@ cmux-tui/crates/cmux-tui/src/ui/overlay.rs draw_shortcut_help walks=1 clones=0 :
 cmux-tui/crates/cmux-tui/src/ui/pane.rs draw_all walks=4 clones=0 :: the screen's pane areas and floating panes, a handful
 cmux-tui/crates/cmux-tui/src/ui/pane.rs draw_content walks=0 clones=1 :: one pane frame's kitty graphics placements
 cmux-tui/crates/cmux-tui/src/ui/pane.rs draw_tab_bar walks=3 clones=2 :: REAL: every tab of a pane labelled each frame before the bar clips to what fits
-cmux-tui/crates/cmux-tui/src/ui/sidebar.rs draw_agents_section walks=2 clones=0 :: REAL: walks every agent row each frame (builds only the visible ones)
-cmux-tui/crates/cmux-tui/src/ui/sidebar.rs draw_files walks=0 clones=1 :: REAL: clones every listed file name each frame before the skip/take row loop
-cmux-tui/crates/cmux-tui/src/ui/sidebar.rs draw_machines walks=2 clones=2 :: REAL: clones every machine and managed machine each frame
-cmux-tui/crates/cmux-tui/src/ui/sidebar.rs draw_projection walks=2 clones=0 :: REAL: App::projection_rows rebuilds every row (and clones every agent) each frame; then walks all to draw the visible ones
-cmux-tui/crates/cmux-tui/src/ui/sidebar.rs draw_tabs walks=1 clones=0 :: REAL: walks every tab target each frame (builds only the visible ones)
-cmux-tui/crates/cmux-tui/src/ui/sidebar.rs draw_workspaces walks=4 clones=1 :: REAL: walks every workspace and clones every recoverable workspace each frame (builds only the visible rows)
 cmux-tui/crates/cmux-tui/src/ui/terminal_grid.rs draw_render_frame_with_catalog walks=1 clones=0 :: one terminal frame's rows (viewport-sized)
-# cmux-autocloud
-cmux-tui/crates/cmux-autocloud/src/ui.rs draw walks=1 clones=0 :: the board's fixed columns, a handful
-cmux-tui/crates/cmux-autocloud/src/ui.rs draw_chat walks=2 clones=0 :: REAL: every transcript item wrapped each frame; bound it to the viewport

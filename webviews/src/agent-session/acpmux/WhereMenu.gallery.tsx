@@ -8,12 +8,13 @@
 import { useEffect, useRef, useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import { AutoIcon } from "./AutoWhere";
+import { setCloudPlanForTest } from "./cloudMachines";
 import { EnvironmentPicker } from "./EnvironmentPicker";
 import { LocationFace } from "./ComposerContext";
 import type { RunMode } from "./sandboxRun";
 
 type Open = "main" | "devices" | "agents";
-type Props = { open: Open; busy?: boolean };
+type Props = { open: Open; busy?: boolean; cloudLocked?: boolean; cloudSignedOut?: boolean };
 
 const environments = (busy: boolean) => [
   { id: "local", label: "This Mac", kind: "local" as const, connected: true },
@@ -32,10 +33,16 @@ const environments = (busy: boolean) => [
 const click = (selector: string) =>
   document.querySelector<HTMLElement>(selector)?.closest<HTMLElement>('[role="option"], button')?.click();
 
-function Board({ open, busy = false }: Props) {
+function Board({ open, busy = false, cloudLocked = false, cloudSignedOut = false }: Props) {
   const [mode, setMode] = useState<RunMode>("persistent");
-  const [auto, setAuto] = useState(true);
+  const simple = cloudLocked || cloudSignedOut;
+  const [auto, setAuto] = useState(!simple);
   const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!cloudLocked) return;
+    setCloudPlanForTest({ state: "none", id: null, maxSize: null });
+    return () => setCloudPlanForTest();
+  }, [cloudLocked]);
   useEffect(() => {
     const steps = [
       () => root.current?.querySelector<HTMLButtonElement>(".acpmux-location-button")?.click(),
@@ -51,21 +58,22 @@ function Board({ open, busy = false }: Props) {
     <div ref={root} className="nt-composer where-menu-board" style={{ paddingTop: 360 }}>
       <EnvironmentPicker
         label="Environment"
-        menu={`WhereMenu-${open}-${String(busy)}`}
+        menu={`WhereMenu-${open}-${String(busy)}-${String(cloudLocked)}-${String(cloudSignedOut)}`}
         value={name}
         face={<LocationFace icon={<AutoIcon look="split" />} value={name} chevron />}
         rows="where"
         environments={environments(busy)}
         current="local"
         onPick={() => setMode("persistent")}
-        digits={false}
+        digits={simple}
         setupMenu={false}
         otherDevices
+        cloudSignedIn={!cloudSignedOut}
         runMode={{
           mode,
           onMode: setMode,
           sandbox: false,
-          auto: { picked: auto, onPick: setAuto, look: "split", cloud: true },
+          ...(simple ? {} : { auto: { picked: auto, onPick: setAuto, look: "split", cloud: true } }),
         }}
       />
     </div>
@@ -104,6 +112,14 @@ export default componentEntry<Props>({
     "high-load": {
       note: "A busy machine: High load is a status on studio's row, and the name keeps its width.",
       props: { open: "devices", busy: true },
+    },
+    "cloud-locked": {
+      note: "No Cloud plan: Cloud stays on one line with a compact lock Upgrade pill matching locked machine sizes.",
+      props: { open: "main", cloudLocked: true },
+    },
+    "cloud-signed-out": {
+      note: "Signed out: Cloud stays on one line with a compact lock Sign in pill; picking it signs in first.",
+      props: { open: "main", cloudSignedOut: true },
     },
   },
 });

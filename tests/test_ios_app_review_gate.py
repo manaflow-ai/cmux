@@ -1953,7 +1953,16 @@ class InternalSubmissionTests(unittest.TestCase):
         doc = self.workflow("ios-internal-nightly.yml")
         submittable = self.triggers(doc)["workflow_dispatch"]["inputs"]["submittable"]
         self.assertEqual((submittable["type"], submittable["default"]), ("boolean", False))
-        self.assertNotIn("submittable", (ROOT / ".github/workflows/ios-internal-nightly-trigger.yml").read_text())
+        # The trigger takes `submittable` by hand only (#64433: a lane asks for an App Review build). Its push, the
+        # nightly path, never has the input, so every read of it is the workflow_dispatch input, false by default.
+        trigger = self.workflow("ios-internal-nightly-trigger.yml")
+        trigger_input = self.triggers(trigger)["workflow_dispatch"]["inputs"]["submittable"]
+        self.assertEqual((trigger_input["type"], trigger_input["default"]), ("boolean", False))
+        self.assertNotIn("submittable", self.triggers(trigger)["push"] or {})
+        reads = [s["env"]["SUBMITTABLE"] for job in trigger["jobs"].values() for s in job.get("steps", [])
+                 if "SUBMITTABLE" in (s.get("env") or {})]
+        self.assertTrue(reads)
+        self.assertEqual(set(reads), {"${{ inputs.submittable == true }}"})
         upload = next(s["run"] for s in doc["jobs"]["upload"]["steps"] if s.get("id") == "upload")
         self.assertIn("reach=(--internal-only)", upload)
         self.assertIn('[ "$SUBMITTABLE" != true ] || reach=(--submittable)', upload)
@@ -1969,7 +1978,9 @@ class InternalSubmissionTests(unittest.TestCase):
         asc_keys = {"ASC_API_KEY_ID", "ASC_API_ISSUER_ID", "ASC_API_KEY_P8_BASE64"}
         # Run 46151995589 (2026-11-28): without the routing App key the plan's picker read the queue with the
         # spent job token, got HTTP 403 and kept Blacksmith; the key is read-only on runners, not a signing secret.
-        passed = asc_keys | {"GLAEDA_ROUTE_APP_KEY"}
+        # #63691 (2026-11-30) mints the routing and read tokens as cmux-bot first, the controller's App only when
+        # cmux-bot is unset, so the gate takes both App keys; each is read-only on runners, not a signing secret.
+        passed = asc_keys | {"GLAEDA_ROUTE_APP_KEY", "CMUX_BOT_APP_KEY"}
         self.assertEqual(gate_job["secrets"], {k: f"${{{{ secrets.{k} }}}}" for k in passed})
         declared = self.triggers(self.workflow("ios-review-gate.yml"))["workflow_call"]["secrets"]
         # The R2 cache keys are declared for the gate's own push/PR runs and stay empty when called.
@@ -2002,7 +2013,7 @@ class InternalSubmissionTests(unittest.TestCase):
 
     def test_api_submission_keeps_release_keys_on_isolated_linux(self) -> None:
         job = self.workflow("ios-internal-submit.yml")["jobs"]["submit"]
-        self.assertEqual(job["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}")
+        self.assertEqual(job["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
         self.assertEqual(job["environment"], "release")
         self.assertEqual(job["needs"], "check")
         steps = job["steps"]

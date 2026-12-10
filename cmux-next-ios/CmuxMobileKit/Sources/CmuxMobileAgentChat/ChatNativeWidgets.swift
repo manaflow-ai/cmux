@@ -28,7 +28,9 @@ struct ChatNativeWidgets {
             // A reply's leading quote draws as a quote (muted, behind a bar) in SwiftUI's `UserBubble`.
             return attachments.isEmpty && NextStepAsk.replyQuote(text) == nil ? prompt(text, id: id, expanded: expanded) : nil
         case .thought(_, let isLive):
-            return isLive ? nil : header(symbol: "brain", symbolColor: .secondaryLabel, title: "Thought", key: "thought-\(id)")
+            guard !isLive, case .thought(let words, _) = kind else { return nil }
+            return header(symbol: "brain", symbolColor: .secondaryLabel, title: "Thought",
+                          key: DisclosureContent.opens(thought: words) ? "thought-\(id)" : nil)
         case .tool(let call):
             // A call that returned images shows one at its edge: its SwiftUI row draws it.
             return call.isRunning || call.hasImages ? nil : tool(call)
@@ -158,6 +160,8 @@ struct ChatNativeWidgets {
 
     /// A disclosure header at rest: an 18 pt symbol column, the title, a trailing chevron, on
     /// a 32 pt row whose 44 pt target reaches into the gaps (`ToolRowView`, `ThoughtRow`).
+    /// No `key`: nothing to open (`DisclosureContent`), so no chevron and no tap; the chevron's
+    /// width stays out of the title's, so the title wraps the same either way.
     private func header(symbol: String, symbolColor: UIColor, title: String, key: String?) -> Layout {
         var drawn = Drawn()
         let font = styles.font(.subheadline)
@@ -168,10 +172,10 @@ struct ChatNativeWidgets {
         let height = max(44, titleSize.height) - 12
         placeSymbol(&drawn, symbol, fixed(14), symbolColor, x: 0, width: 18, midY: height / 2)
         drawn.texts.append(.init(text: titleText, frame: CGRect(x: 26, y: (height - titleSize.height) / 2, width: titleSize.width, height: titleSize.height)))
-        var mark = chevron
-        mark.frame.origin = CGPoint(x: width - mark.frame.width, y: (height - mark.frame.height) / 2)
-        drawn.symbols.append(mark)
         if let key {
+            var mark = chevron
+            mark.frame.origin = CGPoint(x: width - mark.frame.width, y: (height - mark.frame.height) / 2)
+            drawn.symbols.append(mark)
             drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: height + 12), hit: .toggle(key), label: title, isDisclosure: true))
         }
         drawn.accessibilityLabel = title
@@ -222,11 +226,14 @@ struct ChatNativeWidgets {
             let exitSize = size(exit)
             drawn.texts.append(.init(text: exit, frame: CGRect(x: x, y: midY - exitSize.height / 2, width: exitSize.width, height: exitSize.height)))
         }
-        var mark = chevron
-        mark.frame.origin = CGPoint(x: width - mark.frame.width, y: midY - mark.frame.height / 2)
-        drawn.symbols.append(mark)
         let label = ([verb, object].compactMap { $0 } + (exit.map { [$0.string] } ?? [])).joined(separator: " ")
-        drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: height + 12), hit: .toggle("tool-\(call.id)"), label: label, isDisclosure: true))
+        // A call with nothing to open to: no chevron, no tap (its place stays reserved above).
+        if DisclosureContent.opens(call) {
+            var mark = chevron
+            mark.frame.origin = CGPoint(x: width - mark.frame.width, y: midY - mark.frame.height / 2)
+            drawn.symbols.append(mark)
+            drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: height + 12), hit: .toggle("tool-\(call.id)"), label: label, isDisclosure: true))
+        }
         drawn.accessibilityLabel = label
         return Layout(content: .drawn(drawn), height: height)
     }
@@ -259,10 +266,12 @@ struct ChatNativeWidgets {
             drawn.texts.append(.init(text: duration, frame: CGRect(x: mark.frame.minX - 8 - durationSize.width, y: midY - durationSize.height / 2,
                                                                     width: durationSize.width, height: durationSize.height)))
         }
-        drawn.symbols.append(mark)
         let label = [MacToolRun.label(calls), duration?.string].compactMap { $0 }.joined(separator: ", ")
-        drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: height + 12), hit: .toggle("group-\(calls.first?.id ?? "")"),
-                                label: label, isDisclosure: true))
+        if DisclosureContent.opens(group: calls) {
+            drawn.symbols.append(mark)
+            drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: height + 12), hit: .toggle("group-\(calls.first?.id ?? "")"),
+                                    label: label, isDisclosure: true))
+        }
         drawn.accessibilityLabel = label
         return Layout(content: .drawn(drawn), height: height)
     }

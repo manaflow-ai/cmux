@@ -208,7 +208,17 @@ if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
   # GIANT_LOCK_ON_REQUEST: CARGO_GROUPS_LOCK_GIANTS=1 takes the lock whatever the budget, over the caller's
   # CARGO_GROUPS_GIANTS. The shipped fat-LTO musl legs build acpmux-standalone in group 1 beside cmux-tui (acpmux
   # compiles once) and lock only the two bins' fat-LTO rustc (cmux_tui, acpmux_standalone), so the two never link at once.
-  if { [[ -n "$capped$giants_tight" && -z "${CARGO_GROUPS_HEAVY:-}" ]] || [[ -n "${CARGO_GROUPS_LOCK_GIANTS:-}" ]]; } &&
+  # GIANT_LOCK_ROOM: a budget of CARGO_GROUPS_UNLOCK_GIB (64) or more holds both bins' fat-LTO rustc with room to
+  # spare (peak RSS 7.6-8.3 GiB for cmux_tui and 11.7-16.9 GiB for acpmux_standalone, about 25 GiB together), so
+  # the requested lock is skipped there: on the 103 GiB MemAvailable musl legs acpmux_standalone waited 14-15 s for
+  # cmux_tui every run (cmux-tui-artifacts jobs 146355483096, 146358238893, 146358238973, 2026-12-07), and the
+  # bytes are the same either way. Below it (the 51 GiB memory.max leg, job 146348820375) the lock stays.
+  unlock_gib=${CARGO_GROUPS_UNLOCK_GIB:-64} lock_requested=${CARGO_GROUPS_LOCK_GIANTS:-}
+  if [[ -n "$lock_requested" && -n "$budget" ]] && ((budget >= unlock_gib)); then
+    lock_requested=""
+    echo "cargo groups: $source ${budget} GiB holds the giants (${CARGO_GROUPS_GIANTS:-}) at once (at least ${unlock_gib} GiB): no giant lock"
+  fi
+  if { [[ -n "$capped$giants_tight" && -z "${CARGO_GROUPS_HEAVY:-}" ]] || [[ -n "$lock_requested" ]]; } &&
     [[ -z "${CARGO_GROUPS_NO_GIANT_LOCK:-}" ]] && command -v flock >/dev/null; then
     export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-acpmux cmux_tui_core cmux_tui acpmux_standalone}"
     export CARGO_GROUPS_GIANT_LOCK="$logs/giant.lock"

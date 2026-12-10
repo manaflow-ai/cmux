@@ -112,6 +112,47 @@ fn a_caller_over_its_minute_waits_for_its_oldest_call_to_age_out() {
     assert!(budget.admit("m", "a", Cost::Bulk, t0 + Duration::from_secs(61)).is_ok());
 }
 
+/// One git fetch through git-remote-lanegh is many upload_pack calls; it counts once toward its
+/// lane's minute (2026-12-06: a machine's lazy blob reads spent its 120-a-minute bulk
+/// count and its fetches were refused "this lane's bulk calls this minute are spent").
+#[test]
+fn the_calls_of_one_fetch_count_once_toward_the_lanes_minute() {
+    let budget = Budget::new(Limits { caller_bulk_per_min: 2, ..small() });
+    let t0 = Instant::now();
+    for i in 0..10 {
+        let at = t0 + Duration::from_secs(i);
+        drop(budget.admit_in("m", "a", Cost::Bulk, Some("fetch-1"), at).unwrap());
+    }
+    drop(budget.admit_in("m", "a", Cost::Bulk, Some("fetch-2"), t0).unwrap());
+    // Two fetches are the minute's two: a third fetch, or a call of none, waits for the window.
+    let third =
+        budget.admit_in("m", "a", Cost::Bulk, Some("fetch-3"), t0 + Duration::from_secs(10));
+    assert_eq!(third.unwrap_err().why, Refused::CallerRate);
+    let plain = budget.admit("m", "a", Cost::Bulk, t0 + Duration::from_secs(10));
+    assert_eq!(plain.unwrap_err().why, Refused::CallerRate);
+    // A charged fetch goes on within its window, still under the in-flight cap.
+    let at = t0 + Duration::from_secs(20);
+    let _one = budget.admit_in("m", "a", Cost::Bulk, Some("fetch-1"), at).unwrap();
+    let _two = budget.admit_in("m", "a", Cost::Bulk, Some("fetch-1"), at).unwrap();
+    let over = budget.admit_in("m", "a", Cost::Bulk, Some("fetch-1"), at).unwrap_err();
+    assert_eq!(over.why, Refused::CallerInflight);
+    // Past the window the fetch is charged again, as one new call.
+    drop((_one, _two));
+    let later = t0 + Duration::from_secs(61);
+    drop(budget.admit_in("m", "a", Cost::Bulk, Some("fetch-1"), later).unwrap());
+    let key = ("m".to_owned(), "a".to_owned(), Cost::Bulk);
+    assert_eq!(budget.table.lock().unwrap().callers[&key].started.len(), 1);
+}
+
+#[test]
+fn the_fetch_key_is_the_fetch_id_field() {
+    let line = br#"{"op":"call","tool":"upload_pack","lane":"x","fetch_id":"f-1"}"#;
+    assert_eq!(classify(line).fetch.as_deref(), Some("f-1"));
+    assert_eq!(classify(br#"{"op":"call","tool":"upload_pack"}"#).fetch, None);
+    assert_eq!(classify(br#"{"op":"call","fetch_id":""}"#).fetch, None);
+    assert_eq!(classify(br#"{"op":"call","fetch_id":7}"#).fetch, None);
+}
+
 #[test]
 fn cheap_calls_have_slots_bulk_calls_cannot_take() {
     let budget = Budget::new(small());

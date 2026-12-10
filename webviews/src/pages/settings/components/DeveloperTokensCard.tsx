@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { useStore } from "../context";
+import { useCardMemory, useStore } from "../context";
 import { EmptyCallout } from "./EmptyCallout";
 import { GroupHeader } from "./GroupHeader";
 import type {
@@ -616,7 +616,7 @@ function isSignInError(error: DeveloperTokensState["listError"]): boolean {
 
 export function DeveloperTokensCard() {
   const store = useStore();
-  const [state, setState] = useState<DeveloperTokensState | null>(null);
+  const [state, setState] = useCardMemory<DeveloperTokensState>("developerTokens");
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<CreatedToken | null>(null);
   const [now, setNow] = useState(() => Date.now());

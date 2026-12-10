@@ -14,7 +14,7 @@
 /// Off (no `cloud-v2` harness), every call goes to the app as before.
 import { CLOUD_SIZES } from "./cloudPlans";
 import { cloudV2ListSignedIn } from "./cloudV2";
-import { isCloudChatFolder } from "./folderlessCloud";
+import { isCloudChatFolder, isCloudMirrorFolder } from "./folderlessCloud";
 import type { CloudFolder } from "./sourcePickerModel";
 
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -166,7 +166,7 @@ export function cloudV2PickFolder(folder: string | undefined): string | undefine
 /// a folder of this Mac brought for one chat (`~/chats/folders/<id>/<name>`: a projected one is served from this
 /// Mac for that chat alone, and the Mac's own folder is the pick for another).
 function offered(path: string): boolean {
-  return !isCloudChatFolder(path) && !/\/chats\/folders\//.test(path);
+  return !isCloudChatFolder(path) && !isCloudMirrorFolder(path);
 }
 
 /// The machine a new Cloud v2 chat starts on, picked in the machine list, and the folder on it if one was picked.

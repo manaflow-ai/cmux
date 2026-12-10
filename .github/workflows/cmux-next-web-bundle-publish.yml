@@ -30,8 +30,12 @@ run-name: cmux-next web bundle publish ${{ inputs.pr && format('#{0}', inputs.pr
 # it branched off feat-cmux-next, under
 #   cmux-next-web/ref/<slug>/latest.json and .../<head>-<base>.json
 # where <slug> is the ref with `/` as `--` (`cmux customize use branch:NAME`,
-# `sha:SHA`). A fork's code never runs here: a commit that no branch of this
-# repository has is refused, and a fork publishes its own layer
+# `sha:SHA`).
+#
+# A push also writes cmux-next-web/head/<sha>.json ({head, key}): the pushed
+# commit's key by its sha, for `cmux app try dir:` of a clean checkout of it.
+#
+# A fork's code never runs here: a commit that no branch of this repository has is refused, and a fork publishes its own layer
 # (cmux-web-layer-fork.yml, run in the fork).
 on:
   push:
@@ -136,7 +140,7 @@ jobs:
   build:
     if: github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' && !inputs.pr && !inputs.ref)
     name: build the web bundles for this source key
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || 'cmux-linux' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -528,7 +532,7 @@ jobs:
     needs: build
     if: needs.build.outputs.published != 'true' && !inputs.pr && !inputs.ref
     name: cut the web bundles into cas/1 objects
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || 'cmux-linux' }}
     timeout-minutes: 15
     continue-on-error: true
     permissions:
@@ -650,7 +654,7 @@ jobs:
     environment:
       name: artifacts
       deployment: ${{ !inputs.pr && !inputs.ref && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
     steps:
       # Only the scripts and the two files this job reads: the whole tree (57k files) took about
@@ -756,6 +760,31 @@ jobs:
           test -d "$out/Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane"
           echo "published https://files.cmux.com/cmux-next-web/$KEY/manifest.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # A pushed commit's key by its sha, written once its bundles are verified above: `cmux app try dir:` of a
+      # clean checkout of this commit (hot-verify.py head_web_key) reads it in one fetch instead of hashing the
+      # web inputs (6-11 s for a landed commit on a Mac, 2026-12-07, against a dev build's 5 s end to end).
+      # A push only: a pr or ref layer's tree is the change merged onto its base, a commit no checkout has.
+      - name: Upload the head's key pointer
+        if: github.event_name == 'push'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          KEY: ${{ needs.build.outputs.key }}
+        run: |
+          set -euo pipefail
+          [[ "$KEY" =~ ^[0-9a-f]{64}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          printf '{"head": "%s", "key": "%s", "schema": 1}\n' "$GITHUB_SHA" "$KEY" > "$RUNNER_TEMP/head-key.json"
+          python3 scripts/ci/upload-r2-object.py --write-once --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
+            --cache-control "public, max-age=31536000, immutable" --file "$RUNNER_TEMP/head-key.json" \
+            --key "cmux-next-web/head/$GITHUB_SHA.json" --content-type application/json
+          echo "head ${GITHUB_SHA:0:12} -> $KEY: https://files.cmux.com/cmux-next-web/head/$GITHUB_SHA.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        if: ${{ !inputs.pr && !inputs.ref }}
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Sign and upload the pointer
         if: ${{ !inputs.pr && !inputs.ref }}
         env:
@@ -764,6 +793,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           KEY: ${{ needs.build.outputs.key }}
           CHANNEL: ${{ github.ref_name == 'nightly-next' && 'nightly' || 'every-merge' }}
           CAS_RESULT: ${{ needs.cas.result }}

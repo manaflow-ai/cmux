@@ -16,7 +16,9 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import workflow_jobs  # noqa: E402
+from owned_linux_spill import spills_on_rerun, unrung  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -124,7 +126,7 @@ class RunnerSetTests(unittest.TestCase):
                         # one_linux_label.py keeps a credentialed job on the ephemeral vendor pool.
                         # Frozen to its ephemeral literal (cmux#54437): no variable moves it.
                         # #68244 retired the Blacksmith re-run fallback for the fleet pool.
-                        self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-fleet-linux-x64' }}"), runs_on)
+                        self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-fleet-linux-x64' }}"), runs_on)
                         self.assertNotIn("vars.", runs_on)
                     else:
                         self.assertTrue(POOL in runs_on or runs_on.endswith(f"|| {POOL_NETEM} }}}}"), runs_on)
@@ -143,9 +145,12 @@ class RunnerSetTests(unittest.TestCase):
         # a fork takes ubuntu-24.04 (#68244), any other run CI_TRUSTED_RUNNER; not the PR control JIT label, which backed up.
         job = yaml.safe_load((WORKFLOWS / "pr-checks.yml").read_text(encoding="utf-8"))["jobs"]["advisory"]
         runs_on = runs_on_text(job, "pr-checks.yml#advisory")
-        self.assertNotIn("cmux-gcp-pr-control-jit-x64", runs_on)
-        # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to (cmux-gcp-secret-jit-x64 since #68244).
-        self.assertTrue(runs_on.endswith("'cmux-gcp-secret-jit-x64' }}"), runs_on)
+        self.assertNotIn("cmux-need-gate-control", runs_on)
+        # A re-run spills off the one-job owned label to Namespace (#77009, tests/test_ci_owned_linux_spill.py);
+        # attempt 1 still takes CI_TRUSTED_RUNNER's frozen label (cmux-need-secret since #68244).
+        self.assertTrue(spills_on_rerun(runs_on, "cmux-need-secret"), runs_on)
+        runs_on = unrung(runs_on)
+        self.assertTrue(runs_on.endswith("'cmux-need-secret' }}"), runs_on)
         self.assertNotIn("vars.", runs_on)
         for persistent in ("RUNNER_POOLS", "cmux-linux", "cmux-fleet-linux-x64"):
             self.assertNotIn(persistent, runs_on)
@@ -157,7 +162,7 @@ class RunnerSetTests(unittest.TestCase):
         job = yaml.safe_load((WORKFLOWS / "pr-red-checks-comment.yml").read_text(encoding="utf-8"))["jobs"]["comment"]
         runs_on = runs_on_text(job, "pr-red-checks-comment.yml#comment")
         # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to.
-        self.assertTrue(runs_on.endswith("'cmux-gcp-secret-jit-x64' }}"), runs_on)
+        self.assertTrue(runs_on.endswith("'cmux-need-secret' }}"), runs_on)
         self.assertNotIn("vars.", runs_on)
         for persistent in ("RUNNER_POOLS", "cmux-linux", "cmux-fleet-linux-x64"):
             self.assertNotIn(persistent, runs_on)
@@ -224,7 +229,7 @@ class RunnerSetTests(unittest.TestCase):
         mac = {name for name, job in jobs.items() if can_take_a_mac(job) and name not in starts_at_once}
         # swift-canary-fleet is a Linux build-fleet client now (note-canary-linux-read), so it takes no Mac.
         self.assertTrue({"fast-tier", "swift-canary", "swift-test", "daemon-test", "generated-files", "release-compile",
-                         "cmux-scheme-compile", "fast-tier-fleet-mac"} <= mac, sorted(mac))
+                         "cmux-scheme-compile"} <= mac, sorted(mac))
         for name in sorted(mac):
             with self.subTest(job=name):
                 self.assertIn("macos-placement", ancestors(name), f"{name} takes a Mac before the quiet period ends")

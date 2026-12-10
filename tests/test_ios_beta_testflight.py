@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+import io
 import json
 import os
 import re
@@ -444,6 +445,26 @@ class People(unittest.TestCase):
         self.assertEqual(found, {"role_name": "admin"})
         self.assertEqual(asked, ["app", "run", "app"])
         self.assertEqual(slept, [305], "the App's reset, though the run token may not read at all")
+
+    def test_a_wait_past_the_jobs_end_fails_now_naming_the_reset(self):
+        # JOB_END_EPOCH (scripts/ci/job_deadline.py): a real wait the runner would cut off mid-sleep is a named red
+        # now, not a cancelled job with no verdict (tests/test_ratelimit_waits_honor_deadline.py).
+        now = int(b.time.time())
+
+        def run(argv, **kwargs):
+            if argv[2] == "rate_limit":
+                return mock.Mock(returncode=0, stdout=json.dumps({"resources": {"core": {"remaining": 0, "reset": now}}}))
+            return mock.Mock(returncode=1, stdout="", stderr="gh: API rate limit exceeded for installation (HTTP 403)")
+
+        # The second clock read is the only wait: should the deadline go unread, the call sleeps those few seconds
+        # once, then its bound has passed and it raises RuntimeError, not SystemExit.
+        clock = iter([0.0, 0.0, 100.0, 100.0]).__next__
+        with mock.patch.dict(os.environ, {"JOB_END_EPOCH": str(now + 60)}), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err, self.assertRaises(SystemExit) as stop:
+            b.gh_api("repos/x/collaborators/aziz/permission", runner=run, clock=clock, max_wait=30, tokens=["app"])
+        self.assertEqual(stop.exception.code, 1)
+        self.assertIn("rate-limited until", err.getvalue())
+        self.assertIn("gh api repos/x/collaborators/aziz/permission", err.getvalue())
 
     def test_tokens_are_the_apps_then_the_runs(self):
         self.assertEqual(b.api_tokens({"GH_TOKEN": "app", "GH_FALLBACK_TOKEN": "run"}), ["app", "run"])
