@@ -54,6 +54,7 @@ LEGACY = {
     "cmux_binaries_prune.py": 1,
     "cmux_machine_channel_latency.py": 1,
     "cmux_machine_channel_pr_head.py": 1,
+    "cmux_tui_artifacts_retry.py": 1,
     "cmux_tui_channel_heal.py": 1,
     "cmux_tui_channel_keeper.py": 1,
     "cmux_tui_superseded_push.py": 1,
@@ -118,12 +119,6 @@ GH_HTTP_READERS = (
     "ci_pool_tokens.py",
     "ci_receipt.py",
     "cmux_machine_channel_head_built.py",
-    "cmux_tui_artifacts_retry.py",
-    "ios_simulator_inputs.py",
-    "macos_matrix_gate.py",
-    "nightly_next_hedge_place.py",
-    "nightly_next_hedge_verdict.py",
-    "nightly_prebuild.py",
     "pr_red_checks_comment.py",
     "proof_record.py",
     "tooling_reuse.py",
@@ -370,9 +365,7 @@ class Transport(unittest.TestCase):
 
     def test_a_write_broken_off_is_not_sent_again(self):
         server = self.serve(self.SHORT)
-        # The server closes with the request's body unread, so the kernel may reset the connection before the
-        # short body is read: that reset is an OSError, raised as one (cmux-ci job 9c0046b0, 2026-12-09).
-        with self.assertRaises((deadline_http.BrokenAnswer, ConnectionResetError)):
+        with self.assertRaises(deadline_http.BrokenAnswer):
             deadline_http.request(urllib.request.Request(server.url, data=b"{}", method="POST"), 2)
         self.assertEqual(len(server.requests), 1)
 

@@ -30,10 +30,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import deadline_http  # noqa: E402
 
 AUDIENCE = "cmux-ios-sim"
 ROUTE = os.environ.get("CMUX_IOS_SIM_PUBLIC", "https://gh-events.cmux.com/github/ios-sim")
@@ -56,8 +52,8 @@ def token() -> str:
         raise Refused(0, "no OIDC token: the job needs permissions: id-token: write")
     req = urllib.request.Request(url + ("&" if "?" in url else "?") + urllib.parse.urlencode({"audience": AUDIENCE}),
                                  headers={"Authorization": f"Bearer {bearer}", "User-Agent": USER_AGENT})
-    _, body, _ = deadline_http.request(req, 20, raise_errors=True)
-    return json.loads(body)["value"]
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.load(r)["value"]
 
 
 def call(op: str, tries: int = 4, **body) -> dict:
@@ -68,8 +64,8 @@ def call(op: str, tries: int = 4, **body) -> dict:
             req = urllib.request.Request(ROUTE, data=json.dumps({"op": op, **body}).encode(), method="POST",
                                          headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json",
                                                   "User-Agent": USER_AGENT})
-            _, answer, _ = deadline_http.request(req, 30, raise_errors=True)
-            return json.loads(answer)
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.load(r)
         except urllib.error.HTTPError as e:
             text = e.read().decode(errors="replace").strip()
             if e.code not in (429, 502, 503, 504):
@@ -103,8 +99,7 @@ def put(path: str, digest: str) -> int:
                 req = urllib.request.Request(signed["url"], data=f, method="PUT",
                                              headers={"User-Agent": USER_AGENT, **signed.get("headers", {}),
                                                       "Content-Length": str(size)})
-                # A big upload: the whole PUT ends within an hour, and 900 s of silence ends it sooner.
-                with deadline_http.stream(req, 3600, stall=900, raise_errors=True):
+                with urllib.request.urlopen(req, timeout=900):
                     pass
             print(key)
             return 0
@@ -118,7 +113,7 @@ def download(url: str, out: str) -> bool:
     for attempt in range(3):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with deadline_http.stream(req, 3600, stall=300, raise_errors=True) as r, open(out, "wb") as f:
+            with urllib.request.urlopen(req, timeout=300) as r, open(out, "wb") as f:
                 while chunk := r.read(1 << 20):
                     f.write(chunk)
             return True
