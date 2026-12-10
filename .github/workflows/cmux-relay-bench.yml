@@ -36,7 +36,7 @@ jobs:
     with:
       name: cmux-relay-bench
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   bench:
     name: relay forward at 1,100 daemons and 2,000 circuits
