@@ -661,8 +661,8 @@ def test_the_fleet_release_compile_is_marked_and_a_merge_without_it_is_listed():
         "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}")
     recorder = yaml.safe_load((ROOT / ".github/workflows/cmux-next-head-compile.yml").read_text())["jobs"]
     assert "unverified" in recorder["merged-unverified"]["steps"][-1]["run"]
-    # A superseded or queued compile never drops the record: its one need is the ci-stable scripts/ci overlay
-    # (RFD 0284), never the compile.
+    # A superseded or queued compile never drops the record: the recorder waits on nothing but the ci-stable
+    # scripts/ci overlay it reads (RFD 0284), which runs on every push.
     assert recorder["merged-unverified"].get("needs", "ci-infra-overlay") in ("ci-infra-overlay", ["ci-infra-overlay"])
 
 
