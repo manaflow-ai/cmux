@@ -60,7 +60,7 @@ fn replay(lines: &[(f64, String)], attached: &[String], every: Duration, deflate
     }
     let mut out = Out { link: 0, text: 0, messages: 0, row_waits: Vec::new(), event_wait_max: 0.0, last_rows: Default::default() };
     let mut held_since: std::collections::HashMap<String, f64> = Default::default();
-    let mut send = |out: &mut Out, text: &str| {
+    let send = |out: &mut Out, text: &str| {
         out.link += on_link(text, deflate_from);
         out.text += text.len();
         out.messages += 1;
@@ -72,7 +72,7 @@ fn replay(lines: &[(f64, String)], attached: &[String], every: Duration, deflate
             *last = seq;
         }
     };
-    let mut flush_until = |pace: &mut RowPace, out: &mut Out, held_since: &mut std::collections::HashMap<String, f64>, until_ms: f64| {
+    let flush_until = |pace: &mut RowPace, out: &mut Out, held_since: &mut std::collections::HashMap<String, f64>, until_ms: f64| {
         while let Some(due) = pace.due(base) {
             let due_ms = due.saturating_duration_since(base).as_secs_f64() * 1000.0;
             if due_ms > until_ms {
