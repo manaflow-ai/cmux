@@ -8,6 +8,7 @@ use super::super::ClientIdentityWire;
 use super::super::GUARDED_BROWSER_POINTER_CAPABILITY;
 use super::super::HOST_GRID_VIEW_CAPABILITY;
 use super::super::LOOPBACK_FORWARD_CAPABILITY;
+use super::super::loopback_forward::REMOTE_EGRESS_CAPABILITY;
 use super::super::OPEN_DEVICE_KINDS_CAPABILITY;
 use super::super::SHARED_SIZING_CAPABILITY;
 use super::super::SIZING_VIEW_DETACH_CAPABILITY;
@@ -129,6 +130,7 @@ impl ClientRegistry {
                     || capability == CREATION_ATTEMPT_KEYS_CAPABILITY
                     || capability == CREATION_SELECTOR_FALLBACKS_CAPABILITY
                     || capability == LOOPBACK_FORWARD_CAPABILITY
+                    || capability == REMOTE_EGRESS_CAPABILITY
                     || browser_runtime_capability(capability)
                     || capability == TERMINAL_FRONTEND_SHELL_INTEGRATION_CAPABILITY
                     || conversation_tabs_wire::negotiable(capability)
