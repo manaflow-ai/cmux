@@ -329,6 +329,34 @@ func TestWebSocketRPCSessionScopedLeaseBlocksCrossSessionPTYOperations(t *testin
 			t.Fatalf("cross-session %s error = %v, want forbidden", req.Method, resp)
 		}
 	}
+
+	for _, req := range []rpcRequest{
+		{Method: "pty.write", Params: map[string]any{
+			"session_id": betaAttachment.sessionKey.sessionID, "attachment_id": betaAttachment.id,
+			"client_attachment_token": betaAttachment.clientToken,
+			"data_base64":             base64.StdEncoding.EncodeToString([]byte("blocked-notification")),
+		}},
+		{Method: "pty.resize", Params: map[string]any{
+			"session_id": betaAttachment.sessionKey.sessionID, "attachment_id": betaAttachment.id,
+			"client_attachment_token": betaAttachment.clientToken,
+			"cols":                    100, "rows": 30,
+		}},
+	} {
+		payload, err := json.Marshal(req)
+		if err != nil {
+			t.Fatalf("marshal %s notification: %v", req.Method, err)
+		}
+		if err := conn.Write(ctx, websocket.MessageText, payload); err != nil {
+			t.Fatalf("write %s notification: %v", req.Method, err)
+		}
+		event := readWSRPCFrame(t, ctx, conn)
+		if _, hasID := event["id"]; hasID {
+			t.Fatalf("%s notification returned a response: %v", req.Method, event)
+		}
+		if event["event"] != "pty.error" || event["error"] != "PTY session is outside the RPC lease scope" {
+			t.Fatalf("%s notification event = %v, want scoped pty.error", req.Method, event)
+		}
+	}
 	if hub.attachmentByID("beta", betaAttachment.id, betaAttachment.clientToken) == nil {
 		t.Fatal("cross-session operations changed the beta attachment")
 	}
