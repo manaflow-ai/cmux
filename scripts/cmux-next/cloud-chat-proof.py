@@ -898,38 +898,53 @@ def event_text(event: dict) -> str:
 def browser_event_proof(events: list[dict]) -> dict:
     call_text: dict[str, str] = {}
     browser_call_ids = set()
-    browser_result_seen = False
+    call_status: dict[str, str] = {}
+    call_output: dict[str, list[str]] = {}
+    terminal_output: dict[str, list[str]] = {}
     for event in events:
         update = event_update(event)
         kind = update.get("sessionUpdate") or event.get("kind")
-        text = event_text(event)
-        lower = text.lower()
         call_id = update.get("toolCallId") or event.get("toolCallId")
-        if isinstance(call_id, str) and call_id:
-            call_text[call_id] = f"{call_text.get(call_id, '')} {text}"
-        accumulated = call_text.get(call_id, "") if isinstance(call_id, str) else ""
+        if not isinstance(call_id, str) or not call_id:
+            continue
+        if event.get("t") == "tool_output":
+            if isinstance(event.get("data"), str):
+                terminal_output.setdefault(call_id, []).append(event["data"])
+            continue
+        if kind not in {"tool_call", "tool_call_update"}:
+            continue
+        accumulated = call_text[call_id] = f"{call_text.get(call_id, '')} {event_text(event)}"
         accumulated_lower = accumulated.lower()
         has_browser_tool = "agent-browser" in accumulated_lower or re.search(
             r"\bbrowser(?:[._ -](?:navigate|open|snapshot|page|tab|goto))?\b", accumulated_lower
         )
-        if kind == "tool_call":
-            if has_browser_tool and BROWSER_PROOF_URL in accumulated and isinstance(call_id, str) and call_id:
-                browser_call_ids.add(call_id)
-        elif kind == "tool_call_update":
-            if has_browser_tool and BROWSER_PROOF_URL in accumulated and isinstance(call_id, str) and call_id:
-                browser_call_ids.add(call_id)
-            tied_to_browser = isinstance(call_id, str) and call_id in browser_call_ids
-            status = str(update.get("status", "")).lower()
-            if tied_to_browser and status in {"completed", "complete", "success", "succeeded"}:
-                # A completed browser update carrying the page text is the readback proof. The
-                # final assistant marker alone is deliberately not accepted as this evidence.
-                browser_result_seen |= "example domain" in accumulated_lower
+        if has_browser_tool and BROWSER_PROOF_URL in accumulated:
+            browser_call_ids.add(call_id)
+        if status := update.get("status"):
+            call_status[call_id] = str(status).lower()
+        said = next((update.get(k) for k in ("output", "rawOutput", "content") if update.get(k)), None)
+        if said:
+            call_output.setdefault(call_id, []).append(
+                said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
+            )
+
+    browser_result_seen = False
+    browser_said = ""
+    for call_id in sorted(browser_call_ids):
+        # Cloud's terminal deltas can follow the completed tool state. The title must be in this call's output.
+        output = "\n".join([*call_output.get(call_id, []), "".join(terminal_output.get(call_id, []))]).strip()
+        if output:
+            browser_said = output
+        if call_status.get(call_id) in {"completed", "complete", "success", "succeeded"}:
+            browser_result_seen |= "example domain" in output.lower()
     return {
         "raw_event_count": len(events),
         "navigation_observed": bool(browser_call_ids),
         "page_read_observed": browser_result_seen,
         "browser_tool_call": bool(browser_call_ids),
         "browser_tool_result": browser_result_seen,
+        **({"browser_said": "[left out: it looks like it holds a secret]" if EVIDENCE_SCAN.search(browser_said)
+            else clean(browser_said[-600:], 600)} if browser_said and not browser_result_seen else {}),
     }
 
 
@@ -1600,8 +1615,10 @@ if args.model_stub:
         v2_delete_titled(machine, args.tag)
         finish("fail: model stub on the machine")
     stub_port = (re.search(r"stub-ready (\d+)", said) or [None, None])[1]
-    if claude_chat(args.agent) and stub_port:
-        k_code, k_said, k_err = v2_exec(machine, proof_model_stub.keep_command(stub_port, CLAUDE_TOKEN), timeout=120)
+    if stub_port:
+        keep = (proof_model_stub.keep_command(stub_port, CLAUDE_TOKEN) if claude_chat(args.agent)
+                else proof_model_stub.codex_keep_command(stub_port))
+        k_code, k_said, k_err = v2_exec(machine, keep, timeout=120)
         record("model stub kept before the start", 0 if proof_model_stub.kept(k_said) else 1, clean(k_said[-400:]),
                k_err if k_code else "")
 chat_started = time.monotonic()
@@ -1610,16 +1627,28 @@ code, out, err = bridge("start-chat", "--prompt", BROWSER_PROOF_PROMPT, "--agent
                         *(("--machine", machine) if machine else ()), "--title", args.tag,
                         *(("--no-model-login",) if args.model_stub else ()), "--no-github-login",
                         "--wait", "--timeout", "600", "--json", timeout=900)
-answer = parsed(out) if code == 0 else {}
+# A failed turn answers too: its turn view (`state: failed`, `error`, `thread_id`) on stdout with exit 1 (ops.ts
+# TurnView). Run 48337228119 (prod codex) dropped it: the step kept stderr's last line (the projection's stats), no
+# thread meant no events were read, and the red blamed the model stub's route for a chat whose turn never ran.
+answer = parsed(out)
+turn_failed = code != 0 and isinstance(answer.get("state"), str) and isinstance(answer.get("error"), str)
+if code != 0 and not turn_failed:
+    answer = {}
 reply = answer.get("reply")
 reply_text = reply if isinstance(reply, str) else ""
 thread = answer.get("thread_id") or (error_object(err, out).get("details") or {}).get("thread_id")
+start_cause = ""
+if turn_failed:
+    said = answer["error"] + (f"; chat events: {v2_chat_failure(thread)}" if thread else "")
+    start_cause = failure_text("", json.dumps({"code": f"chat.{answer['state']}", "message": said}))
+elif code != 0:
+    start_cause = failure_text(err, out)
 machine = machine or answer.get("machine_id") or v2_machine_by_title(args.tag)
 browser_marker = has_browser_proof_reply(reply_text)
 folder_read = FOLDER_PROOF_DIR is None or f"folder={FOLDER_PROOF_WORD}" in reply_text
 reply_for_evidence = EXPECTED_REPLY if browser_marker else ("[withheld: unexpected reply]" if reply_text else None)
 folder_answer = answer.get("folder") if isinstance(answer.get("folder"), dict) else {}
-record("cloud start-chat", code, "", failure_text(err, out) if code != 0 else "", reply=reply_for_evidence,
+record("cloud start-chat", code, "", start_cause, reply=reply_for_evidence,
        browser_proof={"url": BROWSER_PROOF_URL, "marker": BROWSER_PROOF_MARKER,
                       "reply_observed": bool(reply_text), "reply_matches": browser_marker},
        **({"folder_proof": {"file": FOLDER_PROOF_FILE, "word_in_reply": folder_read,
@@ -1654,10 +1683,13 @@ if args.model_stub:
 killed = v2_delete_titled(machine, args.tag) if machine else False
 evidence["machine_cleanup"] = ("killed" if killed else "failed") if machine else "none"
 
+if not stub_ok and code != 0 and not stub_summary.get("requests"):
+    # The start failed and no request reached the stub: the start's cause is the red, not the stub's route.
+    finish(f"fail: cloud start-chat: {start_cause or f'exit {code}'} (the model stub logged no request)")
 if not stub_ok:
     finish(f"fail: model stub route: {stub_cause}")
 if not (code == 0 and reply_text):
-    finish("fail: cloud start-chat gave no reply")
+    finish("fail: cloud start-chat gave no reply" + (f": {start_cause}" if start_cause else ""))
 if empty_proof is not None and empty_proof["projected_said"] != "true":
     finish("fail: the agent did not say its empty folder is projected (this_folder)")
 if empty_proof is not None and not empty_proof["word_matches"]:
