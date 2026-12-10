@@ -244,7 +244,14 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
     await page.evaluate(() => window.cmuxPaintFrame());
   };
 
-  const measure = async (name: string, engine: BrowserType, throttle: number, prefill: number, hash: string, renderer: string) => {
+  const measure = async (
+    name: string,
+    engine: BrowserType,
+    throttle: number,
+    prefill: number,
+    hash: string,
+    renderer: string,
+  ) => {
     if (!(await probeEngineOrSkip(`composer-shift-enter-load ${name}`, name, engine))) return undefined;
     const browser: Browser = await engine.launch({ headless: true });
     try {
@@ -275,7 +282,7 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       const seeded = (await page.evaluate(() => (window as any).cmuxAcpmuxDebug.loadSeed(60))) as Record<string, any>;
       expect(seeded.error).toBeUndefined();
       await page.locator(".acpmux-scroll").waitFor();
-      expect(await page.evaluate(mountedTranscript), "mounted transcript implementation").toBe(renderer);
+      expect(await page.evaluate(mountedTranscript, undefined), "mounted transcript implementation").toBe(renderer);
       // The app's pane theme fades the agent chat's thumbs at rest (paneTheme.ts); the mock page may not.
       await page.evaluate(() => document.documentElement.setAttribute("data-cmux-scroller-fade", ""));
       await installPaintedFrames(page);
