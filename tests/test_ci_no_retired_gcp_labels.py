@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
-RETIRED = re.compile(r"\bcmux-gcp-[A-Za-z0-9-]+|\bcmux-fleet-linux-x64(?![A-Za-z0-9-])")
+RETIRED = re.compile(r"\bcmux-gcp-[A-Za-z0-9-]+|\bcmux-fleet-linux-x64(?:-light)?(?![A-Za-z0-9-])|\bcmux-freestyle-linux-x64\b")
 QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 COMPARISON = re.compile(r"(?:==|!=)\s*'[^']*'|'[^']*'\s*(?:==|!=)")
 # Open pull requests that already move these lines; delete each entry when its PR merges.
@@ -70,6 +70,7 @@ class NoRetiredGcpLabelDefaults(unittest.TestCase):
             "    runs-on: ${{ vars.CMUX_TUI_NIGHTLY_RUNNER || 'cmux-gcp-nightly-x64' }}",
             "    runs-on: ${{ fromJSON('[\"cmux-fleet-linux-x64\",\"cmux-has-netem\"]') }} # frozen-label: x",
             "      runner: 'cmux-gcp-lane-x64'",
+            "    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64-light' }}",
         ]
         for line in bad:
             with self.subTest(line=line):
@@ -78,7 +79,6 @@ class NoRetiredGcpLabelDefaults(unittest.TestCase):
             "    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}",
             "      linux_fat_runner: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64' || '' }}",
             "    # cmux-gcp-nightly-x64 was retired",
-            "    runs-on: 'cmux-fleet-linux-x64-light' # a different label",
         ]
         for line in good:
             with self.subTest(line=line):
