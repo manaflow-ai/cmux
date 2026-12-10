@@ -215,8 +215,13 @@ final class ChiefBenchUITests: ChiefBenchCase {
         pause(1.2)
         send("end")
         shot("keyboard-up")
-        send("begin", ["name": "keyboard-close", "trace": true])
+        // Before the phase: emptying the composer moves it (it shrinks to one line), and the
+        // phase's response is what answers the one action it begins with, the keyboard's
+        // dismissal. Inside the phase, the shrink read as that response's first movement and
+        // the turn that dismisses the keyboard as a late frame in something moving.
         send("clear")
+        pause(0.4)
+        send("begin", ["name": "keyboard-close", "trace": true])
         send("endEditing")
         pause(1.5)
         send("end")
@@ -453,6 +458,95 @@ final class ChiefBenchTopTapUITests: ChiefBenchCase {
     private func tapStatusBar() {
         let bar = XCUIApplication(bundleIdentifier: "com.apple.springboard").statusBars.firstMatch
         if bar.waitForExistence(timeout: 2) { bar.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.02)).tap() }
+    }
+}
+
+/// The composer's field is glass, as Messages' is: a message behind it shows through. On iOS 26
+/// over a dark background the field drew its surface itself at all times, and a reader up in
+/// history saw an opaque box over the messages under it (a phone on iOS 26, 2026-12-09). Read
+/// from the screen's pixels: along the field's inner top and bottom edges, clear of its text,
+/// the plain background gives one level, and a bubble that ends behind the field gives two.
+final class ChiefComposerGlassUITests: ChiefBenchCase {
+    /// How far the levels along the field may differ over the plain background (0-255).
+    static let quiet = 3.0
+    /// And the least a bubble behind the field moves them. Over black the glass's fill reads 19,
+    /// over a dark bubble's gray about 30.
+    static let shows = 5.0
+
+    @MainActor func testAMessageBehindTheFieldShowsThroughItDark() throws { try showsThrough(appearance: "dark") }
+    @MainActor func testAMessageBehindTheFieldShowsThroughItLight() throws { try showsThrough(appearance: "light") }
+
+    @MainActor
+    private func showsThrough(appearance: String) throws {
+        defer { app?.terminate() }
+        try launch(fresh: true, history: 400, appearance: appearance)
+        send("open")
+        pause(2.5)
+        let field = app.textViews["conversation.composer.text"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the composer's field")
+        let frame = field.frame
+        let atRest = spread(frame, name: "glass-rest-\(appearance)")
+        XCTAssertLessThanOrEqual(atRest, Self.quiet, "on the newest message the plain background is behind the field: one level along it")
+        // The reader goes up a little at a time; at one of these places a bubble ends behind the field.
+        var most = 0.0
+        for step in 1...5 {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36 + (step == 1 ? 0.16 : 0.035)))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+            pause(0.8)
+            most = max(most, spread(frame, name: "glass-behind-\(appearance)-\(step)"))
+        }
+        XCTAssertGreaterThanOrEqual(most, Self.shows, "a message behind the field shows through it (levels along the field differ by \(most))")
+    }
+
+    /// The largest difference between levels along the field's inner top and bottom edges, where no
+    /// text is drawn, from a screenshot attached as `name`.
+    @MainActor
+    private func spread(_ field: CGRect, name: String) -> Double {
+        let screen = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: screen)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let window = app.windows.firstMatch.frame
+        guard let image = screen.image.cgImage, window.width > 0 else {
+            XCTFail("\(name): no pixels")
+            return 0
+        }
+        let width = image.width, height = image.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else {
+            XCTFail("\(name): no pixels")
+            return 0
+        }
+        let scale = Double(width) / Double(window.width)
+        func luma(_ x: Double, _ y: Double) -> Double {
+            let column = min(max(Int(x * scale), 0), width - 1), row = min(max(Int(y * scale), 0), height - 1)
+            let i = (row * width + column) * 4
+            return 0.2126 * Double(bytes[i]) + 0.7152 * Double(bytes[i + 1]) + 0.0722 * Double(bytes[i + 2])
+        }
+        var most = 0.0
+        var readings: [String] = []
+        for y in [Double(field.minY) + 3, Double(field.minY) + 5, Double(field.maxY) - 5, Double(field.maxY) - 3] {
+            var low = 255.0, high = 0.0
+            var x = Double(field.minX) + 8
+            while x <= Double(field.maxX) - 8 {
+                let level = luma(x, y)
+                low = min(low, level)
+                high = max(high, level)
+                x += 2
+            }
+            most = max(most, high - low)
+            readings.append(String(format: "y %.0f: %.0f-%.0f", y, low, high))
+        }
+        print("CMUX_COMPOSER_GLASS \(name) spread \(String(format: "%.1f", most)) (\(readings.joined(separator: ", ")))")
+        return most
     }
 }
 

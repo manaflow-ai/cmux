@@ -227,19 +227,25 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
     /// `newest`: the conversation's newest messages when `messages` (the store's window) sits far
     /// up in history and no longer reaches them; they are the snapshot then, and are stored too.
     /// `unchangedPrefix`: how many leading `messages` are as the last save of this key saw them
-    /// (the store's journal knows), so a save costs what changed, not the window.
+    /// (the store's journal knows), and `unchangedSuffix`: how many at the end are (a page that
+    /// landed above them moved them, and changed none), so a save costs what changed, not the
+    /// window.
     ///
     /// What the cache remembers of its writes follows the store's window, not the
     /// conversation's length: copies of messages that left the window are let go.
     @MainActor public func save(_ key: String, info: ConversationInfo?, meID: String?, messages: [ConversationMessage],
                                 newest: [ConversationMessage] = [], deleted: Set<String> = [], reachedStart: Bool = false,
-                                unchangedPrefix: Int = 0) {
+                                unchangedPrefix: Int = 0, unchangedSuffix: Int = 0) {
         let snapshot = Self.snapshot(info: info, meID: meID, messages: newest.isEmpty ? messages : newest, limit: limit)
-        var held = written[key] ?? [:]
+        // Taken out while it changes: a second reference to it here made the first write below
+        // copy every remembered message (a window of 1,500, on each save: a quarter of the
+        // save's time, Chief bench 2026-12-10).
+        var held = written.removeValue(forKey: key) ?? [:]
         // Nothing remembered (a first save, an account change): every message is compared.
         let from = held.isEmpty ? 0 : min(max(0, unchangedPrefix), messages.count)
+        let upTo = held.isEmpty ? messages.count : max(from, messages.count - max(0, unchangedSuffix))
         var changed: [String: ConversationMessage] = [:]
-        for stretch in [messages[from...], newest[...]] {
+        for stretch in [messages[from..<upTo], newest[...]] {
             for message in stretch where message.seq != nil && !message.isScheduled {
                 let stored = ConversationHistoryDatabase.stored(message)
                 if held[stored.id] != stored {
