@@ -155,6 +155,7 @@ final class CloudService {
         installIDs.preload(localStore: machines.local.store)
         auth.start()
         startCredentialProvider()
+        observers.append(CloudSessionNotice(source: auth).start())  // "Your cmux session expired" / offline, with Sign In or Retry
         observers.append(Task { [weak self] in
             guard let self else { return }
             await auth.awaitRestored()
@@ -172,8 +173,7 @@ final class CloudService {
                     // An expired or remotely ended session never runs signOut(): clear the account's
                     // chat tails and peer tails here too (idempotent after signOut()).
                     if transition == .ended { AgentPaneTailCache.shared.clear(); try? await self.clearPeerTails(LaunchIdentity.current().build, self.work) }
-                    self.machines.cloudLimits = nil
-                    self.planReadError = nil
+                    (self.machines.cloudLimits, self.planReadError) = (nil, nil)
                     await self.installIdentity.unbind()
                     for share in await self.shareInstalls.ended(except: self.installIdentity) { await share.unbind() }
                     self.hands.stop()

@@ -18,6 +18,10 @@ public protocol AccountsServices: AnyObject {
     func signInToCmux()
     /// cmux's account and the sign-in in progress; observable reads.
     var cmuxAccount: CmuxAccountState { get }
+    /// Who is signed in to cmux, nil signed out; an observable read. The screen re-reads once per
+    /// change (``AccountsModel``), so a sign-in or sign-out made elsewhere shows without a Refresh.
+    /// Defaults to ``cmuxAccount``'s label.
+    var cmuxAccountIdentity: String? { get }
     /// Runs one gesture of cmux's row (sign in, cancel, open in the browser,
     /// switch account, sign out).
     func runCmuxAccount(_ action: CmuxAccountAction)
@@ -41,6 +45,13 @@ public protocol AccountsServices: AnyObject {
     /// Saves a pasted key to cmux's Keychain item (never cmux.json).
     func saveKey(_ key: String, for provider: AIProvider) throws
     func deleteSavedKey(for provider: AIProvider) throws
+}
+
+extension AccountsServices {
+    /// The signed-in account's label (its email, else its name), nil signed out.
+    public var cmuxAccountIdentity: String? {
+        isSignedInToCmux ? (cmuxAccount.label ?? cmuxAccount.name ?? "") : nil
+    }
 }
 
 /// Team management for the Accounts screen: `CloudAuth` in the app (through

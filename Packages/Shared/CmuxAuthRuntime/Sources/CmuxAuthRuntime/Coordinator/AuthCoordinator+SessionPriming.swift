@@ -274,7 +274,8 @@ extension AuthCoordinator {
             reason: hasCachedSession
                 ? "launch restore found no stored tokens in readable storage"
                 : "launch restore found no session",
-            preservePendingCode: true
+            preservePendingCode: true,
+            ending: .expired
         )
     }
 
@@ -404,7 +405,8 @@ extension AuthCoordinator {
                 generation: generation,
                 storeWriteHighWater: storeWriteHighWater,
                 expectedRefreshToken: nil,
-                reason: "validation returned no current user and no refresh token survives"
+                reason: "validation returned no current user and no refresh token survives",
+                ending: .expired
             )
         } catch {
             // Same staleness rule for the failure paths: a stale clear here
@@ -456,7 +458,8 @@ extension AuthCoordinator {
                     generation: generation,
                     storeWriteHighWater: storeWriteHighWater,
                     expectedRefreshToken: nil,
-                    reason: "validation failed and no refresh token survives"
+                    reason: "validation failed and no refresh token survives",
+                    ending: .expired
                 )
                 return
             }
@@ -472,7 +475,8 @@ extension AuthCoordinator {
                     generation: generation,
                     storeWriteHighWater: storeWriteHighWater,
                     expectedRefreshToken: survivingRefreshToken,
-                    reason: "validation failed with a session-clearing error"
+                    reason: "validation failed with a session-clearing error",
+                    ending: .remote
                 )
             case .preserveCachedSession:
                 preserveCachedSessionAfterValidationFailure()
@@ -508,11 +512,14 @@ extension AuthCoordinator {
     ///
     /// `reason` is logged at error level when the clear goes ahead, so every
     /// sign-out this triggers leaves a record of why.
+    /// `ending` is why the session ended for the person
+    /// (``AuthCoordinator/sessionEndReason``); nil records nothing.
     func clearStaleSessionState(
         generation: UInt64,
         storeWriteHighWater: UInt64,
         expectedRefreshToken: String?,
-        reason: String = "unspecified"
+        reason: String = "unspecified",
+        ending: AuthSessionEndReason? = nil
     ) async {
         guard tokenStoreWriteHighWater == storeWriteHighWater else { return }
         authLog.error(
@@ -525,6 +532,6 @@ extension AuthCoordinator {
         }
         guard generation == sessionGeneration,
               tokenStoreWriteHighWater == storeWriteHighWater else { return }
-        clearAuthState(reason: reason, preservePendingCode: true)
+        clearAuthState(reason: reason, preservePendingCode: true, ending: ending)
     }
 }
