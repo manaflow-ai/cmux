@@ -187,7 +187,7 @@ async function runOne({ agent, surface }, task, index) {
         `grep -q ${JSON.stringify(origin.workspace_id)} "$EVAL_DIR/preflight-ws.json" || echo wrong-session >> "$EVAL_DIR/preflight-fail"`,
         `if [ -f "$EVAL_DIR/preflight-fail" ]; then echo 97 > "$EVAL_DIR/agent.exit"; exit 0; fi`,
         `touch "$EVAL_DIR/calls.on"`,
-        `sandbox-exec -f "$EVAL_DIR/sandbox.sb" perl -e 'alarm shift; exec @ARGV' ${TIMEOUT_S} bash "$EVAL_DIR/agent.sh"`,
+        `sandbox-exec -f "$EVAL_DIR/sandbox.sb" perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' ${TIMEOUT_S} bash "$EVAL_DIR/agent.sh"`,
         `echo $? > "$EVAL_DIR/agent.exit.tmp"; mv "$EVAL_DIR/agent.exit.tmp" "$EVAL_DIR/agent.exit"`,
         "",
       ].join("\n"),

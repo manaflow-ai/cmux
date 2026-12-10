@@ -917,7 +917,7 @@ require_display_screen() {
   local out err rc=0
   # stdout only is the answer: AppKit may log a harmless line on stderr in a real Aqua session.
   err="$(mktemp -t display-screen.XXXXXX)"
-  out="$(perl -e 'alarm shift; exec @ARGV or exit 127' 30 osascript -l JavaScript \
+  out="$(perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 30 osascript -l JavaScript \
     -e 'ObjC.import("AppKit"); $.NSScreen.screens.count' < /dev/null 2>"$err")" || rc=$?
   out="${out//[[:space:]]/}"
   if [ "$rc" -eq 0 ] && [[ "$out" =~ ^[1-9][0-9]*$ ]]; then

@@ -137,9 +137,9 @@ for i in "${!pids[@]}"; do
     spill="$(grep -oE 'cmux-ci: step [^ ]+ failed on (pool|blacksmith)-step-overflow' "$log" | tail -n 1 | cut -d' ' -f3)"
     bound="${HEAD_COMPILE_SPILL_WAIT:-120}"
     if [[ "$v" == 11 && -n "$spill" && ! "$bound" =~ ^0+$ ]]; then
-      perl -e 'alarm shift; exec @ARGV' "$bound" "$client" wait "$spill" --full-log "$dir/$leg.spill.log" > /dev/null 2>&1 || true
+      perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$bound" "$client" wait "$spill" --full-log "$dir/$leg.spill.log" > /dev/null 2>&1 || true
       [[ -s "$dir/$leg.spill.log" ]] \
-        || perl -e 'alarm shift; exec @ARGV' "$bound" "$client" log "$spill" > "$dir/$leg.spill.log" 2>&1 || true
+        || perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$bound" "$client" log "$spill" > "$dir/$leg.spill.log" 2>&1 || true
       echo "=== ${leg}: step ${spill} ran on the overflow pool; its log"
       cat "$dir/$leg.spill.log"
       v=0
