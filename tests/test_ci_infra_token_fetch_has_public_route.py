@@ -71,11 +71,16 @@ class NoTokenOnlyCmuxInfraFetch(unittest.TestCase):
                          "&ci-infra-scripts public_route)")
 
     def test_the_scan_sees_nightly(self):
-        # The ratchet is live: nightly's overlay step is a token fetch it inspects and passes.
+        # The ratchet is live: the scan finds nightly's overlay steps. They hold no CI_INFRA_READ_TOKEN at all now
+        # (test_supplychain_security: a dispatchable job with an external credential needs an environment) and read
+        # cmux's public ci-infra/stable; a token handed back to one must keep that route.
         doc = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))
-        hits = [s for s in steps(doc) if "CI_INFRA_READ_TOKEN" in str(s.get("env") or {})]
-        self.assertTrue(hits)
-        self.assertFalse(any(token_only(s) for s in hits))
+        overlay = [s for s in steps(doc) if str(s.get("name", "")).startswith("Run cmux-infra's CI scripts at ci-stable")]
+        self.assertTrue(overlay)
+        self.assertFalse([s for s in overlay if "CI_INFRA_READ_TOKEN" in str(s.get("env") or {})])
+        self.assertTrue(all(PUBLIC in s["run"] for s in overlay))
+        self.assertFalse(any(token_only({**s, "env": {**(s.get("env") or {}), "CI_INFRA_TOKEN": "${{ secrets.CI_INFRA_READ_TOKEN }}"}})
+                             for s in overlay))
 
     def test_flags_a_token_only_fetch(self):
         # The pre-fix nightly body and Pass A's token-only reusable fetch both read red.

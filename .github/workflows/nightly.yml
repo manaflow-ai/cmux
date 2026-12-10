@@ -300,7 +300,11 @@ jobs:
         working-directory: ${{ github.workspace }}
         shell: bash
         env:
-          CI_INFRA_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+          # No CI_INFRA_READ_TOKEN: cmux's public ci-infra/stable carries every file of cmux-infra's cmux/scripts/ci but the
+          # infra-only tailnet-names-baseline.json, byte for byte (blob ids compared at cmux-infra 1dfa0eac/b09aec6b), so no
+          # job here holds a cmux-infra credential and none needs an environment for it (test_supplychain_security). A
+          # frozen vars.CI_INFRA_PIN sha has no public copy and fails by name. The token route below runs only when a
+          # caller sets CI_INFRA_TOKEN itself.
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
         run: |
           set -euo pipefail
@@ -384,7 +388,7 @@ jobs:
           # The Mac token step puts github.token on every github.com fetch through GIT_CONFIG_COUNT, which git reads
           # after -c: its empty value drops our header and cmux-infra answers "repository not found". Our header alone.
           export GIT_CONFIG_COUNT=0
-          if [ -z "${CI_INFRA_TOKEN:-}" ]; then public_route "no CI_INFRA_READ_TOKEN for trusted CI scripts"; fi
+          if [ -z "${CI_INFRA_TOKEN:-}" ]; then public_route "no CI_INFRA_READ_TOKEN in this job (it reads the public copy)"; fi
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${CI_INFRA_TOKEN:-}" | base64 | tr -d '\n')"
           url=https://github.com/manaflow-ai/cmux-infra.git
           if [ -z "$src" ]; then
