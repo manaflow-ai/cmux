@@ -26,6 +26,8 @@
 //                the attach's 160 records, as before)
 //   TURNS=600 ENGINES=webkit,chromium STEP=1 bun bench/transcript-scroll-up.bench.ts
 //   FIXTURE=flat ROWS=100000 MODE=wheel|fling|drag PAGES=24 ENGINES=chromium bun bench/transcript-scroll-up.bench.ts
+//   FIXTURE=gemini TURNS=300 ENGINES=webkit,chromium bun bench/transcript-scroll-up.bench.ts (Gemini/agy tool-call turns;
+//                reversal frames: the row under the pointer moved against the wheel by more than 1 px, target 0)
 //                (the 100k-row chat of chat-100k-flat.bench.ts, stopped after 24 older pages)
 // STEP scales the wheel's steps (1: about 80 px a frame, a trackpad flick; 0.4 a reading scroll). Prints one
 // summary line per engine and PERF_ROW lines; exits 1 when a goal is missed (0 blank frames, drift under 1 px,
@@ -57,6 +59,11 @@ const LATENCY = Number(process.env.LATENCY ?? 0);
 /// FIXTURE=flat ROWS=100000: the 100k-row chat of bench/chat-100k-flat.bench.ts (ROWS/2 turns of a question
 /// and its answer) instead of the generated ordinary log at TURNS turns.
 const FLAT = process.env.FIXTURE === "flat";
+/// FIXTURE=gemini: the generated ordinary log with Gemini CLI / agy-style turns (godFixture.ts pushGeminiTurn): 8 to
+/// 40 tool calls a turn with long description titles and mixed body heights. Leo, 2026-12-10, of Lucas's screen:
+/// "the situation where there are a lot of tool calls in the transcript e.g. from gemini and scrolling up will cause
+/// hitches up and down a little bit".
+const GEMINI = process.env.FIXTURE === "gemini";
 const ROWS = Number(process.env.ROWS ?? 100_000);
 /// PAGES=N: stop once N older pages have been drawn (a 100k-row chat's top is thousands of screens up; the
 /// per-page time is what has to stay flat). 0 runs to the first prompt.
@@ -118,7 +125,7 @@ const PROFILE = process.env.PROFILE === "1" || SPLIT;
 // papercut chat's own ROWS/2 turns.
 const log = FLAT
   ? { events: [] as ReturnType<typeof godLog>["events"] }
-  : godLog("small", { turns: TURNS, imageEvery: 25, chainEvery: 150 });
+  : godLog("small", { turns: TURNS, imageEvery: 25, chainEvery: 150, shape: GEMINI ? "gemini" : "ordinary" });
 const lead: PapercutStep[] = log.events.map((event) => [
   event.dir,
   event.kind,
@@ -912,6 +919,13 @@ async function run(name: string, engine: BrowserType) {
     const emptyFrames = samples.filter((sample) => sample.topRowId === null).length;
     const drifts = samples.filter((sample) => sample.drift !== null).map((sample) => Math.abs(sample.drift!));
     const shifted = drifts.filter((drift) => drift > 1).length;
+    // A reversal: the wheel went up (the rows should move down) and the row under the pointer moved up on screen
+    // by more than 1 px, or the wheel went down and it moved down. The reader did not make it: the hitch.
+    const reversals = samples
+      .filter((sample) => sample.drift !== null && sample.wheelPixels !== 0)
+      .map((sample) => ({ moved: sample.drift! - sample.wheelPixels, wheel: sample.wheelPixels }))
+      .filter(({ moved, wheel }) => (wheel < 0 ? moved < -1 : moved > 1))
+      .map(({ moved }) => Math.abs(moved));
     // The thumb: its size is the viewport's share of the content; its top, that share of the offset.
     const frames = watched.frames.filter((frame) => frame.scrollHeight > frame.clientHeight);
     const size = (frame: Frame) => frame.clientHeight / frame.scrollHeight;
@@ -949,6 +963,8 @@ async function run(name: string, engine: BrowserType) {
       ),
       driftMax: round2(Math.max(0, ...drifts)),
       driftFrames: shifted,
+      reversalFrames: reversals.length,
+      reversalPx: Math.round(reversals.reduce((sum, px) => sum + px, 0)),
       driftSum: Math.round(drifts.reduce((sum, drift) => sum + drift, 0)),
       frameP50: round2(percentile(intervals, 50)),
       frameP95: round2(percentile(intervals, 95)),
@@ -962,7 +978,7 @@ async function run(name: string, engine: BrowserType) {
       thumbDown,
       thumbDownMax: round2(thumbDownMax),
       mode: MODE,
-      fixture: FLAT ? `flat ${ROWS} rows` : `ordinary ${TURNS} turns`,
+      fixture: FLAT ? `flat ${ROWS} rows` : `${GEMINI ? "gemini" : "ordinary"} ${TURNS} turns`,
       asks: wire.asks.length,
       askToDrawnP50: round2(percentile(askToDrawn, 50)),
       askToDrawnP95: round2(percentile(askToDrawn, 95)),
@@ -1026,6 +1042,20 @@ async function run(name: string, engine: BrowserType) {
         .join(" ")}`,
     );
     perfRow({ name: `transcript_scroll_up.${name}.interval`, p50: summary.frameP50, p95: summary.frameP95 });
+    perfRow({
+      name: `transcript_scroll_up.${name}.${GEMINI ? "gemini." : ""}drift_frames`,
+      p50: summary.driftFrames,
+      p95: summary.driftFrames,
+      unit: "frames",
+      target: 0,
+    });
+    perfRow({
+      name: `transcript_scroll_up.${name}.${GEMINI ? "gemini." : ""}reversal_frames`,
+      p50: summary.reversalFrames,
+      p95: summary.reversalFrames,
+      unit: "frames",
+      target: 0,
+    });
     perfRow({
       name: `transcript_scroll_up.${name}.${MODE}.older_page_drawn`,
       p50: summary.askToDrawnP50,
@@ -1098,6 +1128,7 @@ for (const name of ENGINES) {
     !result.reachedTop && "did not reach the first prompt",
     result.blankFrames > 0 && `${result.blankFrames} blank frames`,
     result.driftMax >= 1 && `drift ${result.driftMax} px`,
+    result.reversalFrames > 0 && `${result.reversalFrames} reversal frames (${result.reversalPx} px)`,
     result.frameP95 > budget && `p95 frame ${result.frameP95} ms over ${round2(budget)}`,
     (result.longTasks ?? 0) > 0 && `${result.longTasks} long tasks (${result.longTaskMs} ms)`,
     result.thumbSizeChangePct > 5 && `thumb size changed ${result.thumbSizeChangePct} %`,
