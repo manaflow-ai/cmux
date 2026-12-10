@@ -36,7 +36,7 @@ jobs:
         run: |
           set -uo pipefail
           tag=nightly-next; GH="https://github.com/$REPO/releases/download/$tag"
-          code() { curl -s -o /dev/null -w '%{http_code}' -IL --max-time 20 "$1"; }
+          code() { curl -s -o /dev/null -w '%{http_code}' -IL --max-time "${2:-20}" "$1"; }
           b=$(curl -fsS --max-time 30 "$BASE/appcast-arm64.xml?m=$(date +%s)" | grep -o -m1 '<sparkle:version>[0-9]*' | grep -o '[0-9]*$') \
             || { echo "::error::feed unreadable"; exit 1; }
           names=("cmuxd-remote-checksums-$b.txt" "cmuxd-remote-linux-arm64-$b" "cmuxd-remote-linux-amd64-$b"
@@ -57,6 +57,24 @@ jobs:
              grep -q "^$(sha256sum "$n" | cut -d' ' -f1) " "${names[0]}" || { echo "::error::$n does not match ${names[0]}"; exit 1; }
            done) || exit 1
           [ ${#up[@]} = 0 ] || timeout 600 gh release upload "$tag" --repo "$REPO" "${up[@]}" || exit 1
-          bad=0; for n in "${names[@]:0:5}"; do c=$(code "$GH/$n"); [ "$c" = 200 ] || { echo "::error::$GH/$n serves $c"; bad=1; }; done
-          [ $bad = 0 ] && echo "$b: ${#up[@]} uploaded; all 5 manifest URLs serve 200"
-          exit $bad
+          # Release uploads can finish before the public download URLs start serving the files.
+          pending=("${names[@]:0:5}")
+          for delay in 0 5 10 20 25; do
+            if (( delay > 0 )); then sleep "$delay"; fi
+            unavailable=()
+            failures=()
+            for n in "${pending[@]}"; do
+              if c=$(code "$GH/$n" 5) && [[ "$c" == 200 ]]; then
+                continue
+              fi
+              unavailable+=("$n")
+              failures+=("::error::$GH/$n serves ${c:-no HTTP status}")
+            done
+            if (( ${#unavailable[@]} == 0 )); then
+              echo "$b: ${#up[@]} uploaded; all 5 manifest URLs serve 200"
+              exit 0
+            fi
+            pending=("${unavailable[@]}")
+          done
+          printf '%s\n' "${failures[@]}"
+          exit 1
