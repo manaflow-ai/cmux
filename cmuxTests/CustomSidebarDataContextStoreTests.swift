@@ -19,6 +19,8 @@ struct CustomSidebarDataContextStoreTests {
         defer { manager.tabs.forEach { $0.teardownAllPanels() } }
         let first = try addWorkspace(to: manager, title: "First")
         let second = try addWorkspace(to: manager, title: "Second")
+        first.setCustomTitle("First")
+        second.setCustomTitle("Second")
         let store = makeStore(manager: manager)
 
         #expect(store.dataContext["workspaceCount"] == .int(2))
@@ -46,7 +48,7 @@ struct CustomSidebarDataContextStoreTests {
 
         workspace.setCustomTitle("Intermediate one")
         workspace.setCustomTitle("Intermediate two")
-        workspace.title = "Committed title"
+        workspace.applyProcessTitle("Committed title")
         workspace.setCustomTitle(nil)
 
         #expect(store.dataContext == initial)
