@@ -112,29 +112,30 @@ def collect(args: argparse.Namespace) -> int:
     state = cursor_file.read_text().split() if cursor_file.exists() and not args.restart else []
     if state and state[0] != args.since:
         print(f"resuming the saved cursor at {state[0]}, not --since {args.since}; pass --restart to start over", file=sys.stderr)
-    if args.restart:
-        cache.write_text("")
     start = date.fromisoformat(state[0]) if state else date.fromisoformat(args.since)
     after = state[1] if len(state) > 1 else None
     until = date.fromisoformat(args.until) if args.until else date.today()
+    if start <= until:  # a finished sweep needs no search page; the loop reports it done
+        # Checked before --restart empties the cache, so a quota-blocked run writes nothing.
+        quota = graphql(RATE_ONLY, {})["rateLimit"]  # one point, no search page: --floor holds from the first page
+        # The preflight's own cost says nothing about a search page; until one has run, assume the node
+        # upper bound (page PRs x 101 nodes / 100 = page + 1 for page <= 100). Later pages use the last real cost.
+        if quota["remaining"] - (args.page + 1) < args.floor:
+            print(f"stopping: GraphQL quota near the floor ({quota['remaining']} left, resets {quota['resetAt']}); rerun to resume", file=sys.stderr)
+            return 0
+    if args.restart:
+        cache.write_text("")
     pages = 0
-    quota = graphql(RATE_ONLY, {})["rateLimit"]  # one point, no search page: --floor holds from the first page
-    # The preflight's own cost says nothing about a search page; until one has run, assume the node
-    # upper bound (page PRs x 101 nodes / 100 = page + 1 for page <= 100). Later pages use the last real cost.
-    quota = {**quota, "cost": args.page + 1}
     with cache.open("a") as out:
         while pages < args.max_pages:
             if start > until:
                 print("done: every window read", file=sys.stderr)
                 cursor_file.unlink(missing_ok=True)
                 return 0
-            if quota["remaining"] - quota["cost"] < args.floor:
-                print(f"stopping: GraphQL quota near the floor ({quota['remaining']} left, resets {quota['resetAt']}); rerun to resume", file=sys.stderr)
-                return 0
             end = min(start + timedelta(days=args.window_days - 1), until)
             q = f"repo:{args.repo} is:pr is:merged merged:{start}..{end}"
             data = graphql(QUERY, {"q": q, "after": after, "page": args.page})
-            rate = quota = data["rateLimit"]
+            rate = data["rateLimit"]
             search = data["search"]
             for pr in search["nodes"]:
                 if not pr:
