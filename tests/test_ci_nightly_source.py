@@ -39,7 +39,6 @@ SCRIPT = ROOT / "scripts/ci/nightly-source.sh"
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 BUILD_SHA = "needs.resolve-nightly-cmux-tui-client.outputs.build_sha"
 SOURCE_ARTIFACT = "needs.resolve-nightly-cmux-tui-client.outputs.source_artifact"
-INFRA_STEP = "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)"
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -171,8 +170,7 @@ class Wiring(unittest.TestCase):
                 if str((step.get("with") or {}).get("submodules")) == "recursive":
                     continue  # the app builds also need every submodule; the fleet shim serves those
                 consumers += 1
-                # cmux-infra's script overlay (#78289) follows every tree-placing step; skip it.
-                before = [s for s in steps[:i] if s.get("name") != INFRA_STEP]
+                before = steps[:i]
                 with self.subTest(job=job_id):
                     self.assertEqual(before[-1].get("id"), "nightly-source")
                     self.assertEqual(before[-2].get("id"), "nightly-source-get")
