@@ -79,10 +79,13 @@ public nonisolated enum DropResolver {
         private var drop: SidebarTabDrop?, wholeRowDrop: SidebarTabDrop?
         private var refusal: (row: SidebarRowKey, reason: SidebarTabDropRefusal)?
 
-        public init?(base: SidebarLayout, sections: [SidebarSection], sourceMachine: MachineID?) {
+        /// `betweenRows`: no workspace row takes the drop (a workspace carried in, not a tab): every point of a row
+        /// answers the slot before or after it, as the list's own drag does. The reducer's into band is set outside a
+        /// row's height (0...1), so it never holds a point.
+        public init?(base: SidebarLayout, sections: [SidebarSection], sourceMachine: MachineID?, betweenRows: Bool = false) {
             let request = RustTabRequest(y: 0, rows: RustRow.resolvable(base.rows, keepsFoldRows: true, soleRowsAsHeaders: false), sections: RustSection.resolvable(sections),
                                          sourceMachine: sourceMachine?.rawValue, groupEdgeFraction: Double(groupEdgeFraction), groupExitFraction: Double(groupExitFraction),
-                                         sectionTopFraction: Double(sectionTopFraction))
+                                         sectionTopFraction: Double(sectionTopFraction), tabIntoStart: betweenRows ? 2 : nil, tabIntoEnd: betweenRows ? 2 : nil)
             guard let handle = RustSidebarClient.handle(request, { cmux_sidebar_tab_drag_new($0, $1) }) else { return nil }
             self.handle = handle
         }

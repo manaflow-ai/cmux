@@ -28,10 +28,10 @@ final class SidebarTabDropTarget: TabDropTargetProviding {
 
     /// The raw sidebar hit (opens a gap, lights a row or group). `slotDwell`: a tab drag's slot
     /// between two rows opens only after `DragTunables.sidebarSlotDwell`; workspace and screen
-    /// drags open it at once.
-    func hit(screenPoint: CGPoint, slotDwell: CFTimeInterval = 0, wholeGroup: Bool = false) -> SidebarTabDropHit? {
+    /// drags open it at once. `betweenRows`: workspaces, not a tab, so no row takes the drop (a slot between rows).
+    func hit(screenPoint: CGPoint, slotDwell: CFTimeInterval = 0, wholeGroup: Bool = false, betweenRows: Bool = false) -> SidebarTabDropHit? {
         guard let bridge, let hit = bridge.container.sidebarView.tabDragUpdate(screenPoint: screenPoint, sourceMachine: sourceMachine,
-                                                                                slotDwell: slotDwell, wholeGroup: wholeGroup) else {
+                                                                                slotDwell: slotDwell, wholeGroup: wholeGroup, betweenRows: betweenRows) else {
             return nil
         }
         active = true
