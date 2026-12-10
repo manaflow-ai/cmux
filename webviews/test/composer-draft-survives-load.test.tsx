@@ -459,3 +459,24 @@ test("(r7) a draft read ahead before the composer drew the chat stands in, and i
   expect(prompt()).toBe("drafted earlier");
   expect(acpmux.writes).toEqual([]);
 });
+
+// cmux#77990 review at baefcce4: which stood-in prompt the composer drew was a component ref, so a
+// remount while the chat loaded forgot it; typing on the copy then merged with acpmux's same draft.
+test("(r8) typing on the copy's prompt, then a remount before acpmux answers, keeps the typing once", async () => {
+  const acpmux = daemon({ "relaunch-8": "fix the uploader" });
+  serveCopy("relaunch-8", "fix the uploader");
+  await render("relaunch-8");
+  await type(" retries");
+  await until(() => prompt() === "fix the uploader retries", "the typing");
+  await settle();
+  act(() => root?.unmount());
+  root = undefined;
+  await render("relaunch-8");
+  await until(() => prompt() === "fix the uploader retries", "the typing after the remount");
+  await acpmux.connect();
+  await settle();
+  await settle();
+  expect(prompt()).toBe("fix the uploader retries");
+  await until(() => acpmux.held.get("relaunch-8") === "fix the uploader retries", "acpmux to keep the typing");
+  expect(acpmux.writes.some((write) => write.text.includes("fix the uploader\n\n"))).toBe(false);
+});
