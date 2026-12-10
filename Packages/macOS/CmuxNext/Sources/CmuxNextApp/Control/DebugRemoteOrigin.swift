@@ -38,9 +38,9 @@ enum DebugRemoteOrigin {
     private static func read(_ paneID: String?, _ services: AppServices) -> JSON {
         let daemons = [services.machines.local] + services.machines.ssh.map(\.daemon)
         var reply: [String: JSON] = [
-            "home_session": services.machines.local.identity.map { .string($0.sessionID) } ?? .null,
+            "home_session": services.machines.local.identity?.sessionID.map(JSON.string) ?? .null,
             "machines": .array(services.machines.ssh.map { session in
-                .object(["name": .string(session.host.label), "session": session.daemon.identity.map { .string($0.sessionID) } ?? .null,
+                .object(["name": .string(session.host.label), "session": session.daemon.identity?.sessionID.map(JSON.string) ?? .null,
                          "connected": .bool(ConnectedMachine(session.daemon) != nil)])
             }),
             "places": .array(places),
