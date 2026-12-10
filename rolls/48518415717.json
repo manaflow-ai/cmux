@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48518415717",
+  "recorded_at": "2026-12-10T10:19:46Z",
+  "reason": "cmux-tui ed76b906876c changes the image's cmux-tui (pinned 2a378edcf763)",
+  "dry_run": false,
+  "cmux_tui": "ed76b906876ca0475a02b19e53f0343a14566fa4",
+  "fixes": [
+    {
+      "sha": "c64a70a1804e861d30f05ac28d3eb4984a2d711a",
+      "mergedAt": "2026-12-10T08:47:06Z",
+      "subject": "acpmux: cli modules that lower layers use become base modules; upward refs 308 -> 191 (Codex Cloud) (#79119)"
+    },
+    {
+      "sha": "88d20bd2ecdcc936952d6c24d8951a75569ef40b",
+      "mergedAt": "2026-12-10T00:41:18-08:00",
+      "subject": "cmux next: trim the cmux menu, shift-click multi-select in annotate page (#79303)"
+    },
+    {
+      "sha": "32e21f3f99373bc570bd449db3a0834fc9dfc29c",
+      "mergedAt": "2026-12-10T08:30:53Z",
+      "subject": "acpmux: the remote gateway-launcher test names a real launcher again (base red since #78557) (#79075)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T10:19:46Z",
+    "snapshot_id": "sh-67468d930ba1454d95a21b34b7afa91b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48518415717): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e5222d6272bf44060439d9667dec0d273132fe67",
+    "image": "cloud-native-auto-ed76b906-48518415717-1",
+    "revision": "ci-48518415717-1",
+    "at": "2026-12-10T10:19:46Z"
+  },
+  "rolled_back": false
+}
