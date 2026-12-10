@@ -1,0 +1,8 @@
+cmux-ci: COMMAND was one shell string, so it runs as `bash -c 'cd webviews && PAPERCUT_VIDEO_DIR=$PWD/../flow-video bun test test/chat-flow-shift-budget-browser.test.ts -t "(send|background): the transcript"'`
+cmux-ci test: --at 044a2edc2328dffea62a8c7f399f1d30a1f6add3 is not an ancestor of PR #79196's head 1b79d82a16ff7b004e0214578a55d290ff18adb9 on GitHub (a commit of another branch, or one the PR no longer holds); the fleet's Linux pool tests 044a2edc2328dffea62a8c7f399f1d30a1f6add3 itself, its source sent from this checkout (no PR, no push, no Actions dispatch); its verdict reads UNRELATED-TO-PR: it proves nothing for PR #79196
+cmux-ci test (fleet): the controller did not say whether this ran before
+cmux-ci test (fleet): request key lane-test-manaflow-ai-cmux-044a2edc2328-77bb5610 (saved in /Users/cmux/.cache/cmux-ci-fleet/request-keys/lane-test-manaflow-ai-cmux-tc95ccc8abf7-7d35279733953398.key before the submit); if this run loses the controller's answer, cmux-ci status --request-key lane-test-manaflow-ai-cmux-044a2edc2328-77bb5610 reads the job and a rerun reuses the key
+cmux-ci test (fleet): base 5d8f80ceffd8 as 730 tree part(s) (731 MiB; 0 put --public, 730 already put)
+cmux-ci test (fleet): source 044a2edc2328dffea62a8c7f399f1d30a1f6add3 (9 MiB in 1 part(s) past 730 shared base part(s)) uploaded; submitting to the Linux pool
+cmux-ci test (fleet): client source prep 38.9 s (the commit's objects past base 730 part(s)), upload 8.1 s; the worker's phases (input_restore): cmux-ci status JOB
+cmux-ci test (fleet): job 0be62c218f7a7c1d3afa3891 (route fleet-linux-pool); log: cmux-ci log 0be62c218f7a7c1d3afa3891

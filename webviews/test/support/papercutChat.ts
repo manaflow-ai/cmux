@@ -376,7 +376,15 @@ export async function papercutPane(
     prepare?: (page: Page) => Promise<void>,
   ): Promise<Page> => {
     const { scale, colorScheme, ...size } = viewport;
-    const page = await browser().newPage({ viewport: size, deviceScaleFactor: scale, colorScheme });
+    // PAPERCUT_VIDEO_DIR: each page is filmed there (a webm per page, written when it closes), for a
+    // before/after of a flow.
+    const videoDir = process.env.PAPERCUT_VIDEO_DIR;
+    const page = await browser().newPage({
+      viewport: size,
+      deviceScaleFactor: scale,
+      colorScheme,
+      ...(videoDir ? { recordVideo: { dir: videoDir, size } } : {}),
+    });
     // What the page said while it opened: named when its first row never arrives.
     const said: string[] = [];
     const hear = (line: string) => said.length < 40 && said.push(line.slice(0, 240));

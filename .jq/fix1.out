@@ -1,0 +1,10 @@
+cmux-ci: COMMAND was one shell string, so it runs as `bash -c 'cd webviews && bun test test/chat-flow-shift-budget-browser.test.ts'`
+cmux-ci test: PR #79196 is at 1b79d82a16ff7b004e0214578a55d290ff18adb9 on GitHub, not this checkout's HEAD e9c29e38f74d5b2cdbde5cf5a6e5172b32ec5f4c; the fleet's Linux pool tests e9c29e38f74d5b2cdbde5cf5a6e5172b32ec5f4c itself, its source sent from this checkout (no PR, no push, no Actions dispatch)
+cmux-ci test (fleet): the controller did not say whether this ran before
+cmux-ci test (fleet): request key lane-test-manaflow-ai-cmux-e9c29e38f74d-982c2ebc (saved in /Users/cmux/.cache/cmux-ci-fleet/request-keys/lane-test-manaflow-ai-cmux-ta6cd966b6a1-6a262f4f48783607.key before the submit); if this run loses the controller's answer, cmux-ci status --request-key lane-test-manaflow-ai-cmux-e9c29e38f74d-982c2ebc reads the job and a rerun reuses the key
+cmux-ci test (fleet): base 5d8f80ceffd8 as 730 tree part(s) (731 MiB; 0 put --public, 730 already put)
+cmux-ci test (fleet): source e9c29e38f74d5b2cdbde5cf5a6e5172b32ec5f4c (9 MiB in 1 part(s) past 730 shared base part(s)) uploaded; submitting to the Linux pool
+cmux-ci test (fleet): client source prep 128.0 s (the commit's objects past base 730 part(s)), upload 10.0 s; the worker's phases (input_restore): cmux-ci status JOB
+cmux-ci test (fleet): job 56734fb4c987d69220806d01 (route fleet-linux-pool); log: cmux-ci log 56734fb4c987d69220806d01
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 60 s (bound 240 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): job 56734fb4c987d69220806d01 is running on cmux-linux-pool-1210-075616-406d6fd9 after 66 s; waiting for its verdict
