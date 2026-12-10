@@ -188,6 +188,8 @@ import Testing
         // pulled list fails: the click still drops it, installs nothing, and fetches nothing more.
         h.updater.pulledWatch.fetch = { _ in nil }
         h.sparkle.staged = nil
+        // Sparkle's cancel lets the staged installer go, so nothing reads build 300 as staged after it.
+        h.updater.cancelStaged = { h.sparkle.cancels += 1; h.sparkle.staged = nil; return true }
         h.updater.debugIndicatorPhase = .hidden
         h.updater.debugIndicatorPhase = .checking
         h.updater.debugIndicatorPhase = .downloading(.starting)
