@@ -32,6 +32,12 @@ PUBLISH_JOB = re.compile(r"publish|promote|tag|sign|deltas|release|notes", re.I)
 # A guard that stops a run which can no longer publish is not itself a publish.
 NOT_A_PUBLISH_STEP = re.compile(r"^(stop|skip|check|refuse|verify)\b|no longer publish", re.I)
 PUBLISH_STEP = re.compile(r"\b(publish|promote|tag|appcast|feed)\b|release asset|github release|upload .*\br2\b", re.I)
+# The repository variables the runner choice reads, as set today; every other variable may be anything.
+VARS = {"CI_NIGHTLY_ONLY_RUNNER": "glaeda-nightly-only-m4pro"}
+# Labels only the nightly-only and signing runners serve: their admission hook takes protected refs alone, so an
+# rc-dry/** job routed there is refused at runner-preflight (run 48602701934, 2026-12-10).
+NIGHTLY_ONLY = re.compile(r"glaeda-nightly-only|mac-nightly|trusted-next-signing|CI_NIGHTLY_ONLY_RUNNER")
+SIGNING_STEP = re.compile(r"notari[sz]|staple|developer id|signing (identity|certificate)|import .*certificate", re.I)
 HARNESS = r"""
 const path = require('path');
 const [,, file, ref, eventName] = process.argv;
@@ -271,6 +277,8 @@ def analyse() -> tuple[dict, dict, dict]:
                         "event.schedule": ""}.get(".".join(parts[1:]), U)
             if parts[0] == "inputs" and len(parts) == 2:
                 return inputs.get(parts[1], "")
+            if parts[0] == "vars" and len(parts) == 2:
+                return VARS.get(parts[1], U)
             if parts[0] == "needs" and len(parts) >= 3:
                 need = parts[1]
                 if need == "decide":
@@ -301,14 +309,15 @@ def analyse() -> tuple[dict, dict, dict]:
                 changed = True
         if not changed:
             break
-    return jobs, off, decide
+    return jobs, off, decide, make_lookup
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class RcDryRunPublishesNothing(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.jobs, cls.off, cls.decide = analyse()
+        cls.jobs, cls.off, cls.decide, lookup_for = analyse()
+        cls.lookup_for = staticmethod(lookup_for)
 
     def test_decide_reads_rc_dry_as_the_rc_build_that_publishes_nothing(self) -> None:
         self.assertEqual(self.decide["track"], "rc")
@@ -351,6 +360,38 @@ class RcDryRunPublishesNothing(unittest.TestCase):
                 if truthy(value) is not False:
                     running.append(f"{name}: {step.get('name')}")
         self.assertEqual(running, [], "these publish steps can run on rc-dry/**")
+
+    def test_rc_dry_never_routes_to_the_nightly_only_pool(self) -> None:
+        bad = []
+        for name, job in self.jobs.items():
+            if self.off.get(name):
+                continue
+            runs_on = job.get("runs-on")
+            if isinstance(runs_on, dict):
+                runs_on = runs_on.get("group") or runs_on.get("labels")
+            text = json.dumps(runs_on)
+            if not NIGHTLY_ONLY.search(text):
+                continue  # names no nightly-only label and reads no variable that does
+            value = Evaluator(self.lookup_for(name)).evaluate(strip_expr(runs_on)) if isinstance(runs_on, str) else U
+            if not isinstance(value, str) or NIGHTLY_ONLY.search(value):
+                bad.append(f"{name}: {value!r}")
+        self.assertEqual(bad, [], "on rc-dry/** these jobs can land on a nightly-only runner, whose admission refuses "
+                                  "the ref; lead their runs-on with the RC_DRY_POOL clause")
+
+    def test_no_signing_step_runs(self) -> None:
+        running = []
+        for name, job in self.jobs.items():
+            if self.off.get(name):
+                continue
+            for step in job.get("steps") or []:
+                step_name = str(step.get("name", ""))
+                if not SIGNING_STEP.search(step_name):
+                    continue
+                cond = step.get("if")
+                value = True if cond is None else Evaluator(self.lookup_for(name)).evaluate(strip_expr(cond))
+                if truthy(value) is not False:
+                    running.append(f"{name}: {step_name}")
+        self.assertEqual(running, [], "these signing or notarizing steps can run on rc-dry/**")
 
     def test_the_rc_build_itself_still_runs(self) -> None:
         for name in ("decide", "build-nightly-app", "prepare-nightly-variant"):
