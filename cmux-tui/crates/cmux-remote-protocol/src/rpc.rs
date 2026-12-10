@@ -38,6 +38,12 @@ pub const TERMINAL_BYTES_VIEWER_SIZE_PRIORITY_PREFERRED: &str = "preferred";
 /// controlled by [`crate::FrameFlags::WINDOW`] grants.
 pub const TUNNEL_RESUME_V1: &str = "tunnel-resume-v1";
 
+/// The link feature both ends agree on per link at the handshake (the client's hello asks, the
+/// daemon's link-ready answers): each end's link reader answers a
+/// [`crate::FrameFlags::LINK_PROBE`] itself, so the client can ask a silent carrier whether it
+/// still carries without waiting on the peer's application.
+pub const LINK_PROBE_V1: &str = "link-probe-v1";
+
 /// `tcp-tunnel` open metadata of a `tunnel-resume-v1` session: instead of a route, a
 /// connection to this loopback host and [`TCP_TUNNEL_LOOPBACK_PORT`] on the daemon's machine,
 /// under the machine's loopback-forward policy (the browser's forwarded connections).
