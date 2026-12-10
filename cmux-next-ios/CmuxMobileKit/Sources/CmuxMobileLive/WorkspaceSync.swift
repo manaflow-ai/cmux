@@ -1513,7 +1513,9 @@ public final class WorkspaceSync {
         // The pages are read on the list's own channel, off the stream the chat and terminals share.
         let reader = listPages(for: client)
         do {
-            let whole: Data = try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first,
+            // (The setup asked for one screen of rows as this read's first page: `asksScreenful`.)
+            let screenful: Bool = first != nil && Self.asksScreenful(macID)
+            let whole: Data = try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first, screenful: screenful,
                                                        resume: resume, macID: macID, window: Self.listWindow, saved: saved,
                                                        firstRows: firstRows, progress: progress, request: reader.page)
             await endListPages(reader.lane)
