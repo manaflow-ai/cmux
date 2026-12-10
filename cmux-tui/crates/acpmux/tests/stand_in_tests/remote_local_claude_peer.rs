@@ -424,7 +424,8 @@ async fn recording_peer_with(holds: bool) -> (u16, mpsc::UnboundedReceiver<(Stri
                     }
                     let lane = json!({"sessionId": "remote-lane", "name": "lane", "harness": "fake", "status": "idle"});
                     // One that holds a turn hears cancels, as an acpmux from before the claim.
-                    let features = if holds { json!(["cancelRequest"]) } else { json!([]) };
+                    let features =
+                        if holds { json!(["cancelRequest", "cancelRequestV2"]) } else { json!([]) };
                     let result = match m.as_str() {
                         method::INITIALIZE => json!({"protocolVersion": 1, "_meta": {"acpmux": {
                             "version": "0", "build": "fake", "origin": "peer", "features": features,
@@ -481,6 +482,25 @@ async fn the_phone_as_the_apps_pane_reaches_a_peer_without_its_identity() {
     }
     a.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The unix socket, proven as the person at A's app (`hub/person.rs`), as the Mac app is.
+async fn person(hub: &Arc<Hub>) -> Client {
+    const KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let _ = hub.person.install_spawn_key(KEY);
+    let mut c = Client::new(hub, Origin::Local, ConnAuth::LocalSocket);
+    let init = c.call("initialize", json!({"protocolVersion": 1})).await;
+    let challenge = &init["result"]["_meta"]["acpmux"]["personChallenge"];
+    let proof = acpmux::hub::person::person_proof(
+        KEY,
+        acpmux::hub::person::TRANSPORT_UNIX,
+        challenge["nonce"].as_str().unwrap(),
+        challenge["connection"].as_str().unwrap(),
+    )
+    .unwrap();
+    let r = c.call("_acpmux/person_prove", json!({"proof": proof})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    c
 }
 
 /// Whether B's chat `id` runs a turn now.
@@ -571,8 +591,8 @@ async fn a_new_credential_for_the_phone_cancels_nothing_on_the_peer() {
     let (a, b, id, dirs) = two_daemons("reissue").await;
     let mut on_b = Client::new(&b, Origin::Local, ConnAuth::LocalSocket);
     let (_, phone) = phones_long_turn(&a, &mut on_b, &id).await;
-    // As the Mac app reissues it, which also tells B the old credential ended.
-    let mut mac = Client::new(&a, Origin::Local, ConnAuth::LocalSocket);
+    // As the Mac app reissues it (the person, proven), which also tells B the old one ended.
+    let mut mac = person(&a).await;
     let r = mac.call("_acpmux/pair_issue", json!({"name": "phone-iphone", "role": "phone"})).await;
     let renewed = r["result"]["deviceId"].as_str().unwrap_or_else(|| panic!("{r}")).to_owned();
     tokio::time::sleep(Duration::from_secs(2)).await;
