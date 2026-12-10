@@ -1176,6 +1176,135 @@ done
         verify_custom_path_reentry_result(result, settings_output, inherited_path_log, failures)
 
 
+def test_custom_node_launcher_execing_platform_binary_allows_nested_claude(failures: list[str]) -> None:
+    """A configured Node launcher that execs a platform binary is the launch boundary.
+
+    Issue #79357: the wrapper classified such a launcher as a re-entry shim and
+    execed it with cmux_claude_wrapper_reexec_guard/_targets exported, so the
+    real Claude process and every child shell inherited them. A nested `claude`
+    (for example `claude plugin marketplace update` in a tool call) resolved the
+    configured launcher again through the per-surface shim, saw it in the
+    inherited target history, and exited 126.
+    """
+    node_path = ensure_node_on_path()
+    if node_path is None:
+        failures.append("issue #79357 repro requires a Node runtime")
+        return
+    with tempfile.TemporaryDirectory(prefix="cmux-79357-") as td:
+        root = Path(td)
+        cmux_shim_dir = root / "tmp" / "cmux-cli-shims" / "surface-node-launcher"
+        custom_dir = root / "custom-bin"
+        for directory in (cmux_shim_dir, custom_dir, custom_dir / "bin"):
+            directory.mkdir(parents=True, exist_ok=True)
+
+        cmux_shim = cmux_shim_dir / "claude"
+        install_wrapper_copy(cmux_shim)
+
+        write_executable(
+            cmux_shim_dir / "cmux",
+            """#!/usr/bin/env bash
+if [[ "${1:-}" == "--socket" ]]; then
+  shift 2
+fi
+if [[ "${1:-}" == "ping" ]]; then
+  exit 0
+fi
+if [[ "${1:-}" == "hooks" && "${2:-}" == "claude" && "${3:-}" == "inject-settings" ]]; then
+  printf '%s' "$FAKE_GENERATED_CLAUDE_HOOK_SETTINGS"
+  exit 0
+fi
+exit 0
+""",
+        )
+
+        # A `#!/usr/bin/env node` Claude Binary Path that resolves a platform
+        # binary itself: the spawned command names a file, never the bare
+        # `claude` lookup, so the chain ends here without any wrapper re-entry.
+        launcher_path = custom_dir / "claude-node-launcher"
+        write_executable(
+            launcher_path,
+            """#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const path = require("node:path");
+const bin = path.join(__dirname, "bin", process.platform + "-" + process.arch);
+const child = spawnSync(bin, process.argv.slice(2), { env: process.env, stdio: "inherit" });
+process.exit(child.status ?? 1);
+""",
+        )
+
+        node_arch = {"x86_64": "x64", "amd64": "x64"}.get(os.uname().machine, os.uname().machine)
+        platform_binary = custom_dir / "bin" / f"{os.uname().sysname.lower()}-{node_arch}"
+        write_executable(
+            platform_binary,
+            """#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const upperGuard = process.env.CMUX_CLAUDE_WRAPPER_REEXEC_GUARD ?? "__unset__";
+const lowerGuard = process.env.cmux_claude_wrapper_reexec_guard ?? "__unset__";
+const lowerTargets = process.env.cmux_claude_wrapper_reexec_targets ?? "__unset__";
+process.stdout.write(`platform-run lowerGuard=${lowerGuard} lowerTargets=${lowerTargets} upperGuard=${upperGuard}\\n`);
+if (process.env.CMUX_TEST_PLATFORM_SPAWNER_GATED === "1") {
+  process.exit(0);
+}
+// Session child shells re-add the per-surface shim directory: a nested
+// `claude plugin marketplace update` must resolve the shim and start fresh.
+const child = spawnSync("claude", ["plugin", "marketplace", "update", "demo"], {
+  env: { ...process.env, CMUX_TEST_PLATFORM_SPAWNER_GATED: "1", PATH: process.env.CMUX_TEST_NESTED_PATH ?? process.env.PATH },
+  stdio: ["ignore", "pipe", "pipe"],
+  encoding: "utf8",
+});
+process.stdout.write(child.stdout || "");
+if (child.stderr) process.stderr.write(child.stderr);
+process.exit(child.status ?? 1);
+""",
+        )
+
+        socket_path = str(root / "s.sock")
+        test_socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            test_socket.bind(socket_path)
+            inherited_path = os.environ.get("PATH", "/usr/bin:/bin")
+            env = {
+                "HOME": str(root / "home"),
+                "PATH": f"{cmux_shim_dir}:{custom_dir}:{inherited_path}",
+                "CMUX_CLAUDE_WRAPPER_SHIM": str(cmux_shim),
+                "CMUX_CLAUDE_WRAPPER_SHIM_ROOT": str(cmux_shim_dir),
+                "CMUX_SURFACE_ID": "surface-node-launcher",
+                "CMUX_SOCKET_PATH": socket_path,
+                "CMUX_CUSTOM_CLAUDE_PATH": str(launcher_path),
+                "CMUX_BUNDLED_CLI_PATH": str(cmux_shim_dir / "cmux"),
+                "CMUX_TEST_NESTED_PATH": f"{cmux_shim_dir}:{inherited_path}",
+                "FAKE_GENERATED_CLAUDE_HOOK_SETTINGS": GENERATED_HOOK_SETTINGS,
+                "TMPDIR": str(root / "tmp"),
+            }
+            result = subprocess.run(
+                [str(cmux_shim)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        finally:
+            test_socket.close()
+
+        combined_output = result.stdout + result.stderr
+        if result.returncode != 0:
+            failures.append(
+                f"issue #79357 launch failed with {result.returncode}: {combined_output!r}"
+            )
+            return
+        # One clean launch (the session through the custom Node launcher) and
+        # one clean nested launch (claude plugin ... re-entering the shim).
+        clean_launch = "platform-run lowerGuard=__unset__ lowerTargets=__unset__ upperGuard=__unset__"
+        if combined_output.count(clean_launch) != 2:
+            failures.append(
+                "issue #79357 expected the launched session and its nested claude to start "
+                f"without the re-entry guard env, got: {combined_output!r}"
+            )
+        if "possible infinite claude shim loop" in combined_output:
+            failures.append(f"guard env leaked into the custom Node launcher launch: {combined_output!r}")
+
+
 def main() -> int:
     if ensure_node_on_path() is None:
         print("SKIP: node runtime not found; shim fakes exec node")
@@ -1191,6 +1320,7 @@ def main() -> int:
     test_custom_shim_path_with_colon_is_tracked_as_one_target(failures)
     test_real_shell_claude_launcher_allows_child_claude_process(failures)
     test_custom_shell_wrapper_execing_real_claude_allows_child_claude(failures)
+    test_custom_node_launcher_execing_platform_binary_allows_nested_claude(failures)
     test_interactive_finite_shim_chain_does_not_duplicate_hooks(failures)
     test_interactive_spawning_shim_chain_refreshes_claude_pid(failures)
     test_custom_path_reentry_converges_to_one_settings_block(failures)
