@@ -233,17 +233,38 @@ final class ChatSteadyHeights {
         link = nil
     }
 
+    /// `devswitch.chat.steadybudget` = `before`: see `DevSwitch.chatSteadyBudget`.
+    private static var budgetsBeforeMeasure: Bool {
+        UserDefaults.standard.string(forKey: DevSwitch.chatSteadyBudget.key) == "before"
+    }
+    /// The seconds the last measures took (an average over them), and the frames that skipped measuring in a row.
+    private var recentMeasure = 0.0
+    private var skippedFrames = 0
+    private static let longestSkip = 8
+
     fileprivate func frame() {
         let start = CACurrentMediaTime()
-        let budget = isScrolling() ? Self.scrollBudget : Self.restBudget
+        let scrolling = isScrolling()
+        let budget = scrolling ? Self.scrollBudget : Self.restBudget
         let width = width()
         if width > 0, let context = context() {
             var index = 0
             while index < queue.count {
                 let id = queue[index]
+                guard let job = pending(id) else {
+                    index += 1
+                    continue
+                }
+                if scrolling, Self.budgetsBeforeMeasure, skippedFrames < Self.longestSkip,
+                   recentMeasure > budget - (CACurrentMediaTime() - start) {
+                    skippedFrames += 1
+                    break
+                }
                 index += 1
-                guard let job = pending(id) else { continue }
+                let began = CACurrentMediaTime()
                 note(id, job.state, height: measure(job.row, context: context, width: width))
+                recentMeasure = recentMeasure * 0.7 + (CACurrentMediaTime() - began) * 0.3
+                skippedFrames = 0
                 landedIDs.append(id)
                 if CACurrentMediaTime() - start >= budget { break }
             }
