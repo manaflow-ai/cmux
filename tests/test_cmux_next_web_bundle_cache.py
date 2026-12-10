@@ -23,9 +23,10 @@ def job_block(workflow: str, name: str) -> str:
 
 
 def step_block(job: str, name: str) -> str:
-    marker = f"      - name: {name}\n"
-    start = job.find(marker)
-    assert start >= 0, f"missing step {name!r}"
+    # A step name may end in a run-time receipt, "NAME (${{ ... }})": CI timing reads it (#76621).
+    found = re.search(rf"^      - name: {re.escape(name)}(?: \(\$\{{\{{.*\}}\}}[^\n]*\))?\n", job, re.MULTILINE)
+    assert found, f"missing step {name!r}"
+    start, marker = found.start(), found.group(0)
     end = job.find("\n      - name: ", start + len(marker))
     return job[start : len(job) if end < 0 else end]
 
@@ -195,8 +196,12 @@ def check_dev_release_compile(workflow: str) -> None:
     for step in (r2, restore, install):
         assert "continue-on-error: true" in step, "a restore problem must fall back to the Mac build"
     fallback = "steps.web-bundles-from.outcome != 'success'"
+    for step in (setup_node, build):
+        assert fallback in step_if(step), "node and the build run only when no tree was installed"
+    # Bun sets up even when a tree was installed: build-cloud-v2-bridge.sh compiles the DEV app's
+    # bin/cmux-cloud-v2-bridge with it (#77649; run 47986334872 shipped a DEV app with no Cloud).
+    assert fallback not in step_if(setup_bun), "the Cloud v2 bridge needs bun even with restored web bundles"
     for step in (setup_bun, setup_node, build):
-        assert fallback in step_if(step), "bun, node and the build run only when no tree was installed"
         assert "steps.dev-product.outputs.hit != 'true'" in step_if(step)
     assert "github.event_name != 'pull_request' || needs.web-bundles.result == 'skipped'" in step_if(build)
     assert "--from" not in build and "--out-root" not in build

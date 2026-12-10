@@ -73,6 +73,7 @@ class SparseCheckoutKeepsGitmodulesTest(unittest.TestCase):
             bad = _non_cone_without_gitmodules(path)
             if bad and os.path.relpath(path, ROOT) not in LEO_LABELED_ONLY:
                 missing[os.path.relpath(path, ROOT)] = bad
+        self.maxDiff = None
         self.assertEqual(missing, {}, "add .gitmodules to these sparse-checkout lists")
 
     def test_the_check_sees_a_missing_entry(self):
