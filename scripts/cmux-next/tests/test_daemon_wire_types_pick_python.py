@@ -116,7 +116,7 @@ class PickPython(unittest.TestCase):
         self.assert_ran(self.run_script(self.root / "path-bin"), "path-3.12")
 
     def test_a_python_newer_than_any_listed_name(self):
-        # Leo 2026-11-23: "we need to not have old pythons and bullshit like that anywhere": a host with only a
+        # Leo 2026-11-23: "we need to not have old pythons and nonsense like that anywhere": a host with only a
         # newer Python than the pick ever listed (uv's python3.15) must still build.
         self.plant("/opt/homebrew/bin/python3.15", "brew-3.15")
         self.assert_ran(self.run_script(), "brew-3.15")

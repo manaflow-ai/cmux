@@ -1,6 +1,6 @@
 // l10n-allow-file: synthetic draft lines, not shipped UI.
 // The send morph's copy of a long draft is the lines its field shows, not every line (sendMorph.ts
-// copyText). Leo, 2026-11-22: "THE FUCSKING COLLAPSING OF THE FUCKING COMPOSER / IT TAKES TOO FUCKING
+// copyText). Leo, 2026-11-22: "The fucsking collapsing of the composer / it takes too
 // LONG": copying a 2000-line draft (a clone and a style read per element) held the send's task.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";

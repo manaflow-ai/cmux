@@ -16,6 +16,7 @@
 #              fresh mount, CARGO_TARGET_DIR on local disk), bun_install_s, bun_build_s,
 #              link_bytes_down, the mount's final stats, time_to_first_build_done_s
 #   copy       copy_s (rsync through the link), then the same reads and builds on the copy
+# bash32-parse: skip (a Linux machine runs it (GNU find -printf); mapfile)
 set -euo pipefail
 
 RUNS=${1:-3}

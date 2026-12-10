@@ -20,11 +20,12 @@ import Testing
     static let created = WorkspaceID("ci-new")
 
     /// `count` loose workspaces in one machine section (`extra` nodes after them), the selection on the second row.
-    static func make(_ count: Int, extra: [SidebarNode] = [], groupsByComputer: Bool = false) -> Harness {
+    /// `foldsDone` turns the Done fold on (`SidebarModel.foldsDone`, off in the app).
+    static func make(_ count: Int, extra: [SidebarNode] = [], groupsByComputer: Bool = false, foldsDone: Bool = false) -> Harness {
         _ = NSApplication.shared
         let rows = (0..<count).map { SidebarNode.workspace(SidebarWorkspace(id: WorkspaceID("ci-\($0)"), title: "workspace \($0)")) } + extra
         let model = SidebarModel(sections: sections(rows), activeWorkspaceID: WorkspaceID("ci-1"))
-        model.groupsByComputer = groupsByComputer
+        (model.groupsByComputer, model.foldsDone) = (groupsByComputer, foldsDone)
         let sidebar = SidebarView(model: model, design: DesignSettings())
         sidebar.list.pointerIsOverList = { _ in false } // a mini's pointer over the window holds a model change (calm reload)
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 260, height: 900), styleMask: [.borderless],
@@ -92,7 +93,7 @@ import Testing
         // 10 loose rows, the group (node 10), a loose row (11), a done row (12): an insert at 13 lands above "Done (1)".
         let extra: [SidebarNode] = [.group(group), .workspace(SidebarWorkspace(id: WorkspaceID("ci-after"), title: "after")), .workspace(done)]
         for (selects, byComputer) in [(true, false), (false, false), (true, true)] {
-            let h = Self.make(10, extra: extra, groupsByComputer: byComputer)
+            let h = Self.make(10, extra: extra, groupsByComputer: byComputer, foldsDone: true)
             defer { h.window.close() }
             Self.insert(h, at: index, selects: selects)
             let list = h.sidebar.list

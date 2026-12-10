@@ -135,6 +135,56 @@ describe("AppsStore double-clicked mutations", () => {
   });
 });
 
+describe("AppsStore install from the listing", () => {
+  // The Install click is the consent to what the listing showed: the install carries the
+  // listing's `scopes_digest`, and the daemon refuses it if the app asks for other scopes by then
+  // (a local app's manifest may change after the page read it).
+  test("an install from the open listing carries the scopes it showed", async () => {
+    const provider = new MockAppsProvider();
+    const store = new AppsStore(provider);
+    await store.start();
+    const app = Object.values(provider.details).find((candidate) => !provider.installed[candidate.id]);
+    if (!app) throw new Error("no uninstalled sample app");
+    provider.details[app.id] = { ...app, scopes_digest: "d1" };
+    await store.select(app.id);
+    await store.install(app.id);
+    const install = provider.calls.find((call) => call.op === AppsOps.install);
+    expect(install?.params).toMatchObject({ app: app.id, grant_optional: false, scopes_digest: "d1" });
+    store.stop();
+  });
+
+  // The list card's Install (no listing open) carries the digest of the scopes its catalog row
+  // shows: the owner grants a store app's scopes only on a card digest (base red: no digest, so
+  // the store install got read scopes only).
+  test("an install from the list card carries the scopes its row showed", async () => {
+    const provider = new MockAppsProvider();
+    const [app] = Object.values(provider.details).filter((candidate) => !provider.installed[candidate.id]);
+    if (!app) throw new Error("no uninstalled sample app");
+    provider.details[app.id] = { ...app, scopes_digest: "d1" };
+    const store = new AppsStore(provider);
+    await store.start();
+    await store.install(app.id);
+    const install = provider.calls.find((call) => call.op === AppsOps.install);
+    expect(install?.params).toMatchObject({ app: app.id, grant_optional: false, scopes_digest: "d1" });
+    store.stop();
+  });
+
+  test("an install with another app's listing open carries the installed app's own digest", async () => {
+    const provider = new MockAppsProvider();
+    const [app, other] = Object.values(provider.details).filter((candidate) => !provider.installed[candidate.id]);
+    if (!app || !other) throw new Error("two uninstalled sample apps needed");
+    provider.details[app.id] = { ...app, scopes_digest: "d1" };
+    provider.details[other.id] = { ...other, scopes_digest: "d2" };
+    const store = new AppsStore(provider);
+    await store.start();
+    await store.select(other.id);
+    await store.install(app.id);
+    const install = provider.calls.find((call) => call.op === AppsOps.install);
+    expect(install?.params).toMatchObject({ app: app.id, scopes_digest: "d1" });
+    store.stop();
+  });
+});
+
 describe("AppsStore deep link after a catalog failure", () => {
   test("a deep-linked app does not stay Loading when the catalog load fails", async () => {
     const provider = new MockAppsProvider();

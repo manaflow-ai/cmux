@@ -152,6 +152,16 @@ fn a_sign_in_failure_is_typed_and_a_transport_error_is_not() {
             false,
             Some(kind::AUTH_EXPIRED),
         ),
+        (
+            "Failed to authenticate: OAuth session expired and could not be refreshed",
+            false,
+            Some(kind::AUTH_EXPIRED),
+        ),
+        (
+            "HTTP 503: Failed to authenticate: OAuth session expired and could not be refreshed",
+            false,
+            None,
+        ),
         ("API Error: Connection error.", false, None),
         ("HTTP 503: authentication_failed", false, None),
         ("HTTP 502: authentication_failed", false, None),
@@ -287,4 +297,118 @@ fn the_gateways_sign_in_marker_is_a_sign_in() {
     assert_eq!(data["reason"], SIGN_IN_REQUIRED);
     assert_eq!(data["errorKind"], kind::AUTH_SIGNED_OUT);
     assert_eq!(data["details"]["harness"], "gemini");
+}
+
+/// A Claude turn from a daemon whose macOS login ended: its sign-in failure is retyped, so the
+/// chat says to restart acpmux instead of offering Sign in, which could not help (2026-12-03).
+#[test]
+fn an_ended_login_retypes_a_sign_in_failure() {
+    let mut e = RpcError::internal("Not logged in · Please run /login");
+    annotate(&mut e, None);
+    assert_eq!(kind_of(&e), Some(kind::AUTH_SIGNED_OUT), "today's typing, before the check");
+    login_session_ended(&mut e, 100024, Some(103876));
+    assert_eq!(kind_of(&e), Some(kind::LOGIN_SESSION_ENDED));
+    let data = e.data.as_ref().unwrap();
+    assert_eq!(data["recovery"], login_session_ended_recovery());
+    assert_eq!(
+        data["details"],
+        serde_json::json!({"daemonSession": 100024, "loginSession": 103876,
+                           "agentMessage": "Not logged in · Please run /login"}),
+        "the agent's words move to the details"
+    );
+    assert!(e.message.contains("macOS login that ended"), "{}", e.message);
+    // The chat card reads the message's words: none of the sign-in ones may stay (failureCopy.ts).
+    let m = e.message.to_lowercase();
+    for word in
+        ["not logged in", "/login", "sign in again", "signed in again", "oauth", "authenticat"]
+    {
+        assert!(!m.contains(word), "{word:?} in {}", e.message);
+    }
+    // A later annotation keeps it: a typed error is never typed again.
+    annotate(&mut e, None);
+    assert_eq!(kind_of(&e), Some(kind::LOGIN_SESSION_ENDED));
+}
+
+/// The turn's card text follows the retyped cause (`finish.rs`): only a retyped error says so.
+#[test]
+fn only_a_retyped_error_reads_as_an_ended_login() {
+    let mut e = RpcError::internal("Failed to synchronize managed preferences");
+    assert!(!is_login_session_ended(&e));
+    annotate(&mut e, None);
+    assert!(!is_login_session_ended(&e), "no other typing claims it");
+    login_session_ended(&mut e, 100024, Some(103876));
+    assert!(is_login_session_ended(&e));
+    // The fix it names starts a new daemon in the login at the screen and ends no agent for good:
+    // a restart from an ended login exits instead of exec'ing in place (`restart_leaves_login`).
+    let recovery = login_session_ended_recovery();
+    assert!(recovery.contains("daemon restart"), "{recovery}");
+    assert!(!recovery.contains("--end-agents"), "{recovery}");
+}
+
+/// A start refused for a sign-in was typed `agent.sign_in_required`, which shows Sign in: the
+/// retype drops it.
+#[test]
+fn an_ended_login_drops_a_starts_sign_in_reason() {
+    let mut e = RpcError::internal("Not logged in · Please run /login");
+    assert!(start_sign_in(&mut e, "claude"));
+    assert_eq!(e.data.as_ref().unwrap()["reason"], SIGN_IN_REQUIRED);
+    login_session_ended(&mut e, 100024, Some(103876));
+    let data = e.data.as_ref().unwrap();
+    assert!(data.get("reason").is_none(), "{data}");
+    assert_eq!(data["errorKind"], kind::LOGIN_SESSION_ENDED);
+}
+
+/// The default home's daemon is the `acpmux` on PATH; a build with a home of its own names that
+/// home and its own binary, quoted for a shell.
+#[test]
+fn the_shutdown_command_names_a_builds_own_home_and_binary() {
+    let default = Path::new("/Users/me/.acpmux");
+    let exe = Path::new("/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux");
+    assert_eq!(shutdown_command(default, default, Some(exe)), "acpmux daemon restart");
+    assert_eq!(
+        shutdown_command(Path::new("/Users/me/.acpmux/builds/nightly"), default, Some(exe)),
+        "ACPMUX_HOME=/Users/me/.acpmux/builds/nightly \
+         '/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux' daemon restart"
+    );
+    assert_eq!(
+        shutdown_command(Path::new("/tmp/it's"), default, None),
+        "acpmux daemon restart",
+        "no binary to name: the plain command"
+    );
+    assert_eq!(shell_quote("/tmp/it's"), "'/tmp/it'\\''s'");
+}
+
+/// The agent's own error data stays beside the new kind.
+#[test]
+fn an_ended_login_keeps_the_agents_data() {
+    let mut e = RpcError::internal("Not logged in").with_data(serde_json::json!("raw agent data"));
+    login_session_ended(&mut e, 1, Some(2));
+    let data = e.data.as_ref().unwrap();
+    assert_eq!(data[AGENT_DATA], "raw agent data");
+    assert_eq!(data["errorKind"], kind::LOGIN_SESSION_ENDED);
+}
+
+/// A Codex in-band failure kept the agent's `errorText` and code: the card showed its words and
+/// no restart. A retyped cause replaces them; the streamed chunks are still matched by the
+/// agent's own words.
+#[test]
+fn a_retyped_cause_leads_the_turns_card_fields() {
+    let said = "Failed to synchronize managed preferences";
+    let mut e = RpcError::internal(said);
+    let mut fields = Map::new();
+    fields.insert("errorText".into(), json!(said));
+    fields.insert("errorCode".into(), json!(-32603));
+    fields.insert("errorSource".into(), json!("codex"));
+    fields.insert("errorChunkSeqs".into(), json!([7, 8]));
+    let before = fields.clone();
+    follow_retyped_cause(&e, &mut fields);
+    assert_eq!(fields, before, "an error acpmux did not retype keeps the agent's fields");
+    assert_eq!(agent_words(&e), said);
+    login_session_ended(&mut e, 100024, Some(103876));
+    assert_eq!(agent_words(&e), said, "the chunks are matched by what the agent streamed");
+    follow_retyped_cause(&e, &mut fields);
+    assert_eq!(fields["errorText"], json!(e.message));
+    assert_eq!(fields["errorCode"], kind::LOGIN_SESSION_ENDED);
+    assert_eq!(fields["errorSource"], "acpmux");
+    assert_eq!(fields["errorChunkSeqs"], json!([7, 8]), "its streamed chunks stay hidden");
 }

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The two-half screen-share-vs-pair.sh run (peer-token=) as one command, from a lane VM or any host with cmux-ci.
 #
-#   scripts/measure/screen-share-vs-pair-launch.sh HOST_MAC VIEWER_MAC [--ref SHA] [--viewer-ip IP] [--host-label L] [--queue-anyway] [RUN_ARG...]
-#   (--host-label bench for a bench-only worker such as the dedicated bench mini; repeatable)
+#   scripts/measure/screen-share-vs-pair-launch.sh HOST_MAC VIEWER_MAC [--ref SHA] [--viewer-ip IP] [--host-label L] [--viewer-label L] [--queue-anyway] [RUN_ARG...]
+#   (--host-label bench for a bench-only worker such as the dedicated bench mini; repeatable;
+#   --viewer-label does the same for the viewer half, e.g. a Mac whose runner serves only a label such as nightly)
 #   e.g. scripts/measure/screen-share-vs-pair-launch.sh cmux19 cmux23 host=nightly inputs=key,click,scroll samples=30 trials=2
 #
 # By hand the pair is three cmux-ci runs: a mode=probe step on the viewer to learn its LAN address (the host half
@@ -26,12 +27,13 @@ host_mac=$1 viewer_mac=$2; shift 2
 name_re='^[A-Za-z0-9][A-Za-z0-9.-]*$'
 [[ "$host_mac" =~ $name_re && "$viewer_mac" =~ $name_re && "$host_mac" != "$viewer_mac" ]] \
   || { echo "HOST_MAC and VIEWER_MAC are two different fleet Mac names" >&2; exit 2; }
-ref="" viewer_ip="" run_args=() host_labels=() queue_anyway=
+ref="" viewer_ip="" run_args=() host_labels=() viewer_labels=() queue_anyway=
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ref) ref=${2:-}; shift 2 ;;
     --viewer-ip) viewer_ip=${2:-}; shift 2 ;;
     --host-label) host_labels+=(--label "${2:-}"); shift 2 ;;
+    --viewer-label) viewer_labels+=(--label "${2:-}"); shift 2 ;;
     --queue-anyway) queue_anyway=1; shift ;;
     mode=*|partner=*|partner-ip=*|peer-token=*|role=*) echo "$1 is set by this launcher" >&2; exit 2 ;;
     *=*) run_args+=("--arg=$1"); shift ;;
@@ -57,10 +59,10 @@ common=(--class exclusive --measurement --label measure --script "$script" --ref
 # "still queued"). A paused Mac frees up when its runner job ends; a reservation does not, so only pauses queue.
 for mac in "$host_mac" "$viewer_mac"; do
   table=$(cmux-ci workers --name "$mac" --table 2>&1); rc=$?
-  line=$(awk -v m="$mac" '$1 == m' <<<"$table" | head -1)
+  line=$(awk -v m="$mac" '$1 == m' < <(printf '%s\n' "$table") | head -1)
   why=""
   # A slow controller is not a missing Mac: say so, so the caller retries instead of picking another Mac.
-  (( rc == 0 )) || { echo "launch: could not read the worker list for $mac (cmux-ci workers exit $rc): $(tail -1 <<<"$table"); retry, raise CMUX_CI_READ_TIMEOUT, or pass --queue-anyway" >&2; exit 7; }
+  (( rc == 0 )) || { echo "launch: could not read the worker list for $mac (cmux-ci workers exit $rc): $(tail -1 < <(printf '%s\n' "$table")); retry, raise CMUX_CI_READ_TIMEOUT, or pass --queue-anyway" >&2; exit 7; }
   # The reservation is read from the worker JSON: the --table form prints no RESERVED line on every route (a lane VM's
   # cmux-ci printed none for cmux17 while its lease held it), so a grep of the table passed a reserved Mac.
   # A worker's reservation outlives its lease by a heartbeat or more: a lease released and re-granted to you still
@@ -94,7 +96,7 @@ elif held:
   [[ -n "$queue_anyway" ]] && continue
   [[ -n "$line" ]] || why="not in the worker list"
   [[ -z "$why" && "$line" != *" state=online "* && ! ( -n "$own" && "$line" == *" state=reserved "* ) ]] && why="offline (${line%%  healthy=*})"
-  [[ -z "$why" && "$line" != *" paused=- "* ]] && why="claims paused: $(grep -oE 'paused=[^ ]+' <<<"$line")"
+  [[ -z "$why" && "$line" != *" paused=- "* ]] && why="claims paused: $(grep -oE 'paused=[^ ]+' < <(printf '%s\n' "$line"))"
   [[ -z "$why" ]] || { echo "launch: $mac is $why; pick another Mac or pass --queue-anyway" >&2; exit 6; }
 done
 
@@ -115,7 +117,7 @@ trap 'exit 143' TERM INT  # an outer timeout's TERM still runs the EXIT trap; ea
 if [[ -z "$viewer_ip" ]]; then
   echo "launch: probing $viewer_mac for its LAN address" >&2
   # partner= is the host: the probe's ssh leg fails (fleet Macs hold no keys for each other); only its self line counts.
-  cmux-ci run "${common[@]}" --target-worker "$viewer_mac" --pin-strict --timeout 900 \
+  cmux-ci run "${common[@]}" ${viewer_labels[@]+"${viewer_labels[@]}"} --target-worker "$viewer_mac" --pin-strict --timeout 900 \
     --arg=mode=probe "--arg=partner=$host_mac" >"$out/probe.log" 2>&1 &
   wait $!
   viewer_ip=$(grep -oE "SSVP self [^ ]+ ip=[0-9.]+" "$out/probe.log" | head -1 | sed 's/.*ip=//')
@@ -124,7 +126,7 @@ fi
   || { echo "launch: no LAN address for $viewer_mac (see $out/probe.log)" >&2; tail -20 "$out/probe.log" >&2; exit 4; }
 echo "launch: pair $key: host $host_mac -> viewer $viewer_mac $viewer_ip at $ref" >&2
 
-cmux-ci run "${common[@]}" --pair "$key" --target-worker "$viewer_mac" --pin-strict --timeout 7200 \
+cmux-ci run "${common[@]}" ${viewer_labels[@]+"${viewer_labels[@]}"} --pair "$key" --target-worker "$viewer_mac" --pin-strict --timeout 7200 \
   --arg=role=viewer "--arg=peer-token=$token" --artifact artifacts/screen-share-vs-pair/report.tgz \
   >"$out/viewer.log" 2>&1 &
 viewer_pid=$!

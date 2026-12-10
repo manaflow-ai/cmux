@@ -42,26 +42,24 @@ function staticClosure(entry: string): Set<string> {
   return seen;
 }
 
-test("the page's startup script carries no card, no Chief character art and no mock fixture", () => {
+test("the page's startup script carries no card and no mock fixture", () => {
   const closure = [...staticClosure(path.join(here, "main.tsx"))].map((file) => path.relative(here, file));
   const cardModules = readFileSync(path.join(here, "components/cardModules.tsx"), "utf8");
   const cards = [...cardModules.matchAll(/import\("\.\/([A-Za-z]+)"\)/g)].map((match) => `components/${match[1]}.tsx`);
   expect(cards.length).toBeGreaterThan(30);
   expect(closure.filter((file) => cards.includes(file))).toEqual([]);
-  expect(closure.filter((file) => file.includes("/mascots/"))).toEqual([]);
   expect(closure.filter((file) => /(^|\/)mock[A-Z][A-Za-z]*\.ts$/.test(file))).toEqual([]);
 });
 
 test("a section's ensure loads its cards before it resolves", async () => {
   const { createMockClient } = await import("./mockProvider");
   const { SettingsStore } = await import("./store");
-  const { ensureSection } = await import("./sectionQueries");
+  const { ensureSection, sectionCards } = await import("./sectionQueries");
   const { loadCard } = await import("./components/cardModules");
-  const { categoryById } = await import("./categories");
   const mock = createMockClient();
   const store = new SettingsStore(mock.client);
   await store.start();
-  const cards = [...categoryById("appearance").lead, ...categoryById("appearance").trail];
+  const cards = sectionCards("appearance");
   expect(cards.length).toBeGreaterThan(0);
   await ensureSection(store.queryClient, store, "appearance");
   for (const card of cards) expect(loadCard(card).status).toBe("fulfilled");

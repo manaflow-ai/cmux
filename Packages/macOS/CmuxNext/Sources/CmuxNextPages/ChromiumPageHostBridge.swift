@@ -53,6 +53,8 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     private var reachedHost = false
     /// What waits to run in the page, in order.
     private var scripts: [Push] = []
+    /// False once a page call could not be sent or was not answered: this bridge pushes over DevTools from then on.
+    private var pageCallsWork = true
     /// The page's `globalThis` handle (`Runtime.evaluate` result `objectId`) that pushes call their
     /// function on, for the document of ``senderEpoch``; nil until a push asks for it.
     private var globalObject: (id: String, epoch: Int)?
@@ -267,6 +269,16 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// `declaration` called on the document's `globalThis` with `texts` as its one argument. A handle
     /// of a document that went (an error answer or a thrown call) is asked for again, once.
     private func call(_ declaration: String, texts: [String], on page: any PageChromiumPage) async {
+        // The renderer gets the texts as bytes; only a host or renderer that cannot (or a call that failed) goes over
+        // DevTools, whose envelope Chromium parses on the main thread (RFD 0226).
+        if pageCallsWork {
+            do {
+                if try await page.pageCall(declaration, texts: texts) { return }
+                pageCallsWork = false
+            } catch {
+                pageCallsWork = false
+            }
+        }
         for attempt in 0..<2 {
             guard let object = await globalObjectID(of: page, fresh: attempt > 0) else { return }
             let answer = try? await page.devTools("Runtime.callFunctionOn", params: [
@@ -440,24 +452,27 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     nonisolated static let senderTries = 3
 
     /// The sender of a message the page sends once and never again (its first-paint report
-    /// `cmuxPagePainted`, its input readiness): asked again after each of ``fireAndForgetPauses``, before the message is dropped. Dropped after one round,
+    /// `cmuxPagePainted`, its input readiness): asked again for ``fireAndForgetRounds`` more rounds, spaced by
+    /// ``fireAndForgetBackoff`` (each round follows a failed check), before the message is dropped. Dropped after one round,
     /// the first-paint report was gone for good, the pane's document counted as never drawn, and the
     /// loading state's give-up kept the cover over a live new chat for minutes (a page busy right
     /// after its load: 192 s, 444 s, 2026-11-29). A call has its own retry (the page asks again).
     func sender(of context: Int, keepsAsking: Bool) async -> ChromiumPageHostWire.Sender? {
         if let sender = await sender(of: context) { return sender }
         guard keepsAsking else { return nil }
-        for pause in fireAndForgetPauses {
-            // concurrency-allow: a bounded async pause between sender checks of a message sent once, not a blocking wait.
-            do { try await Task.sleep(for: pause) } catch { return nil }
+        var backoff = fireAndForgetBackoff
+        for _ in 0..<fireAndForgetRounds {
+            do { try await backoff.wait(owner: "page-host.sender-check") } catch { return nil }
             guard page != nil else { return nil }
             if let sender = await sender(of: context) { return sender }
         }
         return nil
     }
 
-    /// The pauses before each further round of a fire-and-forget message's sender check (tests shorten them).
-    var fireAndForgetPauses: [Duration] = [.milliseconds(250), .seconds(1), .seconds(4)]
+    /// How many further rounds a fire-and-forget message's sender check gets (tests set 0 or shorten the spacing).
+    var fireAndForgetRounds = 3
+    /// The spacing of those rounds: about 250 ms, 1 s, then 4 s, jittered, so pages that failed together never re-ask together.
+    var fireAndForgetBackoff = Backoff(initial: .milliseconds(250), maximum: .seconds(4), multiplier: 4)
 
     private func noteReached() {
         guard !reachedHost else { return }

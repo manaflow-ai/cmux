@@ -29,6 +29,10 @@ use super::{
 };
 use crate::mux::Mux;
 use crate::server::AgentStartHost;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::agent_transfer::MuxAgentTransferExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
+use crate::server::remote_relay::revocation::MuxRevocationExt;
 
 // MARK: Fixtures
 
@@ -300,6 +304,29 @@ fn a_cloud_host_receive_forwards_peer_control_rooted_at_home_work() {
     );
 }
 
+/// The NIGHTLY 784da23 move probe, 2026-12-03: a chat moved to its owner's own Cloud VM ran
+/// in bwrap, which refused the projected folder, and its first turn failed "the sandbox canary
+/// shows no sandbox". The owner's word on the owner's own VM asks acpmux to land it at the VM
+/// boundary, as a chat started there; acpmux's own refusal text of an older guard is matched.
+#[test]
+fn an_owner_cloud_receive_asks_for_the_vm_boundary() {
+    let fake = FakeAcpmux::start("xvmb");
+    let home = Home::new("vmb");
+    let mux = transfer_mux(&fake, "atx-vmb", &home, true);
+    mux.set_agent_start_host(Arc::new(|| AgentStartHost::OwnerCloud));
+    let mut client = Client::connect(&mux, "xvmb");
+    let owner = json!({"cmd":"agent-transfer-receive","manifest":manifest(),
+                       "cwd":home.text("work/project"),"vm_kind":"owner"});
+    assert_eq!(ok_data(&client.request(owner))["receive_id"], json!("rcv_1"));
+    let sent = fake.frame();
+    assert_eq!(
+        sent["params"]["guard"],
+        json!({"control": "peer", "roots": [home.canonical("work")], "vmBoundary": true})
+    );
+    assert!(super::older_guard("transfer.guard: unknown key \"vmBoundary\""));
+    assert!(!super::older_guard("transfer.guard: unknown key \"owner\""));
+}
+
 #[test]
 fn a_mac_receive_forwards_web_control_rooted_at_the_given_folder() {
     let fake = FakeAcpmux::start("xmac");
@@ -317,7 +344,7 @@ fn a_mac_receive_forwards_web_control_rooted_at_the_given_folder() {
 
 /// A Cloud machine that has run no chat has no acpmux up: a chat moved to it (Move to Cloud of a
 /// running turn) starts it once, as a first chat would, instead of the move stopping there with
-/// "this daemon has no acpmux or host to move chats with". Nothing else a move sends starts it.
+/// "this daemon has no acpmux or host to move chats with". A finish or write never starts it.
 #[test]
 fn a_receive_on_a_machine_whose_acpmux_is_down_starts_it_once() {
     use std::sync::atomic::AtomicUsize;
@@ -341,6 +368,49 @@ fn a_receive_on_a_machine_whose_acpmux_is_down_starts_it_once() {
     // Up now: the next receive connects without starting it again.
     ok_data(&receive(&mut client, &home.text("work/project")));
     assert_eq!(starts.load(Ordering::SeqCst), 1);
+}
+
+/// A Mac whose acpmux is down (a side copy or fresh install that never started it) starts it once
+/// when the person moves a chat to Cloud: the source's info and begin open the move, as a receive
+/// does on the Cloud side, instead of refusing "this daemon has no acpmux or host".
+#[test]
+fn a_move_from_a_machine_whose_acpmux_is_down_starts_it_once() {
+    use std::sync::atomic::AtomicUsize;
+    let fake = FakeAcpmux::start("xsrcstart");
+    let home = Home::new("srcstart");
+    let mux = transfer_mux(&fake, "atx-srcstart", &home, false);
+    let surface = agent_tab(&mux, Some(SESSION));
+    let down = home.path.join("acpmux.sock");
+    mux.set_acpmux_socket(Some(down.clone()));
+    let starts = Arc::new(AtomicUsize::new(0));
+    let (counted, target) = (starts.clone(), fake.socket.clone());
+    mux.set_acpmux_starter(Some(Arc::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        std::os::unix::fs::symlink(&target, &down).map_err(|e| e.to_string())
+    })));
+    let mut client = Client::connect(&mux, "xsrcstart");
+    ok_data(&client.request(json!({"cmd":"agent-transfer-begin","surface":surface})));
+    skip_begin(&fake);
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    // Up now: the next begin connects without starting it again.
+    let _ = client.request(json!({"cmd":"agent-transfer-begin","surface":surface}));
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+}
+
+/// A receive whose acpmux starter fails answers with the starter's own error, so a failed Move
+/// to Cloud names its real cause instead of only "no acpmux or host" (#31209).
+#[test]
+fn a_receive_whose_acpmux_starter_fails_carries_the_starters_error() {
+    let fake = FakeAcpmux::start("xstartfail");
+    let home = Home::new("startfail");
+    let mux = transfer_mux(&fake, "atx-startfail", &home, true);
+    mux.set_acpmux_socket(Some(home.path.join("down.sock")));
+    mux.set_acpmux_starter(Some(Arc::new(|| Err("acpmux binary not found at /opt/acpmux".into()))));
+    let mut client = Client::connect(&mux, "xstartfail");
+    let reply = receive(&mut client, &home.text("work/project"));
+    assert_code(&reply, "agent_transfer.unavailable");
+    let error = reply["error"].as_str().unwrap_or_default();
+    assert!(error.contains("acpmux binary not found at /opt/acpmux"), "{reply}");
 }
 
 /// A move under way never starts acpmux: its finish on a daemon whose acpmux went away is

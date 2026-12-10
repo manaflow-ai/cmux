@@ -151,7 +151,7 @@ compile() {
     exit 1
   }
   local wall user sys
-  read -r wall user sys <<<"$times"
+  read -r wall user sys < <(printf '%s\n' "$times")
   note "FLEET-SPEED unit=$unit run=$run jobs=$jobs wall_s=$wall user_s=$user sys_s=$sys load1=$load1"
 }
 
@@ -169,7 +169,7 @@ warm() {
     exit 1
   }
   local wall user sys
-  read -r wall user sys <<<"$times"
+  read -r wall user sys < <(printf '%s\n' "$times")
   note "FLEET-SPEED unit=c8-warm run=$run jobs=8 wall_s=$wall user_s=$user sys_s=$sys load1=$load1"
 }
 

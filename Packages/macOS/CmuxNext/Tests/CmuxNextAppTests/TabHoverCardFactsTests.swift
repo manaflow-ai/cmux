@@ -190,7 +190,7 @@ struct TabHoverCardFactsTests {
         #expect(shown.contains("Memory \(ResourceFormat.memory(46 << 20))"), "the chat page's memory: \(shown)")
     }
 
-    /// Leo 2026-11-27 ("this hover preview is a bit shit"): a chat's card read as a big title, a spinner and a thumbnail
+    /// Leo 2026-11-27 ("this hover preview is a bit stuff"): a chat's card read as a big title, a spinner and a thumbnail
     /// too small to read. It now says what the chat is on in words: the running turn's prompt, else its last message.
     private func chatItem(turn: [String: Any]?, lastMessage: String?, state: String) throws -> TabItem {
         let started = UInt64(Date().addingTimeInterval(-60).timeIntervalSince1970 * 1000)

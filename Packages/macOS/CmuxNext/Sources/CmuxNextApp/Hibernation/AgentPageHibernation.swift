@@ -142,8 +142,8 @@ final class AgentPageHibernation: HiddenChatPagesHost {
         }
         pages.sync(changed) { !AgentTabKey(relaunchStorageKey: $0).machine.isEmpty || isRendering(drawnTab($0)) } // the cache keys renderers by tab id: a page whose id two machines share stays awake
     }
-    /// The tab that draws page `storageKey`: the Mac tab showing its Cloud chat in place (CloudFrontedChats; that chat's own tab is in no window and never draws, so its page froze for good, cmux#57188), else `own` (default its own id).
-    func drawnTab(_ storageKey: String, own: String? = nil) -> String { store().flatMap { tabs in tabs.frontedChats.isEmpty ? nil : tabs.frontedChats.mac(showing: tabs.resolvedKey(scopedKey(storageKey, in: tabs)))?.key } ?? own ?? AgentTabKey(relaunchStorageKey: storageKey).key }
+    /// The tab that draws page `storageKey`.
+    func drawnTab(_ storageKey: String, own: String? = nil) -> String { own ?? AgentTabKey(relaunchStorageKey: storageKey).key }
     func replan() { pages.replan() }
     func keepsPage(_ key: String, onScreen: Bool = true) -> HibernationPlanner.Exemption? { pages.keepsPage(key, onScreen: onScreen) }
     func keepsAwake(_ key: String, onScreen: Bool = true) -> HibernationPlanner.Exemption? { pages.keepsAwake(key, onScreen: onScreen) }
@@ -312,7 +312,7 @@ extension AgentPageHibernation: RendererPackingHost {
         let slot = tabs.launchImages.slot(scoped.key, machine: scoped.machine)
         let wake = await wakeState(page)
         if let kept = AgentPaneWakeState.keepReason(wake, hasHandshake: page.model.hasHandshake) { return kept }
-        guard let frame = await snapshot(page), await tabs.launchImages.hold(slot, frame.image, size: frame.size, appearance: frame.appearance) else { return "no frame" }
+        guard let frame = await snapshot(page), await tabs.launchImages.hold(slot, frame, of: page) else { return "no frame" }
         guard let stored = tabs.views.entries.first(where: { $0.value === page }).map({ tabs.resolvedKey($0.key) }), stillIdle() else {
             tabs.launchImages.drop(slot)
             return "in use"

@@ -239,6 +239,16 @@ pub(super) fn terminal_resume_command(
     Ok(json!({ "terminal_id": terminal_id, "command": command }))
 }
 
+/// `program-resume-records`: the OSC 7577 records of one terminal or all.
+pub(super) fn program_resume_records(
+    mux: &Arc<Mux>,
+    terminal_id: Option<String>,
+) -> anyhow::Result<Value> {
+    let records = mux.program_resume_records(terminal_id.as_deref())?;
+    let records: Vec<Value> = records.iter().map(|record| record.to_json()).collect();
+    Ok(json!({ "records": records }))
+}
+
 pub(super) fn set_terminal_keep(
     mux: &Arc<Mux>,
     surface: Option<SurfaceId>,

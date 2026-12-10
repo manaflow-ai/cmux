@@ -15,7 +15,7 @@ import Testing
 /// the host view's window, over the host view's rect, on each geometry post; ordered out while detached). The
 /// window is captured through ScreenCaptureKit's current-process content, the per-window capture a window share
 /// makes (no Screen Recording consent needed). Needs a display: run with `cmux-ci run --display`.
-@MainActor @Suite(.serialized, .closesItsWindows) struct CEFParkedPageCaptureTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct CEFParkedPageCaptureTests {
     nonisolated static let onScreen = ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"]
         .contains { ProcessInfo.processInfo.environment[$0] == "1" }
 

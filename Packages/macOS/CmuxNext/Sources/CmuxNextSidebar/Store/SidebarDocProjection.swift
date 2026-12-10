@@ -91,7 +91,11 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
     /// Each machine's nodes in order, by session id.
     public var machines: [String: [Node]]
     /// The item that places each workspace (any section).
-    public var items: [SidebarDocWorkspaceRef: String]
+    public var items: [SidebarDocWorkspaceRef: String] { didSet { placedBySession = Self.placedBySession(items) } }
+    /// The workspace ids `items` places, by session id: made with the projection (off the main thread where the
+    /// projection is), so a machine's sections read their own set instead of filtering every machine's items
+    /// (`SidebarDocSections.sections` ran once per machine, each over all items: 63-70 ms on Leo's NIGHTLY with 176 machines).
+    public private(set) var placedBySession: [String: Set<String>] = [:]
     /// The machine section of each session.
     public var machineSections: [String: String]
     /// The machine sections in the document's order (the workspace list's sections).
@@ -100,6 +104,9 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
     public var unplaced: [SidebarDocWorkspaceRef]
     /// The groups of Pinned and custom sections, in document order, with their members.
     public var bandGroups: [Group]
+    /// Each band section's top-level items and groups together, in document order, by document section id: where
+    /// its groups sit among its items (`SidebarBandRuns`). No entry: the section's items all come before its groups.
+    public var bandOrder: [String: [String]] = [:]
     /// The machine sections made remote groups (remote-groups-DESIGN.md slice 4), by document section id.
     public var hostGroups: Set<String> = []
     /// The items whose rows draw archived: archived, or under an archived group (archiving-DESIGN.md).
@@ -109,12 +116,19 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
     /// The group members pinned inside their group: a sorted group keeps them first.
     public var pinnedInGroup: Set<String> = []
 
+    static func placedBySession(_ items: [SidebarDocWorkspaceRef: String]) -> [String: Set<String>] {
+        var placed: [String: Set<String>] = [:]
+        for ref in items.keys { placed[ref.sessionID, default: []].insert(ref.workspaceID) }
+        return placed
+    }
+
     /// The layout item kind of a group placed in Pinned or a custom section.
     public static let groupKind = "group"
 
     /// The projection the mirror made in Rust (`SidebarMirror.project`), as the list's own models.
     init(wire: SidebarDocWire.Projection, revision: UInt64) {
         var sections: [LayoutSection] = []
+        var orders: [String: [String]] = [:]
         for projected in wire.sections {
             guard let record = projected.section?.record else {
                 // The workspace list stands for the machine sections: it shows the first one's alignment and spacing
@@ -135,10 +149,13 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
                 return item
             }
             sections.append(section)
+            if let order = projected.order, !order.isEmpty { orders[section.id.rawValue] = order }
         }
         layout = SidebarLayoutDocument(revision: revision, sections: sections)
+        bandOrder = orders
         machines = wire.machines.mapValues { $0.map(Self.node) }
         items = Dictionary(wire.items.map { ($0.ref, $0.item) }, uniquingKeysWith: { _, last in last })
+        placedBySession = Self.placedBySession(items)
         machineSections = wire.machineSections
         machineOrder = wire.machineOrder
         unplaced = wire.unplaced
@@ -225,6 +242,47 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
     public func docSection(machine session: String?) -> String? {
         session.flatMap { machineSections[$0] }
     }
+
+    /// Patches existing groups' `name`, `color`, and `icon` in place so a rename, recolor, or icon edit shows on the
+    /// input's turn and holds across intervening passes before the off-main reprojection lands.
+    mutating func applyGroupUpdates(_ updates: [String: (name: String, color: String?, icon: String?)]) -> Bool {
+        guard !updates.isEmpty else { return false }
+        var changed = false
+        func patch(_ group: inout Group) {
+            guard let update = updates[group.id] else { return }
+            if group.name != update.name { group.name = update.name; changed = true }
+            if group.color != update.color { group.color = update.color; changed = true }
+            if group.icon != update.icon { group.icon = update.icon; changed = true }
+        }
+        for (session, var nodes) in machines {
+            var sessionChanged = false
+            for i in nodes.indices {
+                if case .group(var group) = nodes[i] {
+                    let before = group
+                    patch(&group)
+                    if group != before {
+                        nodes[i] = .group(group)
+                        sessionChanged = true
+                    }
+                }
+            }
+            if sessionChanged { machines[session] = nodes }
+        }
+        for i in bandGroups.indices {
+            patch(&bandGroups[i])
+        }
+        for s in layout.sections.indices {
+            for i in layout.sections[s].items.indices {
+                let id = layout.sections[s].items[i].id.rawValue
+                if layout.sections[s].items[i].ref.kind == Self.groupKind,
+                   let update = updates[id], layout.sections[s].items[i].label != update.name {
+                    layout.sections[s].items[i].label = update.name
+                    changed = true
+                }
+            }
+        }
+        return changed
+    }
 }
 
 extension SidebarDocStore {
@@ -238,13 +296,40 @@ extension SidebarDocStore {
         // The mirror's shown document holds the pending changes (a rename, a new group, a Chief dragged in before its echo).
         // Of its pending adds, only a workspace, the Chief (with the groups it puts back) and a new group draw before
         // their echo.
-        guard var wire = projected(SidebarViewRequest(live: live)) else { return nil }
-        let drawn = shownRecords
-        let chief = Set(pendingChief.flatMap(\.add.ancestors).map(\.id) + [SidebarLayoutDocument.chiefItemID.rawValue])
-        wire.keep { drawn.items[$0] != nil || chief.contains($0) }
-        let projection = SidebarDocProjection(wire: wire, revision: records.revision)
+        guard isActive else { return nil }
+        mirror.count("project_main") // a projection the main thread made (a reshow, or a document that kept changing)
+        guard let projection = projectionJob(live: live)() else { return nil }
         projectionCache = SidebarDocProjectionCache(version: version, live: live, projection: projection)
         return projection
+    }
+
+    /// The projection over `live` of the document as it is now, as work that may run off the main actor: it holds
+    /// what it reads (the mirror, the records drawn, the Chief's pending adds), so its answer is the projection at
+    /// this `version`.
+    private func projectionJob(live: [SidebarDocWorkspaceRef]) -> @Sendable () -> SidebarDocProjection? {
+        mirror.count("project")
+        let (mirror, drawn, revision) = (mirror, shownRecords, records.revision)
+        let chief = Set(pendingChief.flatMap(\.add.ancestors).map(\.id) + [SidebarLayoutDocument.chiefItemID.rawValue])
+        return {
+            guard var wire = mirror.projection(SidebarViewRequest(live: live)) else { return nil }
+            wire.keep { drawn.items[$0] != nil || chief.contains($0) }
+            return SidebarDocProjection(wire: wire, revision: revision)
+        }
+    }
+
+    /// `show(live:connectedRemotes:)`, with the reducer's projection (one Rust call, its JSON and the models: 100 ms
+    /// on a long sidebar) made off the main actor (RFD 0226); the main actor only installs it. A document that
+    /// changed meanwhile makes it again; past `attempts` the main actor makes it (the document keeps changing).
+    public func showOffMain(live: [SidebarDocWorkspaceRef], connectedRemotes: Set<String> = [], attempts: Int = 3) async {
+        for _ in 0..<attempts {
+            guard isActive, projectionCache?.answers(version: version, live: live) != true else { break }
+            let (at, job) = (version, projectionJob(live: live))
+            let made = await Task.detached(priority: .userInitiated) { job() }.value
+            guard at == version, isActive else { continue }
+            if let made { projectionCache = SidebarDocProjectionCache(version: at, live: live, projection: made) }
+            break
+        }
+        show(live: live, connectedRemotes: connectedRemotes)
     }
 
     /// Rebuilds `shown` over `live` (the App's observation of the

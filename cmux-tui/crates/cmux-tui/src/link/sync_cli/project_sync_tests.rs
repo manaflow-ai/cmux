@@ -80,3 +80,62 @@ fn eta_reads_as_seconds_minutes_or_hours() {
         ("45s".into(), "2m".into(), "1h 2m".into())
     );
 }
+
+#[test]
+fn follow_flags_parse() {
+    let args = parse(&words("--socket /s --chat a --follow --every-ms 250")).unwrap();
+    assert!(args.follow);
+    assert_eq!(args.every, Some(Duration::from_millis(250)));
+    assert!(parse(&words("--follow --every-ms 0")).is_err());
+    assert!(parse(&words("--follow --every-ms soon")).is_err());
+}
+
+fn answered(chat: &str, held: u64) -> BTreeMap<String, Chat> {
+    let found = Chat { trees: vec![tree(&format!("chat-{chat}"), held)], unknown: Vec::new() };
+    BTreeMap::from([(chat.to_owned(), found)])
+}
+
+#[test]
+fn follow_prints_a_chat_only_when_its_answer_changed_and_ends_when_done() {
+    let chats = words("a");
+    let mut followed = Followed::default();
+    let (first, ended) = followed.beat(&chats, Some(&answered("a", 10)));
+    assert_eq!((first.len(), ended), (1, false));
+    let line: Value = serde_json::from_str(&first[0]).unwrap();
+    assert_eq!(
+        (line["chat"].as_str(), line["status"]["full"]["held_bytes"].as_u64()),
+        (Some("a"), Some(10))
+    );
+    let (same, ended) = followed.beat(&chats, Some(&answered("a", 10)));
+    assert_eq!((same.len(), ended), (0, false), "an unchanged answer prints nothing");
+    let (done, ended) = followed.beat(&chats, Some(&answered("a", 20)));
+    assert_eq!((done.len(), ended), (1, true), "every byte held ends the follow");
+}
+
+#[test]
+fn follow_says_unreachable_once_with_the_last_status_and_goes_on() {
+    let chats = words("a");
+    let mut followed = Followed::default();
+    followed.beat(&chats, Some(&answered("a", 10)));
+    let (gone, ended) = followed.beat(&chats, None);
+    assert!(!ended, "an unreachable machine never ends the follow");
+    let line: Value = serde_json::from_str(&gone[0]).unwrap();
+    assert_eq!(line["unreachable"], true);
+    assert_eq!(line["status"]["full"]["held_bytes"], 10, "the last status read stays");
+    assert_eq!(followed.beat(&chats, None).0.len(), 0, "said once per episode");
+    let (back, _) = followed.beat(&chats, Some(&answered("a", 10)));
+    assert_eq!(back.len(), 1, "back: the line without `unreachable` is printed again");
+    assert_eq!(serde_json::from_str::<Value>(&back[0]).unwrap().get("unreachable"), None);
+}
+
+#[test]
+fn follow_ends_for_a_chat_the_machine_cannot_say() {
+    let chats = words("a");
+    let mut followed = Followed::default();
+    let unknown = BTreeMap::from([("a".to_owned(), Chat::default())]);
+    let (lines, ended) = followed.beat(&chats, Some(&unknown));
+    assert_eq!((lines.len(), ended), (1, true));
+    let never_reached = Followed::default().beat(&chats, None);
+    assert_eq!(never_reached.1, false);
+    assert!(never_reached.0[0].contains("\"unreachable\":true"));
+}

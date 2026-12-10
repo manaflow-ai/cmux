@@ -24,9 +24,10 @@ extension GitHubConnections {
             "signInBackend": scopeIsSignedOut ? signInBackend.map(JSONValue.string) ?? .null : .null,
             "cliSignIn": .string(Self.cliSignIn),
             "cliSignInDetail": .string(Self.cliSignInDetail),
-            "connections": .array(currentConnections.map { row in
+            "connections": .array(visibleConnections.map { row in
                 ["id": row["id"] ?? .null,
                  "account": row["account"]?["name"] ?? "GitHub",
+                 "accountKey": row["account"]?["key"] ?? .null,
                  "status": .string(Self.status(row["status"]?.stringValue)),
                  "canDisconnect": .bool(canDisconnect(row)),
                  "canReconfigure": .bool(canReconfigure(row)),

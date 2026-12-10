@@ -65,6 +65,8 @@ impl DetailCopy {
             "fs.not_a_directory" => "That path is a file, not a folder.",
             "fs.io" => "The machine couldn't read or write the file.",
             "fs.revision_mismatch" => {
+                // retry-prompt-ok: reloading the file drops the person's unsaved edit (the mark
+                // CmuxToastDetailCopy.swift's twin carries)
                 "The file changed on the machine after it was opened. Reload it, then try again."
             }
             _ => return None,
@@ -134,6 +136,8 @@ pub const OSSTATUS_DOMAIN: &str = "NSOSStatusErrorDomain";
 pub const MACH_DOMAIN: &str = "NSMachErrorDomain";
 
 /// The line for an error with no words of its own.
+// retry-prompt-ok: plain text of an action the person ran; re-running it has its side effects (the
+// mark PlainErrorText.swift's twin carries)
 pub const GENERIC: &str = "Something went wrong. Try again.";
 
 pub struct PlainErrorText;
@@ -220,11 +224,18 @@ impl PlainErrorText {
 
     pub fn words_for(kind: PlainErrorKind) -> &'static str {
         use PlainErrorKind::*;
+        // Each prompt below carries the mark its Swift twin (PlainErrorText.swift) carries.
         match kind {
+            // retry-prompt-ok: plain text of an action the person ran; re-running it has its side
+            // effects
             Offline => "You're offline. Check your network, then try again.",
+            // retry-prompt-ok: plain text of an action the person ran, as above
             TimedOut => "The connection timed out. Check your network, then try again.",
+            // retry-prompt-ok: plain text of an action the person ran, as above
             Unreachable => "cmux couldn't reach the server. Check your network, then try again.",
+            // retry-prompt-ok: plain text of an action the person ran, as above
             SecureConnection => "cmux couldn't make a secure connection. Try again later.",
+            // retry-prompt-ok: the person frees disk space
             NoSpace => "The disk is full. Free some space, then try again.",
             ReadOnly => "The disk is read-only.",
             Permission => "cmux doesn't have permission to do that.",

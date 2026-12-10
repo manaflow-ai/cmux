@@ -158,6 +158,7 @@ impl TokenAnswer {
         let scopes = self.scopes();
         record.access_token = self.access_token;
         record.expires_at = now + self.expires_in.unwrap_or(3600).max(0);
+        record.issued_at = now;
         if let Some(refresh) = self.refresh_token.filter(|r| !r.is_empty()) {
             record.refresh_token = refresh;
         }

@@ -13,7 +13,9 @@
 # p95 and max, frame p95, blank frames and loading frames, with the median's 95% interval (a seeded bootstrap) and
 # min..max; and the p50/p95 of every older page of every repeat, pooled. Each run's log goes to OUT (default
 # $FAST_CHECKS_OUT).
+# bash32-parse: skip (cmux-ci test runs it on the fleet's Linux pool; declare -A)
 set -euo pipefail
+[ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "$0 needs bash 4 or later (macOS /bin/bash is 3.2): run it on the fleet, cmux-ci test -- bash $0, or with a newer bash" >&2; exit 2; }
 base="${1:?usage: transcript-scroll-up-ab.sh BASE [repeats] [SHA...]}"
 repeats="${2:-8}"
 shift 2 2>/dev/null || shift $#

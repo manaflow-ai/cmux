@@ -26,7 +26,7 @@ while [ $# -gt 0 ]; do
     *) pass+=("$1"); shift ;;
   esac
 done
-IFS=, read -r -a list <<<"$arms"
+IFS=, read -r -a list < <(printf '%s\n' "$arms")
 for a in "${list[@]}"; do
   case "$a" in default|utility|background) ;; *) echo "replay-qos-sweep.sh: --arms takes default, utility, background" >&2; exit 2 ;; esac
 done

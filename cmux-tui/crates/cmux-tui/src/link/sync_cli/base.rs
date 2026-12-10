@@ -173,6 +173,14 @@ fn read_kept(local: &Path, remote_root: &str) -> anyhow::Result<Option<Vec<u8>>>
     Revisions::open()?.read(&key(local, remote_root), &path_of(local, remote_root)?)
 }
 
+/// The base kept for `local` synced to `remote_root`: None when no push left one.
+pub(super) fn load(local: &Path, remote_root: &str) -> anyhow::Result<Option<Manifest>> {
+    let Some(kept) = read_kept(local, remote_root)? else { return Ok(None) };
+    let kept =
+        serde_json::from_slice(&kept).context("the kept sync record is not a sync record")?;
+    Ok(Some(kept))
+}
+
 /// Keeps `manifest` as the base of `local` synced to `remote_root`: a new revision, then the
 /// pair's head ([`cmux_sync::two_way::Store`]).
 pub(super) fn save(local: &Path, remote_root: &str, manifest: &Manifest) -> anyhow::Result<()> {
@@ -181,6 +189,53 @@ pub(super) fn save(local: &Path, remote_root: &str, manifest: &Manifest) -> anyh
     let id = sha256_hex(&bytes);
     let mut store = Revisions::open()?;
     store.put(&id, bytes);
+    store.set_head(&key(local, remote_root), &id);
+    match store.error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+/// Streams a sync base JSON directly to a temporary revision file (0600, `O_NOFOLLOW`), syncs it,
+/// renames it atomically to `<revisions>/<sha256>` returned by `write`, and updates `<pair>.head`.
+pub(super) fn save_streaming(
+    local: &Path,
+    remote_root: &str,
+    write: impl FnOnce(&mut dyn std::io::Write) -> anyhow::Result<String>,
+) -> anyhow::Result<()> {
+    use cmux_sync::two_way::Store as _;
+    let mut store = Revisions::open()?;
+    let rev_dir = store.dir.join("revisions");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&rev_dir)
+        .with_context(|| format!("cannot make {}", rev_dir.display()))?;
+    let part = rev_dir.join(format!(".{}.part", std::process::id()));
+    let _ = std::fs::remove_file(&part);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&part)
+        .with_context(|| format!("cannot write {}", part.display()))?;
+    let written = (|| -> anyhow::Result<String> {
+        let id = write(&mut file)?;
+        file.sync_all()?;
+        Ok(id)
+    })();
+    let id = match written {
+        Ok(id) => id,
+        Err(error) => {
+            drop(file);
+            let _ = std::fs::remove_file(&part);
+            return Err(error);
+        }
+    };
+    drop(file);
+    let dest = store.revision(&id);
+    std::fs::rename(&part, &dest).with_context(|| format!("cannot write {}", dest.display()))?;
     store.set_head(&key(local, remote_root), &id);
     match store.error {
         Some(error) => Err(error),

@@ -90,6 +90,8 @@ export type LoginFailure =
   | "unknown_session"
   | "unsupported"
   | "no_gateway"
+  | "device_auth_off"
+  | "denied"
   | "failed";
 
 /// Whether a sign-in failure's text says the machine's team has cmux's gateway (acpmux
@@ -143,7 +145,10 @@ export function autoSignIn(raw: unknown): { url: string; port: number } | undefi
   if (!url) return undefined;
   const redirects = new URL(url).searchParams.getAll("redirect_uri");
   if (redirects.length !== 1) return undefined;
-  const match = /^http:\/\/localhost:([1-9][0-9]{0,4})\/(?:callback|oauth2callback)$/.exec(redirects[0]!);
+  // Claude and Google: localhost; Codex (Sign in with ChatGPT): 127.0.0.1 and /auth/callback.
+  const match =
+    /^http:\/\/localhost:([1-9][0-9]{0,4})\/(?:callback|oauth2callback)$/.exec(redirects[0]!) ??
+    /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/auth\/callback$/.exec(redirects[0]!);
   const port = match ? Number(match[1]) : NaN;
   return port >= 1 && port <= 65535 ? { url, port } : undefined;
 }
@@ -161,6 +166,9 @@ export function loginFailure(error: unknown): LoginFailure {
     case "remote_refused":
     case "unknown_session":
     case "no_gateway":
+    // Codex's device flow: off for the ChatGPT account or workspace, or declined on its page.
+    case "device_auth_off":
+    case "denied":
       return reason;
     // The card's login is gone (acpmux restarted or it lapsed): start again.
     case "unknown_login":

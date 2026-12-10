@@ -227,6 +227,11 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
         retireIfEmpty(stack, in: window)
     }
 
+    public func refreshPointer(in window: NSWindow) {
+        guard let stack = stacks[ObjectIdentifier(window)] else { return }
+        PointerHover.refresh(in: stack.entries.lazy.compactMap(\.view.window).first)
+    }
+
     private func makeView(_ shown: CmuxToastShown, tuning: CmuxToastTuning, style: CmuxToastStyle) -> CmuxToastView {
         let view = CmuxToastView(toast: shown.toast, reduceTransparency: reduceTransparency, tuning: tuning, style: style)
         view.showsUndoKey = shown.showsUndoKey
@@ -340,6 +345,18 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
     func toastFrames(in window: NSWindow) -> [NSRect] {
         guard let stack = stacks[ObjectIdentifier(window)], stack.window === window else { return [] }
         return stack.entries.map { $0.view.convert($0.view.bounds, to: nil) }
+    }
+
+    /// The frames (window coordinates) of the toasts drawn over `window`, by any host (diagnostics: `debug.toast`).
+    /// They are under the overlay root, which is the panel's content view or, with in-tree pages, a view on the window.
+    public static func drawnToastFrames(in window: NSWindow) -> [NSRect] {
+        var found: [NSRect] = []
+        var pending: [NSView] = WindowOverlayHost.existingHost(for: window).map { [$0.panel.root] } ?? []
+        while let view = pending.popLast() {
+            // The overlay panel's coordinates are the window's own (WindowOverlayHost.layout), as are the root's on it.
+            if let toast = view as? CmuxToastView { found.append(toast.convert(toast.bounds, to: nil)) } else { pending.append(contentsOf: view.subviews) }
+        }
+        return found
     }
 
     /// Tells every view in `window` that reserves room for toasts where this host's toasts now

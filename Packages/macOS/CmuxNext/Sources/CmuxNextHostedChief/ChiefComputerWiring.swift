@@ -19,7 +19,7 @@ public protocol ChiefComputerHost: AnyObject, Sendable {
     var cloudPlanID: String? { get }
     /// Why the plan could not be read, while no plan is known; nil otherwise.
     var cloudPlanError: String? { get }
-    /// Reads the plan again (the Computer tab's Try Again).
+    /// Reads the plan again (the Computer tab does, on its own, while it could not be read).
     func retryCloudPlan()
     /// Whether the Cloud machine list (and its plan) has been read.
     var cloudMachinesListed: Bool { get }
@@ -230,10 +230,10 @@ public struct ChiefComputerWiring {
     }
 
     /// The control bar's computer: a Cloud Chief's own, else the Cloud machine a Chief of this Mac uses, else its own.
-    public static func followControl(_ popover: HomeChiefSettingsPopover, popup: HomeChiefComputerPopup?, host: any ChiefComputerHost, conversation: String) {
-        let machine = host.cloudChiefID(conversation) == nil ? popover.content.attachedMachine : nil
+    public static func followControl(_ popover: HomeChiefSettingsPopover?, popup: HomeChiefComputerPopup?, host: any ChiefComputerHost, conversation: String) {
+        let machine = host.cloudChiefID(conversation) == nil ? (popover?.content.attachedMachine ?? host.computerControl.attachedMachines[conversation]) : nil
         let agent = machine == nil ? computerKey(host, conversation) : nil
-        popover.profile.follow(agent: agent, machine: machine) { [weak host] in host?.chiefComputerControlSource(agent: $0, machine: $1) }
+        popover?.profile.follow(agent: agent, machine: machine) { [weak host] in host?.chiefComputerControlSource(agent: $0, machine: $1) }
         popup?.followControl(agent: agent, machine: machine) { [weak host] in host?.chiefComputerControlSource(agent: $0, machine: $1) }
     }
 

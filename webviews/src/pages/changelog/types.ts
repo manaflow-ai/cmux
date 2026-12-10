@@ -110,12 +110,6 @@ export interface ReleaseNotes {
   summary?: SummaryLine[];
 }
 
-/** `cmux.changelog.reel {build}`: the build's nightly reel, a video the page links (never in the
-    signed notes; the host reads the build's reel.json, ReleaseMediaStore.swift), else null. */
-export interface ReelResult {
-  url: string | null;
-}
-
 /** The page design (Debug Settings `whatsNew.design`, route `design=`): the What's New sheet is the
     default (2026-10-31, msg 19251, cmux-shots/whatsnew-variations); the Ledger (u5099) before it. */
 export type ChangelogDesign = "sheet" | "ledger" | "journal" | "rail" | "digest";

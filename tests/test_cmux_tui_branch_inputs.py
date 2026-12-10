@@ -29,6 +29,14 @@ from pathlib import Path
 
 import yaml
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
 SCRIPTS = ("cmux_tui_branch_inputs.py", "cmux_tui_tree_key.py", "cmux_tui_superseded_push.py")
@@ -37,6 +45,8 @@ ENV = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+# without_auto_maintenance: the test points GIT_CONFIG_GLOBAL at os.devnull itself.
+git_fixture_env.without_auto_maintenance(ENV)
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -54,7 +64,7 @@ class BranchInputsScriptTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.tmp = Path(tempfile.mkdtemp())
         upstream, seed = cls.tmp / "upstream.git", cls.tmp / "seed"
-        git(cls.tmp, "init", "--quiet", "--bare", "-b", "feat-cmux-next", str(upstream))
+        git_fixture_env.init_repo(upstream, "--bare", "-b", "feat-cmux-next", cwd=cls.tmp, env=ENV)
         git(upstream, "config", "uploadpack.allowFilter", "true")
         git(upstream, "config", "uploadpack.allowAnySHA1InWant", "true")
         cls.url = upstream.resolve().as_uri()
@@ -191,7 +201,12 @@ class BranchInputsWiringTest(unittest.TestCase):
         # test_branch_push_build_cancels_only_its_own_branch_older_build runs the gate on
         # refs/heads/feat-cmux-next-ios. #62923 exempted them and this test followed it;
         # the two tests then undid each other's fixes, so both now name the one design.
-        self.assertNotIn("refs/heads/feat-cmux-next-", gate["if"])
+        # #74686 names them once more, to keep them in the gate (`startsWith(github.ref,
+        # 'refs/heads/feat-cmux-next-') ||`) when an unasked branch push takes no runner;
+        # only an exemption is the regression.
+        self.assertNotIn("!startsWith(github.ref, 'refs/heads/feat-cmux-next-')", gate["if"])
+        self.assertNotIn("github.ref != 'refs/heads/feat-cmux-next-", gate["if"])
+        self.assertIn("startsWith(github.ref, 'refs/heads/feat-cmux-next-') ||", gate["if"])
         for ref in ("refs/heads/main", "refs/heads/feat-cmux-next", "refs/heads/nightly-next", "refs/heads/release-next"):
             self.assertIn(f"github.ref != '{ref}'", gate["if"])
         self.assertIn("!startsWith(github.ref, 'refs/heads/cmux-tui-pin-')", gate["if"])

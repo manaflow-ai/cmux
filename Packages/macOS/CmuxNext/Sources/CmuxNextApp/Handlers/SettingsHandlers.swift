@@ -5,6 +5,7 @@ import CmuxNextAppCore
 import CmuxNextAppTry
 import CmuxNextCompat
 import CmuxNextErrorJournal
+import CmuxNextFeedback
 import CmuxNextSettings
 import CmuxNextSettingsWindow
 import CmuxNextTerminal
@@ -39,7 +40,8 @@ enum SettingsHandlers {
         registry.bind("palette.toggleSetting", run: { invocation in try toggleSetting(invocation, context) })
         registry.bind("browser.defaultEngine.chromium", run: { _ in try setDefaultEngine(.chromium, context) })
         registry.bind("browser.defaultEngine.webkit", run: { _ in try setDefaultEngine(.webkit, context) })
-        registry.bind("sendFeedback", run: { _ in try context.open(StaticURL.feedback.url) })
+        // Send Feedback: composer (email, message, images/videos), posted to cmux.com's feedback route.
+        registry.bindEffect("sendFeedback", effect: SendFeedbackPresenter(window: { context.activeWindow?.window }, defaultEmail: { context.services.cloud.auth.user?.primaryEmail }).effect)
         registry.bind("help.showCrashLogs", run: { _ in context.services.crashRecovery.showCrashLogs() })
         // The menu bar menu's and the Help menu's community and support links (user 2026-10-27).
         let links: [(ActionID, StaticURL)] = [("help.troubleshooting", .support), ("help.discord", .discord), ("help.followOnX", .x), ("help.github", .github)]
@@ -47,7 +49,7 @@ enum SettingsHandlers {
         registry.bindEffect("help.revealLogs", effect: { _ in revealLogs(context) })
         registry.bindEffect("help.copyLogs", effect: { _ in copyLogs(context) })
         HangReportsHandlers.bind(into: registry, context: context)
-        registry.bind("help.documentation", run: { invocation in try context.open(documentationURL(topic: invocation["topic"]?.stringValue)) })
+        registry.bind("help.documentation", run: { invocation in try context.open(StaticURL.documentationURL(topic: invocation["topic"]?.stringValue)) })
         registry.bind("app.shareCmux", run: { [weak services = context.services] _ in services.map(ShareCmuxPresenter.present) })
         // The changelog page's provider exists from launch, so a What's New tab that the session
         // restores (or Reopen Closed brings back) shows its title and page (cx-warpr).
@@ -154,10 +156,9 @@ enum SettingsHandlers {
         let url = GhosttyRuntime.editableConfigPath().map { URL(fileURLWithPath: $0) }
             ?? base.appending(path: "ghostty/config")
         try createIfMissing(url, contents: "")
-        // With no window to open it in, the system open is the only way; a refusal by the editor
-        // already showed its reason, so it is not tried again.
-        guard let pane = context.services.windows.active?.focusedPane else { return try context.open(url) }
-        context.services.linkOpener.openFile(url, from: pane, asText: true)
+        // With no window to open it in (or a top page covering the panes), the system open is the only way.
+        guard let window = context.services.windows.active, window.shownTopPage == nil, let pane = window.focusedPane else { return try context.open(url) }
+        context.services.linkOpener.openFile(url, from: pane, asText: true, besideChat: true)
     }
 
     private static func openCreatingIfMissing(_ url: URL, contents: String, _ context: AppActionContext) throws {
@@ -214,15 +215,5 @@ enum SettingsHandlers {
                 logger.error("set browser.defaultEngine failed: \(String(describing: error), privacy: .public)")
             }
         }
-    }
-
-    static func documentationURL(topic: String?) -> URL {
-        var url = StaticURL.documentation.url
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_/"))
-        if let topic = topic?.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")), !topic.isEmpty,
-           topic.unicodeScalars.allSatisfy(allowed.contains) {
-            url.append(path: topic)
-        }
-        return url
     }
 }

@@ -338,6 +338,8 @@ def copy_as_b(src):
     subprocess.run(["ditto", src, dst], check=True)
     plist = os.path.join(dst, "Contents/Info.plist")
     subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Set :CFBundleIdentifier {BUNDLE_B}", plist], check=True)
+    if subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Set :CrProductDirName {BUNDLE_B}/Chromium", plist], capture_output=True).returncode != 0:
+        subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Add :CrProductDirName string {BUNDLE_B}/Chromium", plist], check=True)
     for key in ("CMUX_TAG", "CMUX_BUNDLE_ID", "CMUX_SOCKET_PATH"):
         subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Delete :LSEnvironment:{key}", plist], capture_output=True)
     signed = subprocess.run(["codesign", "--force", "--deep", "--sign", "-", dst], capture_output=True, text=True)

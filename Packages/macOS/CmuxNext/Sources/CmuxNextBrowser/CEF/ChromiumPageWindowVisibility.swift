@@ -69,13 +69,23 @@ nonisolated enum ChromiumPageWindowVisibility {
             return implementation(of: parentSel, in: window, as: ObjectQuery.self)?(window, parentSel)?.takeUnretainedValue()
         }
         let occlusion: @convention(block) (AnyObject) -> UInt = { window in
-            guard let parent = embeddingParent(window),
-                  let state = implementation(of: occlusionSel, in: parent, as: StateQuery.self) else { return ownOcclusion(window, occlusionSel) }
+            guard let parent = embeddingParent(window) else { return ownOcclusion(window, occlusionSel) }
+            if Thread.isMainThread, let parentWindow = parent as? NSWindow {
+                return MainActor.assumeIsolated { // main-proof: guarded by Thread.isMainThread above
+                    ChromiumParentVisibilityCache.occlusionState(of: parentWindow)
+                }
+            }
+            guard let state = implementation(of: occlusionSel, in: parent, as: StateQuery.self) else { return ownOcclusion(window, occlusionSel) }
             return state(parent, occlusionSel)
         }
         let space: @convention(block) (AnyObject) -> Bool = { window in
-            guard let parent = embeddingParent(window),
-                  let onSpace = implementation(of: spaceSel, in: parent, as: Query.self) else { return ownSpace(window, spaceSel) }
+            guard let parent = embeddingParent(window) else { return ownSpace(window, spaceSel) }
+            if Thread.isMainThread, let parentWindow = parent as? NSWindow {
+                return MainActor.assumeIsolated { // main-proof: guarded by Thread.isMainThread above
+                    ChromiumParentVisibilityCache.isOnActiveSpace(of: parentWindow)
+                }
+            }
+            guard let onSpace = implementation(of: spaceSel, in: parent, as: Query.self) else { return ownSpace(window, spaceSel) }
             return onSpace(parent, spaceSel)
         }
         class_replaceMethod(pageClass, occlusionSel, imp_implementationWithBlock(occlusion),
@@ -93,13 +103,37 @@ nonisolated enum ChromiumPageWindowVisibility {
 
     /// Posts an occlusion change for each embedded page window of `parent`, whose own occlusion changed: the page
     /// windows answer from it (``followParentWindow(_:)``), and Chromium reads a window's state only on that
-    /// window's own notification. Nothing for a page window's own flip.
+    /// window's own notification. Reads `parent`'s `occlusionState` and `isOnActiveSpace` once before notifying its
+    /// embedded children so the fan-out issues O(1) WindowServer queries. Nothing for a page window's own flip.
     /// ``ChromiumWindowGuard``, which watches every window's occlusion, reports each flip here.
     @MainActor static func parentOcclusionChanged(_ parent: NSWindow, post: ((NSWindow) -> Void)? = nil) {
         guard !isEmbeddedPage(parent) else { return }
-        for child in parent.childWindows ?? [] where isEmbeddedPage(child) {
+        let children = (parent.childWindows ?? []).filter { isEmbeddedPage($0) }
+        guard !children.isEmpty else {
+            invalidateCachedState(for: parent)
+            return
+        }
+        let entry = ChromiumParentVisibilityCache.entry(for: parent)
+        entry.occlusionState = parent.occlusionState.rawValue
+        entry.isOnActiveSpace = parent.isOnActiveSpace
+        for child in children {
             if let post { post(child) } else { postOcclusionChange(of: child) }
         }
+    }
+
+    /// Drops `parent`'s cached visibility entry immediately (for same-turn state changes and tests).
+    @MainActor static func invalidateCachedState(for parent: NSWindow) {
+        ChromiumParentVisibilityCache.invalidate(for: parent)
+    }
+
+    /// Whether `parent` currently holds a cached visibility entry (tests).
+    @MainActor static func hasCachedState(for parent: NSWindow) -> Bool {
+        ChromiumParentVisibilityCache.hasCachedState(for: parent)
+    }
+
+    /// The active end-of-turn invalidation observer attached to `parent`, when cached (tests).
+    @MainActor static func cachedObserver(for parent: NSWindow) -> CFRunLoopObserver? {
+        ChromiumParentVisibilityCache.observer(for: parent)
     }
 
     /// AppKit's own notice of `window`'s occlusion change, which Chromium's window delegate observes.

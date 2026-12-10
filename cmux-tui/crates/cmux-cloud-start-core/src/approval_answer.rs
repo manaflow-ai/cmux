@@ -14,6 +14,10 @@
 //! [`next_remembered`]: a team whose backend answered `approval.one_call_off` goes straight to the three calls for
 //! [`ONE_CALL_OFF_MS`], so each later approval skips the refused round trip (production has the flag off; about
 //! 200 ms per approval). A backend that answers the one call is never remembered: it keeps the one call.
+//!
+//! A step refused `owner.unreachable` or `mutation.indeterminate` is sent again (each is safe to resend) after a wait
+//! that doubles, until the deadline the app sends (`deadlineMs`, the create flow's patience): the call carries
+//! `afterMs`. An app built before that sends no deadline and cannot wait; it gets the resends its eight asks hold.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -37,6 +41,15 @@ pub struct Request {
     /// Every reply body so far, in order.
     #[serde(default)]
     pub steps: Vec<Value>,
+    /// How long this answer has taken so far: ms on the caller's own clock since its first ask.
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    /// The answer's deadline, in ms from its first ask: the deadline of the operation that needs the answer (for the
+    /// app's create flow, its patience `CloudAppOpRunner.timeout`, the time it gives the approved create afterwards).
+    /// A caller that sends it waits a resend's `afterMs` before the call, and a retryable refusal is sent again with
+    /// backoff until this deadline. None: an app built before it, which cannot wait ([`UNPACED_ASKS`]).
+    #[serde(default)]
+    pub deadline_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -56,10 +69,14 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "next", rename_all = "camelCase")]
 pub enum Next {
-    /// POST `body` to `path` (`v1/read`, `v1/ops`) as the person's session and send its reply body back.
+    /// POST `body` to `path` (`v1/read`, `v1/ops`) as the person's session and send its reply body back. `afterMs`:
+    /// wait this long before the call (a resend of a refused step); none, call at once.
+    #[serde(rename_all = "camelCase")]
     Call {
         path: String,
         body: Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        after_ms: Option<u64>,
     },
     Done {
         outcome: Outcome,
@@ -67,7 +84,7 @@ pub enum Next {
 }
 
 fn call(path: &str, body: Value) -> Next {
-    Next::Call { path: path.into(), body }
+    Next::Call { path: path.into(), body, after_ms: None }
 }
 
 fn done(outcome: Outcome) -> Next {
@@ -156,39 +173,80 @@ fn run_reply(value: &Value) -> Option<Value> {
 /// (an indeterminate mutation), and every step is safe to resend: the reads change nothing, and the one call and
 /// `feed.answer` carry the request's own idempotency key, so a resent answer replays the first one.
 const RETRYABLE: [&str; 2] = ["owner.unreachable", "mutation.indeterminate"];
-/// How many retryable refusals one answer resends, in all. With the longest path (the one call, approval.get, two
-/// feed.list, feed.answer) that is seven calls, inside the app's eight steps (`CloudApprovalAnswer.checkedApprove`).
-pub const STEP_RETRIES: usize = 2;
+/// The wait before an answer's first resend; each later one waits twice the one before, up to [`LONGEST_PAUSE_MS`].
+const FIRST_PAUSE_MS: u64 = 250;
+/// The longest wait between two resends, so a backend that comes back is asked again within it.
+const LONGEST_PAUSE_MS: u64 = 4_000;
+/// An app that sends no [`Request::deadline_ms`] (built before a resend could wait) asks this decider at most eight
+/// times per answer, sends every call at once, and fails `too_many_steps` past its eighth ask
+/// (`CloudApprovalAnswer.checkedApprove`). It has no deadline to spend, only those asks.
+const UNPACED_ASKS: usize = 8;
+/// The calls of the longest path: the one call, approval.get, the open feed.list, then feed.answer or the closed one.
+const LONGEST_PATH: usize = 4;
 
 fn retryable(reply: &Value) -> bool {
     refusal(reply).is_some_and(|code| RETRYABLE.contains(&code.as_str()))
 }
 
-/// `r` with its resent steps' refusals left out, so each step reads at its place; a last retryable refusal is left
-/// out too (the step is sent again) while the answer has resent fewer than [`STEP_RETRIES`]. A person's approval
+/// The wait before resend number `n` (from 1): [`FIRST_PAUSE_MS`], doubled each time, at most [`LONGEST_PAUSE_MS`].
+fn pause_ms(n: usize) -> u64 {
+    let doublings = u32::try_from(n.saturating_sub(1).min(16)).unwrap_or(16);
+    FIRST_PAUSE_MS.saturating_mul(2u64.saturating_pow(doublings)).min(LONGEST_PAUSE_MS)
+}
+
+/// The wait before the answer's `refused`-th resend, when the step is sent again (short fixed gates, rules 1-2: a
+/// refusal that is safe to resend costs only a wait, not a count of tries). With a deadline: while the time spent
+/// and the wait end inside it. The time spent is the caller's clock, and never less than the waits already asked,
+/// so a clock that stands still still ends. Without one (an app that cannot wait): while this resend, the rest of
+/// the longest path and the ask that reads the outcome fit in its [`UNPACED_ASKS`], so it ends on the refusal's own
+/// code, never `too_many_steps`.
+fn resend_after(r: &Request, refused: usize) -> Option<u64> {
+    let wait = pause_ms(refused);
+    let fits = match r.deadline_ms {
+        Some(deadline) => {
+            let asked = (1..refused).map(pause_ms).fold(0u64, u64::saturating_add);
+            r.elapsed_ms.max(asked).saturating_add(wait) < deadline
+        }
+        None => refused.saturating_add(LONGEST_PATH) < UNPACED_ASKS,
+    };
+    fits.then_some(wait)
+}
+
+/// `r` with its resent steps' refusals left out, so each step reads at its place, and the wait before the resend
+/// when its last retryable refusal is left out too (the step is sent again, [`resend_after`]). A person's approval
 /// answered "Approve this machine in your cmux feed, then try again. (owner.unreachable)" on one transient throw
 /// in cmux-api (2026-11-29), and a billed create the person had just approved failed.
-fn without_resent(r: &Request) -> std::borrow::Cow<'_, Request> {
+fn without_resent(r: &Request) -> (std::borrow::Cow<'_, Request>, Option<u64>) {
     let refused = r.steps.iter().filter(|s| retryable(s)).count();
     if refused == 0 {
-        return std::borrow::Cow::Borrowed(r);
+        return (std::borrow::Cow::Borrowed(r), None);
     }
-    let resend_last = r.steps.last().is_some_and(retryable) && refused <= STEP_RETRIES;
+    let resend = r.steps.last().is_some_and(retryable);
+    let after_ms = if resend { resend_after(r, refused) } else { None };
     let last = r.steps.len().saturating_sub(1);
     let steps = r
         .steps
         .iter()
         .enumerate()
-        .filter(|(i, s)| !(retryable(s) && (*i < last || resend_last)))
+        .filter(|(i, s)| !(retryable(s) && (*i < last || after_ms.is_some())))
         .map(|(_, s)| s.clone())
         .collect();
-    std::borrow::Cow::Owned(Request { steps, ..r.clone() })
+    (std::borrow::Cow::Owned(Request { steps, ..r.clone() }), after_ms)
 }
 
-/// The next call, or the outcome, after the replies in `r.steps`; a retryable refusal sends its step again
-/// ([`STEP_RETRIES`]).
+/// `next` with the wait its resend asks for: the call of a step sent again carries `after_ms`.
+fn paced(next: Next, after_ms: Option<u64>) -> Next {
+    match next {
+        Next::Call { path, body, .. } if after_ms.is_some() => Next::Call { path, body, after_ms },
+        next => next,
+    }
+}
+
+/// The next call, or the outcome, after the replies in `r.steps`; a retryable refusal sends its step again after a
+/// wait ([`resend_after`]).
 pub fn next(r: &Request) -> Next {
-    decide(&without_resent(r))
+    let (r, after_ms) = without_resent(r);
+    paced(decide(&r), after_ms)
 }
 
 fn decide(r: &Request) -> Next {
@@ -241,7 +299,12 @@ pub struct Memo {
 impl Memo {
     /// [`next`], skipping the one call for a team whose backend refused it within [`ONE_CALL_OFF_MS`] of `now_ms`.
     pub fn next(&mut self, r: &Request, now_ms: u64) -> Next {
-        let r = &*without_resent(r);
+        let (r, after_ms) = without_resent(r);
+        paced(self.remembered(&r, now_ms), after_ms)
+    }
+
+    /// The next call or outcome of `r`, its resent steps already left out.
+    fn remembered(&mut self, r: &Request, now_ms: u64) -> Next {
         if r.steps.is_empty() {
             // A new answer of this request decides its path again.
             self.three_calls.retain(|q| q != &r.request);

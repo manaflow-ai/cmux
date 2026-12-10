@@ -11,6 +11,9 @@
 use cmux_process::{Command, Stdio};
 use std::io::{Read, Write};
 
+/// Longest `credential get|store|erase` waits for the machine's own helpers.
+const HELPER_BOUND: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// The rewritten request, or `None` when it is not one of the proxy's github.com paths.
 pub fn map_request(input: &str) -> Option<String> {
     let mut path = None;
@@ -83,8 +86,22 @@ pub fn run(op: &str) -> u8 {
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(request.as_bytes());
         }
-        let out = child.wait_with_output().ok()?;
-        out.status.success().then(|| filter_answer(&String::from_utf8_lossy(&out.stdout)))
+        // Bounded: on a saturated machine the helper chain can stall; git would then wait
+        // on this process with no answer. Past the bound, kill it and fail fast.
+        match child.wait_timeout(HELPER_BOUND) {
+            Ok(Some(status)) if status.success() => {
+                let mut out = String::new();
+                child.stdout.take()?.read_to_string(&mut out).ok()?;
+                Some(filter_answer(&out))
+            }
+            Ok(Some(_)) | Err(_) => None,
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                eprintln!("git-cache: credential helper chain gave no answer in {HELPER_BOUND:?}; failing fast");
+                None
+            }
+        }
     });
     if verb == "fill" {
         let answer = if crate::switch::env_off() {

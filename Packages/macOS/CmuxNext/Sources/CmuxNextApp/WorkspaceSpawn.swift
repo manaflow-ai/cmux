@@ -55,7 +55,7 @@ struct WorkspaceSpawner {
         let use = daemon.connection == nil ? nil : daemon.store.reservedWorkspaceUse(plain: windowID != nil && spawn.isPlainNewTabPage && windows.services.agentTabs.showsWorkspaceAtOnce(on: daemon), home: windows.services.daemon.store)
         if let span = use?.span { BenchSpans.mark(span) }
         let key = spawn.key ?? use?.key ?? WorkspaceKey.generate(), daemon = daemon, services = windows.services, machine = MachineID(daemon.machineID)
-        let (row, rule) = spawn.placement(setting: NewWorkspacePlacements.rule(for: windowID, in: windows), opening: key.rawValue, in: windowID, tells: windows.registry.closeSelection) // one read of the rows; the rule hears of a person's create before the window can show it
+        let (row, rule) = spawn.placement(setting: NewWorkspacePlacements.rule(for: windowID, in: windows), opening: key.rawValue, in: windowID, tells: windows.registry.closeSelection, on: daemon.connection == nil ? nil : machine, rows: windowID.flatMap(windows.controller(for:))?.sidebar.model) // one read of the rows; the rule hears of a person's create before the window can show it, and a folded group over the current workspace opens
         if let windowID { windows.claimNew(workspaceID: key.rawValue, window: windowID, frame: frame) }
         guard daemon.connection != nil else { return { [windows] in throw windows.createFailed(key.rawValue, DaemonError.notConnected) } }
         // In its room from the press: in `default` until its pin's refetch, its window fell back to the space it left.
@@ -104,8 +104,9 @@ struct WorkspaceSpawner {
         // Claimed at the press (`start`): the intent's reconcile selects it in this window in this turn, and the window swaps to it in this turn's
         // frame, before its commit (not in the key's handler: SWITCH STALL 6, nor a hop later: SWITCH STALL 4); its slot is placed once the daemon has it.
         NewWorkspacePlacements.expect(key.rawValue, in: windowID, slot: spawn.slot, byDefault: rule, then: spawn.onListed, windows: windows)
+        let targetContentSize = windows.controller(for: windowID).flatMap { windowSinglePaneContentSize($0) }
         guard let shown = browser ?? services.agentTabs.showWorkspace(key, name: name, index: nil, cwd: cwd, token: spawn.inputToken, chat: spawn.firstChat,
-                                                                      session: spawn.firstSession.map { ($0, nil, false) }, on: daemon, repair: repair).map({ ShownWorkspaceCreate(confirm: $0.confirm, abandon: $0.abandon) }) else { return nil }
+                                                                      session: spawn.firstSession.map { ($0, nil, false) }, targetSize: targetContentSize, on: daemon, repair: repair).map({ ShownWorkspaceCreate(confirm: $0.confirm, abandon: $0.abandon) }) else { return nil }
         if let controller = windows.controller(for: windowID), controller.state.workspaceID == key.rawValue { MainRunLoopBlock.perform { [weak controller] in controller.map { $0.showWorkspace(requested: $0.state.workspaceID) } } }
         // The keys held since the press may go to its page's field once that reports ready.
         services.keyRouter.newTabInputCoordinator.flushAll()
@@ -168,11 +169,12 @@ struct WorkspaceSpawner {
         // A browser workspace: one request, and its window shows it once the tab is there (no terminal, no empty frame).
         if let tab = spawn.firstBrowser, daemon.supports(DaemonCapability.workspaceFirstTab.rawValue) { return try await FirstTabHold.creating(key.rawValue, windows: windows) { try await spawn.madeFirstBrowser(repair.createBrowserWorkspace(key, name: spawn.name, tab: tab, on: connection), on: connection) } ?? key.rawValue }
         let command = spawn.command, onFirstTerminal = spawn.onFirstTerminal
+        let targetSize = (windowID.flatMap { windows.controller(for: $0) } ?? windows.active).flatMap { windowSinglePaneTerminalSize($0) }
         return try await WorkspaceCreation.create(key, name: spawn.name, on: connection, repair: repair) { created in
             // Keyed (terminal id, mutation): a late start is waited for, never taken back (P0 2026-10-30).
             let started = try await connection.createTerminalWaitingForStart(CreateTerminalRequest(
                 workspace: .key(created), command: command, cwd: start.cwd,
-                terminalID: terminal, env: start.env, keep: start.keep, mutation: connection.mutation()))
+                size: targetSize, terminalID: terminal, env: start.env, keep: start.keep, mutation: connection.mutation()))
             try await onFirstTerminal?(connection, started)
             return created.rawValue
         }

@@ -64,10 +64,6 @@ export function notifyDisclosure(sessionId?: string, rows?: Iterable<string>): v
   for (const listener of Array.from(listeners)) listener();
 }
 
-/// The row a disclosure is drawn in, set by the transcript's row frame (useDisclosure.ts reads it
-/// through React context; this is for code outside React, the row a change is credited to).
-export type DisclosureRowRef = { sessionId?: string; rowId: string };
-
 /// A page-lifetime space of the store: open choices by key, kept while the page lives (a row scrolled
 /// out of the virtualized transcript and back keeps them). Map-like, so the old stores' callers keep
 /// their calls; every write notifies the store's listeners once.

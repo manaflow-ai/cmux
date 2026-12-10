@@ -18,6 +18,8 @@ use crate::SurfaceId;
 use crate::SurfaceKind;
 use crate::browser::BrowserPointerOwner;
 use crate::panic_free::JsonFields;
+use crate::server::feed_client_ops::MuxFeedClientOpsExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::sizing_policy::TerminalDetachActor;
 use crate::sizing_policy::TerminalSizingState;
 use crate::sizing_policy::detach_reason;
@@ -239,6 +241,10 @@ pub(super) fn complete_daemon_shutdown_after_ack(
         return false;
     }
     let restart = mux.control_clients().daemon_handoff_restart();
+    // A replacement that asked for the listener gets it before any client
+    // hears of the shutdown, so their reconnects reach it (`takeover.rs`).
+    #[cfg(unix)]
+    super::takeover::hand_listener(mux);
     let notice_for = |client: u64| {
         let negotiated =
             mux.control_clients().supports_capability(client, DAEMON_SHUTDOWN_RESTART_CAPABILITY);

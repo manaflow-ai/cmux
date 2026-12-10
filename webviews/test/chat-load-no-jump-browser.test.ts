@@ -55,6 +55,10 @@ await requireBrowserLane("chat-load-no-jump-browser.test.ts", async () => {
   /// Nothing in view changed this long after the chat's latest line showed: the load is over.
   const QUIET_MS = 2_500;
   const LIMIT_MS = 25_000;
+  /// A chat that starts at the view's top has its first row within this of it (thread top padding + inset).
+  const TOP_BAND_PX = 120;
+  /// Max time a held short open may stay out of sight here: one older read's round trip plus frames.
+  const HOLD_MAX_MS = 2_000;
 
   type Rec = { sessionId: string; seq: number; at: number; dir: string; kind: string; msg: Record<string, unknown> };
   type Chat = { id: string; title: string; events: Rec[]; latest: string };
@@ -241,7 +245,14 @@ await requireBrowserLane("chat-load-no-jump-browser.test.ts", async () => {
     await daemon?.stop(true);
   });
 
-  type Frame = { t: number; rows: { id: string; top: number }[]; scrollTop: number | null; marker: boolean };
+  type Frame = {
+    t: number;
+    rows: { id: string; top: number }[];
+    scrollTop: number | null;
+    marker: boolean;
+    /// True while a short cut chat waits out of sight for the older fill read (transcript/openHold.ts).
+    held: boolean;
+  };
   /// Runs in the page: records every painted frame that differs from the one before, until nothing in view
   /// changed for `quietMs` after `marker` first showed (or `limitMs`), into `window.__noJump`.
   const recorder = ({
@@ -268,12 +279,13 @@ await requireBrowserLane("chat-load-no-jump-browser.test.ts", async () => {
         const now = performance.now();
         const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
         const root = document.getElementById("root");
+        const held = scroller?.hasAttribute("data-open-hold") ?? false;
         const hidden = !root || getComputedStyle(root).opacity === "0" || root.style.opacity === "0";
         const view = scroller && !hidden ? scroller.getBoundingClientRect() : undefined;
         const rows: { id: string; top: number }[] = [];
         let marked = false;
         const fading = scroller?.getAnimations?.().some((animation) => animation.playState === "running") ?? false;
-        if (view && view.height > 0 && (fading || Number(getComputedStyle(scroller!).opacity) > 0))
+        if (!held && view && view.height > 0 && (fading || Number(getComputedStyle(scroller!).opacity) > 0))
           for (const row of Array.from(scroller!.querySelectorAll<HTMLElement>(rowSelector))) {
             const box = row.getBoundingClientRect();
             if (box.height <= 0 || box.bottom <= view.top || box.top >= view.bottom) continue;
@@ -282,8 +294,15 @@ await requireBrowserLane("chat-load-no-jump-browser.test.ts", async () => {
           }
         rows.sort((a, b) => a.top - b.top);
         if (marked) seen = true;
-        const frame: Frame = { t: now - started, rows, scrollTop: view ? scroller!.scrollTop : null, marker: marked };
+        const frame: Frame = {
+          t: now - started,
+          rows,
+          scrollTop: view ? scroller!.scrollTop : null,
+          marker: marked,
+          held,
+        };
         const signature = JSON.stringify([
+          frame.held,
           rows.map((row) => [row.id, Math.round(row.top)]),
           frame.scrollTop === null ? null : Math.round(frame.scrollTop),
         ]);
@@ -305,13 +324,20 @@ await requireBrowserLane("chat-load-no-jump-browser.test.ts", async () => {
     blank: number;
     reversals: number;
     firstAtLatest: boolean;
+    firstTop: number | undefined;
     frames: number;
     trace: string[];
   };
   /// From the first frame that shows a row (`from` for a switch: the frame after the one before it).
+  /// Held frames of a short cut chat (`data-open-hold`) wait for the fill read by design (at most `HOLD_MAX_MS`).
   const judge = (all: Frame[], from?: number): Judged => {
     const start = from ?? all.findIndex((frame) => frame.rows.length > 0);
-    const frames = start < 0 ? [] : all.slice(start);
+    const heldAt = all.findIndex((frame) => frame.held);
+    const released = heldAt < 0 ? undefined : all.slice(heldAt).find((frame) => !frame.held);
+    const heldMs = heldAt < 0 ? 0 : (released?.t ?? Number.POSITIVE_INFINITY) - all[heldAt]!.t;
+    expect(heldMs).toBeLessThan(HOLD_MAX_MS);
+    expect(all.some((frame) => frame.held && (frame.marker || frame.rows.length > 0))).toBe(false);
+    const frames = (start < 0 ? [] : all.slice(start)).filter((frame) => !(frame.held && frame.rows.length === 0));
     const shifts: string[] = [];
     let blank = 0;
     let reversals = 0;
@@ -338,7 +364,15 @@ await requireBrowserLane("chat-load-no-jump-browser.test.ts", async () => {
         (frame) =>
           `${frame.t.toFixed(0)}ms top=${frame.scrollTop?.toFixed(0)} rows=${frame.rows.length} first=${frame.rows[0] ? Math.round(frame.rows[0].top) : "-"} last=${frame.rows.at(-1) ? Math.round(frame.rows.at(-1)!.top) : "-"}`,
       );
-    return { shifts, blank, reversals, firstAtLatest: frames[0]?.marker ?? false, frames: frames.length, trace };
+    return {
+      shifts,
+      blank,
+      reversals,
+      firstAtLatest: frames[0]?.marker ?? false,
+      firstTop: frames[0]?.rows[0]?.top,
+      frames: frames.length,
+      trace,
+    };
   };
   const holds = (name: string, judged: Judged) => {
     console.log(
@@ -389,7 +423,9 @@ await requireBrowserLane("chat-load-no-jump-browser.test.ts", async () => {
       };
       for (const c of chats)
         test(`cold open, throttled: ${c.title} lands once and holds still`, async () => {
-          holds(`${engineName} cold ${c.title}`, await coldOpen(c));
+          const judged = await coldOpen(c);
+          holds(`${engineName} cold ${c.title}`, judged);
+          if (c !== LONG) expect(judged.firstTop).toBeLessThan(TOP_BAND_PX);
         });
       test("switching between chats over a throttled daemon lands each once and holds still", async () => {
         const tab = await browser!.newPage({ viewport: { width: 1000, height: 760 } });
@@ -412,7 +448,9 @@ await requireBrowserLane("chat-load-no-jump-browser.test.ts", async () => {
             const frames = (await tab.evaluate(
               () => (window as unknown as { __noJump: Promise<Frame[]> }).__noJump,
             )) as Frame[];
-            holds(`${engineName} switch to ${target.title}`, judge(frames, frames.length > 1 ? 1 : 0));
+            const judged = judge(frames, frames.length > 1 ? 1 : 0);
+            holds(`${engineName} switch to ${target.title}`, judged);
+            if (target !== LONG) expect(judged.firstTop).toBeLessThan(TOP_BAND_PX);
           }
         } finally {
           await tab.close();

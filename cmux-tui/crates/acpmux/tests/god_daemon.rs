@@ -532,6 +532,8 @@ struct Proxy {
 type Gate = tokio::sync::watch::Receiver<bool>;
 
 impl Proxy {
+    /// Only the Linux-only tests start an open proxy.
+    #[cfg(target_os = "linux")]
     async fn start(backend: u16) -> Self {
         Self::gated(backend, tokio::sync::watch::channel(true).1).await
     }
@@ -778,6 +780,20 @@ impl Daemon {
         profile: Option<&Path>,
         session: &str,
     ) -> (u64, u64, Value) {
+        // The run before this wrote a fixture of up to 1.2 GB and the daemon its journal; a
+        // runner's disk still flushing that makes every fsync of the stop and the new start wait
+        // (run 47244232091: shutdown 1473 ms, the startup marks between "owner return" and
+        // "carrier" 750 ms, all of it fsync-bound writes). The flush is not the daemon's restart,
+        // so it is done first and reported as `flushMs`.
+        // Only the home's own files are flushed: sync(2) flushes every file system on the host, and
+        // on a loaded fleet Mac it took minutes (`flushMs` 533,721) for files this test never wrote.
+        let flush = Instant::now();
+        for path in home_files(home).keys() {
+            if let Ok(file) = std::fs::File::open(path) {
+                let _ = file.sync_all();
+            }
+        }
+        let flush_ms = ms(flush);
         let started = Instant::now();
         self.stop();
         let shutdown_ms = ms(started);
@@ -815,8 +831,8 @@ impl Daemon {
         let status = rpc.call("_acpmux/status", json!({})).unwrap_or_default();
         let (phases, marks) = startup_axes(&status["gauges"]);
         let split = json!({
-            "shutdownMs": shutdown_ms, "startMs": start_ms, "initializeMs": initialized_ms,
-            "attachMs": attach_ms, "startupPhasesMs": phases, "marksMs": marks,
+            "flushMs": flush_ms, "shutdownMs": shutdown_ms, "startMs": start_ms,
+            "initializeMs": initialized_ms, "attachMs": attach_ms, "startupPhasesMs": phases, "marksMs": marks,
         });
         (total_ms, shutdown_ms, split)
     }
@@ -2265,6 +2281,9 @@ fn paired_rounds(
     let (mut sized, mut low) = (Rounds::default(), Rounds::default());
     for round in 0..rounds {
         let floor_asks = floor_params(floor, round);
+        // The order alternates: whichever side goes first sets the pace, and `&&` skips the
+        // second after a failed first. Clippy reads the two `&&`s as the same block.
+        #[allow(clippy::if_same_then_else, reason = "the two blocks call in opposite orders")]
         let ok = if round % 2 == 0 {
             low.take(&mut floor.rpc, method, round, &floor.prepared, floor_asks)
                 && sized.take(rpc, method, round, prepared, params(round))
@@ -2668,7 +2687,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
     };
     let (forward_us, _, forward_error) = paired_rounds(
         &mut rpc,
-        floor.as_deref_mut(),
+        floor,
         "_acpmux/events",
         rounds,
         &prepared,

@@ -50,6 +50,13 @@ AGGREGATE_MEMBERS = {"app-host-products.tar.gz"}
 PRODUCTS = {
     "app-host": ("app-host-products.tar.gz", "app-host-products"),
     "ios": ("ios-test-product.tar.gz", "ios-test-product"),
+    # nightly.yml's live code overlay (build-live-code-variant -> sign-live-code-variant): ~237 MB the single-stream
+    # download stalled on for 20 min, then failed after 5 retries (run 46576744096).
+    "live-code": ("overlay.tar.gz", "live-code"),
+}
+# Kinds whose ZIP holds more than one member: each member's name must match, and the count must be exact.
+MEMBER_SETS = {
+    "live-code": (re.compile(r"overlay\.tar\.gz|live-code-modules-[0-9a-f]{40}\.tar\.gz"), 2),
 }
 
 
@@ -262,6 +269,32 @@ def unpack_single_member(archive, destination, allowed=AGGREGATE_MEMBERS):
             raise TransportError("truncated archive")
 
 
+def unpack_members(archive, destination, pattern, count):
+    """Unpack exactly `count` regular members, each named by `pattern`, flat into destination."""
+    with zipfile.ZipFile(archive) as zipped:
+        entries = zipped.infolist()
+        names = [entry.filename for entry in entries]
+        if (len(entries) != count or len(set(names)) != count
+                or not all(pattern.fullmatch(name) for name in names)):
+            raise TransportError("unexpected artifact contents")
+        for entry in entries:
+            mode = entry.external_attr >> 16
+            if (entry.is_dir() or stat.S_IFMT(mode) not in (0, stat.S_IFREG)
+                    or entry.flag_bits & 1 or not 0 < entry.file_size <= MAX_BYTES):
+                raise TransportError("invalid archive entry")
+        destination.mkdir()
+        for entry in entries:
+            with zipped.open(entry) as source, (destination / entry.filename).open("wb") as output:
+                copied = 0
+                while block := source.read(4 * 1024 * 1024):
+                    copied += len(block)
+                    if copied > entry.file_size:
+                        raise TransportError("archive expansion exceeded declared size")
+                    output.write(block)
+            if copied != entry.file_size:
+                raise TransportError("truncated archive")
+
+
 def restore_aggregate(repository, artifact_id, run_id, expected_digest, destination, *,
                       token=None, metadata=artifact_metadata, fetch_zip=download_zip, product_kind="app-host"):
     """Restore one exact product kind; existing callers default to app-host."""
@@ -290,7 +323,10 @@ def restore_aggregate(repository, artifact_id, run_id, expected_digest, destinat
         transfer_seconds = time.monotonic() - started
         if zip_path.stat().st_size != size or sha256_file(zip_path) != expected:
             raise TransportError("provider ZIP digest mismatch")
-        unpack_single_member(zip_path, staging / "products", allowed={member})
+        if product_kind in MEMBER_SETS:
+            unpack_members(zip_path, staging / "products", *MEMBER_SETS[product_kind])
+        else:
+            unpack_single_member(zip_path, staging / "products", allowed={member})
         zip_path.unlink()
         if destination.exists():
             destination.rmdir()  # Only an empty placeholder; never merge into stale products.

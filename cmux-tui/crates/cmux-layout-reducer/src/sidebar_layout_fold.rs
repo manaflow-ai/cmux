@@ -147,6 +147,21 @@ impl IndexedLayout {
         self.index.splice(start, removed, &keys, self.layout.rows.iter().map(|r| &r.key));
     }
 
+    /// `resizeRow`: the row at `position` at `height`, every row after it moved by the difference. False (unchanged)
+    /// when no row is there.
+    pub fn resize_row(&mut self, position: usize, height: f64) -> bool {
+        let Some(row) = self.layout.rows.get_mut(position) else { return false };
+        let dy = height - row.height;
+        row.height = height;
+        if dy != 0.0 {
+            for later in self.layout.rows.iter_mut().skip(position + 1) {
+                later.y += dy;
+            }
+            self.layout.total_height += dy;
+        }
+        true
+    }
+
     fn row_at(&self, position: usize) -> Option<&Row> {
         self.layout.rows.get(position)
     }
@@ -230,12 +245,24 @@ pub fn fold(
     base: &Metrics,
     o: &Options,
 ) -> bool {
+    fold_spliced(l, group, collapsed, section, base, o).is_some()
+}
+
+/// [`fold`], answering what it changed; nil (unchanged) when the fold cannot be spliced.
+pub fn fold_spliced(
+    l: &mut IndexedLayout,
+    group: &Group,
+    collapsed: bool,
+    section: &Section,
+    base: &Metrics,
+    o: &Options,
+) -> Option<Spliced> {
     if !workspaces_only(o) || l.layout.gap_y.is_some() {
-        return false;
+        return None;
     }
-    let Some(header_index) = l.position(&Key::Group(group.id.clone())) else { return false };
+    let header_index = l.position(&Key::Group(group.id.clone()))?;
     if l.layout.pinned_chats_y.is_some() || l.layout.earlier_chats_y.is_some() {
-        return false;
+        return None;
     }
     let has_subgroups = section.nodes.iter().any(
         |n| matches!(n, Node::Group(child) if child.parent.as_deref() == Some(group.id.as_str())),
@@ -253,13 +280,13 @@ pub fn fold(
         || (o.row_limit != 0 && group.members().len() > o.row_limit + 1)
         || has_subgroups
     {
-        return false;
+        return None;
     }
     let m = base.resolved(o);
-    let Some(header) = l.row_at(header_index).cloned() else { return false };
+    let header = l.row_at(header_index).cloned()?;
     let section_id = section.id();
     if header.section != section_id {
-        return false;
+        return None;
     }
     // The group's block: its header and the member rows right after it.
     let mut end = header_index + 1;
@@ -285,11 +312,11 @@ pub fn fold(
         .collect();
     // The members changed too: a structural change.
     if members.len() != header.child_count {
-        return false;
+        return None;
     }
     // A group of one member named as the group draws that member's row in the header's place: laid out again.
     if sole_member(group, &members, false, o).is_some() {
-        return false;
+        return None;
     }
     let parent = header.sibling_index;
     let mut built: Vec<Row> = Vec::new();
@@ -308,31 +335,8 @@ pub fn fold(
             row.depth = member_depth;
             row
         };
-    if collapsed {
-        // The selected workspace, and one selected here before, stay visible members (`make`).
-        let kept: Vec<(usize, &Workspace)> = members
-            .iter()
-            .enumerate()
-            .filter_map(|(i, member)| match member {
-                Member::Workspace(ws) if o.shown_in_collapsed(&group.id, &ws.id) => {
-                    shown.iter().find(|w| w.id == ws.id).map(|w| (i, *w))
-                }
-                _ => None,
-            })
-            .collect();
-        for (n, (child_index, ws)) in kept.iter().enumerate() {
-            let row = member_row(
-                Key::Workspace(ws.id.clone()),
-                y,
-                ws.height,
-                *child_index,
-                n + 1 == kept.len(),
-                Content::base(ws),
-            );
-            y += row.height + m.row_spacing;
-            built.push(row);
-        }
-    } else {
+    // A collapsed group draws its header alone (`make`): no member row, the active workspace's neither.
+    if !collapsed {
         for (child_index, member) in members.iter().enumerate() {
             let last = child_index + 1 == members.len();
             let row = match member {
@@ -363,8 +367,18 @@ pub fn fold(
     if let Some(slot) = l.row_at_mut(header_index) {
         *slot = folded;
     }
-    l.replace_rows(header_index + 1..end, built, new_end - old_end);
-    true
+    let (inserted, dy) = (built.len(), new_end - old_end);
+    l.replace_rows(header_index + 1..end, built, dy);
+    let (at, removed) = (header_index + 1, end - (header_index + 1));
+    Some(Spliced {
+        at,
+        removed,
+        inserted,
+        dy,
+        renumbered: 0,
+        header: Some(header_index),
+        earlier: Vec::new(),
+    })
 }
 
 /// Where the list goes on after a group's block: one row spacing under its last row, open or folded.
@@ -405,208 +419,14 @@ pub fn excerpt(l: &IndexedLayout, keys: &[Key], id: &str) -> Layout {
 
 // MARK: - Insert and remove
 
-/// `SidebarRowInsertion`: a set that added a loose row (its section as the set left it, the row's node index).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Insertion {
-    pub section: Section,
-    pub node: usize,
-    #[serde(default)]
-    pub workspace: Option<Workspace>,
-}
-
-/// `SidebarRowRemoval`: a set that took a loose row out (its section after the removal, the row's node index).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Removal {
-    pub section: Section,
-    pub node: usize,
-    pub workspace: Workspace,
-}
-
-fn splices_loose(l: &IndexedLayout, o: &Options) -> bool {
-    workspaces_only(o)
-        && l.layout.gap_y.is_none()
-        && o.session_tree.is_none()
-        && o.row_limit == 0
-        && l.layout.pinned_chats_y.is_none()
-        && l.layout.earlier_chats_y.is_none()
-}
-
-/// `insertLoose`: `insertion`'s workspace row spliced in as `make` lays it out with the row added; the rows after it
-/// move down by its slot and the section's later rows count one more node before them. False (unchanged) when the
-/// row cannot be spliced. `pending`: later nodes a batch splices in after this one (no row has them yet).
-pub fn insert_loose(
-    l: &mut IndexedLayout,
-    insertion: &Insertion,
-    base: &Metrics,
-    o: &Options,
-    pending: &HashSet<usize>,
-) -> bool {
-    let section = &insertion.section;
-    let k = insertion.node;
-    let Some(ws) = &insertion.workspace else { return false };
-    if !splices_loose(l, o)
-        || o.excluded_workspaces.contains(&ws.id)
-        || section.machine().is_none()
-        || is_doc_section(section)
-        || folds(ws, o)
-        || l.position(&Key::Workspace(ws.id.clone())).is_some()
-    {
-        return false;
-    }
-    // Where `make` puts node k: right before the row of the node after it, or right after the row of the loose
-    // node before it, each its node's own top-level row drawn in node order.
-    let nodes = &section.nodes;
-    let section_id = section.id();
-    let mut after = k + 1;
-    while pending.contains(&after) {
-        after += 1;
-    }
-    let own_row = |node: &Node| {
-        if folds_node(node, o) {
-            return None;
-        }
-        let at = l.position(&row_key(node))?;
-        l.row_at(at).filter(|r| is_own_top_row(r, &section_id)).map(|r| (at, r))
-    };
-    let placed = if let Some((next, row)) = nodes.get(after).and_then(own_row) {
-        Some((next, row.y, row.sibling_index))
-    } else if let Some((previous, row)) =
-        k.checked_sub(1).and_then(|p| nodes.get(p)).filter(|n| is_loose(n)).and_then(own_row)
-    {
-        Some((previous + 1, max_y(row) + l.layout.row_spacing, row.sibling_index + 1))
-    } else {
-        None
-    };
-    let Some((at, y, sibling)) = placed else { return false };
-    let m = base.resolved(o);
-    if m.row_spacing != l.layout.row_spacing {
-        return false;
-    }
-    let mut row = Row::new(Key::Workspace(ws.id.clone()), y, ws.height, section_id.clone());
-    row.sibling_index = sibling;
-    row.content = Some(Content::base(ws));
-    let slot = ws.height + m.row_spacing;
-    l.replace_rows(at..at, vec![row], slot);
-    // The section's later rows: a top-level row's node index, and a member's group index, count the new node.
-    for later in l.layout.rows.iter_mut().skip(at + 1) {
-        if later.section != section_id {
-            break;
-        }
-        if !matches!(later.key, Key::DoneFold(_) | Key::ShowMore(_))
-            && later.parent_index.is_none()
-            && later.sibling_index >= sibling
-        {
-            later.sibling_index += 1;
-        }
-        if let Some(parent) = later.parent_index
-            && parent >= sibling
-        {
-            later.parent_index = Some(parent + 1);
-        }
-    }
-    // The section's header counts its nodes.
-    if let Some(header) = l.position(&Key::Section(section_id))
-        && let Some(row) = l.row_at_mut(header)
-    {
-        row.child_count += 1;
-    }
-    true
-}
-
-/// `removeLoose`: `removal`'s workspace row taken out as `make` lays out the sections without it; the rows after it
-/// move up by its slot and the section's later rows count one node fewer. False (unchanged) when it cannot be.
-pub fn remove_loose(l: &mut IndexedLayout, removal: &Removal, base: &Metrics, o: &Options) -> bool {
-    let section = &removal.section;
-    let ws = &removal.workspace;
-    let k = removal.node;
-    let section_id = section.id();
-    if !splices_loose(l, o)
-        || section.machine().is_none()
-        || is_doc_section(section)
-        || section.nodes.is_empty()
-        || folds(ws, o)
-    {
-        return false;
-    }
-    let Some(at) = l.position(&Key::Workspace(ws.id.clone())) else { return false };
-    let Some(row) = l.row_at(at).cloned() else { return false };
-    if !is_own_top_row(&row, &section_id)
-        || row.sibling_index != k
-        || base.resolved(o).row_spacing != l.layout.row_spacing
-    {
-        return false;
-    }
-    let spacing = l.layout.row_spacing;
-    // The row's slot is its height and the spacing to a row of its section beside it.
-    let slot = row.height + spacing;
-    let next_follows = l
-        .row_at(at + 1)
-        .is_some_and(|n| n.section == section_id && (n.y - (max_y(&row) + spacing)).abs() < 0.001);
-    let previous = at.checked_sub(1).and_then(|p| l.row_at(p));
-    let follows_previous = previous
-        .is_some_and(|p| p.section == section_id && (row.y - (max_y(p) + spacing)).abs() < 0.001);
-    // Another row of the section stays: a section left with only its header draws `make`'s empty placeholder.
-    let previous_is_header = previous.is_some_and(|p| p.key == Key::Section(section_id.clone()));
-    if !(next_follows || (follows_previous && !previous_is_header)) {
-        return false;
-    }
-    l.replace_rows(at..at + 1, Vec::new(), -slot);
-    for later in l.layout.rows.iter_mut().skip(at) {
-        if later.section != section_id {
-            break;
-        }
-        if !matches!(later.key, Key::DoneFold(_) | Key::ShowMore(_))
-            && later.parent_index.is_none()
-            && later.sibling_index > k
-        {
-            later.sibling_index -= 1;
-        }
-        if let Some(parent) = later.parent_index
-            && parent > k
-        {
-            later.parent_index = Some(parent - 1);
-        }
-    }
-    if let Some(header) = l.position(&Key::Section(section_id))
-        && let Some(row) = l.row_at_mut(header)
-    {
-        row.child_count = row.child_count.saturating_sub(1);
-    }
-    true
-}
-
-/// Whether `ws` is drawn behind a fold row (Done, Settled, Automatic, archived), out of node order.
-fn folds(ws: &Workspace, o: &Options) -> bool {
-    ws.archived || (o.folds_done && ws.done) || o.settles(ws) || o.automates(ws)
-}
-
-fn folds_node(node: &Node, o: &Options) -> bool {
-    match node {
-        Node::Workspace(ws) => folds(ws, o),
-        Node::Item(item) => item.archived,
-        Node::Group(_) => false,
-    }
-}
-
-fn is_loose(node: &Node) -> bool {
-    !matches!(node, Node::Group(_))
-}
-
-/// The row key `make` gives a node's own row.
-fn row_key(node: &Node) -> Key {
-    match node {
-        Node::Workspace(ws) => Key::Workspace(ws.id.clone()),
-        Node::Group(group) => Key::Group(group.id.clone()),
-        Node::Item(item) => Key::Item(item.id.clone()),
-    }
-}
-
-/// `row` is a top-level row of `section` drawn for its own node, not a member.
-fn is_own_top_row(row: &Row, section: &SectionId) -> bool {
-    row.section == *section && row.parent_index.is_none() && row.depth == 0 && !row.stands_for_group
-}
+// A loose row's insert and removal (`sidebar_layout_loose.rs`), a child module so it reads the layout's rows as the
+// fold does.
+#[path = "sidebar_layout_loose.rs"]
+mod loose;
+pub use loose::{
+    Insertion, Removal, Shell, Spliced, insert_loose, insert_loose_between, later_node,
+    remove_loose, remove_loose_from,
+};
 
 /// `isDocSection`.
 fn is_doc_section(section: &Section) -> bool {
@@ -1105,6 +925,9 @@ pub struct InsertRequest {
     pub options: Options,
     #[serde(default)]
     pub pending: HashSet<usize>,
+    /// Whether the session tree's keycaps are shown (`loose::splices_under_tree`).
+    #[serde(default)]
+    pub keycaps: Option<bool>,
 }
 
 /// `removeLoose`'s inputs.
@@ -1116,6 +939,8 @@ pub struct RemoveRequest {
     pub metrics: Metrics,
     #[serde(default)]
     pub options: Options,
+    #[serde(default)]
+    pub keycaps: Option<bool>,
 }
 
 /// `selectedRowKey`'s inputs.
@@ -1203,14 +1028,18 @@ pub fn respond(request: &Request) -> Reply {
         }
         Request::InsertLoose(r) => {
             let mut layout = IndexedLayout::new(r.layout.clone());
+            let (i, keycaps) = (&r.insertion, r.keycaps);
             let applied =
-                insert_loose(&mut layout, &r.insertion, &r.metrics, &r.options, &r.pending);
-            spliced(applied, layout)
+                loose::insert(&mut layout, i, &r.metrics, &r.options, &r.pending, keycaps);
+            spliced(applied.is_some(), layout)
         }
         Request::RemoveLoose(r) => {
             let mut layout = IndexedLayout::new(r.layout.clone());
-            let applied = remove_loose(&mut layout, &r.removal, &r.metrics, &r.options);
-            spliced(applied, layout)
+            let shell = Shell::of(&r.removal.section);
+            let (k, ws) = (r.removal.node, &r.removal.workspace);
+            let applied =
+                remove_loose_from(&mut layout, &shell, k, ws, &r.metrics, &r.options, r.keycaps);
+            spliced(applied.is_some(), layout)
         }
         Request::SelectedRowKey(r) => {
             let layout = IndexedLayout::new(r.layout.clone());

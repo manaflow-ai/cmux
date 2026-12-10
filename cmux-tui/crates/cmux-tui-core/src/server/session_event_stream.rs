@@ -52,6 +52,9 @@ pub(super) struct SessionEventStreamStart {
     /// What this stream sent of its terminals; at the start, what the
     /// replayed batches of a resume carry.
     sent: SentTerminals,
+    /// What a remote device's stream leaves out of each item: an incognito
+    /// workspace's rows, judged again at each item (`incognito_remote.rs`).
+    incognito: super::incognito_remote::StreamFilter,
 }
 
 /// A stream cursor: the registry `generation` and `revision` and, for a
@@ -314,6 +317,7 @@ pub(super) fn prepare_session_event_stream(
             live_sequence,
             live_cursor,
             sent,
+            incognito: super::incognito_remote::StreamFilter::start(mux, client),
         },
     ))
 }
@@ -358,7 +362,8 @@ pub(super) fn run_session_event_stream(
     writer: &MessageWriter,
     mut stream: SessionEventStreamStart,
 ) {
-    for (cursor, item) in stream.initial_items.drain(..) {
+    for (cursor, mut item) in stream.initial_items.drain(..) {
+        stream.incognito.prune(mux, &mut item);
         if stream.canceled.load(Ordering::Acquire)
             || !send_resource_stream_item(
                 writer,
@@ -577,7 +582,7 @@ fn send_committed(
             let cursor = stream.cursor(mux, &page.generation, batch.revision, stream.live_sequence);
             let revision = batch.revision;
             note_committed_terminals(&batch.changes, &mut stream.sent, false);
-            let item = match delta_item(mux, client, &page.generation, &cursor, batch) {
+            let mut item = match delta_item(mux, client, &page.generation, &cursor, batch) {
                 Ok(item) => item,
                 Err(error) => {
                     eprintln!("cmux-tui: session.events: placement restatement failed: {error:#}");
@@ -585,6 +590,7 @@ fn send_committed(
                     return Sent::Ended;
                 }
             };
+            stream.incognito.prune(mux, &mut item);
             let _ =
                 writer.update_stream_overflow(&stream.outbound, &gap(stream, Some(cursor.clone())));
             if stream.canceled.load(Ordering::Acquire)
@@ -673,7 +679,7 @@ fn send_live_terminal(
         mark.unwrap_or(stream.live_sequence),
     );
     let revision = stream.last_revision.to_string();
-    let item = json!({
+    let mut item = json!({
         "kind":"delta",
         "cursor":cursor,
         "previous_revision":revision,
@@ -682,6 +688,7 @@ fn send_live_terminal(
             "kind":"upsert", "sequence":0, "resource":"terminal", "id":terminal, "value":value,
         }],
     });
+    stream.incognito.prune(mux, &mut item);
     if stream.canceled.load(Ordering::Acquire)
         || !send_resource_stream_item(
             writer,

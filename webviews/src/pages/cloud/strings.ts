@@ -35,6 +35,11 @@ export const L = {
   envSecretValue: "environment.secretValue",
   envAdd: "environment.add",
   envRemove: "environment.remove",
+  envKey: "environment.key",
+  envImportDotenv: "environment.importDotenv",
+  envPasteHint: "environment.pasteHint",
+  envLooksSecret: "environment.looksSecret",
+  envMoveToSecrets: "environment.moveToSecrets",
   envClose: "environment.close",
   envScriptTooLarge: "environment.scriptTooLarge",
   envInvalidNames: "environment.invalidNames",
@@ -327,6 +332,7 @@ export const L = {
   poolResets: "pool.resets",
   poolNear: "pool.near",
   poolNearBody: "pool.nearBody",
+  poolNearUpgradeBody: "pool.nearUpgradeBody",
   poolPaused: "pool.paused",
   poolPausedBody: "pool.pausedBody",
   poolOverage: "pool.overage",
@@ -335,6 +341,11 @@ export const L = {
   poolLimitBuys: "pool.limitBuys",
   poolLimitInvalid: "pool.limitInvalid",
   poolLimitAdminOnly: "pool.limitAdminOnly",
+  poolOverageMaxOnly: "pool.overageMaxOnly",
+  poolPausedUpgradeBody: "pool.pausedUpgradeBody",
+  poolWeekUsedTitle: "pool.weekUsedTitle",
+  poolWeekUsed: "pool.weekUsed",
+  poolWeekUsedNoDate: "pool.weekUsedNoDate",
 } as const;
 
 export type StringKey = (typeof L)[keyof typeof L];

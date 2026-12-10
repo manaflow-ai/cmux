@@ -27,12 +27,6 @@ export const SLOT_LOOKS: readonly SlotLook[] = ["claude", "codex"];
 /// What the slot draws: a glyph, or `none` (no button: Claude's look with nothing to send).
 export type SlotDrawn = SlotGlyph | "none";
 export const SLOT_DRAWN: readonly SlotDrawn[] = ["none", ...SLOT_GLYPHS];
-
-/// The motions. `crossfade` draws the old glyph leaving as the new one arrives, in the arm of
-/// experiment send-stop-morph (scale by default); `path` bends one stroke into the other; `enter`
-/// draws the new glyph arriving with nothing leaving; `unpop` is the un-pop's (the sibling
-/// composer-unpop lane's keyframes, `[data-send-unpop]`); `none` and `instant` draw nothing.
-export type SlotMorph = "crossfade" | "path" | "enter" | "unpop" | "none" | "instant";
 export type SlotEase = "ease-out";
 
 export type SlotTransition =

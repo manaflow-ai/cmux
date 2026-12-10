@@ -112,7 +112,9 @@ type Control = {
 // transparent at rest so a tray does not repeat a lit Stop on every line; subagent-stop-hover.test.tsx
 // pins that contract. It is the settled exception in the chat-transcript action rules, not a blink
 // in the fade-enabled message and tool controls covered here.
-const IMMEDIATE_REVEALS = new Set(["cv-subagent__stop", "cv-user__actions"]);
+// The crown tray's Stop slot (crownHat.css) is that same Stop, swapped with the run indicator on
+// the crown's own fade so the two never show at once.
+const IMMEDIATE_REVEALS = new Set(["cv-subagent__stop", "acpmux-crown__stop-wrap", "cv-user__actions"]);
 
 /// A list row's own hover parts: shown at once, gone on the quick step (conversation.css HOVER
 /// FOLLOWS THE POINTER), never on the message dwell.

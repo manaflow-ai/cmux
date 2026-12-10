@@ -1,7 +1,7 @@
 import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextAgentPane
-import CmuxNextChiefPetWiring
+import CmuxNextAppCore
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
@@ -74,7 +74,7 @@ extension AgentTabStore {
         // then made a plain chat: it becomes the page now, unless it already has a session.
         if let view = views[scoped], let page = newTabPages[scoped]?.page {
             view.becomeNewTab(page)
-            if view.model.newTab == nil { newTabPages[scoped] = nil }
+            if view.model.newTab == nil { newTabPages[scoped] = nil; newTabOmnibars.release(scoped) }
         }
         track(key, in: daemon.store, machine: daemon.machineID)
         return response.surface
@@ -114,16 +114,9 @@ extension AgentTabStore {
     /// The agent tabs' view store of `services`, wired to every machine's tree and daemon.
     static func wired(to services: AppServices) -> AgentTabStore {
         let tabs = AgentTabStore(build: services.environment.build, registry: services.registry, environment: services.agentPaneEnvironment ?? ProcessInfo.processInfo.environment, showcase: services.environment.showcase,
-                                 linkScheme: services.linkScheme, settings: services.settings, paneShared: AgentPaneShared(openPanel: services.openPanel, eventSources: services.personInput.sources, apps: services.apps.client, actAsMe: services.personInput.actAsMe, flickerLog: AgentPageFlickerLog.forAppRun(), focusLoss: { [weak focusLog = services.focusLog] window, detail in focusLog?.pageInputBlurred(window: window, detail: detail) }, hostMarks: services.personInput.hostMarks, computerUseState: { [weak services] in services.map { let setup = $0.onboarding.computerUseSetup; return AgentPaneComputerUseState(phase: (setup.rechecking ? .starting : setup.phase).rawValue, granted: setup.permissions.accessibility && setup.permissions.screenRecording) } }, projectPalette: { [weak services] in services?.palette }),
+                                 linkScheme: services.linkScheme, settings: services.settings, paneShared: AgentPaneShared(openPanel: services.openPanel, eventSources: services.personInput.sources, apps: services.apps.client, actAsMe: services.personInput.actAsMe, flickerLog: AgentPageFlickerLog.forAppRun(), focusLoss: { [weak focusLog = services.focusLog] window, detail in focusLog?.pageInputBlurred(window: window, detail: detail) }, hostMarks: services.personInput.hostMarks, computerUseState: { [weak services] in services.map { let setup = $0.onboarding.computerUseSetup; return AgentPaneComputerUseState(phase: (setup.rechecking ? .starting : setup.phase).rawValue, granted: setup.permissions.accessibility && setup.permissions.screenRecording) } }, projectPalette: { [weak services] in services?.palette }, viewerAnnotations: ViewerAnnotationRelay(chat: { [weak services] owner in services.flatMap { ChatQuoteDelivery.chat(for: owner, services: $0) } }, fallback: { [weak services] annotation in services.map { ChatQuoteDelivery(services: $0).deliver(annotation: annotation) } ?? false })),
                                  attentionTabs: services.attentionTabs,
-                                 daemons: services.acpmuxDaemons, updates: services.daemonUpdates, peerApprover: services.peerApprover)
-        CloudFrontedChats.wire(tabs, services: services); tabs.onRemoteChatStarted = { [weak services] host, session, cwd, harness in // the Cloud chats Mac tabs show in place first (cmux#47677)
-            guard let services else { return }
-            // A moved chat's cards, and with `cloud.addFolderLive` every Cloud chat's (CloudAccessAsks).
-            let moved = services.cloud.movedChats.started(host: host, session: session, remoteChat: cwd, harness: harness)
-            guard moved || CloudUploads.addFolderIsOn(services) else { return }
-            services.cloud.accessAsks.start(services: services)
-        }
+                                 daemons: services.acpmuxDaemons, updates: services.daemonUpdates, peerApprover: services.peerApprover, secondCopy: services.environment.secondCopy)
         tabs.cloudRepositoryLocal = { [weak services] in
             guard let services else { throw DaemonError.notConnected }
             return try await services.daemon.cloudRepositoryLocal()
@@ -132,46 +125,12 @@ extension AgentTabStore {
             guard let services else { return AgentPaneReply.failure(code: "unavailable", message: "unavailable") }
             return await services.imessage.respond(action, view: view)
         }
-        // Where the chat runs and its move's progress, for the header's `place` (``CloudPlaceFlows``).
-        // The session as every other reader takes it (the record's, else the one its page bound), and only for a chat
-        // the place actions move: the same rule as ``AppServices/placeChats()``, so an SSH chat or a chat started in Cloud
-        // gets no control that would answer success and move nothing.
-        tabs.placeState = { [weak services, weak tabs] tab in
-            guard let services, let tabs, let found = tabs.record(for: tab), let session = found.record.session ?? tabs.sessions[tab],
-                  let daemon = services.machines.daemons.first(where: { $0.store === found.store }),
-                  services.placeEligible(found.record, session: session, on: daemon) else { return nil }
-            // Rust's blocked, slots-full and Keep Running state (``CloudPlaceFlows/controlFacts(signedIn:restoring:planId:chats:)``), off
-            // unless the person turns it on (`defaults write … cmux.hybrid.blockedStates -bool YES`). Unset, `place` is what it was.
-            let planId = services.cloud.isSignedIn ? tabs.cloudMachines.planReads.kept(account: services.cloud.account)?.id : nil
-            let control = UserDefaults.standard.bool(forKey: "cmux.hybrid.blockedStates") ? services.cloud.place.controlFacts(signedIn: services.cloud.isSignedIn, restoring: services.cloud.auth.isRestoring, planId: planId) { services.placeChats() } : nil
-            return services.cloud.place.placeJSON(session: session, onCloud: found.record.host.hasPrefix(MachineRegistry.registryHostPrefix), cloudName: found.record.hostName,
-                                                  control: control, starts: services.cloud.tuiState, machine: daemon.isLocal ? nil : daemon.machineID, modes: services.settings?.snapshot.placeModes)
-        }
-        tabs.evacuateState = { [weak services] in services?.cloud.placeDriver?.evacuateJSON() }
-        // Move to…: every Cloud machine of the account but the one the chat runs on, and this Mac for a
-        // chat a move took from here (``CloudMoveTargets``). Each goes through the Cloud move actions:
-        // this Mac's chat Move to Cloud on the machine named, a machine's chat Move to Another Machine
-        // (``CloudBringBack``, machine to machine), and back here Bring Back Local.
-        tabs.machineTargets = { [weak services, weak tabs] tab in
-            guard let services, let tabs else { return [] }
-            return CloudMoveTargets.targets(record: tabs.record(for: tab)?.record, machine: tab.machine, services: services)
-        }
-        tabs.moveAgentToMachine = { [weak tabs] tab, machine in
-            guard let tabs, let registry = tabs.actionRegistry else { return false }
-            let local = machine == AgentPaneMoveTarget.localID
-            let invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: tab.key),
-                                               arguments: local ? [:] : ["machine": .string(machine)], origin: .user).onMachine(tab.machine)
-            let onCloud = tabs.record(for: tab)?.record.host.hasPrefix(MachineRegistry.registryHostPrefix) == true
-            let action = local ? CloudBringBack.action : onCloud ? CloudBringBack.toMachine : CloudMove.action
-            return registry.perform(action, invocation: invocation)
-        }
         tabs.launchImages = services.launchImages; services.launchImages.localMachine = { [weak services] in services?.daemon.machineID }; services.launchImages.pictures = AgentLaunchPictures { [weak services, weak tabs] in if let services, let tabs { await AgentQuitFiles.saveImages(tabs) { AgentQuitFiles.isIncognito($0, in: services) } } }
-        tabs.agentAvatars = AgentAvatars(uploads: services.chiefAvatarUploads, openPanel: services.openPanel)
+        tabs.agentAvatars = AgentAvatars(uploads: services.avatarUploads, openPanel: services.openPanel)
         tabs.chiefFace = { [weak services, weak tabs] chief in
             guard let services, let avatars = tabs?.agentAvatars else { return [:] }
             return await services.home.agentPageFace(of: chief, avatars: avatars)
         }
-        tabs.mini = services.chiefPetMini
         let state = services.environment.sidebarSnapshotFile?.url.deletingLastPathComponent()
         tabs.unsentDrafts = AgentUnsentDrafts(directory: state, files: services.agentPaneStateFiles) { [weak services] in services?.daemon.machineID }
         tabs.unsentDrafts.windowOfTab = { [weak services, weak tabs] key, machine in
@@ -180,14 +139,8 @@ extension AgentTabStore {
             return services.windows.windowID(ofWorkspace: workspace.id)
         }
         tabs.pageChats.environments = state.map { SavedEnvironments(url: $0.appending(path: "environments.json")) }
-        // The environment picker's Cloud machines: the account's, with Open and Resume (`cloudMachine.*`).
+        // The environment picker's Cloud account/team/plan state (`cloudMachine.*`).
         tabs.cloudMachines.wire(services)
-        services.cloud.portChanged = { [weak tabs] change in
-            guard let tabs, change.isBrowserPreview else { return }
-            for (key, view) in tabs.views where tabs.remoteMachineID(of: key.key, machine: key.machine) == change.machineID {
-                view.cloudPreviewPortOpened(port: change.port, process: change.process, machineID: change.machineID, state: change.state.rawValue, known: change.known)
-            }
-        }
         tabs.remoteControl = services.iphone.remoteControl
         // The composer strip's machine dot: the sidebar header's same link state; using a machine
         // that is down runs its header's Reconnect, as `.page`: never a takeover (HQ #4877 G5).
@@ -201,9 +154,7 @@ extension AgentTabStore {
         tabs.machineLink.use = { [weak services] machine in
             services.map { SidebarBridge.paneUse(machine, in: $0.machines) } ?? .stuck
         }
-        tabs.machineLink.reconnect = { [weak tabs] machine in
-            _ = tabs?.actionRegistry?.perform("machine.reconnect", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: machine), origin: .page))
-        }
+        tabs.machineLink.reconnect = { [weak tabs] machine in _ = tabs?.actionRegistry?.perform("machine.reconnect", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: machine), origin: .page)) }
         // The composer chips and shell commands chat pages held at the last quit (every relaunch's quit).
         tabs.relaunchWake = services.relaunchWake
         // The Chief home's acpmux: the Chief host's subagent tabs attach there.
@@ -229,6 +180,10 @@ extension AgentTabStore {
             guard let services, let (tab, _) = services.locateTab(key.key, onMachine: key.machine) else { return false }
             return TerminalChatHandler.offersToggle(on: tab, services: services)
         }
+        tabs.terminalRunsChat = { [weak services] key in
+            guard let services, let (tab, _) = services.locateTab(key.key, onMachine: key.machine) else { return false }
+            return TerminalChatHandler.runsInTerminal(tab, services: services)
+        }
         // This Mac's stable install id (the Cloud device id): only this host attaches to its acpmux.
         tabs.blankChatHandler = { [weak services, weak tabs] key in
             guard let services, let (tab, pane) = services.locateTab(key.key, onMachine: key.machine), let controller = services.paneController(for: pane) else { return nil }
@@ -247,13 +202,15 @@ extension AgentTabStore {
             // Without the palette's actions: they fill in after the page shows (``NewTabPage/fillPaletteActions(_:)``).
             var page = NewTabPage.page(services, selected: tab, paletteActions: false)
             page.cwd = cwd ?? page.cwd
+            let pageCwd = tab == nil ? NewTerminalFolderPolicy.localPageFolder(page.cwd) : page.cwd
             NewTabPage.fillPaletteActions(services)
             // Keys typed since Cmd-N wait for this page's field (NewTabInputCoordinator, cx-kql5h);
             // the token comes per workspace (``firstPage(cwd:token:)``).
             let input = services.keyRouter.newTabInputCoordinator
-            var handler = NewTabPage.handler(services, cwd: cwd) { [weak services] key, request in
+            var handler = NewTabPage.handler(services, cwd: pageCwd) { [weak services] key, request in
                 guard let services, let (tab, pane) = services.locateTab(key, onMachine: beside?.machine ?? services.machines.local.machineID), let controller = services.paneController(for: pane) else { return }
-                NewTabPage.replace(key, with: request, cwd: request.cwd ?? tab.cwd, in: controller)
+                let resolved = NewTerminalFolderPolicy.resolvedFirstPageCwd(explicit: request.cwd, pageCwd: pageCwd, pickedAgentHome: services.agentTabs.pickedAgentHome(of: tab.id, machine: services.agentTabs.daemonListing(tab)?.machineID), uninherited: { NewTerminalStart.uninherited(.tab, services: services, daemon: controller.daemon, besides: tab) }, inherited: { NewTerminalStart.inherited(besides: tab, in: pane, services: services) }, tabCwd: tab.cwd)
+                NewTabPage.replace(key, with: request, cwd: resolved, in: controller)
             }
             handler.inputReady = { [weak input] key, token in input?.pageReady(token, key: key) }
             return (page, handler)
@@ -269,9 +226,6 @@ extension AgentTabStore {
             guard let services else { return false }
             return AgentProcessTerminal(services: services).open(viewer, beside: chat)
         }
-        tabs.syncCloudAccountActions(services: services)
-        // A pane may outlive the Cloud teardown: clear its Cloud action as soon as sign-out begins.
-        services.cloud.willSignOut.append { [weak tabs] in tabs?.tryAnotherApproach = nil }
         // A chat opens on the right as a link does (LinkOpener, RightColumnPlacement): a split right of
         // the chat, else one split below what is already there (a plain split's terminal included), else a tab in the lower pane.
         // A pane of another machine holds no chat of this Mac's acpmux: nothing opens there.
@@ -293,14 +247,10 @@ extension AgentTabStore {
         }
         // The header's Terminal and Browser on the chat's right (Leo, 2026-10-31): a tab in the pane holding that kind,
         // else a split below, never a third column. A lone chat, Home's dock and an offline daemon keep their split's route (false).
-        tabs.openCloudTerminalScoped = { [weak services] chat, cwd in
-            guard let services else { return false }
-            return CloudFrontedChats.openTool(.terminal, chat: chat, cwd: cwd, splitDown: true, services: services) ?? false
-        }
         tabs.openToolScoped = { [weak services] chat, kind, cwd in
             guard let services else { return false }
-            // A Cloud chat's Browser is its machine's desktop and its Terminal runs there (CloudFrontedChats.openTool, cmux#55413).
-            if let routed = CloudFrontedChats.openTool(kind, chat: chat, cwd: cwd, services: services) { return routed }
+            // A Cloud v2 chat's Browser takes its machine's localhost and its Terminal runs there.
+            if CloudChatFocus.openOnCloud(kind, chat: chat, cwd: cwd, services: services) { return true }
             guard let (_, pane) = services.locateTab(chat.key, onMachine: chat.machine), let source = services.paneController(for: pane) else { return false }
             switch ChatColumnPlacement.resolve(from: source, services: services) { case .dockChat, .besideDock: return false; case .here, .tab: if kind == .terminal, services.linkOpener.terminalSplitsAtOnce(from: source) { return false } }
             // As their splits did: a browser keeps its address bar focused through the move; with Ghostty's
@@ -348,9 +298,9 @@ extension AgentTabStore {
             // Shown, and no keyboard focus moved: the chat keeps it (an unfocused subagent's tab, AgentBesidePlacement).
             services.paneController(for: pane)?.selectWhenReportedKeepingFocus(surface: tab.surface)
         }
-        tabs.holdSplitSizing = { [weak services] pane, daemon, direction in
-            guard let controller = daemon.store.pane(pane).flatMap({ services?.paneController(for: $0) }), let layout = controller.workspace?.layoutModel else { return nil }
-            return layout.showSplitSizing(splitting: controller.layoutPaneID, axis: direction == .right ? .horizontal : .vertical).map { shown -> @MainActor (Bool) -> Void in { [weak layout] landed in layout?.settleSplitSizing(shown, landed: landed) } }
+        tabs.holdSplitSizing = { [weak services] pane, daemon, dir in
+            let ctrl = daemon.store.pane(pane).flatMap { services?.paneController(for: $0) }
+            return LayoutSizingCoordinator.holdSplitSizing(daemon: daemon, layout: ctrl?.workspace?.layoutModel, pane: ctrl?.layoutPaneID, direction: dir)
         }
         tabs.showSplitScoped = { [weak services] chat, key, focus in // the chat's pane: the split's provisional one has no controller yet
             guard let services, let (_, pane) = services.locateTab(chat.key, onMachine: chat.machine), let content = services.paneController(for: pane)?.workspace else { return { _ in } }
@@ -364,22 +314,6 @@ extension AgentTabStore {
                   let side = MainPaneLayout.side(from: controller, services: services) else { return nil }
             return MainPaneLayout.openAgentTab(from: controller, side: side, focus: focus, services: services, open: open,
                                          created: created, finished: finished)
-        }
-        // A redeemed Run attempt's terminal opens only on a Cloud machine (keyed by its provider VM
-        // id) whose daemon this Mac already has connected, with the session the ticket names; never
-        // on this Mac, an SSH host or a paired server. The page's ids are not verified against the
-        // Run API here, so this is the boundary. The tab's own daemon stores the remote-terminal
-        // reference (RemoteTerminalService.openTerminal does the same).
-        tabs.runAttachScoped = { [weak services] key, request in
-            let vm = request.providerVMID, tabsCapability = DaemonCapability.remoteTerminalTabs.rawValue
-            guard let services, let (_, pane) = services.locateTab(key.key, onMachine: key.machine) else { throw DaemonError.notConnected }
-            let home = services.machines.daemon(forPane: pane)
-            guard let homeConnection = home.connection, services.machines.session(vm) != nil, let worker = services.machines.daemon(machine: vm), !worker.isLocal,
-                  worker.connection != nil, let identity = worker.identity, let sessionID = identity.sessionID, identity.session == request.session else { throw DaemonError.notConnected }
-            guard home.supports(tabsCapability) else { throw DaemonError.missingCapabilities([tabsCapability]) }
-            let name = services.machines.machineName(vm) ?? vm
-            let ref = RemoteTerminalRef(sessionID: sessionID, terminalID: TerminalID(rawValue: request.providerTerminalID), sessionName: name)
-            _ = try await homeConnection.newRemoteTerminalTab(ref, in: pane.handle, title: RemoteStrings.terminalOn(name))
         }
         // A tab's git reads (Changes, file search) go to the machine whose acpmux runs its session
         // (AgentPaneHostKind): a Cloud or SSH machine's session reads its folder there (cx-d0tq).
@@ -414,33 +348,7 @@ extension AgentTabStore {
             await client.close()
             return folders
         }
-        tabs.shareMachineWithMeScoped = { [weak services, weak tabs] key in
-            guard let services, let session = services.machines.session(key.machine) else {
-                return .refused(code: "unavailable", message: CloudShareStrings.notCloudMachine)
-            }
-            let socket = await services.machines.local.connection?.endpoint?.socketPath
-            guard let refused = await CloudCLICall(cli: services.bundledCLI).shareChatWithMe(machine: session.machineID, signedIn: services.cloud.auth,
-                                                                                             socket: socket) else {
-                // The link's teammate answer moves only on a new carrier dial (each connection is one): a round trip on a fresh one before Retry reads it (#40218).
-                if let (tab, _) = services.locateTab(key.key, onMachine: key.machine), let daemon = try? services.machines.agentDaemon(forTab: tab), !daemon.isLocal {
-                    let client = AgentSessionAttachClient(surface: tab.surface.rawValue, endpoint: AgentTabRemoteHost.endpoint(on: daemon))
-                    _ = try? await client.folders(); await client.close()
-                }
-                return .shared
-            }
-            return .refused(code: refused.code, message: refused.code == "not_signed_in" ? CloudStrings.signInFirst : refused.message)
-        }
         tabs.shareOp = { [weak services] key, op, session in guard let services else { return nil }; return await AgentShareActions.pane(op, session: session, tab: key, host: services) }
-        // A Cloud chat's model credential, read as the person from this Mac's acpmux (model-connections.md Revision 2).
-        services.cloud.agentCredentials.read = { [weak services] id in
-            guard let services, let environment = await QuitAgents.environment(services) else { throw CloudAgentCredentials.Failure.unavailable(connection: id, source: CloudAgentCredentials.Failure.Source.noReader) }
-            return try await environment.connectionCredential(id: id)
-        }
-        services.cloud.agentCredentials.readForModel = { [weak services] id, model in
-            guard let services, let environment = await QuitAgents.environment(services) else { throw CloudAgentCredentials.Failure.unavailable(connection: id, source: CloudAgentCredentials.Failure.Source.noReader) }
-            return try await environment.connectionCredential(id: id, model: model)
-        }
-        tabs.cloudCredentials = services.cloud.agentCredentials; services.cloud.agentCredentials.setup = services.cloud.setup // a start no Cloud start chose for (the CLI's) takes Cloud first use's pick
         tabs.remoteHostScoped = { [weak services, weak tabs] key in
             guard let services, let tabs, let (tab, _) = services.locateTab(key.key, onMachine: key.machine), let record = tab.agentSession else { return nil }
             let started = record.host.hasPrefix(AgentTabRemoteStart.registryPrefix)
@@ -467,49 +375,9 @@ extension AgentTabStore {
                                            servesKeyedReason: daemon.supports(DaemonCapability.agentSessionStartKeyedReason.rawValue))
             host.linksHost = AgentTabStore.registryHost(of: daemon); host.chatNoted = AgentTabRemoteHost.notesChats(of: machineID) // names from this daemon only (cmux#55668)
             host.servesSide = daemon.supports(DaemonCapability.agentSessionSide.rawValue)
-            host.servesFork = daemon.supports(DaemonCapability.agentSessionFork.rawValue)
+            host.servesFork = daemon.supports(DaemonCapability.agentSessionFork.rawValue); host.knownCapabilities = daemon.connection != nil && daemon.identity != nil
             host.servesMachineLogin = daemon.supports(DaemonCapability.agentSessionLoginMachine.rawValue)
-            host.cloudMachineID = services.machines.session(daemon.machineID)?.machineID; host.hostCall = host.cloudMachineID == nil ? nil : services.machines.daemon(machine: key.machine)?.cloudChatCalls(tab: key.key); host.savedChat = host.cloudMachineID.map { CloudSavedChat.reader(machine: $0, auth: services.cloud.auth) } // the tab's store; CloudCallerPolicy decides (cmux#66086); its rows from cmux Cloud's copy while the machine cannot answer (cmux#66354)
-            // A composer Cloud send's new chat marks its page's steps on the send's timeline (CloudSendTimelines, cmux#45953).
-            if host.cloudMachineID != nil {
-                let timelines = services.cloud.sendTimelines, timedMachine = daemon.machineID, timedTab = key.key
-                host.cloudSendMark = { step, phases in timelines.mark(step, machine: timedMachine, tab: timedTab, phases: phases) }
-            }
             host.servesLogin = daemon.supports(DaemonCapability.agentSessionLogin.rawValue)
-            (host.cloudAccount, host.personName) = host.cloudMachineID == nil ? (nil, nil) : (services.cloud.account, services.cloud.auth.user?.displayName)
-            // A chat on one of the account's Cloud machines names each turn's hand-off (not behind Labs)
-            // once the machine list loaded for the account signed in now (never a previous team's).
-            host.cloudHandoffs = host.cloudMachineID != nil && CloudHandoffTurnOpener.refusal(services) == nil
-            if host.cloudMachineID != nil, services.cloudTurnRewindHost.offered {
-                host.cloudTurnRewind = { [weak services] session in await services?.cloudTurnRewindHost.rows(chat: key.key, session: session) ?? [] }
-            }
-            // Sources > Add Folder (`cloud.addFolderLive`, on by default; the click checks it again).
-            host.cloudFolderAdd = host.cloudMachineID != nil && CloudUploads.addFolderIsOn(services)
-            // A Cloud chat shown again (a restored tab) gets its access cards too.
-            if host.cloudFolderAdd { services.cloud.accessAsks.start(services: services) }
-            // A Cloud machine (the app's own record, never the guest's) starts a chat or asks folder
-            // trust only on the Cloud API's owner answer on the link the call goes over, checked as
-            // it is sent, through any daemon (the app link's own answer).
-            let links = services.machines.session(daemon.machineID).map { CloudMachineLinks(appLink: $0.appLink) }
-            host.ownerLink = links?.ownerLink
-            if links != nil {
-                host.claudeSignedIn = { [weak services] in await services?.chatSignIn.closeChatApproval(key.key, onMachine: machineID) }
-            }
-            if host.cloudMachineID != nil, let ownerLink = links?.ownerLink {
-                host.restoreCloudCredential = { [weak tabs] surface, session in
-                    await tabs?.restoreModelConnection(tab: key.key, machine: key.machine, surface: surface, sessionID: session, ownerLink: ownerLink,
-                                                       reconnect: reconnect, endpoint: endpoint)
-                }
-            }
-            // A start its older daemon refused updates the machine and tries once more on the link it brought back (the owner's machine only).
-            if let cloudMachineID = host.cloudMachineID, let ownerLink = links?.ownerLink, let session = services.machines.session(daemon.machineID) {
-                host.updateMachine = { [weak services, weak session] in
-                    guard await ownerLink() != nil, let services, let session else { return false }
-                    let handshake: @MainActor @Sendable () -> String? = { [weak services] in services.flatMap { CloudMachineUpdates.handshake(session, machines: $0.machines) } }
-                    return await CloudWait.updatedThenRelinked(handshake: handshake) { await CloudMachineUpdates.updateNow(cloudMachineID, services: services) }
-                }
-            }
-            host.ownerCloud = RemoteAcpmuxWire.ownerCloud(links?.ownerLink, served: daemon.supports(RemoteAcpmuxWire.ownerCloudCapability))
             if started {
                 // The tab may still be provisional here: each handshake reads its store surface.
                 host.existing = { [weak tabs] in
@@ -526,7 +394,7 @@ extension AgentTabStore {
                 host.start = { [weak tabs] cwd, harness, model, personKey in
                     guard let tabs else { throw CancellationError() }
                     return try await tabs.startRemoteChat(key.key, machine: machineID, machineName: machine, cwd: cwd, harness: harness, model: model, personKey: personKey,
-                                                          ownerLink: links?.ownerLink, teammate: links?.teammate, reconnect: reconnect, endpoint: endpoint)
+                                                          reconnect: reconnect, endpoint: endpoint)
                 }
             }
             // cx-0q7o: the app's own ssh exec to that machine restarts its acpmux with a key.
@@ -538,9 +406,6 @@ extension AgentTabStore {
                     guard let services, let link else { return false }
                     return await services.ssh.restartWithApprovalsIfIdle(link, preparation)
                 })
-            } else if let cloud = services.machines.session(daemon.machineID) {
-                // cx-kvmz: a Cloud machine on the Cloud app server link, through the API Worker with the person's session.
-                host.approvals = AgentPaneRemoteApprovals(machineID: cloud.machineID, label: cloud.machine.title, restart: { [weak services, weak cloud] in guard let services, let cloud else { return .failed("") }; return await services.cloud.restartWithApprovals(cloud) }, prepare: { [weak services, weak cloud] preparation in guard let services, let cloud else { return false }; return await services.cloud.restartWithApprovalsIfIdle(cloud, preparation) })
             }
             return host
         }
@@ -556,7 +421,10 @@ extension AgentTabStore {
         }
         tabs.create = { pane, daemon, record, key, transaction, split in
             guard let connection = daemon.connection else { throw DaemonError.notConnected }
-            var request = NewConversationTabRequest(agentSession: record, pane: pane, origin: createOrigin, mutationID: key,
+            // Resolve stand-in panes to their daemon pane (rule b, as terminal and browser creates do),
+            // so rapid Cmd-D / Cmd-Shift-D / Cmd-T / Cmd-N sequences never fail with "This pane is still opening".
+            let target = try await daemon.store.daemonTarget(pane)
+            var request = NewConversationTabRequest(agentSession: record, pane: target, origin: createOrigin, mutationID: key,
                                                     transaction: transaction)
             request.split = split
             let response = try await DaemonConnection.retryingLateReplies(NewConversationTabRequest.command, until: DaemonCommandScope.current.map { _ in ContinuousClock.now + AgentSessionWorkspace.firstTabBudget }) { try await connection.request(request) } // keyed: a late reply is asked again; a scripted open waits out a busy daemon, a person's tab (no scope) the 10 s budget
@@ -637,6 +505,11 @@ extension AgentTabStore {
             guard let tabs else { return false }
             return tabs.openToolScoped?(tabs.tabKey(chat), kind, cwd) ?? false
         }
+        tabs.openMachineBrowser = { [weak services] chat, machine, address in
+            guard let services else { return }
+            let url = address.isEmpty ? nil : URL(string: address).flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
+            CloudChatFocus.openProxyBrowser(machine, beside: chat, url: url, services: services)
+        }
         tabs.runAttach = { [weak tabs] key, request in
             guard let tabs, let runAttachScoped = tabs.runAttachScoped else { throw AgentPaneHostError.timedOut }
             try await runAttachScoped(tabs.tabKey(key), request)
@@ -683,8 +556,6 @@ extension AgentTabStore {
             self?.agentAvatarChanged(session)
         }
         model.onChiefFace = { [weak self] chief in await self?.chiefFace?(chief) ?? [:] }
-        model.onMiniSubject = { [weak self] in self?.mini?.subject.chat?.session }
-        model.onShowInMini = { [weak self, weak model] session in if let model, let registry = self?.actionRegistry { self?.mini?.show(session: session, of: model, registry: registry) } }
     }
 
     /// Every agent page (tabs and standalone chats) asks for session `session`'s avatar again: a
@@ -692,26 +563,5 @@ extension AgentTabStore {
     func agentAvatarChanged(_ session: String) {
         for view in views.values { view.agentAvatarChanged(session) }
         for view in standaloneViews.allObjects { view.agentAvatarChanged(session) }
-    }
-}
-
-extension AgentTabStore {
-    /// Keep the Cloud chat actions aligned with the current Cloud account. This runs at
-    /// construction and on each observed sign-in/account transition, so sign-in restores them.
-    /// A Cloud machine reaches models through its edge, so no action here moves a login to it.
-    func syncCloudAccountActions(services: AppServices) {
-        if services.cloud.auth.isSignedIn {
-            tryAnotherApproach = { [weak services] (chat: String, session: String, throughSeq: Int) async throws -> [String: Any] in
-                guard let services else { throw CancellationError() }
-                return try await cloudTryAnotherApproach(chat: chat, session: session, throughSeq: throughSeq, services: services)
-            }
-        } else {
-            tryAnotherApproach = nil
-        }
-        cloudTurnRewind = services.cloudTurnRewindHost
-        cloudFolderAdd = { [weak services] chat, session in
-            guard let services else { throw CancellationError() }
-            return try await CloudUploads.addFolder(tab: chat, session: session, services: services)
-        }
     }
 }

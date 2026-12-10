@@ -1,0 +1,41 @@
+#if os(iOS)
+import SwiftUI
+import UIKit
+
+/// Which of the app's two layouts a window gets, from its size classes alone. Apple: lay out by
+/// size class, never by device, idiom, screen size or orientation ("Preparing your app for iPhone
+/// Duo"; iPhone Mirroring resizes iPhone apps to regular size classes too).
+///
+/// - `phone`: one column, pages pushed over their list. Every iPhone screen in either
+///   orientation (regular × compact at most), iPhone Duo's cover display (compact × regular, or
+///   compact × compact turned), and a half of its inner display in Split View.
+/// - `wide`: regular width and regular height, iPhone Duo's inner display in either orientation.
+///   A list sits beside its detail, as the Mac's sidebar does, and the app turns freely.
+///
+/// An iPhone turned to landscape never gets `wide`, so the iPhone layout does not change when a
+/// Mac's screen turns the phone.
+public enum CmuxMobileLayoutClass: Sendable, Equatable {
+    case phone
+    case wide
+
+    public init(horizontal: UserInterfaceSizeClass?, vertical: UserInterfaceSizeClass?) {
+        self = horizontal == .regular && vertical == .regular ? .wide : .phone
+    }
+
+    public init(horizontal: UIUserInterfaceSizeClass, vertical: UIUserInterfaceSizeClass) {
+        self = horizontal == .regular && vertical == .regular ? .wide : .phone
+    }
+
+    /// A trait collection's (a window's, or its scene's).
+    public init(_ traits: UITraitCollection) {
+        self.init(horizontal: traits.horizontalSizeClass, vertical: traits.verticalSizeClass)
+    }
+}
+
+extension EnvironmentValues {
+    /// This view's layout class, from its size classes (``CmuxMobileLayoutClass``).
+    public var cmuxMobileLayoutClass: CmuxMobileLayoutClass {
+        CmuxMobileLayoutClass(horizontal: horizontalSizeClass, vertical: verticalSizeClass)
+    }
+}
+#endif

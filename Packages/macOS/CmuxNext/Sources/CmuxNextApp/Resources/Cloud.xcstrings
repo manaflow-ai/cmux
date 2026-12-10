@@ -9203,6 +9203,138 @@
         }
       }
     },
+    "cloud.error.machineNotAnswering": {
+      "comment": "A Cloud machine operation (exec, files) got no answer within its bound: the machine, not the network.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Cloud machine didn't answer in time. It may still be starting."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لم تستجب آلة Cloud في الوقت المحدد. ربما لا تزال قيد التشغيل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud mašina nije odgovorila na vrijeme. Možda se još pokreće."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud-maskinen svarede ikke i tide. Den starter måske stadig."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Die Cloud-Maschine hat nicht rechtzeitig geantwortet. Sie startet vielleicht noch."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La máquina de Cloud no respondió a tiempo. Puede que todavía se esté iniciando."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La machine Cloud n'a pas répondu à temps. Elle est peut-être encore en train de démarrer."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La macchina Cloud non ha risposto in tempo. Potrebbe essere ancora in avvio."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud マシンが時間内に応答しませんでした。まだ起動中の可能性があります。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ម៉ាស៊ីន Cloud មិនបានឆ្លើយតបទាន់ពេលទេ។ វាប្រហែលជាកំពុងចាប់ផ្ដើមនៅឡើយ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud 머신이 제시간에 응답하지 않았습니다. 아직 시작 중일 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud-maskinen svarte ikke i tide. Den starter kanskje fortsatt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Maszyna Cloud nie odpowiedziała na czas. Może wciąż się uruchamia."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "A máquina do Cloud não respondeu a tempo. Ela ainda pode estar iniciando."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Машина Cloud не ответила вовремя. Возможно, она ещё запускается."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เครื่อง Cloud ไม่ตอบกลับภายในเวลาที่กำหนด อาจยังเริ่มต้นอยู่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud makinesi zamanında yanıt vermedi. Hâlâ başlatılıyor olabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Машина Cloud не відповіла вчасно. Можливо, вона ще запускається."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Máy Cloud không phản hồi kịp thời. Có thể máy vẫn đang khởi động."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud 机器未能及时响应。它可能仍在启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud 機器未能及時回應。它可能仍在啟動。"
+          }
+        }
+      }
+    },
     "cloud.error.timedOutPlain": {
       "extractionState": "manual",
       "localizations": {

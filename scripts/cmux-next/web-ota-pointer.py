@@ -27,8 +27,10 @@ explicit version and stays valid (`--allow-expired`).
 Usage:
   web-ota-pointer.py payload --manifest M --abi-file F --channel C --commit SHA --committed-at T --out P [--cas CAS]
       --cas: cas-publish's {"manifest", "pack"}; the payload gains "cas": {prefix, manifest, pack}
-  web-ota-pointer.py sign --payload P --key PEM [--extra-key PEM2]... --keys KEYS --out POINTER
+  web-ota-pointer.py sign --payload P --key PEM [--extra-key PEM2]... [--pq-key PQPEM] --keys KEYS --out POINTER
       --extra-key: a rotation's next key; signs too when KEYS lists it, else skipped with a warning
+      --pq-key (else $CMUX_PQ_SIGNING_KEY, the PEM text): the ML-DSA-87 partner of the ed25519 key, when KEYS
+      names it (`ml_dsa_87` on the key's entry); a partner marked `required` signs nothing without it
   web-ota-pointer.py verify --pointer POINTER --keys KEYS [--channel C] [--purpose P [--allow-expired]]
       print the payload
   web-ota-pointer.py newer --pointer NEW --keys KEYS [--current CURRENT]  exit 0 when NEW moves forward
@@ -43,11 +45,20 @@ Usage:
       print the Linux release file's sequence (the stamp in its version for a phase-1 file), 0 when none
       verifies; newer refuses a Linux release pointer that would not raise it
 
-Signing and verifying run openssl (3.0 or newer: `pkeyutl -rawin` with ed25519).
+A keys file entry may name the key's ML-DSA-87 (FIPS 204) partner: {"id", "ed25519", "ml_dsa_87": {"id", "key",
+"required"}}. Then `sign` adds {"key_id", "alg": "ml-dsa-87", "sig"} beside the ed25519 signature, and `verify`
+holds the file to the Rust reader's rules (cmux-tui/crates/cmux-signed-envelope/src/hybrid.rs): a present
+ML-DSA-87 signature must check, and a required partner's must be present. ML-DSA needs OpenSSL 3.5 or newer.
+
+Signing and verifying run openssl 3.0 or newer (`pkeyutl -rawin` with ed25519): $CMUX_OPENSSL when set,
+else the first OpenSSL 3 `openssl` on PATH, else Homebrew's keg-only openssl@3. A Mac's /usr/bin/openssl is
+LibreSSL, which reads no ed25519 key; taking it signed nothing and refused every pointer.
 """
 import argparse
 import base64
+import functools
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -57,9 +68,19 @@ import tempfile
 import time
 
 SCHEMA = 1
+MAX_SIGNATURES = 32
+MAX_SIG_B64_LEN = 8192
+ED25519_SIG_LEN = 64
+# Homebrew's openssl@3 is keg-only (not on PATH), at one of these on a Mac.
+OPENSSL3_KEGS = ("/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl")
 CHANNELS = ("every-merge", "nightly")
 # The SubjectPublicKeyInfo DER prefix of an ed25519 key; the raw 32 bytes follow.
 ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
+# The SubjectPublicKeyInfo DER prefix of an ML-DSA-87 key (OID 2.16.840.1.101.3.4.3.19); the raw 2592 bytes follow.
+ML_DSA_87_SPKI_PREFIX = bytes.fromhex("30820a32300b060960864801650304031303820a2100")
+ML_DSA_87 = "ml-dsa-87"
+ML_DSA_87_KEY_LEN = 2592
+ML_DSA_87_SIG_LEN = 4627
 # The exit status of "nothing to publish" (`newer`: the published pointer is current; `payload`: the
 # manifest predates `outputs`), apart from 1 for an error.
 SKIP = 3
@@ -87,15 +108,112 @@ def compact(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
+def strict_json_loads(raw):
+    """Parse JSON while refusing duplicate keys in any object (prevents parser differentials)."""
+    def no_dups(pairs):
+        out = {}
+        for k, v in pairs:
+            if k in out:
+                raise ValueError(f"duplicate JSON key {k!r}")
+            out[k] = v
+        return out
+    return json.loads(raw, object_pairs_hook=no_dups)
+
+
+def strict_b64decode(text):
+    """Canonical standard base64 decode: rejects non-base64 chars, whitespace and non-zero trailing bits."""
+    if not isinstance(text, str):
+        raise ValueError("not a base64 string")
+    raw = base64.b64decode(text, validate=True)
+    if base64.b64encode(raw).decode() != text:
+        raise ValueError("non-canonical base64")
+    return raw
+
+
+PEM_PRIVATE_RE = re.compile(
+    r"-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----",
+    re.S,
+)
+
+
+def split_pem_blocks(text):
+    """Split one or more concatenated PEM private key blocks (supports multi-slot PQ key rotation)."""
+    blocks = [m.group(0) + "\n" for m in PEM_PRIVATE_RE.finditer(text)]
+    if blocks:
+        return blocks
+    return [text] if text.strip() else []
+
+
+def _parse_partner_entry(path, classical_id, pq):
+    if not isinstance(pq, dict):
+        fail(f"{path}: ML-DSA-87 entry for key {classical_id} must be an object")
+    pq_id = pq.get("id")
+    key_b64 = pq.get("key")
+    if not isinstance(pq_id, str) or not isinstance(key_b64, str):
+        fail(f"{path}: ML-DSA-87 entry for key {classical_id} needs string id and key")
+    try:
+        raw = strict_b64decode(key_b64)
+    except ValueError as error:
+        fail(f"{path}: ML-DSA-87 key {pq_id} is not canonical base64 ({error})")
+    if len(raw) != ML_DSA_87_KEY_LEN:
+        fail(f"{path}: ML-DSA-87 key {pq_id} is not {ML_DSA_87_KEY_LEN} bytes")
+    if not hmac.compare_digest(hashlib.sha256(raw).hexdigest()[:16], pq_id):
+        fail(f"{path}: ML-DSA-87 key {pq_id} does not match its id")
+    required = pq.get("required", False)
+    if not isinstance(required, bool):
+        fail(f"{path}: ML-DSA-87 key {pq_id} required must be a bool")
+    return (pq_id, raw, required)
+
+
+def load_partners(path):
+    """{ed25519 key id: [(ML-DSA-87 id, raw key, required), ...]} of the keys file's `ml_dsa_87` entries."""
+    try:
+        doc = strict_json_loads(open(path, "rb").read())
+    except (OSError, ValueError) as error:
+        fail(f"{path}: invalid keys file ({error})")
+    partners = {}
+    for entry in doc.get("keys", []):
+        pq = entry.get("ml_dsa_87")
+        if pq is None:
+            continue
+        cid = entry.get("id")
+        if not isinstance(cid, str):
+            fail(f"{path}: key entry with ml_dsa_87 has no string id")
+        if isinstance(pq, list):
+            if not pq:
+                fail(f"{path}: ml_dsa_87 list for key {cid} must not be empty")
+            partners[cid] = [_parse_partner_entry(path, cid, item) for item in pq]
+        else:
+            partners[cid] = [_parse_partner_entry(path, cid, pq)]
+    return partners
+
+
+class Keys(dict):
+    """The ed25519 keys {id: raw}, and in `partners` their ML-DSA-87 partners (load_partners)."""
+    partners = {}
+
+
 def load_keys(path):
-    keys = {}
-    for entry in json.load(open(path)).get("keys", []):
-        raw = base64.b64decode(entry["ed25519"])
+    keys = Keys()
+    keys.partners = load_partners(path)
+    try:
+        doc = strict_json_loads(open(path, "rb").read())
+    except (OSError, ValueError) as error:
+        fail(f"{path}: invalid keys file ({error})")
+    for entry in doc.get("keys", []):
+        cid = entry.get("id")
+        ed_b64 = entry.get("ed25519")
+        if not isinstance(cid, str) or not isinstance(ed_b64, str):
+            fail(f"{path}: key entry needs string id and ed25519")
+        try:
+            raw = strict_b64decode(ed_b64)
+        except ValueError as error:
+            fail(f"{path}: key {cid} is not canonical base64 ({error})")
         if len(raw) != 32:
-            fail(f"{path}: key {entry.get('id')} is not 32 bytes")
-        if hashlib.sha256(raw).hexdigest()[:16] != entry["id"]:
-            fail(f"{path}: key {entry['id']} does not match its id")
-        keys[entry["id"]] = raw
+            fail(f"{path}: key {cid} is not 32 bytes")
+        if not hmac.compare_digest(hashlib.sha256(raw).hexdigest()[:16], cid):
+            fail(f"{path}: key {cid} does not match its id")
+        keys[cid] = raw
     if not keys:
         fail(f"{path} holds no keys")
     return keys
@@ -123,11 +241,14 @@ def make_payload(args):
         fail(f"bad commit {args.commit!r}")
     if not isinstance(abi, int) or abi < 1:
         fail(f"{args.abi_file}: abi must be a positive integer")
+    now = int(time.time())
     payload = {
         "schema": SCHEMA, "channel": args.channel, "key": manifest["key"], "archive": manifest["archive"],
         "sha256": manifest["sha256"], "size": int(manifest["size"]), "outputs": manifest["outputs"], "abi": abi,
-        "commit": args.commit, "committed_at": int(args.committed_at), "published_at": int(time.time()),
+        "commit": args.commit, "committed_at": int(args.committed_at), "published_at": now,
     }
+    if args.expires_days > 0:
+        payload["expires_at"] = now + args.expires_days * 86400
     if args.cas:
         payload["cas"] = cas_field(args.cas)
     # RFD 0224's staged rollout: the share of apps that take this pointer, bucketed by the Mac and
@@ -151,19 +272,64 @@ def cas_field(path):
     return {"prefix": CAS_PREFIX, "manifest": cas["manifest"], "pack": cas["pack"]}
 
 
+def openssl_version(path):
+    """The name and version `openssl version` prints for the binary at `path` ("OpenSSL 3.5.1",
+    "LibreSSL 3.3.6"), "" when it does not run."""
+    try:
+        result = subprocess.run([path, "version"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return " ".join(result.stdout.split()[:2]) if result.returncode == 0 else ""
+
+
+def is_openssl3(version):
+    match = re.match(r"OpenSSL (\d+)\.", version)
+    return bool(match) and int(match.group(1)) >= 3
+
+
+@functools.lru_cache(maxsize=None)
+def openssl_binary():
+    """(path, version) of the OpenSSL 3 `openssl` signing and verifying run (the module docstring says
+    which); exits 1 naming each binary it tried, and its version, when there is none."""
+    explicit = os.environ.get("CMUX_OPENSSL")
+    if explicit:
+        version = openssl_version(explicit)
+        if not is_openssl3(version):
+            fail(f"CMUX_OPENSSL={explicit} is {version or 'not a working openssl'}; signing and verifying "
+                 "need OpenSSL 3.0 or newer (ed25519)")
+        return explicit, version
+    candidates = [os.path.join(folder, "openssl") for folder in os.environ.get("PATH", os.defpath).split(os.pathsep)
+                  if folder]
+    tried, seen = [], set()
+    for path in [*candidates, *OPENSSL3_KEGS]:
+        if not (os.path.isfile(path) and os.access(path, os.X_OK)) or os.path.realpath(path) in seen:
+            continue
+        seen.add(os.path.realpath(path))
+        version = openssl_version(path)
+        if is_openssl3(version):
+            return path, version
+        tried.append((path, version or "does not run"))
+    found = "; ".join(f"{path} is {version}" for path, version in tried) or "no openssl on PATH"
+    fail(f"signing and verifying need OpenSSL 3.0 or newer (ed25519), and none was found ({found}); "
+         "install openssl@3 or set CMUX_OPENSSL")
+
+
 def openssl(*argv):
-    result = subprocess.run(["openssl", *argv], capture_output=True)
+    result = subprocess.run([openssl_binary()[0], *argv], capture_output=True)
     return result.returncode == 0, result.stdout
 
 
 def signature_of(payload, pem, keys, keys_path):
-    """(key_id, signature) of `payload` by the ed25519 private key `pem`; Refused unless `keys` lists it."""
-    der = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "DER"], capture_output=True)
-    if der.returncode != 0 or not der.stdout.startswith(ED25519_SPKI_PREFIX) or len(der.stdout) != 44:
-        raise Refused(f"the signing key {pem} is not an ed25519 private key")
-    raw = der.stdout[len(ED25519_SPKI_PREFIX):]
+    """(key_id, signature) of `payload` by the ed25519 private key `pem`; Refused unless `keys` lists it.
+    No message names more of the key than the key list's id."""
+    ok, der = openssl("pkey", "-in", pem, "-pubout", "-outform", "DER")
+    if not ok or not der.startswith(ED25519_SPKI_PREFIX) or len(der) != 44:
+        binary, version = openssl_binary()
+        raise Refused(f"the signing key is not an ed25519 private key {binary} ({version}) can read")
+    raw = der[len(ED25519_SPKI_PREFIX):]
     key_id = hashlib.sha256(raw).hexdigest()[:16]
-    if keys.get(key_id) != raw:
+    expected = keys.get(key_id)
+    if expected is None or not hmac.compare_digest(expected, raw):
         raise Refused(f"the signing key {key_id} is not in {keys_path}; the app would refuse its pointers")
     with tempfile.TemporaryDirectory() as tmp:
         data = os.path.join(tmp, "payload")
@@ -191,8 +357,10 @@ def sign(args):
             continue
         if key_id not in [k for k, _ in signed]:
             signed.append((key_id, sig))
+    pq_signed = pq_signatures(payload, args, load_partners(args.keys), [k for k, _ in signed])
     envelope = {"schema": SCHEMA, "payload": base64.b64encode(payload).decode(),
-                "signatures": [{"key_id": k, "sig": base64.b64encode(sig).decode()} for k, sig in signed]}
+                "signatures": [{"key_id": k, "sig": base64.b64encode(sig).decode()} for k, sig in signed]
+                + [{"key_id": k, "alg": ML_DSA_87, "sig": base64.b64encode(sig).decode()} for k, sig in pq_signed]}
     with open(args.out, "w") as out:
         json.dump(envelope, out, indent=1, sort_keys=True)
         out.write("\n")
@@ -202,32 +370,174 @@ class Refused(Exception):
     pass
 
 
-def verified_payload(path, keys, channel=None, purpose=None, check_expiry=True):
+def is_openssl_with_ml_dsa(version):
+    match = re.match(r"OpenSSL (\d+)\.(\d+)", version)
+    return bool(match) and (int(match.group(1)), int(match.group(2))) >= (3, 5)
+
+
+def pq_signatures(payload, args, partners, classical_ids):
+    """[(ML-DSA-87 key id, signature)] of `payload` by each --pq-key (and $CMUX_PQ_SIGNING_KEY, one or more
+    concatenated PEM blocks) that the keys file names as a partner of a key that signed (--key and every
+    --extra-key). Once the keys file names partner(s) for a classical key, every signer must sign with at least
+    one partner slot of each such key (and signs with every provided matching slot for zero-downtime PQ key
+    rotation). A key the file does not name is skipped with a warning (its public half has not shipped)."""
+    wanted_by_cid = {cid: list(partners[cid]) for cid in classical_ids if cid in partners}
+    wanted = {pq_id: raw for plist in wanted_by_cid.values() for pq_id, raw, _ in plist}
+    pems = []
+    for path in args.pq_key or []:
+        pems.extend(split_pem_blocks(open(path).read()))
+    env_pem = os.environ.get("CMUX_PQ_SIGNING_KEY", "")
+    if env_pem.strip():
+        pems.extend(split_pem_blocks(env_pem))
+    if not pems and not wanted:
+        return []
+    signed = {}
+    if pems:
+        binary, version = openssl_binary()
+        if not is_openssl_with_ml_dsa(version):
+            fail(f"ML-DSA-87 signing needs OpenSSL 3.5 or newer; {binary} is {version}")
+    with tempfile.TemporaryDirectory() as tmp:
+        data = os.path.join(tmp, "payload")
+        open(data, "wb").write(payload)
+        for index, pem_text in enumerate(pems):
+            pem = os.path.join(tmp, f"pq{index}.pem")
+            fd = os.open(pem, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as handle:
+                handle.write(pem_text)
+            ok, der = openssl("pkey", "-in", pem, "-pubout", "-outform", "DER")
+            if not ok or not der.startswith(ML_DSA_87_SPKI_PREFIX) or len(der) != len(ML_DSA_87_SPKI_PREFIX) + ML_DSA_87_KEY_LEN:
+                binary, version = openssl_binary()
+                fail(f"an ML-DSA-87 signing key is not an ML-DSA-87 private key {binary} ({version}) can read")
+            raw = der[len(ML_DSA_87_SPKI_PREFIX):]
+            pq_id = hashlib.sha256(raw).hexdigest()[:16]
+            expected = wanted.get(pq_id)
+            if expected is None or not hmac.compare_digest(expected, raw):
+                print(f"::warning::web-ota-pointer: ML-DSA-87 signing key {pq_id} skipped: the keys file does not name "
+                      "it as a signing key's partner", file=sys.stderr)
+                continue
+            if pq_id in signed:
+                continue
+            ok, sig = openssl("pkeyutl", "-sign", "-inkey", pem, "-rawin", "-in", data)
+            if not ok or len(sig) != ML_DSA_87_SIG_LEN:
+                fail("openssl could not sign the payload with ML-DSA-87")
+            signed[pq_id] = sig
+    missing = []
+    for cid, plist in wanted_by_cid.items():
+        if not any(pq_id in signed for pq_id, _, _ in plist):
+            missing.extend(pq_id for pq_id, _, _ in plist)
+    if missing:
+        fail(f"the keys file names the ML-DSA-87 partner {', '.join(sorted(set(missing)))}, and no ML-DSA-87 key for it was given "
+             "(--pq-key or CMUX_PQ_SIGNING_KEY): readers whose ratchet armed would refuse a classical-only file")
+    return list(signed.items())
+
+
+def _normalize_partners(partners, keys):
+    """Normalize partners to {classical_id: [(pq_id, raw, required), ...]} restricted to keys in `keys`."""
+    out = {}
+    for cid, value in partners.items():
+        if cid not in keys:
+            continue
+        if isinstance(value, list):
+            out[cid] = list(value)
+        elif isinstance(value, tuple):
+            out[cid] = [value]
+    return out
+
+
+def _verify_domain_pq(tmp, data, payload_path, effective_partners, signatures):
+    """Verify every signature entry matching any trusted partner in `effective_partners`.
+    Fails closed immediately on any bad/wrong-alg/wrong-length ML-DSA-87 entry (no fall-through).
+    Returns the set of classical key ids whose partner signature verified."""
+    by_pq_id = {}
+    for cid, plist in effective_partners.items():
+        for pq_id, raw, required in plist:
+            by_pq_id.setdefault(pq_id, []).append((cid, raw, required))
+    pq_good_for = set()
+    for entry in signatures:
+        key_id = entry.get("key_id")
+        if not isinstance(key_id, str):
+            continue
+        matched_pq_id = next((pid for pid in by_pq_id if hmac.compare_digest(pid, key_id)), None)
+        if matched_pq_id is None:
+            continue
+        if entry.get("alg") != ML_DSA_87:
+            raise Refused(f"{payload_path}: the ML-DSA-87 signature by {matched_pq_id} does not check")
+        try:
+            sig_bytes = strict_b64decode(entry.get("sig"))
+        except ValueError:
+            raise Refused(f"{payload_path}: the ML-DSA-87 signature by {matched_pq_id} does not check")
+        if len(sig_bytes) != ML_DSA_87_SIG_LEN:
+            raise Refused(f"{payload_path}: the ML-DSA-87 signature by {matched_pq_id} does not check")
+        binary, version = openssl_binary()
+        if not is_openssl_with_ml_dsa(version):
+            raise Refused(f"{payload_path}: checking ML-DSA-87 needs OpenSSL 3.5 or newer; {binary} is {version}")
+        sig_path = os.path.join(tmp, "pq.sig")
+        open(sig_path, "wb").write(sig_bytes)
+        for cid, raw, _ in by_pq_id[matched_pq_id]:
+            pub = os.path.join(tmp, "pq.der")
+            open(pub, "wb").write(ML_DSA_87_SPKI_PREFIX + raw)
+            ok, _ = openssl("pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", pub, "-rawin", "-in", data,
+                            "-sigfile", sig_path)
+            if not ok:
+                raise Refused(f"{payload_path}: the ML-DSA-87 signature by {matched_pq_id} does not check")
+            pq_good_for.add(cid)
+    return pq_good_for
+
+
+def verified_payload(path, keys, channel=None, purpose=None, check_expiry=True, partners=None,
+                     require_pq=True, return_pq_status=False):
     """The payload of the pointer at `path` when a signature by one of `keys` covers it; else Refused.
 
     With `purpose`, also the payload's purpose, the shape of its kind and (unless not `check_expiry`)
     its expires_at; without one (the web update pointers) none of these."""
     try:
-        envelope = json.load(open(path))
-        payload = base64.b64decode(envelope["payload"], validate=True)
+        envelope = strict_json_loads(open(path, "rb").read())
+        if not isinstance(envelope, dict):
+            raise ValueError("envelope is not an object")
+        payload = strict_b64decode(envelope["payload"])
         signatures = envelope["signatures"]
-    except (ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError) as error:
         raise Refused(f"{path} is not a pointer envelope: {error}")
     if envelope.get("schema") != SCHEMA:
         raise Refused(f"{path}: unknown schema {envelope.get('schema')!r}")
-    good = False
+    if not isinstance(signatures, list):
+        raise Refused(f"{path}: signatures is not a list")
+    if len(signatures) > MAX_SIGNATURES:
+        raise Refused(f"{path}: envelope carries {len(signatures)} signatures, over {MAX_SIGNATURES}")
+    seen_ids = set()
+    for signature in signatures:
+        if not isinstance(signature, dict):
+            raise Refused(f"{path}: malformed signature entry")
+        key_id = signature.get("key_id")
+        sig_text = signature.get("sig")
+        if not isinstance(key_id, str) or not isinstance(sig_text, str):
+            raise Refused(f"{path}: signature entry needs string key_id and sig")
+        if key_id in seen_ids:
+            raise Refused(f"{path}: duplicate signature entry for key {key_id}")
+        seen_ids.add(key_id)
+        if len(sig_text) > MAX_SIG_B64_LEN:
+            raise Refused(f"{path}: signature entry for key {key_id} is oversized")
+    raw_partners = partners if partners is not None else getattr(keys, "partners", {})
+    effective_partners = _normalize_partners(raw_partners, keys)
+    verified_classical = []
     with tempfile.TemporaryDirectory() as tmp:
         data = os.path.join(tmp, "payload")
         open(data, "wb").write(payload)
-        for signature in signatures if isinstance(signatures, list) else []:
-            key_id = signature.get("key_id") if isinstance(signature, dict) else None
-            raw = keys.get(key_id) if isinstance(key_id, str) else None
-            if raw is None:
+        # Validate every present ML-DSA-87 signature for this keyring upfront: never fall through on a bad one.
+        pq_good_for = _verify_domain_pq(tmp, data, path, effective_partners, signatures)
+        for signature in signatures:
+            if signature.get("alg") is not None:
                 continue
+            key_id = signature["key_id"]
+            matched_cid = next((cid for cid in keys if hmac.compare_digest(cid, key_id)), None)
+            if matched_cid is None:
+                continue
+            raw = keys[matched_cid]
             try:
-                sig_bytes = base64.b64decode(signature.get("sig", ""), validate=True)
-            except (ValueError, TypeError):
-                # A malformed signature covers nothing (binascii.Error is a ValueError).
+                sig_bytes = strict_b64decode(signature["sig"])
+            except ValueError:
+                continue
+            if len(sig_bytes) != ED25519_SIG_LEN:
                 continue
             pub = os.path.join(tmp, "pub.der")
             sig = os.path.join(tmp, "sig")
@@ -236,11 +546,19 @@ def verified_payload(path, keys, channel=None, purpose=None, check_expiry=True):
             ok, _ = openssl("pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", pub, "-rawin",
                             "-in", data, "-sigfile", sig)
             if ok:
-                good = True
-                break
-    if not good:
+                verified_classical.append(matched_cid)
+    if not verified_classical:
         raise Refused(f"{path}: no valid signature by a trusted key")
-    value = json.loads(payload)
+    hybrid_ok = any(cid in pq_good_for for cid in verified_classical)
+    any_required = require_pq and any(req for plist in effective_partners.values() for _, _, req in plist)
+    if any_required and not hybrid_ok:
+        raise Refused(f"{path}: key {verified_classical[0]} needs its ML-DSA-87 signature too, and the file has none")
+    try:
+        value = strict_json_loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as error:
+        raise Refused(f"{path}: payload is not valid JSON: {error}")
+    if not isinstance(value, dict):
+        raise Refused(f"{path}: payload is not a JSON object")
     if value.get("schema") != SCHEMA:
         raise Refused(f"{path}: unknown payload schema {value.get('schema')!r}")
     if channel is not None and value.get("channel") != channel:
@@ -256,7 +574,7 @@ def verified_payload(path, keys, channel=None, purpose=None, check_expiry=True):
                 raise Refused(f"{path}: the payload has no expires_at")
             if expires_at <= int(time.time()):
                 raise Refused(f"{path}: the payload expired at {expires_at}")
-    return value
+    return (value, hybrid_ok) if return_pq_status else value
 
 
 def is_int(value):
@@ -431,10 +749,14 @@ def main(argv):
         p.add_argument(name, required=True)
     p.add_argument("--cas", help="cas.json from cas-publish: add the cas/1 manifest and pack (RFD 0166)")
     p.add_argument("--rollout-pct", type=int, help="staged rollout: the share of apps, 0..100, that take it (RFD 0224)")
+    p.add_argument("--expires-days", type=int, default=30,
+                   help="days until expires_at on the pointer payload (default 30; 0 omits expires_at)")
     s = sub.add_parser("sign")
     for name in ("--payload", "--key", "--keys", "--out"):
         s.add_argument(name, required=True)
     s.add_argument("--extra-key", action="append", help="also sign with this key when KEYS lists it (rotation)")
+    s.add_argument("--pq-key", action="append",
+                   help="an ML-DSA-87 partner's private key (repeatable; $CMUX_PQ_SIGNING_KEY, PEM text, adds one)")
     v = sub.add_parser("verify")
     v.add_argument("--pointer", required=True)
     v.add_argument("--keys", required=True)
@@ -480,7 +802,7 @@ def run(args):
         print(json.dumps(value, indent=1, sort_keys=True))
     elif args.command == "newer":
         keys = load_keys(args.keys)
-        new = verified_payload(args.pointer, keys)
+        new, new_hybrid = verified_payload(args.pointer, keys, return_pq_status=True)
         purpose = new.get("purpose")
         if purpose is not None:
             # A file of another purpose never stands in for this one, in either place.
@@ -488,9 +810,14 @@ def run(args):
         if not args.current or not os.path.exists(args.current):
             return 0
         try:
-            current = verified_payload(args.current, keys, new["channel"], purpose, check_expiry=False)
+            # Check any present ML-DSA-87 signature on current (so tampered PQ sigs are replaced),
+            # while allowing a classical-only current file that predates the partner to still order.
+            current, current_hybrid = verified_payload(
+                args.current, keys, new["channel"], purpose, check_expiry=False, require_pq=False,
+                return_pq_status=True,
+            )
         except Refused as error:
-            # A pointer no trusted key covers (a rotated key, a broken upload) is replaced.
+            # A pointer no trusted key covers (a rotated key, a broken upload, a tampered PQ sig) is replaced.
             print(f"replacing the published pointer: {error}", file=sys.stderr)
             return 0
         # The same commit's file with more targets completes the published one: the Cloud machine channel
@@ -508,9 +835,43 @@ def run(args):
                   f"(internal {internal_pct(new)}%)", file=sys.stderr)
             return 0
         # Same key: nothing to move. An older commit never replaces a newer one (two runs that
-        # finish out of order).
+        # finish out of order). However, re-signing the exact same published build with a hybrid
+        # ML-DSA-87 signature upgrades a classical-only pointer without waiting for a new commit.
         # A Linux release payload has no key: its commit time alone orders it.
         same_key = "key" in new and new["key"] == current.get("key")
+        same_build_upgrade = (
+            new_hybrid and not current_hybrid
+            and new.get("commit") == current.get("commit")
+            and new.get("committed_at") == current.get("committed_at")
+            and ("key" not in new or same_key)
+        )
+        if same_build_upgrade and purpose == MACHINE_UPDATE:
+            cur_targets = current.get("targets")
+            new_targets = new.get("targets")
+            def target_shas(entry):
+                if not isinstance(entry, dict):
+                    return None
+                return {bname: binary.get("sha256") if isinstance(binary, dict) else None
+                        for bname, binary in entry.items()}
+            targets_preserved = (
+                isinstance(cur_targets, dict) and isinstance(new_targets, dict)
+                and set(cur_targets) <= set(new_targets)
+                and all(
+                    target_shas(cur_targets[t]) is not None
+                    and target_shas(new_targets.get(t)) == target_shas(cur_targets[t])
+                    for t in cur_targets
+                )
+            )
+            rollout_preserved = all(n >= c for n, c in zip(ring_shares(new), ring_shares(current)))
+            same_build_upgrade = targets_preserved and rollout_preserved
+        if same_build_upgrade:
+            if purpose == LINUX_RELEASE and release_sequence(new) <= release_sequence(current):
+                print(f"the published pointer ({current['commit'][:12]}) has sequence {release_sequence(current)}, "
+                      f"not below this file's {release_sequence(new)}; keeping it", file=sys.stderr)
+                return SKIP
+            print(f"the published pointer ({current['commit'][:12]}) lacks ML-DSA-87; upgrading it to hybrid",
+                  file=sys.stderr)
+            return 0
         if args.follow:
             # A channel that follows another one's build (linux-nightly follows the NEXT NIGHTLY's commit):
             # it moves to whatever commit that one names, an older one too (a NIGHTLY rollback), and keeps
@@ -548,8 +909,9 @@ def run(args):
                   file=sys.stderr)
     elif args.command == "sequence":
         try:
+            # Check any present ML-DSA-87 signature while permitting a pre-PQ classical published file.
             value = verified_payload(args.pointer, load_keys(args.keys), args.channel, LINUX_RELEASE,
-                                     check_expiry=False)
+                                     check_expiry=False, require_pq=False)
             print(release_sequence(value))
         except (Refused, OSError) as error:
             print(f"no current sequence: {error}", file=sys.stderr)
@@ -558,7 +920,7 @@ def run(args):
         keys = load_keys(args.keys)
         new = verified_payload(args.pointer, keys)
         purpose = new.get("purpose")
-        current = verified_payload(args.current, keys, purpose=purpose, check_expiry=False)
+        current = verified_payload(args.current, keys, purpose=purpose, check_expiry=False, require_pq=False)
         # A Linux release file's sequence and the version that carries it are the signing run's too.
         skip = SIGNING_TIME_FIELDS + (LINUX_RELEASE_SIGNING_FIELDS if purpose == LINUX_RELEASE else ())
         if args.same_tree:

@@ -49,5 +49,10 @@ extension WebKitTab {
         guard !PageBackground.isBlank(webView.url) else { return }
         setDrawsPageBackground(true)
         samplePageBackdrop()
+        let doc = pageBackdropDocument
+        pageChromeSampling.scheduleResample { [weak self] in
+            guard let self, !self.isClosed, doc == self.pageBackdropDocument else { return }
+            self.samplePageBackdrop()
+        }
     }
 }

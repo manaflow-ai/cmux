@@ -80,5 +80,39 @@ public enum MainStallWatchdog {
             record("CMUX_MAIN_STALL main thread busy \(stalledFor) s:\n" + lines.joined(separator: "\n"))
         }
     }
+
+    /// The main-queue ping log (`CMUX_MOBILE_PING_LOG=PATH`, `CMUX_MOBILE_PING_MS=N`, default 50): a thread
+    /// pings the main queue every 16 ms and appends `{"t":SECONDS,"ms":MS}` to PATH for each ping the
+    /// main thread took N ms or more to answer. A UI test sets PATH (a host path on a simulator), acts,
+    /// and reads which of its actions held the main thread and for how long.
+    @MainActor
+    public static func startPingLogIfRequested() {
+        let env = ProcessInfo.processInfo.environment
+        guard !pingLogStarted, let path = env["CMUX_MOBILE_PING_LOG"] else { return }
+        pingLogStarted = true
+        let threshold = env["CMUX_MOBILE_PING_MS"].flatMap(Double.init) ?? 50
+        FileManager.default.createFile(atPath: path, contents: nil)
+        let thread = Thread {
+            while true {
+                let sent = DispatchTime.now().uptimeNanoseconds
+                let done = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { done.signal() }
+                done.wait()
+                let ms = Double(DispatchTime.now().uptimeNanoseconds - sent) / 1_000_000
+                if ms >= threshold, let handle = FileHandle(forWritingAtPath: path) {
+                    let line = String(format: "{\"t\":%.3f,\"ms\":%.0f}\n", Date().timeIntervalSince1970, ms)
+                    handle.seekToEndOfFile()
+                    handle.write(Data(line.utf8))
+                    try? handle.close()
+                }
+                Thread.sleep(forTimeInterval: 0.016)
+            }
+        }
+        thread.name = "cmux.ping-log"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        log.notice("CMUX_PING_LOG started threshold=\(Int(threshold), privacy: .public)")
+    }
+    nonisolated(unsafe) private static var pingLogStarted = false
 }
 #endif

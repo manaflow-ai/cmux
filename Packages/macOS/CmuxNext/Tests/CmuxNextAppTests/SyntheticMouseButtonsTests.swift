@@ -34,7 +34,10 @@ struct SyntheticMouseButtonsTests {
         var now: ContinuousClock.Instant = .now
         var gaveBack = false
         func schedule(after delay: Duration, _ body: @escaping @MainActor @Sendable () -> Void) {}
-        func giveActivationBack(to app: NSRunningApplication?) { gaveBack = true }
+        func giveActivationBack(to app: NSRunningApplication?,
+                                while applies: @escaping @MainActor @Sendable () -> Bool) {
+            gaveBack = true
+        }
     }
 
     @Test func aSyntheticLeftPressHoldsButtonOneUntilItsRelease() throws {

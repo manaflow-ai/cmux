@@ -67,7 +67,21 @@ module.exports = async ({github, context, core}) => {
     ? `${appName} published, tag marker stale for ${process.env.HEAD_SHA} (${refName}). Assets, release metadata, and appcasts are available; only the channel completion marker failed to advance.`
     : `${appName} run ${runUrl} failed on ${process.env.HEAD_SHA} (${refName}) in: ${failed.join(', ')}.`;
   const failedLine = failed.length > 0 ? `Failed jobs: ${failed.join(', ')}.` : 'The tag marker update failed after publication completed.';
-  const body = `${publicationLine}\n\n${failedLine}\n\nThe next successful publication will update this incident. Run: ${runUrl}`;
+  // The pull requests since the last published build, the ones reaching the failed steps' inputs first.
+  const repoUrl = `${context.serverUrl}/${owner}/${repo}`;
+  const named = tagStale ? '' : await require('./nightly-suspects.cjs').suspects({
+    github, core, owner, repo, runId: context.runId, baseTag: process.env.CHANNEL_RELEASE_TAG,
+    head: process.env.HEAD_SHA, repoUrl,
+  });
+  // The watchdog (scripts/ci/nightly_status.py notify is its Chief side): one comment per distinct cause (first failed
+  // job, step and class, scripts/ci/nightly-steps/nightly-cause-classes.json), never a stream of repeats, and the stale label once the
+  // published build is more than 3 h older than feat-cmux-next's tip.
+  const cause = tagStale ? null : await require('./nightly-cause.cjs').cause({ github, core, owner, repo, runId: context.runId });
+  const stale = await require('./nightly-cause.cjs').staleHours({ github, core, owner, repo });
+  const causeLine = cause ? `Cause: **${cause.klass}**, ${cause.job} / ${cause.step || '(no step)'}${cause.errors.length ? `:\n\n\`\`\`\n${cause.errors.join('\n')}\n\`\`\`` : '.'}` : '';
+  const staleLine = stale !== null && stale > 3 ? `The published nightly is ${stale.toFixed(1)} h behind feat-cmux-next.` : '';
+  const marker = cause ? `<!-- nightly-cause: ${cause.key} -->` : '';
+  const body = `${publicationLine}\n\n${failedLine}${causeLine ? `\n\n${causeLine}` : ''}${staleLine ? `\n\n${staleLine}` : ''}${named ? `\n\n${named}` : ''}\n\nThe next successful publication will update this incident. Run: ${runUrl}${marker ? `\n${marker}` : ''}`;
   try {
     await github.rest.issues.getLabel({ owner, repo, name: label });
   } catch (error) {
@@ -75,8 +89,14 @@ module.exports = async ({github, context, core}) => {
     await github.rest.issues.createLabel({ owner, repo, name: label, color: 'b60205', description: `${appName} publish failing` });
   }
   const open = await github.rest.issues.listForRepo({ owner, repo, labels: label, state: 'open', per_page: 1 });
+  const staleLabel = `${process.env.CHANNEL_RELEASE_TAG}-stale`;
   if (open.data.length > 0) {
-    await github.rest.issues.createComment({ owner, repo, issue_number: open.data[0].number, body });
+    const number = open.data[0].number;
+    const seen = marker && (await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number, per_page: 100 }))
+      .some((comment) => (comment.body || '').includes(marker));
+    if (seen) core.info(`#${number} already names this cause (${cause.key}); no new comment.`);
+    else await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
+    if (staleLine) await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: [staleLabel] }).catch((e) => core.warning(`stale label: ${e.message}`));
   } else {
     await github.rest.issues.create({ owner, repo, title: `${appName} build is failing on ${refName}`, labels: [label], body });
   }

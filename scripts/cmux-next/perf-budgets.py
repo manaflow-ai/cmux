@@ -240,7 +240,9 @@ def find_stage(table, stage, kind):
     holds other buckets too: `cold` (a tab whose surface was not alive: the pane empties now and the surface comes a
     frame later) or `?` (untagged). Reading the first bucket with the stage read `cold` as the terminal row from
     2026-11-15 (cmux#24569): the time to an empty pane, not to the terminal. A missing bucket is no value, so the
-    row is incomplete rather than another bucket's number."""
+    row is incomplete rather than another bucket's number. Since cmux#71519 a cold switch is timed to the frame its
+    content shows and filed under that kind with `cold_ms`, so the row holds warm and cold switches alike, as a person
+    feels them (the scenario's `warm` / `cold` sub-lines split them); `cold` is left only for a switch that showed nothing."""
     if not isinstance(table, dict):
         return None
     if stage in table:

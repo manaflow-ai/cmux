@@ -6,7 +6,7 @@ import CmuxTheme
 import Foundation
 import Testing
 
-/// Leo 2026-11-22T21:56Z, on a tree parent's chevron with the blue dot drawn over the ⋮ beside it: "this too. fucking
+/// Leo 2026-11-22T21:56Z, on a tree parent's chevron with the blue dot drawn over the ⋮ beside it: "this too.
 /// overlapping icons. over 24 hours ago." No two icons in a sidebar row share a box: at the sidebar's narrowest width
 /// and a few steps above, at rest, selected and hovered, pinned or not, with the unread dot, an unread count, the error
 /// mark or the spinner, every close spot and badge style, on a tree parent (its chevron) and a plain row. The check is

@@ -7,8 +7,9 @@ import UIKit
 /// then the `extraMenu` rows) points at the selection. Nothing lifts, no block is selected whole.
 ///
 /// Leo, 2026-11-23: "holding shouldnt raise the whole bubble of a chunk of text being selected ...
-/// just hold and it should highlight text as normal then you select some bits". It replaces the
-/// context menu and Select Text sheet of CMUX-33 on chat text.
+/// just hold and it should highlight text as normal then you select some bits". The Feed's rows
+/// use it (#53267), and so do the agent chat's native rows (Aziz, 2026-12-03: transcript rows get
+/// no long-press menu; a hold selects text, and the row's actions are its buttons).
 ///
 /// The text stays drawn by its `UILabel`s (cheap to scroll). Only while a selection lives does a
 /// read-only `UITextView` with the label's text and frame stand in for the held label; it goes
@@ -138,7 +139,7 @@ public final class InPlaceTextSelection: NSObject {
         anchor = word
         view.selectedTextRange = word
         loupe = UITextLoupeSession.begin(at: point, fromSelectionWidgetView: nil, in: view)
-        CmuxMobileHaptics().selectionChanged()
+        UISelectionFeedbackGenerator().selectionChanged()
         // A table cell caches its accessibility children: a reused Feed cell did not list the new
         // stand-in, so VoiceOver (and UI tests) could not find the live selection (fleet step
         // f0fe88a219ecf80750d04c72). VoiceOver moves to the selection.
@@ -154,7 +155,7 @@ public final class InPlaceTextSelection: NSObject {
             let end = view.compare(word.end, to: anchor.end) == .orderedDescending ? word.end : anchor.end
             if let range = view.textRange(from: start, to: end), range != view.selectedTextRange {
                 view.selectedTextRange = range
-                CmuxMobileHaptics().selectionChanged()
+                UISelectionFeedbackGenerator().selectionChanged()
             }
         }
         let caret = view.selectedTextRange.map { view.caretRect(for: $0.end) } ?? .zero
@@ -257,15 +258,34 @@ extension InPlaceTextSelection: @MainActor UIEditMenuInteractionDelegate {
 @MainActor
 final class StandInTextView: UITextView {
     var onResign: (() -> Void)?
+    /// The text view does not keep its own storage alive when it is handed a container.
+    private let storage = NSTextStorage()
 
     init(standingInFor label: UILabel) {
-        super.init(frame: label.frame, textContainer: nil)
+        // A label puts no font leading between its lines (`ChatNativeLayout.measureDrawn`); a text
+        // view's own layout does. Each line then sat a little lower than the label's, and the
+        // last line of a paragraph of five or more fell below the frame and was not drawn while a
+        // selection lived (Aziz, 2026-12-04). So: a layout that adds no leading, as the label's.
+        let manager = NSLayoutManager()
+        manager.usesFontLeading = false
+        let container = NSTextContainer(size: CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        super.init(frame: label.frame, textContainer: container)
         isEditable = false
         isSelectable = true
         isScrollEnabled = false
         backgroundColor = .clear
-        textContainerInset = .zero
+        // A label centers its text in a frame taller than the text (a chat row's labels are laid
+        // out with the font's leading): the stand-in starts its text where the label drew it.
+        let drawn = label.textRect(forBounds: label.bounds, limitedToNumberOfLines: label.numberOfLines).height
+        textContainerInset = UIEdgeInsets(top: max(0, ((label.bounds.height - drawn) / 2 * 3).rounded(.down) / 3), left: 0, bottom: 0, right: 0)
         textContainer.lineFragmentPadding = 0
+        // A container as tall as the view lays out no line that ends a fraction of a point below
+        // it: the whole line goes missing. The label's frame bounds what shows, not the layout.
+        textContainer.heightTracksTextView = false
+        textContainer.size = CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude)
         textContainer.lineBreakMode = label.lineBreakMode == .byClipping ? .byClipping : .byWordWrapping
         linkTextAttributes = [:]
         dataDetectorTypes = []

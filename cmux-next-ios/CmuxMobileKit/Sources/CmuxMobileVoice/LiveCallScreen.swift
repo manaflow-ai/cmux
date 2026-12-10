@@ -2,6 +2,7 @@
 import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileRealtime
+import CmuxTelemetryUplink
 import SwiftUI
 import UIKit
 
@@ -39,7 +40,9 @@ public struct LiveCallScreen: View {
         return nil
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
+
+    @ViewBuilder private var screenBody: some View {
         VStack(spacing: 0) {
             topBar
             header
@@ -193,7 +196,11 @@ public struct LiveCallScreen: View {
                 .font(.headline)
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
-            InPlaceSelectionLabel(failure.detail, textStyle: .callout, color: .secondaryLabel, alignment: .center)
+            Text(failure.detail)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
                 .accessibilityIdentifier("chief.call.failure")
             Spacer()
         }
@@ -217,7 +224,7 @@ public struct LiveCallScreen: View {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.title)
                     .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, draft.isEmpty ? Color.gray.opacity(0.5) : CmuxMobileTheme.standard.colors.success.color)
+                    .foregroundStyle(.white, draft.isEmpty ? Color.gray.opacity(0.5) : Color.green)
             }
             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .accessibilityLabel(LiveCallText.send)
@@ -422,7 +429,9 @@ public struct LiveCallPill: View {
         self.session = session
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
+
+    @ViewBuilder private var screenBody: some View {
         Button {
             call.isMinimized = false
         } label: {
@@ -439,8 +448,8 @@ public struct LiveCallPill: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
-            .cmuxMobilePressBackground(CmuxMobileTheme.standard.colors.success.color, in: .capsule)
-            .shadow(color: CmuxMobileTheme.standard.colors.scrim.color, radius: 8, y: 2)
+            .cmuxMobilePressBackground(Color.green, in: .capsule)
+            .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
         }
         .buttonStyle(.cmuxPressFillInLabel)
         .accessibilityLabel(LiveCallText.pillAccessibility)

@@ -58,10 +58,12 @@ public final class TerminalAttachAhead<IO: AnyObject> {
         return held.io
     }
 
-    /// `key`'s tab went: closes its attachment if no surface took it.
-    public func drop(_ key: String) {
-        guard let held = started.removeValue(forKey: key) else { return }
+    /// `key`'s tab went: closes its attachment if no surface took it. Returns whether it closed one.
+    @discardableResult
+    public func drop(_ key: String) -> Bool {
+        guard let held = started.removeValue(forKey: key) else { return false }
         order.removeAll { $0 == key }
         close(held.io)
+        return true
     }
 }

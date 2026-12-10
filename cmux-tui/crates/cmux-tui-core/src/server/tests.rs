@@ -3,6 +3,7 @@
 //! `tests/<family>.rs`.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 use crate::{
     BrowserFrame, BrowserStatus, JournalProducer, JournalReplayPolicy, JournalSubject,
     ProviderWorkspaceAuthority, SessionJournalRecord, SidebarPluginOptions, SurfaceOptions,
@@ -543,6 +544,9 @@ mod agent_app_control;
 mod agent_hook_at_rest_receipt;
 mod agent_presence_replay;
 mod agent_reply_append;
+#[cfg(unix)]
+mod app_terminal_attach;
+mod attach_closed_surface;
 mod classic_import_transport;
 mod detach_and_browser;
 mod detector_journal_filter_at_rest;
@@ -570,6 +574,7 @@ mod read_barrier;
 mod reply_value;
 mod resource_attach;
 mod resource_waits;
+mod restore_preview_refusal;
 mod send_expect_agent_replay;
 mod send_typed_submit;
 mod session_streams;
@@ -579,6 +584,7 @@ mod slow_request_log;
 mod socket_and_render;
 mod stop_if_idle;
 mod subscribe_cap;
+mod subscribe_resubscribe_after_overflow;
 mod subscribe_scroll_on_attach;
 #[cfg(unix)]
 mod team_policy_fetch;

@@ -51,6 +51,29 @@ pub struct Flat {
     pub inner: Facts,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Slot {
+    Pinned,
+    Machine(String),
+    Folder(Slot, String),
+    NeedsYou(Tier),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier {
+    NeedsYou,
+    CiFailing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fold {
+    pub slot: Slot,
+    pub group: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     pub struct NotRead { pub a: u8 }
@@ -125,6 +148,18 @@ class EmitterTests(unittest.TestCase):
         self.assertIn('case "quiet": self = .quiet', out)
         self.assertIn("dataCorruptedError", out)
 
+    def test_a_case_leaves_out_the_fields_the_app_does_not_read(self) -> None:
+        decodes = {"swift": "Rules.Warning", "conforms": ["Decodable", "Equatable", "Sendable"]}
+        out = self.render({"close::Warning": {**decodes, "cases": {"Programs": {"omit": ["unanswered"]}}}})
+        self.assertIn("case programs(programs: [String])", out)
+        self.assertNotIn("unanswered", out)
+        with self.assertRaises(BindingError):  # a name that is no field of the case
+            self.render({"close::Warning": {**decodes, "cases": {"Programs": {"omit": ["unread"]}}}})
+        with self.assertRaises(BindingError):  # a label for the omitted field too
+            self.render({"close::Warning": {**decodes, "cases": {"Programs": {"labels": ["programs", "unanswered"], "omit": ["unanswered"]}}}})
+        with self.assertRaises(BindingError):  # the app encodes it, and Rust needs the field
+            self.render({"close::Warning": {"swift": "Rules.Warning", "cases": {"Programs": {"omit": ["unanswered"]}}}})
+
     def test_a_string_enum_with_other_falls_back(self) -> None:
         out = self.render({"close::Fit": {"swift": "Rules.Fit"}})
         self.assertIn('case nativeSize', out)
@@ -134,6 +169,37 @@ class EmitterTests(unittest.TestCase):
         for key in ("close::Wrapped", "close::Flat"):
             with self.subTest(key), self.assertRaises(BindingError):
                 self.render({key: {"swift": f"Rules.{key.split('::')[1]}"}})
+
+
+class CodableTests(unittest.TestCase):
+    def render(self, codable: dict) -> str:
+        from codegen.swift_ffi.codable import CodableEmitter
+        with tempfile.TemporaryDirectory() as tmp:
+            items = crate(Path(tmp))
+        bindings = {"types": {}, "codable": codable, "string_ids": ["GroupID", "MachineID"]}
+        return "\n".join(CodableEmitter(items, bindings, Emitter(items, bindings).swift_type).render())
+
+    def test_an_externally_tagged_enum_reads_units_newtypes_and_tuples(self) -> None:
+        out = self.render({
+            "close::Slot": {"swift": "SlotID", "payloads": {"Machine": ["MachineID"]}},
+            "close::Tier": {"swift": "TierKind"},
+            "close::Fold": {"swift": "FoldID", "fields": {"group": "GroupID?"}},
+        })
+        self.assertIn("nonisolated extension SlotID: Codable {", out)
+        self.assertIn('case "pinned": self = .pinned', out)
+        self.assertIn("case machine, folder, needsYou = \"needs_you\"", out)
+        self.assertIn("self = try .machine(MachineID(container.decode(String.self, forKey: .machine)))", out)
+        self.assertIn("self = try .folder(values.decode(SlotID.self), values.decode(String.self))", out)
+        self.assertIn("self = try .needsYou(container.decode(TierKind.self, forKey: .needsYou))", out)
+        self.assertIn("try container.encode(value0.rawValue, forKey: .machine)", out)
+        self.assertIn('case "ci_failing": self = .ciFailing', out)
+        self.assertIn("group: container.decodeIfPresent(String.self, forKey: .group).map(GroupID.init)", out)
+        self.assertIn("try container.encodeIfPresent(group?.rawValue, forKey: .group)", out)
+
+    def test_shapes_it_cannot_express_fail_closed(self) -> None:
+        for key in ("close::Warning", "close::Wrapped", "close::Flat", "close::Missing"):
+            with self.subTest(key), self.assertRaises(BindingError):
+                self.render({key: {"swift": "X"}})
 
 
 class GenerateTests(unittest.TestCase):

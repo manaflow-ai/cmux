@@ -116,7 +116,7 @@ swift_files() { # root repo -> NUL-separated Swift files to measure
   while IFS= read -r rel; do
     [[ "$rel" == "$pkg"/Sources/*.swift || "$rel" == "$pkg"/Tests/*.swift ]] || continue
     [[ -f "$repo/$rel" ]] && printf '%s\0' "$repo/$rel"
-  done <<<"$files"
+  done < <(printf '%s' "$files")
   return 0
 }
 type_dirs() { # root repo -> module directories whose types to measure
@@ -127,7 +127,7 @@ type_dirs() { # root repo -> module directories whose types to measure
     [[ "$rel" == "$pkg"/Sources/*.swift ]] || continue
     module="${rel#"$pkg"/Sources/}"; module="${module%%/*}"
     [[ -d "$root/Sources/$module" ]] && echo "$root/Sources/$module"
-  done <<<"$files" | sort -u
+  done < <(printf '%s' "$files") | sort -u
   return 0
 }
 # Top-level primary Swift declarations (extensions and small nested helpers are fine).
@@ -304,10 +304,19 @@ evaluate() { # scoped (0 or 1) -> report lines
 ' "$baseline" "$base_measurements" "$measurements"
 }
 report="$(evaluate 0)"
+# No here-string or here-document anywhere in this script: bash 5.1+ writes one into a pipe
+# the same process reads only after the write ends. Under memory pressure macOS gives a new
+# pipe a 512-byte buffer that never grows while it holds data, so a longer document (8
+# --file paths: 554 bytes) blocks that write forever: safe-push and gate-run god-file steps
+# hung 22 min to 3.1 h on 2026-12-02 (frf53, frf57; the stuck pipe held exactly 512 bytes).
+# A pipe from another process (printf | cmd, < <(printf ...)) drains as it fills.
+# scripts/cmux-next/tests/godfiles-grower.test.sh keeps it so (it fails on any `<<` here).
+report_lines() { printf '%s\n' "$report"; }
+has_line() { [[ $'\n'"$report" == *$'\n'"$1"$'\t'* ]]; } # a report line of that tag; no grep -q (pipefail)
 
 # --base: measure REF's tree (an archive of it) only when something here would
 # fail, then keep only the failures this change caused.
-if [[ -n "$base_ref" ]] && grep -q '^FAIL' <<<"$report"; then
+if [[ -n "$base_ref" ]] && has_line FAIL; then
   if base_commit="$(git -C "$repo" rev-parse --verify --quiet "$base_ref^{commit}")"; then
     base_tree="$(mktemp -d)"
     # ROOT is often a temporary worktree path while REPO is the main clone;
@@ -398,30 +407,31 @@ prefetch_blobs() { # stdin: one REV:PATH per line; fetch the blobs a blobless cl
       fi
     } | sed -n 's/^?//p' | LC_ALL=C sort -u)"
   [[ -n "$ids" ]] || return 0
-  GIT_NO_LAZY_FETCH=1 git -C "$repo" -c fetch.negotiationAlgorithm=noop fetch --no-recurse-submodules --quiet --no-tags \
-    --no-write-fetch-head --no-auto-maintenance --recurse-submodules=no --filter=blob:none --stdin origin \
-    <<<"$ids" 2>/dev/null || true
+  printf '%s\n' "$ids" |
+    GIT_NO_LAZY_FETCH=1 git -C "$repo" -c fetch.negotiationAlgorithm=noop fetch --no-recurse-submodules --quiet --no-tags \
+      --no-write-fetch-head --no-auto-maintenance --recurse-submodules=no --filter=blob:none --stdin origin \
+      2>/dev/null || true
 }
 grower() { # key allowed_lines allowed_fns
-  local key="$1" allow_lines="$2" allow_fns="$3" commit culprit="" i
+  local key="$1" allow_lines="$2" allow_fns="$3" commit culprit="" i pair
   local -a commits=() counts=()
   if [[ "$(git -C "$repo" rev-parse --is-shallow-repository 2>/dev/null)" == true ]]; then
     echo "unknown in a shallow checkout; run the check in a full clone"
     return
   fi
   # bash 3.2 (macOS /bin/bash) has no mapfile or associative arrays.
-  while IFS= read -r commit; do commits+=("$commit"); done < <(awk -F'\t' -v k="$key" '$1 == k { print $2 }' <<<"$history")
+  while IFS= read -r commit; do commits+=("$commit"); done < <(printf '%s\n' "$history" | awk -F'\t' -v k="$key" '$1 == k { print $2 }')
   while IFS= read -r commit; do counts+=("$commit"); done < <({
     printf 'HEAD:%s\n' "$key"
     for commit in ${commits[@]+"${commits[@]}"}; do printf '%s:%s\n' "$commit" "$key"; done
   } | blob_counts)
-  read -r lines fns <<<"${counts[0]:-0 0}"
+  pair="${counts[0]:-0 0}"; lines="${pair% *}" fns="${pair#* }"
   if (( lines <= allow_lines && fns <= allow_fns )); then
     echo "uncommitted changes in this checkout"
     return
   fi
   for (( i = 0; i < ${#commits[@]}; i++ )); do
-    read -r lines fns <<<"${counts[i + 1]:-0 0}"
+    pair="${counts[i + 1]:-0 0}"; lines="${pair% *}" fns="${pair#* }"
     if (( lines > allow_lines || fns > allow_fns )); then culprit="${commits[i]}"; else break; fi
   done
   if [[ -n "$culprit" ]]; then
@@ -433,31 +443,32 @@ grower() { # key allowed_lines allowed_fns
 # Warning tier: ratchet debt annotations; they never fail the check.
 while IFS=$'\t' read -r _ _ _ message; do
   echo "::warning title=ratchet debt::$message"
-done < <(grep '^WARN' <<<"$report" || true)
+done < <(report_lines | grep '^WARN' || true)
 history="" # "key<TAB>commit" rows: each over-ceiling Rust file's last 40 commits, newest first
 blame_keys=()
 if [[ "${GODFILES_NO_BLAME:-0}" != 1 ]]; then
-  while IFS= read -r key; do blame_keys+=("$key"); done < <(awk -F'\t' '$1 == "FAIL" && $2 == "rust-file" { print $3 }' <<<"$report")
+  while IFS= read -r key; do blame_keys+=("$key"); done < <(report_lines | awk -F'\t' '$1 == "FAIL" && $2 == "rust-file" { print $3 }')
 fi
 if (( ${#blame_keys[@]} )); then
   # One path-limited walk for every key, not one git log -n 40 per key (~0.6 s each on feat-cmux-next).
   # --cc lists a merge's file only when it differs from every parent, as git log -- FILE keeps it.
   history="$(git -C "$repo" log --format='@%H' --name-only --cc --no-renames HEAD -- "${blame_keys[@]}" 2>/dev/null |
-    awk -v keys="$(printf '%s\n' "${blame_keys[@]}")" '
-      BEGIN { n = split(keys, k, "\n"); for (i = 1; i <= n; i++) if (k[i] != "") want[k[i]] = 1 }
+    GODFILES_KEYS="$(printf '%s\n' "${blame_keys[@]}")" awk '
+      # ENVIRON, not -v: macOS awk refuses a -v value with a newline ("newline in string").
+      BEGIN { n = split(ENVIRON["GODFILES_KEYS"], k, "\n"); for (i = 1; i <= n; i++) if (k[i] != "") want[k[i]] = 1 }
       /^@/ { commit = substr($0, 2); next }
       ($0 in want) && seen[$0]++ < 40 { print $0 "\t" commit }')"
 fi
-if grep -q '^FAIL' <<<"$report"; then
+if has_line FAIL; then
   while IFS=$'\t' read -r _ kind key message; do
     # GODFILES_NO_BLAME=1 (the post-edit hook) skips the history walk above and the blob reads.
     if [[ "$kind" == rust-file && "${GODFILES_NO_BLAME:-0}" != 1 ]]; then
-      read -r allow_lines allow_fns <<<"$(allowance "$kind" "$key")"
+      pair="$(allowance "$kind" "$key")"; allow_lines="${pair% *}" allow_fns="${pair#* }"
       echo "$message [grown past it by: $(grower "$key" "$allow_lines" "$allow_fns")]"
     else
       echo "$message"
     fi
-  done < <(grep '^FAIL' <<<"$report")
+  done < <(report_lines | grep '^FAIL')
   status=1
 fi
 if (( update )); then
@@ -468,10 +479,10 @@ if (( update )); then
   {
     echo "# Ratchet for scripts/cmux-next/check-no-godfiles.sh: entries over budget that may only shrink."
     echo "# kind<TAB>key<TAB>lines<TAB>fns. Regenerate with --update-baseline (lowers only)."
-    grep '^KEEP' <<<"$report" | cut -f2- | sort
+    report_lines | grep '^KEEP' | cut -f2- | sort
   } > "$baseline"
   echo "updated $baseline"
-elif grep -q '^NOTE' <<<"$report"; then
-  grep '^NOTE' <<<"$report" | cut -f2-
+elif has_line NOTE; then
+  report_lines | grep '^NOTE' | cut -f2-
 fi
 exit $status

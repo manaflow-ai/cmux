@@ -170,3 +170,16 @@ extension KeyRouter {
 }
 
 extension PageInputReadiness: ParkedTypingPage {} // the page that the key router's parked text is typed into
+
+extension NewTabInputCoordinator {
+    /// True when `event` is a New Tab chord and neither `creationInputCoordinator` nor page type-ahead can take held keys.
+    func preservesNewTabHold(for event: NSEvent, in window: NSWindow, keyWindow: NSWindow?) -> Bool {
+        guard let router, !router.creationInputCoordinator.isHolding(in: window) else { return false }
+        let (controller, kind) = router.focus(for: keyWindow)
+        guard let controller, kind == .content, CreationInputCoordinator.awaitedContent(controller) == nil else { return false }
+        let state = controller.focus.state
+        if state.resolved.mayQueueTyping, let pane = state.resolved.pane, controller.content?.paneController(key: pane)?.currentContent?.inputReadiness != nil { return false }
+        guard case .run(let candidate) = router.decide(event, focus: state, keyWindow: kind, facts: router.facts(in: window, controller: controller)) else { return false }
+        return candidate.id.opensNewTab
+    }
+}

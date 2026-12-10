@@ -43,7 +43,6 @@ pub mod handoff;
 pub mod harness;
 pub mod harness_folder;
 pub mod harness_login;
-pub mod harness_login_cloud;
 pub mod harness_registry;
 pub mod harness_run;
 pub mod harness_secret;
@@ -53,7 +52,7 @@ pub mod hook_register;
 pub mod host_agents;
 pub mod host_approvals;
 #[cfg(unix)]
-pub mod host_broker_forward;
+pub use crate::host_broker_forward;
 pub mod host_budget;
 pub mod host_candidates;
 pub mod host_enroll;
@@ -76,6 +75,7 @@ pub(crate) mod list_read;
 pub(crate) mod ls_far;
 pub(crate) mod ls_ssh;
 pub mod ls_table;
+pub mod mac_read_grants;
 pub mod machine_auth;
 pub mod machine_logout;
 pub mod memory;
@@ -101,6 +101,7 @@ pub mod output;
 pub mod pairing;
 pub mod peer_status;
 pub mod place;
+pub(crate) mod plain_attach;
 pub mod pr_wait;
 pub mod process;
 #[cfg(unix)]
@@ -112,11 +113,14 @@ pub mod process_owner;
 pub(crate) fn is_daemon_run(argv: &[String]) -> bool {
     argv.windows(2).any(|w| matches!(w, [a, b] if a == "daemon" && b == "run"))
 }
+pub mod fork_merge;
 pub mod race;
+pub(crate) mod register;
 pub(crate) mod reply_address;
 pub mod resolve;
 pub mod resume_here;
 pub mod resume_here_ask;
+pub(crate) mod resume_report;
 pub mod retry;
 pub mod run;
 pub mod run_elsewhere_carrier;
@@ -153,6 +157,8 @@ pub mod uniichat_agent;
 pub mod uniichat_login;
 pub(crate) mod unknown_command;
 pub(crate) mod unknown_flag;
+pub mod warm_home;
 pub mod watch;
 pub mod who_else;
 pub mod worktree;
+pub mod worktree_add;

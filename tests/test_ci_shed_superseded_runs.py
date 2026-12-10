@@ -102,6 +102,15 @@ class VerdictTests(unittest.TestCase):
         for name in ("Nightly NEXT", "Dev build", "Promote", "Release", "Publish"):
             self.assertEqual(why(run(**base, name=name)), "keep:protected-workflow", name)
 
+    def test_base_range_workflows_keep_each_push_until_their_next_success(self):
+        base = dict(head_branch="feat-cmux-next", event="push")
+        for path in shed.BASE_RANGE_PATHS:
+            old = run(**base, path=path, created_at="2026-12-07T20:02:17Z")
+            newer = run(**base, path=path, head_sha="later", created_at="2026-12-07T20:03:42Z")
+            self.assertEqual(why(old, [newer]), "keep:answers-every-push-since", path)
+            # Range coverage only applies to the base branches whose later pushes it covers.
+            self.assertEqual(why(run(event="push", path=path)), "superseded", path)
+
 
     def test_a_path_filtered_base_run_is_kept_until_its_own_workflow_runs_again(self):
         # 2026-11-29: cmux-mobile-ffi.yml runs only on its paths, so its runs are almost never at the tip. Each
@@ -246,6 +255,61 @@ class UnstartedTests(unittest.TestCase):
         self.assertEqual(why(run(name="Web validation")), "superseded")
 
 
+class BaseStartedTests(unittest.TestCase):
+    """2026-12-05: every backend.yml push run on feat-cmux-next from 06:28Z to 12:34Z was cancelled. Run 47512106971
+    finished its development deploy and gates, its next jobs waited for runners, a newer push was listed, and sweep
+    47513346798 shed it as superseded-base; the newer run met the same end, so base had no backend verdict."""
+
+    def backend(self, **over):
+        # A base push workflow with no push group of its own; backend.yml itself is now kept outright (below).
+        return run(**{"head_branch": "feat-cmux-next", "event": "push", "status": "in_progress", "name": "rust workspaces",
+                      "path": ".github/workflows/rust-workspaces.yml", **over})
+
+    def test_backend_push_runs_are_kept_even_when_no_job_has_a_runner(self):
+        """2026-12-06 00:33Z to 02:26Z: cmux-linux wait was about 9 min, pushes landed every few minutes, and each
+        backend.yml push run (47598225414 by the 02:33Z sweep) was shed with every job still queued. backend.yml's push
+        concurrency group already keeps one running and the newest pending."""
+        for status in ("queued", "in_progress"):
+            r = run(head_branch="feat-cmux-next", event="push", status=status, name="backend",
+                    path=".github/workflows/backend.yml")
+            jobs = {r["id"]: [job(name="workerd-changes"), job(name="api-workerd-scope")]}
+            self.assertEqual(shed.verdict(r, REPO, TIPS, jobs, shed.newest_base_runs([r, newer_push(r)])),
+                             "keep:coalesces-its-own-pushes", status)
+            picks, _ = shed.plan([r, newer_push(r)], REPO, TIPS, 10, jobs)
+            self.assertEqual(picks, [], status)
+        lane = run(head_branch="feature", event="push", status="queued", name="backend", path=".github/workflows/backend.yml")
+        self.assertEqual(why(lane), "superseded")
+
+    def test_a_base_push_run_with_a_finished_job_is_kept_behind_a_newer_push(self):
+        r = self.backend()
+        jobs = {r["id"]: [job("completed", name="deploy-development", runner_id=3), job(name="test")]}
+        self.assertTrue(shed.unstarted(jobs[r["id"]]))  # nothing running: the old rule shed it
+        self.assertEqual(shed.verdict(r, REPO, TIPS, jobs, shed.newest_base_runs([r, newer_push(r)])),
+                         "keep:base-started")
+        picks, counts = shed.plan([r, newer_push(r)], REPO, TIPS, 10, jobs)
+        self.assertEqual(picks, [])
+        self.assertEqual(counts["keep:base-started"], 1)
+
+    def test_a_base_push_run_that_never_started_is_still_shed(self):
+        r = self.backend()
+        jobs = {r["id"]: [job(name="workerd-changes"), job(name="test")]}
+        self.assertEqual(shed.verdict(r, REPO, TIPS, jobs, shed.newest_base_runs([r, newer_push(r)])),
+                         "superseded-base")
+        queued = self.backend(status="queued")
+        self.assertEqual(why(queued, [newer_push(queued)]), "superseded-base")
+
+    def test_lane_runs_with_finished_jobs_are_still_shed(self):
+        r = run(status="in_progress")
+        self.assertEqual(shed.verdict(r, REPO, TIPS, {r["id"]: [job("completed"), job()]}), "superseded")
+
+    def test_base_started_reads_finished_and_claimed_jobs(self):
+        self.assertFalse(shed.base_started(None))
+        self.assertFalse(shed.base_started([job(), job()]))
+        self.assertTrue(shed.base_started([job("completed"), job()]))
+        self.assertTrue(shed.base_started([job(runner_name="r")]))
+        self.assertTrue(shed.base_started([job(steps=[{"name": "Set up job"}])]))
+
+
 class PlanTests(unittest.TestCase):
     def test_plan_caps_dedupes_and_orders_oldest_first(self):
         a = run(created_at="2026-11-19T20:03:00Z")
@@ -295,9 +359,22 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(shed.windows(start, start + dt.timedelta(hours=1), lambda lo, hi: 10),
                          [(start, start + dt.timedelta(hours=1))])
 
+    def test_oversized_second_is_reported_instead_of_truncated(self):
+        start = dt.datetime(2026, 11, 19, tzinfo=dt.timezone.utc)
+        with self.assertRaises(shed.WindowTooDense):
+            shed.windows(start, start + dt.timedelta(seconds=1), lambda lo, hi: shed.LIST_CAP + 1)
+
     def test_ls_remote_parse(self):
         text = "abc\trefs/heads/feature\ndef\trefs/heads/a/b\n123\trefs/tags/v1\n"
         self.assertEqual(shed.parse_ls_remote(text), {"feature": "abc", "a/b": "def"})
+
+
+class QueueReadTests(unittest.TestCase):
+    def test_dense_window_skips_the_sweep(self):
+        start = dt.datetime(2026, 11, 19, tzinfo=dt.timezone.utc)
+        gh = shed.GitHub(REPO, "token")
+        gh.queued_total = lambda lo, hi, status="queued": shed.LIST_CAP + 1
+        self.assertEqual(gh.queued_runs(start, start + dt.timedelta(seconds=1)), ([], 1))
 
 
 class WorkflowTests(unittest.TestCase):
@@ -312,7 +389,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_runs_on_owned_label_never_blacksmith_or_hosted(self):
         runs_on = self.job["runs-on"]
-        self.assertEqual(runs_on, "cmux-gcp-pr-control-jit-x64")  # CI_CONTROL_RUNNER's label, as a literal (cmux#53974)
+        self.assertEqual(runs_on, "cmux-need-gate-control")  # CI_CONTROL_RUNNER's label, as a literal (cmux#53974)
         self.assertNotIn("vars.", runs_on)
         for bad in ("blacksmith", "ubuntu-", "RUNNER_POOLS", "LINUX_RUNNER", "cmux-fleet-linux"):
             self.assertNotIn(bad, runs_on)

@@ -35,7 +35,7 @@ a video, click through it; compile checks, CI and suites come after the look. Of
 | Web, a PR | `cmux customize use pr:N` | `cmux customize library off pr-N` |
 | Web, a pushed branch or commit | `cmux customize use branch:NAME` or `sha:SHA` | `cmux customize library off NAME` |
 | Web, your working copy | `cmux customize use dir:PATH --watch` (again about 19 s after each save, on a fleet Mac), or `cmux live start` ([below](#start-in-30-seconds)) | `library off NAME`, `cmux live stop` |
-| Web, a fork's branch | `cmux customize use OWNER/REPO@REF`, from the fork's own workflow, never our CI | `library off NAME` |
+| Web, a fork's branch | `cmux customize use OWNER/REPO@REF`, from the fork's own workflow, never our CI; a private repo reads with your GitHub sign-in (`GH_TOKEN`, `GITHUB_TOKEN` or `gh auth login`), sent only to GitHub and never stored | `library off NAME` |
 | Terminal daemon and acpmux Rust | `scripts/cmux-next/hot-apply.py apply SHA` ([below](#a-merged-commit-in-the-running-app-before-the-nightly)), about 2.7 s | `hot-apply.py rollback` |
 | A whole PR, branch or commit | `cmux app try <PR\|branch\|sha>` | `cmux app try undo` |
 | Swift, Rust the app links, resources | a build: `hot-apply.py plan SHA` says which | |
@@ -105,6 +105,7 @@ below are for slots, pull requests and built bundles. Agents in cmux learn all o
 | The web UI of every merge, no checkout | Settings > Updates > Web UI Updates > **Every Merge** |
 | Stop your dev server | `cmux live stop`, or **Stop Editing cmux Live** (an installed overlay, if any, still serves) |
 | The shipped pages back | `scripts/cmux-next/web-overlay.sh off` (ignores the file; run `server off` first to stop the server) |
+| Your edits live in a tagged DEV build (Swift and web together) | `./scripts/reload.sh --tag T --launch`: on by default it starts this checkout's dev server while the app builds and launches the app on it, so later web saves need no reload (`--no-live-web` for the bundled pages; `scripts/cmux-next/dev-live-web.sh status`). Only that app loads it: `web-dev.json` is not written |
 | Your Rust edits to the daemon live, terminals kept | `cmux live start --rust [--build-host HOST]` ([below](#the-daemons-rust-live)) |
 | What the app loads its web UI from, and why | `cmux live status` |
 | Your Swift live too, in a tagged build | `cmux live start --swift` restarts it into the live code build of its commit, sessions kept, and patches your edits in and every save; `cmux live stop --swift` restarts into the optimized build of your edits ([live-code.md](live-code.md#live-mode-restart-into-the-live-code-build-and-back)) |
@@ -291,10 +292,11 @@ only web went in live (`scripts/measure/try-pr-live-share.py`). 26 more change R
 79 are Swift a live code build takes, and 284 need the dev build.
 
 A Swift change confined to function bodies can also skip the build when `--from` names a live code build
-([live-code.md](live-code.md)) and `--live-code` its reload log:
+([live-code.md](live-code.md)) and `--live-code` its reload log (the path reload.sh prints as `==> log:`, in a
+folder of your account's own; `scripts/lib/reload-log-path.sh <tag>` prints it too):
 
 ```sh
-scripts/cmux-next/try-pr.sh <PR> --from "<your live code build>.app" --live-code /tmp/cmux-reload-<tag>.log
+scripts/cmux-next/try-pr.sh <PR> --from "<your live code build>.app" --live-code "$(scripts/lib/reload-log-path.sh <tag>)"
 ```
 
 The script puts the PR's diff onto the build's own commit (`CMUXCommit`) in a scratch worktree and sorts it

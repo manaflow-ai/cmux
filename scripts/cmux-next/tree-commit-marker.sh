@@ -36,16 +36,24 @@
 #                                            exit 0 when the tree's daemon tests passed (or it
 #                                            predates separate daemon tests), 1 not yet, 3 read
 #                                            failure; not part of tree-ready
+#   tree-commit-marker.sh ready <sha>       the nightly's reader (RFD 0279): exit 0 when the commit's
+#                                            tree is published and verified, prints key=,
+#                                            publishedBy= and via=marker|digest; 1 not, 3 read
+#                                            failure. The marker answers first; on a 404 (or a
+#                                            marker read failure) the commit's v2 key is computed
+#                                            from its git objects and tree-ready asks the tree
+#                                            itself, so a commit whose Rust inputs match a
+#                                            published tree is ready before any run marks it
 #   tree-commit-marker.sh tree-ready <key>   exit 0 published and verified (prints publishedBy=),
 #                                            1 not (a 404), 3 a read failure or an unverifiable
 #                                            tree
-#   tree-commit-marker.sh write [--window N] [--tip-branch B]
+#   tree-commit-marker.sh write [--window N] [--tip-branch B] [--unpromoted-from P]
 #                                            marks HEAD and its first-parent ancestors (default
 #                                            40) whose tree is ready, and with --tip-branch the
 #                                            same window from origin's B too (later commits that
 #                                            share a tree this run just published); needs
 #                                            R2_ENDPOINT and the R2 AWS_* credentials
-# Env: CMUX_TUI_PIN_BASE (default https://files.cmux.com/cmux-tui).
+# Env: CMUX_TUI_PIN_BASE (default https://files.cmux.com/cmux-tui); CMUX_TREE_READY_BY_DIGEST=0 makes ready read the marker only.
 set -euo pipefail
 # A stalled git transfer (under 1 KB/s for 120 s) ends instead of holding the nightly (run 44232805509).
 export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1}" GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-120}"
@@ -84,6 +92,7 @@ assert re.fullmatch(r"[0-9a-f]{40}", data.get("key") or "")
 assert re.fullmatch(r"[0-9a-f]{40}", data.get("publishedBy") or "")
 assert isinstance(data.get("markedBy"), str) and data["markedBy"].strip()
 print("key=" + data["key"])
+print("publishedBy=" + data["publishedBy"])
 PY
 }
 
@@ -138,19 +147,65 @@ key_definition() {
   echo "$script $inputs"
 }
 
+# ready <sha>: what the marker says, without needing the marker (RFD 0279: the tree is keyed by the
+# digest of its Rust inputs, not by commit). The marker is only a cache of "key v2 of <sha>, and that
+# tree is ready", written by mark-tree-commits once a push's whole artifacts chain reaches it (coalesce
+# p90 35 min on cmux-need-xl, 2026-12-08). The same answer comes from the commit's git objects and the
+# published tree: the key the writer would compute (same key definition rule as write_markers), then
+# tree_ready. A commit that changes no Rust input has the key of a tree that is already published, so it
+# is ready at once; a commit that does change one is ready when its tree publishes, not when its
+# commits are marked. Without the commit's objects here, or with another key definition, the marker
+# alone decides, as before. Exit 0 ready (key=, publishedBy=, via=), 1 not ready, 3 read failure.
+ready() { # <sha>
+  local sha="$1" out mrc=0 key def rrc=0 published
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "error: ready takes a 40-hex commit" >&2; exit 2; }
+  out="$(check "$sha" 2>"$tmp/check.err")" || mrc=$?
+  if (( mrc == 0 )); then
+    printf '%s\nvia=marker\n' "$out"
+    return 0
+  fi
+  (( mrc == 1 || mrc == 3 )) || { cat "$tmp/check.err" >&2; return 3; }
+  if [[ "${CMUX_TREE_READY_BY_DIGEST:-1}" == 0 ]] \
+    || ! git -C "$repo_root" cat-file -e "$sha^{commit}" 2>/dev/null \
+    || ! def="$(key_definition "$sha" 2>/dev/null)" \
+    || [[ "$def" != "$(key_definition HEAD 2>/dev/null)" ]] \
+    || ! key="$(python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version v2 "$sha" 2>/dev/null)" \
+    || [[ ! "$key" =~ ^[0-9a-f]{40}$ ]]; then
+    cat "$tmp/check.err" >&2
+    return "$mrc"
+  fi
+  published="$(tree_ready "$key" 2>"$tmp/ready.err")" || rrc=$?
+  case "$rrc" in
+    0)
+      printf 'key=%s\n%s\nvia=digest\n' "$key" "$published"
+      return 0 ;;
+    1)
+      echo "tree $key of ${sha:0:12} is not published yet (no marker either)" >&2
+      # A marker read failure stays a read failure: only a clean 404 on both says "not ready".
+      return "$mrc" ;;
+    *)
+      cat "$tmp/check.err" "$tmp/ready.err" >&2
+      return 3 ;;
+  esac
+}
+
 write_markers() {
   local window=40 tip_branch="" tip="" rev key ready published code rrc marked=0 skipped=0
+  local unpromoted_from="" extra_max="${CMUX_TREE_MARK_UNPROMOTED_MAX:-300}" budget_s="${CMUX_TREE_MARK_BUDGET_SECONDS:-300}"
   # One readiness check per distinct key: $tmp/keys/<key> holds "ready <publisher>" or "no".
   mkdir -p "$tmp/keys"
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --window) window="${2:-}"; shift 2 ;;
       --tip-branch) tip_branch="${2:-}"; shift 2 ;;
+      --unpromoted-from) unpromoted_from="${2:-}"; shift 2 ;;
       *) echo "error: unknown argument $1" >&2; exit 2 ;;
     esac
   done
   [[ "$window" =~ ^[1-9][0-9]?$ ]] || { echo "error: --window must be 1 to 99" >&2; exit 2; }
   [[ -z "$tip_branch" || "$tip_branch" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "error: --tip-branch takes a branch name" >&2; exit 2; }
+  [[ -z "$unpromoted_from" || "$unpromoted_from" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "error: --unpromoted-from takes a branch name" >&2; exit 2; }
+  [[ "$extra_max" =~ ^[0-9]+$ && "$budget_s" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TREE_MARK_UNPROMOTED_MAX and CMUX_TREE_MARK_BUDGET_SECONDS are whole numbers" >&2; exit 2; }
   [[ -n "${R2_ENDPOINT:-}" ]] || { echo "error: R2_ENDPOINT is required to write markers" >&2; exit 2; }
   local run_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-manaflow-ai/cmux}/actions/runs/${GITHUB_RUN_ID:-local}"
   # The commits to walk: HEAD's window, then the tip's, each once. Listed up
@@ -177,6 +232,31 @@ write_markers() {
       || { echo "error: could not list the tip's first-parent history" >&2; exit 1; }
     grep -vxF -f "$tmp/head-revs" "$tmp/tip-revs" >> "$tmp/revs" || true
   fi
+  # --unpromoted-from B (with --tip-branch): every first-parent commit of the tip that B does not hold
+  # yet, after the two windows. A commit whose tree a later run published (an artifacts re-run that
+  # ended after 40 newer commits had landed) is in no window: 0645b23e (2026-12-01) shared f0fd1fc7's
+  # tree, was 152 commits behind the tip when that tree was published, and no run could mark it, so
+  # the only promotable commit stayed refused for "no tree-commit marker". Bounded by
+  # CMUX_TREE_MARK_UNPROMOTED_MAX commits and, for these extra commits only, by
+  # CMUX_TREE_MARK_BUDGET_SECONDS of this job. A failed fetch marks the windows alone.
+  : > "$tmp/extra-revs"
+  if [[ -n "$tip" && -n "$unpromoted_from" ]] && (( extra_max > 0 )); then
+    local listed=0
+    if [[ "$(git -C "$repo_root" rev-parse --is-shallow-repository)" == true ]]; then
+      git -C "$repo_root" fetch --no-recurse-submodules -q --no-tags --shallow-exclude="$unpromoted_from" origin "refs/heads/$tip_branch" 2>/dev/null \
+        && git -C "$repo_root" rev-list --first-parent -n "$extra_max" "$tip" > "$tmp/unpromoted" 2>/dev/null && listed=1
+    else
+      git -C "$repo_root" fetch --no-recurse-submodules -q --no-tags origin "refs/heads/$unpromoted_from" 2>/dev/null \
+        && git -C "$repo_root" rev-list --first-parent -n "$extra_max" "$tip" "^$(git -C "$repo_root" rev-parse FETCH_HEAD)" > "$tmp/unpromoted" 2>/dev/null && listed=1
+    fi
+    if (( listed )); then
+      grep -vxF -f "$tmp/revs" "$tmp/unpromoted" > "$tmp/extra-revs" || true
+      cat "$tmp/extra-revs" >> "$tmp/revs"
+      echo "commits $tip_branch holds and $unpromoted_from does not, outside the windows: $(wc -l < "$tmp/extra-revs" | tr -d ' ')"
+    else
+      echo "warning: could not list the commits $unpromoted_from does not hold; marking the windows only" >&2
+    fi
+  fi
   # Every commit is keyed with this checkout's key script and input list, so it
   # is marked only when its own copies are the same: an older commit from before
   # a key definition change, or a tip commit after one, is left to a run whose
@@ -184,6 +264,10 @@ write_markers() {
   local key_def
   key_def="$(key_definition HEAD)" || { echo "error: could not read this checkout's tree key definition" >&2; exit 1; }
   while read -r rev; do
+    if (( SECONDS > budget_s )) && grep -qxF "$rev" "$tmp/extra-revs"; then
+      echo "stopped at ${rev:0:12}: ${SECONDS}s spent (bound ${budget_s}s); the next run marks the rest"
+      break
+    fi
     if [[ "$(key_definition "$rev" 2>/dev/null)" != "$key_def" ]]; then
       echo "commit ${rev:0:12}: its tree key definition differs from this run's; not marked here"
       skipped=$((skipped + 1)); continue
@@ -239,8 +323,9 @@ shift || true
 case "$cmd" in
   check) check "${1:-}" ;;
   daemon-tested) daemon_tested "${1:-}" ;;
+  ready) ready "${1:-}" ;;
   tree-ready) tree_ready "${1:-}" ;;
   write) write_markers "$@" ;;
-  -h|--help|"") sed -n '2,48p' "$0" ;;
+  -h|--help|"") sed -n '2,56p' "$0" ;;
   *) echo "error: unknown command $cmd" >&2; exit 2 ;;
 esac

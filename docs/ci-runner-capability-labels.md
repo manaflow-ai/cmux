@@ -42,8 +42,8 @@ someone to read it.
 The forecast makes this worse, not better. The owner's requirement, verbatim:
 
 > eventually we have glaeda and a fleet of minis + interacting macbooks + mac
-> ultras + blacksmith sponsoring + assorted cloud shit — we need to STOP
-> NEEDING TO THINK ABOUT THIS BULLSHIT.
+> ultras + blacksmith sponsoring + assorted cloud stuff — we need to STOP
+> needing to think about this nonsense.
 
 Under the current scheme, each new machine class needs a label, a variable or
 a guard exemption, and probably all three. `check_no_self_hosted_fleet_runners`

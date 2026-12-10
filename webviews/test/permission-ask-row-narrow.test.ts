@@ -1,7 +1,8 @@
 // A pending command's ask fits a narrow pane (cx-ncc.111, a regression from #20546): at 360-540px
 // a long command never shortened, so the card ran past the frame and Allow / Always / Deny were
-// cut off. The command ellipsizes, the card stays inside the frame, and every answer shows whole;
-// when the row cannot hold them, the answers take a line of their own under the command.
+// cut off. Since Unified C2 the command wraps inside the card's well (which scrolls down, never
+// sideways), the card stays inside the frame, and every answer shows whole; when the row cannot hold
+// them, the answers wrap as a group.
 //
 // Real Chromium and WebKit from Playwright; CI fails the file when they cannot launch
 // (requireBrowserLane).
@@ -87,38 +88,35 @@ await requireBrowserLane("permission-ask-row-narrow.test.ts", async () => {
           (shown) => (window as unknown as { __showPermissions(state: unknown): void }).__showPermissions(shown),
           state,
         );
-        await page.locator(".acpmux-ask-action").first().waitFor();
+        await page.locator("button[data-decision]").first().waitFor();
         const seen = await page.evaluate(() => {
           const frame = document.documentElement.clientWidth;
-          const card = document.querySelector<HTMLElement>(".acpmux-ask")!;
+          const card = document.querySelector<HTMLElement>(".acpmux-ask-group")!;
           const cardBox = card.getBoundingClientRect();
-          const answers = [...card.querySelectorAll<HTMLElement>(".acpmux-ask-action")].map((button) => {
+          const answers = [...card.querySelectorAll<HTMLElement>("button[data-decision]")].map((button) => {
             const box = button.getBoundingClientRect();
             return {
               inCard: box.left >= cardBox.left - 0.5 && box.right <= cardBox.right + 0.5,
               whole: button.scrollWidth <= button.clientWidth + 1,
             };
           });
-          const subjects = [...card.querySelectorAll<HTMLElement>(".acpmux-ask-subject")].map((subject) => {
-            const style = getComputedStyle(subject);
-            return {
-              ellipsis: style.textOverflow === "ellipsis",
-              shortened: subject.scrollWidth > subject.clientWidth,
-              inCard: subject.getBoundingClientRect().right <= cardBox.right + 0.5,
-            };
-          });
+          const wells = [...card.querySelectorAll<HTMLElement>(".acpmux-ask-well-scroll")].map((well) => ({
+            wraps: well.scrollWidth <= well.clientWidth + 1,
+            inCard: well.getBoundingClientRect().right <= cardBox.right + 0.5,
+          }));
           return {
             cardInFrame: cardBox.left >= -0.5 && cardBox.right <= frame + 0.5,
             pageScrolls: document.documentElement.scrollWidth > frame + 1,
             answers,
-            subjects,
+            wells,
           };
         });
         expect(seen.cardInFrame).toBe(true);
         expect(seen.pageScrolls).toBe(false);
         expect(seen.answers.length).toBe(3);
         for (const answer of seen.answers) expect(answer).toEqual({ inCard: true, whole: true });
-        for (const subject of seen.subjects) expect(subject).toEqual({ ellipsis: true, shortened: true, inCard: true });
+        expect(seen.wells.length).toBe(1);
+        for (const well of seen.wells) expect(well).toEqual({ wraps: true, inCard: true });
         await page.close();
       },
     );

@@ -628,10 +628,19 @@ pub(super) fn sync(pkg: &Package, target: &Path) -> Result<bool, Problem> {
 }
 
 /// Makes `target` this folder's, or refuses one `ext dev` did not make (or
-/// made for another folder).
-fn claim(pkg: &Package, target: &Path) -> Result<(), Problem> {
+/// made for another folder). A copy `ext add` made (its marker records where it
+/// came from) is not one being developed: this folder takes it over, and the
+/// answer is the one line that says so and how to go back (cmux-power-mode
+/// FEEDBACK.md 3: `ext shot` and `ext dev` refused an added extension's own
+/// source folder until `ext remove`).
+pub(super) fn claim(pkg: &Package, target: &Path) -> Result<Option<String>, Problem> {
     let source = pkg.dir.canonicalize().unwrap_or_else(|_| pkg.dir.clone());
     let marker = target.join(MARKER);
+    let write_marker = || {
+        let body = json!({ "source": source, "app": pkg.id }).to_string();
+        std::fs::write(&marker, body)
+            .map_err(|e| Problem::message(format!("cannot write {}: {e}", marker.display())))
+    };
     if target.exists() {
         let Ok(raw) = std::fs::read(&marker) else {
             return Err(Problem::message(format!(
@@ -639,23 +648,35 @@ fn claim(pkg: &Package, target: &Path) -> Result<(), Problem> {
                 target.display()
             )));
         };
-        let owner = serde_json::from_slice::<Value>(&raw).ok();
-        let owner = owner.as_ref().and_then(|v| v.field("source").as_str()).map(PathBuf::from);
-        if owner.as_deref() != Some(source.as_path()) {
-            return Err(Problem::message(format!(
-                "{} is being developed from {}; stop that one, or `cmux ext remove {}` first",
-                pkg.id,
-                owner.map(|p| p.display().to_string()).unwrap_or_else(|| "another folder".into()),
-                pkg.id
+        let body = serde_json::from_slice::<Value>(&raw).ok();
+        let owner = body.as_ref().and_then(|v| v.field("source").as_str()).map(PathBuf::from);
+        if owner.as_deref() == Some(source.as_path()) {
+            return Ok(None);
+        }
+        let added_from = body
+            .as_ref()
+            .map(|v| v.field("origin"))
+            .filter(|origin| origin.is_object())
+            .map(|origin| origin.field("url").as_str().unwrap_or("its repository").to_owned());
+        if let Some(url) = added_from {
+            write_marker()?;
+            return Ok(Some(format!(
+                "{id} was added from {url}; it now loads from {dir} (to go back: cmux ext remove {id}, then cmux ext add {url})",
+                id = pkg.id,
+                dir = source.display(),
             )));
         }
-        return Ok(());
+        return Err(Problem::message(format!(
+            "{} is being developed from {}; stop that one, or `cmux ext remove {}` first",
+            pkg.id,
+            owner.map(|p| p.display().to_string()).unwrap_or_else(|| "another folder".into()),
+            pkg.id
+        )));
     }
     std::fs::create_dir_all(target)
         .map_err(|e| Problem::message(format!("cannot create {}: {e}", target.display())))?;
-    let body = json!({ "source": source, "app": pkg.id }).to_string();
-    std::fs::write(&marker, body)
-        .map_err(|e| Problem::message(format!("cannot write {}: {e}", marker.display())))
+    write_marker()?;
+    Ok(None)
 }
 
 /// Removes a folder `ext dev` made (it has the marker); `Ok(false)` when
@@ -969,6 +990,10 @@ pub(super) struct Outcome {
     pub recorded: Vec<(String, Value)>,
     pub logs: Vec<Value>,
     pub next: Option<String>,
+    /// The line that says this folder took over a copy `ext add` made ([`claim`]).
+    pub switched: Option<String>,
+    /// `ext shot --no-reload`: the running instance, not reloaded ([`Session::running`]).
+    pub live: bool,
     /// Ctrl-C ended the reload.
     pub interrupted: bool,
     /// `cmux-app.d.ts` was rewritten from the running cmux (API version).
@@ -998,6 +1023,8 @@ impl Outcome {
             recorded: Vec::new(),
             logs: Vec::new(),
             next: None,
+            switched: None,
+            live: false,
             interrupted: false,
             types_updated: None,
             web: Vec::new(),
@@ -1040,13 +1067,23 @@ impl Outcome {
             "design": self.design.iter().map(super::design::Finding::to_json).collect::<Vec<_>>(),
             "logs": self.logs,
             "next": self.next,
+            "switched": self.switched,
+            "live": self.live,
             "typesUpdated": self.types_updated,
             "web": self.web,
         })
     }
 
-    /// The one line `ext dev` prints for a reload.
+    /// The one line `ext dev` prints for a reload, after the line that says this folder took
+    /// over an added copy, when it did.
     pub(super) fn line(&self) -> String {
+        match &self.switched {
+            Some(switched) => format!("{switched}\n{}", self.reload_line()),
+            None => self.reload_line(),
+        }
+    }
+
+    fn reload_line(&self) -> String {
         let errors = || {
             let mut text = String::new();
             for problem in &self.errors {
@@ -1056,6 +1093,13 @@ impl Outcome {
             text
         };
         match self.phase {
+            Phase::Done if self.live => {
+                let mut line = "the running instance, not reloaded (its live state)".to_string();
+                if self.installed == Some(false) {
+                    line.push_str(", a preview (not installed)");
+                }
+                line
+            }
             Phase::Done if !self.changed && self.reload_ms.is_none() => {
                 "no change to the files cmux loads".into()
             }
@@ -1230,6 +1274,10 @@ impl Session {
         }
         let _ = self.daemon.take_logs();
         let synced = Instant::now();
+        outcome.switched = match claim(&pkg, &target) {
+            Ok(switched) => switched,
+            Err(problem) => return outcome.failed(Phase::Reload, vec![problem]),
+        };
         outcome.changed = match sync(&pkg, &target) {
             Ok(changed) => changed,
             Err(problem) => return outcome.failed(Phase::Reload, vec![problem]),
@@ -1358,6 +1406,65 @@ impl Session {
             outcome.reload_ms = Some(synced.elapsed().as_millis());
         }
         outcome.logs = self.daemon.take_logs();
+        outcome.phase = Phase::Done;
+        outcome
+    }
+
+    /// The running instance as it is, for `ext shot --no-reload`: no build, no copy, no reload
+    /// and no probe, so a view keeps its live state (a counter mid-combo). The outcome has the
+    /// install state and placements a picture needs; an extension cmux has not loaded is an
+    /// error that says to shoot it with a reload.
+    pub(super) fn running(&mut self) -> Outcome {
+        let mut outcome = Outcome::new(Phase::Manifest);
+        let builds = build_will_run(&self.dir, self.build.as_deref(), self.bun.as_deref());
+        let pkg = match load_package_unbuilt(&self.dir, builds) {
+            Ok(pkg) => pkg,
+            Err(errors) => return outcome.failed(Phase::Manifest, errors),
+        };
+        outcome.app = Some(pkg.id.clone());
+        let record = match self.list(&pkg.id) {
+            Ok((local_dir, record)) => {
+                outcome.folder = Some(local_dir.join(&pkg.name));
+                record
+            }
+            Err(Ok(message)) => {
+                return outcome.failed(Phase::Daemon, vec![Problem::message(message)]);
+            }
+            Err(Err(_)) => {
+                return outcome.failed(
+                    Phase::Daemon,
+                    vec![Problem::message("the cmux daemon did not answer")],
+                );
+            }
+        };
+        let Some(record) = record else {
+            return outcome.failed(
+                Phase::Reload,
+                vec![Problem::message(format!(
+                    "cmux is not running {}: shoot it once without --no-reload (cmux ext shot), which loads it",
+                    pkg.id
+                ))],
+            );
+        };
+        let installed = record.field("installed").as_bool() == Some(true);
+        let enabled = !installed || record.field("enabled").as_bool() != Some(false);
+        let hidden = record.field("hidden").as_bool() == Some(true);
+        outcome.installed = Some(installed);
+        outcome.placed = placements(
+            &pkg.manifest,
+            &pkg.id,
+            installed && enabled && !hidden,
+            &NewTabPick::read(),
+        );
+        if !installed {
+            outcome.next = Some(format!(
+                "cmux apps install {}   (shows a card in cmux; until then it loads as a preview)",
+                pkg.id
+            ));
+        } else if !enabled {
+            outcome.next = Some(format!("{} is turned off in Settings > Apps", pkg.id));
+        }
+        outcome.live = true;
         outcome.phase = Phase::Done;
         outcome
     }
@@ -1666,6 +1773,17 @@ pub(super) fn once(global: &GlobalArgs, options: &DevOptions, interrupts: bool) 
         }
     };
     Session::new(options.dir.clone(), options, daemon).reload(true)
+}
+
+/// [`Session::running`] with its own daemon connection: `ext shot --no-reload`.
+pub(super) fn running(global: &GlobalArgs, options: &DevOptions) -> Outcome {
+    let (sender, wakes) = channel();
+    match Daemon::connect(global, sender, wakes) {
+        Ok(daemon) => Session::new(options.dir.clone(), options, daemon).running(),
+        Err(message) => {
+            Outcome::new(Phase::Daemon).failed(Phase::Daemon, vec![Problem::message(message)])
+        }
+    }
 }
 
 /// The debounce after a file event: DEBOUNCE of quiet after the last one (a

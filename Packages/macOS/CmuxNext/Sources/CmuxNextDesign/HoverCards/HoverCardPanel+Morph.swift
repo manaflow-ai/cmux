@@ -29,9 +29,9 @@ final class HoverCardMorph: MotionAnimating {
     let generation: Int
     /// The size the card is drawn at when the morph starts, and the size it goes to.
     let from: CGSize
-    let to: CGSize
+    private(set) var to: CGSize
     /// The body keeps its last layout while the card folds (``HoverCardFoldingBody``).
-    let holdsLayout: Bool
+    private(set) var holdsLayout: Bool
     private let spring: MotionSpring
     private var width: SpringValue
     private var height: SpringValue
@@ -57,6 +57,15 @@ final class HoverCardMorph: MotionAnimating {
 
     /// The size shown now.
     var size: CGSize { CGSize(width: width.value, height: height.value) }
+
+    /// Redirects the running size springs to `newSize`, keeping their current size and velocity.
+    func retarget(to newSize: CGSize, holdsLayout: Bool) {
+        to = newSize
+        width.target = newSize.width
+        height.target = newSize.height
+        self.holdsLayout = holdsLayout
+        landed = false
+    }
 
     func motionStep(_ dt: Double) -> Bool {
         isStepping = true
@@ -176,6 +185,61 @@ extension HoverCardPanel {
         CATransaction.commit()
         slide(from: offset)
         MotionClock.forWindow(self).run(morph, trace: "hoverCard.morph")
+        return true
+    }
+
+    /// Retargets an active non-glide morph in place when an animated refit lands mid-flight,
+    /// keeping the current frame size and spring velocity. Returns false (defer to `pendingRefit`)
+    /// while gliding, crossfading bodies, when motion is off, or if the fixed corner / anchor moved.
+    func retargetActiveMorph(folds: Bool) -> Bool {
+        guard let morph = activeMorph, leavingBody == nil, !lastPresent.glides,
+              Motion.hoverCards.animatesMovement(in: self), let host, let body else { return false }
+        let saved = (rest: restCardFrame, leading: isLeading, placement: restingPlacement, escape: escapeGeometry)
+        let corner = morph.corner
+        let oldAnchor = CGPoint(x: corner.x == 0 ? saved.rest.minX : saved.rest.maxX,
+                                y: corner.y == 0 ? saved.rest.minY : saved.rest.maxY)
+        let loose = corner.x == 0 ? edgeConstraints[3] : edgeConstraints[2]
+        let looseY = corner.y == 0 ? edgeConstraints[0] : edgeConstraints[1]
+        // Measure without the morph's fixed size constraints clamping fittingSize.
+        NSLayoutConstraint.deactivate(sizeConstraints)
+        NSLayoutConstraint.activate([loose, looseY])
+        place(appliesFrame: false)
+        let rest = restCardFrame
+        let newAnchor = CGPoint(x: corner.x == 0 ? rest.minX : rest.maxX,
+                                y: corner.y == 0 ? rest.minY : rest.maxY)
+        guard fixedCorner == corner, abs(newAnchor.x - oldAnchor.x) < 0.5, abs(newAnchor.y - oldAnchor.y) < 0.5 else {
+            NSLayoutConstraint.deactivate([loose, looseY])
+            NSLayoutConstraint.activate(sizeConstraints)
+            (restCardFrame, isLeading, restingPlacement, escapeGeometry) = saved
+            return false
+        }
+        let current = morph.size
+        let grows = current.width < rest.width - 0.5 || current.height < rest.height - 0.5
+        let shrinks = !grows && (current.width > rest.width + 0.5 || current.height > rest.height + 0.5)
+        let startedHold = folds && shrinks && (body as? HoverCardFoldingBody)?.holdLayoutWhileFolding() == true
+        let holds = morph.holdsLayout || startedHold
+        let keepHeldSize = startedHold || (morph.holdsLayout && shrinks)
+        let bodySize = keepHeldSize
+            ? CGSize(width: max(sizeConstraints[0].constant, current.width), height: max(sizeConstraints[1].constant, current.height))
+            : rest.size
+        sizeConstraints[0].constant = bodySize.width
+        sizeConstraints[1].constant = bodySize.height
+        NSLayoutConstraint.deactivate([loose, looseY])
+        NSLayoutConstraint.activate(sizeConstraints)
+        let full = host.restingCardRect.size
+        if rest.width > full.width || rest.height > full.height {
+            let big = CGSize(width: max(full.width, rest.width), height: max(full.height, rest.height))
+            let bigFrame = CGRect(x: corner.x == 0 ? rest.minX : rest.maxX - big.width,
+                                  y: corner.y == 0 ? rest.minY : rest.maxY - big.height, width: big.width, height: big.height)
+            let margin = PopupStyle.standard.shadowMargin + host.travelMargin
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            host.cardRect = morphCardRect(in: CGRect(x: margin, y: margin, width: big.width, height: big.height))
+            setFrame(bigFrame.insetBy(dx: -margin, dy: -margin), display: false)
+            applyMorphFrame()
+            CATransaction.commit()
+        }
+        morph.retarget(to: rest.size, holdsLayout: holds)
         return true
     }
 

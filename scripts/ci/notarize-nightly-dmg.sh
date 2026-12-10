@@ -24,6 +24,11 @@ XCRUN_TOOL="${CMUX_XCRUN_TOOL:-xcrun}"
 HDIUTIL_TOOL="${CMUX_HDIUTIL_TOOL:-hdiutil}"
 SPCTL_TOOL="${CMUX_SPCTL_TOOL:-spctl}"
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+# The DMG's signature goes through codesign-retry.sh (it runs CMUX_CODESIGN_TOOL), which signs again when only
+# Apple's timestamp service failed. nightly-next run 46975378741 (2026-12-02) signed its app on the second try
+# and then lost the DMG's bare signature to the same outage 58 s later: "A timestamp was expected but was not
+# found.", a red nightly.
+CODESIGN_RETRY_TOOL="$ROOT_DIR/scripts/codesign-retry.sh"
 SMOKE_TOOL="${CMUX_SMOKE_TOOL:-$ROOT_DIR/scripts/smoke-launch-macos-app.sh}"
 VERIFY_METADATA_TOOL="${CMUX_VERIFY_METADATA_TOOL:-$ROOT_DIR/scripts/verify-app-bundle-channel-metadata.sh}"
 # CMUX_DEFER_LAUNCH_SMOKES=true: skip the launch smokes here. The caller runs
@@ -103,6 +108,8 @@ source "$ROOT_DIR/scripts/ci/lib/notary-auth.sh"
 source "$ROOT_DIR/scripts/ci/lib/notarization-ticket.sh"
 # shellcheck source=lib/notary-wait-recover.sh
 source "$ROOT_DIR/scripts/ci/lib/notary-wait-recover.sh"
+# shellcheck source=lib/staple-retry.sh
+source "$ROOT_DIR/scripts/ci/lib/staple-retry.sh"
 
 if [ ! -d "$APP_PATH/Contents" ]; then
   echo "Signed app not found: $APP_PATH" >&2
@@ -213,7 +220,7 @@ package_signed_dmg() {
   fi
   # Apple's wait can pass the CI keychain's short idle lock.
   "$SIGNING_KEYCHAIN_TOOL" unlock
-  "$CODESIGN_TOOL" --force --timestamp --keychain build.keychain \
+  CMUX_CODESIGN_TOOL="$CODESIGN_TOOL" "$CODESIGN_RETRY_TOOL" --force --timestamp --keychain build.keychain \
     --sign "$APPLE_SIGNING_IDENTITY" \
     "$out"
   "$CODESIGN_TOOL" --verify --verbose=2 "$out"
@@ -387,7 +394,7 @@ stapled_app_deadline_passed() {
   echo "Stapled-app DMG clock ($mode) for $STAPLED_DMG_NAME: $verdict (limit ${STAPLED_APP_FALLBACK_SECONDS}s)"
   case "$verdict" in
     passed\ *)
-      STAPLED_APP_FALLBACK_ID="$(awk '{print $2}' <<<"$verdict")"
+      STAPLED_APP_FALLBACK_ID="$(awk '{print $2}' < <(printf '%s\n' "$verdict"))"
       [ "$STAPLED_APP_FALLBACK_ID" != - ] || STAPLED_APP_FALLBACK_ID="unknown"
       return 0 ;;
   esac
@@ -577,7 +584,7 @@ fi
 for unstapled_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
   if [ -e "$unstapled_helper/Contents/MacOS/cmux-screen-sharing" ] && ! "$XCRUN_TOOL" stapler validate "$unstapled_helper" >/dev/null 2>&1; then
     helper_ticket_log="$NOTARY_DIR/dmg-ticket.json"
-    [ -s "$helper_ticket_log" ] || "$XCRUN_TOOL" notarytool log "$DMG_SUBMIT_ID" "${NOTARY_AUTH_ARGS[@]}" > "$helper_ticket_log"
+    [ -s "$helper_ticket_log" ] || notary_log_retry "$DMG_SUBMIT_ID" "$helper_ticket_log"
     if ! verify_ticket_contents_cover_slices "$helper_ticket_log" "$unstapled_helper"; then
       echo "The DMG ticket does not cover the unstapled Screen Sharing helper; refusing to staple" >&2
       exit 1
@@ -586,7 +593,7 @@ for unstapled_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
 done
 # A DMG submission scans nested code and issues a ticket for the exact signed
 # app. Require that independently usable ticket before accepting the artifact.
-"$XCRUN_TOOL" stapler staple "$APP_PATH"
+staple_with_retry "$XCRUN_TOOL" "$APP_PATH"
 # The ticket file ships inside the stapled-app DMG: readable by every user,
 # whatever umask the notary sidecar writers left.
 if [ -f "$APP_PATH/Contents/CodeResources" ]; then chmod 0644 "$APP_PATH/Contents/CodeResources"; fi
@@ -734,7 +741,7 @@ if [ "$STAPLE_APP_IN_DMG" = true ] && [ -n "$STAPLED_DMG_HANDOFF_FILE" ]; then
   exit 0
 fi
 
-"$XCRUN_TOOL" stapler staple "$FINAL_DMG"
+staple_with_retry "$XCRUN_TOOL" "$FINAL_DMG"
 "$XCRUN_TOOL" stapler validate "$FINAL_DMG"
 
 # Validate the delivered app inside the final stapled DMG, not only the source

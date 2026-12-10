@@ -30,12 +30,15 @@ import Testing
     @Test func theFirstUnpausedLaunchResumesTheChecksThePauseTurnedOff() {
         let nightly = "com.cmuxterm.app.nightly.cmux-next"
         let key = UpdateSettings.automaticChecksKey
-        let defaults = UserDefaults(testSuiteName: "AutomaticUpdatePauseTests.\(UUID().uuidString)")!
+        let suite = "AutomaticUpdatePauseTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(testSuiteName: suite)!
         defaults.set(false, forKey: key)
         _ = Self.updater(paused: true, defaults: defaults, bundleIdentifier: nightly)
         #expect(defaults.object(forKey: key) as? Bool == false, "a paused launch resumed the checks")
         _ = Self.updater(paused: false, defaults: defaults, bundleIdentifier: nightly)
-        #expect(defaults.object(forKey: key) == nil, "the pause's automatic-checks off outlived the pause")
+        // The suite's own value: `object(forKey:)` also reads the process-wide registration domain, where any
+        // UpdateController built earlier in this process (UpdateSettings.apply) registered `true`.
+        #expect(defaults.persistentDomain(forName: suite)?[key] == nil, "the pause's automatic-checks off outlived the pause")
         #expect(defaults.bool(forKey: AutomaticUpdatePause.resumedKey))
         // Once: a later off is Sparkle writing the person's `updates.checkAutomatically` back, and stays.
         defaults.set(false, forKey: key)
@@ -49,6 +52,19 @@ import Testing
         defaults.set(false, forKey: UpdateSettings.automaticChecksKey)
         _ = Self.updater(paused: false, defaults: defaults)
         #expect(defaults.object(forKey: UpdateSettings.automaticChecksKey) as? Bool == false)
+    }
+
+    /// The fleet launches NIGHTLY with `-SUEnableAutomaticChecks NO` (cmuxterm-hq `SELF_UPDATE_OFF`): an idle
+    /// install quit the app under the theme-live-reload probe 15-27 s in (`quit origin=explicit(keep)`).
+    @Test func aLaunchArgumentTurningChecksOffPausesTheUpdater() {
+        let off = AutomaticUpdatePause.launchTurnsOffAutomaticChecks
+        #expect(off(["cmux", "-SUAutomaticallyUpdate", "NO", "-SUEnableAutomaticChecks", "NO"]))
+        #expect(off(["cmux", "-SUEnableAutomaticChecks", "false"]))
+        #expect(off(["cmux", "-SUEnableAutomaticChecks", "0"]))
+        #expect(!off(["cmux"]), "a person's launch is paused")
+        #expect(!off(["cmux", "-SUEnableAutomaticChecks", "YES"]))
+        #expect(!off(["cmux", "-SUEnableAutomaticChecks"]))
+        #expect(!off(["cmux", "-SUAutomaticallyUpdate", "NO"]), "only the checks key pauses")
     }
 
     @Test func pausedSettingsCheckDownloadAndInstallNothingByThemselves() {
@@ -77,6 +93,8 @@ import Testing
         let updater = Self.updater(paused: true)
         updater.configure(checkAutomatically: true, checkInterval: 3600, downloadAutomatically: true)
         updater.send(.checkRequested)
+        // No Sparkle in a test: its check starting is the phase the driver reports.
+        updater.debugIndicatorPhase = .checking
         #expect(updater.card == .checking, "the person's check showed nothing while paused")
         updater.debugIndicatorPhase = .available(version: "2.0")
         #expect(updater.availableButton == UpdateAvailableButton(version: "2.0") || updater.card != nil,

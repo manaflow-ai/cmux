@@ -13,11 +13,15 @@ private let theme = CmuxMobileTheme.standard
 ///   bottom, older pages above, a composer under it);
 /// - SCENARIO: `normal` (30-row pages, 0.4 s each, 20 pages), `slow` (6 s a page: the edge's
 ///   spinner shows), `fast` (50 pages at 0.05 s, for fling hitches), `end` (two pages, then the
-///   end), `empty`, `firstfail` (first-page reads fail for 12 s, past the quiet bound: the failed state shows, then the list's own retry loads), `morefail` (the second page fails
+///   end), `empty`, `firstfail` (the first first-page read fails: the failed state shows, and its Try Again loads), `morefail` (the second page fails
 ///   once), `live` (a new row arrives every 1.5 s), `stall` (the first page at once, then a read
 ///   that doesn't answer for 10 minutes: the edge's spinner stays, for a screenshot).
 /// `-cmux-mobile-gallery-appearance light|dark` picks the scheme; `-cmux-mobile-paged-lab-clean`
-/// hides the measurement line for screenshots.
+/// hides the measurement line for screenshots. `-cmux-mobile-paged-lab-sections` (or the stress
+/// load `sections`) shows the rows in sections with headers (a `.down` list grouped, with footers),
+/// under a header above every section whose height changes every 1.5 s. `grouped:paged` and
+/// `grouped:form` draw one Settings page as a grouped ``PagedList`` and as a SwiftUI `Form`, for
+/// screenshots side by side (``PagedListGroupedGallery``).
 public struct PagedListLabRoot: View {
     public static var isRequested: Bool {
         ProcessInfo.processInfo.arguments.contains("-cmux-mobile-paged-lab")
@@ -29,6 +33,12 @@ public struct PagedListLabRoot: View {
     let clean: Bool
     /// `agentchats:SCENARIO`: the Chats list itself (``AgentChatsGallery``) instead of the lab's rows.
     let agentChats: String?
+    /// `grouped:paged|form`: the grouped look's gallery instead of the lab's rows.
+    let grouped: String?
+    /// The rows in sections, under a header that changes height.
+    let sectioned: Bool
+    /// The header's height (tiles that come and go above every section).
+    @State private var tilesHeight: CGFloat = 96
     @State private var model: PagedListModel<PagedLabItem>
     /// The lab's source (held here: the model keeps it weakly). Its edits go out as changes, as a
     /// live backend's would, so a first page read again agrees with them.
@@ -47,6 +57,8 @@ public struct PagedListLabRoot: View {
         }
         let parts = (value("-cmux-mobile-paged-lab") ?? "down:normal").split(separator: ":").map(String.init)
         agentChats = parts.first == "agentchats" ? (parts.count > 1 ? parts[1] : "pages") : nil
+        grouped = parts.first == "grouped" ? (parts.count > 1 ? parts[1] : "paged") : nil
+        sectioned = arguments.contains("-cmux-mobile-paged-lab-sections") || value("-cmux-mobile-paged-lab-stress") == "sections"
         let direction = PagedListDirection(rawValue: parts.first ?? "down") ?? .down
         let scenario = PagedLabScenario(rawValue: parts.count > 1 ? parts[1] : "normal") ?? .normal
         self.direction = direction
@@ -70,17 +82,48 @@ public struct PagedListLabRoot: View {
     public var body: some View {
         if let agentChats {
             AgentChatsGallery(scenario: agentChats).preferredColorScheme(scheme)
+        } else if let grouped {
+            PagedListGroupedGallery(form: grouped == "form").preferredColorScheme(scheme)
         } else {
             lab
         }
     }
 
     private var list: PagedList<PagedLabItem, AnyView, AnyView> {
-        PagedList(model) { [direction] item in
+        let row: (PagedLabItem) -> AnyView = { [direction] item in
             direction == .up ? AnyView(PagedLabBubble(item: item)) : AnyView(PagedLabRow(item: item))
-        } empty: {
-            AnyView(ContentUnavailableView("Nothing Here Yet", systemImage: "tray", description: Text("New items show here.")))
         }
+        let empty = { AnyView(ContentUnavailableView("Nothing Here Yet", systemImage: "tray", description: Text("New items show here."))) }
+        guard sectioned else { return decorate(PagedList(model, row: row, empty: empty)) }
+        // Sections of up to 8 generated rows (live rows at the newest end are one "New" section; a
+        // row inserted mid-list joins the run it lands in), so every change can add, split, empty or
+        // retitle a section above the reader. A `.down` list is grouped, with a footer on every
+        // third section (some long enough to wrap).
+        let grouped = direction == .down
+        let tilesHeight = tilesHeight
+        let sectioned = PagedList(model, sections: { items in
+            var current = "new"
+            return PagedListSection.runs(of: items, key: { item in
+                if item.id < 0 { current = "new" } else if item.id < 1_000_000 { current = String(item.id / 8) }
+                return current
+            }, header: { key in key == "new" ? "New" : "Group \(key)" }, footer: { key in
+                guard grouped, let n = Int(key), n % 3 == 0 else { return nil }
+                return n % 2 == 0 ? "A footer under group \(n)." : "A longer footer under group \(n), long enough to wrap onto a second and a third line on a phone."
+            })
+        }, row: row, empty: empty)
+        .pagedAppearance(grouped ? .insetGrouped : .plain)
+        .pagedHeader {
+            // Tiles above every section, as Home's pinned grid: their height changes as the reader scrolls.
+            RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.25))
+                .frame(height: tilesHeight)
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .accessibilityIdentifier("lab.tiles")
+        }
+        return decorate(sectioned)
+    }
+
+    private func decorate(_ list: PagedList<PagedLabItem, AnyView, AnyView>) -> PagedList<PagedLabItem, AnyView, AnyView> {
+        list
         .pagedSwipeActions { [source] item in
             [PagedListAction("Archive", systemImage: "archivebox", tint: .indigo, removesRow: true) { source.remove(item.id) }]
         }
@@ -113,13 +156,14 @@ public struct PagedListLabRoot: View {
                         .accessibilityIdentifier("lab.banner")
                 }
             }
-            .background(theme.colors.bg.color.ignoresSafeArea())
+            .background((sectioned && direction == .down ? theme.colors.bgGrouped.color : theme.colors.bg.color).ignoresSafeArea())
             .navigationTitle(direction == .up ? "Chat" : "Feed")
             .navigationBarTitleDisplayMode(.inline)
         }
         .preferredColorScheme(scheme)
         .task {
             probe.pageLanded = { [hud] shift, rows in hud.landed(shift: shift, rows: rows) }
+            probe.landingDetail = { [hud] shift, detail in hud.landedDetail(shift, detail) }
             probe.scrolling = { [hud] moving in hud.scrolling(moving) }
             probe.frameShift = { [hud] shift in hud.sampled(shift) }
             probe.shiftDetail = { [hud] shift, detail in hud.shifted(shift, detail) }
@@ -142,6 +186,15 @@ public struct PagedListLabRoot: View {
             }
         }
         .task {
+            guard sectioned else { return }
+            // The header above every section grows and shrinks (a row of tiles comes and goes).
+            while !Task.isCancelled {
+                // motion: not an animation; the lab's header changes height every 1.5 s.
+                try? await Task.sleep(for: .seconds(1.5))
+                tilesHeight = tilesHeight > 100 ? 96 : 184
+            }
+        }
+        .task {
             guard scenario == .live else { return }
             while !Task.isCancelled {
                 // motion: not an animation; the lab's live source sends a row every 1.5 s.
@@ -161,8 +214,9 @@ public struct PagedListLabRoot: View {
     }
 
     /// Changes a test makes while the reader holds still mid-list; none may move a row on screen
-    /// (UITests `test*KeepsTheReaderThrough*`). "The reading row" is the probe's: the first row under
-    /// the list's top edge. Each goes through the source, as a backend's change would.
+    /// (UITests `test*KeepsTheReaderThrough*`). "The reading row" is the probe's: the first row whose
+    /// top is in view, the row an update keeps still first. Each goes through the source, as a
+    /// backend's change would.
     private var operations: some View {
         HStack(spacing: 4) {
             operation("Remove", "remove") {
@@ -171,12 +225,11 @@ public struct PagedListLabRoot: View {
             operation("Move", "move") {
                 if let id = probe.readingID?.base as? Int { source.moveToNewest(id) }
             }
-            operation("Grow", "grow") {
-                let items = model.items
-                if let id = probe.readingID?.base as? Int, let index = items.firstIndex(where: { $0.id == id }), index > 0 {
-                    source.grow(items[index - 1].id)
-                }
-            }
+            // The row right above the reading row: the row the top edge cuts, when one is cut.
+            operation("Grow", "grow") { growAbove(by: 1) }
+            // A row above that, out of view (what Grow grew before the reading row became the first
+            // whose top is in view; review r2 of #71347, L4).
+            operation("Above", "above") { growAbove(by: 2) }
             operation("Insert", "insert") { source.insertNewest() }
             // A newest row 2.5 s from now: a test rests a finger on the list before it lands.
             operation("Later", "later") {
@@ -193,6 +246,14 @@ public struct PagedListLabRoot: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("lab.ops")
+    }
+
+    /// Grows the row `rows` rows above the reading row.
+    private func growAbove(by rows: Int) {
+        let items = model.items
+        if let id = probe.readingID?.base as? Int, let index = items.firstIndex(where: { $0.id == id }), index >= rows {
+            source.grow(items[index - rows].id)
+        }
     }
 
     private func operation(_ title: String, _ id: String, _ action: @escaping () -> Void) -> some View {
@@ -296,9 +357,8 @@ final class PagedLabSource: PagedListSource {
     typealias Item = PagedLabItem
 
     let scenario: PagedLabScenario
-    /// `firstfail`: first-page reads fail until then (set at the first read). Longer than the quiet
-    /// bound (``QuietStatusGate/threshold``), so the failed state shows before a retry answers.
-    private var firstFailsUntil: ContinuousClock.Instant?
+    /// `firstfail`: the first first-page read failed (the next one, Try Again's, answers).
+    private var failedFirst = false
     private var failedMore = false
     /// Every row, newest first, and the values the lab changed.
     private var order: [Int]
@@ -323,10 +383,9 @@ final class PagedLabSource: PagedListSource {
         // motion: not an animation; the lab's source answers after a network-like delay.
         try await Task.sleep(for: scenario == .stall && cursor != nil ? .seconds(600) : scenario.latency)
         let page = cursor.flatMap(Int.init) ?? 0
-        if scenario == .firstfail, cursor == nil {
-            let until = firstFailsUntil ?? .now + .seconds(12)
-            firstFailsUntil = until
-            if ContinuousClock.now < until { throw Failure() }
+        if scenario == .firstfail, cursor == nil, !failedFirst {
+            failedFirst = true
+            throw Failure()
         }
         if scenario == .morefail, page == 1, !failedMore {
             failedMore = true
@@ -397,6 +456,9 @@ final class PagedLabHUD {
     var frameShift: CGFloat = 0
     /// What the list was doing in the worst shifted frame (the controller's probe detail).
     var worstShift = ""
+    /// What the update did in the worst landing that moved the reader (the controller's landing detail).
+    var worstLanding = ""
+    private var worstLandingShift: CGFloat = 0
     /// Layout passes the measure sampled, and those whose shift passed half a point.
     var samples = 0
     var shiftedFrames = 0
@@ -451,6 +513,12 @@ final class PagedLabHUD {
         heldRows += rows
     }
 
+    func landedDetail(_ shift: CGFloat, _ detail: String) {
+        guard shift >= worstLandingShift else { return }
+        worstLandingShift = shift
+        worstLanding = detail
+    }
+
     func landed(shift: CGFloat, rows: Int) {
         self.rows = rows
         landings += 1
@@ -468,7 +536,7 @@ final class PagedLabHUD {
 
     func json(edge: String, newer: String = "end", changes: Int = 0, flushes: Int = 0) -> String {
         let ratio = seconds > 0 ? hitchMs / seconds : 0
-        return #"{"edge":"\#(edge)","newer":"\#(newer)","rows":\#(rows),"landings":\#(landings),"maxShift":\#(maxShift),"frameShift":\#(frameShift),"samples":\#(samples),"shiftedFrames":\#(shiftedFrames),"frames":\#(frames),"hitches":\#(hitches),"dropped":\#(dropped),"worstMs":\#(worstMs),"hitchMsPerS":\#(ratio),"changes":\#(changes),"flushes":\#(flushes),"inMemory":\#(inMemory),"total":\#(total),"onDisk":\#(onDisk),"diskBytes":\#(diskBytes),"slides":\#(slides),"slideFrames":\#(slideFrames),"held":\#(heldRows),"worstShift":"\#(worstShift)"}"#
+        return #"{"edge":"\#(edge)","newer":"\#(newer)","rows":\#(rows),"landings":\#(landings),"maxShift":\#(maxShift),"frameShift":\#(frameShift),"samples":\#(samples),"shiftedFrames":\#(shiftedFrames),"frames":\#(frames),"hitches":\#(hitches),"dropped":\#(dropped),"worstMs":\#(worstMs),"hitchMsPerS":\#(ratio),"changes":\#(changes),"flushes":\#(flushes),"inMemory":\#(inMemory),"total":\#(total),"onDisk":\#(onDisk),"diskBytes":\#(diskBytes),"slides":\#(slides),"slideFrames":\#(slideFrames),"held":\#(heldRows),"worstShift":"\#(worstShift)","worstLanding":"\#(worstLanding)"}"#
     }
 }
 

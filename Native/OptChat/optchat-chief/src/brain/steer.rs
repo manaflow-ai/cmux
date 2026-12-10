@@ -11,12 +11,16 @@
 //!
 //! A person's message interrupts at once when it cannot go in now (user
 //! 2026-10-21: "we need to immediately interrupt and steer"; replaces the
-//! 2026-10-09 "a message never stops a turn"). When acpmux refuses its
-//! steer, or Claude Code has not read it within [`STEER_DEADLINE`] (a long
-//! tool call or a long think: it reads steers only at tool boundaries), the
-//! turn is stopped at once, even mid-tool (`session/cancel`), its end posts
-//! nothing, and the next turn starts with the message and the view of
-//! everything the stopped turn did. The host never posts a message of its
+//! 2026-10-09 "a message never stops a turn"), but never kills a tool call
+//! that runs (issue 74440: a cut `gh issue create` had filed its issue, and
+//! the next turn filed it again). When acpmux refuses its steer, the turn is
+//! stopped once no tool call runs (`session/cancel`). When Claude Code has
+//! not read it within [`STEER_DEADLINE`] (it reads steers only at tool
+//! boundaries), the running call first moves to the background; when it
+//! cannot move, the message waits for the call's end, where Claude Code
+//! reads it and the same turn answers it; a long think with no call running
+//! is stopped at once. A stopped turn's end posts nothing, and the next turn
+//! starts with the message and the view of everything the stopped turn did. The host never posts a message of its
 //! own about it ("no fake messages": the front desk receipt is gone). A
 //! subagent's report never stops a turn: refused, it waits at the head of
 //! the queue and the next turn starts the moment this one ends.
@@ -278,6 +282,22 @@ impl Brain {
                 }
             }
         }
+        // A tool call still runs and did not move: Claude Code reads the
+        // message when it ends, and this turn answers it. Cutting now would
+        // kill the call mid-run (issue 74440), so the deadline starts again.
+        if self.interrupt.tool_running()
+            && let Some(deadline) = self.steer_deadline
+        {
+            if self.waiting_tool.as_deref() != Some(key.as_str()) {
+                self.waiting_tool = Some(key.clone());
+                (self.log)(&format!(
+                    "turn {key}: a new message waits for the running tool call to end; it is read then"
+                ));
+            }
+            self.steering.extend(unread);
+            self.steer_due = Some((now + deadline, key));
+            return;
+        }
         self.withdraw_and_cut(&key, unread);
     }
 
@@ -375,8 +395,8 @@ impl Brain {
     }
 
     /// Stops the running turn for a person's message it cannot take now:
-    /// at once, even mid-tool; its end posts nothing, and the next turn
-    /// starts with the message.
+    /// at once, or when its running tool call ends (never killing it); its
+    /// end posts nothing, and the next turn starts with the message.
     fn interrupt_for_person(&mut self, why: &str) {
         if self.phase != Phase::Running || self.stop_wanted {
             return;
@@ -397,8 +417,10 @@ impl Brain {
         // The next turn prompts this same session with the message (its work
         // so far stays in its context and its cache), as a person who stops
         // an agent and writes again does; never a new session that reads the
-        // whole view uncached and starts the work over.
-        self.interrupt.request_hard_resumable();
+        // whole view uncached and starts the work over. Not hard: the runner
+        // lets a running tool call finish first, so the message never kills
+        // in-flight work (issue 74440).
+        self.interrupt.request_resumable();
     }
 
     /// Another person's text delivered to a running turn keeps that turn's

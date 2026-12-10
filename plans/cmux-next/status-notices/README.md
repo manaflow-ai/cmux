@@ -1,8 +1,8 @@
 # Every status and error notice in cmux NEXT, with a verdict
 
 Leo, 2026-11-22: "i see in the sidebar a repair connection to agent service... which i have requested to remove a
-while ago. or some similar message to it a while ago. we dont need it. ever. entire classes of bullshit fucking
-error/status bullshit. fuck em. remove them all."
+while ago. or some similar message to it a while ago. we dont need it. ever. entire classes of nonsense
+error/status nonsense. drop them. remove them all."
 
 The rule each row is judged by: a state the person can do nothing about shows nothing until it has lasted the
 shared bound (10 s, `schemas/notice-timing/notice-timing.json`); a notice shows at once only with the one button

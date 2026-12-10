@@ -98,7 +98,7 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "agent.triage.answer",
         group: GROUP,
-        title: t("ActionCatalog", "action.agent.triage.answer", "Allow and Go to Next Waiting Agent"),
+        title: t("ActionCatalog", "action.agent.triage.answer", "Allow and Go to Next Agent"),
         keywords: &["agent", "triage", "allow", "approve", "answer", "permission", "plan", "question", "waiting", "next"],
         default_shortcut: Some(Shortcut { key: "y", modifiers: CTRL | CMD }),
         category: "notifications",

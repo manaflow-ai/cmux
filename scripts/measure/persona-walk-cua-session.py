@@ -11,6 +11,7 @@ pays:
 Usage:
   persona-walk-cua-session.py DRIVER keys PID WID N GAP_S KEY...   press one shortcut N times, GAP_S apart
   persona-walk-cua-session.py DRIVER press-ax PID WID AX           read the window, press the element whose AX id is AX
+  persona-walk-cua-session.py DRIVER press-label PID WID TEXT      read the window, press the button titled TEXT
 Prints one JSON line per call answer; exits 1 on a refusal (its answer printed first), 2 on a usage error.
 """
 from __future__ import annotations
@@ -98,6 +99,23 @@ def token_for(state: dict, ax: str) -> str | None:
     return None
 
 
+def token_for_label(state: dict, text: str) -> str | None:
+    """The element_token of the first button whose title or label is TEXT (a web page's button has no AX id)."""
+    sid = state.get("snapshot_id")
+    for raw in (state.get("tree_markdown") or "").splitlines():
+        m = LINE.match(raw)
+        if not m or m.group(2) not in ("AXButton", "AXLink"):
+            continue
+        rest = m.group(3)
+        title = re.match(r'\s*"([^"]*)"', rest)
+        label = re.match(r'\s*(?:"[^"]*"\s*)?\(([^)]*)\)', rest)
+        names = [x.group(1).strip() for x in (title, label) if x]
+        names += [n.strip() for x in names for n in x.split(",")]
+        if text in names:
+            return f"{sid}:{m.group(1)}" if sid else None
+    return None
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -114,12 +132,13 @@ def main(argv: list[str]) -> int:
                 if s.call("hotkey", {**base, "keys": keys})[1]:
                     return 1
             return 0
-        if verb == "press-ax":
+        if verb in ("press-ax", "press-label"):
             ax = argv[4]
+            find = token_for if verb == "press-ax" else token_for_label
             # One read, one press on its token; a stale or missing token reads once more and presses again.
             for _ in range(2):
                 state, refused = s.call("get_window_state", {"pid": pid, "window_id": wid})
-                token = None if refused else token_for(state, ax)
+                token = None if refused else find(state, ax)
                 if token is None:
                     continue
                 if not s.call("click", {**base, "action": "press", "element_token": token})[1]:

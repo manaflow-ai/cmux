@@ -26,6 +26,7 @@ final class CEFDevToolsWindow: NSPanel, WindowKeyClosing {
         becomesKeyOnlyIfNeeded = false
         level = .normal
         collectionBehavior = [.fullScreenAuxiliary]
+        animationBehavior = .none
         minSize = NSSize(width: 360, height: 240)
         let content = NSView(frame: CGRect(origin: .zero, size: frame.size))
         content.wantsLayer = true
@@ -47,6 +48,21 @@ final class CEFDevToolsWindow: NSPanel, WindowKeyClosing {
 
     override func performClose(_ sender: Any?) {
         onClose?()
+    }
+
+    /// Orders this window out without fade and hides any attached page/bubble child windows (never sheets or AppKit chrome).
+    func orderOutWithChildren() {
+        animationBehavior = .none
+        for child in childWindows ?? [] where child.sheetParent == nil && (WindowOverlayHost.isPageWindow(child) || child.isChromiumBubbleWindow) {
+            child.animationBehavior = .none
+            child.orderOut(nil)
+        }
+        orderOut(nil)
+    }
+
+    override func close() {
+        orderOutWithChildren()
+        super.close()
     }
 
     /// The close key hides the inspector through its owner, as the close button does (``performClose(_:)``).

@@ -4,7 +4,7 @@ import Testing
 
 /// The approved sheet of `cmux settings set diagnostics.hangReports true --confirm` records this
 /// Mac's consent, so it shows the same privacy summary as the card: what a report holds, what it
-/// never holds, the random install id and View Hang Report.
+/// never holds and View Hang Report (#44779 cut the install id sentence from the shorter summary).
 @MainActor struct HangReportsConfirmSheetTests {
     @Test func turningHangReportsOnShowsThePrivacySummary() {
         let body = UserOnlySettingConfirmation.body(key: "diagnostics.hangReports", value: .bool(true))
@@ -12,11 +12,10 @@ import Testing
         #expect(body.contains(ConfirmationStrings.userOnlySettingBody("diagnostics.hangReports", "true")))
     }
 
-    @Test func theCardAndTheSheetShowOneSummaryThatNamesTheInstallIDAndViewHangReport() {
+    @Test func theCardAndTheSheetShowOneSummaryThatNamesWhatItNeverHoldsAndViewHangReport() {
         let summary = HangReportsStrings.privacySummary
-        #expect(summary.contains("install ID"))
         #expect(summary.contains("View Hang Report"))
-        #expect(summary.contains("never holds file names"))
+        #expect(summary.contains("Never file names"))
     }
 
     @Test(arguments: [JSONValue.bool(false), .null])

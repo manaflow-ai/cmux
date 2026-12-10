@@ -1,6 +1,6 @@
 //! A bridged desktop chat (`bridge.rs`) whose app's turn failed on the account's rate limit
 //! holds what is sent to it until the limit resets, then gives the app one message (Leo,
-//! 2026-11-19: "I hope we aren't getting the fucking 429s anymore in our fucking app ... the GUI
+//! 2026-11-19: "I hope we aren't getting the 429s anymore in our app ... the GUI
 //! ones kept like getting busted").
 //!
 //! A chat acpmux runs itself holds its turns at a 429 and continues the cut one (`auto_resume.rs`).
@@ -23,8 +23,20 @@
 //!   every held message in the order it came. Each held prompt's call answers with that one turn.
 //!   With nothing held the line goes alone, so the message the limit cut is still answered.
 //! - Each hold and its end are logged (`rate_limit_held`, `rate_limit_lifted`, with `bridged`).
+//! - A held message keeps its sender's control and device. One the phone served as the app sent
+//!   goes at the reset only while that phone's Full access holds (`Hub::phone_as_app_ended`); one
+//!   it no longer covers is refused (`prompt_refused`), at the reset or as soon as the person turns
+//!   it off or removes the phone ([`Hub::refuse_held_ended`]), and its call answers that.
+//! - A usage limit (weekly, `usage_limit_reached`) holds until the day and hour its error names
+//!   ("resets Dec 14 at 3pm (America/Los_Angeles)") or the account's saved usage window says;
+//!   unread, it backs off from [`USAGE_MIN_HOLD_MS`] doubling to [`MAX_USAGE_HOLD_MS`]. The line
+//!   goes once per limit, never again into a chat whose turn the limit cut once more: a hold that
+//!   comes back holds what came since and sends it alone, and with nothing held it sends nothing
+//!   (Leo, 2026-12-09: "i want acpmux/etc to stop spamming my account"; RFD 0205).
 
-use super::{Deliveries, Hub, Outcome, Session, delivered_ids, deliveries};
+use super::{Deliveries, Hub, Outcome, PromptOptions, Session, delivered_ids, deliveries};
+use crate::hub::Control;
+use crate::rpc::RpcError;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -35,6 +47,11 @@ use tokio::sync::watch;
 pub(super) const MIN_HOLD_MS: u64 = 60_000;
 /// The longest hold one failure in a row grows to.
 pub(super) const MAX_HOLD_MS: u64 = 60 * 60_000;
+/// The shortest hold of a usage limit whose reset can't be read: a 5 h or weekly window never
+/// lifts within a per-minute limit's wait.
+pub(super) const USAGE_MIN_HOLD_MS: u64 = 15 * 60_000;
+/// The longest a usage limit's unread hold grows to.
+pub(super) const MAX_USAGE_HOLD_MS: u64 = 6 * 60 * 60_000;
 
 #[cfg(test)]
 pub(super) static TEST_MIN_HOLD_MS: std::sync::atomic::AtomicU64 =
@@ -59,6 +76,9 @@ struct Parked {
     prompt_id: String,
     wire: String,
     sender: String,
+    /// Who sent it, checked again at the reset (`Hub::phone_as_app_ended`).
+    control: Control,
+    device: Option<String>,
 }
 
 #[derive(Default)]
@@ -72,6 +92,9 @@ struct Hold {
     timer: bool,
     /// Wakes the timer to read `until` again before its sleep ends (a test's reset, [`lift`]).
     wake: Arc<tokio::sync::Notify>,
+    /// This limit's one [`CONTINUE_LINE`] went. A completed turn ends the limit (the hold is
+    /// dropped); until then no release sends the line again.
+    noticed: bool,
 }
 
 static HOLDS: LazyLock<Mutex<HashMap<String, Hold>>> = LazyLock::new(Default::default);
@@ -119,6 +142,17 @@ pub(in crate::hub) fn rate_limited(record: &Value, error: &str) -> bool {
         || crate::turn_errors::is_usage_limit_error(error)
 }
 
+/// Whether `error` is a usage window's limit (5 h, weekly, a quota), not a per-minute 429: such a
+/// limit never lifts within minutes, so its unread hold starts at [`USAGE_MIN_HOLD_MS`].
+fn window_limit(error: &str) -> bool {
+    let m = error.to_lowercase();
+    ["weekly limit", "session limit", "hit your limit", "usage limit", "usage_limit", "quota"]
+        .iter()
+        .any(|w| m.contains(w))
+        || (m.contains("reached your") && m.contains("limit"))
+        || m.contains("out of credits")
+}
+
 /// When `session_id` is held, until when.
 pub(in crate::hub) fn held_until(session_id: &str) -> Option<u64> {
     holds().get(session_id).and_then(|h| h.until)
@@ -141,6 +175,8 @@ pub(in crate::hub) fn settled(session_id: &str) {
     let mut all = holds();
     if all.get(session_id).is_some_and(|h| h.until.is_none() && !h.timer) {
         all.remove(session_id);
+    } else if let Some(hold) = all.get_mut(session_id) {
+        hold.noticed = false;
     }
 }
 
@@ -153,6 +189,7 @@ pub(super) fn park(
     text: &str,
     wire: &str,
     sender: &str,
+    opts: &PromptOptions,
 ) -> Option<Result<(watch::Receiver<Outcome>, u64), watch::Receiver<Outcome>>> {
     let mut all = holds();
     let hold = all.get_mut(session_id)?;
@@ -171,6 +208,8 @@ pub(super) fn park(
         prompt_id: prompt_id.to_owned(),
         wire: wire.to_owned(),
         sender: sender.to_owned(),
+        control: opts.control,
+        device: opts.full_access_device.clone(),
     });
     Some(Ok((rx, until)))
 }
@@ -244,21 +283,29 @@ impl Hub {
         error: &str,
     ) {
         let now = now_ms();
+        let limits = session.read_meta(|m| m.usage_limits.clone());
+        let usage = window_limit(error);
+        let (floor, cap) = if usage {
+            (min_hold_ms().max(USAGE_MIN_HOLD_MS), MAX_USAGE_HOLD_MS)
+        } else {
+            (min_hold_ms(), MAX_HOLD_MS)
+        };
         let spawn = {
             let mut all = holds();
             let hold = all.entry(session.id.clone()).or_default();
-            let wait =
-                hold.last_ms.saturating_mul(2).clamp(min_hold_ms(), MAX_HOLD_MS.max(min_hold_ms()));
+            let wait = hold.last_ms.saturating_mul(2).clamp(floor, cap.max(floor));
             hold.last_ms = wait;
-            let reset = super::super::auto_resume::reset_hint::reset_at(error, None, now)
-                .filter(|&at| at > now);
+            let reset =
+                super::super::auto_resume::reset_hint::reset_at(error, limits.as_ref(), now)
+                    .filter(|&at| at > now);
             let until = reset.unwrap_or(now.saturating_add(wait)).max(hold.until.unwrap_or(0));
             hold.until = Some(until);
             self.append(
                 session,
                 "mux",
                 "rate_limit_held",
-                json!({"turnId": turn_id, "until": until, "bridged": true, "error": error}),
+                json!({"turnId": turn_id, "until": until, "bridged": true, "error": error,
+                    "usageLimit": usage, "resetKnown": reset.is_some(), "noticed": hold.noticed}),
             );
             !std::mem::replace(&mut hold.timer, true)
         };
@@ -293,9 +340,70 @@ impl Hub {
         self.release_bridge_hold(session, held).await;
     }
 
-    /// The reset came: the app gets one message, the line and every held one.
-    async fn release_bridge_hold(self: &Arc<Self>, session: &Arc<Session>, held: Vec<Parked>) {
+    /// Refuses each message `session`'s hold keeps whose sender's Full access ended since
+    /// (`Hub::phone_as_app_ended`): the person turned the phone's Full access off or removed it
+    /// (`phone_sweep.rs`). Its call answers the refusal now; the reset never sends it.
+    pub(in crate::hub) fn refuse_held_ended(&self, session: &Session) {
+        let refused = {
+            let mut all = holds();
+            let Some(hold) = all.get_mut(&session.id) else { return };
+            self.ended_of(&mut hold.held)
+        };
+        for (p, e) in refused {
+            self.refuse_parked(session, &p, &e);
+        }
+    }
+
+    /// Takes out of `held` each message whose sender's Full access ended, with its refusal.
+    fn ended_of(&self, held: &mut Vec<Parked>) -> Vec<(Parked, RpcError)> {
+        let mut ended = Vec::new();
+        for p in std::mem::take(held) {
+            match self.phone_as_app_ended(p.control, p.device.as_deref()) {
+                Some(e) => ended.push((p, e)),
+                None => held.push(p),
+            }
+        }
+        ended
+    }
+
+    /// Held message `p` is refused with `e`: its call answers that, and its record says so.
+    fn refuse_parked(&self, session: &Session, p: &Parked, e: &RpcError) {
+        let mut all = deliveries();
+        let key = all.of_prompt(&session.id, &p.prompt_id).map(|(k, _)| k.clone());
+        if let Some(d) = key.and_then(|k| all.by_uuid.remove(&k)) {
+            d.turn.send_replace(Some(Err(e.message.clone())));
+        }
+        drop(all);
+        let msg = json!({"promptId": p.prompt_id, "client": "bridge", "error": e.message, "data": e.data});
+        self.append(session, "mux", "prompt_refused", msg);
+    }
+
+    /// The reset came: the app gets one message, the line (once per limit) and every held one
+    /// its sender's rules still let go.
+    async fn release_bridge_hold(self: &Arc<Self>, session: &Arc<Session>, mut held: Vec<Parked>) {
+        for (p, e) in self.ended_of(&mut held) {
+            self.refuse_parked(session, &p, &e);
+        }
         let ids: Vec<String> = held.iter().map(|p| p.prompt_id.clone()).collect();
+        // The line went at an earlier reset and the limit cut that turn too: with nothing new
+        // held, no turn starts (each one failed at once and spent the account), and what is held
+        // goes without the line again.
+        let notice =
+            holds().get_mut(&session.id).is_none_or(|h| !std::mem::replace(&mut h.noticed, true));
+        let unnotice = || {
+            if notice && let Some(h) = holds().get_mut(&session.id) {
+                h.noticed = false;
+            }
+        };
+        if held.is_empty() && !notice {
+            self.append(
+                session,
+                "mux",
+                "rate_limit_lifted",
+                json!({"bridged": true, "held": ids, "delivered": false, "noticed": true}),
+            );
+            return;
+        }
         let fail = |e: &str| {
             let mut all = deliveries();
             for id in &ids {
@@ -306,6 +414,7 @@ impl Hub {
             }
         };
         let Ok(target) = self.bridge_target(session).await else {
+            unnotice();
             fail("the app no longer runs this chat");
             self.append(
                 session,
@@ -315,11 +424,12 @@ impl Hub {
             );
             return;
         };
-        let mut wire = CONTINUE_LINE.to_owned();
-        for p in &held {
-            wire.push_str("\n\n---\n\n");
-            wire.push_str(&p.wire);
+        let mut parts: Vec<&str> = Vec::with_capacity(held.len() + 1);
+        if notice {
+            parts.push(CONTINUE_LINE);
         }
+        parts.extend(held.iter().map(|p| p.wire.as_str()));
+        let wire = parts.join("\n\n---\n\n");
         let (prompt_id, riders) = match ids.split_first() {
             Some((first, rest)) => (first.clone(), rest.to_vec()),
             None => (format!("bridge-resume-{}", uuid::Uuid::now_v7()), Vec::new()),
@@ -354,6 +464,7 @@ impl Hub {
             if let Some(p) = deliveries().by_uuid.remove(&uuid) {
                 p.turn.send_replace(Some(Err(e.clone())));
             }
+            unnotice();
             fail(&e);
             self.append(
                 session,
@@ -373,7 +484,11 @@ impl Hub {
             session,
             "mux",
             "rate_limit_lifted",
-            json!({"bridged": true, "held": ids, "promptId": prompt_id, "delivered": true}),
+            json!({"bridged": true, "held": ids, "promptId": prompt_id, "delivered": true, "notice": notice}),
         );
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub, unix))]
+#[path = "bridge_hold_tests.rs"]
+mod tests;

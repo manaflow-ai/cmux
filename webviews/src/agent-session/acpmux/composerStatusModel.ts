@@ -1,4 +1,4 @@
-// What the composer status dot shows (ComposerStatusDot.tsx), and nothing it draws. acpmux decides the
+// What acpmux says of a chat's status (the composer status dot that drew it was removed, Leo 2026-11-30). acpmux decides the
 // session's items and facts (`summary.composerStatus`, cmux-tui/crates/acpmux/src/protocol/
 // composer_status.rs) and the machine link's item (`status` on a peer's link); the pane adds only what
 // it alone knows (its own connection to acpmux, a send it holds). Everything here is pure: the dot's
@@ -123,6 +123,13 @@ export function offlineWhyWordsKey(
     case "diskFull":
       return "status.machineLink.offline.diskFull";
   }
+}
+
+/// The words key a running turn's live line draws while the pane is not live-attached to its
+/// machine (conversation/reconnectingLine.ts): the dot's words stay named here, in the dot's own
+/// files (RFD 0128).
+export function reconnectingWordsKey(named: boolean): StringKey {
+  return named ? "status.machineLink.reconnecting" : "status.agentService.reconnecting";
 }
 
 /// A link coming back on its own: silent, from the dot as from the machine row (Leo, 2026-11-24:

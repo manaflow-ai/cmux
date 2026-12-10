@@ -22,6 +22,8 @@
 //! - [`accept`]: the drop acceptance table of one drag.
 //! - [`reset`]: the default sections again, and removal by old layout ref.
 //! - [`migrate`]: the one-time move from the old sidebar stores.
+//! - [`mirror`]: a client's mirror: the confirmed document from `sidebar.get`
+//!   and `session.events`, with its pending intents replayed on top.
 
 pub mod accept;
 mod archive;
@@ -31,11 +33,17 @@ mod archive_group_tests;
 mod archive_tests;
 pub mod check;
 pub mod doc;
+mod drop_plan;
+#[cfg(test)]
+mod drop_table_tests;
 pub mod migrate;
+pub mod mirror;
 pub mod model;
 #[cfg(test)]
 mod nested_pin_tests;
 pub mod order_key;
+#[cfg(test)]
+mod pin_in_group_tests;
 #[cfg(test)]
 mod pin_tests;
 pub mod plan;
@@ -51,12 +59,17 @@ mod scale_tests;
 mod stale;
 #[cfg(test)]
 mod stale_tests;
+mod unpin;
 pub mod view;
 
 #[cfg(test)]
 mod host_group_tests;
 #[cfg(test)]
+mod machine_forget_tests;
+#[cfg(test)]
 mod nested_group_tests;
+#[cfg(test)]
+mod unbounded_tests;
 
 pub use doc::Doc;
 pub use model::*;

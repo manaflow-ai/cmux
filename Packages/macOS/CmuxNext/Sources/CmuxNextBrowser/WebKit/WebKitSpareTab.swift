@@ -23,7 +23,9 @@ import Foundation
 /// someone who only uses Chromium never pays for it), at an idle moment (no input to the
 /// app for `Policy.idleInput` and no menu tracking, waited for with one-shot deadlines; nothing
 /// polls), and each take asks for the next one the same way. A memory pressure warning drops it
-/// and makes none until pressure is normal again (Chrome's Memory Saver drops spare renderers first).
+/// (Chrome's Memory Saver drops spare renderers first), and none is made while the app's level is not
+/// normal: each want and each idle moment asks ``MemoryPressureEvents/allowsWarming()``, which reads the
+/// level again under pressure, so a missed normal event holds it no longer than the next want.
 @MainActor
 public final class WebKitSpareTab {
     public struct Policy: Sendable {
@@ -38,7 +40,8 @@ public final class WebKitSpareTab {
     private let isTrackingMenu: () -> Bool
     private var activityMark: UInt64 = 0
     private var pressureObservation: MainActorHandlerRegistration<MemoryPressureLevel>?
-    private var underPressure = false
+    /// The app's memory pressure events (the one owner of the level); nil (tests): no pressure.
+    private var memoryPressure: MemoryPressureEvents?
     /// Makes the spare (the engine's ordinary tab, with an id no tab has); nil until the engine sets it,
     /// or once the engine is gone.
     var make: (() -> WebKitTab?)?
@@ -71,15 +74,13 @@ public final class WebKitSpareTab {
     public var state: String { tab != nil ? "waiting" : timer.isScheduled ? "scheduled" : "none" }
 
     /// The app's memory pressure events (`AppServices.memoryPressure`, through `TabContentCache`): a
-    /// warning or critical level drops the spare, and none is made until the level is normal again.
+    /// warning or critical level drops the spare, and none is made until a reading is normal again (the
+    /// events own the level and read it again when a spare is wanted; the composition root reads it at start).
     func watch(_ memoryPressure: MemoryPressureEvents) {
+        self.memoryPressure = memoryPressure
         pressureObservation = memoryPressure.observe { [weak self] level in
-            guard let self else { return }
-            underPressure = level != .normal
-            if underPressure { drop() } else { scheduleBuild() }
+            if level != .normal { self?.drop() } else { self?.scheduleBuild() }
         }
-        // The kernel never reports the level the app is already under; read it once now.
-        memoryPressure.refresh()
     }
 
     /// A WebKit tab is likely soon: the next idle moment makes the spare.
@@ -106,10 +107,14 @@ public final class WebKitSpareTab {
         tab = nil
     }
 
-    private var shouldBuild: Bool { isLikely && tab == nil && !underPressure && make != nil }
+    private var shouldBuild: Bool { isLikely && tab == nil && make != nil }
+
+    /// A want (``noteLikely()``, a take, the level back at normal) or an idle moment: the app's events say
+    /// whether a spare may be made, reading the level again under pressure.
+    private var mayBuild: Bool { shouldBuild && memoryPressure?.allowsWarming() != false }
 
     private func scheduleBuild() {
-        guard shouldBuild else { return }
+        guard mayBuild else { return }
         activityMark = activity()
         timer.schedule(after: policy.idleInput) { @MainActor [weak self] in
             self?.idleDeadline()
@@ -117,7 +122,7 @@ public final class WebKitSpareTab {
     }
 
     private func idleDeadline() {
-        guard shouldBuild, let make else { return }
+        guard mayBuild, let make else { return }
         guard !isTrackingMenu(), activity() == activityMark else { return scheduleBuild() }
         tab = make()
     }

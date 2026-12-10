@@ -1,8 +1,8 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
 // One floating material (glass.css GLASS LEVELS; design/surface-materials.md "One floating material").
 // Leo, 2026-11-11, on the context card over the composer beside the model picker and the native menus:
-// "Like, man, it's really f***ing ugly when it mixes like this, you know?" and "The whole point is to
-// have things show through to show off the f***ing art. The point is, the styles mix and they don't
+// "Like, man, it's really ugly when it mixes like this, you know?" and "The whole point is to
+// have things show through to show off the art. The point is, the styles mix and they don't
 // look good. So they need to look good." His reference is the account menu of a desktop chat app: one translucent
 // surface, one radius, one row rhythm, the art behind it calm but present.
 //
@@ -230,7 +230,7 @@ export default componentEntry<Props>({
   load: async () => MenuMaterialGallery,
   variants: {
     before: {
-      note: "Before (Leo, 2026-11-11: 'it's really f***ing ugly when it mixes like this'): the menu on the menu level (78%, 32 px), the context card on the popover level (70%, 24 px) and the model menu at 92% with a 10 px corner; on the App's glass only the model menu laid a veil. Three materials side by side.",
+      note: "Before (Leo, 2026-11-11: 'it's really ugly when it mixes like this'): the menu on the menu level (78%, 32 px), the context card on the popover level (70%, 24 px) and the model menu at 92% with a 10 px corner; on the App's glass only the model menu laid a veil. Three materials side by side.",
       props: { look: "before", scheme: "dark" },
     },
     one: {
@@ -250,7 +250,7 @@ export default componentEntry<Props>({
       props: { look: "host-veil", scheme: "light" },
     },
     dense: {
-      note: "Every surface at the old + menu's 86%: one material too, but the art mostly goes (Leo: 'The whole point is to have things show through to show off the f***ing art').",
+      note: "Every surface at the old + menu's 86%: one material too, but the art mostly goes (Leo: 'The whole point is to have things show through to show off the art').",
       props: { look: "dense", scheme: "dark" },
     },
   },

@@ -46,7 +46,7 @@
 # as every nightly signing step does (tests/test_nightly_sparkle_key.sh), never from a SPARKLE_PRIVATE_KEY handed in.
 set -euo pipefail
 mode="${1:-publication}"
-case "$mode" in publication|prebuild|after-feed) ;; *) echo "usage: appcast-with-nearest-deltas.sh [prebuild|after-feed]" >&2; exit 2 ;; esac
+case "$mode" in publication|prebuild|bases|after-feed) ;; *) echo "usage: appcast-with-nearest-deltas.sh [prebuild|bases|after-feed]" >&2; exit 2 ;; esac
 delta_dir=.
 : "${NIGHTLY_DMG_IMMUTABLE:?}" "${NIGHTLY_APPCAST:?}" "${CHANNEL_RELEASE_TAG:?}" "${CHANNEL_DMG_PREFIX:?}"
 : "${NIGHTLY_VARIANT:?}" "${NIGHTLY_BUILD:?}" "${NIGHTLY_NEXT_FEED_BASE:?}"
@@ -62,15 +62,40 @@ cache_dir="${NIGHTLY_NEXT_DMG_CACHE:-${HOME:-/nonexistent}/.cmux-nightly-next-dm
 dmg_cache_keep="${NIGHTLY_NEXT_DMG_CACHE_KEEP:-4}"
 this_build() { echo "$NIGHTLY_BUILD $(shasum -a 256 "$NIGHTLY_DMG_IMMUTABLE" | awk '{print $1}')"; }
 
+# The earlier builds' DMGs do not depend on this build's notarization, so `bases` fetches them while the
+# notary works (nightly-next-one's "Start the nearest bases and the notes fetch"); `prebuild` then takes them
+# and only builds the deltas from the finished DMG.
+early_bases="${prebuilt}.bases"
+fetch_bases() {
+  python3 "$here/nightly_next_previous_dmgs.py" --feed-url "${NIGHTLY_NEXT_FEED_BASE%/}/${NIGHTLY_APPCAST}" \
+    --base "$NIGHTLY_NEXT_FEED_BASE" --prefix "$CHANNEL_DMG_PREFIX" --variant "$NIGHTLY_VARIANT" \
+    --build "$NIGHTLY_BUILD" --count "$NEAREST_BASES" --cache-dir "$cache_dir" --out "$1"
+  if [ -n "${NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY:-}" ]; then
+    bash "$here/drop-previous-nightlies-with-other-sparkle-key.sh" "$1" "$NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY"
+  fi
+}
+
+if [ "${1:-}" = bases ]; then
+  [ -z "${SPARKLE_PRIVATE_KEY:-}" ] || { echo "error: the bases fetch runs with no Sparkle key" >&2; exit 1; }
+  rm -rf "$early_bases"
+  mkdir -p "$early_bases/bases"
+  fetch_bases "$early_bases/bases"
+  : > "$early_bases/ready"
+  echo "bases: $(find "$early_bases/bases" -maxdepth 1 -name '*.dmg' | wc -l | tr -d ' ') base(s) fetched in $((SECONDS - started)) s"
+  exit 0
+fi
+
 if [ "${1:-}" = prebuild ]; then
   [ -z "${SPARKLE_PRIVATE_KEY:-}" ] || { echo "error: the prebuild runs with no Sparkle key" >&2; exit 1; }
   rm -rf "$prebuilt"
-  mkdir -p "$prebuilt/bases" "$prebuilt/deltas"
-  python3 "$here/nightly_next_previous_dmgs.py" --feed-url "${NIGHTLY_NEXT_FEED_BASE%/}/${NIGHTLY_APPCAST}" \
-    --base "$NIGHTLY_NEXT_FEED_BASE" --prefix "$CHANNEL_DMG_PREFIX" --variant "$NIGHTLY_VARIANT" \
-    --build "$NIGHTLY_BUILD" --count "$NEAREST_BASES" --cache-dir "$cache_dir" --out "$prebuilt/bases"
-  if [ -n "${NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY:-}" ]; then
-    bash "$here/drop-previous-nightlies-with-other-sparkle-key.sh" "$prebuilt/bases" "$NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY"
+  mkdir -p "$prebuilt/deltas"
+  if [ -f "$early_bases/ready" ]; then
+    mv "$early_bases/bases" "$prebuilt/bases"
+    rm -rf "$early_bases"
+  else
+    rm -rf "$early_bases"
+    mkdir -p "$prebuilt/bases"
+    fetch_bases "$prebuilt/bases"
   fi
   bases="$(find "$prebuilt/bases" -maxdepth 1 -name '*.dmg' | wc -l | tr -d ' ')"
   echo "prebuild: $bases base(s) fetched in $((SECONDS - started)) s"

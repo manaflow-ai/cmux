@@ -122,6 +122,8 @@ def step_switch(cli: str, env: dict, pid: int, folder: str, out: Path) -> dict:
     mcode, manswer, mtext = result.get("answer", (124, {}, "no answer"))
     (out / "switch-move.json").write_text(f"exit {mcode}\n{mtext}\n")
     step["move_exit"], step["move_ms"] = mcode, result.get("ms")
+    moved_err = cmv.error_of(manswer, mtext) if mcode != 0 else {}
+    step["move_code"], step["move_message"] = moved_err.get("code"), moved_err.get("message", "")[:600]
     step["samples"] = samples
     step["blank_samples"] = sum(1 for r in samples if r.get("blank"))
     seen = cmr.nodes(pid)
@@ -138,10 +140,9 @@ def step_clone(cli: str, env: dict, pid: int, bad: str, out: Path) -> dict:
              "--json", "--timeout", "600"]
     code, answer, text = cmv.call(cli, env, words, timeout=660)
     (out / "clone-start.json").write_text(f"exit {code}\n{text}\n")
-    err = answer.get("error") if isinstance(answer.get("error"), dict) else {}
-    step.update({"exit": code, "code": err.get("code"), "message": str(err.get("message") or "")[:600],
-                 "surface": (err.get("details") or {}).get("surface") if isinstance(err.get("details"), dict) else None,
-                 "answer_tail": text[-800:]})
+    err = cmv.error_of(answer, text)
+    step.update({"exit": code, "code": err.get("code"), "message": err.get("message", "")[:600],
+                 "surface": err.get("details", {}).get("surface"), "answer_tail": text[-800:]})
     time.sleep(5)
     seen = cmr.nodes(pid)
     step["card"] = cmr.dump(pid, out / "clone", "01-card", seen)
@@ -157,10 +158,9 @@ def step_drill(cli: str, env: dict, folder: str, out: Path, fault: str) -> dict:
              "Reply with only ok.", "--json", "--timeout", "120"]
     code, answer, text = cmv.call(cli, {**env, "CMUX_CLOUD_FAULT": fault}, words, timeout=180)
     (out / f"drill-{fault}.json").write_text(f"exit {code}\n{text}\n")
-    err = answer.get("error") if isinstance(answer.get("error"), dict) else {}
-    details = err.get("details") if isinstance(err.get("details"), dict) else {}
-    step.update({"exit": code, "code": err.get("code"), "message": str(err.get("message") or "")[:600],
-                 "injected": details.get("injected") is True, "answer_tail": text[-800:]})
+    err = cmv.error_of(answer, text)
+    step.update({"exit": code, "code": err.get("code"), "message": err.get("message", "")[:600],
+                 "injected": err.get("details", {}).get("injected") is True, "answer_tail": text[-800:]})
     return step
 
 
@@ -183,7 +183,8 @@ def run(args) -> int:
         receipt["steps"].append(sw)
         local_ok = bool(sw["reply_local"]) and any(MODEL_WORD.lower() in t.lower() for t in sw["picker_before"])
         verdict("switch.local", local_ok, f"reply {sw['reply_local']!r}; picker {sw['picker_before']}")
-        verdict("switch.move", sw["move_exit"] == 0, f"exit {sw['move_exit']} in {sw['move_ms']} ms")
+        verdict("switch.move", sw["move_exit"] == 0, f"exit {sw['move_exit']} in {sw['move_ms']} ms"
+                + (f" code {sw.get('move_code')} message {sw.get('move_message', '')[:200]!r}" if sw["move_exit"] else ""))
         verdict("switch.no_blank", sw["blank_samples"] == 0,
                 f"{sw['blank_samples']} of {len(sw['samples'])} reads had neither the reply nor the composer")
         kept = any(MODEL_WORD.lower() in t.lower() for t in sw["picker_after"]) \

@@ -26,17 +26,21 @@ public struct WorkspaceCloseFlow {
     /// A row that left at the press was cancelled, or its workspace went meanwhile: the row (and the
     /// selection) come back.
     public var restore: @MainActor (_ hidden: Bool) -> Void
+    /// Optional daemon, closed-history expectation, and coordinator so an immediate `Cmd+Shift+T` waits for this close.
+    public var closeTarget: (daemon: DaemonService, expectRecord: Bool, coordinator: ReopenCoordinator)?
 
     public init(hide: @escaping @MainActor () -> Bool, mayAsk: @escaping @MainActor () -> Bool,
                 question: @escaping @MainActor () async -> (@MainActor () async -> Bool)?,
                 exists: @escaping @MainActor () -> Bool, send: @escaping @MainActor (_ hidden: Bool) -> ActionWork,
-                restore: @escaping @MainActor (_ hidden: Bool) -> Void) {
+                restore: @escaping @MainActor (_ hidden: Bool) -> Void,
+                closeTarget: (daemon: DaemonService, expectRecord: Bool, coordinator: ReopenCoordinator)? = nil) {
         self.hide = hide
         self.mayAsk = mayAsk
         self.question = question
         self.exists = exists
         self.send = send
         self.restore = restore
+        self.closeTarget = closeTarget
     }
 
     /// Workspaces whose close started and has not ended: a second press sends nothing,
@@ -46,29 +50,46 @@ public struct WorkspaceCloseFlow {
     /// Starts the close of `id` (`asks`: a person's unconfirmed run); nil while one of it runs.
     public func start(_ id: String, asks: Bool) -> ActionWork? {
         guard Self.running.insert(id).inserted else { return nil }
+        let target = closeTarget
         // Nothing to ask (a confirmed scripted run): the row leaves and the close is queued in the
         // press's turn, so it keeps its place among the window's creates and closes (`WorkspaceLanes`).
         guard asks else {
+            let token = target.map { $0.coordinator.beginClose(on: $0.daemon, expectRecord: $0.expectRecord) }
             let work = send(hide())
             return Task { @MainActor in
                 defer { Self.running.remove(id) }
-                return await work.value
+                let failure = await work.value
+                if let token, let target { await target.coordinator.endClose(token, on: target.daemon, succeeded: failure == nil) }
+                return failure
             }
         }
         // The question likely shows: the row stays put until it is answered. Else it leaves now.
         let early = mayAsk() ? nil : hide()
+        let earlyToken = early != nil ? target.map { $0.coordinator.beginClose(on: $0.daemon, expectRecord: $0.expectRecord) } : nil
         return Task { @MainActor in
             defer { Self.running.remove(id) }
+            var activeToken = earlyToken
             let ask = await question()
+            // Never block `Cmd+Shift+T` while a confirmation dialog waits on the user.
+            if ask != nil, let token = activeToken, let target {
+                activeToken = nil
+                await target.coordinator.endClose(token, on: target.daemon, succeeded: false)
+            }
             // Gone meanwhile (the CLI, another window): no question for it, nothing to send.
             var closes = exists()
             if closes, let ask { closes = await ask() }
             guard closes, exists() else {
+                if let token = activeToken, let target {
+                    await target.coordinator.endClose(token, on: target.daemon, succeeded: false)
+                }
                 // Cancel on a row that never moved: nothing to bring back.
                 if let early { restore(early) }
                 return nil
             }
-            return await send(early ?? hide()).value
+            let token = activeToken ?? target.map { $0.coordinator.beginClose(on: $0.daemon, expectRecord: $0.expectRecord) }
+            let failure = await send(early ?? hide()).value
+            if let token, let target { await target.coordinator.endClose(token, on: target.daemon, succeeded: failure == nil) }
+            return failure
         }
     }
 }

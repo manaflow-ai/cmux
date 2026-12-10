@@ -41,6 +41,17 @@ import Testing
         #expect(throws: ControlError.self) { try ControlMethod.authTokenTeam(["team": .number(1)]) }
     }
 
+    /// Chat-move readback, run 46827880157: acpmux's Auto mode asks for the team its Cloud machines are in.
+    @Test func theMachineRoutesPurposeIsAloneAndNamed() throws {
+        #expect(try ControlMethod.authTokenForMachineRoutes([:], team: nil) == false)
+        #expect(try ControlMethod.authTokenForMachineRoutes(["purpose": .null], team: nil) == false)
+        #expect(try ControlMethod.authTokenForMachineRoutes(["purpose": .string("machine-routes")], team: nil))
+        #expect(throws: ControlError.self) { try ControlMethod.authTokenForMachineRoutes(["purpose": .string("other")], team: nil) }
+        #expect(throws: ControlError.self) {
+            try ControlMethod.authTokenForMachineRoutes(["purpose": .string("machine-routes")], team: team)
+        }
+    }
+
     @Test func refusalsKeepTheirCodeAndNameTheTeam() {
         for code in ["not_signed_in", "no_team", "invalid_params", "forbidden", "managed", "client_too_old", "unavailable"] {
             let error = ControlMethod.authTokenError(AuthTokenRefusal(code: code), team: team)

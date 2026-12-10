@@ -16,6 +16,17 @@ use super::{ConversationStore, load_head, load_message_by_id, parse_message, rej
 
 /// Kept in the schema batch: `CREATE INDEX IF NOT EXISTS` needs no version
 /// bump, and an older daemon ignores it.
+///
+/// Every read by `thread_root` names it with `INDEXED BY`: without table
+/// statistics SQLite's planner picks the primary key `(conversation, seq)`
+/// instead and reads the whole conversation per root, `json_extract` on every
+/// row. A page's stats then cost one scan per message: 1.0 s for 100 messages
+/// and 5.2 s for 500 of the 8.6k-message Home Chief, the phone's first page and
+/// its history sync (98 s for all of it). Through the index a page takes about
+/// a millisecond. `INDEXED BY` fails the read loudly if the index ever stops
+/// matching the query (a SQLite upgrade, an edit of the index's `WHERE`), where
+/// a silent fallback would scan again; the conversation thread tests prepare
+/// all three reads, so that shows in CI, not on a person's chat.
 pub(super) const SCHEMA: &str = "CREATE INDEX IF NOT EXISTS message_by_thread
        ON message(conversation, json_extract(message_json, '$.thread_root'), seq)
        WHERE json_extract(message_json, '$.thread_root') IS NOT NULL;";
@@ -73,7 +84,7 @@ impl ConversationStore {
             .filter(|message| message.conversation == conversation && message.thread_root.is_none())
             .ok_or_else(|| rejected(Reject::UnknownMessage))?;
         let mut statement = transaction.prepare(
-            "SELECT message_json FROM message
+            "SELECT message_json FROM message INDEXED BY message_by_thread
              WHERE conversation = ?1 AND json_extract(message_json, '$.thread_root') = ?2
                AND seq > ?3
              ORDER BY seq LIMIT ?4",
@@ -134,7 +145,7 @@ fn summary(
 
 fn stats(connection: &Connection, conversation: &str, root: &str) -> anyhow::Result<ThreadSummary> {
     let (count, last_seq): (i64, Option<i64>) = connection.query_row(
-        "SELECT count(*), max(seq) FROM message
+        "SELECT count(*), max(seq) FROM message INDEXED BY message_by_thread
          WHERE conversation = ?1 AND json_extract(message_json, '$.thread_root') = ?2
            AND json_extract(message_json, '$.retracted_at') IS NULL",
         params![conversation, root],
@@ -162,7 +173,8 @@ fn stats(connection: &Connection, conversation: &str, root: &str) -> anyhow::Res
     summary.last_reply_seq = Some(last.seq);
     summary.last_reply_at = Some(last.created_at);
     let mut statement = connection.prepare(
-        "SELECT json_extract(message_json, '$.author') AS author, min(seq) AS first FROM message
+        "SELECT json_extract(message_json, '$.author') AS author, min(seq) AS first
+         FROM message INDEXED BY message_by_thread
          WHERE conversation = ?1 AND json_extract(message_json, '$.thread_root') = ?2
            AND json_extract(message_json, '$.retracted_at') IS NULL
          GROUP BY author ORDER BY first LIMIT ?3",

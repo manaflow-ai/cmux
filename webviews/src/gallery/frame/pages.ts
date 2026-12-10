@@ -108,6 +108,28 @@ export async function mountMarkdownPage(state: MarkdownPageVariant, context: Sta
         files.set(params.path, next);
         return { hash: next.hash };
       },
+      "cmux.markdown.rename": (params: { path: string; name: string }) => {
+        const trimmed = params.name.trim();
+        if (!trimmed || trimmed.includes("/") || trimmed === "." || trimmed === "..") {
+          throw new HostError("cmux.markdown.rename_failed", "invalid file name");
+        }
+        const slash = params.path.lastIndexOf("/");
+        const folder = slash >= 0 ? params.path.slice(0, slash + 1) : "";
+        const oldName = slash >= 0 ? params.path.slice(slash + 1) : params.path;
+        const ext = oldName.includes(".") ? oldName.slice(oldName.lastIndexOf(".")) : ".md";
+        const finalName = trimmed.includes(".") ? trimmed : `${trimmed}${ext}`;
+        const nextPath = `${folder}${finalName}`;
+        if (nextPath !== params.path) {
+          if (files.has(nextPath)) throw new HostError("cmux.markdown.rename_exists", finalName);
+          const entry = files.get(params.path);
+          if (entry) {
+            files.delete(params.path);
+            files.set(nextPath, entry);
+          }
+          state.path = nextPath;
+        }
+        return { path: nextPath };
+      },
       "cmux.markdown.resolveLinks": (params: { paths: string[] }) => ({
         links: Object.fromEntries(
           params.paths.map((path) => {
@@ -253,12 +275,10 @@ export async function mountDiffPage(state: DiffPageVariant, context: StageContex
           appearance: context.appearance,
           labels,
           commentsSend: state.commentsSend,
-          reviewBrief: state.reviewBrief != null,
         },
         ops: [
           "cmux.diff.comments",
           ...(state.fingerprintError ? ["cmux.diff.git.fingerprint"] : []),
-          ...(state.reviewBrief != null ? ["cmux.diff.brief"] : []),
           ...(state.summaries ? ["cmux.diff.summary", "cmux.diff.summaryCheck"] : []),
         ],
       }),
@@ -279,7 +299,6 @@ export async function mountDiffPage(state: DiffPageVariant, context: StageContex
         if (state.fingerprintError) throw new HostError(state.fingerprintError.code, state.fingerprintError.message);
         return { fingerprint: hash(patch) };
       },
-      "cmux.diff.brief": () => state.reviewBrief,
       "cmux.diff.summaryCheck": () =>
         state.summaries && "refused" in state.summaries
           ? { ready: false, reason: state.summaries.refused }

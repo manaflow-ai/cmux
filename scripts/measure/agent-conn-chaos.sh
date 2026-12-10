@@ -17,8 +17,9 @@ case "$(echo "$names" | tr '[:upper:] ' '[:lower:]-')" in
     exit 3 ;;
 esac
 git submodule update --init --depth 1 ghostty ghostty-next >/dev/null
-# One tag per worker account: reload.sh logs to /tmp/cmux-reload-<tag>.log, and a log left by another account's step on
-# the same Mac cannot be truncated ("Permission denied", step 51d993383536), which ended the run before any case.
+# One tag per worker account: reload.sh logged to /tmp/cmux-reload-<tag>.log, and a log left by another account's step on
+# the same Mac could not be truncated ("Permission denied", step 51d993383536), which ended the run before any case.
+# Its log is per account now (scripts/lib/reload-log-path.sh); the tag stays per account for the tag's other /tmp names.
 tag="connchaos$(id -u)"
 out="$(pwd)/artifacts/agent-conn-chaos"
 mkdir -p "$out"
@@ -31,8 +32,9 @@ for arg in "$@"; do
 done
 echo "AGENT-CONN-CHAOS-MACHINE sha=$(git rev-parse HEAD) host=$(hostname -s) model=$(sysctl -n hw.model) macos=$(sw_vers -productVersion)"
 # The build streams to the step log (the controller stops a measurement silent for 45 min; relaunch-shift.sh).
-: > "/tmp/cmux-reload-$tag.log" 2>/dev/null || true
-tail -n +1 -F "/tmp/cmux-reload-$tag.log" 2>/dev/null > >(awk '{ print "reload-log: " $0; fflush() }') &
+reload_log="$(./scripts/lib/reload-log-path.sh "$tag")"
+: > "$reload_log" 2>/dev/null || true
+tail -n +1 -F "$reload_log" 2>/dev/null > >(awk '{ print "reload-log: " $0; fflush() }') &
 follow_pid=$!
 trap 'kill "$follow_pid" 2>/dev/null || true' EXIT
 # --native-arch: the app only runs on this worker. A universal bench build failed to link here (step 93eed682f476:

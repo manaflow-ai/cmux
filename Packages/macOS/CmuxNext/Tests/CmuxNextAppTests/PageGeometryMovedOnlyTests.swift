@@ -10,7 +10,7 @@ import Testing
 /// and 1 moved that was 8 builds per frame (count probe, fleet job 72743a2b85f7bb70df891cc3). A motion frame's request
 /// (`browserPagesGeometryOnlyKey`) now works out the geometry of the pages whose rect, window, scale, hidden state or
 /// occluders changed: 1 build for 1 moved page.
-@MainActor @Suite(.serialized, .closesItsWindows) struct PageGeometryMovedOnlyTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct PageGeometryMovedOnlyTests {
     /// The app's window shape: a window that names its native occluders (divider lines).
     final class OccludingWindow: NSWindow, BrowserWindowOcclusionProviding {
         var occluders: [CGRect] = []

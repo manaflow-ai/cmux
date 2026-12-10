@@ -12,6 +12,10 @@ public final class MockAgentSignInSource: AgentSignInSource {
     public private(set) var installsRun: [String] = []
     public private(set) var reads: [Bool] = []
     public private(set) var signIns: [String] = []
+    /// What acpmux lists after its next reload (``reloadAgents()``): an install made outside cmux, which a read
+    /// before the reload does not see. Nil: a reload changes nothing.
+    public var listedAfterReload: [OnboardingAgent]?
+    public private(set) var reloads = 0
     /// The next read waits until ``heldRead`` is resumed (tests that race two reads); it answers the agents as
     /// they are then.
     public var holdNextRead = false
@@ -28,6 +32,14 @@ public final class MockAgentSignInSource: AgentSignInSource {
             await withCheckedContinuation { heldRead = $0 }
         }
         return agents
+    }
+
+    public func reloadAgents() async {
+        reloads += 1
+        if let listedAfterReload {
+            agents = listedAfterReload
+            self.listedAfterReload = nil
+        }
     }
 
     public func signInAgent(_ id: String) async -> Bool {

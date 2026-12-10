@@ -102,13 +102,6 @@ export function ModelConnectionRow({
           : !connection.signedIn && !endpoint
             ? t(otherBuild ? "settingsWindow.models.keychainOtherBuild" : "settingsWindow.models.status.signInNeeded")
             : undefined));
-  const kind = t(
-    endpoint
-      ? "settingsWindow.models.kind.custom"
-      : apiKey
-        ? "settingsWindow.models.key.field"
-        : "settingsWindow.models.kind.subscription",
-  );
   const provider = apiKey ? providerById(connection.provider) : undefined;
   const edit =
     (apiKey && connection.canReplaceKey && !!connection.credentialInstance && provider?.kind === "api-key") ||
@@ -190,8 +183,8 @@ export function ModelConnectionRow({
         mark={endpoint ? ENDPOINT_MARK : { agent: markOf(connection) }}
         label={label}
         nameId={nameId}
-        detail={legacyClaude ? undefined : kind}
-        account={builtin ? (connection.email ?? undefined) : undefined}
+        // No kind line under the name ("Subscription"): the mark and name say what it is (RFD 0129).
+        account={builtin || nativeLogin ? (connection.email ?? undefined) : undefined}
         status={status}
         warning={warning}
         loading={connecting || checking}
@@ -446,8 +439,17 @@ export function ModelRow({
         <div className="row-title models-connection-name" id={nameId}>
           {label}
         </div>
-        {detail && <div className="row-help models-row-detail">{detail}</div>}
-        {account && <div className="row-help models-account-email">{account}</div>}
+        {(detail || account) && (
+          <div className="row-help models-row-meta">
+            {detail && <span className="models-row-detail">{detail}</span>}
+            {detail && account && (
+              <span className="models-row-sep" aria-hidden="true">
+                ·
+              </span>
+            )}
+            {account && <span className="models-account-email">{account}</span>}
+          </div>
+        )}
         {status && (
           <div className="row-help models-row-status" data-warning={warning ? "" : undefined}>
             {status}

@@ -292,17 +292,26 @@
 }
 .acpmux-question-footer[data-bare] { margin-top: 0; }
 .acpmux-question-footer[data-bare]::before { display: none; }
+.acpmux-question-ask .acpmux-question-footer {
+  padding-left: 0;
+}
 .acpmux-question-footer > .acpmux-question-row {
   flex: 1 1 180px;
   width: auto;
   min-height: calc(var(--ds-control-primary) + var(--ds-space-1));
-  padding: 0;
-  border-radius: 0;
+  padding: var(--ds-space-2);
+  border-radius: var(--ds-radius-control);
   color: var(--agent-muted);
 }
-.acpmux-question-footer > .acpmux-question-other-room { flex: 1 1 180px; }
-.acpmux-question-footer > .acpmux-question-row:is(:hover, [data-highlighted], :focus-visible) { background: transparent; }
-.acpmux-question-footer > .acpmux-question-row:is([data-highlighted], :focus-visible) { color: var(--agent-text); }
+.acpmux-question-footer > .acpmux-question-other-room { visibility: hidden; }
+.acpmux-question-footer > .acpmux-question-row:hover {
+  background-color: color-mix(in srgb, var(--agent-text) 4%, transparent);
+}
+.acpmux-question-footer > .acpmux-question-row:is([data-highlighted], :focus-visible),
+.acpmux-question-ask .acpmux-question-footer > .acpmux-question-row.acpmux-question-other[data-row-editing][data-highlighted] {
+  background-color: var(--acpmux-question-highlight);
+  color: var(--agent-text);
+}
 /* The field is one line tall, as the "Type your answer" button it replaces, so the words stay on the
    row's centre line on click. The base 24 px least height drew them 3 px higher: a textarea puts its
    text at the top of its box, and the row centres the box. 2 px of side padding, taken back by the
@@ -319,7 +328,7 @@
 .acpmux-question-footer .acpmux-question-other :is(input, textarea):focus-visible { box-shadow: none; }
 .acpmux-question-footer .acpmux-question-other { color: var(--agent-text); }
 /* The typed answer has the keyboard: its pencil square firms up, as a highlighted row's number. */
-.acpmux-question-footer:focus-within .acpmux-question-number[data-edit] {
+.acpmux-question-footer:focus-within .acpmux-question-number[data-edit]:not([data-chosen]) {
   background: color-mix(in srgb, var(--agent-text) 14%, transparent);
   color: var(--agent-text);
 }

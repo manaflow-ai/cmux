@@ -3,7 +3,8 @@ import XCTest
 /// Every state of the shared infinite-scroll list, in light and dark, as named screenshots for the
 /// review report (verify/paged-list.md): the first page loading, failed and empty; rows down and up;
 /// the edge loading, failed and at the end; pull to refresh; a swipe action open; the keyboard with the
-/// composer; the newest-rows pill; accessibility text size; and Agent Chats' states. The lab's
+/// composer; the newest-rows pill; accessibility text size; sections (grouped beside a SwiftUI Form,
+/// plain and grouped lab sections); and Agent Chats' states. The lab's
 /// measurement line and test buttons are hidden (`-cmux-mobile-paged-lab-clean`). Each shot is
 /// `gallery-<state>-<look>`; a state that did not show is recorded as missing, not failed, so one
 /// slow state does not hide the others.
@@ -129,30 +130,27 @@ final class PagedListGalleryUITests: XCTestCase {
             lab.app.terminate()
         }
 
-        // Agent Chats on the list: rows, the edge loading and failed, empty.
-        lab = open("agentchats:pages")
-        shot(lab, "agentchats-rows", when: any(lab.app, "agentChats.row.chat-0"))
-        lab.app.terminate()
-        lab = open("agentchats:slow")
-        if any(lab.app, "agentChats.row.chat-0").waitForExistence(timeout: 10) {
-            let loading = any(lab.app, "agentChats.list.edge.loading")
-            for _ in 0..<4 where !loading.exists { lab.app.collectionViews["agentChats.list"].swipeUp(velocity: .fast) }
-            shot(lab, "agentchats-edge-loading", when: loading, timeout: 3)
-        } else {
-            missing.append("agentchats-edge-loading")
+        // Sections: a grouped list beside the same Settings page as a SwiftUI Form (the system's
+        // look), a grouped row's swipe open, and the lab's rows in sections under a header.
+        for (state, which) in [("grouped-paged", "paged"), ("grouped-form", "form")] {
+            lab = open("grouped:\(which)")
+            shot(lab, state, when: any(lab.app, "grouped.row.scan"))
+            if which == "paged", any(lab.app, "grouped.row.mac-1").exists {
+                any(lab.app, "grouped.row.mac-1").swipeLeft()
+                shot(lab, "grouped-swipe-open", when: lab.app.buttons["Remove"], timeout: 3)
+            }
+            lab.app.terminate()
         }
-        lab.app.terminate()
-        lab = open("agentchats:edgefail")
-        if any(lab.app, "agentChats.row.chat-0").waitForExistence(timeout: 10) {
-            let failed = any(lab.app, "agentChats.list.edge.failed")
-            for _ in 0..<12 where !failed.exists { lab.app.collectionViews["agentChats.list"].swipeUp(velocity: .fast) }
-            shot(lab, "agentchats-edge-failed", when: failed)
-        } else {
-            missing.append("agentchats-edge-failed")
+        for direction in ["down", "up"] {
+            lab = open("\(direction):normal", ["-cmux-mobile-paged-lab-sections"])
+            // `.up` opens at its newest rows, far from the tiles above its oldest section: a section header shows it.
+            let sections = direction == "down" ? any(lab.app, "lab.tiles")
+                : lab.app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "lab.list.header.")).firstMatch
+            shot(lab, "sections-\(direction)", when: sections)
+            lab.app.terminate()
         }
-        lab.app.terminate()
-        lab = open("agentchats:empty")
-        shot(lab, "agentchats-empty", when: any(lab.app, "agentChats.list.empty"))
+        lab = open("grouped:paged", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+        shot(lab, "grouped-ax-xl", when: any(lab.app, "grouped.row.scan"))
         lab.app.terminate()
 
         lab.record("gallery-\(look)", #"{"look":"\#(look)","missing":[\#(missing.map { "\"\($0)\"" }.joined(separator: ","))]}"#)

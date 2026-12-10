@@ -14,6 +14,43 @@ fleet_cache_setting=(
     # receipt turns those remarks into cacheable-task and hit counters.
     COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
 )
+# The project mapping above covers each package's own directory, its
+# intermediates and the products, nothing else. Everything else a compile job
+# reads keeps its absolute path in the cache key, so a build at another
+# checkout or DerivedData path (another runner slot, a moved worker) missed:
+# - The checkout root: a package built as a dependency reads the checkout
+#   outside its own directory (the root package's .swiftpm/xcode working
+#   directory, sibling path packages, package checkouts under the repo). With
+#   Xcode 27.2, CmuxHomeCore from a moved checkout replayed 158 jobs and
+#   recompiled 27; with the root mapped it replayed 88 of 88 (6.7 s against a
+#   32.0 s fill).
+# - The DerivedData root: the explicit module builds and the module cache live
+#   in it outside any project's intermediates. With only the checkout mapped, a
+#   moved CmuxNextFavicons build (about 600 compile jobs) still recompiled 99
+#   jobs and took 255 s against a 176 s fill; with the DerivedData root mapped
+#   too it replayed 573 of 573 in 54 s. A caller whose DerivedData is outside
+#   the checkout passes it as CMUX_FLEET_CAS_DERIVED_DATA; an in-checkout one is
+#   covered by the root.
+# Mapped through the supported *_OTHER_PREFIX_MAPPINGS settings; the more
+# specific maps (/^src, /^derived, /^built) still win inside these roots. A
+# path with whitespace is skipped: Xcode splits these list settings on spaces.
+fleet_cache_repo_root="${CMUX_FLEET_CAS_REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+fleet_cache_prefix_maps=()
+fleet_cache_map_root() { # PATH TARGET: map PATH (absolute, no whitespace, no trailing slash) to TARGET
+  local path="${1%/}"
+  case "$path" in
+    *[[:space:]]*) ;;
+    /?*) fleet_cache_prefix_maps+=("$path=$2") ;;
+  esac
+}
+fleet_cache_map_root "$fleet_cache_repo_root" /^repo
+fleet_cache_map_root "${CMUX_FLEET_CAS_DERIVED_DATA:-}" /^dd
+if [ "${#fleet_cache_prefix_maps[@]}" -gt 0 ]; then
+  fleet_cache_setting+=(
+    "SWIFT_OTHER_PREFIX_MAPPINGS=${fleet_cache_prefix_maps[*]}"
+    "CLANG_OTHER_PREFIX_MAPPINGS=${fleet_cache_prefix_maps[*]}"
+  )
+fi
 # Keep mapping and diagnostics when caching is disabled, as admission did.
 # CMUX_CI_FLEET_CACHE_OFF=1 is a build's one retry after it failed on the fleet
 # cache (lib/fleet-cache-fallback.sh): the same settings on the local cache.
@@ -32,7 +69,7 @@ if [ "${CMUX_CI_DISABLE_COMPILATION_CACHE:-}" != 1 ] && [ "${CMUX_CI_FLEET_CACHE
         COMPILATION_CACHE_REMOTE_SERVICE_PATH=/*) fleet_remote_ok=1 ;;
         COMPILATION_CACHE_CAS_PATH=/*) ;;
       esac
-    done <<< "$fleet_settings"
+    done < <(printf '%s\n' "$fleet_settings")
     if [ "$fleet_plugin_ok" -eq 1 ] && [ "$fleet_remote_ok" -eq 1 ]; then
       fleet_cache_setting+=("COMPILATION_CACHE_CAS_PATH=$fleet_cas_root/cas")
       while IFS= read -r setting; do
@@ -41,7 +78,7 @@ if [ "${CMUX_CI_DISABLE_COMPILATION_CACHE:-}" != 1 ] && [ "${CMUX_CI_FLEET_CACHE
             fleet_cache_setting+=("$setting")
             ;;
         esac
-      done <<< "$fleet_settings"
+      done < <(printf '%s\n' "$fleet_settings")
     fi
   fi
 fi

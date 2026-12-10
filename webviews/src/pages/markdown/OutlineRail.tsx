@@ -1,8 +1,19 @@
-// The heading outline rail: one short dash per heading at the left of the document, shorter and
-// further in for deeper levels, the reader's current section highlighted. Pointing at the rail
-// (or a click, or Return on it) opens the table of contents beside it, the headings by name; a
-// heading there scrolls to its section. A file with fewer than two headings shows no rail.
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+// The heading outline rail: one short dash per heading overlaid on the left margin, flush-left and
+// shorter for deeper levels, dash 1 aligned with the opening H1, the current section brighter.
+// Pointing at the rail (or a click, or Return on it) opens the table of contents over it, the
+// headings by name; a heading there scrolls to its section. A file with fewer than two headings
+// shows no rail. The contents stay mounted while closed (inert, hidden), so opening and closing
+// both animate (styles.css). A long outline stays within a set height: the rail and the list
+// scroll to keep the current heading in sight, and an edge with more headings beyond it fades out.
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { focusRoute } from "../../ui/focusRoute";
 import type { Strings } from "../shared/i18n";
 import type { Outline } from "./outline";
@@ -11,12 +22,53 @@ import { L } from "./strings";
 /** How the panel is open: by pointing (closes when the pointer leaves) or pinned by a click. */
 type OpenState = "hover" | "pinned" | null;
 
+/** Marks the edges of a scrolling box that have more beyond them (`data-more-above`, `data-more-below`), which styles.css fades. */
+function markEdges(box: HTMLElement | null): void {
+  if (!box) return;
+  box.toggleAttribute("data-more-above", box.scrollTop > 0);
+  box.toggleAttribute("data-more-below", box.scrollTop + box.clientHeight < box.scrollHeight - 1);
+}
+
+/** Scrolls a box so its child at `index` sits in the middle, as far as the box can scroll. */
+function centerChild(box: HTMLElement | null, index: number): void {
+  const child = box?.children[index] as HTMLElement | undefined;
+  if (!box || !child) return;
+  if (box.scrollHeight > box.clientHeight)
+    box.scrollTop = child.offsetTop - (box.clientHeight - child.offsetHeight) / 2;
+  markEdges(box);
+}
+
 export function OutlineRail({ outline, strings }: { outline: Outline; strings: Strings }) {
   const { headings, active } = useSyncExternalStore(outline.subscribe, outline.getState);
-  const [open, setOpen] = useState<OpenState>(null);
+  // `from` is how the contents were open before they closed: a docked sidebar closes at once,
+  // a floating card plays its exit.
+  const [state, setState] = useState<{ open: OpenState; from: OpenState }>({ open: null, from: null });
+  const open = state.open;
+  const setOpen = (next: OpenState | ((open: OpenState) => OpenState)) =>
+    setState((previous) => {
+      const value = typeof next === "function" ? next(previous.open) : next;
+      return { open: value, from: value ?? previous.open ?? previous.from };
+    });
   const rail = useRef<HTMLButtonElement | null>(null);
+  const list = useRef<HTMLOListElement | null>(null);
+  // Opened by Return or Space on the rail: the card covers the rail, so the focus moves to the current heading.
+  const [focusList, setFocusList] = useState(false);
   const show = headings.length >= 2;
+  // Above the first heading the reader is in the first section: its dash and row are the current ones.
+  const current = Math.max(active, 0);
   useEffect(() => (show ? outline.attach() : undefined), [outline, show]);
+  // The rail follows the reader; the list shows the current heading each time it opens.
+  useLayoutEffect(() => centerChild(rail.current, current), [current, headings]);
+  useLayoutEffect(() => {
+    if (open) centerChild(list.current, current);
+  }, [open, current, headings]);
+  useEffect(() => {
+    if (!focusList || open !== "pinned") return;
+    setFocusList(false);
+    const target =
+      list.current?.querySelector<HTMLElement>("[aria-current]") ?? list.current?.querySelector<HTMLElement>("button");
+    focusRoute(target ?? null, "person", "Return on the outline rail opened the contents");
+  }, [focusList, open]);
   if (!show) return null;
   const top = Math.min(...headings.map((heading) => heading.level));
   const label = strings.t(L.outlineLabel);
@@ -24,18 +76,24 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
     setOpen(null);
     if (focusRail) focusRoute(rail.current, "person", "Escape closed the outline contents");
   };
+  /** A click on the dashes pins or unpins the contents; from the keyboard (no pointer, `detail` 0) it also moves the focus in. */
+  const toggle = (event: MouseEvent) => {
+    if (event.detail === 0 && open !== "pinned") setFocusList(true);
+    setOpen((value) => (value === "pinned" ? null : "pinned"));
+  };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || !open) return;
     event.stopPropagation();
     close(true);
   };
   return (
-    <div className="md-outline-host">
+    <div className="md-outline-host" data-open={open ?? undefined}>
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape closes the contents from any of its buttons, and leaving the outline closes a hover-opened panel. */}
       <nav
         className="md-outline"
         aria-label={label}
         data-open={open ?? undefined}
+        data-from={state.from ?? undefined}
         onPointerLeave={() => setOpen((state) => (state === "hover" ? null : state))}
         onKeyDown={onKeyDown}
       >
@@ -46,27 +104,34 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
           aria-label={strings.t(L.outlineShow)}
           aria-expanded={open !== null}
           onPointerEnter={() => setOpen((state) => state ?? "hover")}
-          onClick={() => setOpen((state) => (state === "pinned" ? null : "pinned"))}
+          onClick={(event) => toggle(event)}
         >
           {headings.map((heading, index) => (
             <span
               key={`${heading.pos}:${heading.slug}`}
               className="md-outline-dash"
               data-depth={Math.min(heading.level - top, 3)}
-              data-active={index === active || undefined}
+              data-active={index === current || undefined}
             />
           ))}
         </button>
-        {open ? (
-          <ol className="md-outline-panel">
+        <div className="md-outline-panel" inert={!open} aria-hidden={!open || undefined}>
+          <ol className="md-outline-list" ref={list} onScroll={(event) => markEdges(event.currentTarget)}>
             {headings.map((heading, index) => (
               <li key={`${heading.pos}:${heading.slug}`}>
                 <button
                   type="button"
                   className="md-outline-item"
                   data-depth={Math.min(heading.level - top, 3)}
-                  aria-current={index === active ? "location" : undefined}
-                  onClick={() => {
+                  aria-current={index === current ? "location" : undefined}
+                  onClick={(event) => {
+                    // The hover card covers the dashes: a pointer click over the left strip before the heading label still pins, as on the rail.
+                    const railRect = rail.current?.getBoundingClientRect();
+                    const edge = railRect ? Math.min(railRect.right, railRect.left + 14) : 0;
+                    if (open === "hover" && event.detail > 0 && event.clientX < edge) {
+                      toggle(event);
+                      return;
+                    }
                     outline.go(heading.slug);
                     close(false);
                   }}
@@ -76,7 +141,7 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
               </li>
             ))}
           </ol>
-        ) : null}
+        </div>
       </nav>
     </div>
   );

@@ -19,7 +19,7 @@
 //!   into one chat while others stream) and `_acpmux/sessions` (`ls_ms`), and reads the daemon's
 //!   RSS and its zombie children. A `window` line per `PUBLISHED_BENCH_SOAK_WINDOW_SECS` (default
 //!   the duration / 8, at most an hour) shows drift; the end line has the whole run.
-//!   No soak: the run ticks the session's time forward (Leo, 2026-11-10: "And I fucking hate
+//!   No soak: the run ticks the session's time forward (Leo, 2026-11-10: "And I hate
 //!   soaks, by the way."). A paced calibration (`PUBLISHED_BENCH_SOAK_CALIBRATE_SECS`, default
 //!   30) measures the turns a second of the paced session ends, then the chats run back to back
 //!   and every probe, window and the end come at the turn counts the paced session reaches at

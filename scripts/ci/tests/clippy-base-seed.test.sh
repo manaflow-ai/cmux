@@ -15,6 +15,18 @@ cat > "$work/repo/scripts/ci/r2-cache.sh" <<F
 #!/usr/bin/env bash
 echo "r2 \$*" >> "$log"
 [[ -n "\${FAKE_R2_FAIL:-}" ]] && exit 1
+if [[ -n "\${FAKE_R2_RENDEZVOUS:-}" ]]; then
+  case "\$3" in
+    *seed-deps*)
+      for _ in {1..100}; do
+        [[ -e "$work/overlay-started" ]] && break
+        sleep 0.02
+      done
+      [[ -e "$work/overlay-started" ]] || exit 1
+      ;;
+    *seed-ws*) touch "$work/overlay-started" ;;
+  esac
+fi
 # A hit leaves files in the destination (restore applies the workspace delta only from a non-empty overlay).
 [[ "\$1" == restore ]] && mkdir -p "\$2" && echo hit > "\$2/restored"
 exit 0
@@ -22,14 +34,21 @@ F
 cat > "$work/repo/scripts/ci/cargo-target-delta.sh" <<F
 #!/usr/bin/env bash
 echo "delta \$*" >> "$log"
+if [[ -f "\$2/restored" && -f "\$3/restored" ]]; then echo "both archives ready" >> "$log"; fi
 exit 0
 F
 run() { CARGO_HOME="$work/fleet-cargo" CMUX_CLIPPY_SEED_CARGO_HOME="$work/fleet-cargo" bash "$work/repo/scripts/ci/clippy-base-seed.sh" restore "$@"; }
 
-: > "$log"; run "$work/cold" >/dev/null 2>&1
+: > "$log"; run "$work/cold" >/dev/null 2>"$work/cold.err"
 check "cold target restores the deps entry, the ws delta, then applies" \
   '[[ "$(grep -c "^r2 restore" "$log")" == 2 && "$(grep -c "^delta apply" "$log")" == 1 ]]'
+check "restore's exit prints no shell error (its EXIT trap outlived the function's locals)" \
+  '! grep -q "unbound variable" "$work/cold.err"'
 check "the deps key carries the 16-hex input hash" 'grep -Eq "seed-deps-v2-[0-9a-f]{16} " "$log"'
+
+: > "$log"; FAKE_R2_RENDEZVOUS=1 run "$work/parallel" >/dev/null 2>&1
+check "the workspace restore starts during the dependency restore and both finish before apply" \
+  'grep -qx "both archives ready" "$log"'
 
 # The overlay goes beside the target ($work/beside/.clippy-seed-ws.*), $TMPDIR its fallback.
 mkdir -p "$work/tmp" "$work/beside"; : > "$log"; TMPDIR="$work/tmp" run "$work/beside/cold-tmp" >/dev/null 2>&1

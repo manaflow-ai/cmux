@@ -41,6 +41,7 @@ import {
   chatContentOverflow,
   SIDE_PANEL,
   sessionInfoTopOffset,
+  nativeSessionInfoTop,
   type PaneRoom,
   paneRoom,
   DISMISS_KEEPERS,
@@ -51,7 +52,6 @@ import {
 import { MemoSessionInfoPanel, MemoSessionInfoSections } from "./SessionInfo";
 import type { ResumeActions } from "../subagents/ResumeControl";
 import { useCountedRender } from "../perfRender";
-import { COMPUTER_USE_PREVIEW_RESERVE, useComputerUsePreview } from "../computerUse/computerUsePreview";
 import { useChangeCounts, type ReadChanges } from "./changeCounts";
 import { usageEntries } from "./usageEntries";
 import { chatPlace } from "../chatMachine";
@@ -76,11 +76,9 @@ const columnSliding = (shell: HTMLElement) => {
 };
 
 /// AppKit's top in page CSS pixels, below the same header or shared tab row as the web panel.
-function nativeTop(shell: HTMLElement | null | undefined, tabRowHeight: number): number {
-  const shellTop = Math.max(0, shell?.getBoundingClientRect().top ?? 0);
-  if (tabRowHeight > 0) return shellTop + tabRowHeight;
+function nativeTop(shell: HTMLElement | null | undefined, tabRowHeight: number, nativeRowTools = false): number {
   const header = shell ? Number.parseFloat(getComputedStyle(shell).getPropertyValue("--acpmux-header-height")) : NaN;
-  return shellTop + (Number.isFinite(header) ? header : 28);
+  return nativeSessionInfoTop(shell?.getBoundingClientRect().top ?? 0, tabRowHeight, header, nativeRowTools);
 }
 
 /// Composer stack height (`.acpmux-dock` in `shell`) while `on`: from its highest child's top to the
@@ -300,8 +298,6 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   const column = useSameValue(chatColumnOf(display, sizing.scale));
   // Slides in from the pane's right edge and out (ui/presence.ts), keeping sections while leaving.
   const presence = usePresence(shown && !native, "right");
-  // The computer use card beside the chat narrows its column (the placement effect's pin follows).
-  const preview = useComputerUsePreview() !== null;
   // Leaving: the column slides back as the panel slides out (sessionInfo.css).
   const leaving = !native && !!presence.leaving;
   const drawn = native ? shown : presence.present;
@@ -363,8 +359,15 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   // (one ResizeObserver on the dock, disconnected otherwise). Its foot animates to it (sessionInfo.css).
   const stopsAboveComposer = overChat && !popover;
   const dockHeight = useDockHeight(shell, drawn && stopsAboveComposer);
-  const tabRowHeight = useTabRow().height;
-  const sessionInfoTop = sessionInfoTopOffset(tabRowHeight);
+  const tabRow = useTabRow();
+  const tabRowHeight = tabRow.height;
+  const sessionInfoTop = sessionInfoTopOffset(tabRowHeight, tabRow.nativeRowTools === true);
+  const [measuredNativeTop, setMeasuredNativeTop] = useState(() =>
+    nativeTop(shell, tabRowHeight, tabRow.nativeRowTools === true),
+  );
+  useLayoutEffect(() => {
+    setMeasuredNativeTop(nativeTop(shell, tabRowHeight, tabRow.nativeRowTools === true));
+  }, [shell, tabRowHeight, tabRow.nativeRowTools, drawn]);
   // The column slides only as the panel enters or leaves (sessionInfo.css data-session-info-sliding);
   // resizes or width-driven stage changes move it at once, in the new-size frame
   // (agent-pane-running-layout.test.ts).
@@ -386,11 +389,9 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
     }
     shell.dataset.sessionInfoChatPlacement = push ? "push" : inline ? "inline" : "overlay";
     // Pushing, the transcript column keeps its whole-pane width every slide frame and only moves left
-    // (pushKeepsColumn, sessionInfo.css). Beside the computer use card (App.tsx data-cu-preview), the column
-    // keeps the card's reserve at its end, so opening rewraps no line.
-    const reserve = shell.querySelector(":scope > .acpmux-main[data-cu-preview]") ? COMPUTER_USE_PREVIEW_RESERVE : 0;
+    // (pushKeepsColumn, sessionInfo.css). The computer use card floats over the chat and keeps no room.
     if (push && paneWidth > 0)
-      shell.style.setProperty(SESSION_INFO_COLUMN, `${transcriptColumn(paneWidth, column, reserve).width}px`);
+      shell.style.setProperty(SESSION_INFO_COLUMN, `${transcriptColumn(paneWidth, column).width}px`);
     else shell.style.removeProperty(SESSION_INFO_COLUMN);
     // Column's leftward move (sessionInfo.css --acpmux-session-info-shift): the room, 0 as the panel leaves.
     // The native panel's room is a flex item.
@@ -407,7 +408,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
     // Push narrows the transcript, not the header: native tabs reserve the pane's trailing tools. Reuse
     // the measured room (excluding an artifact beside the chat).
     if (paneWidth > 0) shell.style.setProperty("--acpmux-header-room", `${paneWidth}px`);
-  }, [shell, drawn, push, paneWidth, column, native, leaving, room, preview, inline]);
+  }, [shell, drawn, push, paneWidth, column, native, leaving, room, inline]);
   // Find in Chat's bar keeps left of the panel (sessionInfoClear, conversation.css .acpmux-find__bar).
   // Separate effect, so a width drag moves only the bar, with no chat layout event per frame.
   useLayoutEffect(() => {
@@ -648,7 +649,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
           key={scope ? `${snapshot.sessionId}:subagent:${scope.agent.id}` : snapshot.sessionId}
           shown={drawn && !gallery}
           width={panelWidth}
-          top={nativeTop(shell, tabRowHeight)}
+          top={measuredNativeTop}
           side={side}
           foot={stopsAboveComposer ? dockHeight : undefined}
           overChat={overChat}

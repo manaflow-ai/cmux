@@ -5,7 +5,7 @@ is webviews/test/power-user-bursts.browser.test.ts).
 
 Leo, 2026-11-22 12:07Z: "you guys also need to be testing flicks of extremely fast input for scrolling and
 resizing/mouse movement and typing/pasting/switching workspaces around. we need to test like power users more often."
-Earlier: "IF IT NEEDS TO SHIFT, IT SHIFTS MOTHERFUCKING GRACEFULLY ... MATHEMATICALLY, ALL OF THESE SHOULD BE
+Earlier: "If it needs to shift, it shifts gracefully ... Mathematically, all of these should be
 FLAGGABLE" and "EVERY POSSIBLE CASE, NO MATTER HOW WILD".
 
 No second engine: it launches through scripts/cmux-next/bench_launch.py, drives and samples the app through
@@ -74,6 +74,7 @@ import sys
 import tempfile
 import threading
 import time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))

@@ -11,12 +11,15 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
     private let icon: NSImage
     private weak var host: (any MenuBarExtraHost)?
     private let floatingPreview: () -> MenuBarExtra.FloatingPreview?
+    /// The menu bar extra's command target: its rows run the same commands as the main item's Computer Use rows.
+    private let commands: MenuBarCommandTarget
     private var item: NSStatusItem?
     private weak var openMenu: NSMenu?
 
-    init(registry: ActionRegistry, icon: NSImage, host: any MenuBarExtraHost,
+    init(registry: ActionRegistry, icon: NSImage, host: any MenuBarExtraHost, commands: MenuBarCommandTarget,
          floatingPreview: @escaping () -> MenuBarExtra.FloatingPreview?) {
         self.registry = registry
+        self.commands = commands
         self.icon = icon
         self.host = host
         self.floatingPreview = floatingPreview
@@ -27,12 +30,12 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
 
     var isShown: Bool { item != nil }
 
-    /// Shows the dedicated Computer Use item while Computer Use is available and has an active session (or is acting),
-    /// and hides it otherwise. Refreshes an open menu in place.
+    /// Shows the dedicated Computer Use item while Computer Use is available and has an active
+    /// (non-stopped) session or is actively acting, and hides it otherwise. Refreshes an open menu in place.
     func sync(active: Bool) {
         guard let host else { return hide() }
-        let sessions = host.menuBarComputerUseSessions
-        let shouldShow = host.menuBarComputerUseAvailable && (active || !sessions.isEmpty)
+        let hasActiveSession = host.menuBarComputerUseSessions.contains { !$0.stopped }
+        let shouldShow = host.menuBarComputerUseAvailable && (active || hasActiveSession)
         if shouldShow {
             show()
             if let menu = openMenu { fill(menu) }
@@ -42,6 +45,8 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
     }
 
     func hide() {
+        openMenu?.cancelTracking()
+        openMenu = nil
         if let item { NSStatusBar.system.removeStatusItem(item) }
         item = nil
     }
@@ -75,8 +80,7 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
             menu.addItem(focusCU)
         }
         let focusCmuxTitle = String(localized: "menuBar.computerUse.focusCmux", defaultValue: "Focus cmux", bundle: .localizedModule)
-        let focusCmux = NSMenuItem(title: focusCmuxTitle, action: #selector(focusCmuxAction(_:)), keyEquivalent: "")
-        focusCmux.target = self
+        let focusCmux = commands.item(.focusCmux, title: focusCmuxTitle)
         focusCmux.image = Self.symbol("macwindow", label: focusCmuxTitle)
         menu.addItem(focusCmux)
 
@@ -94,9 +98,7 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
 
                 if session.stopped {
                     let resumeTitle = String(localized: "menuBar.computerUse.resume", defaultValue: "Resume", bundle: .localizedModule)
-                    let row = NSMenuItem(title: resumeTitle, action: #selector(resumeAction(_:)), keyEquivalent: "")
-                    row.target = self
-                    row.representedObject = session.id
+                    let row = commands.item(.computerUseResume(session.id), title: resumeTitle)
                     row.image = Self.symbol("play.circle", label: resumeTitle)
                     row.indentationLevel = 1
                     menu.addItem(row)
@@ -110,9 +112,7 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
                 }
 
                 let cursorTitle = String(localized: "menuBar.computerUse.showCursor", defaultValue: "Show Cursor", bundle: .localizedModule)
-                let cursorRow = NSMenuItem(title: cursorTitle, action: #selector(showCursorAction(_:)), keyEquivalent: "")
-                cursorRow.target = self
-                cursorRow.representedObject = session.id
+                let cursorRow = commands.item(.computerUseShowCursor(session.id), title: cursorTitle)
                 cursorRow.image = Self.symbol("scope", label: cursorTitle)
                 cursorRow.indentationLevel = 1
                 menu.addItem(cursorRow)
@@ -138,9 +138,7 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
             let previewTitle = shown
                 ? String(localized: "menuBar.computerUse.hidePreview", defaultValue: "Hide Floating Preview", bundle: .localizedModule)
                 : String(localized: "menuBar.computerUse.showPreview", defaultValue: "Show Floating Preview", bundle: .localizedModule)
-            let row = NSMenuItem(title: previewTitle, action: #selector(togglePreviewAction(_:)), keyEquivalent: "")
-            row.target = self
-            row.representedObject = !shown
+            let row = commands.item(.computerUseFloatingPreview(!shown), title: previewTitle)
             row.image = Self.symbol(shown ? "pip.remove" : "pip", label: previewTitle)
             menu.addItem(row)
         }
@@ -148,30 +146,6 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
             activity.image = Self.symbol("cursorarrow.click.2", label: activity.title)
             menu.addItem(activity)
         }
-    }
-
-    /// Focus cmux: brings cmux to the front and reveals the active Computer Use session's calling terminal or chat.
-    @objc private func focusCmuxAction(_ sender: Any?) {
-        WindowActivation.activateApp()
-        _ = registry.perform("showMainWindow", invocation: ActionInvocation(origin: .user))
-        if host?.menuBarComputerUseSessions.isEmpty == false {
-            _ = registry.perform("computerUseFocusCallingTerminal", invocation: ActionInvocation(origin: .user))
-        }
-    }
-
-    @objc private func resumeAction(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        host?.menuBarResumeComputerUse(id)
-    }
-
-    @objc private func showCursorAction(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        host?.menuBarShowComputerUseCursor(id)
-    }
-
-    @objc private func togglePreviewAction(_ sender: NSMenuItem) {
-        guard let shown = sender.representedObject as? Bool else { return }
-        floatingPreview()?.setShown(shown)
     }
 
     private static func sessionLine(_ session: MenuBarMenuState.ComputerUse.Session) -> String {

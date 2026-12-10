@@ -49,6 +49,39 @@ pub(crate) fn restarting_error() -> RpcError {
     )
 }
 
+/// `_acpmux/status`'s list of [`holding_a_restart`]; cmux-host's updater reads it by this name.
+pub(crate) const REQUESTS_IN_FLIGHT: &str = "requestsInFlight";
+/// How long a request in flight holds an update's restart ([`holding_a_restart`]): an agent's
+/// start or a command's read ends well within it; one still running past it is a long one (a
+/// wait, a stream) the client sends again, and it never holds an update for good.
+pub(crate) const HOLDS_A_RESTART_FOR: Duration = Duration::from_secs(60);
+
+/// The methods of the requests in flight that an update's restart would cut now, as
+/// `_acpmux/status` reports them (`requestsInFlight`), so the machine's updater waits for them
+/// before it restarts the daemon. Not a prompt (its turn is the session's, and the next daemon
+/// continues it), not the status read that asks, and none older than [`HOLDS_A_RESTART_FOR`].
+/// A Cloud machine's updater restarted acpmux under an agent's start and under commands run on
+/// the machine, each cut before its answer (cmuxterm-hq findings 2026-12-01, the Cloud journey's
+/// probe-only reds).
+pub(crate) fn holding_a_restart(hub: &Hub) -> Vec<String> {
+    let except = [crate::rpc::method::SESSION_PROMPT, crate::rpc::method::MUX_STATUS];
+    let mut methods: Vec<String> = conns_of(hub)
+        .iter()
+        .flat_map(|conn| conn.in_flight.recent_methods(HOLDS_A_RESTART_FOR, &except))
+        .collect();
+    methods.sort();
+    methods
+}
+
+/// `_acpmux/status`'s answer: the hub's status, its pending update, and [`REQUESTS_IN_FLIGHT`].
+pub(crate) async fn status(hub: &Hub) -> Value {
+    let mut status = crate::update_pending::with(hub.status().await).await;
+    if let Some(fields) = status.as_object_mut() {
+        fields.insert(REQUESTS_IN_FLIGHT.to_owned(), json!(holding_a_restart(hub)));
+    }
+    status
+}
+
 /// What [`drain_in_flight`] did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Drained {

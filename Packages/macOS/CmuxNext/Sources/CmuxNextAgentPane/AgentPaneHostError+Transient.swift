@@ -7,7 +7,7 @@ import Foundation
 nonisolated extension AgentPaneHostError {
     /// Whether the page's own retries can outlast this failure, so the pane shows nothing while it
     /// lasts (`details.reconnecting`; webviews hostRetry.ts `hostErrorShows`). Leo, 2026-10-29:
-    /// "STOP SHOWING FUCKING BULLSHIT ON LOAD". The rule is `HostError::is_transient`. A policy
+    /// "Stop showing nonsense on load". The rule is `HostError::is_transient`. A policy
     /// that cannot answer keeps the page retrying, as an unclassified error does (#45047).
     var isTransient: Bool { Self.handshakeReply(["step": "host_error", "error": policyFacts])?["transient"] as? Bool ?? true }
 

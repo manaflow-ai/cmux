@@ -1,0 +1,411 @@
+/* Cloud options > Environment variables (EnvQuickSection.tsx): native cmux NEXT KEY / VALUE
+   auto-saving popover with fixed 30% / 70% columns (zero layout shift for the trailing × column),
+   directory switcher for nested .env files, top-right Settings link, eye toggle aligned with Key/Value,
+   calm medium-weight heading, and whole-panel scrolling via MenuPopup's shared `.ui-popup-scroll`. */
+
+.ui-popup.ui-menu.acpmux-cloud-options-env-submenu {
+  padding: 0;
+  width: min(clamp(380px, 38vw, 520px), calc(100vw - 32px));
+  block-size: min(clamp(260px, 48vh, 520px), calc(100vh - 32px));
+  overflow: hidden;
+}
+
+/* Keep the outer popup non-scrolling so only the full-bleed rows list scrolls beneath the pinned top chrome. */
+.ui-popup.ui-menu.acpmux-cloud-options-env-submenu > .ui-popup-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.cloud-options-envq {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  box-sizing: border-box;
+  color: var(--ds-color-fg, var(--agent-text));
+}
+
+.cloud-options-envq-top {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 12px 8px;
+}
+
+.cloud-options-envq-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+}
+
+.cloud-options-envq-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cloud-options-envq-head-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.cloud-options-envq-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cloud-options-envq-title {
+  flex: none;
+  font-size: var(--text-control);
+  line-height: var(--text-control--line-height);
+  font-weight: 400;
+  color: var(--ds-color-fg, var(--agent-text));
+}
+
+.cloud-options-envq-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--ds-color-hover, color-mix(in srgb, currentColor 7%, transparent));
+  color: var(--cmux-text-secondary, var(--agent-muted));
+  font-size: var(--text-caption);
+  line-height: 1;
+}
+
+.cloud-options-envq-scope-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  opacity: 0.85;
+}
+
+.cloud-options-envq-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-options-envq-settings,
+.cloud-options-envq-eye {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--cmux-button-radius, var(--ds-radius-control, 6px));
+  color: var(--cmux-text-secondary, var(--agent-muted));
+}
+
+.cloud-options-envq-settings:hover:not(:disabled),
+.cloud-options-envq-eye:hover:not(:disabled),
+.cloud-options-envq-eye[aria-pressed="true"] {
+  color: var(--ds-color-fg, var(--agent-text));
+}
+
+/* Single-row horizontally scrollable underline directory tab strip (matching controls.css `.ui-tabs-list[data-variant="underline"]`)
+   for root (`/`) and nested `.env` directories (`apps/web`, `packages/api`). Never wraps onto 2 rows. */
+.cloud-options-envq-dir-rail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  box-shadow: inset 0 calc(-1 * var(--cmux-hairline, 1px)) 0
+    var(--ds-color-separator, var(--ui-line, color-mix(in srgb, currentColor 10%, transparent)));
+}
+
+.cloud-options-envq-dir-tabs {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.cloud-options-envq-dir-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.cloud-options-envq-dir-tab-wrap {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--grid-half-step);
+  height: 28px;
+  color: var(--cmux-text-secondary, var(--agent-muted));
+  transition:
+    color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out),
+    box-shadow var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
+}
+
+.cloud-options-envq-dir-tab-wrap:hover {
+  color: var(--ds-color-fg, var(--agent-text));
+}
+
+.cloud-options-envq-dir-tab-wrap[data-active] {
+  color: var(--ds-color-fg, var(--agent-text));
+  box-shadow: inset 0 -2px 0 var(--ds-color-fg, var(--agent-text));
+}
+
+.cloud-options-envq-dir-tab,
+.cloud-options-envq-dir-close,
+.cloud-options-envq-dir-add {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  white-space: nowrap;
+}
+
+.cloud-options-envq-dir-tab {
+  gap: 4px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.cloud-options-envq-dir-tab-label {
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cloud-options-envq-dir-tab svg {
+  flex: none;
+  opacity: 0.72;
+}
+
+.cloud-options-envq-dir-tab-wrap[data-active] .cloud-options-envq-dir-tab svg {
+  opacity: 0.95;
+}
+
+.cloud-options-envq-dir-close {
+  width: 16px;
+  opacity: 0.45;
+}
+
+.cloud-options-envq-dir-close:hover {
+  opacity: 1;
+}
+
+.cloud-options-envq-dir-add {
+  gap: 4px;
+  min-width: 22px;
+  color: var(--cmux-text-secondary, var(--agent-muted));
+  font-size: var(--text-caption);
+  line-height: 1;
+  transition: color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
+}
+
+.cloud-options-envq-dir-add:hover {
+  color: var(--ds-color-fg, var(--agent-text));
+}
+
+.cloud-options-envq-dir-input.ui-input {
+  flex: none;
+  width: 120px;
+  height: 20px;
+  margin-bottom: var(--grid-half-step);
+  padding-inline: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ds-color-fg, currentColor) 8%, transparent);
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 1px)
+    var(--ds-color-muted, color-mix(in srgb, var(--ds-color-fg, currentColor) 24%, transparent));
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-detail);
+  line-height: 1;
+}
+
+/* Fixed 40% Key / 60% Value + permanent 24px trailing action column so adding/removing rows never shifts layout. */
+.cloud-options-envq-cols,
+.cloud-options-envq-row {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 6fr) 24px;
+  align-items: center;
+  gap: 8px;
+}
+
+.cloud-options-envq-cols {
+  margin-bottom: -4px;
+  color: var(--cmux-text-secondary, var(--agent-muted));
+  font-size: var(--text-detail);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+}
+
+.cloud-options-envq-cols > span {
+  padding-inline-start: var(--grid-half-step);
+}
+
+.cloud-options-envq-rows {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  margin: 0;
+  padding: var(--grid-half-step) 12px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  list-style: none;
+}
+
+/* Fade only the bottom edge when more rows sit below so row 1's input borders stay crisp at the top. */
+.cloud-options-envq-rows.ui-scroll-edge-fade[data-fade-top] {
+  --ui-scroll-fade-top: 0px;
+}
+
+/* Reserve exact row height during initial load so the footer never jumps vertically. */
+.cloud-options-envq-skeleton {
+  height: 28px;
+  border-radius: var(--cmux-input-radius, var(--ds-radius-md, 8px));
+  background: var(--ds-color-hover, color-mix(in srgb, currentColor 6%, transparent));
+}
+
+/* Native cmux NEXT borderless-at-rest filled fields: clean omnibar-rounded surface, subtle edge on hover/focus. */
+.cloud-options-envq-input.ui-input {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding-inline: 8px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: var(--cmux-input-radius, var(--ds-radius-md, 8px));
+  background: var(--ds-color-hover, color-mix(in srgb, currentColor 6%, transparent));
+  box-shadow: none;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-caption);
+  line-height: 1.3;
+  transition:
+    background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out),
+    box-shadow var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out),
+    color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
+}
+
+.cloud-options-envq-input-key.ui-input {
+  font-weight: 600;
+  color: var(--ds-color-fg, var(--agent-text));
+}
+
+.cloud-options-envq-input-value.ui-input[type="password"] {
+  color: var(--cmux-text-secondary, var(--agent-muted));
+}
+
+.cloud-options-envq-input-value.ui-input[type="password"]:focus,
+.cloud-options-envq-input-value.ui-input[type="text"] {
+  color: var(--ds-color-fg, var(--agent-text));
+}
+
+/* Slightly quieter surface on the trailing blank add row to separate saved rows from the add slot. */
+.cloud-options-envq-row[data-envq-blank] .cloud-options-envq-input.ui-input {
+  background: color-mix(in srgb, var(--ds-color-fg, currentColor) 4%, transparent);
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 1px) color-mix(in srgb, var(--ds-color-fg, currentColor) 7%, transparent);
+}
+
+.cloud-options-envq-input.ui-input:hover:not(:disabled, :read-only) {
+  background: color-mix(in srgb, var(--ds-color-fg, currentColor) 8%, transparent);
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 1px) color-mix(in srgb, var(--ds-color-fg, currentColor) 12%, transparent);
+}
+
+.cloud-options-envq-input.ui-input:focus {
+  background: color-mix(in srgb, var(--ds-color-fg, currentColor) 9%, transparent);
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 1px)
+    var(--ds-color-muted, color-mix(in srgb, var(--ds-color-fg, currentColor) 28%, transparent));
+}
+
+/* Quiet × buttons at rest so multi-row lists stay calm; brighten on row hover/focus with zero layout shift. */
+.cloud-options-envq-action,
+.cloud-options-envq-spacer {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--cmux-button-radius, var(--ds-radius-control, 6px));
+  color: var(--cmux-text-secondary, var(--agent-muted));
+}
+
+.cloud-options-envq-action {
+  opacity: 0.32;
+  transition:
+    opacity var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out),
+    color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out),
+    background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
+}
+
+.cloud-options-envq-add-row {
+  opacity: 0.65;
+}
+
+.cloud-options-envq-row:hover .cloud-options-envq-action,
+.cloud-options-envq-row:focus-within .cloud-options-envq-action,
+.cloud-options-envq-action:hover,
+.cloud-options-envq-action:focus-visible {
+  opacity: 1;
+}
+
+.cloud-options-envq-action:hover:not(:disabled) {
+  color: var(--ds-color-fg, var(--agent-text));
+}
+
+.cloud-options-envq-status {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+  padding: 0 12px 8px;
+}
+
+.cloud-options-envq-note {
+  margin: 0;
+  color: var(--cmux-text-secondary, var(--agent-muted));
+  font-size: var(--text-detail);
+  line-height: 1.3;
+}
+
+.cloud-options-envq-note[data-tone="error"] {
+  color: var(--ds-color-danger, var(--agent-danger));
+}
+
+.cloud-options-envq-vault-note {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  color: var(--cmux-text-secondary, var(--agent-muted));
+  font-size: var(--text-detail);
+  line-height: 1.35;
+  opacity: 0.78;
+}
+
+.cloud-options-envq-vault-note svg {
+  flex: none;
+  opacity: 0.85;
+}

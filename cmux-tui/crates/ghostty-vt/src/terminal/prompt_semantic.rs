@@ -12,6 +12,16 @@ pub(super) enum PromptSemantic {
     Output,
 }
 
+/// The OSC 133 phases of both screens of one terminal
+/// ([`Terminal::prompt_phases`]), for a terminal rebuilt from its replay
+/// ([`Terminal::carry_prompt_phases`]): the replay carries no marks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PromptPhases {
+    primary: PromptSemantic,
+    alternate: PromptSemantic,
+    restored: bool,
+}
+
 #[derive(Default)]
 pub(super) struct PromptSemanticTracker {
     pub(super) state: PromptTrackState,
@@ -21,6 +31,10 @@ pub(super) struct PromptSemanticTracker {
     pub(super) screen_modes: [bool; 3],
     pub(super) saved_screen_modes: [bool; 3],
     pub(super) revision: u64,
+    /// The primary phase came from [`Self::restore_primary`] or a carry, not
+    /// from a mark this parser read: what was typed after it has no input
+    /// cells, so the prompt may hold text no mark shows.
+    pub(super) restored: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -304,6 +318,36 @@ impl PromptSemanticTracker {
         self.revision
     }
 
+    /// Set the primary screen's phase without a mark (a terminal rebuilt
+    /// from a replay, which carries none).
+    pub(super) fn restore_primary(&mut self, semantic: PromptSemantic) {
+        self.primary = semantic;
+        self.restored = true;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Both screens' phases, not the parse state: the bytes after a replay
+    /// start at ground.
+    pub(super) fn phases(&self) -> PromptPhases {
+        PromptPhases { primary: self.primary, alternate: self.alternate, restored: self.restored }
+    }
+
+    /// Take `phases` (of a terminal this one replaces with a replay).
+    pub(super) fn carry_phases(&mut self, phases: PromptPhases) {
+        self.primary = phases.primary;
+        self.alternate = phases.alternate;
+        // A replay holds no input marks either: what was typed at the prompt
+        // before it reads as unmarked text after it.
+        self.restored = phases.restored
+            || matches!(
+                phases.primary,
+                PromptSemantic::Prompt
+                    | PromptSemantic::Input
+                    | PromptSemantic::InputUntilEndOfLine
+            );
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     pub(super) fn current_mut(&mut self) -> &mut PromptSemantic {
         if self.alternate_active { &mut self.alternate } else { &mut self.primary }
     }
@@ -323,7 +367,53 @@ impl PromptSemanticTracker {
             b'C' | b'D' => PromptSemantic::Output,
             _ => return,
         };
+        if !self.alternate_active {
+            self.restored = false;
+        }
         *self.current_mut() = semantic;
         self.revision = self.revision.wrapping_add(1);
+    }
+}
+
+/// The OSC 133 phase of a terminal rebuilt from a replay (docs/program-resume.md).
+impl Terminal {
+    /// Restore the primary screen's OSC 133 phase that a replay cannot carry:
+    /// `at_prompt` true is a prompt (as `A`), false a running command (as
+    /// `C`). For a terminal rebuilt from another parser's replay that also
+    /// handed over its shell state (the terminal host's snapshot); the next
+    /// mark in its output replaces it.
+    pub fn restore_prompt_phase(&mut self, at_prompt: bool) {
+        self.prompt_semantic.restore_primary(if at_prompt {
+            PromptSemantic::Prompt
+        } else {
+            PromptSemantic::Output
+        });
+    }
+
+    /// Take the OSC 133 phases of `previous`, the terminal this one replaces
+    /// with a replay of the same stream (a host's answer to a resize): the
+    /// replay carries no marks, so without this the prompt the shell sits at
+    /// would read as unmarked until its next mark.
+    pub fn carry_prompt_phase_from(&mut self, previous: &Terminal) {
+        self.carry_prompt_phases(previous.prompt_phases());
+    }
+
+    /// The OSC 133 phases of both screens, for [`Self::carry_prompt_phases`]
+    /// on a terminal rebuilt later from this one's replay (a parked mirror).
+    pub fn prompt_phases(&self) -> PromptPhases {
+        self.prompt_semantic.phases()
+    }
+
+    /// Take `phases`, read off the terminal whose replay rebuilt this one.
+    pub fn carry_prompt_phases(&mut self, phases: PromptPhases) {
+        self.prompt_semantic.carry_phases(phases);
+    }
+
+    /// Whether the primary screen's OSC 133 phase was restored or carried
+    /// ([`Self::restore_prompt_phase`], [`Self::carry_prompt_phase_from`])
+    /// and no mark has come since: text on the prompt then has no input
+    /// marks, so [`Self::latest_input_text`] cannot see it.
+    pub fn prompt_phase_is_restored(&self) -> bool {
+        self.prompt_semantic.restored
     }
 }

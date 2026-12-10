@@ -75,8 +75,8 @@ blocked() { echo "ISO-VERDICT BLOCKED: $1"; exit 4; }
 [[ "$(uname)" == Darwin ]] || blocked "not a Mac"
 [[ -x "$CUA" ]] || blocked "no CuaDriver.app"
 perms=$("$CUA" permissions status 2>&1)
-grep -q "Accessibility:.*granted" <<<"$perms" && grep -q "Screen Recording:.*granted" <<<"$perms" ||
-  blocked "CuaDriver lacks its grants here: $(tr '\n' ' ' <<<"$perms")"
+grep -q "Accessibility:.*granted" < <(printf '%s\n' "$perms") && grep -q "Screen Recording:.*granted" < <(printf '%s\n' "$perms") ||
+  blocked "CuaDriver lacks its grants here: $(tr '\n' ' ' < <(printf '%s\n' "$perms"))"
 users=()
 for (( k = 1; k <= n; k++ )); do
   u=$(printf '%s%02d' "$PREFIX" "$k")
@@ -258,7 +258,7 @@ if [[ "$sim" == 1 ]]; then
   sim_set="$work/simset"; mkdir -p "$sim_set"
   (
     t0=$(date +%s)
-    read -r rt dt <<<"$(xcrun simctl list -j runtimes devicetypes | python3 -I "$root/scripts/ci/ios_sim_runtime.py" 2>/dev/null)"
+    read -r rt dt < <(printf '%s\n' "$(xcrun simctl list -j runtimes devicetypes | python3 -I "$root/scripts/ci/ios_sim_runtime.py" 2>/dev/null)")
     [[ -n "$rt" && -n "$dt" ]] || { echo "sim: no runtime"; exit 1; }
     udid=$(xcrun simctl --set "$sim_set" create gupiso-sim "$dt" "$rt") || { echo "sim: create failed"; exit 1; }
     echo "udid $udid"
@@ -365,8 +365,8 @@ for (( k = 0; k < n; k++ )); do
   check "job$k-no-peer-defaults" "$([[ "$peer" == "[]" ]] && echo 1 || echo 0)" "readable peer preference files: ${peer:-unread}"
   seen=$(plutil -extract keychain_seen json -o - "$st" 2>/dev/null)
   own_only=1
-  for (( j = 0; j < n; j++ )); do (( j == k )) && continue; grep -q "${tokens[$j]}" <<<"$seen" && own_only=0; done
-  grep -q "$tok" <<<"$seen" || own_only=0
+  for (( j = 0; j < n; j++ )); do (( j == k )) && continue; grep -q "${tokens[$j]}" < <(printf '%s\n' "$seen") && own_only=0; done
+  grep -q "$tok" < <(printf '%s\n' "$seen") || own_only=0
   check "job$k-keychain-own-only" "$own_only" "items seen: $seen"
   check "job$k-named-pasteboard" "$([[ "$(field "$st" named_pb)" == "$tok" ]] && echo 1 || echo 0)" "$(field "$st" named_pb)"
   check "job$k-general-pasteboard-clean" "$([[ "$(field "$st" general_pb_has_token)" == false ]] && echo 1 || echo 0)" "no job token on the general pasteboard"
@@ -389,7 +389,7 @@ done
 check "general-pasteboard-untouched" "$([[ "$pb_before" == "$pb_after" ]] && echo 1 || echo 0)" "change count $pb_before -> $pb_after"
 console_defaults=$(/usr/bin/defaults read "$SVC" 2>/dev/null)
 console_kc=$(/usr/bin/security find-generic-password -s "$SVC" 2>&1 | head -1)
-leak=0; for t in "${tokens[@]}"; do grep -q "$t" <<<"$console_defaults$console_kc" && leak=1; done
+leak=0; for t in "${tokens[@]}"; do grep -q "$t" < <(printf '%s\n' "$console_defaults$console_kc") && leak=1; done
 check "console-user-untouched" "$(( 1 - leak ))" "console defaults: ${console_defaults:-none}; keychain: $console_kc"
 if [[ "$sim" == 1 ]]; then
   cat "$sim_log" | sed 's/^/ISO-SIM /'

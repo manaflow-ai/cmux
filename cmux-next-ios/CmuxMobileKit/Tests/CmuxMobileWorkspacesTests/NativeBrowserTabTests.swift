@@ -100,11 +100,10 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
 @MainActor @Suite(.serialized) struct NativeBrowserTabTests {
     let tab = "t-docs"
 
-    func defaults() -> UserDefaults {
-        let name = "native-browser-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
-        return defaults
+    /// A database of its own, as the app's is, each change written at once.
+    func file() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "native-browser-\(UUID().uuidString)", directoryHint: .isDirectory)
+            .appending(path: "tabs.sqlite")
     }
 
     func until(_ check: () -> Bool) async {
@@ -118,7 +117,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         let directory = StreamedBrowserDirectory()
         let mac = MacBrowser()
         directory.opener = { mac }
-        let source = everyPane(WorkspaceTabsSource(store: store, workspaceID: "ws-cmux", native: native, streamed: directory))
+        let source = WorkspaceTabsSource(store: store, workspaceID: "ws-cmux", native: native, streamed: directory)
         let docs = try #require(source.workspace?.tabs.first { $0.id == tab })
         let mirror = try #require(source.browser(docs) as? StreamedBrowserModel)
         mirror.setVisible(true)
@@ -140,231 +139,8 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         source.browser(try #require(source.workspace?.tabs.first { $0.id == tab }))
     }
 
-    @Test func ordinaryCookiesSurviveAnIsolatedPrivatePageAndTheReturn() async throws {
-        let native = NativeBrowserTabs(defaults: defaults())
-        let forwarder = LocalhostForwarder(openHost: { _, _, _ in
-            throw LinkError(code: "unused", message: "No page request in this store test")
-        })
-        native.forwarder = forwarder
-        native.macForwardsPrivateHost = { _ in true }
-        defer { forwarder.retain(proxies: []) }
-        let model = native.open(tab: "cookies", macID: "mac-a", at: nil)
-        let ordinary = model.webView
-        let shared = ordinary.configuration.websiteDataStore
-        #expect(shared === WKWebsiteDataStore.default())
-        let cookie = try #require(HTTPCookie(properties: [
-            .domain: "cookie-test.example", .path: "/", .name: "rfd0089-\(UUID().uuidString)", .value: "signed-in"
-        ]))
-        await shared.httpCookieStore.setCookie(cookie)
-        let peer = native.open(tab: "peer", macID: "mac-a", at: nil)
-        let peerCookies = await peer.webView.configuration.websiteDataStore.httpCookieStore.allCookies()
-        #expect(peerCookies.contains { $0.name == cookie.name && $0.value == "signed-in" })
-
-        let target = try #require(URL(string: "http://studio.local:8080"))
-        #expect(await model.preparePrivateHostRoute(target))
-        let privateView = model.webView
-        let isolated = privateView.configuration.websiteDataStore
-        #expect(privateView !== ordinary)
-        #expect(isolated !== shared)
-        #expect(isolated.proxyConfigurations.count == 1)
-        let otherPort = try #require(URL(string: "http://studio.local:8081"))
-        #expect(await model.preparePrivateHostRoute(otherPort))
-        #expect(isolated.proxyConfigurations.count == 1, "one host uses one endpoint across allowed ports")
-        #expect(model.hasPrivateRoute(target) && model.hasPrivateRoute(otherPort))
-        #expect(shared.proxyConfigurations.isEmpty)
-        let privateCookies = await isolated.httpCookieStore.allCookies()
-        #expect(!privateCookies.contains { $0.name == cookie.name })
-
-        model.load(URL(string: "about:blank")!)
-        #expect(model.webView === ordinary, "returning keeps the original view and its history")
-        let returnedCookies = await shared.httpCookieStore.allCookies()
-        #expect(returnedCookies.contains { $0.name == cookie.name && $0.value == "signed-in" })
-        #expect(await model.preparePrivateHostRoute(target))
-        #expect(model.webView === privateView, "the private view also retains its history")
-        _ = native.close(tab: "cookies", macID: "mac-a")
-        #expect(isolated.proxyConfigurations.isEmpty, "mirroring cannot retain dead proxy endpoints")
-        #expect(!model.hasPrivateRoute(target))
-        await shared.httpCookieStore.delete(cookie)
-    }
-
-    @Test func privateRoutesAreIsolatedBetweenMacsAndFailedPreparationKeepsTheOrdinaryView() async throws {
-        let native = NativeBrowserTabs(defaults: defaults())
-        let forwarder = LocalhostForwarder(openHost: { _, _, _ in
-            throw LinkError(code: "unused", message: "No page request in this store test")
-        })
-        native.forwarder = forwarder
-        native.macForwardsPrivateHost = { _ in true }
-        defer { forwarder.retain(proxies: []) }
-        let first = native.open(tab: "same-tab", macID: "mac-a", at: nil)
-        let second = native.open(tab: "same-tab", macID: "mac-b", at: nil)
-        let target = try #require(URL(string: "http://studio.local:8080"))
-        #expect(await first.preparePrivateHostRoute(target))
-        #expect(await second.preparePrivateHostRoute(target))
-        #expect(first.webView.configuration.websiteDataStore !== second.webView.configuration.websiteDataStore)
-
-        let unavailable = native.open(tab: "unavailable", macID: "mac-c", at: nil)
-        let ordinary = unavailable.webView
-        native.macForwardsPrivateHost = { _ in false }
-        #expect(!(await unavailable.preparePrivateHostRoute(target)))
-        #expect(unavailable.webView === ordinary)
-        #expect(ordinary.configuration.websiteDataStore === WKWebsiteDataStore.default())
-    }
-
-    @Test(arguments: [false, true])
-    func obsoletePrivatePreparationCannotReplaceANewerPageOrMirroring(mirror: Bool) async throws {
-        let forwarder = LocalhostForwarder(openHost: { _, _, _ in
-            throw LinkError(code: "unused", message: "No page request in this race test")
-        })
-        defer { forwarder.retain(proxies: []) }
-        let route = try await forwarder.proxy(host: "studio.local", port: 8080, macID: "mac-a")
-        let target = URL(string: "http://studio.local:8080")!
-        let model = BrowserTabModel(url: nil, guardsMacAddresses: true)
-        let ordinary = model.webView
-        var waiting: CheckedContinuation<LocalhostForwarder.ProxyRoute?, Never>?
-        model.preparePrivateHost = { _ in
-            await withCheckedContinuation { waiting = $0 }
-        }
-        let pending = Task { await model.preparePrivateHostRoute(target) }
-        await until { waiting != nil }
-        let continuation = try #require(waiting)
-        if mirror { model.pause() }
-        else { model.load(URL(string: "about:blank")!) }
-        continuation.resume(returning: route)
-        #expect(!(await pending.value))
-        #expect(model.webView === ordinary)
-        #expect(!model.hasPrivateRoute(target))
-        #expect(ordinary.configuration.websiteDataStore.proxyConfigurations.isEmpty)
-    }
-
-    @Test func ordinarySameDocumentHistoryKeepsBackForwardAndDropsTheReplacedBranch() async throws {
-        let native = NativeBrowserTabs(defaults: defaults())
-        let forwarder = LocalhostForwarder { _, _ in
-            DevServerChannel(page: "<title>Same document</title>")
-        }
-        native.forwarder = forwarder
-        native.macForwardsLocalhost = { _ in true }
-        defer { forwarder.retain(ports: []) }
-        await Self.warmWebKit()
-        let model = native.open(tab: "history", macID: "mac-a", at: nil)
-        let window = UIWindow(frame: model.webView.frame)
-        window.addSubview(model.webView)
-        window.isHidden = false
-        defer { window.isHidden = true }
-        // loadHTMLString does not create the initial native history item. Use a
-        // real navigation so these assertions exercise WebKit's back/forward list.
-        model.load(URL(string: "http://127.0.0.1:\(try freePort())/history")!)
-        for _ in 0..<2000 where model.title != "Same document" || model.webView.backForwardList.currentItem == nil {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(model.title == "Same document")
-        let original = try #require(model.webView.backForwardList.currentItem)
-        _ = try await model.webView.evaluateJavaScript("history.pushState({}, '', '#one'); history.pushState({}, '', '#two')")
-        await until { model.url?.fragment == "two" && model.canGoBack }
-        #expect(model.url?.fragment == "two")
-        model.goBack()
-        await until { model.url?.fragment == "one" }
-        #expect(model.url?.fragment == "one")
-        #expect(model.canGoForward)
-        model.goForward()
-        await until { model.url?.fragment == "two" }
-        #expect(model.url?.fragment == "two")
-        model.goBack()
-        await until { model.url?.fragment == "one" }
-        _ = try await model.webView.evaluateJavaScript("history.pushState({}, '', '#branch')")
-        await until { model.url?.fragment == "branch" && !model.canGoForward }
-        #expect(!model.canGoForward, "the discarded #two entry cannot stay in the bridge")
-        model.goBack()
-        await until { model.url?.fragment == "one" }
-        model.goBack()
-        await until { model.webView.backForwardList.currentItem === original }
-        #expect(model.webView.backForwardList.currentItem === original)
-    }
-
-    @Test func backAndForwardCrossTheOrdinaryAndPrivateViews() async throws {
-        let native = NativeBrowserTabs(defaults: defaults())
-        let forwarder = LocalhostForwarder(openHost: { _, host, _ in
-            DevServerChannel(page: host == nil ? "<title>Ordinary history</title>" : "<title>Private history</title>")
-        })
-        native.forwarder = forwarder
-        native.macForwardsLocalhost = { _ in true }
-        native.macForwardsPrivateHost = { _ in true }
-        defer {
-            forwarder.retain(ports: [])
-            forwarder.retain(proxies: [])
-        }
-        await Self.warmWebKit()
-        let model = native.open(tab: "history", macID: "mac-a", at: nil)
-        let ordinary = model.webView
-        let window = UIWindow(frame: ordinary.frame)
-        window.addSubview(ordinary)
-        window.isHidden = false
-        defer { window.isHidden = true }
-        model.load(URL(string: "http://127.0.0.1:\(try freePort())/history")!)
-        for _ in 0..<2000 where model.title != "Ordinary history" || ordinary.backForwardList.currentItem == nil {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(model.title == "Ordinary history")
-        let originalItem = try #require(ordinary.backForwardList.currentItem)
-        model.load(URL(string: "http://studio.local:8080/history")!)
-        await until { model.webView !== ordinary }
-        window.addSubview(model.webView)
-        for _ in 0..<2000 where model.title != "Private history" {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(model.title == "Private history")
-        let privateView = model.webView
-        #expect(privateView !== ordinary)
-        #expect(model.canGoBack)
-        model.goBack()
-        await until { model.webView === ordinary }
-        #expect(model.webView === ordinary)
-        #expect(ordinary.backForwardList.currentItem === originalItem)
-        #expect(model.canGoForward)
-        model.goForward()
-        await until { model.webView === privateView }
-        #expect(model.webView === privateView)
-        #expect(model.title == "Private history")
-
-        // A branch discarded globally still exists inside the inactive view's
-        // native list. Opening a new private page must not bring it back.
-        _ = try await privateView.evaluateJavaScript("history.pushState({}, '', '#old')")
-        await until { model.url?.fragment == "old" }
-        model.goBack()
-        await until { model.webView === privateView && model.url?.fragment == nil }
-        model.goBack()
-        await until { model.webView === ordinary }
-        #expect(model.webView === ordinary)
-        _ = try await ordinary.evaluateJavaScript("history.pushState({}, '', '#branch')")
-        await until { model.url?.fragment == "branch" && !model.canGoForward }
-        #expect(!model.canGoForward)
-        model.load(URL(string: "http://studio.local:8080/new")!)
-        await until { model.webView === privateView && privateView.backForwardList.currentItem?.url.path == "/new" }
-        #expect(privateView.backForwardList.currentItem?.url.path == "/new")
-        model.goBack()
-        await until { model.webView === ordinary && model.url?.fragment == "branch" }
-        #expect(model.webView === ordinary, "discarded private history must not reappear before the ordinary branch")
-        #expect(model.url?.fragment == "branch")
-    }
-
-    @Test func privateNavigationKeepsTheLoopbackInitiationRulesAndOriginPorts() throws {
-        let target = try #require(URL(string: "http://studio.local:8080"))
-        let unrelated = try #require(URL(string: "https://example.com"))
-        let otherPort = try #require(URL(string: "http://studio.local:8081"))
-        for type in [WKNavigationType.other, .formSubmitted, .formResubmitted] {
-            #expect(!MacAddressGuard.admitsPrivateNavigation(target: target, own: false, source: unrelated, isOpen: false, type: type))
-            #expect(!MacAddressGuard.admitsPrivateNavigation(target: target, own: false, source: otherPort, isOpen: false, type: type))
-            #expect(MacAddressGuard.admitsPrivateNavigation(target: target, own: false, source: target, isOpen: false, type: type))
-        }
-        for type in [WKNavigationType.linkActivated, .backForward] {
-            #expect(MacAddressGuard.admitsPrivateNavigation(target: target, own: false, source: unrelated, isOpen: false, type: type))
-        }
-        #expect(MacAddressGuard.admitsPrivateNavigation(target: target, own: true, source: nil, isOpen: false, type: .other))
-        #expect(MacAddressGuard.admitsPrivateNavigation(target: target, own: false, source: unrelated, isOpen: true, type: .other))
-        #expect(!MacAddressGuard.sameOrigin(target, otherPort))
-    }
-
     @Test func openOnIPhoneLoadsTheMacsPageAndMirroringCarriesWhereThePersonWent() async throws {
-        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs(defaults: defaults()))
+        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs.unsaved())
         #expect(try menuIDs(source).contains("browser.openOnPhone"))
 
         source.openOnPhone(tab)
@@ -372,7 +148,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         #expect(phone.url?.absoluteString == "https://example.com/mac", "the phone opens at the Mac's current page")
         #expect(try menuIDs(source).contains("browser.mirrorFromMac"))
         #expect(!(try menuIDs(source).contains("browser.openOnPhone")))
-        #expect(source.toastText?.contains("Sign-ins on") == true, "the person learns the Mac's sign-ins stay there")
+        #expect(source.toastText == nil, "no toast: the Mac's sign-in comes over only after the person allows it (MacSignInConsentTests)")
         // The toolbar follows the phone's page.
         #expect(source.tabs.first { $0.id == tab }?.subtitle == "example.com")
 
@@ -389,7 +165,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
     }
 
     @Test func mirroringWithoutBrowsingLeavesTheMacsPageAlone() async throws {
-        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs(defaults: defaults()))
+        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs.unsaved())
         source.openOnPhone(tab)
         source.mirrorFromMac(tab)
         #expect(!mac.sent(tab).contains { $0["t"] as? String == "rb.navigate" })
@@ -398,7 +174,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
     /// A page that moves by itself on the phone (a mobile site, a sign-in page for a phone
     /// with no session) never moves the Mac's page.
     @Test func aRedirectThePhoneTookByItselfIsNotCarried() async throws {
-        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs(defaults: defaults()))
+        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs.unsaved())
         source.openOnPhone(tab)
         let phone = try #require(try page(source) as? BrowserTabModel)
         phone.load(try #require(URL(string: "https://accounts.example.com/signin?continue=mac")))
@@ -409,7 +185,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
 
     /// Back from the "is on <Mac>" card shows the page under it, on the phone.
     @Test func backFromARefusedAddressShowsThePageUnderIt() async throws {
-        let (source, _, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs(defaults: defaults()))
+        let (source, _, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs.unsaved())
         var left = false
         source.exit = { left = true }
         source.openOnPhone(tab)
@@ -425,7 +201,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
 
     /// Unlinked, there is no mirror to go back to: the page stays on the phone.
     @Test func withoutALinkThePageStaysOnThePhone() async throws {
-        let native = NativeBrowserTabs(defaults: defaults())
+        let native = NativeBrowserTabs.unsaved()
         let (source, _, _) = try await linked(at: "https://example.com/mac", native: native)
         source.openOnPhone(tab)
         source.streamed.opener = nil
@@ -436,7 +212,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
 
     /// Tabs closed on the Mac lose their phone page; a placeholder tab that became real keeps it.
     @Test func phonePagesFollowTheMacsTabList() {
-        let native = NativeBrowserTabs(defaults: defaults())
+        let native = NativeBrowserTabs.unsaved()
         native.open(tab: "pending-1", macID: "mac-studio", at: URL(string: "https://example.com"))
         native.open(tab: "s9", macID: "mac-studio", at: URL(string: "https://example.org"))
         native.rename(tab: "pending-1", to: "s12")
@@ -446,11 +222,13 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         #expect(!native.isNative(tab: "s9", macID: "mac-studio"))
     }
 
+    /// A Mac page only the mirror can show has no Open on iPhone row to refuse with a toast.
     @Test func theMacsLocalhostStaysMirrored() async throws {
-        let (source, _, _) = try await linked(at: "http://localhost:3000/", native: NativeBrowserTabs(defaults: defaults()))
+        let (source, _, _) = try await linked(at: "http://localhost:3000/", native: NativeBrowserTabs.unsaved())
+        #expect(!(try menuIDs(source).contains("browser.openOnPhone")), "only the mirror can show the Mac's localhost")
         source.openOnPhone(tab)
         #expect(try page(source) is StreamedBrowserModel, "the phone's own localhost is not the Mac's")
-        #expect(source.toastText == "localhost:3000 is on Aziz's Mac Studio. It can only be mirrored.")
+        #expect(source.toastText == nil)
     }
 
     /// A Mac that serves `localhost`: its dev server's page loads in the phone's own
@@ -458,7 +236,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
     /// stops the listener.
     @Test func aMacThatForwardsOpensItsLocalhostPageOnThePhone() async throws {
         let served = ServedRequests()
-        let native = NativeBrowserTabs(defaults: defaults())
+        let native = NativeBrowserTabs.unsaved()
         native.forwarder = LocalhostForwarder { _, _ in
             served.note()
             return DevServerChannel(page: "<!doctype html><title>Forwarded from the Mac</title><p>dev server")
@@ -498,7 +276,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
     /// One port, one Mac: while one Mac's tab on this iPhone shows localhost:<port>,
     /// another Mac's tab can't take that port (its page would reach the wrong Mac).
     @Test func aPortShownForOneMacIsNotTakenByAnother() async throws {
-        let native = NativeBrowserTabs(defaults: defaults())
+        let native = NativeBrowserTabs.unsaved()
         native.forwarder = LocalhostForwarder { _, _ in DevServerChannel(page: "x") }
         native.macForwardsLocalhost = { _ in true }
         let port = try freePort()
@@ -550,17 +328,18 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
 
     /// A Mac from before `localhost-forward-v1`: its localhost stays mirrored.
     @Test func anOlderMacsLocalhostStaysMirrored() async throws {
-        let native = NativeBrowserTabs(defaults: defaults())
+        let native = NativeBrowserTabs.unsaved()
         native.forwarder = LocalhostForwarder { _, _ in throw CancellationError() }
         native.macForwardsLocalhost = { _ in false }
         let (source, _, _) = try await linked(at: "http://localhost:3000/", native: native)
+        #expect(!(try menuIDs(source).contains("browser.openOnPhone")))
         source.openOnPhone(tab)
         #expect(try page(source) is StreamedBrowserModel)
-        #expect(source.toastText == "localhost:3000 is on Aziz's Mac Studio. It can only be mirrored.")
+        #expect(source.toastText == nil)
     }
 
     @Test func aLocalhostLinkOnThePhoneAsksToMirror() async throws {
-        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs(defaults: defaults()))
+        let (source, mac, _) = try await linked(at: "https://example.com/mac", native: NativeBrowserTabs.unsaved())
         source.openOnPhone(tab)
         let phone = try #require(try page(source) as? BrowserTabModel)
         source.navigate(tab, to: "localhost:5173")
@@ -572,20 +351,20 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
     }
 
     @Test func theChoiceStaysWithTheTabAcrossLaunchesUntilItCloses() async throws {
-        let saved = defaults()
-        let first = NativeBrowserTabs(defaults: saved)
+        let saved = file()
+        let first = NativeBrowserTabs(disk: .database(saved))
         let (source, _, _) = try await linked(at: "https://example.com/mac", native: first)
         source.openOnPhone(tab)
         source.navigate(tab, to: "https://example.org/later")
 
         // The next launch: the tab opens on the iPhone where it was.
-        let relaunched = NativeBrowserTabs(defaults: saved)
+        let relaunched = NativeBrowserTabs(disk: .database(saved))
         #expect(relaunched.isNative(tab: tab, macID: "mac-studio"))
         #expect(relaunched.model(tab: tab, macID: "mac-studio")?.url?.absoluteString == "https://example.org/later")
         #expect(!relaunched.isNative(tab: "t-other", macID: "mac-studio"), "per tab, not every tab")
 
         relaunched.drop(tab: tab, macID: "mac-studio")
-        #expect(!NativeBrowserTabs(defaults: saved).isNative(tab: tab, macID: "mac-studio"))
+        #expect(!NativeBrowserTabs(disk: .database(saved)).isNative(tab: tab, macID: "mac-studio"))
     }
 
     @Test(arguments: [

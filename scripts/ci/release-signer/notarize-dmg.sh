@@ -64,8 +64,8 @@ unset ASC_API_KEY_P8_BASE64
 [[ "$(grep -c -- '-----BEGIN .*PRIVATE KEY-----' < "$secrets/identity.pem" || true)" == 1 ]] ||
   { echo "error: the PKCS#12 must hold exactly one private key" >&2; exit 1; }
 subject="$(openssl x509 -noout -subject -nameopt multiline,utf8,-esc_msb < "$secrets/identity.pem")"
-cn="$(awk '/^ *commonName *=/ { sub(/^ *commonName *= */, ""); print; exit }' <<<"$subject")"
-team="$(awk '/^ *organizationalUnitName *=/ { sub(/^ *organizationalUnitName *= */, ""); print; exit }' <<<"$subject")"
+cn="$(awk '/^ *commonName *=/ { sub(/^ *commonName *= */, ""); print; exit }' < <(printf '%s\n' "$subject"))"
+team="$(awk '/^ *organizationalUnitName *=/ { sub(/^ *organizationalUnitName *= */, ""); print; exit }' < <(printf '%s\n' "$subject"))"
 [[ "$team" == 7WLXT3NR37 ]] || { echo "error: the certificate ($cn) is for team '$team', not 7WLXT3NR37" >&2; exit 1; }
 [[ "$cn" == "Developer ID Application:"* ]] ||
   { echo "error: the certificate ($cn) is not a Developer ID Application certificate" >&2; exit 1; }
@@ -90,7 +90,7 @@ ident="$(basename "$DMG" .dmg)"
 info="$(run_signer "$R" print-signature-info "$DMG")"
 want_dr="designated(3): 0: (identifier \"$ident\") and ((anchor apple generic) and ((certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */) and ((certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */) and (certificate leaf[subject.OU] = \"$team\"))));"
 for want in "version: '0x20200'" "flags: CodeSignatureFlags(0x0)" "identifier: $ident" "team_name: $team" "$want_dr"; do
-  grep -qF -- "$want" <<<"$info" || { echo "error: the DMG signature lacks: $want" >&2; echo "$info" >&2; exit 1; }
+  grep -qF -- "$want" < <(printf '%s\n' "$info") || { echo "error: the DMG signature lacks: $want" >&2; echo "$info" >&2; exit 1; }
 done
 
 (umask 077 && run_signer "$R" encode-app-store-connect-api-key --config-file /dev/null -o "$secrets/api-key.json" \

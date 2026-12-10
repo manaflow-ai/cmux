@@ -96,6 +96,23 @@ pub fn ci_anthropic_check_base() -> Option<String> {
     loopback_base(std::env::var(CI_ANTHROPIC_CHECK_BASE_ENV).ok().as_deref())
 }
 
+/// CI only: the file under a machine's agent-auth folder (`codex_cloud_auth::CHOICE_DIR`) where the
+/// Cloud chat proof's `--model-stub` names the stub it started on this machine's loopback. While it
+/// holds a loopback base, a start's team route (`claudeTeamRoute`) and its delivered credential are
+/// set aside, so the machine's own choice, the one pointed at the stub, decides the route for
+/// Claude and Codex alike: the app picks the team route itself for a team account, which sent the
+/// proof's made-up logins to the Cloud service and to ChatGPT instead (401, the stub logged no
+/// request). Only `http://127.0.0.1:PORT` or `http://localhost:PORT` counts, so no route leaves
+/// the machine on it.
+pub const CI_MODEL_STUB_FILE: &str = "ci-model-stub";
+
+/// The loopback base HOME's [`CI_MODEL_STUB_FILE`] names, read at each start; none when absent or
+/// not a loopback URL.
+pub fn ci_model_stub_base(home: &std::path::Path) -> Option<String> {
+    let path = home.join(crate::codex_cloud_auth::CHOICE_DIR).join(CI_MODEL_STUB_FILE);
+    loopback_base(std::fs::read_to_string(path).ok().as_deref())
+}
+
 fn loopback_base(value: Option<&str>) -> Option<String> {
     let value = value?.trim().trim_end_matches('/');
     let port =
@@ -106,6 +123,12 @@ fn loopback_base(value: Option<&str>) -> Option<String> {
 
 /// What a Claude Code setup token starts with.
 pub const CLAUDE_TOKEN_PREFIX: &str = "sk-ant-oat";
+
+/// The made-up Claude login of the shared model stub (scripts/cmux-next/proof_model_stub.py
+/// `claude_login`; a test pins the two). Anthropic never issued it and always refuses it, so it is
+/// saved unasked, as when Anthropic is not reached: the proof's chat talks to the stub, not
+/// Anthropic (run 46450242852: the nightly Cloud chat proof could not add its connection).
+pub const MODEL_STUB_CLAUDE_TOKEN_PREFIX: &str = "sk-ant-oat01-proofstub";
 
 /// The prefix a provider's keys start with; None: no shape is checked.
 fn prefix(provider: &str) -> Option<&'static str> {
@@ -172,6 +195,11 @@ fn probe(
 pub async fn check(provider: &str, key: &str, base: Option<&str>, timeout: Duration) -> Verdict {
     if !shape_ok(provider, key) {
         return Verdict::BadShape;
+    }
+    if provider == "anthropic" && key.starts_with(MODEL_STUB_CLAUDE_TOKEN_PREFIX) {
+        return Verdict::Unreachable(
+            "the model stub's made-up login: not asked of Anthropic".into(),
+        );
     }
     #[cfg(test)]
     let overridden = test_base::get();

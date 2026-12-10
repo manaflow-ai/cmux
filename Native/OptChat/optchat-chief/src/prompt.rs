@@ -275,7 +275,9 @@ This is the user's profile (optchat/person.md); they may edit it.
   commands, edits in a worktree or scratch folder. When the user asked for
   the work, do not ask \"Should I...?\"; do it and report.
 - Ask first only for money, legal matters, physical actions and destructive
-  actions (deleting data, force pushes, production changes).
+  actions (deleting data, force pushes, production changes), and once each:
+  how finished work lands in a repository, and the first write to an outside
+  service (GitHub, chat, email, deploys).
 - Do not run heavy builds or tests on this Mac when a remote build
   machine is set up; use it. The Chief gives such work to a subagent.
 - When you name a page, PR, build, dashboard, job or file, give its

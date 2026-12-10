@@ -433,9 +433,9 @@ function lastIndex(steps: readonly SimStep[], match: (step: SimStep) => boolean)
 /// `strayStarts`): the seed's turn, its end reached scrolled up on every odd seed, then the reader's sweep:
 /// down to the bottom, up through the chat to its top a wheel's worth at a time, and down again. A quarter
 /// of the seeds start the sweep while the fold still plays. Its own random stream, so the seed's turn is
-/// the fuzz seed's. Leo, 2026-11-22: "your chat folds or whatever, i scroll down, some bullshit ABOVE
+/// the fuzz seed's. Leo, 2026-11-22: "your chat folds or whatever, i scroll down, some nonsense ABOVE
 /// folds...? and plays an animation!? ... edge cases at teh top area of teh screeen and a long turn/tool
-/// call/sterring situation that has a wide-ass aggressive fold".
+/// call/sterring situation that has a wide aggressive fold".
 export function strayScenario(seed: number, override: Partial<FuzzSpec> = {}): FuzzScenario & { sweepFrom: number } {
   const up = seed % 2 === 1 || { ...fuzzSpec(seed), ...override }.viewport === "up";
   const base = fuzzScenario(seed, up ? { ...override, viewport: "up" } : override);
@@ -466,7 +466,7 @@ export function strayScenario(seed: number, override: Partial<FuzzSpec> = {}): F
 }
 
 /// Leo's case, pinned rather than drawn (test/transcript-fold-above-view-browser.test.ts): "a long
-/// turn/tool call/sterring situation that has a wide-ass aggressive fold", its end reached with the
+/// turn/tool call/sterring situation that has a wide aggressive fold", its end reached with the
 /// reader scrolled up so the fold lands at "teh top area of teh screeen", then "i scroll down": the
 /// stray chat's wheel sweep down, up through the top and down again. The seed varies only the timings,
 /// the chatter's words and the sweep's steps; the shape is his.

@@ -8,7 +8,7 @@ import Testing
 // before any link, reading only each Mac's first screen, so a 5,000-workspace cache costs what a
 // 100-workspace one does; a cache of another version or a corrupt one falls back to none, never a
 // crash; the rest joins below the first screen without moving it; sign-out deletes it all.
-// Leo, 2026-11-10: "your recent s***, like, should be f***ing showing. And it should just be like,
+// Leo, 2026-11-10: "your recent stuff, like, should be showing. And it should just be like,
 // okay, we load, like, nigh instantly."
 
 enum CacheFixture {
@@ -107,40 +107,25 @@ enum CacheFixture {
         let account = directory.appending(path: "account-user", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: account, withIntermediateDirectories: true)
 
-        // Garbage.
-        try Data("{\"format\":2,\"teamID\":".utf8).write(to: account.appending(path: "head.json"))
+        // Garbage where the database is.
+        try Data("{\"format\":2,\"teamID\":".utf8).write(to: store.databaseFile("user"))
         #expect(store.loadFirstScreen(accountID: "user") == nil)
         #expect(!FileManager.default.fileExists(atPath: account.path), "a corrupt cache stays on disk")
 
-        // Another version of the format, otherwise well formed.
+        // A save after the dropped cache starts a new one.
         store.save(CacheFixture.snapshot(CacheFixture.rows(10)), accountID: "user")
         store.flush()
-        let head = account.appending(path: "team-t1/head.json")
-        var object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: head)) as? [String: Any])
-        object["format"] = LiveSnapshotStore.formatVersion + 1
-        try JSONSerialization.data(withJSONObject: object).write(to: head)
-        #expect(store.loadFirstScreen(accountID: "user") == nil)
-        #expect(!FileManager.default.fileExists(atPath: account.appending(path: "team-t1").path))
+        #expect(store.loadFirstScreen(accountID: "user") != nil)
 
-        // The format-1 file (one JSON of the whole list) is not read, and goes.
+        // The earlier formats (JSON files: one of the whole list, then a head and a tail a Mac) are not read, and go.
         let legacy = directory.appending(path: "snapshot-user.json")
         try Data("{\"teamID\":\"t1\"}".utf8).write(to: legacy)
-        #expect(store.loadFirstScreen(accountID: "user") == nil)
+        let head = account.appending(path: "head.json"), tail = account.appending(path: "tail-m1.json")
+        try Data("{\"format\":2}".utf8).write(to: head)
+        try Data("{\"format\":2}".utf8).write(to: tail)
+        #expect(store.loadFirstScreen(accountID: "user") != nil)
         #expect(!FileManager.default.fileExists(atPath: legacy.path))
-    }
-
-    @Test func aCorruptTailKeepsTheFirstScreen() async throws {
-        let (store, directory) = CacheFixture.saved(500)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let tail = directory.appending(path: "account-user/team-t1/tail-m1.json")
-        #expect(FileManager.default.fileExists(atPath: tail.path))
-        try Data("not json".utf8).write(to: tail)
-        let first = try #require(store.loadFirstScreen(accountID: "user"))
-        let headRows = first.workspaces["m1"]?.workspaces.count ?? 0
-        let rest = await store.loadRest(first, accountID: "user")
-        #expect(rest["m1"]?.workspaces.count == headRows)
-        #expect(rest["m1"]?.isComplete == true)
-        #expect(!FileManager.default.fileExists(atPath: tail.path))
+        #expect(!FileManager.default.fileExists(atPath: head.path) && !FileManager.default.fileExists(atPath: tail.path))
     }
 
     @Test func savingTheFirstScreenAloneKeepsTheTail() async throws {
@@ -170,43 +155,6 @@ enum CacheFixture {
         let whole = try #require(store.load(accountID: "user")?.workspaces["m1"]?.workspaces)
         #expect(whole.count == 600)
         #expect(whole.contains { $0.title == "saved by B" })
-    }
-
-    @Test func eachTeamKeepsItsOwnRowsAndTheLaunchDrawsTheLastOne() async throws {
-        // A switch to a team shown before draws its rows (Leo, 2026-11-24: "wer need to chase all
-        // these placeholders doen and prevent them"): saving team two keeps team one's rows.
-        // Rows are listed most recently focused first (LiveSnapshotStore sorts by focusOrder, high
-        // first), so w2-0 gets the highest order and the list comes back in `rows` order.
-        let (store, directory) = CacheFixture.saved(500)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let other = MacDevice(id: "m2", name: "Laptop", isOnline: false)
-        let rows = (0..<5).map { Workspace(id: "w2-\($0)", macID: other.id, title: "two \($0)", directory: "/", tabs: [],
-                                                         lastActivityAt: CacheFixture.savedAt, focusOrder: 4 - $0) }
-        store.save(LiveSnapshot(teamID: "t2", teamName: "Two", macs: [other], linkedMacID: nil,
-                                workspaces: [other.id: .init(workspaces: rows, savedAt: CacheFixture.savedAt)]), accountID: "user")
-        store.flush()
-        #expect(store.loadFirstScreen(accountID: "user")?.teamID == "t2")
-        let one = try #require(store.loadFirstScreen(accountID: "user", teamID: "t1"))
-        let rest = await store.loadRest(one, accountID: "user")
-        #expect(rest["m1"]?.workspaces.count == 500)
-        #expect(store.loadFirstScreen(accountID: "user", teamID: "t2")?.workspaces["m2"]?.workspaces.map(\Workspace.id) == rows.map(\Workspace.id))
-        #expect(store.loadFirstScreen(accountID: "user", teamID: "t3") == nil)
-    }
-
-    @Test func aCacheFromBeforeTeamFoldersMovesIntoItsTeam() throws {
-        // An update's first launch keeps the rows saved before teams had folders.
-        let (store, directory) = CacheFixture.saved(500)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let account = directory.appending(path: "account-user", directoryHint: .isDirectory)
-        let fileManager = FileManager.default
-        for name in try fileManager.contentsOfDirectory(atPath: account.appending(path: "team-t1").path) {
-            try fileManager.moveItem(at: account.appending(path: "team-t1/\(name)"), to: account.appending(path: name))
-        }
-        try fileManager.removeItem(at: account.appending(path: "team-t1"))
-        try fileManager.removeItem(at: account.appending(path: "last-team"))
-        #expect(store.load(accountID: "user")?.workspaces["m1"]?.workspaces.count == 500)
-        #expect(!fileManager.fileExists(atPath: account.appending(path: "head.json").path))
-        #expect(fileManager.fileExists(atPath: account.appending(path: "team-t1/head.json").path))
     }
 
     @Test func signOutDeletesTheCache() throws {
@@ -255,7 +203,7 @@ enum CacheFixture {
         #expect(store.macData["m1"]?.count == 5_000)
 
         // The rest joins below without moving the first screen.
-        for _ in 0..<5_000 where store.workspaces.count < 5_000 { try? await Task.sleep(for: .milliseconds(1)) }
+        try await waitUntil("the rest of the cached rows") { store.workspaces.count >= 5_000 }
         #expect(store.workspaces.count == 5_000)
         #expect(CacheFixture.firstScreenIDs(store.workspaces, 40) == CacheFixture.firstScreenIDs(painted, 40))
         #expect(store.macDataPhase("m1").isStale)

@@ -16,12 +16,20 @@ impl Translator {
         let kind = line.get("type").and_then(Value::as_str).unwrap_or("");
         let sub = line.get("subtype").and_then(Value::as_str).unwrap_or("");
         let main_line = line.get("parent_tool_use_id").and_then(Value::as_str).is_none();
-        // A hook run's report (`--include-hook-events`): counted, never shown (hook_bytes.rs).
+        // A hook run's report (`--include-hook-events`): counted (hook_bytes.rs), and a run that
+        // said something becomes one bounded `hook_run` row the Verbose view shows (hook_runs.rs);
+        // the raw line itself stays out of the log.
         if hook_bytes::unlogged(line) {
             if let Some(counted) = hook_bytes::response_bytes(line) {
                 self.hook_bytes.add(counted);
             }
-            return Vec::new();
+            let Some(run) = hook_runs::update(line) else { return Vec::new() };
+            let parent = line.get("parent_tool_use_id").and_then(Value::as_str);
+            let sid = self.line_session(parent);
+            return vec![Message::notification(
+                method::SESSION_UPDATE,
+                json!({"sessionId": sid, "update": run}),
+            )];
         }
         let compaction_fenced = self.compaction_metadata_fenced.load(Ordering::SeqCst);
         if main_line && kind == "system" && sub == "status" {
@@ -120,7 +128,7 @@ impl Translator {
                     out.push(upd(goal));
                 }
                 if let Some(m) = line.get("model").and_then(Value::as_str) {
-                    *self.model.lock().await = m.to_owned();
+                    super::model_ids::apply_init(&self.model, m).await;
                 }
                 if let Some(m) = line.get("permissionMode").and_then(Value::as_str) {
                     *self.mode.lock().await = m.to_owned();
@@ -798,13 +806,9 @@ impl Translator {
                 if cancelled_compaction {
                     self.cancelled_compaction.store(false, Ordering::SeqCst);
                 }
-                // `is_error` with a success subtype is how Claude reports a
-                // usage limit or an API refusal: a failed turn, not a reply.
-                // So is a "success" right after Claude Code's own API error line (`api_error.rs`).
-                let api_failure =
-                    super::api_error::failure(line, self.api_error.lock().await.take());
-                let is_error = line.get("is_error").and_then(Value::as_bool).unwrap_or(false)
-                    || api_failure.is_some();
+                // Whether the result fails its turn, and with what (`api_error::verdict`).
+                let (api_failure, is_error, soft_errors) =
+                    super::api_error::verdict(line, self.api_error.lock().await.take());
                 // A resumed process emits one empty result (num_turns 0, no
                 // API time) right after its system/init, before the real
                 // turn. That is startup noise, not the end of our prompt; a
@@ -1030,6 +1034,9 @@ impl Translator {
                     if let Some(bytes) = &hook_bytes {
                         claude.set("hookBytes", bytes.clone());
                     }
+                    if let Some(errors) = &soft_errors {
+                        claude.set("errors", json!(errors));
+                    }
                     let mut meta = json!({"claude": claude});
                     let mut hm = serde_json::Map::new();
                     if let Some(dedupe) = dedupe_counts {
@@ -1108,6 +1115,23 @@ impl Translator {
                     }
                     _ => {}
                 }
+            }
+            // Claude Code retrying a model call it was refused (429, 529, no response). Without
+            // this a turn that only retries reads as running with no activity: the offload
+            // probes' 2026-12-01 haiku seeds sat 122 s at `activity: null` (`hub/activity.rs`
+            // names it as the turn's activity).
+            "system" if sub == "api_retry" && parent.is_none() => {
+                let field = |key: &str| line.get(key).cloned().unwrap_or(Value::Null);
+                out.push(upd(json!({
+                    "sessionUpdate": "session_info_update",
+                    "_meta": {"acpmux": {"modelRetry": {
+                        "attempt": field("attempt"),
+                        "maxRetries": field("max_retries"),
+                        "retryDelayMs": field("retry_delay_ms"),
+                        "errorStatus": field("error_status"),
+                        "error": field("error"),
+                    }}},
+                })));
             }
             // The account's plan usage limits, newest per window (`usage_limits.rs`).
             "rate_limit_event" => out.extend(self.usage_limits_update(line).await),

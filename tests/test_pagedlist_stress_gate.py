@@ -60,7 +60,7 @@ class GateTest(unittest.TestCase):
             suite = Path(tmp) / "s.swift"
             suite.write_text(SUITE)
             self.assertEqual(gate.expected_cases(suite), ["STRESS-down-slow-flood", "STRESS-up-fast-huge"])
-        self.assertEqual(len(gate.expected_cases(gate.SUITE)), 22)
+        self.assertEqual(len(gate.expected_cases(gate.SUITE)), 24)
 
     def test_green_when_nothing_shifts(self):
         code, out = self.run_gate(self.both())
@@ -81,6 +81,14 @@ class GateTest(unittest.TestCase):
         code, out = self.run_gate(self.both(down=hud(maxShift=66.0, inMemory=2400)))
         self.assertEqual(code, 1, out)
         self.assertIn("a landing page moved the reader 66 pt", out)
+
+    def test_a_failure_names_the_lists_own_account_of_it(self):
+        # Stress run 46594251393 failed a landing (203 pt) with no trail; the lab now keeps the update's.
+        code, out = self.run_gate(self.both(down=hud(maxShift=203.0, inMemory=2400, worstLanding="row=row(5) update=@a3,r+0.0"),
+                                            up=hud(frameShift=0.8, shiftedFrames=3, worstShift="from=update moved=0.8")))
+        self.assertEqual(code, 1, out)
+        self.assertIn("a landing page moved the reader 203 pt [row=row(5) update=@a3,r+0.0]", out)
+        self.assertIn("(3 frames) [from=update moved=0.8]", out)
 
     def test_red_on_a_missing_case(self):
         code, out = self.run_gate(self.both()[:1])

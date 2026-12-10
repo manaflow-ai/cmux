@@ -70,6 +70,10 @@ pub struct PoolKey {
     /// connection`), never a secret: a withdrawal of that binding (Cloud opt-out, Disconnect)
     /// ends the entry as it ends the chats bound to it (`pool_withdraw_bindings`).
     pub binding: Option<String>,
+    /// cmux's rules its `session/new` carried (`context_inventory::session_rules`); `None` for a
+    /// harness that takes them another way. Its agent keeps them with the session, so a chat
+    /// that captured other rules never takes it.
+    pub session_rules: Option<String>,
 }
 
 impl PoolKey {
@@ -98,6 +102,7 @@ impl PoolKey {
         check("model", self.model == other.model);
         check("effort", self.effort == other.effort);
         check("binding", self.binding == other.binding);
+        check("sessionRules", self.session_rules == other.session_rules);
         out
     }
 
