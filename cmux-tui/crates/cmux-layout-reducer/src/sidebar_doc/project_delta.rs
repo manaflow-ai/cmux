@@ -4,7 +4,7 @@
 //! at 5,000 workspaces).
 //!
 //! The parts that grow with the workspace count go as edits: each machine's
-//! nodes as one splice (the run between the common prefix and suffix), and
+//! nodes as keyed edits (insert, remove, move, replace: [`super::node_diff`]), and
 //! the workspace items and the archived, pinned-in-group and remote-group
 //! ids keyed (set and removed). Everything else, bounded by the bands and
 //! the machines rather than the workspaces, goes whole when it changed and
@@ -17,15 +17,14 @@ use std::hash::Hash;
 use serde::{Deserialize, Serialize};
 
 use super::model::*;
-use super::project::{Group, Member, Node, ProjectedSection, Projection};
+use super::node_diff::{NodeEdit, apply_edits, diff_nodes};
+use super::project::{Group, Member, ProjectedSection, Projection};
 
-/// One machine's nodes: `delete` nodes at `start` give way to `insert`.
+/// One machine's nodes as keyed edits ([`diff_nodes`]), applied in order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NodeSplice {
+pub struct NodeEdits {
     pub session: String,
-    pub start: usize,
-    pub delete: usize,
-    pub insert: Vec<Node>,
+    pub edits: Vec<NodeEdit>,
 }
 
 /// Ids set and removed.
@@ -49,7 +48,7 @@ pub struct Delta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sections: Option<Vec<ProjectedSection>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub machines: Vec<NodeSplice>,
+    pub machines: Vec<NodeEdits>,
     /// Sessions that no longer list (their nodes are gone).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machines_removed: Vec<String>,
@@ -91,17 +90,6 @@ fn whole<T: PartialEq + Clone>(old: &T, new: &T) -> Option<T> {
     (old != new).then(|| new.clone())
 }
 
-/// The run of `new` between the prefix and suffix it shares with `old`.
-fn splice<T: PartialEq + Clone>(old: &[T], new: &[T]) -> Option<(usize, usize, Vec<T>)> {
-    let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
-    let (old_rest, new_rest) = (old.get(prefix..)?, new.get(prefix..)?);
-    let suffix =
-        old_rest.iter().rev().zip(new_rest.iter().rev()).take_while(|(a, b)| a == b).count();
-    let delete = old_rest.len() - suffix;
-    let insert = new_rest.get(..new_rest.len() - suffix)?;
-    (delete > 0 || !insert.is_empty()).then(|| (prefix, delete, insert.to_vec()))
-}
-
 fn ids(old: &[String], new: &[String]) -> IdChanges {
     let (before, after): (HashSet<&String>, HashSet<&String>) =
         (old.iter().collect(), new.iter().collect());
@@ -129,15 +117,10 @@ pub fn diff(old: &Projection, new: &Projection) -> Delta {
     let mut machines = Vec::new();
     for (session, nodes) in &new.machines {
         let before = old.machines.get(session).map_or(&[][..], Vec::as_slice);
-        if !old.machines.contains_key(session) && nodes.is_empty() {
-            machines.push(NodeSplice {
-                session: session.clone(),
-                start: 0,
-                delete: 0,
-                insert: Vec::new(),
-            });
-        } else if let Some((start, delete, insert)) = splice(before, nodes) {
-            machines.push(NodeSplice { session: session.clone(), start, delete, insert });
+        let edits = diff_nodes(before, nodes);
+        // A machine new to the app is named even when it has no nodes.
+        if !edits.is_empty() || !old.machines.contains_key(session) {
+            machines.push(NodeEdits { session: session.clone(), edits });
         }
     }
     let machines_removed = old
@@ -194,18 +177,16 @@ fn set_if<T: Clone>(field: &mut T, value: &Option<T>) {
 
 /// Folds `delta` onto the projection it was made from. Keyed parts (the items
 /// and the id lists) keep their content, not their order: the app reads them as
-/// a table and as sets. False when a splice does not fit (another base).
+/// a table and as sets. False when an edit does not fit (another base).
 pub fn apply(projection: &mut Projection, delta: &Delta) -> bool {
     for session in &delta.machines_removed {
         projection.machines.remove(session);
     }
     for edit in &delta.machines {
         let nodes = projection.machines.entry(edit.session.clone()).or_default();
-        let Some(end) = edit.start.checked_add(edit.delete).filter(|end| *end <= nodes.len())
-        else {
+        if !apply_edits(nodes, &edit.edits) {
             return false;
-        };
-        nodes.splice(edit.start..end, edit.insert.iter().cloned());
+        }
     }
     let removed: HashSet<(&str, &str)> = delta
         .items_removed

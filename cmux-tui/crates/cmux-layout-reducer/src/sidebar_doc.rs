@@ -41,6 +41,9 @@ pub mod mirror;
 pub mod model;
 #[cfg(test)]
 mod nested_pin_tests;
+pub mod node_diff;
+#[cfg(test)]
+mod node_diff_tests;
 pub mod order_key;
 #[cfg(test)]
 mod pin_in_group_tests;

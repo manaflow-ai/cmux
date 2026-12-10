@@ -23,7 +23,7 @@ extension SidebarDocWire {
     /// What changed from one projection to the next; an absent field did not change.
     nonisolated struct ProjectionDelta: Decodable {
         var sections: [ProjectedSection]?
-        var machines: [NodeSplice]?
+        var machines: [NodeEdits]?
         var machinesRemoved: [String]?
         var itemsSet: [Member]?
         var itemsRemoved: [SidebarDocWorkspaceRef]?
@@ -50,12 +50,32 @@ extension SidebarDocWire {
         }
     }
 
-    /// One machine's nodes: `delete` nodes at `start` give way to `insert`.
-    nonisolated struct NodeSplice: Decodable {
+    /// One machine's nodes as keyed edits (`sidebar_doc::node_diff`), applied in order.
+    nonisolated struct NodeEdits: Decodable {
         var session: String
-        var start: Int
-        var delete: Int
-        var insert: [Node]
+        var edits: [NodeEdit]
+    }
+
+    /// One edit of a node list, applied to the list the edits before it left (RFD 0226 piece 6).
+    nonisolated enum NodeEdit: Decodable {
+        case remove(at: Int)
+        case insert(at: Int, node: Node)
+        case move(from: Int, to: Int)
+        case replace(at: Int, node: Node)
+
+        enum CodingKeys: String, CodingKey { case op, at, node, from, to }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            switch try c.decode(String.self, forKey: .op) {
+            case "remove": self = .remove(at: try c.decode(Int.self, forKey: .at))
+            case "insert": self = .insert(at: try c.decode(Int.self, forKey: .at), node: try c.decode(Node.self, forKey: .node))
+            case "move": self = .move(from: try c.decode(Int.self, forKey: .from), to: try c.decode(Int.self, forKey: .to))
+            case "replace": self = .replace(at: try c.decode(Int.self, forKey: .at), node: try c.decode(Node.self, forKey: .node))
+            case let other:
+                throw DecodingError.dataCorruptedError(forKey: .op, in: c, debugDescription: "node edit \(other)")
+            }
+        }
     }
 
     nonisolated struct IDChanges: Decodable {
@@ -66,14 +86,13 @@ extension SidebarDocWire {
 
 extension SidebarDocWire.Projection {
     /// Folds `delta` onto the projection it was made from (as `project_delta::apply` does). Keyed parts keep their
-    /// content, not their order: the app reads the items as a table and the id lists as sets. False when a splice
+    /// content, not their order: the app reads the items as a table and the id lists as sets. False when an edit
     /// does not fit (another base): the caller asks for the whole projection.
     nonisolated mutating func apply(_ delta: SidebarDocWire.ProjectionDelta) -> Bool {
         for session in delta.machinesRemoved ?? [] { machines[session] = nil }
         for edit in delta.machines ?? [] {
             var nodes = machines.removeValue(forKey: edit.session) ?? []
-            guard edit.start >= 0, edit.delete >= 0, edit.start + edit.delete <= nodes.count else { return false }
-            nodes.replaceSubrange(edit.start ..< edit.start + edit.delete, with: edit.insert)
+            guard nodes.apply(edit.edits) else { return false }
             machines[edit.session] = nodes
         }
         let set = delta.itemsSet ?? [], removed = delta.itemsRemoved ?? []
@@ -104,5 +123,28 @@ extension SidebarDocWire.Projection {
             let present = Set(list)
             list.append(contentsOf: added.filter { !present.contains($0) })
         }
+    }
+}
+
+extension Array where Element == SidebarDocWire.Node {
+    /// Applies `edits` in order (as `node_diff::apply_edits` does). False when one does not fit.
+    nonisolated mutating func apply(_ edits: [SidebarDocWire.NodeEdit]) -> Bool {
+        for edit in edits {
+            switch edit {
+            case .remove(let at):
+                guard indices.contains(at) else { return false }
+                remove(at: at)
+            case .insert(let at, let node):
+                guard at >= 0, at <= count else { return false }
+                insert(node, at: at)
+            case .move(let from, let to):
+                guard indices.contains(from), indices.contains(to) else { return false }
+                insert(remove(at: from), at: to)
+            case .replace(let at, let node):
+                guard indices.contains(at) else { return false }
+                self[at] = node
+            }
+        }
+        return true
     }
 }
