@@ -32,8 +32,7 @@ struct BrowserHostCallerPaneTests {
         defer { window.teardown(); window.window?.close() }
         // Home parks the person's workspace: even without a focused pane it remains a tempting fallback.
         window.state.page = .home
-        let source = AppBrowserHostTabs()
-        source.services = services
+        let source = AppBrowserHostTabs(services: services)
         let tabs = services.cache.browserTabs
         #expect(try source.sessionTabPane(tabs, place: .init()).handle == 1)
         #expect(try source.sessionTabPane(tabs, place: .init(workspace: keys[1])).handle == 2)
