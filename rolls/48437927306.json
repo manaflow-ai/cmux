@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48437927306",
+  "recorded_at": "2026-12-10T01:02:19Z",
+  "reason": "cmux-tui d4927703bba1 changes the image's cmux-tui (pinned 2d8430ee3cc9)",
+  "dry_run": false,
+  "cmux_tui": "d4927703bba13177a72fa27f8adb1161c9f91071",
+  "fixes": [
+    {
+      "sha": "77ceb142de40178ab038008ff420b021a448c131",
+      "mergedAt": "2026-12-09T13:54:21-08:00",
+      "subject": "acpmux placement: a machine with agent_sessions false takes no agent session (#74116)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T01:02:19Z",
+    "snapshot_id": "sh-7286c2099c8348eb9129e9e929ba50ea",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48437927306): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c734e939daf4400b10e95c4543faf6b892fd4a9a",
+    "image": "cloud-native-auto-d4927703-48437927306-2",
+    "revision": "ci-48437927306-1",
+    "at": "2026-12-10T01:02:19Z"
+  },
+  "rolled_back": false
+}
