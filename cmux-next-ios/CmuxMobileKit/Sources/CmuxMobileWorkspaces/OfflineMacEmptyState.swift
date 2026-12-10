@@ -14,6 +14,8 @@ struct OfflineMacEmptyState: View {
     let macID: String
     let macName: String
     let offline: MacOfflineCopy
+    /// Drafts on this iPhone, offered under the state while the Mac is away (nil: none offered).
+    var drafts: OfflineDraftsOffer?
 
     var body: some View {
         let phase = store.macStarts.phase(macID)
@@ -39,15 +41,18 @@ struct OfflineMacEmptyState: View {
                 .accessibilityIdentifier("workspaces.empty.starting")
             case .failed:
                 EmptyState(symbol: "exclamationmark.circle", title: Self.key(copy.title), message: copy.message.map(Self.key),
-                           primaryTitle: copy.action.map(Self.key), primary: { start(macID) })
+                           primaryTitle: copy.action.map(Self.key), primary: { start(macID) },
+                           secondaryTitle: drafts?.title, secondary: drafts?.open)
                     .accessibilityIdentifier("workspaces.empty.start-failed")
             case .available, .unavailable:
                 EmptyState(symbol: "power", title: Self.key(copy.title), message: copy.message.map(Self.key),
-                           primaryTitle: copy.action.map(Self.key), primary: { start(macID) })
+                           primaryTitle: copy.action.map(Self.key), primary: { start(macID) },
+                           secondaryTitle: drafts?.title, secondary: drafts?.open)
                     .accessibilityIdentifier("workspaces.empty.startable")
             }
         } else {
-            EmptyState(symbol: offline.symbol, title: "\(offline.title)", message: "\(offline.message)")
+            EmptyState(symbol: offline.symbol, title: "\(offline.title)", message: "\(offline.message)",
+                       secondaryTitle: drafts?.title, secondary: drafts?.open)
                 .accessibilityIdentifier("workspaces.empty.offline")
         }
     }

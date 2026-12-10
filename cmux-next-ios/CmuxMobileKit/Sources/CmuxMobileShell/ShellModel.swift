@@ -62,6 +62,8 @@ final class ShellModel {
     /// New workspaces: the linked Mac's daemon once live data starts; before
     /// that nothing can be created (the mock only in DEBUG mock mode).
     let creator: WorkspaceCreator
+    /// Drafts written on this iPhone for whenever a Mac can take them (Workspaces' offline states).
+    let phoneDrafts: PhoneDraftStore
     #if DEBUG
     /// The mock backend (DEBUG demos make it refuse once).
     let mockCreation: MockWorkspaceCreationBackend
@@ -369,6 +371,25 @@ final class ShellModel {
         let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
         #endif
         creator = WorkspaceCreator(store: store, backend: offlineCreation, taskDrafts: TaskDraftStore(directory: draftsFolder))
+        // Drafts: on disk per signed-in account, in memory on sample data.
+        phoneDrafts = PhoneDraftStore(url: mockMode ? nil : PhoneDraftStore.url(account: auth.user?.id))
+        #if DEBUG
+        // `CMUX_MOBILE_PHONE_DRAFTS=N`: N sample drafts (Drafts' captures); with
+        // `CMUX_MOBILE_PHONE_DRAFTS_WAITING=M`, the newest M were written with no Mac online.
+        if mockMode, let count = ProcessInfo.processInfo.environment["CMUX_MOBILE_PHONE_DRAFTS"].flatMap(Int.init), count > 0 {
+            let waiting = ProcessInfo.processInfo.environment["CMUX_MOBILE_PHONE_DRAFTS_WAITING"].flatMap(Int.init) ?? 0
+            let samples = [
+                "Add retry with backoff to the upload queue\nThree tries, doubling from 1 s, and say which file failed.",
+                "Profile the Workspaces scroll on the Duo unfolded\nAnything over 8 ms per frame gets a bench.",
+                "Idea: a weekly digest of what agents finished",
+                "Ask Lawrence about the relay order\nTURN last, or TLS first on hotel Wi-Fi?",
+            ]
+            for index in (0..<min(count, samples.count)).reversed() {
+                phoneDrafts.save(id: "sample-\(index)", text: samples[index], waitsForMac: index < waiting,
+                                 now: Date().addingTimeInterval(Double(-900 * (index + 1))))
+            }
+        }
+        #endif
         #if DEBUG
         // `-cmux-mobile-folders-open` (with `-cmux-mobile-folders-choice`, `-cmux-mobile-folders-autoanswer`):
         // Browse Folders… on the mock Mac Studio by itself, for the captures and the What's New clip.

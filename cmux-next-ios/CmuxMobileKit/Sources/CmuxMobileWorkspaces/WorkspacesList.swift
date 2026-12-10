@@ -43,6 +43,9 @@ public struct WorkspacesList: View {
     var openAccount: (() -> Void)?
     /// The terminal pages: a pressed row starts its opening tab's attach ahead of the page.
     var terminal: (any TerminalTabContent)?
+    /// Drafts on this iPhone (``PhoneDraftStore``): the offline states and the compose panel offer
+    /// them. Nil: the page offers none.
+    var drafts: PhoneDraftStore?
     /// The workspace open beside the list (the Workspaces split view, as the Mac's sidebar
     /// selection): its row keeps the press fill. Nil when the page is pushed over the list.
     var selectedWorkspaceID: String?
@@ -71,6 +74,8 @@ public struct WorkspacesList: View {
     @State private var bulkClosing: BulkClose?
     /// Set Icon…: the workspace whose icon picker is open.
     @State private var iconPicking: Workspace?
+    /// Drafts, open in its sheet (on its list, or on a new draft).
+    @State private var draftsSheet: PhoneDraftsSheet?
     /// New Workspace Group…: the Mac it goes on (one name field with the other group names).
     @State private var newGroupOnMac: String?
     /// Group by None / Group by Folder (this iPhone's view of the list).
@@ -117,6 +122,7 @@ public struct WorkspacesList: View {
                 refresh: (() async -> Void)? = nil, retryLoad: (() async -> Void)? = nil,
                 switchTeam: ((String) -> Void)? = nil, openAccount: (() -> Void)? = nil,
                 terminal: (any TerminalTabContent)? = nil,
+                drafts: PhoneDraftStore? = nil,
                 filter: MacFilter = MacFilter(),
                 selectedWorkspaceID: String? = nil,
                 updating: Binding<Bool>? = nil,
@@ -132,6 +138,7 @@ public struct WorkspacesList: View {
         self.switchTeam = switchTeam
         self.openAccount = openAccount
         self.terminal = terminal
+        self.drafts = drafts
         _filter = State(initialValue: filter)
         self.selectedWorkspaceID = selectedWorkspaceID
         self.open = open
@@ -257,7 +264,22 @@ public struct WorkspacesList: View {
             .background { WorkspacesToolbarHost(host: self) }
             // New Workspace: the compose button above the tab bar, and the room the rows leave under it.
             .environment(\.cmuxMobileFloatingBottomRoom, WorkspaceComposeButton.room)
+            // Drafts written while no Mac was online, once one is back: beside the compose button,
+            // under its open panel.
+            .overlay(alignment: .bottomTrailing) { DraftsToSendHost(host: self) }
             .overlay { WorkspaceComposeHost(host: self) }
+            .sheet(item: $draftsSheet, onDismiss: draftsClosed) { sheet in
+                if let drafts { draftsScreen(drafts, startsNew: sheet.startsNew) }
+            }
+            #if DEBUG
+            // `-cmux-mobile-open-drafts`: Drafts opens on its list at launch (its captures).
+            .task {
+                guard CommandLine.arguments.contains("-cmux-mobile-open-drafts"), !DebugLaunch.openedDrafts else { return }
+                DebugLaunch.openedDrafts = true
+                try? await Task.sleep(for: .seconds(1))
+                openDrafts(new: false)
+            }
+            #endif
             // "Updating…" (the shell's top toast) only when a refresh is slow: it reads the inbox
             // (every workspace), so it is its own view, re-run by a Mac update instead of this page.
             .background { WorkspacesRefreshWatch(host: self, gate: updatingGate, shows: updatingNotice) }
@@ -1355,6 +1377,8 @@ public struct WorkspacesList: View {
             .accessibilityIdentifier("workspaces.asleep.note")
             // A Mac whose standby helper is connected: start cmux on it from here.
             if let mac = startableMac { MacStartLine(store: store, macID: mac.id, macName: displayName(mac)) }
+            // No Mac to send to: tasks and ideas can still be written down here.
+            if let drafts { PhoneDraftsLine(store: drafts) { openDrafts(new: $0) } }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 20)
@@ -1379,11 +1403,13 @@ public struct WorkspacesList: View {
             .accessibilityIdentifier("workspaces.empty.all")
         } else if inbox.asleepNote == .emptyPage, let mac = startableMac {
             // A Mac whose standby helper is connected: Start cmux on it (``OfflineMacEmptyState``).
-            OfflineMacEmptyState(store: store, macID: mac.id, macName: displayName(mac), offline: offlineCopy(mac))
+            OfflineMacEmptyState(store: store, macID: mac.id, macName: displayName(mac), offline: offlineCopy(mac),
+                                 drafts: draftsOffer)
         } else if inbox.asleepNote == .emptyPage {
             // Same words as the note over rows (``allOfflineNote``).
             let note = allOfflineNote(inbox, overRows: false)
-            EmptyState(symbol: note.symbol, title: "\(note.title)", message: "\(note.message)")
+            EmptyState(symbol: note.symbol, title: "\(note.title)", message: "\(note.message)",
+                       secondaryTitle: draftsOffer?.title, secondary: draftsOffer?.open)
                 .accessibilityIdentifier("workspaces.empty.asleep")
         } else {
             // A Mac is online, nothing is listed and no Mac takes a new workspace from here: never
@@ -1402,7 +1428,8 @@ public struct WorkspacesList: View {
         case .offline:
             // Home's words for the same Mac (``MacOfflineCopy``), and why it went when it said; with
             // Start cmux when the Mac's standby helper is connected (``OfflineMacEmptyState``).
-            OfflineMacEmptyState(store: store, macID: mac.id, macName: displayName(mac), offline: offlineCopy(mac))
+            OfflineMacEmptyState(store: store, macID: mac.id, macName: displayName(mac), offline: offlineCopy(mac),
+                                 drafts: draftsOffer)
         case .failed where store.workspacesRefusalNow(mac.id) == .needsPairing:
             // The link is up, but the Mac's host has not approved this iPhone: only pairing again helps.
             EmptyState(
@@ -1497,11 +1524,64 @@ public struct WorkspacesList: View {
             newGroup: { if let id = target?.id { startNewEmptyGroup(on: id) } },
             agentDestinations: NewAgentChatDestination.all(creator),
             createOn: { start, directory, macID in create(start, directory: directory, on: macID) },
-            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false
+            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false,
+            draftCount: drafts?.count ?? 0,
+            openDrafts: { openDrafts(new: false) }
         ) { start, directory in
             create(start, directory: directory, on: target?.id)
         }
         .equatable()
+    }
+
+    // MARK: Drafts
+
+    /// The offline states' drafts line: its words and what a tap opens (nil: no drafts here).
+    var draftsOffer: OfflineDraftsOffer? {
+        drafts.map { drafts in
+            OfflineDraftsOffer(title: PhoneDraftsLine.title(drafts.count)) { openDrafts(new: drafts.count == 0) }
+        }
+    }
+
+    func openDrafts(new: Bool) {
+        guard drafts != nil else { return }
+        theme.haptics.impactLight()
+        draftsSheet = PhoneDraftsSheet(startsNew: new)
+    }
+
+    /// Closing Drafts with a Mac online ends the drafts' wait: the person has seen them.
+    private func draftsClosed() {
+        if !creator.availableMacs.isEmpty { drafts?.stopWaiting() }
+    }
+
+    func draftsScreen(_ drafts: PhoneDraftStore, startsNew: Bool) -> some View {
+        PhoneDraftsScreen(
+            store: drafts,
+            sending: PhoneDraftSending(destinations: NewAgentChatDestination.all(creator), displayName: displayName) { draft, directory, macID in
+                startAgentChat(with: draft, directory: directory, on: macID)
+            },
+            noMacOnline: creator.availableMacs.isEmpty,
+            startsNew: startsNew
+        )
+    }
+
+    /// Sends a draft: a new agent chat in `directory` on the Mac, opened with the draft in its message
+    /// box (the tab's composer draft, ``ComposerDraftStore``, which follows the tab once the Mac makes
+    /// it), so the person reads it over and sends it. The draft leaves Drafts once the workspace is
+    /// made; a refused one stays.
+    func startAgentChat(with draft: PhoneDraft, directory: String, on macID: String) {
+        guard let drafts, let workspace = creator.create(start: .agent(""), directory: directory, macID: macID),
+              let tab = workspace.tabs.first else {
+            theme.haptics.warning()
+            return
+        }
+        ComposerDraftStore.shared.save(draft.text, for: ComposerDraftStore.key(macID: workspace.macID, tabID: tab.id))
+        draftsSheet = nil
+        theme.haptics.impactLight()
+        open(workspace)
+        let creator = creator
+        Task { @MainActor in
+            if case .created = await creator.settled(workspace.id) { drafts.delete(draft.id) }
+        }
     }
 
     /// On for the chosen scope; turning one on chooses it (turning the chosen one off does nothing).
@@ -2532,6 +2612,7 @@ struct NewAgentChatDestination: Equatable, Identifiable {
 @MainActor
 final class DebugLaunch {
     static var openedCompose = false
+    static var openedDrafts = false
 }
 #endif
 
