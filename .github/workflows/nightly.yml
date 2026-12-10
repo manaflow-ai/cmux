@@ -1113,6 +1113,7 @@ jobs:
     timeout-minutes: ${{ 30 }}
     steps:
       - *github-token-for-git
+      # No *ci-infra-scripts: this job holds no secret (test_nightly_helpers_beside_release_build), so it runs the build commit's own scripts/ci, as runner-preflight does (#78580).
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-nightly-inputs-comments.md
       - &nightly-source-download
         name: Download the build source
@@ -1133,7 +1134,6 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         run: bash "$RUNNER_TEMP/nightly-source/unpack.sh" unpack "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}" "$RUNNER_TEMP/nightly-source"
-      - *ci-infra-scripts
       - &checkout-build-ref
         name: Checkout build ref
         id: checkout-build-ref
@@ -1146,7 +1146,6 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: false
-      - *ci-infra-scripts
       - &checkout-build-ref-retry
         name: Checkout build ref (once more, in a clean tree)
         if: steps.checkout-build-ref.outcome == 'failure'
@@ -1156,7 +1155,6 @@ jobs:
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: false
           clean: true
-      - *ci-infra-scripts
 
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
