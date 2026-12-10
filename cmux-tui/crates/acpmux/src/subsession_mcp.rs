@@ -67,8 +67,8 @@ pub(crate) fn tools() -> Value {
                 "required": ["prompt"]
             }
         },
-        // AutoCloud (`on: "auto"`) is behind the `labs.autoCloud` flag, not ready for launch: the
-        // tool offers local and cloud; the daemon refuses auto while the flag is off.
+        // AutoCloud (`on: "auto"`) is a normal Cloud placement choice. The tool offers local,
+        // cloud and auto when the daemon has Cloud placement available.
         {
             "name": "move_chat",
             "description": "Move this chat between Local (this Mac) and Cloud (your cmux Cloud machine): the app's Move to Cloud or Bring Back Local, as `cmux chat move --on local|cloud`. Answers once the chat has landed (up to 20 minutes).",

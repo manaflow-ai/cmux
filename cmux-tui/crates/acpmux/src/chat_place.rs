@@ -23,8 +23,8 @@
 //! 2026-12-05: drop the agent chat-move refusal and the ask; he never asked for them, and agents
 //! should just run the move. Every move is logged with who asked (the person, or the agent's chat)
 //! and its `--reason` (`server/auto_gate.rs`). A remote connection or a peer is never served the
-//! move (`auto_gate::request`), and `labs.autoCloud` still keeps AutoCloud off this Mac for
-//! everyone.
+//! move (`auto_gate::request`). AutoCloud is a normal Cloud placement; `cloud.autoCloud` controls
+//! machine enrollment and automated placement for the daemon.
 //!
 //! On a Cloud machine the machine moves a chat it runs home to the laptop that stands by, where it
 //! runs as `auto` (`cmux chat move --on local` there again makes it this Mac only), or between
