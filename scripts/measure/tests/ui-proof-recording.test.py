@@ -89,6 +89,17 @@ class RecordingTest(unittest.TestCase):
             self.assertIn("left no case folder", notes)
             self.assertIn("bench build differ", notes)
 
+    def test_an_inert_check_with_nothing_to_compare_is_noted_not_failed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = look(root)
+            case(root / "rec/before", "e", [10, 30, 20])
+            case(root / "rec/after", "e", [10, 20, 20])
+            record = rec.merge(out, root / "rec/before", root / "rec/after", pr=1, head=HEAD, repo="o/r",
+                               inert_result={"pairs": {}, "max_ratio": None, "inert": False})
+            self.assertEqual(record["verdict"], "pass", record["runs"])
+            self.assertIn("not checked", json.loads((out / "receipt.json").read_text())["recording_note"])
+
     def test_inert_compares_same_named_shots(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
