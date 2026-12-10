@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from runpy import run_path
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/measure/cloud-move-matrix.py"
 
@@ -53,18 +54,37 @@ class CloudMoveMatrixTests(unittest.TestCase):
                 with patch.object(cli_type, "__call__", return_value=(0, auth, "")) as mint:
                     with patch.dict(globals_, {"urlopen": read}), patch.object(globals_["time"], "sleep"):
                         observed, failure = cli.wait_for_idle_pause(machine)
-                    mint.assert_called_once_with(["--json", "auth", "token"], 35)
+                    mint.assert_called_once_with(["--json", "auth", "token", "--machine-routes"], 35)
                 requests = read.call_args_list
                 self.assertEqual(len(requests), 2)
                 for request_call in requests:
                     request = request_call.args[0]
                     self.assertEqual(request.full_url, f"{origin}/v1/read")
                     self.assertEqual(request.get_method(), "POST")
+                    self.assertEqual(request.get_header("X-cmux-team"), auth["team"])
                     self.assertEqual(json.loads(request.data), {"op": "cloud.machine.get", "params": {"machine": machine}})
                 self.assertEqual(bool(failure), bool(expected))
                 self.assertIn(expected, failure)
                 if not failure:
                     self.assertEqual(observed["pause_reason"], "idle")
+
+    def test_idle_pause_records_only_known_http_error_codes(self):
+        cli_type = run_path(str(SCRIPT))["Cli"]
+        cli = cli_type.__new__(cli_type)
+        origin = "https://cloud.example.test"
+        cli.cloud_url, cli.env = f"{origin}/v1/cloud/v2", {}
+        auth = {"api_origin": origin, "access_token": "fixture-credential", "team": "fixture-team"}
+        for code, suffix in (("cloud.machine.not_found", " (cloud.machine.not_found)"), ("unknown", "")):
+            with self.subTest(code=code):
+                payload = json.dumps({"code": code, "message": "fixture-credential"}).encode()
+                error = HTTPError(f"{origin}/v1/read", 400, "Bad Request", {}, io.BytesIO(payload))
+                read = Mock(side_effect=error)
+                with patch.object(cli_type, "__call__", return_value=(0, auth, "")):
+                    with patch.dict(cli_type.wait_for_idle_pause.__globals__, {"urlopen": read}):
+                        observed, failure = cli.wait_for_idle_pause("machine_chat")
+                self.assertEqual(observed, {})
+                self.assertEqual(failure, f"cloud.machine.get answered HTTP 400{suffix}")
+                read.assert_called_once()
 
     def test_paused_send_requires_the_new_turn_to_reply(self):
         matrix = run_path(str(SCRIPT))
