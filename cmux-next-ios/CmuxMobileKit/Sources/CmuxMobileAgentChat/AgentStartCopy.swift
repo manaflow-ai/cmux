@@ -48,6 +48,14 @@ public enum AgentStartCopy {
         String(localized: "mobile.agentChat.start.aboveHome \(folder)", bundle: .module)
     }
 
+    /// The folder a trust question is about, and its Mac's name, above the question's words.
+    public static func folderOnMac(_ folder: String, mac: String) -> String {
+        String(localized: "mobile.agentChat.start.folderOnMac \(folder) \(mac)", bundle: .module)
+    }
+
+    /// The Mac's name when the phone doesn't know it.
+    public static var macFallbackName: String { String(localized: "mobile.agentChat.start.macFallbackName", bundle: .module) }
+
     /// The Mac didn't record the person's Trust Folder (`mac`: its name).
     public static func trustNotRecorded(_ mac: String) -> String {
         String(localized: "mobile.agentChat.start.trustNotRecorded \(mac)", bundle: .module)

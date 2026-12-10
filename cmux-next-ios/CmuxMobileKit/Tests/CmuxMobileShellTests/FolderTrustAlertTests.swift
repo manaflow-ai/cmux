@@ -44,12 +44,23 @@ import UIKit
         let answer = asking(shell, marked)
         let question = try await shown(shell, marked)
         #expect(question.title == AgentStartCopy.markedTitle("app"))
-        #expect(question.message.contains("/Users/me/app") && question.message.contains("Aziz's Mac Studio"))
-        #expect(question.message.contains(AgentStartCopy.markedBody))
+        #expect(question.message == AgentStartCopy.folderOnMac("/Users/me/app", mac: "Aziz's Mac Studio") + "\n\n"
+                    + AgentStartCopy.markedBody, "the folder and its Mac in the person's language")
         #expect(shell.terminalTabs.shellCovered, "a terminal under the alert gives up the keyboard")
         shell.answerFolderTrust(question, trust: true)
         #expect(await answer.value == .trust)
         #expect(shell.folderTrust == nil)
+    }
+
+    /// A Mac the phone doesn't know by name is still named, in the person's language.
+    @Test func aMacWithoutANameIsNamedInThePersonsLanguage() async throws {
+        let shell = makeShell()
+        let unknown = FolderTrustAsk(macID: "not-in-the-store", folder: "/Users/me/web", agent: "Codex", marked: false)
+        let answer = asking(shell, unknown)
+        let question = try await shown(shell, unknown)
+        #expect(question.message.hasPrefix(AgentStartCopy.folderOnMac("/Users/me/web", mac: AgentStartCopy.macFallbackName)))
+        shell.answerFolderTrust(question, trust: false)
+        #expect(await answer.value == .notNow)
     }
 
     /// A folder nobody answered for: "Trust this folder?"; Not Now answers no.

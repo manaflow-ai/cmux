@@ -40,7 +40,7 @@ final class PendingFolderTrust {
     /// The folder and its Mac, then what starting there, or Trust Folder, allows.
     var message: String {
         let body = asksHome ? AgentStartCopy.homeBody : ask.marked ? AgentStartCopy.markedBody : AgentStartCopy.trustBody
-        return "\(ask.folder) (\(macName))\n\n\(body)"
+        return "\(AgentStartCopy.folderOnMac(ask.folder, mac: macName))\n\n\(body)"
     }
 
     /// Use Home Folder: the trust question comes next.
@@ -71,7 +71,7 @@ extension ShellModel {
         let asked = ([folderTrust].compactMap(\.self) + folderTrustQueue)
             .first { $0.ask.macID == ask.macID && $0.ask.folder == ask.folder }
         let pending = asked ?? PendingFolderTrust(
-            ask: ask, macName: store.teams.flatMap(\.macs).first { $0.id == ask.macID }?.name ?? "Mac")
+            ask: ask, macName: store.teams.flatMap(\.macs).first { $0.id == ask.macID }?.name ?? AgentStartCopy.macFallbackName)
         return await withCheckedContinuation { continuation in
             pending.wait(continuation)
             guard asked == nil else { return }

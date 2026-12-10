@@ -669,7 +669,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
             var marked = false
             if error.reason == "trust.untrusted" { marked = (try? await acpmux.isMarkedUntrusted(folder)) == true }
             let ask = FolderTrustAsk(macID: macID, folder: folder, agent: choice.name, marked: marked, home: place == .home,
-                                     notRecorded: AgentStartCopy.trustNotRecorded(link.target?.name ?? "Mac"))
+                                     notRecorded: AgentStartCopy.trustNotRecorded(link.target?.name ?? AgentStartCopy.macFallbackName))
             // These words show only after Not Now.
             throw WorkspaceCreationError(ask.marked ? Self.markedUntrusted(folder: ask.folderName)
                                                     : Self.notTrustedYet(folder: ask.folderName, agent: choice.name),
