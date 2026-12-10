@@ -386,7 +386,6 @@ fn read_once(
         }
         break (first, joined);
     };
-    assert!(!writer.list_snapshots.holds(), "the snapshot went with its last page");
     let catch_up = run_on(
         &mac.mux,
         writer,

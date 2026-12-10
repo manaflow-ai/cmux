@@ -11,9 +11,12 @@
 //! `since` catch-up after the last page starts from (list_workspaces_delta.rs), for what changed
 //! after the snapshot.
 //!
-//! The daemon holds the last [`HELD_SNAPSHOTS`] snapshots, each until its last page is served or
-//! [`SNAPSHOT_IDLE`] after its last use; a connection that takes a new one drops the one it took
-//! before. A page that names a snapshot the daemon does not hold answers `snapshot_expired`, and
+//! The daemon holds the last [`HELD_SNAPSHOTS`] snapshots, each until [`SNAPSHOT_IDLE`] after
+//! its last use; a connection that takes a new one drops the one it took before. Serving the
+//! last page does not release it: a reader asks several pages at once, so the last one is served
+//! while earlier ones are still on the wire, and a reader whose link drops then asks them again
+//! from the same snapshot on its next connection. Released on the last page, the snapshot was
+//! gone by then and the read started over from the first page. A page that names a snapshot the daemon does not hold answers `snapshot_expired`, and
 //! the client starts again from the first page. A remote device that must not see some
 //! workspaces (incognito_remote.rs) is answered as before, with no snapshot.
 //!
@@ -194,8 +197,8 @@ fn hold(snapshot: Arc<ListSnapshot>) {
             }
         });
     if started.is_err() {
-        // No sweep: a snapshot still goes after its last page, for a newer one, or at the
-        // next page request past its age.
+        // No sweep: a snapshot still goes for a newer one, or at the next page request past
+        // its age.
         HELD.lock().recover_poison().sweeping = false;
     }
 }
@@ -287,8 +290,8 @@ pub(in crate::server) fn catch_up_order(
     Ok(())
 }
 
-/// `{"snapshot_expired": true}`: the daemon holds no snapshot by that id (it expired, its last
-/// page was served, or newer reads replaced it). The client reads again from the first page.
+/// `{"snapshot_expired": true}`: the daemon holds no snapshot by that id (it expired, or newer
+/// reads replaced it). The client reads again from the first page.
 fn expired_reply() -> Value {
     json!({"snapshot_expired": true, "workspaces": [], "total": 0})
 }
@@ -363,8 +366,8 @@ impl ListSnapshot {
 /// A `list-workspaces` page with `snapshot` for a client that sees every workspace: with
 /// `true`, a new snapshot (replacing the one this connection took before) and its page from
 /// `after`; with an id, the page of the held snapshot by that id, whichever connection took it,
-/// or `snapshot_expired`. The snapshot goes once a page reaches its end. True with the reply
-/// when it holds every workspace.
+/// or `snapshot_expired`. The snapshot stays past its last page, until its age (the module
+/// doc). True with the reply when it holds every workspace.
 pub(in crate::server) fn list_workspaces_snapshot_page(
     mux: &Mux,
     snapshots: &Arc<ListSnapshots>,
@@ -400,11 +403,7 @@ pub(in crate::server) fn list_workspaces_snapshot_page(
             (current, false)
         }
     };
-    let (reply, whole) = current.page(limit, after, shape, first);
-    if reply.get("next").is_none() {
-        drop(release(&current.id));
-    }
-    Ok((reply, whole))
+    Ok(current.page(limit, after, shape, first))
 }
 
 #[cfg(test)]

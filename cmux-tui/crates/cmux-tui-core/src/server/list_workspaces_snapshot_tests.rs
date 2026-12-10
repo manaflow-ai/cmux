@@ -134,8 +134,8 @@ fn changes_between_pages_neither_skip_nor_repeat_a_row_and_the_catch_up_ends_cur
     assert_eq!(unique.len(), joined_ids.len(), "a row repeated: {joined_ids:?}");
     assert_eq!(joined, at_snapshot, "the joined pages are the Mac's list at the snapshot");
     assert_eq!(first["total"], json!(30));
-    // The snapshot went with its last page.
-    assert!(!writer.list_snapshots.holds());
+    // The snapshot stays past its last page, for a reader that did not get it.
+    assert!(writer.list_snapshots.holds());
 
     // The catch-up from the first page's cursor, as the phone sends it (with `limit`).
     let catch_up = run_on(
@@ -204,7 +204,7 @@ fn the_catch_up_says_an_order_only_when_it_is_not_the_pages_order() {
 }
 
 /// A page that names a snapshot the daemon does not hold, one past its age, one the
-/// connection's next read replaced, and one after its last page: `snapshot_expired`, and a new read works.
+/// connection's next read replaced: `snapshot_expired`, and a new read works.
 #[test]
 fn an_expired_or_unknown_snapshot_says_so_and_a_new_read_starts_clean() {
     let (mux, _) = session("snapshot-expired", 12);
@@ -237,7 +237,7 @@ fn an_expired_or_unknown_snapshot_says_so_and_a_new_read_starts_clean() {
     assert_ne!(replaced["snapshot"], newer["snapshot"]);
     assert_eq!(page(&replaced["snapshot"])["snapshot_expired"], json!(true));
 
-    // The phone starts again: every page, then the id is gone.
+    // The phone starts again: every page; the read it replaced is gone.
     let (_, joined) = read_snapshot(&mux, &writer, 4, |_| {});
     assert_eq!(joined, mac_in_sidebar_order(&mux));
     let last_id = newer["snapshot"].clone();
@@ -495,7 +495,7 @@ fn declaring_the_snapshot_capability_caps_the_connections_whole_tree() {
 
 /// A connection that closes mid-read leaves its snapshot for the reader's next connection: the
 /// pages named by the same id go on from `after` there and join into the tree as it was at the
-/// first page, whatever changed meanwhile. Past its age, or read to its end, the id is gone.
+/// first page, whatever changed meanwhile. Read to its end it still answers, until its age.
 #[test]
 fn a_snapshot_goes_on_from_the_same_page_on_a_new_connection() {
     let (mux, ids) = session("snapshot-resume", 20);
@@ -534,7 +534,7 @@ fn a_snapshot_goes_on_from_the_same_page_on_a_new_connection() {
         after = page.get("next").and_then(Value::as_u64);
     }
     assert_eq!(joined, at_snapshot, "the pages of both connections are the list at the snapshot");
-    assert!(!first_writer.list_snapshots.holds(), "it went with its last page");
+    assert!(first_writer.list_snapshots.holds(), "it stays past its last page");
 
     // The catch-up from the first page's cursor brings the joined tree to the Mac's now.
     let catch_up = run_on(
@@ -546,14 +546,13 @@ fn a_snapshot_goes_on_from_the_same_page_on_a_new_connection() {
     assert_eq!(catch_up["delta"], json!(true), "{catch_up}");
     assert_eq!(catch_up["removed"].as_array().map(Vec::len), Some(1), "{catch_up}");
 
-    // Read to its end: the id names nothing any more, on any connection.
+    // Read to its end: the id still names it on any connection, until its age.
     let (third_writer, _) = captured_writer();
-    let gone = run_on(
-        &mux,
-        &third_writer,
-        json!({"cmd": "list-workspaces", "limit": 4, "after": 4, "snapshot": id}),
-    );
-    assert_eq!(gone["snapshot_expired"], json!(true));
+    let ask = json!({"cmd": "list-workspaces", "limit": 4, "after": 4, "snapshot": id});
+    let again = run_on(&mux, &third_writer, ask.clone());
+    assert_eq!(rows(&again), rows(&second), "{again}");
+    first_writer.list_snapshots.age(SNAPSHOT_IDLE);
+    assert_eq!(run_on(&mux, &third_writer, ask)["snapshot_expired"], json!(true));
     mux.shutdown();
 }
 
