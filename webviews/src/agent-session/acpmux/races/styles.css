@@ -30,7 +30,7 @@
   padding: 8px 12px;
 }
 .race-panel button {
-  cursor: pointer;
+  cursor: default;
 }
 .race-panel button:hover {
   background: var(--page-hover);
