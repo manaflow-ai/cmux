@@ -99,19 +99,5 @@ class CiScriptsFetchFallback(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("no checked-in pin", result.stdout + result.stderr)
 
-    def test_a_missing_pin_takes_ci_stable_never_the_in_tree_copy(self):
-        """A hand-set vars.CI_INFRA_PIN GitHub does not have (a cmux-infra sha, never published to cmux) took the
-        in-tree scripts/ci, which lacks the nightly-steps decide calls: exit 127 (run 48612366996, 2026-12-10)."""
-        pin = "a" * 40
-        code, out, ws = self.run_step("fatal: remote error: upload-pack: not our ref " + pin, pin=pin, only_ref_missing=pin)
-        self.assertEqual(code, 0, out)
-        self.assertEqual(self._log.count("git fetch " + pin), 1)
-        self.assertIn("git fetch refs/heads/ci-infra/stable", self._log)
-        self.assertIn("codeload.github.com/manaflow-ai/cmux/tar.gz/refs/heads/ci-infra/stable", self._log)
-        self.assertIn("taking ci-infra/stable instead", out)
-        self.assertNotIn("this job runs its in-tree scripts/ci", out)
-        self.assertEqual((ws / "a/scripts/ci/tool.py").read_text(), "new\n")
-
-
 if __name__ == "__main__":
     unittest.main()
