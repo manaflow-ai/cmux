@@ -188,7 +188,6 @@
           ".github/workflows/ci-macos.yml",
           ".github/workflows/ci-web.yml",
           ".github/workflows/ci.yml",
-          ".github/workflows/classic-migration-staging.yml",
           ".github/workflows/cloud-journey-pr.yml",
           ".github/workflows/cmux-next-car-guards.yml",
           ".github/workflows/cmux-next-fast-tier-seed.yml",

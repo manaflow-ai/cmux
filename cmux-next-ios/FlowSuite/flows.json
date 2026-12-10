@@ -397,12 +397,13 @@
     },
     {
       "id": "new-workspace-toolbar-enables",
-      "title": "The Workspaces New Workspace toolbar button enables once daemon setup answers, after channel loss and rebind, and when a live link brings an offline Mac online",
+      "title": "The Workspaces New Workspace compose button (once the toolbar button) enables once daemon setup answers, after channel loss and rebind, and when a live link brings an offline Mac online",
       "source": ["pr:71601"],
-      "kit": ["CmuxMobileLiveTests/NewWorkspaceToolbarButtonTests"],
+      "kit": ["CmuxMobileLiveTests/NewWorkspaceComposeEnablesTests"],
       "ui": [],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceComposeButton.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MultiMacWorkspaceBackend.swift",

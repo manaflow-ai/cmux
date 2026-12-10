@@ -530,7 +530,7 @@ pub fn render_counted(
         out.push_str(&format!(
             "{hidden_total} more hidden ({}): {} ls --all\n",
             parts.join(", "),
-            crate::cli::entry::program()
+            crate::program_name::program()
         ));
     }
     out
