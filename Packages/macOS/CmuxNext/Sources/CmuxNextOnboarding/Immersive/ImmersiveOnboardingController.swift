@@ -2381,9 +2381,7 @@ public final class ImmersiveOnboardingController {
 
         let choices = state.appLanguageChoices
         let activeCode = state.appLanguageCode
-        // The rows are actions of the menu's own registry: `makeMenuItem` builds them and the registry runs them,
-        // with no selector of their own (check-menu-actions.py). Not the app's registry: there they would join the
-        // palette as bare language names. A fresh one per open; its rows' target holds it weakly, the popUp keeps it.
+        // Rows run through a menu-local registry (check-menu-actions.py), kept alive across popUp.
         let registry = ActionRegistry()
 
         let menu = NSMenu(title: "Language")
