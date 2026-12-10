@@ -27,7 +27,8 @@ def gate_branch() -> str:
 
 def gate_workflow_text() -> tuple[str | None, str]:
     """The gate workflow as the gate runs see it, and where it was read from (or why it could not be)."""
-    local = (ROOT / GATE_WORKFLOW).read_text()
+    local_path = ROOT / GATE_WORKFLOW
+    local = local_path.read_text() if local_path.exists() else ""
     if GATE_JOB_NAME.search(local):
         return local, f"this tree's {GATE_WORKFLOW}"
     branch = gate_branch()
