@@ -1,7 +1,8 @@
 import { authenticate, bearerOf, primaryProject, stackProjects, type Caller } from "./auth.ts"
 import type { Env } from "./env.ts"
 import { cachedIceServers, hopServers } from "./ice.ts"
-import { createTeam, sendTeamInvite, userEmail, userTeams } from "./stack.ts"
+import { cachedUserTeams, failureLog, forgetUserTeams } from "./membership.ts"
+import { createTeam, sendTeamInvite, userEmail } from "./stack.ts"
 import { handleTelemetry, telemetrySwitch, TelemetryError } from "./telemetry.ts"
 import { audienceOf, judgedAt, parseReport, ReportError } from "./connectivity-alerts.ts"
 import {
@@ -357,7 +358,8 @@ const requireMember = async (env: Env, teamId: string, caller: Ctx) => {
   try {
     ok = await caller.t.span("member", userHub(env, caller).isMember(teamId, { userId: caller.userId, projectId: caller.projectId, token: caller.token }, hubOwner(env, caller)))
   } catch (e) {
-    console.log(JSON.stringify({ msg: "membership check failed", error: String(e) }))
+    // A Stack failure was logged by the hub with its kind; this line says the route answered 502 for it.
+    console.log(failureLog(e, "none"))
     throw new HttpError(502, "membership_unavailable", "could not check team membership")
   }
   if (!ok) throw new HttpError(403, "not_member", "not a member of this team")
@@ -415,21 +417,10 @@ const later = (a: string | null, b: string | null) => (!a ? b : !b ? a : a > b ?
 /**
  * Per-isolate caches for the launch path (Server-Timing showed each costs a round trip to Stack or
  * Cloudflare's TURN API on every request):
- * - the caller's Stack teams for /me/macs, for a minute, one fetch in flight per user;
- * - TURN credentials, for a tenth of their lifetime, one fetch in flight.
+ * - the caller's Stack teams for /me/macs, for a minute (membership.ts `cachedUserTeams`: answers, never promises);
+ * - TURN credentials, for a tenth of their lifetime, one fetch in flight (ice.ts, kept alive by `waitUntil`).
  * (Signal sockets need no device cache: the caller's hub keeps the devices registered to the caller.)
  */
-const TEAMS_TTL_MS = 60_000
-const teamsCache = new Map<string, { at: number; teams: Promise<ReadonlyArray<string>> }>()
-const cachedUserTeams = (env: Env, caller: Caller): Promise<ReadonlyArray<string>> => {
-  const key = `${caller.projectId}\u0000${caller.userId}`
-  const hit = teamsCache.get(key)
-  if (hit && Date.now() - hit.at < TEAMS_TTL_MS) return hit.teams
-  const teams = userTeams(env, caller)
-  teamsCache.set(key, { at: Date.now(), teams })
-  teams.catch(() => teamsCache.delete(key))
-  return teams
-}
 
 /**
  * `GET /v1/standby?deviceId=`: the Mac helper's standby socket (PROTOCOL.md "Starting cmux from a phone"). The Mac is
@@ -1023,8 +1014,8 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     if (teamIds.some((t) => !t.startsWith(PERSONAL))) {
       try {
         stackTeams = new Set(await t.span("stack", cachedUserTeams(env, caller)))
-      } catch (e) {
-        console.log(JSON.stringify({ msg: "membership check failed", error: String(e) }))
+      } catch {
+        // Logged in cachedUserTeams (what failed, and that no earlier answer could stand in).
         throw new HttpError(502, "membership_unavailable", "could not check team membership")
       }
     }
@@ -1054,7 +1045,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       return fail(r.status === 401 || r.status === 403 ? 403 : 502, "team_create_failed", `Stack refused the team (${r.code})`)
     }
     // The caller's cached memberships predate the new team.
-    teamsCache.delete(`${caller.projectId}\u0000${caller.userId}`)
+    forgetUserTeams(caller)
     return json({ team: { id: r.id, name: r.name } })
   }
 
