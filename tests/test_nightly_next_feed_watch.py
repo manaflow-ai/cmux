@@ -295,6 +295,9 @@ class QueuedGateTests(unittest.TestCase):
     def test_watches_the_promotion_gate_and_the_publish_gate(self):
         self.assertIn(("cmux-tui-artifacts.yml", "feat-cmux-next"), watch.GATE_RUNS)
         self.assertIn(("nightly.yml", "nightly-next"), watch.GATE_RUNS)
+        # 2026-12-08: the golden verdict and the tick queued on starved labels and nothing paged.
+        self.assertIn(("nightly-golden-compile.yml", "feat-cmux-next"), watch.GATE_RUNS)
+        self.assertIn(("nightly-next-tick.yml", "main"), watch.GATE_RUNS)
 
     def test_a_stale_feed_names_the_queued_gate_in_the_alarm(self):
         stage = watch.Stage(True, 1.0, NOW - dt.timedelta(hours=1), "Nothing was promoted.")
@@ -828,6 +831,23 @@ class UnstartedRunTests(unittest.TestCase):
         """The recorded run: publish-nightly done at 02:12:54Z, its deltas job queued after it."""
         jobs = [live_job("publish_done"), live_job("queued_deltas")]
         self.assertFalse(watch.run_is_building(live_run(), jobs, NOW))
+
+    def test_the_finish_tail_never_blocks_the_next_installable_build(self):
+        finish = self.live(
+            run_minutes_ago=1,
+            status="in_progress",
+            event="workflow_dispatch",
+            display_title="Finish a published nightly-next build (release, deltas, notes, PR comments)",
+        )
+        advisory = live_job("mac_build_done", name="publish-release-notes", status="in_progress",
+                            conclusion=None, completed_at=None)
+        self.assertFalse(watch.run_is_building(finish, [advisory], NOW))
+        gh, answer = self.guard([finish], [advisory])
+        self.assertEqual(answer, f"dispatched nightly-next-tick.yml for {self.TIP}")
+        self.assertEqual(len(gh.dispatched), 1)
+
+        push = dict(finish, event="push")
+        self.assertTrue(watch.run_is_building(push, [advisory], NOW))
 
     def test_a_tip_older_than_twenty_minutes_is_built_however_fresh_the_feed(self):
         """A feed published a minute ago may carry a commit from long before the tip."""

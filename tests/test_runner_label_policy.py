@@ -331,6 +331,12 @@ class VersionFreeMacLabels(unittest.TestCase):
                           "Mac-Gateway"):
                 with self.subTest(name=name, label=label):
                     self.assertEqual(self.drifted(name, label), [name])
+            # ci-macos.yml reads one as a pull request job's runs-on: never a runner's name or a trusted
+            # pool's label in the old spelling either.
+            for label in ("glaeda-runner-x", "glaeda-runner-mini-07", "glaeda-trusted-std-xcode-26.6",
+                          "glaeda-trusted-light-xcode-27.2", "Glaeda-Trusted-Std-Xcode-26.6", "glaeda-trusted-"):
+                with self.subTest(name=name, label=label):
+                    self.assertEqual(self.drifted(name, label), [name])
         # A variable that is neither a runner's nor a gateway's stays unread.
         self.assertEqual(self.drifted("CI_OWNED_POOL_SLOTS", "mac-trusted-std"), [])
 
@@ -368,7 +374,71 @@ class WorkflowBoundsTakeVersionFreeLabels(unittest.TestCase):
                                  f"{path.name}: {match[0]} has no mac- arm beside it")
         self.assertGreaterEqual(seen, 18)
 
+    MAC_PREFIX = re.compile(r"startsWith\([^()]+?, '(mac[^']*)'\)", re.I)
+    HOSTED = ("macos-26", "macos-latest", "macos-15-xlarge", "macOS", "blacksmith-6vcpu-macos-26",
+              "blacksmith-12vcpu-macos-26", "glaeda-runner-x")
+
     def test_the_prefix_cannot_take_a_hosted_image(self) -> None:
+        # Every mac prefix a workflow bounds on, read from the workflows. GitHub's startsWith ignores case;
+        # `macos-26` and `macOS` start with none of them, and none is shorter than `mac-`.
+        prefixes: dict[str, str] = {}
+        for path in sorted(self.WORKFLOWS.glob("*.yml")):
+            for match in self.MAC_PREFIX.finditer(path.read_text(encoding="utf-8")):
+                prefixes.setdefault(match[1], path.name)
+        self.assertIn("mac-", prefixes)
+        for prefix, where in prefixes.items():
+            if prefix.lower().startswith("macos"):
+                continue  # a bound on the hosted images themselves, not an owned Mac bound
+            with self.subTest(prefix=prefix, workflow=where):
+                self.assertTrue(prefix.startswith("mac-"), f"{where}: {prefix!r} is not a mac- prefix")
+                for label in self.HOSTED:
+                    self.assertFalse(label.lower().startswith(prefix.lower()), (where, prefix, label))
+
+    # A shell match on the owned Macs' old label shape: `glaeda-*)` in a case, `== glaeda-*` in a test.
+    # A runner NAME match (`*-glaeda`, `*-glaeda-*`) is another thing and is not read here.
+    SHELL_OWNED = re.compile(r"(?<![A-Za-z0-9*_-])glaeda-\*")
+
+    def shell_sites(self) -> list[tuple[str, int, str]]:
+        sites = []
+        paths = sorted(self.WORKFLOWS.glob("*.yml")) + sorted((ROOT / "scripts").rglob("*.sh"))
+        for path in paths:
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                code = line.strip()
+                if code.startswith(("#", "description:", "echo ")) or not self.SHELL_OWNED.search(code):
+                    continue
+                sites.append((str(path.relative_to(ROOT)), number, code))
+        return sites
+
+    def test_a_shell_match_on_the_owned_macs_reads_a_mac_label_beside_it(self) -> None:
+        # What BARE cannot see: a `case ... in glaeda-*)` or `[[ ... == glaeda-* ]]` that decides "this is one
+        # of our Macs" must take the version-free labels on the same line, or a variable set to one of them
+        # falls into the hosted branch.
+        sites = self.shell_sites()
+        self.assertGreaterEqual(len(sites), 9, sites)
+        for where, number, code in sites:
+            with self.subTest(site=f"{where}:{number}"):
+                self.assertRegex(code, r"(?<![A-Za-z0-9_-])mac-(?:\*|std|light|gui|sim)",
+                                 f"{where}:{number}: glaeda-* has no mac-* twin beside it")
+                # A picker that names its labels never names a trusted one.
+                self.assertNotIn("mac-trusted", code)
+
+    def test_the_shell_reading_sees_a_site_without_its_twin(self) -> None:
+        for line in ('glaeda-*) ;;', 'case "$owned" in glaeda-*) ;; *) owned="" ;; esac',
+                     'elif [[ "${CMUX_PRODUCT_RUNNER:-}" == glaeda-* ]]; then'):
+            self.assertTrue(self.SHELL_OWNED.search(line), line)
+        for line in ('*-glaeda|*-glaeda-*) owned=1 ;;', '*-glaeda|*-glaeda-[0-9]*) ;;'):
+            self.assertIsNone(self.SHELL_OWNED.search(line), line)
+
+    def test_the_policy_and_the_pickers_read_the_same_version_free_labels(self) -> None:
+        # Two copies of one set (runner_label_policy.py and pr_runner_pool.py): a label added to one alone
+        # would be a label a variable may name that no picker knows, or the reverse.
+        import pr_runner_pool
+        import runner_label_policy
+
+        self.assertEqual(runner_label_policy.VERSION_FREE_LABEL.pattern, pr_runner_pool.VERSION_FREE_LABEL.pattern)
+        self.assertEqual(runner_label_policy.VERSION_FREE_LABEL.flags, pr_runner_pool.VERSION_FREE_LABEL.flags)
+
+    def test_the_literal_mac_prefix_cannot_take_a_hosted_image(self) -> None:
         # GitHub's startsWith ignores case; `macos-26` and `macOS` still do not start with `mac-`.
         for label in ("macos-26", "macos-latest", "macOS", "blacksmith-6vcpu-macos-26", "glaeda-runner-x"):
             self.assertFalse(label.lower().startswith("mac-"), label)
@@ -452,7 +522,7 @@ class NightlySlotVariable(unittest.TestCase):
             reads = [line for line in text.splitlines()
                      if "runs-on:" in line and "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER" in line]
             # Only the Mac job (the canary, the smoke) reads it: pick and the Linux tail jobs take the one-job
-            # cmux-gcp-nightly-jit-x64 VM on a schedule, off the nightly minis.
+            # cmux-need-secret-nightly VM on a schedule, off the nightly minis.
             self.assertEqual(len(reads), 1, workflow)
             for line in reads:
                 self.assertEqual(line.count("vars.CI_NIGHTLY_NEXT_BUILD_RUNNER"), 2, line)

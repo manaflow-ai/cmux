@@ -30,7 +30,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: pull-requests:write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: pull-requests:write token
     # Writes are paced under GitHub's hourly content limit (about 500): a
     # 500-PR release takes about an hour. A refusal stops the run; a rerun
     # skips the PRs already noted.

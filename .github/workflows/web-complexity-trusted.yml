@@ -77,15 +77,16 @@ jobs:
           persist-credentials: false
 
       - name: Require an ephemeral runner
-        # Blacksmith, our one-job PR-control JIT VMs and the elastic one-job
-        # runners report self-hosted; their runner names identify them. The
-        # elastic ones serve cmux-gcp-pr-control-jit-x64 under two names, both
-        # one ephemeral registration per job: owned slots <box>-el-w<n> and the
-        # lane-gh broker's pool mints <vm>-el-<hex8> (job 146158816590, 2026-12-06,
-        # refused one). Same admission as cla.yml. A persistent
-        # pool runner (cmux-runner-pool-*) and a persistent owned Mac (glaeda)
-        # still fail here.
-        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-') && !startsWith(runner.name, 'cmux-gha-runner-pc-') && !contains(runner.name, '-el-')) || contains(runner.name, 'glaeda')
+        # Blacksmith, our one-job PR-control JIT VMs and our owned one-job runners
+        # report self-hosted; their runner names identify them. Owned one-job
+        # runners take one job and are gone after it: <box>-oc-<n> containers and
+        # the elastic runners, which serve cmux-gcp-pr-control-jit-x64 under two
+        # names, both one ephemeral registration per job: owned slots
+        # <box>-el-w<n> and the lane-gh broker's pool mints <vm>-el-<hex8>
+        # (job 146158816590, 2026-12-06, refused one). Same admission as cla.yml.
+        # A persistent pool runner (cmux-runner-pool-*) and a persistent owned
+        # host (glaeda) still fail here.
+        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-') && !startsWith(runner.name, 'cmux-gha-runner-pc-') && !contains(runner.name, '-oc-') && !contains(runner.name, '-el-')) || contains(runner.name, 'glaeda')
         run: |
           set -euo pipefail
           echo "::error::Web complexity requires a GitHub-hosted, Blacksmith or one-job PR-control JIT runner"

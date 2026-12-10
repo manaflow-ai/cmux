@@ -14,9 +14,9 @@ it. A required workflow that only needs to act on some changes has to start
 anyway and pass early, the way backend-migrations.yml's gate does.
 
 The required contexts come from scripts/ci/required_status_checks.py, the
-in-tree mirror of the ruleset, and are matched to jobs by name through the same
-context_of() the timeout guard uses. A context that matches no job fails here
-rather than quietly guarding nothing.
+in-tree mirror of the ruleset. The timeout and path filter guards share the
+job lookup, including checks reported by reusable workflows. A context that
+matches no job fails here rather than quietly guarding nothing.
 
 Run with workflow files as arguments to check them in place of the same-named
 files under .github/workflows/, for example a version from history.
@@ -32,7 +32,7 @@ from pathlib import Path
 
 import yaml
 
-from test_ci_required_checks_are_bounded import context_of, load
+from test_ci_required_checks_are_bounded import load, required_check_owners
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -65,19 +65,9 @@ def events(workflow: dict) -> dict:
 
 
 def violations(workflows: dict[Path, dict], required: tuple[str, ...] = REQUIRED_CHECKS) -> list[str]:
-    owners: dict[str, set[Path]] = {}
-    for path, workflow in workflows.items():
-        for job_id, job in (workflow.get("jobs") or {}).items():
-            if not isinstance(job, dict):
-                continue
-            try:
-                context = context_of(job_id, job, path, workflow)
-            except ValueError:
-                # The timeout guard reports a malformed CLA route; here it is
-                # enough that the job cannot be matched by name.
-                continue
-            if context in required:
-                owners.setdefault(context, set()).add(path)
+    # The timeout guard reports malformed names. Here an unmatched required
+    # check is enough to fail.
+    owners = required_check_owners(workflows, required, [])
 
     failures = [
         f"required check {context!r} matches no job, so nothing here can guard it"
@@ -141,6 +131,15 @@ class PathFilterTests(unittest.TestCase):
         document = self.backend_migrations()
         events(document)["merge_group"]["paths-ignore"] = ["docs/**"]
         self.assertTrue(any("`merge_group` with `paths-ignore`" in f for f in self.check(document)))
+
+    def test_paths_on_the_caller_of_a_required_job_are_rejected(self) -> None:
+        caller = WORKFLOWS / "ci.yml"
+        called = WORKFLOWS / "ci-web.yml"
+        workflows = {path: load(path) for path in (caller, called)}
+        events(workflows[caller])["pull_request"]["paths"] = ["web/**"]
+        failures = violations(workflows, ("web / Web status",))
+        self.assertEqual(len(failures), 1)
+        self.assertIn("ci.yml produces the required check 'web / Web status'", failures[0])
 
     def test_paths_on_push_is_allowed(self) -> None:
         # push never gates a pull request, so web-complexity-trusted.yml's

@@ -17,7 +17,7 @@ on:
         options:
           - cmux-fleet-linux-x64
           - cmux-freestyle-linux-x64
-          - cmux-gcp-lane-build-x64
+          - cmux-need-l
           - cmux-linux
       nonce:
         description: Unique id HQ finds this run by

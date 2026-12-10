@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { isProviderFault, onFreshMachines, reachabilityKey } from "../scripts/check-devbox-image-reachable";
+import { failureLine, isProviderFault, onFreshMachines, reachabilityKey } from "../scripts/check-devbox-image-reachable";
 
 describe("devbox reachability run key", () => {
   const defaults = [
@@ -85,5 +85,10 @@ describe("devbox reachability provider faults", () => {
       throw fault(429, "INFRASTRUCTURE_OVERLOADED");
     }, 3, 1, noSleep)).rejects.toThrow("INFRASTRUCTURE_OVERLOADED");
     expect(calls).toBe(3);
+  });
+
+  test("a provider that gave no machine is reported as the provider's, not the image's", () => {
+    expect(failureLine(fault(429, "INFRASTRUCTURE_OVERLOADED"), 5)).toMatch(/^PROVIDER_UNAVAILABLE: the provider failed 5 machines/);
+    expect(failureLine(new Error("baked client could not reach the daemon"))).toBe("UNREACHABLE: baked client could not reach the daemon");
   });
 });

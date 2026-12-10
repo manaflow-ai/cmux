@@ -1007,27 +1007,31 @@ def test_ephemeral_guard_admits_the_routed_runner() -> None:
     assert "cmux-gcp-pr-control-jit-x64" in job["runs-on"], job["runs-on"]
     guard = next(step for step in job["steps"] if step.get("name") == "Require an ephemeral runner")
     allowed = re.findall(r"!startsWith\(runner\.name, '([^']+)'\)", guard["if"])
-    allowed_in = re.findall(r"!contains\(runner\.name, '([^']+)'\)", guard["if"])
-    refused_in = re.findall(r"\|\| contains\(runner\.name, '([^']+)'\)", guard["if"])
+    infixes = re.findall(r"!contains\(runner\.name, '([^']+)'\)", guard["if"])
+    refused = re.findall(r"\|\| contains\(runner\.name, '([^']+)'\)", guard["if"])
+    assert infixes and refused, guard["if"]
 
     def fails(environment: str, name: str) -> bool:
-        if any(p in name for p in refused_in):
-            return True
-        return environment != "github-hosted" and not any(name.startswith(p) for p in allowed) \
-            and not any(p in name for p in allowed_in)
+        admitted = any(name.startswith(p) for p in allowed) or any(i in name for i in infixes)
+        return (environment != "github-hosted" and not admitted) or any(r in name for r in refused)
 
     # cmuxterm-hq runner_pool.py: PR_CONTROL_JIT_LABEL's VMs are PREFIX + "pc-".
     assert not fails("self-hosted", "cmux-gha-runner-pc-1121-130000-abc123")
     assert not fails("self-hosted", "blacksmith-4vcpu-ubuntu-2404-xyz")
+    # Owned one-job runners: <box>-el-<n> elastic runners, <box>-oc-<n> containers.
+    assert not fails("self-hosted", "box-1-el-w18")
+    assert not fails("self-hosted", "box-1-oc-7f3c2a91")
+    assert fails("self-hosted", "box-1")
+    assert fails("self-hosted", "box-1-glaeda-el-w7")
     assert not fails("github-hosted", "GitHub Actions 12")
     assert fails("self-hosted", "cmux-runner-pool-e1bx-0012")
     assert fails("self-hosted", "cmux-gha-runner-nj-1121-130000-abc123")
     # The owned one-job elastic runners took cmux-gcp-pr-control-jit-x64 on 2026-12-04
-    # (leo-workspace tools/owned_elastic_runners.py runner_name); a persistent owned Mac did not.
+    # as <box>-el-w<n>; a persistent owned host did not.
     assert not fails("self-hosted", "box-1-el-w9")
     # The lane-gh broker's pool mints for the same label: <vm>-el-<hex8> (job 146158816590).
     assert not fails("self-hosted", "vm-4-el-5b8f609d")
-    assert fails("self-hosted", "cmux21-glaeda-el-w1")
+    assert fails("self-hosted", "box-2-glaeda-el-w1")
 
 
 def main() -> int:

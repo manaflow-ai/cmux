@@ -7,7 +7,7 @@ overflow provider through the CI_TRUSTED_RUNNER selector, the same pools as ever
 required CLA policy guard jobs 136180710145 and 136182264409 sat queued with no runner from 08:41Z, and GitHub
 refused the merge on base-branch policy.
 
-So every job behind a required check leads with a label no other job asks for, `cmux-gcp-gate-jit-x64`. The
+So every job behind a required check leads with a label no other job asks for, `cmux-need-gate`. The
 fleet reconciler serves it with one-job VMs only (no cloud identity, deleted after the job), ahead of every PR
 label, under its own cap sized to the gates' volume and with runners kept warm, so a required check starts
 however deep the PR backlog is. The label is written out as a literal: the `vars.CI_GATE_SKIP_FLEET` switch and
@@ -25,6 +25,7 @@ listed job reports, or any other job on the label, fails.
 """
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -35,11 +36,23 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 from required_status_checks import REQUIRED_CHECKS  # noqa: E402
+from owned_linux_spill import unrung  # noqa: E402  (attempt 1's label; the Namespace re-run is owned_linux_spill's)
 
-GATE_LABEL = "cmux-gcp-gate-jit-x64"
+GATE_LABEL = "cmux-need-gate"
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 GATE_OPERAND = "vars.CI_GATE_SKIP_FLEET != '1' && '" + GATE_LABEL + "' || "
 GATE_VALUE = FORK_BRANCH + "'" + GATE_LABEL + "' }}"
+# The two CLA jobs keep the gate's old name: scripts/ci/validate-cla-policy.rb runs from base and pins cla.yml and
+# cla-policy-guard.yml byte for byte, so their label moves only in a reviewed CLA policy PR (a successor pin on main,
+# then a trusted exact-head review). The owned pool serves this name too (owned_elastic_runners served_labels()).
+CLA_GATE_LABEL = "cmux-gcp-gate-jit-x64"
+CLA_PINNED = {("cla.yml", "CLAAssistant"), ("cla-policy-guard.yml", "validate")}
+CLA_GATE_VALUE = FORK_BRANCH + "'" + CLA_GATE_LABEL + "' }}"
+FORK_HEAD_OPERAND = ("startsWith(github.event_name, 'pull_request') && "
+                     "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || ")
+# The pull_request-only form of that operand (ci-web.yml's Web status runs under ci.yml's pull_request event).
+FORK_PR_OPERAND = FORK_HEAD_OPERAND.replace("startsWith(github.event_name, 'pull_request')",
+                                            "github.event_name == 'pull_request'", 1)
 # (workflow file, job) -> the required check it reports, or the required check it gates (a job the reporting
 # job needs: the check cannot start before it ends).
 GATE_JOBS = {
@@ -52,6 +65,8 @@ GATE_JOBS = {
     ("backend-migrations.yml", "apply-production"): "backend migrations applied",
     ("merge-group-policy-checks.yml", "cla-assistant"): "CLA Assistant",
     ("merge-group-policy-checks.yml", "cla-policy-guard"): "CLA policy guard",
+    # ci.yml's `web` call of ci-web.yml reports its `Web status` job as `web / Web status` (#76797).
+    ("ci-web.yml", "web-status"): "web / Web status",
 }
 # Jobs whose move waits on a validator that runs from base (see the module docstring), with the step that moves
 # them. Each still uses the exact selector the validator admits today.
@@ -70,6 +85,8 @@ POOL_JOBS = {
     # backend-migrations' `backend migrations applied` once the plan succeeded and found no migration change: one
     # echo, permissions {}. 2026-11-25 21:22-21:50Z: 96 of 127 queued gate-label jobs were that echo (~14 min waits).
     ("backend-migrations.yml", "gate-no-change"),
+    # Web status only reads its needs' results (one python step, no token): the persistent pool.
+    ("ci-web.yml", "web-status"),
 }
 CLA_SELECTOR = (FORK_BRANCH + "contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\","
                 "\"blacksmith-4vcpu-ubuntu-2404\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || "
@@ -82,7 +99,7 @@ def load(name: str) -> dict:
 
 def runs_on(job: dict) -> str:
     value = job.get("runs-on", "")
-    return " ".join(value) if isinstance(value, list) else str(value)
+    return unrung(" ".join(value) if isinstance(value, list) else str(value))
 
 
 def all_jobs():
@@ -137,7 +154,12 @@ class RequiredGateLabelTest(unittest.TestCase):
                 continue
             with self.subTest(workflow=name, job=job_id, check=check):
                 value = runs_on(load(name)["jobs"][job_id])
-                self.assertEqual(value, POOL_VALUE if (name, job_id) in POOL_JOBS else GATE_VALUE)
+                want = (POOL_VALUE if (name, job_id) in POOL_JOBS else
+                        CLA_GATE_VALUE if (name, job_id) in CLA_PINNED else GATE_VALUE)
+                # A pull_request_target workflow sends a fork head to GitHub-hosted first (test_ci_fork_runner_routing
+                # test_a_pull_request_target_fork_head_takes_github_hosted_first); the label after it is unchanged.
+                self.assertIn(value, {want, *(want.replace(FORK_BRANCH, FORK_BRANCH + operand, 1)
+                                              for operand in (FORK_HEAD_OPERAND, FORK_PR_OPERAND))})
 
     def test_a_staged_job_keeps_the_admitted_selector_until_its_step(self) -> None:
         for (name, job_id), step in sorted(STAGED.items()):
@@ -149,10 +171,14 @@ class RequiredGateLabelTest(unittest.TestCase):
     def test_the_cla_validator_admits_the_gate_selector_and_guard(self) -> None:
         # The staged moves can land only once the base validator admits them.
         validator = (ROOT / "scripts" / "ci" / "validate-cla-policy.rb").read_text(encoding="utf-8")
-        gate_selector = CLA_SELECTOR.replace(FORK_BRANCH, FORK_BRANCH + GATE_OPERAND, 1)
+        gate_selector = CLA_SELECTOR.replace(FORK_BRANCH, FORK_BRANCH + GATE_OPERAND.replace(GATE_LABEL, CLA_GATE_LABEL), 1)
         self.assertIn(gate_selector.replace('"', '\\"'), validator)
-        self.assertIn("CLA_GATE_RUNNER_EXPRESSIONS = [CLA_GATE_RUNNER_EXPRESSION, CLA_GATE_ONLY_RUNNER_EXPRESSION].freeze",
-                      validator)
+        self.assertIn("CLA_GATE_RUNNER_EXPRESSIONS = [CLA_GATE_RUNNER_EXPRESSION, CLA_GATE_ONLY_RUNNER_EXPRESSION,\n"
+                      "  CLA_NEED_GATE_ONLY_RUNNER_EXPRESSION].freeze", validator)
+        # The provider-agnostic gate label is admitted in the gate family (same step guard) before the CLA jobs move.
+        self.assertIn("CLA_NEED_GATE_ONLY_RUNNER_EXPRESSION = \"${{ github.repository_owner != 'manaflow-ai' && "
+                      "'ubuntu-24.04' || '#{CLA_NEED_GATE_LABEL}' }}\".freeze", validator)
+        self.assertIn('CLA_NEED_GATE_LABEL = "cmux-need-gate".freeze', validator)
         self.assertIn("CLA_RUNNERS = ([CLA_RUNNER] + CLA_BLACKSMITH_RUNNERS + [CLA_TRUSTED_RUNNER_EXPRESSION] + "
                       "CLA_GATE_RUNNER_EXPRESSIONS +\n  [CLA_OWNED_GATE_RUNNER_EXPRESSION]).freeze", validator)
         # GCP CI is at zero (2026-12-04): the CLA jobs move to the owned one-job runners, whose names carry -oc-
@@ -163,8 +189,10 @@ class RequiredGateLabelTest(unittest.TestCase):
 
     def test_only_gate_jobs_ask_for_the_gate_label(self) -> None:
         # The label stays reserved: a PR or build job on it would put the backlog back in front of the gates.
-        found = {(name, job_id) for name, job_id, job in all_jobs() if GATE_LABEL in runs_on(job)}
-        self.assertEqual(found, set(GATE_JOBS) - set(STAGED) - POOL_JOBS)
+        # The exact label, not a prefix: cmux-need-gate-control and -queue are their own classes.
+        found = {(name, job_id) for name, job_id, job in all_jobs()
+                 if re.search(r"(?<![\w-])" + re.escape(GATE_LABEL) + r"(?![\w-])", runs_on(job))}
+        self.assertEqual(found, set(GATE_JOBS) - set(STAGED) - POOL_JOBS - CLA_PINNED)
 
     def test_no_gate_job_reads_a_variable_for_its_runner(self) -> None:
         # A gate job's runner is a literal: a variable in front of it could move a required check back behind the

@@ -139,6 +139,17 @@ VERSION_FREE_LABEL = re.compile(
 MAC_NAMESPACE = re.compile(r"mac-[a-z0-9._-]*", re.I)
 
 
+GATEWAY_REFUSED = re.compile(r"glaeda-(?:runner|trusted)-.*", re.I)
+
+
+def gateway_reason(label: str) -> str | None:
+    """Why a gateway variable may not name this label, or None. Additive to what it took before: the versioned
+    gateway label (glaeda-gateway-xcode-<v>), mac-gateway, a cloud label and an unset value all stay fine."""
+    if GATEWAY_REFUSED.fullmatch(label):
+        return "is a runner's name or a trusted pool's label, which a gateway variable never names"
+    return version_free_reason(label, None, "a gateway variable")
+
+
 def version_free_reason(label: str, allowed: re.Pattern[str] | None, holder: str) -> str | None:
     """Why a mac-* label is not allowed in this variable, or None when the label is fine or is not a mac-* label.
 
@@ -393,12 +404,13 @@ def drifted_runner_variables(
         elif name in (NIGHTLY_RUNNER_VARIABLE, "CI_NIGHTLY_NEXT_TRUSTED_RUNNER"):
             reason = nightly_runner_reason(value.strip())
         elif "RUNNER" not in name:
-            # A gateway variable (CI_*_GATEWAY) is checked for one thing: a mac-* label in it (mac-gateway is
-            # the one its jobs want) is never a trusted pool's and is one a runner carries. Every other value of
-            # it, and every other variable, is not this report's to judge.
+            # A gateway variable (CI_*_GATEWAY) is checked for what a pull request job's runs-on must never be
+            # (ci-macos.yml reads CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY as one): a runner's name, a trusted pool's
+            # label in either spelling, or a mac-* label no runner carries (mac-gateway is the one its jobs want).
+            # Every other value of it, and every other variable, is not this report's to judge.
             if not GATEWAY_VARIABLE.fullmatch(name) or value.strip() == GATEWAY_MAC_LABEL:
                 continue
-            reason = version_free_reason(value.strip(), None, "a gateway variable")
+            reason = gateway_reason(value.strip())
         elif name.startswith(MACOS_RUNNER_PREFIX) and OWNED_MAC_LABEL.fullmatch(value.strip()):
             # Owned Macs first is the settled routing (Leo, 2026-11-19: Linux first, then owned Macs; the cloud
             # is an overflow switch nothing depends on). A signing job's variable is still held to an ephemeral

@@ -1,0 +1,16 @@
+[
+  {
+    "filename": ".github/workflows/cloud-selftest.yml",
+    "status": "modified",
+    "additions": 1,
+    "deletions": 1,
+    "patch": "@@ -68,7 +68,7 @@ jobs:\n               console.log(rows.filter((s) => (s.tags ?? []).some((t) => want.has(t))).map((s) => s.name).join(\",\"));')\n             sel=(--scenario \"$names\")\n           fi\n-          bun scripts/cmux-next/cloud-selftest.ts run --backend staging --fixtures stack --driver api \"${sel[@]}\" --out \"$out\"\n+          bun scripts/cmux-next/cloud-selftest.ts run --backend staging --fixtures stack --driver api ${sel[@]+\"${sel[@]}\"} --out \"$out\"\n \n       - name: Summary\n         if: ${{ !cancelled() }}"
+  },
+  {
+    "filename": "scripts/measure/stable-delta-sizes.sh",
+    "status": "modified",
+    "additions": 3,
+    "deletions": 3,
+    "patch": "@@ -47,7 +47,7 @@ echo \"new: $new_tag; bases: ${base_tags[*]}\"\n \n fetch() { curl -fsSL --retry 4 --retry-delay 10 -o \"$2\" \"https://github.com/$repo/releases/download/$1/cmux-macos.dmg\"; }\n fetch \"$new_tag\" \"$work/new/cmux-macos.dmg\"\n-for tag in \"${base_tags[@]}\"; do fetch \"$tag\" \"$work/previous/cmux-macos-$tag.dmg\"; done\n+for tag in ${base_tags[@]+\"${base_tags[@]}\"}; do fetch \"$tag\" \"$work/previous/cmux-macos-$tag.dmg\"; done\n \n # CFBundleVersion, SUPublicEDKey and CFBundleShortVersionString of the app in a DMG, tab-separated.\n app_facts() {\n@@ -64,7 +64,7 @@ app_facts() {\n }\n IFS=$'\\t' read -r new_build new_key new_short < <(app_facts \"$work/new/cmux-macos.dmg\")\n base_builds=()\n-for tag in \"${base_tags[@]}\"; do\n+for tag in ${base_tags[@]+\"${base_tags[@]}\"}; do\n   IFS=$'\\t' read -r build _ _ < <(app_facts \"$work/previous/cmux-macos-$tag.dmg\")\n   base_builds+=(\"$build\")\n done\n@@ -115,5 +115,5 @@ for b in bases:\n     pct = f\"{b['percent_of_full']}%\" if n is not None else \"-\"\n     print(f\"| {b['tag']} | {b['build']} | {size} | {pct} |\")\n PY\n-printf '%s\\n' \"${rows[@]}\" | python3 \"$work/report.py\" \"$new_tag\" \"$new_short\" \"$new_build\" \"$full\" \"$seconds\" \\\n+printf '%s\\n' ${rows[@]+\"${rows[@]}\"} | python3 \"$work/report.py\" \"$new_tag\" \"$new_short\" \"$new_build\" \"$full\" \"$seconds\" \\\n   \"$(hostname -s)\" \"$out/stable-delta-sizes.json\""
+  }
+]

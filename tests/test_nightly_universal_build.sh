@@ -55,7 +55,7 @@ if ! awk '
   in_cache && /path: build-universal\/CompilationCache\.noindex/ { saw_path[job]=1 }
   in_cache && /key: xcode-compilation-release-/ { saw_key[job]=1 }
   in_cache && /steps\.compilation-cache-key\.outputs\.toolchain/ { saw_toolchain[job]=1 }
-  in_cache && /\(needs\.decide-main\.outputs\.head_sha \|\| needs\.decide\.outputs\.head_sha\)/ { saw_head_sha[job]=1 }
+  in_cache && /needs\.decide\.outputs\.head_sha/ { saw_head_sha[job]=1 }
   in_cache && /restore-keys:/ { saw_restore[job]=1 }
   END {
     exit !(saw_path["refresh"] && saw_key["refresh"] && saw_toolchain["refresh"] && saw_head_sha["refresh"] && saw_restore["refresh"] &&
@@ -95,7 +95,7 @@ fi
 if ! awk '
   /^  decide:/ { in_decide=1; next }
   in_decide && /^  [a-zA-Z0-9_-]+:/ { in_decide=0 }
-  in_decide && /cmux-gcp-secret-jit-x64/ { saw_runner_override=1 }
+  in_decide && /cmux-need-secret/ { saw_runner_override=1 }
   END { exit !saw_runner_override }
 ' "$WORKFLOW_FILE"; then
   echo "FAIL: the short nightly decide gate must use the trusted fast-check fallback"
@@ -138,7 +138,7 @@ if ! awk -v refresh_runner="runs-on: \${{ github.repository_owner != 'manaflow-a
   /^  refresh-compilation-cache:/ { in_refresh=1; next }
   in_refresh && /^  [a-zA-Z0-9_-]+:/ { in_refresh=0 }
   in_refresh && /timeout-minutes: 90/ { saw_cold_build_timeout=1 }
-  in_refresh && /if: (\$\{\{ !cancelled\(\) && .* && \()?github\.event_name == '\''schedule'\'' && github\.event\.schedule == '\''17 \*\/6 \* \* \*'\''/ { saw_schedule_gate=1 }
+  in_refresh && /if: github\.event_name == '\''schedule'\'' && github\.event\.schedule == '\''17 \*\/6 \* \* \*'\''/ { saw_schedule_gate=1 }
   # Match the whole expression, not a prefix of it. `.*vars\.NAME` also matches
   # the ungated form, so this guard would keep passing if somebody dropped the
   # paid-overflow gate from the lane it exists to pin.
@@ -159,7 +159,7 @@ if ! awk -v refresh_runner="runs-on: \${{ github.repository_owner != 'manaflow-a
   exit 1
 fi
 
-if ! grep -Fq "(needs.decide-main.outputs.should_build || needs.decide.outputs.should_build) == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *')" "$WORKFLOW_FILE"; then
+if ! grep -Fq "if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *')" "$WORKFLOW_FILE"; then
   echo "FAIL: manual runs, the 15-minute tick and the daily 08:05 backstop must sign, notarize, and publish Nightly"
   exit 1
 fi
@@ -167,7 +167,7 @@ fi
 if ! awk '
   /^      - name: Checkout build ref/ { in_checkout=1; next }
   in_checkout && /^      - name:/ { in_checkout=0 }
-  in_checkout && /ref: \$\{\{ \(needs\.decide-main\.outputs\.head_sha \|\| needs\.decide\.outputs\.head_sha\) \}\}/ { saw_fixed_sha=1 }
+  in_checkout && /ref: \$\{\{ needs\.decide\.outputs\.head_sha \}\}/ { saw_fixed_sha=1 }
   END { exit !saw_fixed_sha }
 ' "$WORKFLOW_FILE"; then
   echo "FAIL: Nightly must build the fixed source revision selected by the decide job"
@@ -223,7 +223,7 @@ if ! awk '
 fi
 
 if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.run_attempt == 1 && github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)) || needs.pick-nightly-app-runner.outputs.cloud || 'blacksmith-6vcpu-macos-26' }}" \
-       -v app_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (needs.decide-main.outputs.fast_build || needs.decide.outputs.fast_build) != 'true' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL != '' && vars.CI_NIGHTLY_TRUSTED_RUNNER != '' && needs.pick-nightly-app-runner.outputs.trusted != 'false' && fromJSON(format('[\"{0}\", \"{1}\"]', vars.CI_SEED_TRUSTED_POOL, vars.CI_NIGHTLY_TRUSTED_RUNNER)) || needs.pick-nightly-app-runner.outputs.cloud || 'blacksmith-6vcpu-macos-26' }}" '
+       -v app_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.fast_build != 'true' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL != '' && vars.CI_NIGHTLY_TRUSTED_RUNNER != '' && needs.pick-nightly-app-runner.outputs.trusted != 'false' && fromJSON(format('[\"{0}\", \"{1}\"]', vars.CI_SEED_TRUSTED_POOL, vars.CI_NIGHTLY_TRUSTED_RUNNER)) || needs.pick-nightly-app-runner.outputs.cloud || 'blacksmith-6vcpu-macos-26' }}" '
   /^  build-nightly-ghostty-cli-helper:/ { job="helper"; next }
   /^  build-nightly-app:/ { job="app"; next }
   /^  prepare-nightly-variant:/ { job="publish"; next }
@@ -298,7 +298,7 @@ if ! awk '
   /^  prepare-nightly-variant:/ { job="publish"; next }
   /^  build-sign-notarize-nightly:/ { job="publish"; next }
   /^  [a-zA-Z0-9_-]+:/ { job="" }
-  job == "publish" && /variant: \$\{\{ fromJSON\(\(needs\.decide-main\.outputs\.variants \|\| needs\.decide\.outputs\.variants\)\) \}\}/ { saw_matrix=1 }
+  job == "publish" && /variant: \$\{\{ fromJSON\(needs\.decide\.outputs\.variants\) \}\}/ { saw_matrix=1 }
   job == "publish" && /NIGHTLY_VARIANT: \$\{\{ matrix\.variant \}\}/ { saw_variant_env=1 }
   job == "publish" && /^      - name: Thin bundle to the variant architecture/ { in_thin=1; next }
   in_thin && /^      - name:/ { in_thin=0 }
@@ -374,7 +374,7 @@ if ! awk '
   in_prepare && /^      - name:/ { in_prepare=0 }
   in_prepare && /clear-dirs\.sh build-universal/ { saw_clear_dd=1 }
   in_prepare && /ln -s/ { saw_link=1 }
-  job == "app" && /cmux-nightly-\$\{\{ \(needs\.decide-main\.outputs\.channel \|\| needs\.decide\.outputs\.channel\) \}\}-\$\{toolchain_key\}/ { saw_key=1 }
+  job == "app" && /cmux-nightly-\$\{\{ needs\.decide\.outputs\.channel \}\}-\$\{toolchain_key\}/ { saw_key=1 }
   job == "app" && /^      - name: Restore Xcode compilation cache/ && !saw_clear_dd { restore_first=1 }
   job == "app" && /^      - name: Build nightly app \(Release\)/ { saw_build=1 }
   job == "app" && !saw_build && /ln -s .*build-universal/ { saw_link=1 }
@@ -472,7 +472,7 @@ def step(name):
     return match.group(1)
 
 helper = step("Start Computer Use helper notarization")
-assert "if: (needs.decide-main.outputs.fast_build || needs.decide.outputs.fast_build) != 'true'" in helper
+assert "if: needs.decide.outputs.fast_build != 'true'" in helper
 
 codesign = step("Codesign apps")
 assert 'if [ "$NIGHTLY_FAST_BUILD" = "true" ]' in codesign
@@ -485,7 +485,7 @@ cli_smoke = step("Smoke bundled CLI against the signed app")
 assert "if:" not in smoke and "if:" not in cli_smoke
 
 notarize = step("Notarize app ticket through final DMG")
-assert "if: (needs.decide-main.outputs.fast_build || needs.decide.outputs.fast_build) != 'true'" in notarize
+assert "if: needs.decide.outputs.fast_build != 'true'" in notarize
 assert "id: notarize-nightly" in notarize
 
 recovery = step("Upload pending notarization recovery artifact")
@@ -517,19 +517,19 @@ notarize_timeout = re.search(
     re.MULTILINE | re.DOTALL,
 )
 assert notarize_timeout, "missing notarization step"
-assert "timeout-minutes: ${{ (needs.decide-main.outputs.should_publish || needs.decide.outputs.should_publish) == 'true' && 90 || 140 }}" in notarize_timeout.group(1)
+assert "timeout-minutes: ${{ needs.decide.outputs.should_publish == 'true' && 90 || 140 }}" in notarize_timeout.group(1)
 assert "timeout-minutes: 50" not in notarize_timeout.group(1)
-assert "CMUX_NOTARY_SUBMIT_ONLY: ${{ (needs.decide-main.outputs.should_publish || needs.decide.outputs.should_publish) }}" in notarize_timeout.group(1)
-assert "CMUX_DEFER_GATEKEEPER_ASSESSMENT: ${{ (needs.decide-main.outputs.should_publish || needs.decide.outputs.should_publish) }}" in notarize_timeout.group(1)
+assert "CMUX_NOTARY_SUBMIT_ONLY: ${{ needs.decide.outputs.should_publish }}" in notarize_timeout.group(1)
+assert "CMUX_DEFER_GATEKEEPER_ASSESSMENT: ${{ needs.decide.outputs.should_publish }}" in notarize_timeout.group(1)
 assert "CMUX_NOTARY_WAIT_TIMEOUT" not in notarize_timeout.group(1)
 
 fast_package = step("Package signed fast dogfood DMG")
-assert "if: (needs.decide-main.outputs.fast_build || needs.decide.outputs.fast_build) == 'true'" in fast_package
+assert "if: needs.decide.outputs.fast_build == 'true'" in fast_package
 assert 'CMUX_SKIP_NOTARIZATION: "true"' in fast_package
 assert "NIGHTLY_DMG_IMMUTABLE" in fast_package
 
 syspolicy = step("Gate distribution with syspolicy_check")
-assert "if: (needs.decide-main.outputs.fast_build || needs.decide.outputs.fast_build) != 'true' && (needs.decide-main.outputs.should_publish || needs.decide.outputs.should_publish) != 'true'" in syspolicy
+assert "if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.should_publish != 'true'" in syspolicy
 
 resume = Path(sys.argv[1]).with_name("resume-nightly-notarization.yml").read_text(encoding="utf-8")
 assert "workflow_dispatch:" in resume
@@ -581,7 +581,7 @@ assert "workflow_dispatch:" in auto
 assert "source_run_id:" in auto and "source_run_attempt:" in auto
 assert "poll:" in auto
 assert "poll-notary-submission.py" in auto
-assert "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}" in auto
+assert "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}" in auto
 assert "sleep 300" in auto
 assert "exact recovery artifacts for manual continuation" in auto
 assert "needs.poll.outputs.all_accepted == 'true'" in auto
@@ -633,9 +633,9 @@ assert "await incident.close({" in auto and "sha: process.env.SOURCE_HEAD_SHA" i
 assert "if (!(issue.body || '').toLowerCase().includes(process.env.SOURCE_HEAD_SHA.toLowerCase())) continue;" not in auto
 assert "--draft=false" in auto
 assert "prune_nightly_release_assets.py" in auto
-assert "cmux-${{ (needs.decide-main.outputs.channel || needs.decide.outputs.channel) }}-notarization-recovery-" in workflow
+assert "cmux-${{ needs.decide.outputs.channel }}-notarization-recovery-" in workflow
 assert "reason=no-published-recovery-artifacts" in auto
-assert '"should_publish": "${{ (needs.decide-main.outputs.should_publish || needs.decide.outputs.should_publish) }}" == "true"' in workflow
+assert '"should_publish": "${{ needs.decide.outputs.should_publish }}" == "true"' in workflow
 assert "Verify immutable remote daemon assets" in auto
 assert "accepted recovery manifests disagree on build number" in auto
 assert 'cp "verified/$IMMUTABLE_NAME" "verified/$ALIAS_NAME"' not in auto
@@ -687,7 +687,7 @@ done
 if ! awk '
   /^  [a-zA-Z0-9_-]+:$/ { job=$1 }
   job == "build-nightly-app:" && /resolve-cmux-tui-client-commit\.sh/ { in_app=1 }
-  job == "resolve-nightly-cmux-tui-client:" && /^    needs: \[decide-main, decide\]$/ { resolver_needs=1 }
+  job == "resolve-nightly-cmux-tui-client:" && /^    needs: decide$/ { resolver_needs=1 }
   job == "resolve-nightly-cmux-tui-client:" && /cmux_tui_commit="\$\(\.\/scripts\/ci\/resolve-cmux-tui-client-commit\.sh --max-fallback 5\)"/ { resolver=1 }
   job == "prepare-nightly-variant:" && /^    needs: .*resolve-nightly-cmux-tui-client/ { sign_needs=1 }
   job == "prepare-nightly-variant:" && /^      - name: Bundle the cmux-tui client$/ { install_line=NR }
@@ -810,9 +810,9 @@ if ! grep -Fq 'github.event.inputs.fast == '\''true'\'' && '\''fast'\'' || '\''f
 fi
 
 for expected in \
-  'if: (needs.decide-main.outputs.fast_build || needs.decide.outputs.fast_build) != '\''true'\''' \
-  'if: (needs.decide-main.outputs.fast_build || needs.decide.outputs.fast_build) == '\''true'\''' \
-  'name: cmux-nightly-fast-${{ (needs.decide-main.outputs.short_sha || needs.decide.outputs.short_sha) }}'; do
+  'if: needs.decide.outputs.fast_build != '\''true'\''' \
+  'if: needs.decide.outputs.fast_build == '\''true'\''' \
+  'name: cmux-nightly-fast-${{ needs.decide.outputs.short_sha }}'; do
   if ! grep -Fq "$expected" "$WORKFLOW_FILE"; then
     echo "FAIL: fast build workflow is missing: $expected"
     exit 1
@@ -823,9 +823,7 @@ done
 if ! awk '
   /^  report-nightly-failure:/ { job="report"; next }
   /^  [a-zA-Z0-9_-]+:/ { job="" }
-  # decide-main is left out of the list: when it fails, decide runs in its place and
-  # its own failure is the one that reports.
-  job == "report" && (/contains\(needs\.\*\.result, .failure.\)/ || (/needs\.decide\.result == .failure./ && /needs\.build-nightly-app\.result == .failure./ && /needs\.verify-signed-nightly\.result == .failure./ && /needs\.publish-nightly\.result == .failure./)) { saw_report_gate=1 }
+  job == "report" && /contains\(needs\.\*\.result, .failure.\)/ { saw_report_gate=1 }
   job == "report" && /issues: write/ { saw_report_perm=1 }
   job == "report" && /incident\.report\(/ { saw_report_label=1 }
   END { exit !(saw_report_gate && saw_report_perm && saw_report_label) }
@@ -843,9 +841,9 @@ fi
 if ! awk '
   /^      - name: Upload branch nightly artifacts/ { in_upload=1; next }
   in_upload && /^      - name:/ { in_upload=0 }
-  in_upload && /if: \(needs\.decide-main\.outputs\.should_publish \|\| needs\.decide\.outputs\.should_publish\) != '\''true'\''/ { saw_if=1 }
+  in_upload && /if: needs\.decide\.outputs\.should_publish != '\''true'\''/ { saw_if=1 }
   in_upload && /uses: actions\/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7/ { saw_upload=1 }
-  in_upload && /\$\{\{ \(needs\.decide-main\.outputs\.dmg_prefix \|\| needs\.decide\.outputs\.dmg_prefix\) \}\}\*\.dmg/ { saw_arm_artifacts=1 }
+  in_upload && /\$\{\{ needs\.decide\.outputs\.dmg_prefix \}\}\*\.dmg/ { saw_arm_artifacts=1 }
   in_upload && /appcast\*\.xml/ { saw_appcasts=1 }
   END { exit !(saw_if && saw_upload && saw_arm_artifacts && saw_appcasts) }
 ' "$WORKFLOW_FILE"; then
@@ -856,7 +854,7 @@ fi
 if ! awk '
   /^      - name: Move channel release tag to built commit/ { in_move=1; next }
   in_move && /^      - name:/ { in_move=0 }
-  in_move && /if: \(needs\.decide-main\.outputs\.should_publish \|\| needs\.decide\.outputs\.should_publish\) == '\''true'\''/ { saw_move_if=1 }
+  in_move && /if: needs\.decide\.outputs\.should_publish == '\''true'\''/ { saw_move_if=1 }
   in_move && /id: move-channel-release-tag/ { saw_move_id=1 }
   in_move && /continue-on-error: true/ { saw_move_best_effort=1 }
   in_move && /GH_TOKEN: \$\{\{ steps\.release-tag-token\.outputs\.token \}\}/ { saw_app_token=1 }
@@ -901,7 +899,7 @@ done
 if ! awk '
   /^      - name: Publish nightly release assets/ { in_publish=1; next }
   in_publish && /^      - name:/ { in_publish=0 }
-  in_publish && /if: \(needs\.decide-main\.outputs\.should_publish \|\| needs\.decide\.outputs\.should_publish\) == '\''true'\''/ { saw_publish_if=1 }
+  in_publish && /if: needs\.decide\.outputs\.should_publish == '\''true'\''/ { saw_publish_if=1 }
   in_publish && /publish-release-assets\.py/ { saw_publisher=1 }
   in_publish && /--immutable .*arm64-.*NIGHTLY_BUILD/ { saw_immutable_arm=1 }
   in_publish && /--immutable .*x86_64-.*NIGHTLY_BUILD/ { saw_immutable_intel=1 }
@@ -947,11 +945,11 @@ job_if() {
   ' "$WORKFLOW_FILE"
 }
 PUBLISH_SCHEDULE="(github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *')"
-if [ "$(job_if build-nightly-app)" != "    if: \"!cancelled() && (needs.decide.result == 'success' || needs.decide-main.result == 'success' && needs.decide-main.outputs.should_build != '') && (needs.decide-main.outputs.should_build || needs.decide.outputs.should_build) == 'true' && $PUBLISH_SCHEDULE\"" ] \
-  || [ "$(job_if build-nightly-ghostty-cli-helper)" != "    if: \"!cancelled() && (needs.decide.result == 'success' || needs.decide-main.result == 'success' && needs.decide-main.outputs.should_build != '') && (needs.decide-main.outputs.should_build || needs.decide.outputs.should_build) == 'true' && $PUBLISH_SCHEDULE && (needs.decide-main.outputs.build_only || needs.decide.outputs.build_only) != 'true'\"" ] \
-  || [ "$(job_if build-sign-notarize-nightly)" != "    if: \"!cancelled() && (needs.decide.result == 'success' || needs.decide-main.result == 'success' && needs.decide-main.outputs.should_build != '') && needs.build-nightly-app.result == 'success' && needs.prepare-nightly-variant.result == 'success' && (needs.decide-main.outputs.should_build || needs.decide.outputs.should_build) == 'true' && $PUBLISH_SCHEDULE && (needs.decide-main.outputs.build_only || needs.decide.outputs.build_only) != 'true'\"" ] \
-  || [ "$(job_if resolve-nightly-cmux-tui-client)" != "    if: \${{ !cancelled() && (needs.decide.result == 'success' || needs.decide-main.result == 'success' && needs.decide-main.outputs.should_build != '') && ((needs.decide-main.outputs.should_build || needs.decide.outputs.should_build) == 'true' && $PUBLISH_SCHEDULE && (needs.decide-main.outputs.build_only || needs.decide.outputs.build_only) != 'true') }}" ] \
-  || [ "$(job_if publish-nightly)" != "    if: \${{ !cancelled() && (needs.decide.result == 'success' || needs.decide-main.result == 'success' && needs.decide-main.outputs.should_build != '') && needs.build-nightly-app.result == 'success' && needs.build-sign-notarize-nightly.result == 'success' && needs.verify-signed-nightly.result == 'success' && ((needs.decide-main.outputs.should_build || needs.decide.outputs.should_build) == 'true' && (needs.decide-main.outputs.fast_build || needs.decide.outputs.fast_build) != 'true' && (needs.decide-main.outputs.build_only || needs.decide.outputs.build_only) != 'true' && (needs.decide-main.outputs.should_publish || needs.decide.outputs.should_publish) != 'true' && $PUBLISH_SCHEDULE) }}" ]; then
+if [ "$(job_if build-nightly-app)" != "    if: \"!cancelled() && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE\"" ] \
+  || [ "$(job_if build-nightly-ghostty-cli-helper)" != "    if: \"!cancelled() && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && needs.decide.outputs.build_only != 'true'\"" ] \
+  || [ "$(job_if build-sign-notarize-nightly)" != "    if: \"!cancelled() && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.prepare-nightly-variant.result == 'success' && needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && needs.decide.outputs.build_only != 'true'\"" ] \
+  || [ "$(job_if resolve-nightly-cmux-tui-client)" != "    if: needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && needs.decide.outputs.build_only != 'true'" ] \
+  || [ "$(job_if publish-nightly)" != "    if: needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.should_publish != 'true' && $PUBLISH_SCHEDULE" ]; then
   echo "FAIL: build_only must be a conjunctive exclusion on the helper, signing, and publication jobs, and must not gate the unsigned app build"
   exit 1
 fi
@@ -979,10 +977,10 @@ if ! awk '
   job == "app" && /^      - name: Archive unsigned nightly app/ { step="archive"; next }
   job == "app" && /^      - name: Upload unsigned nightly app/ { step="upload"; next }
   job == "app" && /^      - name:/ { step="" }
-  step == "restore" && /^        if: \(needs\.decide-main\.outputs\.cold_cache \|\| needs\.decide\.outputs\.cold_cache\) != '\''true'\''$/ { saw_cold_gate=1 }
-  step == "dsym" && /^        if: \(needs\.decide-main\.outputs\.build_only \|\| needs\.decide\.outputs\.build_only\) != '\''true'\''$/ { saw_dsym_gate=1 }
-  step == "archive" && /^        if: \(needs\.decide-main\.outputs\.build_only \|\| needs\.decide\.outputs\.build_only\) != '\''true'\''$/ { saw_archive_gate=1 }
-  step == "upload" && /^        if: \(needs\.decide-main\.outputs\.build_only \|\| needs\.decide\.outputs\.build_only\) != '\''true'\''$/ { saw_upload_gate=1 }
+  step == "restore" && /^        if: needs\.decide\.outputs\.cold_cache != '\''true'\''$/ { saw_cold_gate=1 }
+  step == "dsym" && /^        if: needs\.decide\.outputs\.build_only != '\''true'\''$/ { saw_dsym_gate=1 }
+  step == "archive" && /^        if: needs\.decide\.outputs\.build_only != '\''true'\''$/ { saw_archive_gate=1 }
+  step == "upload" && /^        if: needs\.decide\.outputs\.build_only != '\''true'\''$/ { saw_upload_gate=1 }
   END { exit !(saw_cold_gate && saw_dsym_gate && saw_archive_gate && saw_upload_gate) }
 ' "$WORKFLOW_FILE"; then
   echo "FAIL: build-only must allow a cold cache and skip dSYMs plus unused app archive/upload"
