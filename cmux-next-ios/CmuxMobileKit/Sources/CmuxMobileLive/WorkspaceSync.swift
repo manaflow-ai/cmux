@@ -1415,7 +1415,7 @@ public final class WorkspaceSync {
             let projection = projection
             let first = try? await projection.beginProgressive(snapshot: joined, macID: macID, previous: previous, agents: agents,
                                                                activity: activity, arrangement: arrangement)
-            guard self.client === client, initializing, let first, let tree = first else { return }
+            guard self.client === client, initializing, let tree = first else { return }
             dropPendingPublication()
             progressiveTree = tree
             progressiveLive = true
