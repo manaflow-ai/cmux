@@ -65,7 +65,7 @@ jobs:
     # run_id for every completion that needs it (140 dispatched, 0 errors), so with both on every such CI run took
     # two cmux-need-secret runners: at 10:15Z 78 of the 248 queued Attribute jobs were this path's duplicates.
     if: ${{ vars.CI_QUOTA_HOLD != '1' && vars.CI_CONTROLLER_ATTRIBUTION_GATE != '1' && (vars.CI_ATTRIBUTION_LINUX_GATE || '1') != '0' && github.event_name == 'workflow_run' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 4
     permissions:
       contents: read
