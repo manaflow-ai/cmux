@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 /**
  * The fault proof against a Worker on Cloudflare (a preview deploy made for the run: ENVIRONMENT=test, memory store,
- * `STACK_TEST_API` = the stand-in in ./standin, `STACK_TEST_JWKS` = the public half of a key made for the run).
+ * `STACK_TEST_API` = the stand-in in ./standin, `STACK_TEST_JWKS` = the public half of a key made for the run, the
+ * shared `development` database as every preview has, and `global_fetch_strictly_public` so it can reach the stand-in).
  *
  *   bun scripts/fault-proof/remote.ts --base https://<preview>.workers.dev --key /path/private.jwk [--label NAME] [--out FILE]
  *
@@ -34,8 +35,14 @@ const call = async (method: string, path: string, tok: string, body?: unknown) =
   return { status: r.status, code: json?.error?.code ?? null, ms: Math.round(performance.now() - started), ray: r.headers.get("cf-ray"), json }
 }
 const id = () => crypto.randomUUID().slice(0, 8)
+/** Every user the run made, so its rows are deleted at the end (`DELETE /v1/me`): previews share one database. */
+const made: Array<string> = []
+const cleanup = async () => {
+  for (const tok of made) await call("DELETE", "/v1/me", tok).catch(() => {})
+}
 /** Registers a Mac and a phone for `sub` in its one team (the stand-in's answer: the team is the sub). */
 const devices = async (sub: string, tok: string) => {
+  made.push(tok)
   const mac = crypto.randomUUID()
   const phone = crypto.randomUUID()
   for (const [deviceId, kind] of [[mac, "mac"], [phone, "phone"]] as const) {
@@ -45,7 +52,11 @@ const devices = async (sub: string, tok: string) => {
   return { mac, phone }
 }
 const results: Record<string, unknown> = { label: arg("label", "run"), base, at: new Date().toISOString() }
+/** Written after each part, so a later part's failure loses nothing. */
+const save = () => void (arg("out", "") && writeFileSync(arg("out", ""), JSON.stringify(results, null, 2) + "\n"))
 
+const only = arg("only", "")
+if (!only || only === "http") {
 // ---- cancelled -----------------------------------------------------------------------------------------------------
 {
   const rounds = []
@@ -72,6 +83,7 @@ const results: Record<string, unknown> = { label: arg("label", "run"), base, at:
     rounds.push({ first: "cancelled by the client 400 ms in (Stack answers after 1500 ms)", looks })
   }
   results.cancelled = rounds
+  save()
   console.error("cancelled done")
 }
 
@@ -90,9 +102,16 @@ const results: Record<string, unknown> = { label: arg("label", "run"), base, at:
   const s = await call("GET", `/v1/teams/${stranger}/macs`, stok)
   const reg = await call("POST", "/v1/devices", stok, { deviceId: crypto.randomUUID(), kind: "phone", name: "stranger", teamId: stranger })
   results.unknown = { teamMacs: { status: s.status, code: s.code, ms: s.ms }, register: { status: reg.status, code: reg.code } }
+  save()
   console.error("outage done")
 }
 
+}
+if (only === "http") {
+  await cleanup()
+  console.log(JSON.stringify(results, null, 2))
+  process.exit(0)
+}
 // ---- blip and gone -------------------------------------------------------------------------------------------------
 type Sock = { ws: WebSocket; frames: Array<{ at: number; f: any }>; open: Promise<void> }
 const connect = (tok: string, team: string, deviceId: string): Sock => {
@@ -147,6 +166,7 @@ const kill = (s: Sock) => ((s.ws as any).terminate ? (s.ws as any).terminate() :
   kill(p)
 }
 
+await cleanup()
 const out = JSON.stringify(results, null, 2)
 console.log(out)
 if (arg("out", "")) writeFileSync(arg("out", ""), out + "\n")
