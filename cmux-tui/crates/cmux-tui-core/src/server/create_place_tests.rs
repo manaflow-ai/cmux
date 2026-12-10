@@ -251,6 +251,28 @@ impl Rows {
         let ops = json!({"ops": [{"op": op, "items": items}]});
         resource(&self.mux, "sidebar.apply", ops, &format!("{op}-{}", self.next_key()));
     }
+
+    /// Moves group `name` to the head of the top level: right below Home, or
+    /// (`first`) above it, the list's first item.
+    fn lead(&self, name: &str, first: bool) {
+        let (home, section) = self.item_of("home", |item| (item.id.clone(), item.section.clone()));
+        let mut to = json!({"section": section});
+        if first {
+            to["index"] = json!(0);
+        } else {
+            to["after"] = json!(home);
+        }
+        let ops = json!({"ops": [{"op": "move", "items": [self.group(name)], "to": to}]});
+        resource(&self.mux, "sidebar.apply", ops, &format!("lead-{}", self.next_key()));
+    }
+
+    /// Moves group `name` right below the top-level row `row`.
+    fn put_after(&self, name: &str, row: &str) {
+        let (after, section) = self.item_of(row, |item| (item.id.clone(), item.section.clone()));
+        let to = json!({"section": section, "after": after});
+        let ops = json!({"ops": [{"op": "move", "items": [self.group(name)], "to": to}]});
+        resource(&self.mux, "sidebar.apply", ops, &format!("put-{}", self.next_key()));
+    }
 }
 
 #[test]
@@ -323,6 +345,55 @@ fn a_create_from_a_loose_row_after_a_create_in_a_group_rests_at_the_top_level() 
             "{placement}: it went into the last create's group"
         );
         assert_eq!(writes, 1, "{placement}: sidebar writes of the create");
+    }
+}
+
+/// (2) in the arrangement it was seen in, in a build without this rule: a
+/// group leads the list (right below Home, or as the list's first item), the
+/// window shows the loose row right under it, and this daemon's active
+/// workspace is a member of that group. A create that carries the loose row
+/// stays out of the group, at the setting's place of the top level: under
+/// `top` above the group's header.
+///
+/// The create that carries nothing is the control and no rule: it reads what
+/// this daemon does today for a caller that sends no place (it places by its
+/// own active workspace, so first in the group), which is what was seen.
+#[test]
+fn a_create_from_a_loose_row_under_a_leading_group_stays_out_of_that_group() {
+    for (first, head) in [(false, At::After("home")), (true, At::First)] {
+        for (placement, at) in
+            [("top", head), ("after_current", At::After("a")), ("bottom", At::Last)]
+        {
+            let what =
+                format!("{placement}, the group {}", if first { "first" } else { "below Home" });
+            let rows = Rows::new(&format!("create-place-leading-group-{placement}-{first}"));
+            let _own = NewWorkspacePlacement::Top.set_for_test();
+            rows.lead("One", first);
+            // Two out from between One and the loose row: below `a`.
+            rows.put_after("Two", "a");
+            let led = rows.list(None);
+            let group = led.iter().position(|row| row == "One").expect("the group");
+            assert_eq!(group, usize::from(!first), "{what}: the group does not lead the list");
+            assert_eq!(led[group + 1 + usize::from(first)], "a", "{what}: the loose row under it");
+            // The last create: in One, which now holds this daemon's active workspace.
+            rows.focus("m1");
+            rows.carried("y", place(Some(&rows.id("m1")), "top"));
+            let one = rows.list(Some("One"));
+            // The control, no rule: today's place for a caller that sends no place.
+            rows.create("u", None).unwrap();
+            let one = with(&one, At::First, "u");
+            assert_eq!(
+                rows.list(Some("One")),
+                one,
+                "{what}: the control: what the daemon does today for a caller that sends no place"
+            );
+            let top = rows.list(None);
+            let writes = rows.carried("x", place(Some(&rows.id("a")), placement));
+            println!("CREATE-PLACE leading-group {what} writes={writes} {:?}", rows.lists());
+            assert_eq!(rows.list(Some("One")), one, "{what}: it went into the group above the row");
+            assert_eq!(rows.list(None), with(&top, at, "x"), "{what}: the top level");
+            assert_eq!(writes, 1, "{what}: sidebar writes of the create");
+        }
     }
 }
 
