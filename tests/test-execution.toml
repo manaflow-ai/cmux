@@ -528,6 +528,10 @@ path = "tests/test_pi_wrapper.py"
 lane = "macos-cli-no-socket"
 
 [[test]]
+path = "tests/test_pi_report_pwd_no_display_label.py"
+lane = "macos-cli-no-socket"
+
+[[test]]
 path = "tests/test_pi_compacted_feed.py"
 lane = "macos-cli-no-socket-post-fish"
 requirements = ["cmux-cli"]
