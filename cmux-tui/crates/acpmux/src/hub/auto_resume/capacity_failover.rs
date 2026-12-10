@@ -29,7 +29,8 @@
 //!   first attempt, whatever `capacityFallbackAfter` says: the provider itself says this model
 //!   has no room (acp-chief-issues 2026-11-25: Codex chats on gpt-6.2-sol retried the same full
 //!   model for hours). It goes to [`model_catalog::asked_fallback`] (`gpt-6.2-sol` ->
-//!   `gpt-6.1-sol`). That fallback follows retries of the cut prompt. It is removed when the
+//!   `gpt-6.2-astra`, never `gpt-6.1-sol`: Leo, 2026-12-10, "they run out of capacity there").
+//!   That fallback follows retries of the cut prompt. It is removed when the
 //!   retry finishes or when an independent prompt claims the chat, including after a restart.
 //! - One line says each switch, in the daemon's log and as a notice row in the transcript:
 //!   `capacity_failover` `{from, to, attempt, promptId, text}` and `capacity_restored`
