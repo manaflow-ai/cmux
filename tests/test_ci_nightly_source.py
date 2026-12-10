@@ -163,6 +163,7 @@ class Wiring(unittest.TestCase):
         for job_id, job in jobs.items():
             steps = job.get("steps") or []
             guarded: set[str] = set()  # ids of build-ref checkouts that follow the unpack
+            primary = None
             for i, step in enumerate(steps):
                 uses = str(step.get("uses") or "")
                 ref = str((step.get("with") or {}).get("ref") or "")
@@ -173,18 +174,29 @@ class Wiring(unittest.TestCase):
                 # A retry of a guarded checkout runs only when that one failed, so only when the unpack did not.
                 retry_of = next((g for g in guarded if str(step.get("if")) == f"steps.{g}.outcome == 'failure'"), None)
                 if retry_of:
+                    with self.subTest(job=job_id):
+                        primary_index, primary_id = primary or (-1, None)
+                        self.assertGreater(i, primary_index)
+                        self.assertTrue(primary_id)
+                        self.assertIn(f"steps.{primary_id}.outcome == 'failure'", str(step.get("if") or ""))
                     continue
                 if step.get("id"):
                     guarded.add(step["id"])
                 consumers += 1
                 before = steps[:i]
                 with self.subTest(job=job_id):
-                    if "steps.nightly-source.outputs.ok != 'true'" in str(step.get("if")):
+                    condition = str(step.get("if") or "")
+                    if primary is None:
+                        before = steps[:i]
                         self.assertEqual(before[-1].get("id"), "nightly-source")
                         self.assertEqual(before[-2].get("id"), "nightly-source-get")
+                        self.assertIn("steps.nightly-source.outputs.ok != 'true'", condition)
+                        primary = (i, step.get("id"))
                     else:
-                        self.assertEqual(before[-1].get("id"), "checkout-build-ref")
-                        self.assertIn("steps.checkout-build-ref.outcome == 'failure'", str(step.get("if")))
+                        primary_index, primary_id = primary
+                        self.assertGreater(i, primary_index)
+                        self.assertTrue(primary_id)
+                        self.assertIn(f"steps.{primary_id}.outcome == 'failure'", condition)
         self.assertGreaterEqual(consumers, 9)
         resolve = jobs["resolve-nightly-cmux-tui-client"]["steps"]
         upload = next(s for s in resolve if s.get("name") == "Upload the build source")
