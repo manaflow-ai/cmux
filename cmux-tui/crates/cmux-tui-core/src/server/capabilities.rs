@@ -462,6 +462,7 @@ pub(super) fn advertised_capabilities(
         SAVED_TAB_GROUPS_CAPABILITY,
         TERMINAL_ENV_CAPABILITY,
         LOOPBACK_FORWARD_CAPABILITY,
+        super::loopback_forward::REMOTE_EGRESS_CAPABILITY,
         SESSION_IDENTITY_CAPABILITY,
         PROFILES_CAPABILITY,
         personal::SESSION_ICON_CAPABILITY,
