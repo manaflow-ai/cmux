@@ -566,7 +566,10 @@ pub fn admit(
     let names: Vec<&str> =
         machines.iter().filter(|(key, _)| key == from).map(|(_, host)| host.as_str()).collect();
     let [host] = names.as_slice() else {
-        return Err(ServiceRefusal::new("service.unknown_machine", not_once(machines, from, &names)));
+        return Err(ServiceRefusal::new(
+            "service.unknown_machine",
+            not_once(machines, from, &names),
+        ));
     };
     if !plain_name(host) {
         return Err(ServiceRefusal::new(
