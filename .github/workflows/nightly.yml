@@ -6859,7 +6859,7 @@ jobs:
       # Claim before the CI-infra bootstrap steps can reach any secret-backed action. On an owned Mac no checkout has
       # run yet (Checkout build ref above is GitHub-hosted only), so the script may not be on disk: the claim gate
       # (step 1) already held the whole Mac, and the publication-tooling claim below runs the script itself.
-      # 2026-12-10 run 48451980253: `bash scripts/ci/signing-runner-claim.sh` exited 127 here on cmux32-glaeda.
+      # 2026-12-10 run 48451980253: `bash scripts/ci/signing-runner-claim.sh` exited 127 here on an owned Mac.
       - name: Claim the whole Mac for signing
         shell: bash
         run: |
