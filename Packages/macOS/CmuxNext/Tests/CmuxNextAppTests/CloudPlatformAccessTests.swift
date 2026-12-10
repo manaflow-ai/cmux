@@ -11,7 +11,21 @@ struct CloudPlatformAccessTests {
 
     private func access(allowed: Bool, reads: Reads) -> CloudPlatformAccess {
         CloudPlatformAccess(allowed: { allowed }, connection: { nil }, platform: { URL(string: "https://platform.test") },
-                            accessToken: { reads.tokens += 1; return "token" })
+                            accessToken: { _ in reads.tokens += 1; return "token" })
+    }
+
+    @Test func environmentTeamSelectsTokenScopeWithoutBecomingAnEnvironmentField() throws {
+        let request = try #require(AgentPaneCloudEnvironmentRequest(
+            method: "cloud.environment.get", params: ["team": "team_design", "id": "env_1"]
+        ))
+        #expect(request.team == "team_design")
+        #expect(request.params == .object(["id": .string("env_1")]))
+    }
+
+    @Test func environmentRequestsKeepTheActiveTeamWhenNoOverrideIsGiven() throws {
+        let request = try #require(AgentPaneCloudEnvironmentRequest(method: "cloud.environment.list", params: nil))
+        #expect(request.team == nil)
+        #expect(AgentPaneCloudEnvironmentRequest(method: "cloud.environment.list", params: ["team": false]) == nil)
     }
 
     @Test func signedOutRefusesAnEnvironmentRequestWithoutReadingTheToken() async throws {
