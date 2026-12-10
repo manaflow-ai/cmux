@@ -602,6 +602,8 @@ def browser_lane():
     host_text = wait(lambda: (lambda s: s if "cmux proxy demo" in s else None)(page_text(bid)), "host page", 30) or ""
     hops, by_daemon = daemon_hops(mark, "/")
     stop(mac_server)
+    if local_browser:  # its reloads and favicon would reach the decoy on this Mac's PORT later (B8, B10)
+        act("closeTab", target={"kind": "tab", "id": local_browser}, focus=False)
     act("space.switch", {"space": S["space"]})
     act("tab.focus", target={"kind": "tab", "id": bid})
     check("browser", "B7", "THIS-MAC-PAGE" in local_text and "THIS-MAC-PAGE" not in host_text and by_daemon
@@ -644,7 +646,9 @@ def chat_lane():
     fields = dict(re.findall(r"(host|pid|cwd)=(\S+)", said))
     on_host = ssh(f"ps -o pid=,args= -p {fields['pid']}") if fields.get("pid", "").isdigit() else ""
     S["agent_pid"] = fields.get("pid")
-    here = [r for r in descendants(1) if f"{REMOTE_DIR}/agent.py" in r[2] or "fake_agent.py" in r[2]]
+    # This run's agent only: the app's own processes, or any naming this run's folder (another job on the GUI
+    # host runs its own fake_agent.py).
+    here = [r for r in descendants(app.pid) if "agent.py" in r[2]] + [r for r in descendants(1) if REMOTE_DIR in r[2]]
     check("chat", "C1", fields.get("host") == host_name and "agent.py" in on_host and fields.get("cwd") == REMOTE_DIR
           and not here, sent=sent, said=said[:200], ps_on_host=on_host, agent_processes_on_this_mac=here)
     content = ssh(f"cat {path}")
@@ -675,20 +679,42 @@ def carrier_ssh():
     return carrier, next((r for r in tree if carrier and r[1] == carrier[0] and "/ssh" in r[2].split()[0]), None)
 
 
+def probe_back(since, seconds=180):
+    """Seconds from `since` until the host terminal answers again: a probe line goes to the host's shell every second
+    (the output differs from the typed text), and the first answer ends it. None when none answers in `seconds`."""
+    sent, token = {"at": 0.0, "n": 0}, f"{random.randint(16**5, 16**6):x}"  # this call's own: earlier probes stay on screen
+
+    def answered():
+        if time.time() - sent["at"] >= 1:
+            sent["n"] += 1
+            sent["at"] = time.time()
+            send(S["term"], f"printf 'RSP''ROBE-%s\\n' {token}-{sent['n']}\n")
+        return re.search(rf"^RSPROBE-{token}-\d+", terminal_text(S["term"]), re.M)
+    got = wait(answered, "the host terminal answers", seconds)
+    return round(time.time() - since, 2) if got else None
+
+
+def link_state():
+    row = machine() or {}
+    return str(row.get("link")), row.get("status"), row.get("detail")
+
+
 def drop_carrier(label, after=None):
-    """Ends the link's ssh by its pid, runs `after` at once (a Cmd-N), and keeps the drop's times in S["t5"]:
-    `leave` the seconds until the link leaves connected, `back` until it is connected again (none: not in 180 s)."""
+    """Ends the link's ssh by its pid, runs `after` at once (a Cmd-N), and keeps the drop's times in S["t5"]: `back`
+    the seconds until the host terminal answers again (probe_back), `connected` until remote.machines reads the link
+    connected again, `link_after_kill` what it read just after the kill."""
     carrier, ssh_proc = carrier_ssh()
     if not ssh_proc:
         raise RuntimeError(f"{label}: no ssh process of the link under the app")
     dropped = time.time()
     os.kill(ssh_proc[0], 15)
     did = after() if after else None
-    left = wait(lambda: not linked() and machine(), "the link leaves connected", 30)
-    leave = round(time.time() - dropped, 2) if left else None
-    back = wait(linked, "the link back", 180)
-    sample = {"label": label, "pid": ssh_proc[0], "leave": leave, "back": round(time.time() - dropped, 2) if back else None,
-              "link_while_down": (left or {}).get("link")}
+    after_kill = link_state()
+    back = probe_back(dropped)
+    connected = wait(linked, "remote.machines reads connected", 20)
+    sample = {"label": label, "pid": ssh_proc[0], "back": back,
+              "connected": round(time.time() - dropped, 2) if connected else None,
+              "link_after_kill": after_kill[0][:160], "link_now": link_state()[0][:160], "detail_now": link_state()[2]}
     S.setdefault("t5", []).append(sample)
     note("carrier loss", **sample)
     return sample, did
@@ -715,14 +741,18 @@ def outage():
         check("browser", "B8", "DECOY-ON-THE-GUI-MAC" not in page and not gets(S["decoy_log"]) and names,
               link=(down or {}).get("link"),
               page=page[:300], seconds=round(time.time() - dropped, 1))
-    back = wait(linked, "the link back", 180)
-    note("the link reconnects", link=(back or {}).get("link"), seconds=round(time.time() - dropped, 1))
-    S.setdefault("t5", []).append({"label": "T5", "pid": ssh_proc[0], "leave": round(down_at - dropped, 2) if down else None,
-                                   "back": round(time.time() - dropped, 2) if back else None, "link_while_down": (down or {}).get("link")})
+    back = probe_back(dropped)
+    connected = wait(linked, "remote.machines reads connected", 20)
+    sample = {"label": "T5", "pid": ssh_proc[0], "back": back, "connected": round(time.time() - dropped, 2) if connected else None,
+              "leave": round(down_at - dropped, 2) if down else None, "link_after_kill": str((down or {}).get("link"))[:160],
+              "link_now": link_state()[0][:160], "detail_now": link_state()[2]}
+    S.setdefault("t5", []).append(sample)
+    note("the link reconnects", **sample)
     alive = ssh(f"ps -o pid=,comm= -p {S['shell_pid']}")
     kept = wait(lambda: S["marker"] in terminal_text(S["term"]), "scrollback", 30)
-    check("terminal", "T5", bool(back) and bool(alive) and not alive.startswith("ERROR") and bool(kept), ps=alive,
-          scrollback_has_marker=bool(kept), reconnect_seconds=round(time.time() - dropped, 1))
+    check("terminal", "T5", back is not None and bool(alive) and not alive.startswith("ERROR") and bool(kept), ps=alive,
+          scrollback_has_marker=bool(kept), terminal_answers_after=back, remote_machines_connected_after=sample["connected"],
+          link_now=sample["link_now"])
 
 
 @owns("B9")
@@ -749,6 +779,11 @@ def chat_after():
     before = {t["id"] for t in all_tabs() if t.get("kind") == "browser"}
     mark = time.time()
     route = rpc("debug.terminal.links", {"route": S["chat_url"], "clear": True})
+    chat_tab = next((t for w in workspaces().values() for t in tabs(w) if t.get("pane") == pane
+                     and t.get("kind") not in ("terminal", "pty", "browser")), None)
+    if chat_tab:  # a person clicks a chat they see
+        act("tab.focus", target={"kind": "tab", "id": chat_tab["id"]})
+    shot = rpc("debug.window_snapshot", {"path": os.path.join(opts.out, "chat-link-click.png")})
     click = chat("click", pane=pane, text=S["chat_url"])
     opened = wait(lambda: next((t for t in all_tabs() if t.get("kind") == "browser" and t["id"] not in before), None),
                   "the chat link's browser tab", 30)
@@ -757,7 +792,8 @@ def chat_after():
     judged = ((click.get("result") if isinstance(click.get("result"), dict) else click) or {}).get("judged")
     check("chat", "C5", judged is True and f"chat link host={host_name}" in page and by_daemon and not gets(S["decoy_log"]),
           judged=judged, click=click,
-          tab=opened, page=page[:160], hops=hops[-2:], route=route.get("route"),
+          tab=opened, page=page[:160], hops=hops[-2:], route=route.get("route"), chat_tab=chat_tab,
+          snapshot=shot.get("path") or shot.get("error"), engine=chat("engine", pane=pane),
           link_router_opened=rpc("debug.terminal.links", {}).get("opened"), decoy_gets=gets(S["decoy_log"])[:3])
 
 
@@ -873,7 +909,7 @@ def carrier_repeats():
     """R4 (Cmd-N right after a carrier loss), then three more carrier losses for T5's times."""
     act("space.switch", {"space": S["space"]})
     act("tab.focus", target={"kind": "tab", "id": S["term"]})
-    wait(linked, "the link", 60)
+    probe_back(time.time(), 60)
     before, remote_before = set(workspaces()), remote_workspace_ids()
     box = {}
     sample, _ = drop_carrier("R4", after=lambda: box.update(job=in_background(lambda: act("newTab", {"focus": True}))))
@@ -895,16 +931,17 @@ def empty_space():
     """A second Space bound to the host that shows no workspace (it does not follow the host's session): a carrier
     loss, then entering it and Cmd-N at once. Every new workspace counts (two is the suspected double)."""
     session = (machine() or {}).get("session_id")
-    before = set(workspaces())
     name = f"rs-proof-empty {opts.tag} {RUN}"
-    act("space.new", {"name": name}, focus=False)
+    # The daemon's room create makes no workspace (space.new makes a provisional one on this Mac, and closing a
+    # Space's last workspace removed the Space in run 15).
+    made = cli(["room", "create", "--name", name])
     space = S["empty_space"] = wait(lambda: find_space(name), "the empty space", 20)
-    provisional = sorted(set(workspaces()) - before - remote_workspace_ids())
-    bound = cli(["room", space, "update", "--default-session", session])
-    for w in provisional:
-        act("closeWorkspace", {"confirm": True}, target={"kind": "workspace", "id": w}, focus=False)
-    note("an empty Space bound to the host (no follow)", space=space, bound=bound[:2], provisional=provisional)
-    wait(linked, "the link", 60)
+    bound = cli(["room", space, "update", "--default-session", session]) if space else (None, "", "")
+    note("an empty Space bound to the host (no follow, no workspace)", space=space, create=made[:2], bound=bound[:2])
+    if not space:
+        record("reconnect", "R5", "UNVERIFIED", why="the bundled CLI made no Space", create=made)
+        return
+    probe_back(time.time(), 60)
     before, remote_before = set(workspaces()), remote_workspace_ids()
     box = {}
 
@@ -922,9 +959,10 @@ def empty_space():
 
 def t5_summary():
     backs = [x["back"] for x in S.get("t5") or [] if x.get("back") is not None]
-    leaves = [x["leave"] for x in S.get("t5") or [] if x.get("leave") is not None]
+    leaves = [x["connected"] for x in S.get("t5") or [] if x.get("connected") is not None]
     stats = lambda v: {"n": len(v), "min": min(v), "median": statistics.median(v), "max": max(v)} if v else {"n": 0}  # noqa: E731
-    note("T5 timing over every carrier loss (seconds from the kill)", back=stats(backs), leave=stats(leaves),
+    note("T5 timing over every carrier loss (seconds from the kill)", terminal_answers=stats(backs),
+         remote_machines_connected=stats(leaves), losses=len(S.get("t5") or []),
          samples=S.get("t5"))
 
 
@@ -977,12 +1015,13 @@ def offline():
         record("browser", "B10", "FAIL", decoy_gets=hits[:5])
     # R3: a person connects again (Connect, as remote.connect), then a carrier loss reconnects by itself.
     act("remote.connect", {"destination": opts.host})
-    again = wait(linked, "the link after the person's connect", 120)
-    if not again:
-        record("reconnect", "R3", "UNVERIFIED", why="remote.connect did not link the host again", machine=machine())
+    again = probe_back(time.time(), 120)
+    if again is None:
+        record("reconnect", "R3", "UNVERIFIED", why="the host terminal did not answer after remote.connect", machine=machine())
         return
     sample, _ = drop_carrier("R3")
-    check("reconnect", "R3", sample.get("back") is not None and sample["back"] <= 15, carrier=sample)
+    check("reconnect", "R3", sample.get("back") is not None and sample["back"] <= 15 and sample.get("connected") is not None,
+          carrier=sample, note="back: the host terminal answers; connected: remote.machines reads the link connected")
 
 
 try:
