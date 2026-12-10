@@ -1,4 +1,11 @@
 extension SidebarRowFeed {
+    /// The row of `id` for the structural pass: the last mapped row, or a
+    /// stub until `fill` maps it. `make` maps it from its store; it runs
+    /// later, outside the pass's tracking.
+    public func row(_ id: WorkspaceID, machine: MachineID, make: @escaping () -> SidebarWorkspace) -> SidebarWorkspace {
+        row(id, machine: machine, make: Make(make))
+    }
+
     /// Maps one row from its store; runs on the main actor (the feed and its callers are main-actor). A row in a
     /// batch (``SidebarRowBatch``, the sidebar row face) maps in two steps around its batch's one call: `stage` adds
     /// it and gives its slot, `finish` reads the reply's slot into the row. Every row the feed maps in one turn (a

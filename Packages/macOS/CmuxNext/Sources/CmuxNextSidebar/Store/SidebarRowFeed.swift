@@ -3,19 +3,6 @@ import CmuxNextWakeups
 import Foundation
 import Observation
 
-/// Read by every row mapping of `SidebarRowFeed` under its observation;
-/// writing it fires (and so removes) that observation.
-@Observable
-fileprivate final class SidebarRowWatchCancel {
-    var epoch: UInt64 = 0
-}
-
-/// Read by the structural pass once (``SidebarRowFeed/lists(_:rule:)``); moves when a workspace's listing flips.
-@Observable
-fileprivate final class SidebarListingFlips {
-    var epoch: UInt64 = 0
-}
-
 /// Row content observed one workspace at a time, so a status change of one
 /// workspace (agent status, OSC 7501, title, unread, progress, favicon) maps
 /// that one row again and never re-runs the structural sidebar pass.
@@ -47,66 +34,6 @@ fileprivate final class SidebarListingFlips {
 /// with its own observation, for a list that draws about 29: "changing spaces in sidebar also feels kinda slow").
 @MainActor
 public final class SidebarRowFeed {
-    private final class Entry {
-        var make: Make
-        /// The last mapped row; each write moves `revision` and lands in the kept section that holds the row.
-        var row: SidebarWorkspace { didSet { revision &+= 1; kept?.rows[keptAt] = row } }
-        /// The section a pass kept the row in (``keep(_:asked:owners:)``), and the row's place there.
-        var kept: SidebarKeptRows?, keptAt = 0
-        /// The model the pass listed the row for when it kept that section (the bridge's workspace object). The row's
-        /// mapping holds the model, so no other model has its address while this entry maps it.
-        var owner: ObjectIdentifier?
-        /// Moves with every write of `row`.
-        var revision: UInt64 = 0
-        /// The `revision` of the row the last pass got from `row(_:machine:make:)` (`fill` writes the row only
-        /// when it moved since); `.max` for a stub, which `fill` always writes.
-        var namedRevision: UInt64 = .max
-        /// The row's mapping has its observations armed (none fired since it mapped).
-        var armed = false
-        /// One of its observations fired and another may still be registered (a batched row observes its stage
-        /// and its finish apart): the next `disarm` fires the cancel signal to drop it.
-        var lingering = false
-        /// The armed observation's generation; a callback of an older one is stale.
-        var generation: UInt64 = 0
-        let cancel = SidebarRowWatchCancel()
-        /// Its last map got no row (its batch could not run): nothing it read may tell it to map again.
-        var unmapped = false
-        /// The pass that last named the row.
-        var pass: UInt64
-        /// No pass names the row now and `keeps` held it: nothing draws it, so a change marks it and maps nothing.
-        var parked = false
-
-        init(make: Make, row: SidebarWorkspace, pass: UInt64) {
-            self.make = make
-            self.row = row
-            self.pass = pass
-        }
-    }
-
-    /// Whether one workspace lists (``lists(_:rule:)``), observed apart from the structural pass.
-    @MainActor private final class Listing {
-        var value: Bool
-        var rule: () -> Bool
-        /// What the rule read changed since it last ran: the next pass or check runs it again.
-        var stale = false
-        /// The rule's observation is armed.
-        var armed = false
-        /// The armed observation's generation; a callback of an older one is stale.
-        var generation: UInt64 = 0
-        let cancel = SidebarRowWatchCancel()
-        let tracking = SingleArmedTracking()
-        /// The pass that last asked.
-        var pass: UInt64
-        /// No pass asks now and `keeps` held it: a change marks it stale and wakes nothing.
-        var parked = false
-
-        init(value: Bool, rule: @escaping () -> Bool, pass: UInt64) {
-            self.value = value
-            self.rule = rule
-            self.pass = pass
-        }
-    }
-
     private var entries: [WorkspaceID: Entry] = [:]
     private var listings: [WorkspaceID: Listing] = [:]
     /// Listings the pass ran (new or stale) that `fill` observes; listings whose observation fired, for the check.
@@ -128,11 +55,6 @@ public final class SidebarRowFeed {
     public var onChange: (([SidebarWorkspace]) -> Void)?
     /// What the pass's mapping keeps from pass to pass beside these rows (the Bridge's kept sections): the feed only owns it, and drops it in `reset`.
     public var passState: AnyObject?
-    /// Runs one flush later. The app hands the display frame (`FrameBatcher`): the row patches of
-    /// a frame then land in that frame's display-link callback, beside the scroll's own update, so
-    /// the frame has one commit (a main-actor task ran them between frames, a second commit that
-    /// delayed the next frame's scroll update: scroll hitches with ticking rows, perf round 2).
-    public typealias Schedule = (@escaping @MainActor @Sendable () -> Void) -> Void
     private let schedule: Schedule
     /// Whether a workspace no pass names now may list here again (the app: this window still owns it), so its row
     /// and its listing stay parked. False forgets them: a closed workspace, one moved to another window.
@@ -219,13 +141,6 @@ public final class SidebarRowFeed {
         listings[id] = Listing(value: value, rule: rule, pass: pass)
         unarmedListings.append(id)
         return value
-    }
-
-    /// The row of `id` for the structural pass: the last mapped row, or a
-    /// stub until `fill` maps it. `make` maps it from its store; it runs
-    /// later, outside the pass's tracking.
-    public func row(_ id: WorkspaceID, machine: MachineID, make: @escaping () -> SidebarWorkspace) -> SidebarWorkspace {
-        row(id, machine: machine, make: Make(make))
     }
 
     /// ``row(_:machine:make:)`` for a row that may map in a batch.
