@@ -1088,6 +1088,12 @@ async fn a_move_to_an_offline_peer_does_not_wait_out_the_arrival_bound() {
         link_gone(&json!({"peers": [{"name": "x", "link": "authFailed"}]}), "x").as_deref(),
         Some("peer authFailed")
     );
+    // An idle link (nothing used it) is not dialed by the wait's lists: a Mac-to-Mac move to
+    // one waited the whole 5 s, every time (scripts/measure/mac-move-matrix.sh).
+    assert_eq!(
+        link_gone(&json!({"peers": [{"name": "x", "link": "idle"}]}), "x").as_deref(),
+        Some("peer idle")
+    );
     assert_eq!(link_gone(&json!({"peers": [{"name": "x", "link": "connecting"}]}), "x"), None);
     assert_eq!(link_gone(&json!({"peers": []}), "x"), None);
 }
