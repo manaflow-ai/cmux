@@ -169,12 +169,12 @@ def test_the_router_keeps_guard_references_linux_only() -> None:
     assert module.job_is_plainly_linux(router)
     references = module.macos_job_test_references("\njobs:\n  " + router)
     assert references is not None and references[0] == frozenset(), references
-    # One cmux-linux label, no placement job (hq decisions/junctions.md 2026-11-20); a Mac label or a
+    # One cmux-fleet-linux-x64-light label, no placement job (hq decisions/junctions.md 2026-11-20); a Mac label or a
     # needs expression in its place is no longer plainly Linux.
-    assert "'cmux-linux'" in router, router
+    assert "'cmux-fleet-linux-x64-light'" in router, router
     for unknown in (
-        router.replace("'cmux-linux'", "'macos-26'"),
-        router.replace("'cmux-linux'", "needs.place.outputs.runner"),
+        router.replace("'cmux-fleet-linux-x64-light'", "'macos-26'"),
+        router.replace("'cmux-fleet-linux-x64-light'", "needs.place.outputs.runner"),
     ):
         assert unknown != router
         assert not module.job_is_plainly_linux(unknown), unknown
@@ -475,7 +475,7 @@ def test_release_build_waits_for_linux_preflight_admission() -> None:
         "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
         " || github.event_name == 'pull_request'"
         " && github.event.pull_request.head.repo.full_name != github.repository"
-        " && 'ubuntu-24.04' || 'cmux-linux' }}"
+        " && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
     ) in admission
     assert 'TARGET_JOB: "linux-preflight"' in admission
     assert "actions/runs/{run_id}/jobs?filter=latest&per_page=100" in admission
@@ -2907,6 +2907,15 @@ def test_every_github_file_is_placed_by_the_helper_walk() -> None:
     # A run-request file is prose whose edit triggers a workflow; #70854 added one nobody listed.
     assert module.referrer_role(".github/some-new-sweep/request") == "data"
     assert module.referrer_role(".github/some-new-sweep/nested/request") is None
+    # A table directly under .github/ is data by its suffix: six landed unlisted (ci-infra.manifest, ci-infra.pin,
+    # job-size-classes.json, ...), went unplaced, and the manifest made every scripts/ci copy it lists every area.
+    for table in (".github/some-new-table.json", ".github/ci-infra.manifest", ".github/ci-infra.pin",
+                  ".github/x.toml", ".github/x.yml", ".github/x.tsv", ".github/gallery/shot.png"):
+        assert module.referrer_role(table) == "data", table
+    # Only directly under .github/: a nested table, or one in workflows/ or actions/, is not one by suffix.
+    assert module.referrer_role(".github/some-dir/table.json") is None
+    assert module.referrer_role(".github/workflows/x.yml") == "workflow"
+    assert module.referrer_role(".github/actions/x/data.json") is None
     tracked = subprocess.run(
         ["git", "-C", str(ROOT), "ls-files", "--", ".github"],
         capture_output=True, text=True, check=True,
@@ -2923,7 +2932,8 @@ def test_every_github_file_is_placed_by_the_helper_walk() -> None:
         "cannot place these files, so any helper they name routes to every area:\n  "
         + "\n  ".join(unplaced)
         + "\nIf nothing executes what the file names (a table a script reads, a template, "
-        "prose), add it to _NON_RUNNING_FILES there. If it runs commands, make it a script "
+        "prose), move it directly under .github/ with a suffix in _GITHUB_TABLE_SUFFIXES there, "
+        "or add it to _NON_RUNNING_FILES there. If it runs commands, make it a script "
         "(.py, .sh, ...) or move it under .github/workflows/ or .github/actions/."
     )
 
@@ -3971,6 +3981,9 @@ def _runs_on_is_linux(runs_on: str) -> bool:
 def test_macos_admission_gate_needs_every_fast_linux_only_job() -> None:
     jobs = _ci_jobs()
     entry = {"changes", "static-preflight"}
+    # ci-infra-overlay (#78543) only fetches the cmux-infra copy the entry jobs
+    # read; a job that starts right after it starts as early as they do.
+    overlay = {"ci-infra-overlay"}
     # The gate is derived, not hand-picked: every job that starts right after
     # the entry jobs and runs only on Linux. A job with any Mac runner is
     # already billed and slow, so waiting on it would save nothing. A job
@@ -3979,13 +3992,13 @@ def test_macos_admission_gate_needs_every_fast_linux_only_job() -> None:
     expected = entry | {
         key
         for key in jobs
-        if key not in entry | {"macos-admission-gate"}
-        and set(_job_needs(jobs, key)) <= entry
+        if key not in entry | overlay | {"macos-admission-gate"}
+        and set(_job_needs(jobs, key)) <= entry | overlay
         and _job_runs_only_on_linux(jobs[key])
         and jobs[key].get("continue-on-error") is not True
     }
     assert set(_job_needs(jobs, "macos-admission-gate")) == expected
-    assert {"guards", "web"} <= expected
+    assert {"guards", "web", "fast-guards"} <= expected
     assert not {"remote-daemon", "linux-preflight"} & expected
 
     def depends_on_macos(key: str) -> bool:
@@ -4904,16 +4917,11 @@ def product_runner_output(key: str) -> str:
 
 
 PRODUCT_RUNNER_OUTPUT = product_runner_output(PRODUCT_RUNNER_KEYS["cli-product-tests"])
-# Compile admission may take the pinned labels admission-placement outputs in
-# this attempt (scripts/ci/admission_placement.py, spread-first) or, on attempt
-# 1, those pr_admission_runner carries (pr_runner_pool.py, warm affinity), a
-# JSON array whose first label is always pr_root_runner; CMUX_PRODUCT_RUNNER
-# restates it, the root label, which the consumers take.
-WARM_ADMISSION = ("needs.admission-placement.outputs.attempt == github.run_attempt && "
-                  "needs.admission-placement.outputs.runner && fromJSON(needs.admission-placement.outputs.runner) || "
-                  "github.run_attempt == 1 && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner)")
-WARM_ADMISSION_FIRST = WARM_ADMISSION.replace("fromJSON(needs.admission-placement.outputs.runner)",
-                                              "fromJSON(needs.admission-placement.outputs.runner)[0]") + "[0]"
+# Compile admission may take, on attempt 1, the labels pr_admission_runner carries (pr_runner_pool.py, warm
+# affinity), a JSON array whose first label is always pr_root_runner; CMUX_PRODUCT_RUNNER restates it, the root
+# label, which the consumers take. (#75170 deleted the admission-placement picker that came first here.)
+WARM_ADMISSION = "github.run_attempt == 1 && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner)"
+WARM_ADMISSION_FIRST = WARM_ADMISSION + "[0]"
 
 
 # An overflow run's compile alone may take a free 12vcpu slot the picker names
@@ -4939,25 +4947,6 @@ def admission_route(runs_on: str) -> str:
     """Compile admission's runs-on without its warm labels: the route its consumers restate."""
     return runs_on.replace(WARM_ADMISSION + " || ", "").replace(OVERFLOW_ADMISSION, "inputs.pr_retry_runner")
 PRODUCT_XCODE_OUTPUT = "${{ needs.macos-compile-admission.outputs.xcode_app }}"
-# A consumer may take the label late-placement chose in this attempt once admission
-# finished (scripts/ci/late_placement.py). That label is derived from the
-# admission's own xcode_app output, so it keeps the consumer on the producer's
-# Xcode; late_placement_route strips it only while that stays true.
-LATE_KEYS = {
-    "cli-product-tests": "'cli-product'",
-}
-
-
-def late_placement_route(workflow: dict, name: str, runs_on: str) -> str:
-    """The consumer's runs-on without its late-placement branch, when that branch is Xcode-safe."""
-    late = workflow["jobs"].get("late-placement") or {}
-    steps = [step for step in late.get("steps", []) if step.get("id") == "place"]
-    if not steps or (steps[0].get("env") or {}).get("ADMISSION_XCODE_APP") != PRODUCT_XCODE_OUTPUT:
-        return runs_on
-    prefix = ("${{ needs.late-placement.outputs.attempt == github.run_attempt && "
-              "fromJSON(needs.late-placement.outputs.runners || '{}')["
-              + LATE_KEYS.get(name, "") + "] || ")
-    return runs_on.replace(prefix.removeprefix("${{ "), "", 1)
 
 
 def product_consumer_route_violations(workflow: dict) -> list[str]:
@@ -4977,7 +4966,7 @@ def product_consumer_route_violations(workflow: dict) -> list[str]:
         violations.append("macos-compile-admission: missing xcode_app output")
     for name, job in app_host_product_consumers(workflow).items():
         cells = workflow_jobs.runs_on_cells(job)
-        runs_on = None if cells is None else [late_placement_route(workflow, name, cell) for cell in cells]
+        runs_on = cells
         xcode = workflow_jobs.effective_env(workflow, job).get("CMUX_CI_XCODE_APP")
         if name in PRODUCT_RUNNER_KEYS and runs_on == [product_runner_output(PRODUCT_RUNNER_KEYS[name])] \
                 and xcode == PRODUCT_XCODE_OUTPUT:
@@ -5002,18 +4991,18 @@ def test_app_host_product_consumers_run_on_the_producers_pool_and_xcode() -> Non
     cli = workflow["jobs"]["cli-product-tests"]
     cells = workflow_jobs.runs_on_cells(cli)
     assert cells is not None, "cli-product-tests: runs-on matrix does not resolve"
-    assert [late_placement_route(workflow, "cli-product-tests", cell) for cell in cells] == [PRODUCT_RUNNER_OUTPUT]
+    assert cells == [PRODUCT_RUNNER_OUTPUT]
     assert workflow_jobs.effective_env(workflow, cli)["CMUX_CI_XCODE_APP"] == PRODUCT_XCODE_OUTPUT
 
 
-def test_late_placement_must_keep_the_admissions_xcode() -> None:
-    # late-placement picks the owned root label for the admission's Xcode. If it
-    # stopped reading that output, its label could name another Xcode, and
-    # every consumer taking it would be reported.
+def test_a_consumer_must_keep_the_admissions_xcode() -> None:
+    # A consumer that stops reading the admission's xcode_app output could run under another Xcode than the one
+    # that linked its product, and is reported. (This guarded late-placement's label until #75170 deleted that
+    # picker; the consumer's own Xcode is what the guard holds now.)
     workflow = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))
     assert product_consumer_route_violations(workflow) == []
-    place = next(step for step in workflow["jobs"]["late-placement"]["steps"] if step.get("id") == "place")
-    place["env"]["ADMISSION_XCODE_APP"] = "${{ inputs.pr_xcode_app }}"
+    assert "late-placement" not in workflow["jobs"] and "admission-placement" not in workflow["jobs"]
+    workflow["jobs"]["cli-product-tests"].setdefault("env", {})["CMUX_CI_XCODE_APP"] = "${{ inputs.pr_xcode_app }}"
     reported = {line.split(":", 1)[0] for line in product_consumer_route_violations(workflow)}
     assert {"cli-product-tests"} <= reported, reported
 
@@ -5818,10 +5807,8 @@ def test_package_lane_routing_leaves_the_full_suite_jobs_alone() -> None:
         for job in yaml.safe_load(workflow)["jobs"]
         if "inputs.full_suite == 'true'" in workflow_job_block(job, MACOS_WORKFLOW)
     }
-    # admission-placement restates compile admission's condition, so it runs
-    # only when admission does.
     assert gated_jobs == full_suite_only | {
-        "swift-package-tests", "macos-compile-admission", "admission-placement", "cli-product-tests"
+        "swift-package-tests", "macos-compile-admission", "cli-product-tests"
     }, gated_jobs
     # Package routing must not independently request the shell regressions.
     cli_condition = next(
@@ -6431,6 +6418,38 @@ def _main() -> int:
         print(f"{len(failures)} of {len(names)} tests failed", file=sys.stderr)
         return 1
     return 0
+
+
+def test_helper_walk_reads_asserted_paths_comments_and_same_named_functions_as_no_run() -> None:
+    # tests/test_cmux_next_checks_workflow.py only asserts that ci.yml lists
+    # tests/test_web_bundle_key_inputs.sh; feat-parity-check.sh names its detector
+    # test in a comment; cmux-tui's git_fingerprint.rs defines its own real_git().
+    # Each failed scripts/ci/owned_build_state.py or blacksmith-testbox-source-mtimes.py open.
+    checked = (
+        'def test_lists(self):\n'
+        '    for script in ("tests/a.sh", "tests/b.sh"):\n'
+        '        with self.subTest(script=script):\n'
+        '            self.assertIn(script, RUNS)\n'
+        '    assert "tests/c.sh" in RUNS\n'
+    )
+    for path in ("tests/a.sh", "tests/c.sh"):
+        assert module._python_names(checked, path, runs_only=True) is False
+        assert module._python_names(checked, path) is True
+    runs = (
+        'import subprocess\n'
+        'for script in ("tests/a.sh",):\n'
+        '    subprocess.run(["bash", script], check=True)\n'
+        '    assert script\n'
+    )
+    assert module._python_names(runs, "tests/a.sh", runs_only=True) is True
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "check.sh").write_text("#!/bin/sh\n# Detector: tests/test_d.py\necho hi\n")
+        assert module._shell_runner_names(root, "check.sh", "tests/test_d.py") is False
+    source = (ROOT / "scripts/ci/detect_ci_change_areas.py").read_text(encoding="utf-8")
+    assert "module_tokens.add(Path(referrer).stem)" in source
+    assert 'if not _names(text, f"{token}.py")' in source
+    assert "_shell_runner_names(root, namer, test) is False" in source
 
 
 if __name__ == "__main__":

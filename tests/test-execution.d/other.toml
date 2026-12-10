@@ -140,6 +140,61 @@ path = "tests/test_base_red_excuse.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_base_red_excuse_cancelled_need.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_base_red_excuse_cancelled_need.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_deterministic_guard.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_base_red_excuse_deterministic_guard.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_gate_moved_need.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_base_red_excuse_gate_moved_need.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_own_file.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_base_red_excuse_own_file.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_own_red_hint.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_base_red_excuse_own_red_hint.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_prefetch.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_base_red_excuse_prefetch.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_property.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_base_red_excuse_property.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_runner_hook_lost.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_base_red_excuse_runner_hook_lost.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_test_name_match.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_base_red_excuse_test_name_match.py"
+
+[[test]]
+path = "tests/test_base_red_fast_gates.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_base_red_fast_gates.py"
+
+[[test]]
+path = "tests/test_bash32_case_in_substitution.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_bash32_case_in_substitution.py"
+
+[[test]]
 path = "tests/test_bash32_linux_job.py"
 lane = "linux-guard"
 
@@ -191,6 +246,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_car_guards.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cargo_groups.sh"
 lane = "linux-guard"
 
 [[test]]
@@ -298,6 +357,11 @@ path = "tests/test_compose_stable_appcast.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_copy_guard_is_routed.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_copy_guard_is_routed.py"
+
+[[test]]
 path = "tests/test_crash_class_fast_gate.py"
 lane = "linux-guard"
 
@@ -340,6 +404,11 @@ reason = "Run by hand (cmux-ci) before changing the devbox bubblewrap recipe: it
 [[test]]
 path = "tests/test_docs_deploy_auth_guard.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_download_run_artifact_modes.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_download_run_artifact_modes.py"
 
 [[test]]
 path = "tests/test_download_run_artifact_retries.py"
@@ -407,11 +476,20 @@ path = "tests/test_fast_checks_concurrency.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_fast_gate_webviews_temp_keys.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_fast_gate_webviews_temp_keys.py"
+
+[[test]]
 path = "tests/test_fast_gates_lanes.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_fast_gates_sparse_covers_check_inputs.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_fast_tier_cargo_key.py"
 lane = "linux-guard"
 
 [[test]]
@@ -424,6 +502,11 @@ path = "tests/test_feat_ci_guard_group.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_feat_parity_land_gates_base_tip.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_feat_parity_land_gates_base_tip.py"
+
+[[test]]
 path = "tests/test_feature_flag_review_drift_issue.py"
 lane = "linux-guard"
 
@@ -432,7 +515,15 @@ path = "tests/test_feature_flag_review_lead_time.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_fetch_ghostty_zig_packages.sh"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_fetch_no_recurse_submodules.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_fetch_previous_nightly_dmgs.sh"
 lane = "linux-guard"
 
 [[test]]
@@ -443,6 +534,20 @@ lane = "linux-guard"
 path = "tests/test_files_host_dev_only.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Proves cmux Files (dev) never reaches a shipped build (docs/cmux-files-host.md, Production): runs the real embed-files-host-dev.sh for every Release configuration and shipped bundle id against a stub asset, and checks FilesHost's #if DEBUG gate. Run python3 tests/test_files_host_dev_only.py on a fleet Mac after changing the embed phase, FilesHost or the pin (seconds; macOS ditto and codesign, no build)."
+
+[[test]]
+path = "tests/test_finalize_sparkle_deltas.sh"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_fleet_client_no_route.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_fleet_client_no_route.py"
+
+[[test]]
+path = "tests/test_fleet_config.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_fleet_config.py"
 
 [[test]]
 path = "tests/test_fleet_down_verdict_infra.py"
@@ -471,6 +576,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_gate_read_errors.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_generate_nightly_deltas.sh"
 lane = "linux-guard"
 
 [[test]]
@@ -613,6 +722,10 @@ path = "tests/test_intent_familiar_warning.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_invalidation_cases.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_iphone_clips_priority.py"
 lane = "linux-guard"
 
@@ -624,6 +737,11 @@ lane = "legacy"
 path = "tests/test_iroh_transport_lock_pins_iroh_ffi.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_iroh_transport_lock_pins_iroh_ffi.py"
+
+[[test]]
+path = "tests/test_job_deadline_ledger_scoped.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_job_deadline_ledger_scoped.py"
 
 [[test]]
 path = "tests/test_job_input_fingerprint.py"
@@ -850,6 +968,11 @@ path = "tests/test_merge_freeze.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_merge_gating_checks.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_merge_gating_checks.py"
+
+[[test]]
 path = "tests/test_merge_pbxproj.py"
 lane = "linux-guard"
 
@@ -908,6 +1031,11 @@ path = "tests/test_network_allowlist.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_new_red_only.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_new_red_only.py"
+
+[[test]]
 path = "tests/test_new_tab_split_acceptance.py"
 lane = "linux-guard"
 
@@ -942,6 +1070,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_normalize_pbxproj.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_notarize_nightly_dmg.sh"
 lane = "linux-guard"
 
 [[test]]
@@ -1103,6 +1235,11 @@ path = "tests/test_published_in_comments.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_push_runs_never_cancelled.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_push_runs_never_cancelled.py"
+
+[[test]]
 path = "tests/test_python_guard_logs_survive_closed_pipe.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Checks that a Python script's line right before it stops a process never skips the kill on a closed stdout (BrokenPipeError): behaviour rows on three cmux-next cleanups and an AST scan of scripts/; run python3 -I tests/test_python_guard_logs_survive_closed_pipe.py yourself after adding or changing a script that prints right before it stops a process (about 20 s; python3 and ps)."
@@ -1176,11 +1313,6 @@ lane = "linux-guard"
 path = "tests/test_refuse_stray_processes.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks scripts/ci/refuse_stray_processes.py, which nightly-next-one runs before its signing and publication secrets: the runner, the processes of the job hooks its Runner.Worker was started with and the check's own tree pass, a detached process with the job's RUNNER_TRACKING_ID or a cwd under the runner fails; run python3 tests/test_refuse_stray_processes.py yourself after changing it (under 1 s, no Mac)."
-
-[[test]]
-path = "tests/test_release_resolve_cmux_tui_client.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_release_resolve_cmux_tui_client.py"
 
 [[test]]
 path = "tests/test_reload_build_only_app_path_readers.py"
@@ -1263,6 +1395,11 @@ path = "tests/test_runner_label_policy.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_runner_routing_table.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_runner_routing_table.py"
+
+[[test]]
 path = "tests/test_runs_on_labels.py"
 lane = "linux-guard"
 
@@ -1324,8 +1461,17 @@ path = "tests/test_seed_derived_data.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_seed_zig_package_archives.sh"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_send_path_caps.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_session_move_test_threads.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_session_move_test_threads.py"
 
 [[test]]
 path = "tests/test_settings_export_key_drift.py"
@@ -1338,8 +1484,17 @@ lane = "manual"
 reason = "Kept out of CI under Lawrence's 2026-10-23 rule (\"not to add gates/tests in CI, but you have to run them yourself\"; lifted 2026-11-18), and #23915 deleted the gate this covers rather than replacing it. Run it with `python3 -m unittest tests.test_settings_stamp_not_committed` when changing scripts/cmux-next/check-settings-exports.sh, settings-exports.txt or any of its readers."
 
 [[test]]
+path = "tests/test_setup_cmux_tui_rust_cargo_home.sh"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_short_timeout_guard.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_short_timeout_guard_runs_on_every_pr.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_short_timeout_guard_runs_on_every_pr.py"
 
 [[test]]
 path = "tests/test_shortcut_alternates_documented.py"
@@ -1382,6 +1537,11 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Synthetic films for scripts/cmux-next/sidebar_row_oracle.py, the independent judge of sidebar row insert and remove (cmux-ad m23); run python3 -I tests/test_sidebar_row_oracle.py yourself after changing the oracle (under 2 s, no app, no build)."
 
 [[test]]
+path = "tests/test_sign_fetch_published_chromium.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_sign_fetch_published_chromium.py"
+
+[[test]]
 path = "tests/test_signer_admission_twin.py"
 lane = "linux-guard"
 
@@ -1390,11 +1550,28 @@ path = "tests/test_signer_parity_compare.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_signing_keychain_real_import.sh"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_signing_keychain_real_import_gate.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_sim_proc_bound.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_sim_proc_bound.py"
+
+[[test]]
 path = "tests/test_socket_control_schema.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_sparkle_build_monotonic_modes.sh"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_sparkle_generate_appcast_no_deltas.sh"
 lane = "linux-guard"
 
 [[test]]
@@ -1404,6 +1581,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_spawn_owner_ratchet.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_spm_artifact_preflight_checksum.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_spm_artifact_preflight_checksum.py"
 
 [[test]]
 path = "tests/test_ssh_relay_report_tty_retry.py"
@@ -1486,6 +1668,11 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23). Run it yourself: python3 tests/test_swap_classify.py"
 
 [[test]]
+path = "tests/test_swiftpm_pin_checkouts.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_swiftpm_pin_checkouts.py"
+
+[[test]]
 path = "tests/test_swiftpm_test_product.py"
 lane = "linux-guard"
 
@@ -1532,6 +1719,45 @@ lane = "legacy"
 path = "tests/test_test_reds.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_test_reds.py"
+
+[[test]]
+path = "tests/test_test_reds_bun_cut_short_cause.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_test_reds_bun_cut_short_cause.py"
+
+[[test]]
+path = "tests/test_test_reds_counts_in_units.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_test_reds_counts_in_units.py"
+
+[[test]]
+path = "tests/test_test_reds_go_build_failed.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_test_reds_go_build_failed.py"
+
+[[test]]
+path = "tests/test_test_reds_go_timeout.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_test_reds_go_timeout.py"
+
+[[test]]
+path = "tests/test_test_reds_offender_units.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_test_reds_offender_units.py"
+
+[[test]]
+path = "tests/test_test_reds_runner_hook_start.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_test_reds_runner_hook_start.py"
+
+[[test]]
+path = "tests/test_test_reds_unit_exit.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_test_reds_unit_exit.py"
+
+[[test]]
+path = "tests/test_testbox_cleanup_receipt_ref.sh"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_testbox_source_mtimes.py"
@@ -1581,6 +1807,16 @@ path = "tests/test_ui_preview_worker.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ui_proof_checked_outputs.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_ui_proof_checked_outputs.py"
+
+[[test]]
+path = "tests/test_ui_proof_post_refused.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_ui_proof_post_refused.py"
+
+[[test]]
 path = "tests/test_ui_review_advisory.py"
 lane = "linux-guard"
 
@@ -1597,6 +1833,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 path = "tests/test_unittest_shard.py"
 lane = "manual"
 reason = "Run by the lane that changes tests/unittest_shard.py (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 -I tests/test_unittest_shard.py; needs only python3."
+
+[[test]]
+path = "tests/test_upload_sentry_dsyms.sh"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_user_visible_defaults.py"
@@ -1634,6 +1874,11 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 [[test]]
 path = "tests/test_vm_scp.py"
 lane = "legacy"
+
+[[test]]
+path = "tests/test_warm_checkout_relays_infra_overlay.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_warm_checkout_relays_infra_overlay.py"
 
 [[test]]
 path = "tests/test_warm_verdict_worker.py"
