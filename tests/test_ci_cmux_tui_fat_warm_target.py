@@ -304,13 +304,7 @@ class ToolchainStamp(unittest.TestCase):
         # The steps after the build read target/<triple>/release, so record's prune must not
         # remove it, also when it is the oldest entry of a disk that is over the bound.
         self.warm("restore", None)
-        target = self.repo / "cmux-tui" / "target"
-        built = target / "aarch64-apple-darwin" / "release" / "cmux-tui"
-        host = target / "release" / "build" / "host.bin"
-        for path in (built, host):
-            path.parent.mkdir(parents=True)
-            path.write_bytes(b"\0" * 300_000)
-        os.utime(target / "aarch64-apple-darwin", (1, 1))
+        built, host = self.recorded_disk()
         self.env["MACHINE_CHANNEL_WARM_MAX_BYTES"] = "450000"
         out = self.warm("record", None)
         self.assertIn("warm target: prune bound 450000 bytes", out)
@@ -323,7 +317,8 @@ class ToolchainStamp(unittest.TestCase):
         self.warm("restore", None)
         built = self.repo / "cmux-tui" / "target" / "aarch64-apple-darwin" / "release" / "cmux-tui"
         built.parent.mkdir(parents=True)
-        built.write_bytes(b"\0" * 300_000)
+        # The limit uses allocated blocks, so the fixture must survive filesystem compression.
+        built.write_bytes(os.urandom(300_000))
         self.env["MACHINE_CHANNEL_WARM_MAX_BYTES"] = "100000"
         out = self.warm("record", None)
         self.assertFalse((self.disk / "target" / "aarch64-apple-darwin").exists(), out)
@@ -336,7 +331,7 @@ class ToolchainStamp(unittest.TestCase):
         host = target / "release" / "build" / "host.bin"
         for path in (triple, host):
             path.parent.mkdir(parents=True)
-            path.write_bytes(b"\0" * 300_000)
+            path.write_bytes(os.urandom(300_000))
         os.utime(target / "aarch64-apple-darwin", (1, 1))
         return triple, host
 
